@@ -1,0 +1,31 @@
+[settings]
+lockfile = true
+minimum_release_age = "3d"
+npm.package_manager = "pnpm"
+
+[tools]
+"aqua:evilmartians/lefthook" = "2.1.9"
+"aqua:pnpm/pnpm" = "11.9.0"
+"core:node" = "26.4.0"
+"core:rust" = { version = "1.96.0", components = "rust-analyzer,rust-src,rustfmt,clippy" }
+"npm:oxfmt" = "0.56.0"
+
+[tasks.check]
+description = "Run all project checks"
+depends = ["check:format"]
+
+[tasks."check:format"]
+description = "Check formatting"
+run = "oxfmt --check ."
+
+[tasks.format]
+description = "Format the project"
+run = "oxfmt ."
+
+[tasks.setup]
+description = "Install Git hooks"
+run = "lefthook install"
+
+[tasks.update]
+description = "Update project tools"
+run = "mise upgrade --bump"
