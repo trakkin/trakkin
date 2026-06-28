@@ -18,6 +18,12 @@
       ]
     }
   },
+  "forwardPorts": [8725],
+  "portsAttributes": {
+    "8725": {
+      "label": "Backend"
+    }
+  },
   "containerEnv": {
     "DO_NOT_TRACK": "1",
     "MISE_TRUSTED_CONFIG_PATHS": "/workspaces"

@@ -1,0 +1,22 @@
+[tasks.check]
+depends = [":check:format"]
+run = "cargo clippy --locked --all-targets -- -D warnings -D unsafe-code"
+
+[tasks."check:format"]
+run = "cargo fmt --check"
+
+[tasks.dev]
+description = "Restart the backend when its sources change"
+run = "watchexec --restart --stop-signal SIGTERM --watch . --exts rs,toml,lock --shell=none -- cargo run --locked"
+
+[tasks.format]
+run = "cargo fmt"
+
+[tasks.setup]
+run = "cargo fetch --locked"
+
+[tasks.test]
+run = "cargo test --locked --all-targets"
+
+[tasks.update]
+run = "cargo upgrade --incompatible allow --pinned allow"

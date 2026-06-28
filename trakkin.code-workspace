@@ -13,6 +13,24 @@
       "path": ".",
     },
   ],
+  "launch": {
+    "configurations": [
+      {
+        "args": [],
+        "cargo": {
+          "args": ["build", "--manifest-path", "${workspaceFolder}/backend/Cargo.toml", "--locked"],
+          "env": {
+            "CARGO_PROFILE_DEV_DEBUG": "2",
+          },
+        },
+        "cwd": "${workspaceFolder}",
+        "name": "Debug: Backend",
+        "request": "launch",
+        "type": "lldb",
+      },
+    ],
+    "version": "0.2.0",
+  },
   "settings": {
     "[css][html][javascript][json][jsonc][markdown][toml][typescript][yaml]": {
       "editor.defaultFormatter": "oxc.oxc-vscode",
@@ -25,5 +43,25 @@
     "editor.insertSpaces": true,
     "editor.tabSize": 2,
     "rust-analyzer.check.command": "clippy",
+    "rust-analyzer.linkedProjects": ["${workspaceFolder}/backend/Cargo.toml"],
+  },
+  "tasks": {
+    "tasks": [
+      {
+        "args": ["run", "//backend:dev"],
+        "command": "mise",
+        "label": "Dev: Backend",
+        "options": {
+          "cwd": "${workspaceFolder}",
+        },
+        "presentation": {
+          "group": "dev",
+          "panel": "dedicated",
+        },
+        "problemMatcher": [],
+        "type": "process",
+      },
+    ],
+    "version": "2.0.0",
   },
 }

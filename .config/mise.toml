@@ -1,11 +1,19 @@
+monorepo_root = true
+
+[monorepo]
+config_roots = ["backend"]
+
 [settings]
 lockfile = true
 minimum_release_age = "3d"
 npm.package_manager = "pnpm"
 
 [tools]
+"aqua:cargo-bins/cargo-binstall" = "1.20.1"
 "aqua:evilmartians/lefthook" = "2.1.9"
 "aqua:pnpm/pnpm" = "11.9.0"
+"aqua:watchexec/watchexec" = "2.5.1"
+"cargo:cargo-edit" = "0.13.11"
 "core:node" = "26.4.0"
 "core:rust" = { version = "1.96.0", components = "rust-analyzer,rust-src,rustfmt,clippy" }
 "npm:@devcontainers/cli" = "0.87.0"
@@ -13,23 +21,43 @@ npm.package_manager = "pnpm"
 
 [tasks.check]
 description = "Run all project checks"
-depends = ["check:format"]
+depends = [":check:config", "//backend:check"]
+
+[tasks."check:config"]
+description = "Check configuration formatting"
+run = { task = ":format:config", args = ["--check"] }
 
 [tasks."check:format"]
-description = "Check formatting"
-run = "oxfmt --check ."
+description = "Check formatting across all projects"
+depends = [":check:config", "//...:check:format"]
+
+[tasks.dev]
+description = "Run the backend development server"
+depends = ["//backend:dev"]
 
 [tasks.format]
 description = "Format the project"
-run = "oxfmt ."
+depends = [":format:config", "//backend:format"]
+
+[tasks."format:config"]
+description = "Format configuration files"
+run = 'oxfmt "**/*.{toml,yaml,yml,json,jsonc,code-workspace}"'
 
 [tasks.setup]
+description = "Install dependencies and Git hooks"
+depends = [":setup:hooks", "//backend:setup"]
+
+[tasks."setup:hooks"]
 description = "Install Git hooks"
 run = "lefthook install"
 
+[tasks.test]
+description = "Run the full test suite"
+depends = ["//backend:test"]
+
 [tasks.update]
-description = "Update project tools"
-depends = ["update:devcontainer", "update:tools"]
+description = "Update project tools and dependencies"
+run = [{ task = ":update:tools" }, { tasks = [":update:devcontainer", "//backend:update"] }]
 
 [tasks."update:devcontainer"]
 description = "Update pinned devcontainer features"
