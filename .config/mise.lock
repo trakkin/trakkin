@@ -105,6 +105,10 @@ url = "https://nodejs.org/dist/v26.4.0/node-v26.4.0-darwin-x64.tar.gz"
 checksum = "sha256:5f87d038c6ec442aa46b9126f8ca170acbd2f3b9b9152ca798cf54596a31e214"
 url = "https://nodejs.org/dist/v26.4.0/node-v26.4.0-win-x64.zip"
 
+[[tools."npm:@devcontainers/cli"]]
+version = "0.87.0"
+backend = "npm:@devcontainers/cli"
+
 [[tools."npm:oxfmt"]]
 version = "0.56.0"
 backend = "npm:oxfmt"

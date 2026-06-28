@@ -1,0 +1,29 @@
+{
+  "extensions": {
+    "recommendations": [
+      "hverlin.mise-vscode",
+      "oxc.oxc-vscode",
+      "redhat.vscode-yaml",
+      "rust-lang.rust-analyzer",
+      "vadimcn.vscode-lldb",
+    ],
+  },
+  "folders": [
+    {
+      "path": ".",
+    },
+  ],
+  "settings": {
+    "[css][html][javascript][json][jsonc][markdown][toml][typescript][yaml]": {
+      "editor.defaultFormatter": "oxc.oxc-vscode",
+    },
+    "[rust]": {
+      "editor.defaultFormatter": "rust-lang.rust-analyzer",
+      "editor.tabSize": 4,
+    },
+    "editor.formatOnSave": true,
+    "editor.insertSpaces": true,
+    "editor.tabSize": 2,
+    "rust-analyzer.check.command": "clippy",
+  },
+}

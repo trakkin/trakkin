@@ -8,6 +8,7 @@ npm.package_manager = "pnpm"
 "aqua:pnpm/pnpm" = "11.9.0"
 "core:node" = "26.4.0"
 "core:rust" = { version = "1.96.0", components = "rust-analyzer,rust-src,rustfmt,clippy" }
+"npm:@devcontainers/cli" = "0.87.0"
 "npm:oxfmt" = "0.56.0"
 
 [tasks.check]
@@ -28,4 +29,12 @@ run = "lefthook install"
 
 [tasks.update]
 description = "Update project tools"
+depends = ["update:devcontainer", "update:tools"]
+
+[tasks."update:devcontainer"]
+description = "Update pinned devcontainer features"
+run = "devcontainer upgrade --workspace-folder ."
+
+[tasks."update:tools"]
+description = "Update mise-managed tools"
 run = "mise upgrade --bump"
