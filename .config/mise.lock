@@ -188,6 +188,14 @@ backend = "npm:@devcontainers/cli"
 version = "0.56.0"
 backend = "npm:oxfmt"
 
+[[tools."npm:oxlint"]]
+version = "1.71.0"
+backend = "npm:oxlint"
+
+[[tools."npm:oxlint-tsgolint"]]
+version = "0.23.0"
+backend = "npm:oxlint-tsgolint"
+
 [[tools.rust]]
 version = "1.96.0"
 backend = "core:rust"

@@ -1,0 +1,22 @@
+@import "tailwindcss" source("..");
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, sans-serif;
+
+  --color-canvas: #050605;
+  --color-panel: #0e110f;
+  --color-line: #1f2521;
+  --color-text: #f0f5f2;
+  --color-muted: #8a958f;
+  --color-accent: #b9f45b;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-canvas text-sm text-text;
+  }
+}

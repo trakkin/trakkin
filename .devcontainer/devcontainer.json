@@ -10,16 +10,21 @@
   "customizations": {
     "vscode": {
       "extensions": [
+        "bradlc.vscode-tailwindcss",
         "hverlin.mise-vscode",
         "oxc.oxc-vscode",
         "redhat.vscode-yaml",
         "rust-lang.rust-analyzer",
+        "svelte.svelte-vscode",
         "vadimcn.vscode-lldb"
       ]
     }
   },
-  "forwardPorts": [8725],
+  "forwardPorts": [5173, 8725],
   "portsAttributes": {
+    "5173": {
+      "label": "Frontend"
+    },
     "8725": {
       "label": "Backend"
     }

@@ -10,5 +10,16 @@
   "sortPackageJson": {
     "sortScripts": true
   },
+  "overrides": [
+    {
+      "files": ["**/*.svelte"],
+      "options": {
+        "singleAttributePerLine": true,
+        "svelte": {
+          "indentScriptAndStyle": false
+        }
+      }
+    }
+  ],
   "ignorePatterns": ["**/mise.lock", "LICENSE"]
 }

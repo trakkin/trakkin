@@ -1,10 +1,12 @@
 {
   "extensions": {
     "recommendations": [
+      "bradlc.vscode-tailwindcss",
       "hverlin.mise-vscode",
       "oxc.oxc-vscode",
       "redhat.vscode-yaml",
       "rust-lang.rust-analyzer",
+      "svelte.svelte-vscode",
       "vadimcn.vscode-lldb",
     ],
   },
@@ -14,6 +16,13 @@
     },
   ],
   "launch": {
+    "compounds": [
+      {
+        "configurations": ["Debug: Backend", "Debug: Frontend"],
+        "name": "Debug: App",
+        "stopAll": true,
+      },
+    ],
     "configurations": [
       {
         "args": [],
@@ -28,11 +37,19 @@
         "request": "launch",
         "type": "lldb",
       },
+      {
+        "name": "Debug: Frontend",
+        "preLaunchTask": "Dev: Frontend",
+        "request": "launch",
+        "type": "chrome",
+        "url": "http://localhost:5173",
+        "webRoot": "${workspaceFolder}/frontend",
+      },
     ],
     "version": "0.2.0",
   },
   "settings": {
-    "[css][html][javascript][json][jsonc][markdown][toml][typescript][yaml]": {
+    "[css][html][javascript][json][jsonc][markdown][svelte][tailwindcss][toml][typescript][yaml]": {
       "editor.defaultFormatter": "oxc.oxc-vscode",
     },
     "[rust]": {
@@ -42,11 +59,22 @@
     "editor.formatOnSave": true,
     "editor.insertSpaces": true,
     "editor.tabSize": 2,
+    "files.associations": {
+      "*.css": "tailwindcss",
+    },
     "rust-analyzer.check.command": "clippy",
     "rust-analyzer.linkedProjects": ["${workspaceFolder}/backend/Cargo.toml"],
+    "svelte.enable-ts-plugin": true,
+    "typescript.preferences.importModuleSpecifier": "non-relative",
   },
   "tasks": {
     "tasks": [
+      {
+        "dependsOn": ["Dev: Backend", "Dev: Frontend"],
+        "dependsOrder": "parallel",
+        "label": "Dev: App",
+        "problemMatcher": [],
+      },
       {
         "args": ["run", "//backend:dev"],
         "command": "mise",
@@ -59,6 +87,38 @@
           "panel": "dedicated",
         },
         "problemMatcher": [],
+        "type": "process",
+      },
+      {
+        "args": ["run", "//frontend:dev", "--", "--port", "5173", "--strictPort"],
+        "command": "mise",
+        "isBackground": true,
+        "label": "Dev: Frontend",
+        "options": {
+          "cwd": "${workspaceFolder}",
+          "env": {
+            "NO_COLOR": "1",
+          },
+        },
+        "presentation": {
+          "group": "dev",
+          "panel": "dedicated",
+        },
+        "problemMatcher": {
+          "background": {
+            "activeOnStart": true,
+            "beginsPattern": ".+",
+            "endsPattern": "Local:.*http://localhost:5173/",
+          },
+          "owner": "vite",
+          "pattern": {
+            "column": 3,
+            "file": 1,
+            "line": 2,
+            "message": 4,
+            "regexp": "^(.+):(\\d+):(\\d+): (.+)$",
+          },
+        },
         "type": "process",
       },
     ],
