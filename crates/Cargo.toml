@@ -1,0 +1,15 @@
+[workspace]
+members = ["trakkin-*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.0.0"
+authors = ["Elias Benbourenane"]
+edition = "2024"
+rust-version = "1.96.0"
+repository = "https://github.com/trakkin/trakkin"
+license = "Apache-2.0"
+publish = false
+
+[profile.dev]
+debug = "line-tables-only"

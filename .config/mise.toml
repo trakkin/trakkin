@@ -1,7 +1,7 @@
 monorepo_root = true
 
 [monorepo]
-config_roots = ["backend", "frontend"]
+config_roots = ["backend", "crates", "frontend"]
 
 [settings]
 lockfile = true
@@ -9,6 +9,7 @@ minimum_release_age = "3d"
 npm.package_manager = "pnpm"
 
 [tools]
+"aqua:bufbuild/buf" = "1.71.0"
 "aqua:cargo-bins/cargo-binstall" = "1.20.1"
 "aqua:evilmartians/lefthook" = "2.1.9"
 "aqua:pnpm/pnpm" = "11.9.0"
@@ -23,7 +24,7 @@ npm.package_manager = "pnpm"
 
 [tasks.check]
 description = "Run all project checks"
-depends = [":check:config", "//backend:check", "//frontend:check"]
+depends = [":check:config", "//backend:check", "//crates:check", "//frontend:check"]
 
 [tasks."check:config"]
 description = "Check configuration formatting"
@@ -39,7 +40,12 @@ depends = ["//backend:dev", "//frontend:dev"]
 
 [tasks.format]
 description = "Format the project"
-run = [{ task = "//backend:format" }, { task = "//frontend:format" }, { task = ":format:config" }]
+run = [
+  { task = "//backend:format" },
+  { task = "//crates:format" },
+  { task = "//frontend:format" },
+  { task = ":format:config" },
+]
 
 [tasks."format:config"]
 description = "Format configuration files"
@@ -55,11 +61,19 @@ run = "lefthook install"
 
 [tasks.test]
 description = "Run the full test suite"
-depends = ["//backend:test"]
+depends = ["//backend:test", "//crates:test"]
 
 [tasks.update]
 description = "Update project tools and dependencies"
-run = [{ task = ":update:tools" }, { tasks = [":update:devcontainer", "//backend:update", "//frontend:update"] }]
+run = [
+  { task = ":update:tools" },
+  { tasks = [
+    ":update:devcontainer",
+    "//backend:update",
+    "//crates:update",
+    "//frontend:update",
+  ] },
+]
 
 [tasks."update:devcontainer"]
 description = "Update pinned devcontainer features"

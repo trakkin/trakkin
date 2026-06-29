@@ -11,6 +11,7 @@
     "vscode": {
       "extensions": [
         "bradlc.vscode-tailwindcss",
+        "bufbuild.vscode-buf",
         "hverlin.mise-vscode",
         "oxc.oxc-vscode",
         "redhat.vscode-yaml",

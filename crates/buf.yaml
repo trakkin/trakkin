@@ -1,0 +1,6 @@
+version: v2
+modules:
+  - path: trakkin-provider-sdk/proto
+lint:
+  use:
+    - STANDARD

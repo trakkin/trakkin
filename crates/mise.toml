@@ -1,0 +1,22 @@
+[tasks.check]
+depends = [":check:format", ":check:protocol"]
+run = "cargo clippy --locked --workspace --all-targets -- -D warnings -D unsafe-code"
+
+[tasks."check:format"]
+run = ["cargo fmt --all --check", "buf format --diff --exit-code"]
+
+[tasks."check:protocol"]
+description = "Lint protocol sources"
+run = "buf lint"
+
+[tasks.format]
+run = ["cargo fmt --all", "buf format -w"]
+
+[tasks.setup]
+run = "cargo fetch --locked"
+
+[tasks.test]
+run = "cargo test --locked --workspace --all-targets"
+
+[tasks.update]
+run = "cargo upgrade --incompatible allow --pinned allow"

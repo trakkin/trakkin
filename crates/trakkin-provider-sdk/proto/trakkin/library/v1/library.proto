@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+package trakkin.library.v1;
+
+service LibraryService {
+  rpc ListItems(ListItemsRequest) returns (stream ListItemsResponse);
+}
+
+message Item {
+  string key = 1;
+  string title = 2;
+  repeated string references = 3;
+  bool completed = 4;
+}
+
+message ListItemsRequest {}
+
+message ListItemsResponse {
+  Item item = 1;
+}
