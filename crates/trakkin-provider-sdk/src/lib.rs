@@ -5,4 +5,4 @@ mod server;
 pub use launch::{InvalidLaunchToken, Launch, LaunchToken, LaunchTokenInterceptor};
 pub use library::{Item, ItemStream, LibraryProvider};
 pub use server::{run_provider, serve_provider};
-pub use tonic::Status;
+pub use tonic::{Code, Status, async_trait};

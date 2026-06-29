@@ -67,7 +67,11 @@
       "*.css": "tailwindcss",
     },
     "rust-analyzer.check.command": "clippy",
-    "rust-analyzer.linkedProjects": ["${workspaceFolder}/backend/Cargo.toml", "${workspaceFolder}/crates/Cargo.toml"],
+    "rust-analyzer.linkedProjects": [
+      "${workspaceFolder}/backend/Cargo.toml",
+      "${workspaceFolder}/crates/Cargo.toml",
+      "${workspaceFolder}/providers/anilist/Cargo.toml",
+    ],
     "svelte.enable-ts-plugin": true,
     "typescript.preferences.importModuleSpecifier": "non-relative",
   },

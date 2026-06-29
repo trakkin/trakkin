@@ -1,12 +1,15 @@
 monorepo_root = true
 
 [monorepo]
-config_roots = ["backend", "crates", "frontend"]
+config_roots = ["backend", "crates", "frontend", "providers/anilist"]
 
 [settings]
 lockfile = true
 minimum_release_age = "3d"
 npm.package_manager = "pnpm"
+
+[env]
+CARGO_TARGET_DIR = "{{config_root}}/target"
 
 [tools]
 "aqua:bufbuild/buf" = "1.71.0"
@@ -24,7 +27,7 @@ npm.package_manager = "pnpm"
 
 [tasks.check]
 description = "Run all project checks"
-depends = [":check:config", "//backend:check", "//crates:check", "//frontend:check"]
+depends = [":check:config", "//...:check"]
 
 [tasks."check:config"]
 description = "Check configuration formatting"
@@ -44,6 +47,7 @@ run = [
   { task = "//backend:format" },
   { task = "//crates:format" },
   { task = "//frontend:format" },
+  { task = "//providers/anilist:format" },
   { task = ":format:config" },
 ]
 
@@ -61,7 +65,7 @@ run = "lefthook install"
 
 [tasks.test]
 description = "Run the full test suite"
-depends = ["//backend:test", "//crates:test"]
+depends = ["//...:test"]
 
 [tasks.update]
 description = "Update project tools and dependencies"
@@ -72,6 +76,7 @@ run = [
     "//backend:update",
     "//crates:update",
     "//frontend:update",
+    "//providers/anilist:update",
   ] },
 ]
 
