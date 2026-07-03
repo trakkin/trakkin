@@ -1,0 +1,98 @@
+use std::{io, process::Stdio, time::Duration};
+
+use serde::Serialize;
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    process::{Child, Command},
+    time::timeout,
+};
+use tonic::{
+    Request,
+    transport::{Channel, Endpoint},
+};
+use trakkin_provider_sdk::{
+    Item, Launch, LaunchToken,
+    library::{LibraryServiceClient, ListItemsRequest},
+};
+
+use crate::error::Error;
+
+const START_TIMEOUT: Duration = Duration::from_secs(5);
+
+pub(crate) struct ProviderProcess {
+    child: Child,
+    client: ProviderClient,
+}
+
+#[derive(Clone)]
+pub(crate) struct ProviderClient {
+    library: LibraryServiceClient<Channel>,
+    token: LaunchToken,
+}
+
+impl ProviderProcess {
+    pub(crate) async fn start<S: Serialize>(command: &str, settings: &S) -> io::Result<Self> {
+        let mut secret = [0; 32];
+        getrandom::fill(&mut secret)?;
+        let launch = Launch {
+            token: hex::encode(secret),
+            settings,
+        };
+        let token = LaunchToken::new(&launch.token).map_err(io::Error::other)?;
+
+        let mut child = Command::new(command)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()?;
+        let address = timeout(START_TIMEOUT, exchange(&mut child, &launch)).await??;
+        let channel = Endpoint::from_shared(format!("http://{address}"))
+            .map_err(io::Error::other)?
+            .connect()
+            .await
+            .map_err(io::Error::other)?;
+        Ok(Self {
+            child,
+            client: ProviderClient {
+                library: LibraryServiceClient::new(channel),
+                token,
+            },
+        })
+    }
+
+    pub(crate) fn is_running(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    pub(crate) fn client(&self) -> ProviderClient {
+        self.client.clone()
+    }
+}
+
+impl ProviderClient {
+    pub(crate) async fn items(&mut self) -> Result<Vec<Item>, Error> {
+        let mut request = Request::new(ListItemsRequest {});
+        self.token.apply(&mut request);
+        let mut responses = self.library.list_items(request).await?.into_inner();
+        let mut items = Vec::new();
+        while let Some(response) = responses.message().await? {
+            items.extend(response.item);
+        }
+        Ok(items)
+    }
+}
+
+async fn exchange<S: Serialize>(child: &mut Child, launch: &Launch<S>) -> io::Result<String> {
+    let (Some(input), Some(output)) = (&mut child.stdin, &mut child.stdout) else {
+        return Err(io::ErrorKind::BrokenPipe.into());
+    };
+    let mut line = serde_json::to_vec(launch)?;
+    line.push(b'\n');
+    input.write_all(&line).await?;
+
+    let mut address = String::new();
+    if BufReader::new(output).read_line(&mut address).await? == 0 {
+        return Err(io::Error::other("it stopped before it was ready"));
+    }
+    Ok(address.trim_end().to_owned())
+}

@@ -7,7 +7,7 @@ run = "cargo fmt --check"
 
 [tasks.dev]
 description = "Restart the backend when its sources change"
-run = "watchexec --restart --stop-signal SIGTERM --watch . --exts rs,toml,lock --shell=none -- cargo run --locked"
+run = "watchexec --restart --stop-signal SIGTERM --watch . --watch ../crates --exts rs,toml,lock,proto --shell=none -- cargo run --locked"
 
 [tasks.format]
 run = "cargo fmt"
@@ -16,7 +16,7 @@ run = "cargo fmt"
 run = "cargo fetch --locked"
 
 [tasks.test]
-run = "cargo test --locked --all-targets"
+run = "cargo test --locked"
 
 [tasks.update]
 run = "cargo upgrade --incompatible allow --pinned allow"

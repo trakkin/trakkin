@@ -18,3 +18,5 @@ rustc-ice-*.txt
 
 frontend/.svelte-kit/
 frontend/build/
+
+.trakkin/

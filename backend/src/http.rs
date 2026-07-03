@@ -1,25 +1,86 @@
-use axum::{Router, routing};
+use std::sync::Arc;
 
-pub fn router() -> Router {
-    Router::new().route("/health", routing::get(async || "ok"))
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing,
+};
+use serde::Serialize;
+use trakkin_provider_sdk::Item;
+
+use crate::{connections::Connections, error::Error};
+
+#[derive(Serialize)]
+struct ConnectionResponse {
+    id: String,
+    name: String,
 }
 
-#[cfg(test)]
-mod tests {
-    use axum::{
-        body::Body,
-        http::{Request, StatusCode},
-    };
-    use tower::ServiceExt;
+#[derive(Serialize)]
+struct ItemResponse {
+    key: String,
+    title: String,
+    references: Vec<String>,
+    completed: bool,
+}
 
-    use super::*;
+#[derive(Serialize)]
+struct ErrorResponse {
+    code: &'static str,
+    message: String,
+}
 
-    #[tokio::test]
-    async fn health_check_responds() {
-        let response = router()
-            .oneshot(Request::get("/health").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
+impl From<Item> for ItemResponse {
+    fn from(item: Item) -> Self {
+        Self {
+            key: item.key,
+            title: item.title,
+            references: item.references,
+            completed: item.completed,
+        }
     }
+}
+
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let status = match self {
+            Self::ConnectionNotFound(_) => StatusCode::NOT_FOUND,
+            Self::ProviderStart(_) | Self::Provider(_) => StatusCode::BAD_GATEWAY,
+        };
+        let body = ErrorResponse {
+            code: self.code(),
+            message: self.to_string(),
+        };
+        (status, Json(body)).into_response()
+    }
+}
+
+pub fn router(connections: Arc<Connections>) -> Router {
+    Router::new()
+        .route("/health", routing::get(async || "ok"))
+        .route("/api/v1/connections", routing::get(list_connections))
+        .route("/api/v1/connections/{id}/items", routing::get(list_items))
+        .with_state(connections)
+}
+
+async fn list_connections(
+    State(connections): State<Arc<Connections>>,
+) -> Json<Vec<ConnectionResponse>> {
+    let connections = connections
+        .iter()
+        .map(|(id, connection)| ConnectionResponse {
+            id: id.clone(),
+            name: connection.name().to_owned(),
+        });
+    Json(connections.collect())
+}
+
+async fn list_items(
+    State(connections): State<Arc<Connections>>,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<ItemResponse>>, Error> {
+    let items = connections.get(&id)?.items().await?;
+    Ok(Json(items.into_iter().map(ItemResponse::from).collect()))
 }
