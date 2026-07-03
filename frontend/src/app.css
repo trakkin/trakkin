@@ -9,6 +9,7 @@
   --color-text: #f0f5f2;
   --color-muted: #8a958f;
   --color-accent: #b9f45b;
+  --color-danger: #ff827a;
 }
 
 @layer base {
