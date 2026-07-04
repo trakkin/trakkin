@@ -37,6 +37,8 @@
   "remoteEnv": {
     "PATH": "/home/vscode/.local/share/mise/shims:${containerEnv:PATH}"
   },
+  "workspaceMount": "source=${localWorkspaceFolder}/..,target=/workspaces,type=bind",
+  "workspaceFolder": "/workspaces/trakkin",
   "init": true,
   "remoteUser": "vscode",
   "updateContentCommand": "mise install --locked && mise run setup",

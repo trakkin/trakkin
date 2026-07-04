@@ -1,7 +1,7 @@
 monorepo_root = true
 
 [monorepo]
-config_roots = ["backend", "crates", "frontend", "providers/anilist"]
+config_roots = ["backend", "crates", "frontend"]
 
 [settings]
 lockfile = true
@@ -47,7 +47,6 @@ run = [
   { task = "//backend:format" },
   { task = "//crates:format" },
   { task = "//frontend:format" },
-  { task = "//providers/anilist:format" },
   { task = ":format:config" },
 ]
 
@@ -76,7 +75,6 @@ run = [
     "//backend:update",
     "//crates:update",
     "//frontend:update",
-    "//providers/anilist:update",
   ] },
 ]
 

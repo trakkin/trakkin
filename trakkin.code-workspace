@@ -13,7 +13,12 @@
   },
   "folders": [
     {
+      "name": "trakkin",
       "path": ".",
+    },
+    {
+      "name": "trakkin-providers",
+      "path": "../trakkin-providers",
     },
   ],
   "launch": {
@@ -28,12 +33,12 @@
       {
         "args": [],
         "cargo": {
-          "args": ["build", "--manifest-path", "${workspaceFolder}/backend/Cargo.toml", "--locked"],
+          "args": ["build", "--manifest-path", "${workspaceFolder:trakkin}/backend/Cargo.toml", "--locked"],
           "env": {
             "CARGO_PROFILE_DEV_DEBUG": "2",
           },
         },
-        "cwd": "${workspaceFolder}",
+        "cwd": "${workspaceFolder:trakkin}",
         "name": "Debug: Backend",
         "request": "launch",
         "type": "lldb",
@@ -44,7 +49,7 @@
         "request": "launch",
         "type": "chrome",
         "url": "http://localhost:5173",
-        "webRoot": "${workspaceFolder}/frontend",
+        "webRoot": "${workspaceFolder:trakkin}/frontend",
       },
     ],
     "version": "0.2.0",
@@ -70,7 +75,7 @@
     "rust-analyzer.linkedProjects": [
       "${workspaceFolder}/backend/Cargo.toml",
       "${workspaceFolder}/crates/Cargo.toml",
-      "${workspaceFolder}/providers/anilist/Cargo.toml",
+      "${workspaceFolder}/../trakkin-providers/providers/anilist/Cargo.toml",
     ],
     "svelte.enable-ts-plugin": true,
     "typescript.preferences.importModuleSpecifier": "non-relative",
@@ -88,7 +93,7 @@
         "command": "mise",
         "label": "Dev: Backend",
         "options": {
-          "cwd": "${workspaceFolder}",
+          "cwd": "${workspaceFolder:trakkin}",
         },
         "presentation": {
           "group": "dev",
@@ -103,7 +108,7 @@
         "isBackground": true,
         "label": "Dev: Frontend",
         "options": {
-          "cwd": "${workspaceFolder}",
+          "cwd": "${workspaceFolder:trakkin}",
           "env": {
             "NO_COLOR": "1",
           },
@@ -128,6 +133,29 @@
           },
         },
         "type": "process",
+      },
+      {
+        "args": ["run", "build"],
+        "command": "mise",
+        "group": "build",
+        "label": "Build: Providers",
+        "options": {
+          "cwd": "${workspaceFolder:trakkin-providers}",
+        },
+        "problemMatcher": [],
+        "type": "process",
+      },
+      {
+        "command": "set -e; for dir in . ../trakkin-providers; do [ -f \"$dir/.config/mise.toml\" ] || continue; mise -C \"$dir\" install --locked; mise -C \"$dir\" run setup; done",
+        "label": "Setup: Repositories",
+        "options": {
+          "cwd": "${workspaceFolder:trakkin}",
+        },
+        "problemMatcher": [],
+        "runOptions": {
+          "runOn": "folderOpen",
+        },
+        "type": "shell",
       },
     ],
     "version": "2.0.0",
