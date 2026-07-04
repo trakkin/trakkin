@@ -9,6 +9,11 @@ export default defineConfig({
     sveltekit({
       adapter: adapter({ fallback: "index.html" }),
       alias: { $: "./src" },
+      typescript: {
+        config: (config) => {
+          config.compilerOptions.paths["$/*"].push("./types/src/*");
+        },
+      },
       compilerOptions: { runes: true },
     }),
   ],

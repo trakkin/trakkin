@@ -1,7 +1,7 @@
 <script lang="ts">
 import { listConnections } from "$/lib/api";
 import Notice from "$/lib/components/Notice.svelte";
-import { resolve } from "$app/paths";
+import Sources from "$/routes/Sources.svelte";
 </script>
 
 <svelte:head>
@@ -12,18 +12,16 @@ import { resolve } from "$app/paths";
 {#await listConnections()}
   <p class="text-muted">Loading&hellip;</p>
 {:then connections}
-  <ul class="divide-y divide-line rounded-md border border-line bg-panel">
-    {#each connections as { id, name } (id)}
-      <li>
-        <a
-          href={resolve("/connections/[id]", { id })}
-          class="block px-4 py-3 hover:text-accent">{name}</a
-        >
-      </li>
+  <div class="grid gap-6">
+    {#each connections as connection (connection.id)}
+      <section>
+        <h2 class="mb-2 font-medium">{connection.name}</h2>
+        <Sources {connection} />
+      </section>
     {:else}
-      <li class="px-4 py-3 text-muted">No libraries are connected yet.</li>
+      <p class="text-muted">No libraries are connected yet.</p>
     {/each}
-  </ul>
+  </div>
 {:catch error}
   <Notice>{error.message}</Notice>
 {/await}

@@ -3,7 +3,13 @@ syntax = "proto3";
 package trakkin.library.v1;
 
 service LibraryService {
+  rpc ListSources(ListSourcesRequest) returns (ListSourcesResponse);
   rpc ListItems(ListItemsRequest) returns (stream ListItemsResponse);
+}
+
+message Source {
+  string key = 1;
+  string name = 2;
 }
 
 message Item {
@@ -13,7 +19,15 @@ message Item {
   bool completed = 4;
 }
 
-message ListItemsRequest {}
+message ListSourcesRequest {}
+
+message ListSourcesResponse {
+  repeated Source sources = 1;
+}
+
+message ListItemsRequest {
+  string source = 1;
+}
 
 message ListItemsResponse {
   Item item = 1;

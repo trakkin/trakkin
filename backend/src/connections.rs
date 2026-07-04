@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, fs, io, path::Path};
 
 use serde::Deserialize;
 use tokio::sync::Mutex;
-use trakkin_provider_sdk::Item;
+use trakkin_provider_sdk::{Item, Source};
 
 use crate::{
     error::Error,
@@ -67,8 +67,12 @@ impl Connection {
         &self.configuration.name
     }
 
-    pub async fn items(&self) -> Result<Vec<Item>, Error> {
-        self.provider().await?.items().await
+    pub async fn sources(&self) -> Result<Vec<Source>, Error> {
+        self.provider().await?.sources().await
+    }
+
+    pub async fn items(&self, source: String) -> Result<Vec<Item>, Error> {
+        self.provider().await?.items(source).await
     }
 
     async fn provider(&self) -> Result<ProviderClient, Error> {

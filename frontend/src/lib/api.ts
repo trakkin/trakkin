@@ -3,6 +3,11 @@ export type Connection = {
   name: string;
 };
 
+export type Source = {
+  key: string;
+  name: string;
+};
+
 export type Item = {
   key: string;
   title: string;
@@ -23,6 +28,10 @@ export function listConnections() {
   return get<Connection[]>("/connections");
 }
 
-export function listItems(connection: string) {
-  return get<Item[]>(`/connections/${encodeURIComponent(connection)}/items`);
+export function listSources(connection: string) {
+  return get<Source[]>(`/connections/${encodeURIComponent(connection)}/sources`);
+}
+
+export function listItems(connection: string, source: string) {
+  return get<Item[]>(`/connections/${encodeURIComponent(connection)}/sources/${encodeURIComponent(source)}/items`);
 }

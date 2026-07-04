@@ -11,8 +11,8 @@ use tonic::{
     transport::{Channel, Endpoint},
 };
 use trakkin_provider_sdk::{
-    Item, Launch, LaunchToken,
-    library::{LibraryServiceClient, ListItemsRequest},
+    Item, Launch, LaunchToken, Source,
+    library::{LibraryServiceClient, ListItemsRequest, ListSourcesRequest},
 };
 
 use crate::error::Error;
@@ -70,15 +70,30 @@ impl ProviderProcess {
 }
 
 impl ProviderClient {
-    pub(crate) async fn items(&mut self) -> Result<Vec<Item>, Error> {
-        let mut request = Request::new(ListItemsRequest {});
-        self.token.apply(&mut request);
+    pub(crate) async fn sources(&mut self) -> Result<Vec<Source>, Error> {
+        let request = self.request(ListSourcesRequest {});
+        Ok(self
+            .library
+            .list_sources(request)
+            .await?
+            .into_inner()
+            .sources)
+    }
+
+    pub(crate) async fn items(&mut self, source: String) -> Result<Vec<Item>, Error> {
+        let request = self.request(ListItemsRequest { source });
         let mut responses = self.library.list_items(request).await?.into_inner();
         let mut items = Vec::new();
         while let Some(response) = responses.message().await? {
             items.extend(response.item);
         }
         Ok(items)
+    }
+
+    fn request<T>(&self, message: T) -> Request<T> {
+        let mut request = Request::new(message);
+        self.token.apply(&mut request);
+        request
     }
 }
 

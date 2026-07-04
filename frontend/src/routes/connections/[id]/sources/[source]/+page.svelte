@@ -1,17 +1,17 @@
 <script lang="ts">
-import { listConnections, listItems } from "$/lib/api";
+import { listItems, listSources } from "$/lib/api";
 import Notice from "$/lib/components/Notice.svelte";
+import type { PageProps as Props } from "$/routes/connections/[id]/sources/[source]/$types";
 import Check from "@lucide/svelte/icons/check";
-import type { PageProps as Props } from "./$types";
 
 let { params }: Props = $props();
 
-async function load(id: string) {
-  const [connections, items] = await Promise.all([listConnections(), listItems(id)]);
-  return { name: connections.find((connection) => connection.id === id)?.name ?? id, items };
+async function load({ id, source }: typeof params) {
+  const [sources, items] = await Promise.all([listSources(id), listItems(id, source)]);
+  return { name: sources.find(({ key }) => key === source)?.name ?? source, items };
 }
 
-const library = $derived(load(params.id));
+const library = $derived(load(params));
 </script>
 
 <svelte:head>
