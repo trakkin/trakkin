@@ -76,6 +76,7 @@
       "${workspaceFolder}/backend/Cargo.toml",
       "${workspaceFolder}/crates/Cargo.toml",
       "${workspaceFolder}/../trakkin-providers/providers/anilist/Cargo.toml",
+      "${workspaceFolder}/../trakkin-providers/providers/plex/Cargo.toml",
     ],
     "svelte.enable-ts-plugin": true,
     "typescript.preferences.importModuleSpecifier": "non-relative",
