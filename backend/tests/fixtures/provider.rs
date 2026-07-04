@@ -8,7 +8,16 @@ use trakkin_provider_sdk::{
 
 #[derive(Deserialize)]
 struct Settings {
-    sources: BTreeMap<String, Vec<String>>,
+    sources: BTreeMap<String, Vec<Film>>,
+}
+
+#[derive(Clone, Deserialize)]
+struct Film {
+    title: String,
+    #[serde(default)]
+    references: Vec<String>,
+    #[serde(default)]
+    completed: bool,
 }
 
 #[async_trait]
@@ -25,22 +34,19 @@ impl LibraryProvider for Settings {
     }
 
     async fn list_items(&self, source: &str) -> Result<ItemStream, Status> {
-        let (_, titles) = self
+        let (_, films) = self
             .sources
             .iter()
             .find(|(name, _)| name.to_lowercase() == source)
             .ok_or_else(|| Status::not_found("this library no longer exists"))?;
-        let items: Vec<_> = titles
-            .iter()
-            .map(|title| {
-                Ok(Item {
-                    key: title.to_lowercase(),
-                    title: title.clone(),
-                    completed: true,
-                    ..Default::default()
-                })
+        let items = films.clone().into_iter().map(|film| {
+            Ok(Item {
+                key: film.title.to_lowercase(),
+                title: film.title,
+                references: film.references,
+                completed: film.completed,
             })
-            .collect();
+        });
         Ok(Box::pin(iter(items)))
     }
 }

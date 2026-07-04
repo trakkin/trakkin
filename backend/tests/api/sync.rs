@@ -1,0 +1,45 @@
+use serde_json::json;
+
+use crate::support::App;
+
+#[tokio::test]
+async fn previews_the_changes_between_two_libraries() {
+    let app = App::new(
+        r#"
+        [server]
+        name = "Server"
+        command = "FIXTURE"
+        settings.sources.Films = [
+            { title = "Paprika", references = ["com.imdb://title/tt0851578"], completed = true },
+            { title = "Home video", completed = true },
+        ]
+
+        [tracker]
+        name = "Tracker"
+        command = "FIXTURE"
+        settings.sources.Anime = [{ title = "Papurika", references = ["co.anilist://media/1943"] }]
+    "#,
+    );
+    let request = json!({
+        "source": { "connection": "server", "source": "films" },
+        "destination": { "connection": "tracker", "source": "anime" },
+    });
+
+    let (status, plan) = app.post("/api/v1/sync/preview", &request).await;
+    assert_eq!(status, 200, "{plan}");
+    assert_eq!(plan["changes"], json!([]));
+    assert_eq!(plan["unmatched"].as_array().unwrap().len(), 2);
+
+    app.write(
+        "mappings.trk",
+        "com.imdb://title/tt0851578 <=> co.anilist://media/1943",
+    );
+    let (_, plan) = app.post("/api/v1/sync/preview", &request).await;
+    assert_eq!(plan["changes"][0]["item"]["title"], "Paprika");
+    assert_eq!(plan["changes"][0]["destination"]["title"], "Papurika");
+    assert_eq!(plan["unmatched"][0]["title"], "Home video");
+
+    app.write("mappings.trk", "not a mapping");
+    let (status, body) = app.post("/api/v1/sync/preview", &request).await;
+    assert_eq!((status, &body["code"]), (422, &json!("invalid_mappings")));
+}

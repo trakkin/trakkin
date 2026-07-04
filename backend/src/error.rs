@@ -2,10 +2,14 @@ use std::io;
 
 use trakkin_provider_sdk::{Code, Status};
 
+use crate::mappings::MappingError;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("connection `{0}` does not exist")]
     ConnectionNotFound(String),
+    #[error(transparent)]
+    Mappings(#[from] MappingError),
     #[error("the provider did not start: {0}")]
     ProviderStart(#[from] io::Error),
     #[error("{}", .0.message())]
@@ -16,6 +20,7 @@ impl Error {
     pub fn code(&self) -> &'static str {
         match self {
             Self::ConnectionNotFound(_) => "connection_not_found",
+            Self::Mappings(_) => "invalid_mappings",
             Self::ProviderStart(_) => "provider_unavailable",
             Self::Provider(status) => match status.code() {
                 Code::NotFound => "source_not_found",

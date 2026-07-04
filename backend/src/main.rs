@@ -7,7 +7,7 @@ use tokio::{
         unix::{SignalKind, signal},
     },
 };
-use trakkin::{connections::Connections, http};
+use trakkin::{Application, http};
 
 const DEFAULT_ADDRESS: &str = "127.0.0.1:8725";
 const DEFAULT_DATA_DIRECTORY: &str = ".trakkin";
@@ -23,12 +23,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let data_directory: PathBuf = env::var_os("TRAKKIN_APP_DATA_DIR")
         .unwrap_or_else(|| DEFAULT_DATA_DIRECTORY.into())
         .into();
-    let connections = Arc::new(Connections::load(&data_directory)?);
+    let application = Arc::new(Application::new(data_directory)?);
 
     let listener = TcpListener::bind(address).await?;
     tracing::info!(address = %listener.local_addr()?, "listening");
 
-    axum::serve(listener, http::router(connections))
+    axum::serve(listener, http::router(application))
         .with_graceful_shutdown(stop_signal()?)
         .await?;
     Ok(())

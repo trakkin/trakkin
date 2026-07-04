@@ -7,10 +7,15 @@ use axum::{
     response::{IntoResponse, Response},
     routing,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use trakkin_provider_sdk::{Code, Item, Source};
 
-use crate::{connections::Connections, error::Error};
+use crate::{
+    Application,
+    error::Error,
+    mappings::Mappings,
+    sync::{self, Change, Plan},
+};
 
 #[derive(Serialize)]
 struct ConnectionResponse {
@@ -30,6 +35,32 @@ struct ItemResponse {
     title: String,
     references: Vec<String>,
     completed: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreviewRequest {
+    source: Library,
+    destination: Library,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Library {
+    connection: String,
+    source: String,
+}
+
+#[derive(Serialize)]
+struct PlanResponse {
+    changes: Vec<ChangeResponse>,
+    unmatched: Vec<ItemResponse>,
+}
+
+#[derive(Serialize)]
+struct ChangeResponse {
+    item: ItemResponse,
+    destination: ItemResponse,
 }
 
 #[derive(Serialize)]
@@ -58,11 +89,30 @@ impl From<Item> for ItemResponse {
     }
 }
 
+impl From<Plan> for PlanResponse {
+    fn from(plan: Plan) -> Self {
+        Self {
+            changes: plan.changes.into_iter().map(Into::into).collect(),
+            unmatched: plan.unmatched.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<Change> for ChangeResponse {
+    fn from(change: Change) -> Self {
+        Self {
+            item: change.item.into(),
+            destination: change.destination.into(),
+        }
+    }
+}
+
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let status = match &self {
             Self::ConnectionNotFound(_) => StatusCode::NOT_FOUND,
             Self::Provider(status) if status.code() == Code::NotFound => StatusCode::NOT_FOUND,
+            Self::Mappings(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::ProviderStart(_) | Self::Provider(_) => StatusCode::BAD_GATEWAY,
         };
         let body = ErrorResponse {
@@ -73,7 +123,7 @@ impl IntoResponse for Error {
     }
 }
 
-pub fn router(connections: Arc<Connections>) -> Router {
+pub fn router(application: Arc<Application>) -> Router {
     Router::new()
         .route("/health", routing::get(async || "ok"))
         .route("/api/v1/connections", routing::get(list_connections))
@@ -85,13 +135,15 @@ pub fn router(connections: Arc<Connections>) -> Router {
             "/api/v1/connections/{id}/sources/{source}/items",
             routing::get(list_items),
         )
-        .with_state(connections)
+        .route("/api/v1/sync/preview", routing::post(preview))
+        .with_state(application)
 }
 
 async fn list_connections(
-    State(connections): State<Arc<Connections>>,
+    State(application): State<Arc<Application>>,
 ) -> Json<Vec<ConnectionResponse>> {
-    let connections = connections
+    let connections = application
+        .connections
         .iter()
         .map(|(id, connection)| ConnectionResponse {
             id: id.clone(),
@@ -101,19 +153,39 @@ async fn list_connections(
 }
 
 async fn list_sources(
-    State(connections): State<Arc<Connections>>,
+    State(application): State<Arc<Application>>,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<SourceResponse>>, Error> {
-    let sources = connections.get(&id)?.sources().await?;
+    let sources = application.connections.get(&id)?.sources().await?;
     Ok(Json(
         sources.into_iter().map(SourceResponse::from).collect(),
     ))
 }
 
 async fn list_items(
-    State(connections): State<Arc<Connections>>,
+    State(application): State<Arc<Application>>,
     Path((id, source)): Path<(String, String)>,
 ) -> Result<Json<Vec<ItemResponse>>, Error> {
-    let items = connections.get(&id)?.items(source).await?;
+    let items = application.connections.get(&id)?.items(source).await?;
     Ok(Json(items.into_iter().map(ItemResponse::from).collect()))
+}
+
+async fn preview(
+    State(application): State<Arc<Application>>,
+    Json(request): Json<PreviewRequest>,
+) -> Result<Json<PlanResponse>, Error> {
+    let mappings = Mappings::load(&application.data_directory)?;
+    let (items, destinations) = tokio::try_join!(
+        items(&application, request.source),
+        items(&application, request.destination),
+    )?;
+    Ok(Json(sync::plan(items, &destinations, &mappings).into()))
+}
+
+async fn items(application: &Application, library: Library) -> Result<Vec<Item>, Error> {
+    application
+        .connections
+        .get(&library.connection)?
+        .items(library.source)
+        .await
 }

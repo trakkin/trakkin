@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, fs, io, path::Path};
+use std::{collections::BTreeMap, io, path::Path};
 
 use serde::Deserialize;
 use tokio::sync::Mutex;
@@ -6,6 +6,7 @@ use trakkin_provider_sdk::{Item, Source};
 
 use crate::{
     error::Error,
+    files,
     provider::{ProviderClient, ProviderProcess},
 };
 
@@ -35,11 +36,7 @@ pub enum LoadError {
 
 impl Connections {
     pub fn load(data_directory: &Path) -> Result<Self, LoadError> {
-        let text = match fs::read_to_string(data_directory.join("connections.toml")) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
-            Err(error) => return Err(error.into()),
-        };
+        let text = files::read_or_empty(&data_directory.join("connections.toml"))?;
         let configurations: BTreeMap<String, Configuration> = toml::from_str(&text)?;
         let connections = configurations.into_iter().map(|(id, configuration)| {
             let connection = Connection {
