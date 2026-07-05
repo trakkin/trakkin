@@ -15,8 +15,18 @@ export type Item = {
   completed: boolean;
 };
 
-async function get<T>(path: string): Promise<T> {
-  const response = await fetch(`/api/v1${path}`);
+export type Library = {
+  connection: string;
+  source: string;
+};
+
+export type Plan = {
+  changes: { item: Item; destination: Item }[];
+  unmatched: Item[];
+};
+
+async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const response = await fetch(`/api/v1${path}`, options);
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     throw new Error(body?.message ?? `The request failed with status ${response.status}`);
@@ -25,13 +35,21 @@ async function get<T>(path: string): Promise<T> {
 }
 
 export function listConnections() {
-  return get<Connection[]>("/connections");
+  return request<Connection[]>("/connections");
 }
 
 export function listSources(connection: string) {
-  return get<Source[]>(`/connections/${encodeURIComponent(connection)}/sources`);
+  return request<Source[]>(`/connections/${encodeURIComponent(connection)}/sources`);
 }
 
 export function listItems(connection: string, source: string) {
-  return get<Item[]>(`/connections/${encodeURIComponent(connection)}/sources/${encodeURIComponent(source)}/items`);
+  return request<Item[]>(`/connections/${encodeURIComponent(connection)}/sources/${encodeURIComponent(source)}/items`);
+}
+
+export function previewSync(source: Library, destination: Library) {
+  return request<Plan>("/sync/preview", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ source, destination }),
+  });
 }
