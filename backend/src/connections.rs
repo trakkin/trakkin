@@ -72,6 +72,10 @@ impl Connection {
         self.provider().await?.items(source).await
     }
 
+    pub async fn complete_item(&self, source: String, key: String) -> Result<(), Error> {
+        self.provider().await?.complete_item(source, key).await
+    }
+
     async fn provider(&self) -> Result<ProviderClient, Error> {
         let mut process = self.process.lock().await;
         if let Some(process) = process.as_mut()

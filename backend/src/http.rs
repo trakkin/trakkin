@@ -7,14 +7,13 @@ use axum::{
     response::{IntoResponse, Response},
     routing,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use trakkin_provider_sdk::{Code, Item, Source};
 
 use crate::{
     Application,
     error::Error,
-    mappings::Mappings,
-    sync::{self, Change, Plan},
+    sync::{self, Change, Plan, Route, Run, Write},
 };
 
 #[derive(Serialize)]
@@ -37,20 +36,6 @@ struct ItemResponse {
     completed: bool,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PreviewRequest {
-    source: Library,
-    destination: Library,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Library {
-    connection: String,
-    source: String,
-}
-
 #[derive(Serialize)]
 struct PlanResponse {
     changes: Vec<ChangeResponse>,
@@ -61,6 +46,19 @@ struct PlanResponse {
 struct ChangeResponse {
     item: ItemResponse,
     destination: ItemResponse,
+}
+
+#[derive(Serialize)]
+struct RunResponse {
+    writes: Vec<WriteResponse>,
+    unmatched: Vec<ItemResponse>,
+}
+
+#[derive(Serialize)]
+struct WriteResponse {
+    #[serde(flatten)]
+    change: ChangeResponse,
+    error: Option<ErrorResponse>,
 }
 
 #[derive(Serialize)]
@@ -107,6 +105,33 @@ impl From<Change> for ChangeResponse {
     }
 }
 
+impl From<Run> for RunResponse {
+    fn from(run: Run) -> Self {
+        Self {
+            writes: run.writes.into_iter().map(Into::into).collect(),
+            unmatched: run.unmatched.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<Write> for WriteResponse {
+    fn from(write: Write) -> Self {
+        Self {
+            change: write.change.into(),
+            error: write.error.as_ref().map(Into::into),
+        }
+    }
+}
+
+impl From<&Error> for ErrorResponse {
+    fn from(error: &Error) -> Self {
+        Self {
+            code: error.code(),
+            message: error.to_string(),
+        }
+    }
+}
+
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let status = match &self {
@@ -115,11 +140,7 @@ impl IntoResponse for Error {
             Self::Mappings(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::ProviderStart(_) | Self::Provider(_) => StatusCode::BAD_GATEWAY,
         };
-        let body = ErrorResponse {
-            code: self.code(),
-            message: self.to_string(),
-        };
-        (status, Json(body)).into_response()
+        (status, Json(ErrorResponse::from(&self))).into_response()
     }
 }
 
@@ -135,7 +156,8 @@ pub fn router(application: Arc<Application>) -> Router {
             "/api/v1/connections/{id}/sources/{source}/items",
             routing::get(list_items),
         )
-        .route("/api/v1/sync/preview", routing::post(preview))
+        .route("/api/v1/sync/preview", routing::post(preview_sync))
+        .route("/api/v1/sync/runs", routing::post(run_sync))
         .with_state(application)
 }
 
@@ -170,22 +192,16 @@ async fn list_items(
     Ok(Json(items.into_iter().map(ItemResponse::from).collect()))
 }
 
-async fn preview(
+async fn preview_sync(
     State(application): State<Arc<Application>>,
-    Json(request): Json<PreviewRequest>,
+    Json(route): Json<Route>,
 ) -> Result<Json<PlanResponse>, Error> {
-    let mappings = Mappings::load(&application.data_directory)?;
-    let (items, destinations) = tokio::try_join!(
-        items(&application, request.source),
-        items(&application, request.destination),
-    )?;
-    Ok(Json(sync::plan(items, &destinations, &mappings).into()))
+    Ok(Json(sync::preview(&application, route).await?.into()))
 }
 
-async fn items(application: &Application, library: Library) -> Result<Vec<Item>, Error> {
-    application
-        .connections
-        .get(&library.connection)?
-        .items(library.source)
-        .await
+async fn run_sync(
+    State(application): State<Arc<Application>>,
+    Json(route): Json<Route>,
+) -> Result<Json<RunResponse>, Error> {
+    Ok(Json(sync::run(&application, route).await?.into()))
 }

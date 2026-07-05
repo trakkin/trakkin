@@ -43,3 +43,43 @@ async fn previews_the_changes_between_two_libraries() {
     let (status, body) = app.post("/api/v1/sync/preview", &request).await;
     assert_eq!((status, &body["code"]), (422, &json!("invalid_mappings")));
 }
+
+#[tokio::test]
+async fn a_run_reports_every_write() {
+    let app = App::new(
+        r#"
+        [server]
+        name = "Server"
+        command = "FIXTURE"
+        settings.sources.Films = [
+            { title = "Paprika", references = ["com.imdb://title/tt0851578"], completed = true },
+            { title = "Perfect Blue", references = ["com.imdb://title/tt0156887"], completed = true },
+        ]
+
+        [tracker]
+        name = "Tracker"
+        command = "FIXTURE"
+        settings.sources.Films = [
+            { title = "Paprika", references = ["com.imdb://title/tt0851578"], read_only = true },
+            { title = "Perfect Blue", references = ["com.imdb://title/tt0156887"] },
+        ]
+    "#,
+    );
+    let request = json!({
+        "source": { "connection": "server", "source": "films" },
+        "destination": { "connection": "tracker", "source": "films" },
+    });
+
+    let (status, run) = app.post("/api/v1/sync/runs", &request).await;
+    assert_eq!(status, 200, "{run}");
+    assert_eq!(run["writes"][0]["item"]["title"], "Paprika");
+    assert_eq!(run["writes"][0]["error"]["code"], "provider_unsupported");
+    assert_eq!(run["writes"][1]["item"]["title"], "Perfect Blue");
+    assert_eq!(run["writes"][1]["error"], json!(null));
+
+    let (_, items) = app
+        .get("/api/v1/connections/tracker/sources/films/items")
+        .await;
+    assert_eq!(items[0]["completed"], false);
+    assert_eq!(items[1]["completed"], true);
+}

@@ -8,7 +8,8 @@ mod wire {
 }
 
 pub use wire::{
-    Item, ListItemsRequest, ListItemsResponse, ListSourcesRequest, ListSourcesResponse, Source,
+    CompleteItemRequest, CompleteItemResponse, Item, ListItemsRequest, ListItemsResponse,
+    ListSourcesRequest, ListSourcesResponse, Source,
     library_service_client::LibraryServiceClient,
     library_service_server::{LibraryService, LibraryServiceServer},
 };
@@ -20,6 +21,10 @@ pub trait LibraryProvider: Send + Sync + 'static {
     async fn list_sources(&self) -> Result<Vec<Source>, Status>;
 
     async fn list_items(&self, source: &str) -> Result<ItemStream, Status>;
+
+    async fn complete_item(&self, _source: &str, _key: &str) -> Result<(), Status> {
+        Err(Status::unimplemented("this library is read-only"))
+    }
 }
 
 pub(crate) struct Service<T>(pub(crate) T);
@@ -44,5 +49,14 @@ impl<T: LibraryProvider> LibraryService for Service<T> {
         Ok(Response::new(Box::pin(
             items.map(|item| Ok(ListItemsResponse { item: Some(item?) })),
         )))
+    }
+
+    async fn complete_item(
+        &self,
+        request: Request<CompleteItemRequest>,
+    ) -> Result<Response<CompleteItemResponse>, Status> {
+        let CompleteItemRequest { source, key } = request.into_inner();
+        self.0.complete_item(&source, &key).await?;
+        Ok(Response::new(CompleteItemResponse {}))
     }
 }

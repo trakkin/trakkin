@@ -5,6 +5,7 @@ package trakkin.library.v1;
 service LibraryService {
   rpc ListSources(ListSourcesRequest) returns (ListSourcesResponse);
   rpc ListItems(ListItemsRequest) returns (stream ListItemsResponse);
+  rpc CompleteItem(CompleteItemRequest) returns (CompleteItemResponse);
 }
 
 message Source {
@@ -32,3 +33,10 @@ message ListItemsRequest {
 message ListItemsResponse {
   Item item = 1;
 }
+
+message CompleteItemRequest {
+  string source = 1;
+  string key = 2;
+}
+
+message CompleteItemResponse {}

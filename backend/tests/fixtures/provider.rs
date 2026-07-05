@@ -1,4 +1,8 @@
-use std::{collections::BTreeMap, process::ExitCode};
+use std::{
+    collections::BTreeMap,
+    process::ExitCode,
+    sync::{Mutex, MutexGuard},
+};
 
 use serde::Deserialize;
 use tokio_stream::iter;
@@ -11,6 +15,8 @@ struct Settings {
     sources: BTreeMap<String, Vec<Film>>,
 }
 
+struct Shelf(Mutex<Settings>);
+
 #[derive(Clone, Deserialize)]
 struct Film {
     title: String,
@@ -18,15 +24,34 @@ struct Film {
     references: Vec<String>,
     #[serde(default)]
     completed: bool,
+    #[serde(default)]
+    read_only: bool,
+}
+
+impl Settings {
+    fn films(&mut self, source: &str) -> Result<&mut Vec<Film>, Status> {
+        self.sources
+            .iter_mut()
+            .find(|(name, _)| name.to_lowercase() == source)
+            .map(|(_, films)| films)
+            .ok_or_else(|| Status::not_found("this library no longer exists"))
+    }
+}
+
+impl Shelf {
+    fn settings(&self) -> MutexGuard<'_, Settings> {
+        self.0.lock().unwrap()
+    }
 }
 
 #[async_trait]
-impl LibraryProvider for Settings {
+impl LibraryProvider for Shelf {
     async fn list_sources(&self) -> Result<Vec<Source>, Status> {
-        if self.sources.is_empty() {
+        let settings = self.settings();
+        if settings.sources.is_empty() {
             return Err(Status::unauthenticated("sign in again"));
         }
-        let sources = self.sources.keys().map(|name| Source {
+        let sources = settings.sources.keys().map(|name| Source {
             key: name.to_lowercase(),
             name: name.clone(),
         });
@@ -34,12 +59,8 @@ impl LibraryProvider for Settings {
     }
 
     async fn list_items(&self, source: &str) -> Result<ItemStream, Status> {
-        let (_, films) = self
-            .sources
-            .iter()
-            .find(|(name, _)| name.to_lowercase() == source)
-            .ok_or_else(|| Status::not_found("this library no longer exists"))?;
-        let items = films.clone().into_iter().map(|film| {
+        let films = self.settings().films(source)?.clone();
+        let items = films.into_iter().map(|film| {
             Ok(Item {
                 key: film.title.to_lowercase(),
                 title: film.title,
@@ -49,9 +70,23 @@ impl LibraryProvider for Settings {
         });
         Ok(Box::pin(iter(items)))
     }
+
+    async fn complete_item(&self, source: &str, key: &str) -> Result<(), Status> {
+        let mut settings = self.settings();
+        let film = settings
+            .films(source)?
+            .iter_mut()
+            .find(|film| film.title.to_lowercase() == key)
+            .ok_or_else(|| Status::not_found("this film no longer exists"))?;
+        if film.read_only {
+            return Err(Status::unimplemented("this film cannot change"));
+        }
+        film.completed = true;
+        Ok(())
+    }
 }
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    run_provider(|settings: Settings| Ok(settings)).await
+    run_provider(|settings| Ok(Shelf(Mutex::new(settings)))).await
 }

@@ -57,7 +57,7 @@ async fn reports_what_went_wrong_with_a_connection() {
     "#,
     );
     for (path, status, code) in [
-        ("shelf/sources/films/items", 404, "source_not_found"),
+        ("shelf/sources/films/items", 404, "not_found"),
         ("signed-out/sources", 502, "provider_authentication_failed"),
         ("misconfigured/sources", 502, "provider_unavailable"),
         ("missing/sources", 502, "provider_unavailable"),

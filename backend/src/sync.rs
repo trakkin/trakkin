@@ -1,8 +1,23 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::Deserialize;
 use trakkin_provider_sdk::Item;
 
-use crate::mappings::Mappings;
+use crate::{Application, error::Error, mappings::Mappings};
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Library {
+    pub connection: String,
+    pub source: String,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Route {
+    pub source: Library,
+    pub destination: Library,
+}
 
 pub struct Plan {
     pub changes: Vec<Change>,
@@ -14,7 +29,52 @@ pub struct Change {
     pub destination: Item,
 }
 
-pub fn plan(items: Vec<Item>, destinations: &[Item], mappings: &Mappings) -> Plan {
+pub struct Run {
+    pub writes: Vec<Write>,
+    pub unmatched: Vec<Item>,
+}
+
+pub struct Write {
+    pub change: Change,
+    pub error: Option<Error>,
+}
+
+pub async fn preview(application: &Application, route: Route) -> Result<Plan, Error> {
+    let mappings = Mappings::load(&application.data_directory)?;
+    let (items, destinations) = tokio::try_join!(
+        items(application, route.source),
+        items(application, route.destination),
+    )?;
+    Ok(plan(items, &destinations, &mappings))
+}
+
+pub async fn run(application: &Application, route: Route) -> Result<Run, Error> {
+    let Library { connection, source } = route.destination.clone();
+    let connection = application.connections.get(&connection)?;
+    let plan = preview(application, route).await?;
+    let mut writes = Vec::new();
+    for change in plan.changes {
+        let error = connection
+            .complete_item(source.clone(), change.destination.key.clone())
+            .await
+            .err();
+        writes.push(Write { change, error });
+    }
+    Ok(Run {
+        writes,
+        unmatched: plan.unmatched,
+    })
+}
+
+async fn items(application: &Application, library: Library) -> Result<Vec<Item>, Error> {
+    application
+        .connections
+        .get(&library.connection)?
+        .items(library.source)
+        .await
+}
+
+fn plan(items: Vec<Item>, destinations: &[Item], mappings: &Mappings) -> Plan {
     let mut by_reference: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (index, item) in destinations.iter().enumerate() {
         for reference in &item.references {
