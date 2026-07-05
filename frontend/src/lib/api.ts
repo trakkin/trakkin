@@ -20,8 +20,27 @@ export type Library = {
   source: string;
 };
 
+export type Route = {
+  source: Library;
+  destination: Library;
+};
+
+export type Change = {
+  item: Item;
+  destination: Item;
+};
+
 export type Plan = {
-  changes: { item: Item; destination: Item }[];
+  changes: Change[];
+  unmatched: Item[];
+};
+
+export type Write = Change & {
+  error: { code: string; message: string } | null;
+};
+
+export type Run = {
+  writes: Write[];
   unmatched: Item[];
 };
 
@@ -46,10 +65,18 @@ export function listItems(connection: string, source: string) {
   return request<Item[]>(`/connections/${encodeURIComponent(connection)}/sources/${encodeURIComponent(source)}/items`);
 }
 
-export function previewSync(source: Library, destination: Library) {
-  return request<Plan>("/sync/preview", {
+function post<T>(path: string, body: unknown) {
+  return request<T>(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ source, destination }),
+    body: JSON.stringify(body),
   });
+}
+
+export function previewSync(route: Route) {
+  return post<Plan>("/sync/preview", route);
+}
+
+export function runSync(route: Route) {
+  return post<Run>("/sync/runs", route);
 }

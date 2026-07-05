@@ -1,7 +1,17 @@
 <script lang="ts">
-import { listConnections, listSources, previewSync, type Library, type Plan } from "$/lib/api";
+import {
+  listConnections,
+  listSources,
+  previewSync,
+  runSync,
+  type Library,
+  type Plan,
+  type Route,
+  type Run,
+} from "$/lib/api";
 import Button from "$/lib/components/Button.svelte";
 import Notice from "$/lib/components/Notice.svelte";
+import Changes from "$/routes/synchronization/Changes.svelte";
 import LibrarySelect, { type Option } from "$/routes/synchronization/LibrarySelect.svelte";
 import { onMount } from "svelte";
 
@@ -9,6 +19,7 @@ let options = $state.raw<Option[]>([]);
 let source = $state.raw<Library>();
 let destination = $state.raw<Library>();
 let plan = $state.raw<Plan>();
+let run = $state.raw<Run>();
 let busy = $state(false);
 let error = $state("");
 
@@ -31,19 +42,23 @@ async function loadOptions() {
   );
 }
 
-async function preview() {
+async function start(action: (route: Route) => Promise<void>) {
   if (!source || !destination) return;
   busy = true;
   error = "";
   plan = undefined;
+  run = undefined;
   try {
-    plan = await previewSync(source, destination);
+    await action({ source, destination });
   } catch (cause) {
-    error = cause instanceof Error ? cause.message : "The preview failed";
+    error = cause instanceof Error ? cause.message : "The synchronization failed";
   } finally {
     busy = false;
   }
 }
+
+const preview = () => start(async (route) => void (plan = await previewSync(route)));
+const apply = () => start(async (route) => void (run = await runSync(route)));
 </script>
 
 <svelte:head>
@@ -64,32 +79,23 @@ async function preview() {
   />
   <Button
     disabled={busy || !source || !destination || source === destination}
-    onclick={preview}>{busy ? "Comparing\u2026" : "Preview"}</Button
+    onclick={preview}>{busy ? "Working\u2026" : "Preview"}</Button
   >
 </div>
 
 {#if error}<Notice>{error}</Notice>{/if}
 {#if plan}
-  <h2 class="mb-2 font-medium">Changes</h2>
-  <ul class="mb-6 divide-y divide-line rounded-md border border-line bg-panel">
-    {#each plan.changes as { item, destination } (`${item.key} ${destination.key}`)}
-      <li class="px-4 py-3">
-        Mark <strong class="font-medium">{destination.title}</strong> as completed
-        {#if item.title !== destination.title}<span class="text-muted">from {item.title}</span>{/if}
-      </li>
-    {:else}
-      <li class="px-4 py-3 text-muted">Both libraries agree.</li>
-    {/each}
-  </ul>
-  {#if plan.unmatched.length}
-    <h2 class="mb-2 font-medium">Without a match</h2>
-    <ul class="divide-y divide-line rounded-md border border-line bg-panel">
-      {#each plan.unmatched as item (item.key)}
-        <li class="flex flex-wrap items-baseline justify-between gap-3 px-4 py-3">
-          {item.title}
-          <span class="font-mono text-xs text-muted">{item.references.join(", ")}</span>
-        </li>
-      {/each}
-    </ul>
-  {/if}
+  <Changes
+    title="Changes"
+    changes={plan.changes}
+    unmatched={plan.unmatched}
+  >
+    {#if plan.changes.length}<Button onclick={apply}>Apply</Button>{/if}
+  </Changes>
+{:else if run}
+  <Changes
+    title="Result"
+    changes={run.writes}
+    unmatched={run.unmatched}
+  />
 {/if}
