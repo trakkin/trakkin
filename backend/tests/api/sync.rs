@@ -83,3 +83,42 @@ async fn a_run_reports_every_write() {
     assert_eq!(items[0]["completed"], false);
     assert_eq!(items[1]["completed"], true);
 }
+
+#[tokio::test]
+async fn a_run_adds_films_the_destination_does_not_track_yet() {
+    let app = App::new(
+        r#"
+        [server]
+        name = "Server"
+        command = "FIXTURE"
+        settings.sources.Films = [
+            { title = "Paprika", references = ["com.imdb://title/tt0851578"], completed = true },
+        ]
+
+        [tracker]
+        name = "Tracker"
+        command = "FIXTURE"
+        settings.sources.Anime = []
+        settings.catalog = [{ title = "Papurika", references = ["co.anilist://media/1943"] }]
+    "#,
+    );
+    app.write(
+        "mappings.trk",
+        "com.imdb://title/tt0851578 <=> co.anilist://media/1943",
+    );
+    let request = json!({
+        "source": { "connection": "server", "source": "films" },
+        "destination": { "connection": "tracker", "source": "anime" },
+    });
+
+    let (status, run) = app.post("/api/v1/sync/runs", &request).await;
+    assert_eq!(status, 200, "{run}");
+    assert_eq!(run["writes"][0]["destination"]["title"], "Papurika");
+    assert_eq!(run["writes"][0]["error"], json!(null));
+    assert_eq!(run["unmatched"], json!([]));
+
+    let (_, items) = app
+        .get("/api/v1/connections/tracker/sources/anime/items")
+        .await;
+    assert_eq!(items[0]["completed"], true);
+}

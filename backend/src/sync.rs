@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    iter,
+};
 
 use serde::Deserialize;
 use trakkin_provider_sdk::Item;
@@ -41,11 +44,35 @@ pub struct Write {
 
 pub async fn preview(application: &Application, route: Route) -> Result<Plan, Error> {
     let mappings = Mappings::load(&application.data_directory)?;
+    let Library { connection, source } = route.destination.clone();
     let (items, destinations) = tokio::try_join!(
         items(application, route.source),
         items(application, route.destination),
     )?;
-    Ok(plan(items, &destinations, &mappings))
+    let Plan {
+        mut changes,
+        unmatched,
+    } = plan(items, &destinations, &mappings);
+
+    let references = unmatched
+        .iter()
+        .flat_map(|item| candidates(item, &mappings))
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    if references.is_empty() {
+        return Ok(Plan { changes, unmatched });
+    }
+    let found = application
+        .connections
+        .get(&connection)?
+        .lookup(source, references.into_iter().collect())
+        .await?;
+    let additions = plan(unmatched, &found, &mappings);
+    changes.extend(additions.changes);
+    Ok(Plan {
+        changes,
+        unmatched: additions.unmatched,
+    })
 }
 
 pub async fn run(application: &Application, route: Route) -> Result<Run, Error> {
@@ -85,14 +112,7 @@ fn plan(items: Vec<Item>, destinations: &[Item], mappings: &Mappings) -> Plan {
     let mut changes = Vec::new();
     let mut unmatched = Vec::new();
     for item in items.into_iter().filter(|item| item.completed) {
-        let matches: BTreeSet<usize> = item
-            .references
-            .iter()
-            .flat_map(|reference| {
-                [reference]
-                    .into_iter()
-                    .chain(mappings.counterparts(reference))
-            })
+        let matches: BTreeSet<usize> = candidates(&item, mappings)
             .filter_map(|reference| by_reference.get(reference.as_str()))
             .flatten()
             .copied()
@@ -113,6 +133,12 @@ fn plan(items: Vec<Item>, destinations: &[Item], mappings: &Mappings) -> Plan {
         );
     }
     Plan { changes, unmatched }
+}
+
+fn candidates<'a>(item: &'a Item, mappings: &'a Mappings) -> impl Iterator<Item = &'a String> {
+    item.references
+        .iter()
+        .flat_map(|reference| iter::once(reference).chain(mappings.counterparts(reference)))
 }
 
 #[cfg(test)]

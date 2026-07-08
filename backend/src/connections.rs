@@ -72,6 +72,14 @@ impl Connection {
         self.provider().await?.items(source).await
     }
 
+    pub async fn lookup(
+        &self,
+        source: String,
+        references: Vec<String>,
+    ) -> Result<Vec<Item>, Error> {
+        self.provider().await?.lookup(source, references).await
+    }
+
     pub async fn complete_item(&self, source: String, key: String) -> Result<(), Error> {
         self.provider().await?.complete_item(source, key).await
     }

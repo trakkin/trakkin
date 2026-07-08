@@ -13,6 +13,8 @@ use trakkin_provider_sdk::{
 #[derive(Deserialize)]
 struct Settings {
     sources: BTreeMap<String, Vec<Film>>,
+    #[serde(default)]
+    catalog: Vec<Film>,
 }
 
 struct Shelf(Mutex<Settings>);
@@ -38,6 +40,17 @@ impl Settings {
     }
 }
 
+impl From<Film> for Item {
+    fn from(film: Film) -> Self {
+        Self {
+            key: film.title.to_lowercase(),
+            title: film.title,
+            references: film.references,
+            completed: film.completed,
+        }
+    }
+}
+
 impl Shelf {
     fn settings(&self) -> MutexGuard<'_, Settings> {
         self.0.lock().unwrap()
@@ -60,19 +73,31 @@ impl LibraryProvider for Shelf {
 
     async fn list_items(&self, source: &str) -> Result<ItemStream, Status> {
         let films = self.settings().films(source)?.clone();
-        let items = films.into_iter().map(|film| {
-            Ok(Item {
-                key: film.title.to_lowercase(),
-                title: film.title,
-                references: film.references,
-                completed: film.completed,
-            })
+        Ok(Box::pin(iter(
+            films.into_iter().map(|film| Ok(film.into())),
+        )))
+    }
+
+    async fn lookup(&self, _: &str, references: &[String]) -> Result<Vec<Item>, Status> {
+        let settings = self.settings();
+        let films = settings.catalog.iter().filter(|film| {
+            film.references
+                .iter()
+                .any(|reference| references.contains(reference))
         });
-        Ok(Box::pin(iter(items)))
+        Ok(films.cloned().map(Item::from).collect())
     }
 
     async fn complete_item(&self, source: &str, key: &str) -> Result<(), Status> {
         let mut settings = self.settings();
+        let added = settings
+            .catalog
+            .iter()
+            .position(|film| film.title.to_lowercase() == key);
+        if let Some(index) = added {
+            let film = settings.catalog.remove(index);
+            settings.films(source)?.push(film);
+        }
         let film = settings
             .films(source)?
             .iter_mut()

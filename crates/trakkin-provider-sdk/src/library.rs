@@ -9,7 +9,7 @@ mod wire {
 
 pub use wire::{
     CompleteItemRequest, CompleteItemResponse, Item, ListItemsRequest, ListItemsResponse,
-    ListSourcesRequest, ListSourcesResponse, Source,
+    ListSourcesRequest, ListSourcesResponse, LookupRequest, LookupResponse, Source,
     library_service_client::LibraryServiceClient,
     library_service_server::{LibraryService, LibraryServiceServer},
 };
@@ -21,6 +21,11 @@ pub trait LibraryProvider: Send + Sync + 'static {
     async fn list_sources(&self) -> Result<Vec<Source>, Status>;
 
     async fn list_items(&self, source: &str) -> Result<ItemStream, Status>;
+
+    // Finds titles that could be added to the library. References the provider doesn't know are ignored.
+    async fn lookup(&self, _source: &str, _references: &[String]) -> Result<Vec<Item>, Status> {
+        Ok(Vec::new())
+    }
 
     async fn complete_item(&self, _source: &str, _key: &str) -> Result<(), Status> {
         Err(Status::unimplemented("this library is read-only"))
@@ -49,6 +54,15 @@ impl<T: LibraryProvider> LibraryService for Service<T> {
         Ok(Response::new(Box::pin(
             items.map(|item| Ok(ListItemsResponse { item: Some(item?) })),
         )))
+    }
+
+    async fn lookup(
+        &self,
+        request: Request<LookupRequest>,
+    ) -> Result<Response<LookupResponse>, Status> {
+        let LookupRequest { source, references } = request.into_inner();
+        let items = self.0.lookup(&source, &references).await?;
+        Ok(Response::new(LookupResponse { items }))
     }
 
     async fn complete_item(

@@ -12,7 +12,10 @@ use tonic::{
 };
 use trakkin_provider_sdk::{
     Item, Launch, LaunchToken, Source,
-    library::{CompleteItemRequest, LibraryServiceClient, ListItemsRequest, ListSourcesRequest},
+    library::{
+        CompleteItemRequest, LibraryServiceClient, ListItemsRequest, ListSourcesRequest,
+        LookupRequest,
+    },
 };
 
 use crate::error::Error;
@@ -88,6 +91,15 @@ impl ProviderClient {
             items.extend(response.item);
         }
         Ok(items)
+    }
+
+    pub(crate) async fn lookup(
+        &mut self,
+        source: String,
+        references: Vec<String>,
+    ) -> Result<Vec<Item>, Error> {
+        let request = self.request(LookupRequest { source, references });
+        Ok(self.library.lookup(request).await?.into_inner().items)
     }
 
     pub(crate) async fn complete_item(&mut self, source: String, key: String) -> Result<(), Error> {
