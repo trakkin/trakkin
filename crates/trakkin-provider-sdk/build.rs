@@ -3,7 +3,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     config.protoc_executable(protoc_bin_vendored::protoc_bin_path()?);
     tonic_prost_build::configure().compile_with_config(
         config,
-        &["proto/trakkin/library/v1/library.proto"],
+        &[
+            "proto/trakkin/control/v1/service.proto",
+            "proto/trakkin/library/v1/library.proto",
+        ],
         &["proto"],
     )?;
 

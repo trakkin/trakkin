@@ -1,6 +1,5 @@
-use std::{io, process::Stdio, time::Duration};
+use std::{collections::BTreeMap, io, process::Stdio, time::Duration};
 
-use serde::Serialize;
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::{Child, Command},
@@ -11,7 +10,8 @@ use tonic::{
     transport::{Channel, Endpoint},
 };
 use trakkin_provider_sdk::{
-    Item, Launch, LaunchToken, Source,
+    ConfigurationValue, Item, Launch, LaunchToken, Source,
+    control::{ControlServiceClient, OpenConnectionRequest},
     library::{
         CompleteItemRequest, LibraryServiceClient, ListItemsRequest, ListSourcesRequest,
         LookupRequest,
@@ -29,17 +29,17 @@ pub(crate) struct ProviderProcess {
 
 #[derive(Clone)]
 pub(crate) struct ProviderClient {
+    control: ControlServiceClient<Channel>,
     library: LibraryServiceClient<Channel>,
     token: LaunchToken,
 }
 
 impl ProviderProcess {
-    pub(crate) async fn start<S: Serialize>(command: &str, settings: &S) -> io::Result<Self> {
+    pub(crate) async fn start(command: &str) -> io::Result<Self> {
         let mut secret = [0; 32];
         getrandom::fill(&mut secret)?;
         let launch = Launch {
             token: hex::encode(secret),
-            settings,
         };
         let token = LaunchToken::new(&launch.token).map_err(io::Error::other)?;
 
@@ -57,6 +57,7 @@ impl ProviderProcess {
         Ok(Self {
             child,
             client: ProviderClient {
+                control: ControlServiceClient::new(channel.clone()),
                 library: LibraryServiceClient::new(channel),
                 token,
             },
@@ -73,6 +74,18 @@ impl ProviderProcess {
 }
 
 impl ProviderClient {
+    pub(crate) async fn open(&mut self, settings: &BTreeMap<String, String>) -> Result<(), Error> {
+        let settings = settings.iter().map(|(key, value)| ConfigurationValue {
+            key: key.clone(),
+            value: value.clone(),
+        });
+        let request = self.request(OpenConnectionRequest {
+            settings: settings.collect(),
+        });
+        self.control.open_connection(request).await?;
+        Ok(())
+    }
+
     pub(crate) async fn sources(&mut self) -> Result<Vec<Source>, Error> {
         let request = self.request(ListSourcesRequest {});
         Ok(self
@@ -115,7 +128,7 @@ impl ProviderClient {
     }
 }
 
-async fn exchange<S: Serialize>(child: &mut Child, launch: &Launch<S>) -> io::Result<String> {
+async fn exchange(child: &mut Child, launch: &Launch) -> io::Result<String> {
     let (Some(input), Some(output)) = (&mut child.stdin, &mut child.stdout) else {
         return Err(io::ErrorKind::BrokenPipe.into());
     };

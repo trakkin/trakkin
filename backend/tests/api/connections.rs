@@ -9,7 +9,11 @@ async fn lists_the_sources_of_a_connection_and_their_items() {
         [shelf]
         name = "Shelf"
         command = "FIXTURE"
-        settings.sources = { Films = [{ title = "Paprika", completed = true }], Shows = [] }
+        settings.contents = '''
+            [sources]
+            Films = [{ title = "Paprika", completed = true }]
+            Shows = []
+        '''
     "#,
     );
     assert_eq!(
@@ -40,12 +44,12 @@ async fn reports_what_went_wrong_with_a_connection() {
         [shelf]
         name = "Shelf"
         command = "FIXTURE"
-        settings.sources = { Shows = [] }
+        settings.contents = 'sources = { Shows = [] }'
 
         [signed-out]
         name = "Signed out"
         command = "FIXTURE"
-        settings.sources = {}
+        settings.contents = 'sources = {}'
 
         [misconfigured]
         name = "Misconfigured"
@@ -59,7 +63,7 @@ async fn reports_what_went_wrong_with_a_connection() {
     for (path, status, code) in [
         ("shelf/sources/films/items", 404, "not_found"),
         ("signed-out/sources", 502, "provider_authentication_failed"),
-        ("misconfigured/sources", 502, "provider_unavailable"),
+        ("misconfigured/sources", 502, "provider_rejected_settings"),
         ("missing/sources", 502, "provider_unavailable"),
         ("unknown/sources", 404, "connection_not_found"),
     ] {

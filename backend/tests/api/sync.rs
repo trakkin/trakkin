@@ -9,15 +9,19 @@ async fn previews_the_changes_between_two_libraries() {
         [server]
         name = "Server"
         command = "FIXTURE"
-        settings.sources.Films = [
-            { title = "Paprika", references = ["com.imdb://title/tt0851578"], completed = true },
-            { title = "Home video", completed = true },
-        ]
+        settings.contents = '''
+            sources.Films = [
+                { title = "Paprika", references = ["com.imdb://title/tt0851578"], completed = true },
+                { title = "Home video", completed = true },
+            ]
+        '''
 
         [tracker]
         name = "Tracker"
         command = "FIXTURE"
-        settings.sources.Anime = [{ title = "Papurika", references = ["co.anilist://media/1943"] }]
+        settings.contents = '''
+            sources.Anime = [{ title = "Papurika", references = ["co.anilist://media/1943"] }]
+        '''
     "#,
     );
     let request = json!({
@@ -51,18 +55,22 @@ async fn a_run_reports_every_write() {
         [server]
         name = "Server"
         command = "FIXTURE"
-        settings.sources.Films = [
-            { title = "Paprika", references = ["com.imdb://title/tt0851578"], completed = true },
-            { title = "Perfect Blue", references = ["com.imdb://title/tt0156887"], completed = true },
-        ]
+        settings.contents = '''
+            sources.Films = [
+                { title = "Paprika", references = ["com.imdb://title/tt0851578"], completed = true },
+                { title = "Perfect Blue", references = ["com.imdb://title/tt0156887"], completed = true },
+            ]
+        '''
 
         [tracker]
         name = "Tracker"
         command = "FIXTURE"
-        settings.sources.Films = [
-            { title = "Paprika", references = ["com.imdb://title/tt0851578"], read_only = true },
-            { title = "Perfect Blue", references = ["com.imdb://title/tt0156887"] },
-        ]
+        settings.contents = '''
+            sources.Films = [
+                { title = "Paprika", references = ["com.imdb://title/tt0851578"], read_only = true },
+                { title = "Perfect Blue", references = ["com.imdb://title/tt0156887"] },
+            ]
+        '''
     "#,
     );
     let request = json!({
@@ -91,15 +99,19 @@ async fn a_run_adds_films_the_destination_does_not_track_yet() {
         [server]
         name = "Server"
         command = "FIXTURE"
-        settings.sources.Films = [
-            { title = "Paprika", references = ["com.imdb://title/tt0851578"], completed = true },
-        ]
+        settings.contents = '''
+            sources.Films = [
+                { title = "Paprika", references = ["com.imdb://title/tt0851578"], completed = true },
+            ]
+        '''
 
         [tracker]
         name = "Tracker"
         command = "FIXTURE"
-        settings.sources.Anime = []
-        settings.catalog = [{ title = "Papurika", references = ["co.anilist://media/1943"] }]
+        settings.contents = '''
+            sources.Anime = []
+            catalog = [{ title = "Papurika", references = ["co.anilist://media/1943"] }]
+        '''
     "#,
     );
     app.write(

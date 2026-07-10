@@ -24,6 +24,7 @@ impl Error {
             Self::ProviderStart(_) => "provider_unavailable",
             Self::Provider(status) => match status.code() {
                 Code::NotFound => "not_found",
+                Code::InvalidArgument => "provider_rejected_settings",
                 Code::Unimplemented => "provider_unsupported",
                 Code::Unauthenticated => "provider_authentication_failed",
                 Code::ResourceExhausted => "provider_rate_limited",

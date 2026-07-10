@@ -1,4 +1,4 @@
-use std::pin::Pin;
+use std::{pin::Pin, sync::Arc};
 
 use tokio_stream::{Stream, StreamExt};
 use tonic::{Request, Response, Status};
@@ -32,7 +32,7 @@ pub trait LibraryProvider: Send + Sync + 'static {
     }
 }
 
-pub(crate) struct Service<T>(pub(crate) T);
+pub(crate) struct Service<T>(pub(crate) Arc<T>);
 
 #[tonic::async_trait]
 impl<T: LibraryProvider> LibraryService for Service<T> {

@@ -7,17 +7,19 @@ use std::{
 use serde::Deserialize;
 use tokio_stream::iter;
 use trakkin_provider_sdk::{
-    Item, ItemStream, LibraryProvider, Source, Status, async_trait, run_provider,
+    ConfigurationField, ConfigurationValue, Item, ItemStream, LibraryProvider, ProviderControl,
+    Source, Status, async_trait, run_provider,
 };
 
-#[derive(Deserialize)]
-struct Settings {
+#[derive(Default, Deserialize)]
+struct Contents {
     sources: BTreeMap<String, Vec<Film>>,
     #[serde(default)]
     catalog: Vec<Film>,
 }
 
-struct Shelf(Mutex<Settings>);
+#[derive(Default)]
+struct Shelf(Mutex<Contents>);
 
 #[derive(Clone, Deserialize)]
 struct Film {
@@ -30,7 +32,7 @@ struct Film {
     read_only: bool,
 }
 
-impl Settings {
+impl Contents {
     fn films(&mut self, source: &str) -> Result<&mut Vec<Film>, Status> {
         self.sources
             .iter_mut()
@@ -52,19 +54,41 @@ impl From<Film> for Item {
 }
 
 impl Shelf {
-    fn settings(&self) -> MutexGuard<'_, Settings> {
+    fn contents(&self) -> MutexGuard<'_, Contents> {
         self.0.lock().unwrap()
+    }
+}
+
+#[async_trait]
+impl ProviderControl for Shelf {
+    async fn describe_connection(&self) -> Result<Vec<ConfigurationField>, Status> {
+        Ok(vec![ConfigurationField {
+            key: "contents".to_owned(),
+            display_name: "Contents".to_owned(),
+            required: true,
+            ..Default::default()
+        }])
+    }
+
+    async fn open_connection(&self, settings: Vec<ConfigurationValue>) -> Result<(), Status> {
+        let contents = settings
+            .iter()
+            .find(|setting| setting.key == "contents")
+            .ok_or_else(|| Status::invalid_argument("contents are required"))?;
+        *self.contents() = toml::from_str(&contents.value)
+            .map_err(|error| Status::invalid_argument(error.to_string()))?;
+        Ok(())
     }
 }
 
 #[async_trait]
 impl LibraryProvider for Shelf {
     async fn list_sources(&self) -> Result<Vec<Source>, Status> {
-        let settings = self.settings();
-        if settings.sources.is_empty() {
+        let contents = self.contents();
+        if contents.sources.is_empty() {
             return Err(Status::unauthenticated("sign in again"));
         }
-        let sources = settings.sources.keys().map(|name| Source {
+        let sources = contents.sources.keys().map(|name| Source {
             key: name.to_lowercase(),
             name: name.clone(),
         });
@@ -72,15 +96,15 @@ impl LibraryProvider for Shelf {
     }
 
     async fn list_items(&self, source: &str) -> Result<ItemStream, Status> {
-        let films = self.settings().films(source)?.clone();
+        let films = self.contents().films(source)?.clone();
         Ok(Box::pin(iter(
             films.into_iter().map(|film| Ok(film.into())),
         )))
     }
 
     async fn lookup(&self, _: &str, references: &[String]) -> Result<Vec<Item>, Status> {
-        let settings = self.settings();
-        let films = settings.catalog.iter().filter(|film| {
+        let contents = self.contents();
+        let films = contents.catalog.iter().filter(|film| {
             film.references
                 .iter()
                 .any(|reference| references.contains(reference))
@@ -89,16 +113,16 @@ impl LibraryProvider for Shelf {
     }
 
     async fn complete_item(&self, source: &str, key: &str) -> Result<(), Status> {
-        let mut settings = self.settings();
-        let added = settings
+        let mut contents = self.contents();
+        let added = contents
             .catalog
             .iter()
             .position(|film| film.title.to_lowercase() == key);
         if let Some(index) = added {
-            let film = settings.catalog.remove(index);
-            settings.films(source)?.push(film);
+            let film = contents.catalog.remove(index);
+            contents.films(source)?.push(film);
         }
-        let film = settings
+        let film = contents
             .films(source)?
             .iter_mut()
             .find(|film| film.title.to_lowercase() == key)
@@ -113,5 +137,5 @@ impl LibraryProvider for Shelf {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    run_provider(|settings| Ok(Shelf(Mutex::new(settings)))).await
+    run_provider(Shelf::default()).await
 }

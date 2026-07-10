@@ -8,9 +8,8 @@ use tonic::{
 const LAUNCH_TOKEN_HEADER: &str = "x-trakkin-launch-token";
 
 #[derive(Deserialize, Serialize)]
-pub struct Launch<S> {
+pub struct Launch {
     pub token: String,
-    pub settings: S,
 }
 
 #[derive(Clone, Debug)]

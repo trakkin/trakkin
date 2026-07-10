@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+package trakkin.control.v1;
+
+message ConfigurationField {
+  string key = 1;
+  string display_name = 2;
+  bool required = 3;
+  bool secret = 4;
+  string placeholder = 5;
+}
+
+message ConfigurationValue {
+  string key = 1;
+  string value = 2;
+}
+
+message DescribeConnectionRequest {}
+
+message DescribeConnectionResponse {
+  repeated ConfigurationField fields = 1;
+}
+
+message OpenConnectionRequest {
+  repeated ConfigurationValue settings = 1;
+}
+
+message OpenConnectionResponse {}

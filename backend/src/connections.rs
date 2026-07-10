@@ -23,7 +23,7 @@ struct Configuration {
     name: String,
     command: String,
     #[serde(default)]
-    settings: toml::Table,
+    settings: BTreeMap<String, String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -91,9 +91,8 @@ impl Connection {
         {
             return Ok(process.client());
         }
-        let started =
-            ProviderProcess::start(&self.configuration.command, &self.configuration.settings)
-                .await?;
+        let started = ProviderProcess::start(&self.configuration.command).await?;
+        started.client().open(&self.configuration.settings).await?;
         Ok(process.insert(started).client())
     }
 }
