@@ -24,9 +24,10 @@ async fn previews_the_changes_between_two_libraries() {
             "#,
         )
         .await;
+    let destination = app.source(&tracker, "Anime").await;
     let request = json!({
-        "source": { "connection": server, "source": "films" },
-        "destination": { "connection": tracker, "source": "anime" },
+        "source": app.source(&server, "Films").await,
+        "destination": destination,
     });
 
     let (status, plan) = app.post("/api/v1/sync/preview", &request).await;
@@ -73,9 +74,10 @@ async fn a_run_reports_every_write() {
             "#,
         )
         .await;
+    let destination = app.source(&tracker, "Films").await;
     let request = json!({
-        "source": { "connection": server, "source": "films" },
-        "destination": { "connection": tracker, "source": "films" },
+        "source": app.source(&server, "Films").await,
+        "destination": destination,
     });
 
     let (status, run) = app.post("/api/v1/sync/runs", &request).await;
@@ -85,13 +87,12 @@ async fn a_run_reports_every_write() {
     assert_eq!(run["writes"][1]["item"]["title"], "Perfect Blue");
     assert_eq!(run["writes"][1]["error"], json!(null));
 
-    let (_, items) = app
-        .get(&format!(
-            "/api/v1/connections/{tracker}/sources/films/items"
-        ))
+    app.scan(&destination).await;
+    let (_, page) = app
+        .get(&format!("/api/v1/sources/{destination}/items"))
         .await;
-    assert_eq!(items[0]["completed"], false);
-    assert_eq!(items[1]["completed"], true);
+    assert_eq!(page["items"][0]["completed"], false);
+    assert_eq!(page["items"][1]["completed"], true);
 }
 
 #[tokio::test]
@@ -120,9 +121,10 @@ async fn a_run_adds_films_the_destination_does_not_track_yet() {
         "mappings.trk",
         "com.imdb://title/tt0851578 <=> co.anilist://media/1943",
     );
+    let destination = app.source(&tracker, "Anime").await;
     let request = json!({
-        "source": { "connection": server, "source": "films" },
-        "destination": { "connection": tracker, "source": "anime" },
+        "source": app.source(&server, "Films").await,
+        "destination": destination,
     });
 
     let (status, run) = app.post("/api/v1/sync/runs", &request).await;
@@ -131,10 +133,9 @@ async fn a_run_adds_films_the_destination_does_not_track_yet() {
     assert_eq!(run["writes"][0]["error"], json!(null));
     assert_eq!(run["unmatched"], json!([]));
 
-    let (_, items) = app
-        .get(&format!(
-            "/api/v1/connections/{tracker}/sources/anime/items"
-        ))
+    app.scan(&destination).await;
+    let (_, page) = app
+        .get(&format!("/api/v1/sources/{destination}/items"))
         .await;
-    assert_eq!(items[0]["completed"], true);
+    assert_eq!(page["items"][0]["completed"], true);
 }

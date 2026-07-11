@@ -1,14 +1,5 @@
 <script lang="ts">
-import {
-  listConnections,
-  listSources,
-  previewSync,
-  runSync,
-  type Library,
-  type Plan,
-  type Route,
-  type Run,
-} from "$/lib/api";
+import { listConnections, listSources, previewSync, runSync, type Plan, type Route, type Run } from "$/lib/api";
 import Button from "$/lib/components/Button.svelte";
 import Notice from "$/lib/components/Notice.svelte";
 import Changes from "$/routes/synchronization/Changes.svelte";
@@ -16,8 +7,8 @@ import LibrarySelect, { type Option } from "$/routes/synchronization/LibrarySele
 import { onMount } from "svelte";
 
 let options = $state.raw<Option[]>([]);
-let source = $state.raw<Library>();
-let destination = $state.raw<Library>();
+let source = $state("");
+let destination = $state("");
 let plan = $state.raw<Plan>();
 let run = $state.raw<Run>();
 let busy = $state(false);
@@ -36,8 +27,8 @@ async function loadOptions() {
   const sources = await Promise.all(connections.map(({ id }) => listSources(id).catch(() => [])));
   return connections.flatMap(({ id, displayName }, index) =>
     sources[index].map((source) => ({
-      label: `${displayName} \u00b7 ${source.name}`,
-      library: { connection: id, source: source.key },
+      label: `${displayName} \u00b7 ${source.displayName}`,
+      source: source.id,
     })),
   );
 }

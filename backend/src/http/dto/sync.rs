@@ -1,18 +1,9 @@
 use serde::Serialize;
-use trakkin_provider_sdk::Item;
 
 use crate::{
-    http::error::ErrorResponse,
+    http::{dto::catalog::ItemResponse, error::ErrorResponse},
     services::sync::{Change, Plan, Run, Write},
 };
-
-#[derive(Serialize)]
-pub(in crate::http) struct ItemResponse {
-    key: String,
-    title: String,
-    references: Vec<String>,
-    completed: bool,
-}
 
 #[derive(Serialize)]
 pub(in crate::http) struct PlanResponse {
@@ -37,17 +28,6 @@ pub(in crate::http) struct WriteResponse {
     #[serde(flatten)]
     change: ChangeResponse,
     error: Option<ErrorResponse>,
-}
-
-impl From<Item> for ItemResponse {
-    fn from(item: Item) -> Self {
-        Self {
-            key: item.key,
-            title: item.title,
-            references: item.references,
-            completed: item.completed,
-        }
-    }
 }
 
 impl From<Plan> for PlanResponse {

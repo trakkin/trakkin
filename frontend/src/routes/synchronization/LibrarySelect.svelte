@@ -1,15 +1,13 @@
 <script lang="ts">
-import type { Library } from "$/lib/api";
-
 export type Option = {
   label: string;
-  library: Library;
+  source: string;
 };
 
 type Props = {
   label: string;
   options: Option[];
-  value: Library | undefined;
+  value: string;
 };
 
 let { label, options, value = $bindable() }: Props = $props();
@@ -21,8 +19,8 @@ let { label, options, value = $bindable() }: Props = $props();
     bind:value
     class="h-8 min-w-56 rounded-md border border-line bg-panel px-2"
   >
-    {#each options as { label, library } (library)}
-      <option value={library}>{label}</option>
+    {#each options as { label, source } (source)}
+      <option value={source}>{label}</option>
     {/each}
   </select>
 </label>

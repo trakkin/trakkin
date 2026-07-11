@@ -1,5 +1,6 @@
 mod connections;
 mod providers;
+mod sources;
 mod sync;
 
 use std::sync::Arc;
@@ -13,5 +14,6 @@ pub(super) fn router() -> Router<Arc<Application>> {
         .route("/health", get(async || "ok"))
         .merge(connections::router())
         .merge(providers::router())
+        .merge(sources::router())
         .merge(sync::router())
 }

@@ -1,4 +1,4 @@
-use std::{env, fs, os::unix::fs::symlink, sync::Arc};
+use std::{env, fs, os::unix::fs::symlink, sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -8,6 +8,7 @@ use axum::{
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use tokio::time::sleep;
 use tower::ServiceExt;
 use trakkin::{Application, http};
 
@@ -49,7 +50,41 @@ impl App {
             )
             .await;
         assert_eq!(status, 201, "{connection}");
-        connection["id"].as_str().unwrap().to_owned()
+        let id = connection["id"].as_str().unwrap();
+        let (_, sources) = self.get(&format!("/api/v1/connections/{id}/sources")).await;
+        for source in sources.as_array().unwrap() {
+            self.scanned(source["id"].as_str().unwrap()).await;
+        }
+        id.to_owned()
+    }
+
+    pub async fn source(&self, connection: &str, name: &str) -> String {
+        let (status, sources) = self
+            .get(&format!("/api/v1/connections/{connection}/sources"))
+            .await;
+        assert_eq!(status, 200, "{sources}");
+        let sources = sources.as_array().unwrap();
+        let source = sources.iter().find(|source| source["displayName"] == name);
+        source.unwrap()["id"].as_str().unwrap().to_owned()
+    }
+
+    pub async fn scan(&self, source: &str) -> Value {
+        let path = format!("/api/v1/sources/{source}/scans");
+        let (status, scan) = self.post(&path, &Value::Null).await;
+        assert_eq!(status, 202, "{scan}");
+        self.scanned(source).await
+    }
+
+    pub async fn scanned(&self, source: &str) -> Value {
+        let path = format!("/api/v1/sources/{source}/scans/latest");
+        for _ in 0..200 {
+            let (_, scan) = self.get(&path).await;
+            if !scan["finishedAt"].is_null() {
+                return scan;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the scan did not finish");
     }
 
     pub fn write(&self, file: &str, text: &str) {

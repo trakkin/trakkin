@@ -1,0 +1,272 @@
+use serde::{Deserialize, Serialize};
+use sqlx::{FromRow, PgPool, types::Json};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::models::catalog::{Item, Source};
+
+const MAX_PAGE_SIZE: u32 = 100;
+
+#[derive(Clone)]
+pub struct CatalogStore(PgPool);
+
+#[derive(Debug, thiserror::Error)]
+pub enum CatalogError {
+    #[error("catalog storage failed: {0}")]
+    Database(#[from] sqlx::Error),
+    #[error("library does not exist")]
+    SourceNotFound,
+    #[error("{0}")]
+    Invalid(&'static str),
+}
+
+#[derive(Debug, FromRow)]
+pub struct Scan {
+    pub id: Uuid,
+    pub source_id: Uuid,
+    pub status: ScanStatus,
+    pub item_count: i32,
+    pub finished_at: Option<OffsetDateTime>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum ScanStatus {
+    Queued,
+    Running,
+    Complete,
+    Failed,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Browse {
+    pub search: Option<String>,
+    pub limit: Option<u32>,
+    pub cursor: Option<String>,
+}
+
+pub struct Page {
+    pub items: Vec<Item>,
+    pub next_cursor: Option<String>,
+}
+
+impl CatalogStore {
+    pub fn new(pool: PgPool) -> Self {
+        Self(pool)
+    }
+
+    pub async fn source(&self, id: Uuid) -> Result<Source, CatalogError> {
+        sqlx::query_as(
+            r#"
+SELECT id, connection_id, source_key, display_name
+FROM sources
+WHERE id = $1 AND removed_at IS NULL
+"#,
+        )
+        .bind(id)
+        .fetch_optional(&self.0)
+        .await?
+        .ok_or(CatalogError::SourceNotFound)
+    }
+
+    pub async fn browse(&self, source: Uuid, browse: Browse) -> Result<Page, CatalogError> {
+        self.source(source).await?;
+        let limit = browse.limit.unwrap_or(MAX_PAGE_SIZE);
+        if !(1..=MAX_PAGE_SIZE).contains(&limit) {
+            return Err(CatalogError::Invalid("limit must be between 1 and 100"));
+        }
+        let (title, key) = browse
+            .cursor
+            .as_deref()
+            .map(decode_cursor)
+            .transpose()?
+            .unzip();
+        let mut items: Vec<Item> = sqlx::query_as(
+            r#"
+SELECT item_key, title, item_references, completed
+FROM catalog_items
+WHERE
+    source_id = $1
+    AND ($2::text IS NULL OR strpos(lower(title), lower($2)) > 0)
+    AND ($3::text IS NULL OR (title, item_key) > ($3, $4))
+ORDER BY title, item_key
+LIMIT $5
+"#,
+        )
+        .bind(source)
+        .bind(browse.search)
+        .bind(title)
+        .bind(key)
+        .bind(i64::from(limit) + 1)
+        .fetch_all(&self.0)
+        .await?;
+        let next_cursor = if items.len() > limit as usize {
+            items.truncate(limit as usize);
+            items.last().map(encode_cursor)
+        } else {
+            None
+        };
+        Ok(Page { items, next_cursor })
+    }
+
+    pub async fn schedule_scans(&self) -> Result<(), CatalogError> {
+        sqlx::query(
+            r#"
+INSERT INTO catalog_scans (source_id, status)
+SELECT source.id, 'queued' AS status
+FROM sources source
+WHERE
+    source.removed_at IS NULL
+    AND NOT EXISTS (
+        SELECT 1
+        FROM catalog_scans scan
+        WHERE
+            scan.source_id = source.id
+            AND scan.requested_at > current_timestamp - interval '1 day'
+    )
+ON CONFLICT DO NOTHING
+"#,
+        )
+        .execute(&self.0)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn queue(&self, source: Uuid) -> Result<Scan, CatalogError> {
+        self.source(source).await?;
+        sqlx::query(
+            r#"
+INSERT INTO catalog_scans (source_id, status)
+VALUES ($1, 'queued')
+ON CONFLICT DO NOTHING
+"#,
+        )
+        .bind(source)
+        .execute(&self.0)
+        .await?;
+        self.latest(source)
+            .await?
+            .ok_or(CatalogError::SourceNotFound)
+    }
+
+    pub async fn latest(&self, source: Uuid) -> Result<Option<Scan>, CatalogError> {
+        self.source(source).await?;
+        Ok(sqlx::query_as(
+            r#"
+SELECT id, source_id, status, item_count, finished_at, error
+FROM catalog_scans
+WHERE source_id = $1
+ORDER BY revision DESC
+LIMIT 1
+"#,
+        )
+        .bind(source)
+        .fetch_optional(&self.0)
+        .await?)
+    }
+
+    pub async fn claim(&self) -> Result<Option<Scan>, CatalogError> {
+        Ok(sqlx::query_as(
+            r#"
+UPDATE catalog_scans
+SET status = 'running', started_at = current_timestamp
+WHERE
+    id = (
+        SELECT id
+        FROM catalog_scans
+        WHERE status = 'queued'
+        ORDER BY revision
+        LIMIT 1
+        FOR UPDATE SKIP LOCKED
+    )
+RETURNING id, source_id, status, item_count, finished_at, error
+"#,
+        )
+        .fetch_optional(&self.0)
+        .await?)
+    }
+
+    pub async fn recover(&self) -> Result<(), CatalogError> {
+        sqlx::query(
+            r#"
+UPDATE catalog_scans
+SET status = 'queued', started_at = NULL
+WHERE status = 'running'
+"#,
+        )
+        .execute(&self.0)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn complete(&self, scan: &Scan, items: &[Item]) -> Result<(), CatalogError> {
+        let mut transaction = self.0.begin().await?;
+        let keys: Vec<_> = items.iter().map(|item| item.key.as_str()).collect();
+        sqlx::query("DELETE FROM catalog_items WHERE source_id = $1 AND item_key <> ALL($2)")
+            .bind(scan.source_id)
+            .bind(&keys)
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::query(
+            r#"
+INSERT INTO catalog_items (
+    source_id, item_key, title, item_references, completed
+)
+SELECT $1 AS source_id, item.key, item.title, item."references", item.completed
+FROM jsonb_to_recordset($2) AS item (
+    key TEXT, title TEXT, "references" TEXT [], completed BOOLEAN
+)
+ON CONFLICT (source_id, item_key) DO UPDATE SET
+    title = excluded.title,
+    item_references = excluded.item_references,
+    completed = excluded.completed
+"#,
+        )
+        .bind(scan.source_id)
+        .bind(Json(items))
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"
+UPDATE catalog_scans
+SET status = 'complete', item_count = $2, finished_at = current_timestamp
+WHERE id = $1
+"#,
+        )
+        .bind(scan.id)
+        .bind(i32::try_from(items.len()).unwrap_or(i32::MAX))
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    pub async fn fail(&self, scan: &Scan, error: &str) -> Result<(), CatalogError> {
+        sqlx::query(
+            r#"
+UPDATE catalog_scans
+SET status = 'failed', error = $2, finished_at = current_timestamp
+WHERE id = $1
+"#,
+        )
+        .bind(scan.id)
+        .bind(error)
+        .execute(&self.0)
+        .await?;
+        Ok(())
+    }
+}
+
+fn encode_cursor(item: &Item) -> String {
+    hex::encode(serde_json::to_vec(&(&item.title, &item.key)).expect("a cursor serializes"))
+}
+
+fn decode_cursor(text: &str) -> Result<(String, String), CatalogError> {
+    hex::decode(text)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .ok_or(CatalogError::Invalid("invalid cursor"))
+}

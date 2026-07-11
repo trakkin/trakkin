@@ -15,10 +15,7 @@ import { resolve } from "$app/paths";
 {:then connections}
   <div class="grid gap-6">
     {#each connections as connection (connection.id)}
-      <section>
-        <h2 class="mb-2 font-medium">{connection.displayName}</h2>
-        <Sources {connection} />
-      </section>
+      <section><Sources {connection} /></section>
     {:else}
       <p class="text-muted">
         No libraries are connected yet. <a

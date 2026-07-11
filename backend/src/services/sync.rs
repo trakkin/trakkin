@@ -4,23 +4,15 @@ use std::{
 };
 
 use serde::Deserialize;
-use trakkin_provider_sdk::Item;
 use uuid::Uuid;
 
-use crate::{Application, error::Error, mappings::Mappings};
+use crate::{Application, error::Error, mappings::Mappings, models::catalog::Item};
 
-#[derive(Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Library {
-    pub connection: Uuid,
-    pub source: String,
-}
-
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Route {
-    pub source: Library,
-    pub destination: Library,
+    pub source: Uuid,
+    pub destination: Uuid,
 }
 
 pub struct Plan {
@@ -45,7 +37,7 @@ pub struct Write {
 
 pub async fn preview(application: &Application, route: Route) -> Result<Plan, Error> {
     let mappings = Mappings::load(&application.data_directory)?;
-    let Library { connection, source } = route.destination.clone();
+    let destination = application.catalog.store.source(route.destination).await?;
     let (items, destinations) = tokio::try_join!(
         items(application, route.source),
         items(application, route.destination),
@@ -65,7 +57,11 @@ pub async fn preview(application: &Application, route: Route) -> Result<Plan, Er
     }
     let found = application
         .connections
-        .lookup(connection, source, references.into_iter().collect())
+        .lookup(
+            destination.connection_id,
+            destination.key,
+            references.into_iter().collect(),
+        )
         .await?;
     let additions = plan(unmatched, &found, &mappings);
     changes.extend(additions.changes);
@@ -76,13 +72,17 @@ pub async fn preview(application: &Application, route: Route) -> Result<Plan, Er
 }
 
 pub async fn run(application: &Application, route: Route) -> Result<Run, Error> {
-    let Library { connection, source } = route.destination.clone();
+    let destination = application.catalog.store.source(route.destination).await?;
     let plan = preview(application, route).await?;
     let mut writes = Vec::new();
     for change in plan.changes {
         let error = application
             .connections
-            .complete_item(connection, source.clone(), change.destination.key.clone())
+            .complete_item(
+                destination.connection_id,
+                destination.key.clone(),
+                change.destination.key.clone(),
+            )
             .await
             .err();
         writes.push(Write { change, error });
@@ -93,10 +93,11 @@ pub async fn run(application: &Application, route: Route) -> Result<Run, Error> 
     })
 }
 
-async fn items(application: &Application, library: Library) -> Result<Vec<Item>, Error> {
+async fn items(application: &Application, source: Uuid) -> Result<Vec<Item>, Error> {
+    let source = application.catalog.store.source(source).await?;
     application
         .connections
-        .items(library.connection, library.source)
+        .items(source.connection_id, source.key)
         .await
 }
 

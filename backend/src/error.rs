@@ -2,7 +2,12 @@ use std::io;
 
 use trakkin_provider_sdk::{Code, Status};
 
-use crate::{mappings::MappingError, storage::connections::ConnectionPersistenceError};
+use crate::{
+    mappings::MappingError,
+    storage::{
+        catalog::CatalogError, connections::ConnectionPersistenceError, database::DatabaseError,
+    },
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -10,6 +15,10 @@ pub enum Error {
     InvalidRequest(&'static str),
     #[error(transparent)]
     Connection(#[from] ConnectionPersistenceError),
+    #[error(transparent)]
+    Catalog(#[from] CatalogError),
+    #[error(transparent)]
+    Database(#[from] DatabaseError),
     #[error(transparent)]
     Mappings(#[from] MappingError),
     #[error("provider `{0}` is not installed")]
@@ -27,7 +36,11 @@ impl Error {
             Self::Connection(ConnectionPersistenceError::ConnectionNotFound) => {
                 "connection_not_found"
             }
-            Self::Connection(_) => "internal",
+            Self::Catalog(CatalogError::SourceNotFound) => "source_not_found",
+            Self::Catalog(CatalogError::Invalid(_)) => "invalid_request",
+            Self::Connection(_) | Self::Catalog(CatalogError::Database(_)) | Self::Database(_) => {
+                "internal"
+            }
             Self::Mappings(_) => "invalid_mappings",
             Self::ProviderNotFound(_) => "provider_not_found",
             Self::ProviderStart(_) => "provider_unavailable",

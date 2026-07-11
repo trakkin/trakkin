@@ -1,3 +1,5 @@
+mod sources;
+
 use std::collections::BTreeMap;
 
 use chacha20poly1305::{

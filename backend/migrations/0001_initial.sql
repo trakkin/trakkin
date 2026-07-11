@@ -19,3 +19,41 @@ CREATE TABLE connection_secrets (
     ciphertext BYTEA NOT NULL CHECK (octet_length(ciphertext) > 0),
     PRIMARY KEY (connection_id, setting_key)
 );
+
+CREATE TABLE sources (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    connection_id UUID NOT NULL REFERENCES connections (id) ON DELETE CASCADE,
+    source_key TEXT NOT NULL CHECK (source_key <> ''),
+    display_name TEXT NOT NULL CHECK (display_name <> ''),
+    removed_at TIMESTAMPTZ,
+    UNIQUE (connection_id, source_key)
+);
+
+CREATE TABLE catalog_scans (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    revision BIGINT GENERATED ALWAYS AS IDENTITY,
+    status TEXT NOT NULL CHECK (
+        status IN ('queued', 'running', 'complete', 'failed')
+    ),
+    item_count INTEGER NOT NULL DEFAULT 0,
+    requested_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
+    started_at TIMESTAMPTZ,
+    finished_at TIMESTAMPTZ,
+    error TEXT,
+    CHECK ((status IN ('complete', 'failed')) = (finished_at IS NOT NULL)),
+    CHECK ((status = 'failed') = (error IS NOT NULL))
+);
+CREATE UNIQUE INDEX catalog_one_active_scan ON catalog_scans (source_id)
+WHERE status IN ('queued', 'running');
+CREATE INDEX catalog_scan_history ON catalog_scans (source_id, revision DESC);
+
+CREATE TABLE catalog_items (
+    source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    item_key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    item_references TEXT [] NOT NULL,
+    completed BOOLEAN NOT NULL,
+    PRIMARY KEY (source_id, item_key)
+);
+CREATE INDEX catalog_items_browse ON catalog_items (source_id, title, item_key);

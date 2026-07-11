@@ -24,8 +24,9 @@ export type Connection = {
 };
 
 export type Source = {
-  key: string;
-  name: string;
+  id: string;
+  connectionId: string;
+  displayName: string;
 };
 
 export type Item = {
@@ -35,14 +36,27 @@ export type Item = {
   completed: boolean;
 };
 
-export type Library = {
-  connection: string;
-  source: string;
+export type ItemPage = {
+  items: Item[];
+  nextCursor: string | null;
+};
+
+export type Browse = {
+  search?: string;
+  cursor?: string;
+};
+
+export type Scan = {
+  id: string;
+  status: "queued" | "running" | "complete" | "failed";
+  itemCount: number;
+  finishedAt: string | null;
+  error: string | null;
 };
 
 export type Route = {
-  source: Library;
-  destination: Library;
+  source: string;
+  destination: string;
 };
 
 export type Change = {
@@ -73,7 +87,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   return response.status === 204 ? (undefined as T) : response.json();
 }
 
-function post<T>(path: string, body: unknown) {
+function post<T>(path: string, body?: unknown) {
   return request<T>(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -105,8 +119,25 @@ export function listSources(connection: string) {
   return request<Source[]>(`/connections/${encodeURIComponent(connection)}/sources`);
 }
 
-export function listItems(connection: string, source: string) {
-  return request<Item[]>(`/connections/${encodeURIComponent(connection)}/sources/${encodeURIComponent(source)}/items`);
+export function discoverSources(connection: string) {
+  return post<Source[]>(`/connections/${encodeURIComponent(connection)}/discovery`);
+}
+
+export function getSource(source: string) {
+  return request<Source>(`/sources/${encodeURIComponent(source)}`);
+}
+
+export function listItems(source: string, browse: Browse, signal?: AbortSignal) {
+  const query = new URLSearchParams(Object.entries(browse).filter(([, value]) => value));
+  return request<ItemPage>(`/sources/${encodeURIComponent(source)}/items?${query}`, { signal });
+}
+
+export function startScan(source: string) {
+  return post<Scan>(`/sources/${encodeURIComponent(source)}/scans`);
+}
+
+export function getLatestScan(source: string) {
+  return request<Scan | null>(`/sources/${encodeURIComponent(source)}/scans/latest`);
 }
 
 export function previewSync(route: Route) {

@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     process::ExitCode,
     sync::{Mutex, MutexGuard},
 };
@@ -14,6 +14,9 @@ use trakkin_provider_sdk::{
 #[derive(Default, Deserialize)]
 struct Contents {
     sources: BTreeMap<String, Vec<Film>>,
+    // What the sources become after each listing.
+    #[serde(default)]
+    later: VecDeque<BTreeMap<String, Vec<Film>>>,
     #[serde(default)]
     catalog: Vec<Film>,
 }
@@ -98,7 +101,11 @@ impl LibraryProvider for Shelf {
     }
 
     async fn list_items(&self, source: &str) -> Result<ItemStream, Status> {
-        let films = self.contents().films(source)?.clone();
+        let mut contents = self.contents();
+        let films = contents.films(source)?.clone();
+        if let Some(sources) = contents.later.pop_front() {
+            contents.sources = sources;
+        }
         Ok(Box::pin(iter(
             films.into_iter().map(|film| Ok(film.into())),
         )))

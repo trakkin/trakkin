@@ -4,12 +4,13 @@ use std::{
 };
 
 use tokio::sync::Mutex;
-use trakkin_provider_sdk::{ConfigurationField, Item, Source};
+use trakkin_provider_sdk::ConfigurationField;
 use uuid::Uuid;
 
 use crate::{
     adapters::provider::{ProviderClient, ProviderProcess},
     error::Error,
+    models::catalog::{Item, Source},
     services::providers::Providers,
     storage::connections::{ConnectionSummary, CreateConnection, PostgresConnectionRepository},
 };
@@ -56,6 +57,7 @@ impl ConnectionService {
         let process = self.start(&connection.provider_id).await?;
         let fields = process.client().describe().await?;
         process.client().open(&connection.settings).await?;
+        let sources = sources(process.client()).await?;
 
         let (secrets, settings) = connection
             .settings
@@ -70,6 +72,7 @@ impl ConnectionService {
                 secrets,
             })
             .await?;
+        self.repository.record_sources(summary.id, &sources).await?;
         self.processes
             .lock()
             .await
@@ -84,7 +87,13 @@ impl ConnectionService {
     }
 
     pub async fn sources(&self, id: Uuid) -> Result<Vec<Source>, Error> {
-        self.client(id).await?.sources().await
+        Ok(self.repository.list_sources(id).await?)
+    }
+
+    pub async fn discover(&self, id: Uuid) -> Result<Vec<Source>, Error> {
+        let sources = sources(self.client(id).await?).await?;
+        self.repository.record_sources(id, &sources).await?;
+        self.sources(id).await
     }
 
     pub async fn items(&self, id: Uuid, source: String) -> Result<Vec<Item>, Error> {
@@ -122,4 +131,12 @@ impl ConnectionService {
         let executable = self.providers.executable(provider_id)?;
         Ok(ProviderProcess::start(&executable).await?)
     }
+}
+
+async fn sources(mut client: ProviderClient) -> Result<Vec<(String, String)>, Error> {
+    let sources = client.sources().await?;
+    Ok(sources
+        .into_iter()
+        .map(|source| (source.key, source.name))
+        .collect())
 }

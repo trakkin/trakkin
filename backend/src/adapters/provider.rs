@@ -10,7 +10,7 @@ use tonic::{
     transport::{Channel, Endpoint},
 };
 use trakkin_provider_sdk::{
-    ConfigurationField, ConfigurationValue, Item, Launch, LaunchToken, Source,
+    ConfigurationField, ConfigurationValue, Launch, LaunchToken, Source,
     control::{ControlServiceClient, DescribeConnectionRequest, OpenConnectionRequest},
     library::{
         CompleteItemRequest, LibraryServiceClient, ListItemsRequest, ListSourcesRequest,
@@ -18,7 +18,7 @@ use trakkin_provider_sdk::{
     },
 };
 
-use crate::error::Error;
+use crate::{error::Error, models::catalog::Item};
 
 const START_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -32,6 +32,17 @@ pub(crate) struct ProviderClient {
     control: ControlServiceClient<Channel>,
     library: LibraryServiceClient<Channel>,
     token: LaunchToken,
+}
+
+impl From<trakkin_provider_sdk::Item> for Item {
+    fn from(item: trakkin_provider_sdk::Item) -> Self {
+        Self {
+            key: item.key,
+            title: item.title,
+            references: item.references,
+            completed: item.completed,
+        }
+    }
 }
 
 impl ProviderProcess {
@@ -111,7 +122,7 @@ impl ProviderClient {
         let mut responses = self.library.list_items(request).await?.into_inner();
         let mut items = Vec::new();
         while let Some(response) = responses.message().await? {
-            items.extend(response.item);
+            items.extend(response.item.map(Item::from));
         }
         Ok(items)
     }
@@ -122,7 +133,8 @@ impl ProviderClient {
         references: Vec<String>,
     ) -> Result<Vec<Item>, Error> {
         let request = self.request(LookupRequest { source, references });
-        Ok(self.library.lookup(request).await?.into_inner().items)
+        let items = self.library.lookup(request).await?.into_inner().items;
+        Ok(items.into_iter().map(Item::from).collect())
     }
 
     pub(crate) async fn complete_item(&mut self, source: String, key: String) -> Result<(), Error> {

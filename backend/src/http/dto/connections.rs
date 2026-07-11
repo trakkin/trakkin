@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use time::{OffsetDateTime, serde::rfc3339};
-use trakkin_provider_sdk::Source;
 use uuid::Uuid;
 
 use crate::{services::connections::NewConnection, storage::connections::ConnectionSummary};
@@ -25,12 +24,6 @@ pub(in crate::http) struct ConnectionResponse {
     created_at: OffsetDateTime,
 }
 
-#[derive(Serialize)]
-pub(in crate::http) struct SourceResponse {
-    key: String,
-    name: String,
-}
-
 impl From<CreateConnectionRequest> for NewConnection {
     fn from(request: CreateConnectionRequest) -> Self {
         Self {
@@ -48,15 +41,6 @@ impl From<ConnectionSummary> for ConnectionResponse {
             provider_id: connection.provider_id,
             display_name: connection.display_name,
             created_at: connection.created_at,
-        }
-    }
-}
-
-impl From<Source> for SourceResponse {
-    fn from(source: Source) -> Self {
-        Self {
-            key: source.key,
-            name: source.name,
         }
     }
 }

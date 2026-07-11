@@ -26,21 +26,13 @@ async fn a_connection_lists_its_sources_until_it_is_deleted() {
     assert_eq!(connections[0]["id"], id);
     assert_eq!(connections[0]["providerId"], "fixture");
     assert_eq!(connections[0]["displayName"], "Shelf");
-    assert_eq!(
-        app.get(&format!("/api/v1/connections/{id}/sources")).await,
-        (
-            200,
-            json!([{ "key": "films", "name": "Films" }, { "key": "shows", "name": "Shows" }])
-        )
-    );
-    assert_eq!(
-        app.get(&format!("/api/v1/connections/{id}/sources/films/items"))
-            .await,
-        (
-            200,
-            json!([{ "key": "paprika", "title": "Paprika", "references": [], "completed": true }])
-        )
-    );
+    let (_, sources) = app.get(&format!("/api/v1/connections/{id}/sources")).await;
+    assert_eq!(sources[0]["displayName"], "Films");
+    assert_eq!(sources[1]["displayName"], "Shows");
+    let (_, discovered) = app
+        .post(&format!("/api/v1/connections/{id}/discovery"), &json!(null))
+        .await;
+    assert_eq!(discovered, sources);
 
     let path = format!("/api/v1/connections/{id}");
     assert_eq!(app.delete(&path).await.0, 204);
@@ -74,10 +66,4 @@ async fn a_connection_that_does_not_open_is_not_stored() {
         assert_eq!((actual, &body["code"]), (status, &json!(code)), "{body}");
     }
     assert_eq!(app.get("/api/v1/connections").await, (200, json!([])));
-
-    let id = app.connect("Shelf", "sources = { Films = [] }").await;
-    let (status, body) = app
-        .get(&format!("/api/v1/connections/{id}/sources/shows/items"))
-        .await;
-    assert_eq!((status, &body["code"]), (404, &json!("not_found")));
 }
