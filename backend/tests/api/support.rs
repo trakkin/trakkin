@@ -1,4 +1,4 @@
-use std::{env, fs, sync::Arc};
+use std::{env, fs, os::unix::fs::symlink, sync::Arc};
 
 use axum::{
     Router,
@@ -6,7 +6,7 @@ use axum::{
     http::{Request, header},
 };
 use http_body_util::BodyExt;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 use tower::ServiceExt;
 use trakkin::{Application, http};
@@ -17,25 +17,39 @@ pub struct App {
 }
 
 impl App {
-    // `FIXTURE` in the configuration stands for the fixture provider's executable.
-    pub fn new(connections: &str) -> Self {
+    pub async fn start() -> Self {
         let executable = env::current_exe().unwrap();
-        let provider = executable
+        let fixture = executable
             .ancestors()
             .nth(2)
             .unwrap()
-            .join("examples/fixture-provider");
+            .join("examples/trakkin-provider-fixture");
         let data_directory = tempfile::tempdir().unwrap();
-        fs::write(
-            data_directory.path().join("connections.toml"),
-            connections.replace("FIXTURE", provider.to_str().unwrap()),
-        )
-        .unwrap();
-        let application = Application::new(data_directory.path().to_owned()).unwrap();
+        let provider_directory = data_directory.path().join("providers");
+        fs::create_dir(&provider_directory).unwrap();
+        symlink(fixture, provider_directory.join("trakkin-provider-fixture")).unwrap();
+        let application = Application::start(data_directory.path().to_owned(), provider_directory)
+            .await
+            .unwrap();
         Self {
             router: http::router(Arc::new(application)),
             data_directory,
         }
+    }
+
+    pub async fn connect(&self, name: &str, contents: &str) -> String {
+        let (status, connection) = self
+            .post(
+                "/api/v1/connections",
+                &json!({
+                    "providerId": "fixture",
+                    "displayName": name,
+                    "settings": { "contents": contents },
+                }),
+            )
+            .await;
+        assert_eq!(status, 201, "{connection}");
+        connection["id"].as_str().unwrap().to_owned()
     }
 
     pub fn write(&self, file: &str, text: &str) {
@@ -55,10 +69,20 @@ impl App {
         self.send(request).await
     }
 
+    pub async fn delete(&self, path: &str) -> (u16, Value) {
+        self.send(Request::delete(path).body(Body::empty()).unwrap())
+            .await
+    }
+
     async fn send(&self, request: Request<Body>) -> (u16, Value) {
         let response = self.router.clone().oneshot(request).await.unwrap();
         let status = response.status().as_u16();
         let body = response.into_body().collect().await.unwrap().to_bytes();
-        (status, serde_json::from_slice(&body).unwrap())
+        let body = if body.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&body).unwrap()
+        };
+        (status, body)
     }
 }

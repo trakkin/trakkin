@@ -1,6 +1,8 @@
 export type Connection = {
   id: string;
-  name: string;
+  providerId: string;
+  displayName: string;
+  createdAt: string;
 };
 
 export type Source = {

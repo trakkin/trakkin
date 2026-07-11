@@ -66,6 +66,7 @@ impl ProviderControl for Shelf {
             key: "contents".to_owned(),
             display_name: "Contents".to_owned(),
             required: true,
+            secret: true,
             ..Default::default()
         }])
     }
@@ -75,8 +76,12 @@ impl ProviderControl for Shelf {
             .iter()
             .find(|setting| setting.key == "contents")
             .ok_or_else(|| Status::invalid_argument("contents are required"))?;
-        *self.contents() = toml::from_str(&contents.value)
+        let contents: Contents = toml::from_str(&contents.value)
             .map_err(|error| Status::invalid_argument(error.to_string()))?;
+        if contents.sources.is_empty() {
+            return Err(Status::unauthenticated("sign in again"));
+        }
+        *self.contents() = contents;
         Ok(())
     }
 }
@@ -85,9 +90,6 @@ impl ProviderControl for Shelf {
 impl LibraryProvider for Shelf {
     async fn list_sources(&self) -> Result<Vec<Source>, Status> {
         let contents = self.contents();
-        if contents.sources.is_empty() {
-            return Err(Status::unauthenticated("sign in again"));
-        }
         let sources = contents.sources.keys().map(|name| Source {
             key: name.to_lowercase(),
             name: name.clone(),

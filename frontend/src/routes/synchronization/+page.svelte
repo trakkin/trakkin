@@ -34,9 +34,9 @@ onMount(async () => {
 async function loadOptions() {
   const connections = await listConnections();
   const sources = await Promise.all(connections.map(({ id }) => listSources(id).catch(() => [])));
-  return connections.flatMap(({ id, name }, index) =>
+  return connections.flatMap(({ id, displayName }, index) =>
     sources[index].map((source) => ({
-      label: `${name} \u00b7 ${source.name}`,
+      label: `${displayName} \u00b7 ${source.name}`,
       library: { connection: id, source: source.key },
     })),
   );

@@ -1,98 +1,125 @@
-use std::{collections::BTreeMap, io, path::Path};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
-use serde::Deserialize;
 use tokio::sync::Mutex;
-use trakkin_provider_sdk::{Item, Source};
+use trakkin_provider_sdk::{ConfigurationField, Item, Source};
+use uuid::Uuid;
 
 use crate::{
     error::Error,
-    files,
     provider::{ProviderClient, ProviderProcess},
+    providers::Providers,
+    storage::connections::{ConnectionSummary, CreateConnection, PostgresConnectionRepository},
 };
 
-pub struct Connections(BTreeMap<String, Connection>);
-
-pub struct Connection {
-    configuration: Configuration,
-    process: Mutex<Option<ProviderProcess>>,
+pub struct ConnectionService {
+    repository: PostgresConnectionRepository,
+    providers: Providers,
+    processes: Mutex<HashMap<Uuid, Arc<Mutex<Option<ProviderProcess>>>>>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Configuration {
-    name: String,
-    command: String,
-    #[serde(default)]
-    settings: BTreeMap<String, String>,
+pub struct NewConnection {
+    pub provider_id: String,
+    pub display_name: String,
+    pub settings: BTreeMap<String, String>,
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum LoadError {
-    #[error("connections.toml could not be read: {0}")]
-    Read(#[from] io::Error),
-    #[error("connections.toml is invalid: {0}")]
-    Parse(#[from] toml::de::Error),
-}
-
-impl Connections {
-    pub fn load(data_directory: &Path) -> Result<Self, LoadError> {
-        let text = files::read_or_empty(&data_directory.join("connections.toml"))?;
-        let configurations: BTreeMap<String, Configuration> = toml::from_str(&text)?;
-        let connections = configurations.into_iter().map(|(id, configuration)| {
-            let connection = Connection {
-                configuration,
-                process: Mutex::default(),
-            };
-            (id, connection)
-        });
-        Ok(Self(connections.collect()))
+impl ConnectionService {
+    pub fn new(repository: PostgresConnectionRepository, providers: Providers) -> Self {
+        Self {
+            repository,
+            providers,
+            processes: Mutex::default(),
+        }
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (&String, &Connection)> {
-        self.0.iter()
+    pub fn providers(&self) -> Result<Vec<String>, Error> {
+        Ok(self.providers.list()?)
     }
 
-    pub fn get(&self, id: &str) -> Result<&Connection, Error> {
-        self.0
-            .get(id)
-            .ok_or_else(|| Error::ConnectionNotFound(id.to_owned()))
-    }
-}
-
-impl Connection {
-    pub fn name(&self) -> &str {
-        &self.configuration.name
+    pub async fn describe(&self, provider_id: &str) -> Result<Vec<ConfigurationField>, Error> {
+        let process = self.start(provider_id).await?;
+        process.client().describe().await
     }
 
-    pub async fn sources(&self) -> Result<Vec<Source>, Error> {
-        self.provider().await?.sources().await
+    pub async fn list(&self) -> Result<Vec<ConnectionSummary>, Error> {
+        Ok(self.repository.list_connections().await?)
     }
 
-    pub async fn items(&self, source: String) -> Result<Vec<Item>, Error> {
-        self.provider().await?.items(source).await
+    pub async fn create(&self, connection: NewConnection) -> Result<ConnectionSummary, Error> {
+        let display_name = connection.display_name.trim().to_owned();
+        if display_name.is_empty() {
+            return Err(Error::InvalidRequest("the connection needs a name"));
+        }
+        let process = self.start(&connection.provider_id).await?;
+        let fields = process.client().describe().await?;
+        process.client().open(&connection.settings).await?;
+
+        let (secrets, settings) = connection
+            .settings
+            .into_iter()
+            .partition(|(key, _)| fields.iter().any(|field| field.secret && field.key == *key));
+        let summary = self
+            .repository
+            .create_connection(CreateConnection {
+                provider_id: connection.provider_id,
+                display_name,
+                settings,
+                secrets,
+            })
+            .await?;
+        self.processes
+            .lock()
+            .await
+            .insert(summary.id, Arc::new(Mutex::new(Some(process))));
+        Ok(summary)
+    }
+
+    pub async fn delete(&self, id: Uuid) -> Result<(), Error> {
+        self.repository.delete_connection(id).await?;
+        self.processes.lock().await.remove(&id);
+        Ok(())
+    }
+
+    pub async fn sources(&self, id: Uuid) -> Result<Vec<Source>, Error> {
+        self.client(id).await?.sources().await
+    }
+
+    pub async fn items(&self, id: Uuid, source: String) -> Result<Vec<Item>, Error> {
+        self.client(id).await?.items(source).await
     }
 
     pub async fn lookup(
         &self,
+        id: Uuid,
         source: String,
         references: Vec<String>,
     ) -> Result<Vec<Item>, Error> {
-        self.provider().await?.lookup(source, references).await
+        self.client(id).await?.lookup(source, references).await
     }
 
-    pub async fn complete_item(&self, source: String, key: String) -> Result<(), Error> {
-        self.provider().await?.complete_item(source, key).await
+    pub async fn complete_item(&self, id: Uuid, source: String, key: String) -> Result<(), Error> {
+        self.client(id).await?.complete_item(source, key).await
     }
 
-    async fn provider(&self) -> Result<ProviderClient, Error> {
-        let mut process = self.process.lock().await;
+    async fn client(&self, id: Uuid) -> Result<ProviderClient, Error> {
+        let stored = self.repository.load_connection(id).await?;
+        let process = Arc::clone(self.processes.lock().await.entry(id).or_default());
+        let mut process = process.lock().await;
         if let Some(process) = process.as_mut()
             && process.is_running()
         {
             return Ok(process.client());
         }
-        let started = ProviderProcess::start(&self.configuration.command).await?;
-        started.client().open(&self.configuration.settings).await?;
+        let started = self.start(&stored.provider_id).await?;
+        started.client().open(&stored.settings).await?;
         Ok(process.insert(started).client())
+    }
+
+    async fn start(&self, provider_id: &str) -> Result<ProviderProcess, Error> {
+        let executable = self.providers.executable(provider_id)?;
+        Ok(ProviderProcess::start(&executable).await?)
     }
 }

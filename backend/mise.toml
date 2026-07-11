@@ -1,13 +1,18 @@
 [tasks.check]
-depends = [":check:format"]
+depends = [":check:format", ":check:sql"]
 run = "cargo clippy --locked --all-targets -- -D warnings -D unsafe-code"
 
 [tasks."check:format"]
 run = "cargo fmt --check"
 
+[tasks."check:sql"]
+description = "Lint PostgreSQL migrations"
+run = "sqruff lint migrations"
+
 [tasks.dev]
 description = "Restart the backend when its sources change"
-run = "watchexec --restart --stop-signal SIGTERM --watch . --watch ../crates --exts rs,toml,lock,proto --shell=none -- cargo run --locked"
+env = { TRAKKIN_APP_PROVIDER_DIR = "../../trakkin-providers/target/debug" }
+run = "watchexec --restart --stop-signal SIGTERM --watch . --watch ../crates --exts rs,toml,lock,sql,proto --shell=none -- cargo run --locked"
 
 [tasks.format]
 run = "cargo fmt"

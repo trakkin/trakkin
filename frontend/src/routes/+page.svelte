@@ -15,7 +15,7 @@ import Sources from "$/routes/Sources.svelte";
   <div class="grid gap-6">
     {#each connections as connection (connection.id)}
       <section>
-        <h2 class="mb-2 font-medium">{connection.name}</h2>
+        <h2 class="mb-2 font-medium">{connection.displayName}</h2>
         <Sources {connection} />
       </section>
     {:else}

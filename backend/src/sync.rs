@@ -5,13 +5,14 @@ use std::{
 
 use serde::Deserialize;
 use trakkin_provider_sdk::Item;
+use uuid::Uuid;
 
 use crate::{Application, error::Error, mappings::Mappings};
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Library {
-    pub connection: String,
+    pub connection: Uuid,
     pub source: String,
 }
 
@@ -64,8 +65,7 @@ pub async fn preview(application: &Application, route: Route) -> Result<Plan, Er
     }
     let found = application
         .connections
-        .get(&connection)?
-        .lookup(source, references.into_iter().collect())
+        .lookup(connection, source, references.into_iter().collect())
         .await?;
     let additions = plan(unmatched, &found, &mappings);
     changes.extend(additions.changes);
@@ -77,12 +77,12 @@ pub async fn preview(application: &Application, route: Route) -> Result<Plan, Er
 
 pub async fn run(application: &Application, route: Route) -> Result<Run, Error> {
     let Library { connection, source } = route.destination.clone();
-    let connection = application.connections.get(&connection)?;
     let plan = preview(application, route).await?;
     let mut writes = Vec::new();
     for change in plan.changes {
-        let error = connection
-            .complete_item(source.clone(), change.destination.key.clone())
+        let error = application
+            .connections
+            .complete_item(connection, source.clone(), change.destination.key.clone())
             .await
             .err();
         writes.push(Write { change, error });
@@ -96,8 +96,7 @@ pub async fn run(application: &Application, route: Route) -> Result<Run, Error> 
 async fn items(application: &Application, library: Library) -> Result<Vec<Item>, Error> {
     application
         .connections
-        .get(&library.connection)?
-        .items(library.source)
+        .items(library.connection, library.source)
         .await
 }
 

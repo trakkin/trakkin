@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, io, process::Stdio, time::Duration};
+use std::{collections::BTreeMap, io, path::Path, process::Stdio, time::Duration};
 
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -10,8 +10,8 @@ use tonic::{
     transport::{Channel, Endpoint},
 };
 use trakkin_provider_sdk::{
-    ConfigurationValue, Item, Launch, LaunchToken, Source,
-    control::{ControlServiceClient, OpenConnectionRequest},
+    ConfigurationField, ConfigurationValue, Item, Launch, LaunchToken, Source,
+    control::{ControlServiceClient, DescribeConnectionRequest, OpenConnectionRequest},
     library::{
         CompleteItemRequest, LibraryServiceClient, ListItemsRequest, ListSourcesRequest,
         LookupRequest,
@@ -35,7 +35,7 @@ pub(crate) struct ProviderClient {
 }
 
 impl ProviderProcess {
-    pub(crate) async fn start(command: &str) -> io::Result<Self> {
+    pub(crate) async fn start(executable: &Path) -> io::Result<Self> {
         let mut secret = [0; 32];
         getrandom::fill(&mut secret)?;
         let launch = Launch {
@@ -43,7 +43,7 @@ impl ProviderProcess {
         };
         let token = LaunchToken::new(&launch.token).map_err(io::Error::other)?;
 
-        let mut child = Command::new(command)
+        let mut child = Command::new(executable)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .kill_on_drop(true)
@@ -74,6 +74,16 @@ impl ProviderProcess {
 }
 
 impl ProviderClient {
+    pub(crate) async fn describe(&mut self) -> Result<Vec<ConfigurationField>, Error> {
+        let request = self.request(DescribeConnectionRequest {});
+        Ok(self
+            .control
+            .describe_connection(request)
+            .await?
+            .into_inner()
+            .fields)
+    }
+
     pub(crate) async fn open(&mut self, settings: &BTreeMap<String, String>) -> Result<(), Error> {
         let settings = settings.iter().map(|(key, value)| ConfigurationValue {
             key: key.clone(),
