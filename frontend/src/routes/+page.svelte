@@ -2,6 +2,7 @@
 import { listConnections } from "$/lib/api";
 import Notice from "$/lib/components/Notice.svelte";
 import Sources from "$/routes/Sources.svelte";
+import { resolve } from "$app/paths";
 </script>
 
 <svelte:head>
@@ -19,7 +20,12 @@ import Sources from "$/routes/Sources.svelte";
         <Sources {connection} />
       </section>
     {:else}
-      <p class="text-muted">No libraries are connected yet.</p>
+      <p class="text-muted">
+        No libraries are connected yet. <a
+          href={resolve("/connections")}
+          class="text-accent">Add a connection</a
+        >
+      </p>
     {/each}
   </div>
 {:catch error}

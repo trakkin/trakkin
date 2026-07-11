@@ -11,6 +11,7 @@ let { children }: Props = $props();
 
 const navigation = [
   { href: resolve("/"), label: "Libraries" },
+  { href: resolve("/connections"), label: "Connections" },
   { href: resolve("/synchronization"), label: "Synchronization" },
 ];
 </script>
