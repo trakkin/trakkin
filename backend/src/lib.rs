@@ -1,15 +1,13 @@
-pub mod connections;
+mod adapters;
 pub mod error;
 mod files;
 pub mod http;
 pub mod mappings;
-mod provider;
-pub mod providers;
+pub mod services;
 pub mod storage;
-pub mod sync;
 
 pub struct Application {
-    connections: connections::ConnectionService,
+    connections: services::connections::ConnectionService,
     data_directory: std::path::PathBuf,
     database: storage::database::DatabaseRuntime,
 }
@@ -22,12 +20,12 @@ impl Application {
         let database = storage::database::DatabaseRuntime::start(&data_directory).await?;
         let master_key = files::load_or_create_secret(&data_directory.join("master.key"))?;
         Ok(Self {
-            connections: connections::ConnectionService::new(
+            connections: services::connections::ConnectionService::new(
                 storage::connections::PostgresConnectionRepository::new(
                     database.pool(),
                     storage::connections::ConnectionMasterKey::new(master_key),
                 ),
-                providers::Providers::new(provider_directory),
+                services::providers::Providers::new(provider_directory),
             ),
             data_directory,
             database,

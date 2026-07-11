@@ -8,9 +8,9 @@ use trakkin_provider_sdk::{ConfigurationField, Item, Source};
 use uuid::Uuid;
 
 use crate::{
+    adapters::provider::{ProviderClient, ProviderProcess},
     error::Error,
-    provider::{ProviderClient, ProviderProcess},
-    providers::Providers,
+    services::providers::Providers,
     storage::connections::{ConnectionSummary, CreateConnection, PostgresConnectionRepository},
 };
 
