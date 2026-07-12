@@ -1,5 +1,5 @@
 <script lang="ts">
-import { createConnection, listSettings, type Connection } from "$/lib/api";
+import { ApiError, createConnection, listSettings, type Connection } from "$/lib/api";
 import Button from "$/lib/components/Button.svelte";
 import Field from "$/lib/components/Field.svelte";
 import Notice from "$/lib/components/Notice.svelte";
@@ -17,16 +17,20 @@ let displayName = $state(untrack(() => provider));
 let settings = $state<Record<string, string>>({});
 let busy = $state(false);
 let error = $state("");
+let problems = $state.raw<Record<string, string>>({});
 
 async function submit(event: SubmitEvent) {
   event.preventDefault();
   busy = true;
   error = "";
+  problems = {};
   try {
     const filled = Object.entries(settings).filter(([, value]) => value);
     oncreated(await createConnection({ providerId: provider, displayName, settings: Object.fromEntries(filled) }));
   } catch (cause) {
     error = cause instanceof Error ? cause.message : "The connection could not be added";
+    if (cause instanceof ApiError)
+      problems = Object.fromEntries(cause.fields.map(({ path, message }) => [path, message]));
   } finally {
     busy = false;
   }
@@ -52,6 +56,7 @@ async function submit(event: SubmitEvent) {
         autocomplete="off"
         placeholder={field.placeholder}
         required={field.required}
+        problem={problems[field.key]}
         bind:value={settings[field.key]}
       />
     {/each}

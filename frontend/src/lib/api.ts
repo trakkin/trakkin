@@ -78,11 +78,25 @@ export type Run = {
   unmatched: Item[];
 };
 
+type FieldProblem = {
+  path: string;
+  message: string;
+};
+
+export class ApiError extends Error {
+  readonly fields: FieldProblem[];
+
+  constructor(message: string, fields: FieldProblem[] = []) {
+    super(message);
+    this.fields = fields;
+  }
+}
+
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(`/api/v1${path}`, options);
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    throw new Error(body?.message ?? `The request failed with status ${response.status}`);
+    throw new ApiError(body?.message ?? `The request failed with status ${response.status}`, body?.fields);
   }
   return response.status === 204 ? (undefined as T) : response.json();
 }
