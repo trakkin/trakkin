@@ -15,6 +15,7 @@ pub async fn run_worker<Cycle, Work, Error>(
 {
     loop {
         let worked = tokio::select! {
+            biased;
             _ = shutdown.wait_for(|stop| *stop) => return,
             result = cycle() => result.unwrap_or_else(|error| {
                 tracing::error!(worker, %error, "worker cycle failed");
