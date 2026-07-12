@@ -1,0 +1,12 @@
+syntax = "proto3";
+
+package trakkin.library.v1;
+
+import "trakkin/library/v1/item.proto";
+import "trakkin/library/v1/write.proto";
+
+service LibraryService {
+  rpc ListItems(ListItemsRequest) returns (ListItemsResponse);
+  rpc Lookup(LookupRequest) returns (LookupResponse);
+  rpc CompleteItem(CompleteItemRequest) returns (CompleteItemResponse);
+}

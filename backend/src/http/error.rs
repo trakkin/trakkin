@@ -4,7 +4,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
-use trakkin_provider_sdk::Code;
+use trakkin_provider_sdk::{ClientError, FailureKind};
 
 use crate::{
     error::Error,
@@ -14,6 +14,14 @@ use crate::{
 #[derive(Serialize)]
 pub(in crate::http) struct ErrorResponse {
     code: &'static str,
+    message: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    fields: Vec<FieldProblemResponse>,
+}
+
+#[derive(Serialize)]
+pub(in crate::http) struct FieldProblemResponse {
+    path: String,
     message: String,
 }
 
@@ -26,6 +34,17 @@ impl From<&Error> for ErrorResponse {
                 | Error::Catalog(CatalogError::Database(_))
                 | Error::Database(_) => "the database is not available".to_owned(),
                 error => error.to_string(),
+            },
+            fields: match error {
+                Error::Provider(ClientError::Provider(failure)) => failure
+                    .field_problems
+                    .iter()
+                    .map(|problem| FieldProblemResponse {
+                        path: problem.path.clone(),
+                        message: problem.message.clone(),
+                    })
+                    .collect(),
+                _ => Vec::new(),
             },
         }
     }
@@ -41,12 +60,18 @@ impl IntoResponse for Error {
                 tracing::error!(error = %self, "request failed");
                 StatusCode::INTERNAL_SERVER_ERROR
             }
-            Self::Provider(status) if status.code() == Code::NotFound => StatusCode::NOT_FOUND,
+            Self::Provider(ClientError::Provider(failure))
+                if failure.kind == FailureKind::InvalidInput =>
+            {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
             Self::Catalog(CatalogError::NotScanned(_)) => StatusCode::CONFLICT,
             Self::InvalidRequest(_)
             | Self::Mappings(_)
             | Self::Catalog(CatalogError::Invalid(_)) => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::ProviderStart(_) | Self::Provider(_) => StatusCode::BAD_GATEWAY,
+            Self::ProviderStart(_) | Self::InvalidProviderData(_) | Self::Provider(_) => {
+                StatusCode::BAD_GATEWAY
+            }
         };
         (status, Json(ErrorResponse::from(&self))).into_response()
     }

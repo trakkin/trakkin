@@ -1,0 +1,23 @@
+syntax = "proto3";
+
+package trakkin.control.v1;
+
+import "trakkin/common/v1/error.proto";
+
+message Source {
+  string key = 1;
+  string display_name = 2;
+}
+
+message Sources {
+  repeated Source sources = 1;
+}
+
+message DiscoverSourcesRequest {}
+
+message DiscoverSourcesResponse {
+  oneof outcome {
+    Sources result = 1;
+    trakkin.common.v1.Failure failure = 2;
+  }
+}

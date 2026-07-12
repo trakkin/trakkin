@@ -1,6 +1,6 @@
 use std::io;
 
-use trakkin_provider_sdk::{Code, Status};
+use trakkin_provider_sdk::{ClientError, FailureKind};
 
 use crate::{
     mappings::MappingError,
@@ -25,8 +25,10 @@ pub enum Error {
     ProviderNotFound(String),
     #[error("the provider did not start: {0}")]
     ProviderStart(#[from] io::Error),
-    #[error("{}", .0.message())]
-    Provider(#[from] Status),
+    #[error("{0}")]
+    InvalidProviderData(&'static str),
+    #[error(transparent)]
+    Provider(#[from] ClientError),
 }
 
 impl Error {
@@ -45,14 +47,18 @@ impl Error {
             Self::Mappings(_) => "invalid_mappings",
             Self::ProviderNotFound(_) => "provider_not_found",
             Self::ProviderStart(_) => "provider_unavailable",
-            Self::Provider(status) => match status.code() {
-                Code::NotFound => "not_found",
-                Code::InvalidArgument => "provider_rejected_settings",
-                Code::Unimplemented => "provider_unsupported",
-                Code::Unauthenticated => "provider_authentication_failed",
-                Code::ResourceExhausted => "provider_rate_limited",
-                Code::Unavailable => "provider_unavailable",
-                _ => "provider_error",
+            Self::InvalidProviderData(_) => "invalid_provider_data",
+            Self::Provider(ClientError::Transport(_)) => "provider_unavailable",
+            Self::Provider(ClientError::Provider(failure)) => match failure.kind {
+                FailureKind::InvalidInput => "provider_rejected_input",
+                FailureKind::Authentication => "provider_authentication_failed",
+                FailureKind::Permission => "provider_permission_denied",
+                FailureKind::RateLimited => "provider_rate_limited",
+                FailureKind::Unavailable => "provider_unavailable",
+                FailureKind::Unsupported => "provider_unsupported",
+                FailureKind::Conflict => "provider_conflict",
+                FailureKind::InvalidData => "invalid_provider_data",
+                FailureKind::Internal | FailureKind::Unspecified => "provider_error",
             },
         }
     }

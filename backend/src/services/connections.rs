@@ -42,7 +42,7 @@ impl ConnectionService {
 
     pub async fn describe(&self, provider_id: &str) -> Result<Vec<ConfigurationField>, Error> {
         let process = self.start(provider_id).await?;
-        process.client().describe().await
+        Ok(process.client().describe().await?)
     }
 
     pub async fn list(&self) -> Result<Vec<ConnectionSummary>, Error> {
@@ -96,8 +96,13 @@ impl ConnectionService {
         self.sources(id).await
     }
 
-    pub async fn items(&self, id: Uuid, source: String) -> Result<Vec<Item>, Error> {
-        self.client(id).await?.items(source).await
+    pub async fn items(
+        &self,
+        id: Uuid,
+        source: String,
+        cursor: Option<String>,
+    ) -> Result<(Vec<Item>, Option<String>), Error> {
+        Ok(self.client(id).await?.items(source, cursor).await?)
     }
 
     pub async fn lookup(
@@ -106,11 +111,11 @@ impl ConnectionService {
         source: String,
         references: Vec<String>,
     ) -> Result<Vec<Item>, Error> {
-        self.client(id).await?.lookup(source, references).await
+        Ok(self.client(id).await?.lookup(source, references).await?)
     }
 
     pub async fn complete_item(&self, id: Uuid, source: String, key: String) -> Result<(), Error> {
-        self.client(id).await?.complete_item(source, key).await
+        Ok(self.client(id).await?.complete_item(source, key).await?)
     }
 
     async fn client(&self, id: Uuid) -> Result<ProviderClient, Error> {
@@ -137,6 +142,6 @@ async fn sources(mut client: ProviderClient) -> Result<Vec<(String, String)>, Er
     let sources = client.sources().await?;
     Ok(sources
         .into_iter()
-        .map(|source| (source.key, source.name))
+        .map(|source| (source.key, source.display_name))
         .collect())
 }

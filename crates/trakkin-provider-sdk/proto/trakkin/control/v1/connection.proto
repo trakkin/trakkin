@@ -2,6 +2,9 @@ syntax = "proto3";
 
 package trakkin.control.v1;
 
+import "google/protobuf/empty.proto";
+import "trakkin/common/v1/error.proto";
+
 message ConfigurationField {
   string key = 1;
   string display_name = 2;
@@ -15,14 +18,26 @@ message ConfigurationValue {
   string value = 2;
 }
 
+message ConnectionDescription {
+  repeated ConfigurationField fields = 1;
+}
+
 message DescribeConnectionRequest {}
 
 message DescribeConnectionResponse {
-  repeated ConfigurationField fields = 1;
+  oneof outcome {
+    ConnectionDescription result = 1;
+    trakkin.common.v1.Failure failure = 2;
+  }
 }
 
 message OpenConnectionRequest {
   repeated ConfigurationValue settings = 1;
 }
 
-message OpenConnectionResponse {}
+message OpenConnectionResponse {
+  oneof outcome {
+    google.protobuf.Empty result = 1;
+    trakkin.common.v1.Failure failure = 2;
+  }
+}

@@ -3,8 +3,10 @@ syntax = "proto3";
 package trakkin.control.v1;
 
 import "trakkin/control/v1/connection.proto";
+import "trakkin/control/v1/sources.proto";
 
 service ControlService {
   rpc DescribeConnection(DescribeConnectionRequest) returns (DescribeConnectionResponse);
   rpc OpenConnection(OpenConnectionRequest) returns (OpenConnectionResponse);
+  rpc DiscoverSources(DiscoverSourcesRequest) returns (DiscoverSourcesResponse);
 }

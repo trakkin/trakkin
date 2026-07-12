@@ -1,0 +1,45 @@
+syntax = "proto3";
+
+package trakkin.library.v1;
+
+import "trakkin/common/v1/error.proto";
+
+message Item {
+  string key = 1;
+  string title = 2;
+  repeated string references = 3;
+  bool completed = 4;
+}
+
+message ItemPage {
+  repeated Item items = 1;
+  optional string cursor = 2;
+}
+
+message Items {
+  repeated Item items = 1;
+}
+
+message ListItemsRequest {
+  string source = 1;
+  optional string cursor = 2;
+}
+
+message ListItemsResponse {
+  oneof outcome {
+    ItemPage result = 1;
+    trakkin.common.v1.Failure failure = 2;
+  }
+}
+
+message LookupRequest {
+  string source = 1;
+  repeated string references = 2;
+}
+
+message LookupResponse {
+  oneof outcome {
+    Items result = 1;
+    trakkin.common.v1.Failure failure = 2;
+  }
+}

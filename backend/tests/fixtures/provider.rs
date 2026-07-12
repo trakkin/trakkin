@@ -2,14 +2,16 @@ use std::{
     collections::{BTreeMap, VecDeque},
     process::ExitCode,
     sync::{Mutex, MutexGuard},
+    time::Duration,
 };
 
 use serde::Deserialize;
-use tokio_stream::iter;
 use trakkin_provider_sdk::{
-    ConfigurationField, ConfigurationValue, Item, ItemStream, LibraryProvider, ProviderControl,
-    Source, Status, async_trait, run_provider,
+    ConfigurationField, ConfigurationValue, Failure, FailureKind, Item, ItemPage, LibraryProvider,
+    ProviderControl, Source, async_trait, run_provider,
 };
+
+const PAGE_SIZE: usize = 2;
 
 #[derive(Default, Deserialize)]
 struct Contents {
@@ -19,6 +21,8 @@ struct Contents {
     later: VecDeque<BTreeMap<String, Vec<Film>>>,
     #[serde(default)]
     catalog: Vec<Film>,
+    #[serde(default)]
+    busy: bool,
 }
 
 #[derive(Default)]
@@ -36,12 +40,12 @@ struct Film {
 }
 
 impl Contents {
-    fn films(&mut self, source: &str) -> Result<&mut Vec<Film>, Status> {
+    fn films(&mut self, source: &str) -> Result<&mut Vec<Film>, Failure> {
         self.sources
             .iter_mut()
             .find(|(name, _)| name.to_lowercase() == source)
             .map(|(_, films)| films)
-            .ok_or_else(|| Status::not_found("this library no longer exists"))
+            .ok_or_else(|| Failure::invalid("this library no longer exists"))
     }
 }
 
@@ -64,7 +68,7 @@ impl Shelf {
 
 #[async_trait]
 impl ProviderControl for Shelf {
-    async fn describe_connection(&self) -> Result<Vec<ConfigurationField>, Status> {
+    async fn describe_connection(&self) -> Result<Vec<ConfigurationField>, Failure> {
         Ok(vec![ConfigurationField {
             key: "contents".to_owned(),
             display_name: "Contents".to_owned(),
@@ -74,44 +78,59 @@ impl ProviderControl for Shelf {
         }])
     }
 
-    async fn open_connection(&self, settings: Vec<ConfigurationValue>) -> Result<(), Status> {
+    async fn open_connection(&self, settings: Vec<ConfigurationValue>) -> Result<(), Failure> {
         let contents = settings
             .iter()
             .find(|setting| setting.key == "contents")
-            .ok_or_else(|| Status::invalid_argument("contents are required"))?;
-        let contents: Contents = toml::from_str(&contents.value)
-            .map_err(|error| Status::invalid_argument(error.to_string()))?;
+            .ok_or_else(|| Failure::invalid("contents are required"))?;
+        let contents: Contents = toml::from_str(&contents.value).map_err(|error| {
+            Failure::invalid("the contents are not valid").with_field_problem(
+                "contents",
+                "invalid",
+                error.message(),
+            )
+        })?;
         if contents.sources.is_empty() {
-            return Err(Status::unauthenticated("sign in again"));
+            return Err(Failure::new(FailureKind::Authentication, "sign in again"));
         }
         *self.contents() = contents;
         Ok(())
+    }
+
+    async fn discover_sources(&self) -> Result<Vec<Source>, Failure> {
+        let contents = self.contents();
+        let sources = contents.sources.keys().map(|name| Source {
+            key: name.to_lowercase(),
+            display_name: name.clone(),
+        });
+        Ok(sources.collect())
     }
 }
 
 #[async_trait]
 impl LibraryProvider for Shelf {
-    async fn list_sources(&self) -> Result<Vec<Source>, Status> {
-        let contents = self.contents();
-        let sources = contents.sources.keys().map(|name| Source {
-            key: name.to_lowercase(),
-            name: name.clone(),
-        });
-        Ok(sources.collect())
-    }
-
-    async fn list_items(&self, source: &str) -> Result<ItemStream, Status> {
+    async fn list_items(&self, source: &str, cursor: Option<String>) -> Result<ItemPage, Failure> {
         let mut contents = self.contents();
+        let start = cursor.map_or(0, |cursor| cursor.parse().unwrap());
         let films = contents.films(source)?.clone();
-        if let Some(sources) = contents.later.pop_front() {
+        let end = films.len().min(start + PAGE_SIZE);
+        if end < films.len() && contents.busy {
+            contents.busy = false;
+            return Err(Failure::new(FailureKind::RateLimited, "one moment")
+                .with_retry_after(Duration::from_millis(10)));
+        }
+        if end == films.len()
+            && let Some(sources) = contents.later.pop_front()
+        {
             contents.sources = sources;
         }
-        Ok(Box::pin(iter(
-            films.into_iter().map(|film| Ok(film.into())),
-        )))
+        Ok(ItemPage {
+            items: films[start..end].iter().cloned().map(Item::from).collect(),
+            cursor: (end < films.len()).then(|| end.to_string()),
+        })
     }
 
-    async fn lookup(&self, _: &str, references: &[String]) -> Result<Vec<Item>, Status> {
+    async fn lookup(&self, _: &str, references: &[String]) -> Result<Vec<Item>, Failure> {
         let contents = self.contents();
         let films = contents.catalog.iter().filter(|film| {
             film.references
@@ -121,7 +140,7 @@ impl LibraryProvider for Shelf {
         Ok(films.cloned().map(Item::from).collect())
     }
 
-    async fn complete_item(&self, source: &str, key: &str) -> Result<(), Status> {
+    async fn complete_item(&self, source: &str, key: &str) -> Result<(), Failure> {
         let mut contents = self.contents();
         let added = contents
             .catalog
@@ -135,9 +154,9 @@ impl LibraryProvider for Shelf {
             .films(source)?
             .iter_mut()
             .find(|film| film.title.to_lowercase() == key)
-            .ok_or_else(|| Status::not_found("this film no longer exists"))?;
+            .ok_or_else(|| Failure::invalid("this film no longer exists"))?;
         if film.read_only {
-            return Err(Status::unimplemented("this film cannot change"));
+            return Err(Failure::unsupported());
         }
         film.completed = true;
         Ok(())

@@ -9,6 +9,7 @@ async fn a_new_library_is_scanned_and_can_be_searched() {
         .connect(
             "Shelf",
             r#"
+                busy = true
                 sources.Films = [
                     { title = "Perfect Blue" },
                     { title = "Millennium Actress" },

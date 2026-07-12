@@ -50,7 +50,7 @@ async fn a_connection_that_does_not_open_is_not_stored() {
             502,
             "provider_authentication_failed",
         ),
-        ("fixture", "not contents", 502, "provider_rejected_settings"),
+        ("fixture", "not contents", 422, "provider_rejected_input"),
         ("other", "", 404, "provider_not_found"),
     ] {
         let (actual, body) = app
@@ -64,6 +64,9 @@ async fn a_connection_that_does_not_open_is_not_stored() {
             )
             .await;
         assert_eq!((actual, &body["code"]), (status, &json!(code)), "{body}");
+        if status == 422 {
+            assert_eq!(body["fields"][0]["path"], "contents");
+        }
     }
     assert_eq!(app.get("/api/v1/connections").await, (200, json!([])));
 }

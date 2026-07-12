@@ -5,22 +5,16 @@ use tokio::{
     process::{Child, Command},
     time::timeout,
 };
-use tonic::{
-    Request,
-    transport::{Channel, Endpoint},
-};
+use tonic::transport::Endpoint;
 use trakkin_provider_sdk::{
-    ConfigurationField, ConfigurationValue, Launch, LaunchToken, Source,
-    control::{ControlServiceClient, DescribeConnectionRequest, OpenConnectionRequest},
-    library::{
-        CompleteItemRequest, LibraryServiceClient, ListItemsRequest, ListSourcesRequest,
-        LookupRequest,
-    },
+    ClientError, ConfigurationField, ConfigurationValue, Launch, LaunchToken, Source, control,
+    library,
 };
 
-use crate::{error::Error, models::catalog::Item};
+use crate::models::catalog::Item;
 
 const START_TIMEOUT: Duration = Duration::from_secs(5);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub(crate) struct ProviderProcess {
     child: Child,
@@ -29,9 +23,8 @@ pub(crate) struct ProviderProcess {
 
 #[derive(Clone)]
 pub(crate) struct ProviderClient {
-    control: ControlServiceClient<Channel>,
-    library: LibraryServiceClient<Channel>,
-    token: LaunchToken,
+    control: control::Client,
+    library: library::Client,
 }
 
 impl From<trakkin_provider_sdk::Item> for Item {
@@ -68,9 +61,8 @@ impl ProviderProcess {
         Ok(Self {
             child,
             client: ProviderClient {
-                control: ControlServiceClient::new(channel.clone()),
-                library: LibraryServiceClient::new(channel),
-                token,
+                control: control::Client::new(channel.clone(), token.clone(), REQUEST_TIMEOUT),
+                library: library::Client::new(channel, token, REQUEST_TIMEOUT),
             },
         })
     }
@@ -85,68 +77,52 @@ impl ProviderProcess {
 }
 
 impl ProviderClient {
-    pub(crate) async fn describe(&mut self) -> Result<Vec<ConfigurationField>, Error> {
-        let request = self.request(DescribeConnectionRequest {});
-        Ok(self
-            .control
-            .describe_connection(request)
-            .await?
-            .into_inner()
-            .fields)
+    pub(crate) async fn describe(&mut self) -> Result<Vec<ConfigurationField>, ClientError> {
+        self.control.describe_connection().await
     }
 
-    pub(crate) async fn open(&mut self, settings: &BTreeMap<String, String>) -> Result<(), Error> {
+    pub(crate) async fn open(
+        &mut self,
+        settings: &BTreeMap<String, String>,
+    ) -> Result<(), ClientError> {
         let settings = settings.iter().map(|(key, value)| ConfigurationValue {
             key: key.clone(),
             value: value.clone(),
         });
-        let request = self.request(OpenConnectionRequest {
-            settings: settings.collect(),
-        });
-        self.control.open_connection(request).await?;
-        Ok(())
+        self.control.open_connection(settings.collect()).await
     }
 
-    pub(crate) async fn sources(&mut self) -> Result<Vec<Source>, Error> {
-        let request = self.request(ListSourcesRequest {});
-        Ok(self
-            .library
-            .list_sources(request)
-            .await?
-            .into_inner()
-            .sources)
+    pub(crate) async fn sources(&mut self) -> Result<Vec<Source>, ClientError> {
+        self.control.discover_sources().await
     }
 
-    pub(crate) async fn items(&mut self, source: String) -> Result<Vec<Item>, Error> {
-        let request = self.request(ListItemsRequest { source });
-        let mut responses = self.library.list_items(request).await?.into_inner();
-        let mut items = Vec::new();
-        while let Some(response) = responses.message().await? {
-            items.extend(response.item.map(Item::from));
-        }
-        Ok(items)
+    pub(crate) async fn items(
+        &mut self,
+        source: String,
+        cursor: Option<String>,
+    ) -> Result<(Vec<Item>, Option<String>), ClientError> {
+        let page = self.library.list_items(source, cursor).await?;
+        Ok((
+            page.items.into_iter().map(Item::from).collect(),
+            page.cursor,
+        ))
     }
 
     pub(crate) async fn lookup(
         &mut self,
         source: String,
         references: Vec<String>,
-    ) -> Result<Vec<Item>, Error> {
-        let request = self.request(LookupRequest { source, references });
-        let items = self.library.lookup(request).await?.into_inner().items;
+    ) -> Result<Vec<Item>, ClientError> {
+        let items = self.library.lookup(source, references).await?;
         Ok(items.into_iter().map(Item::from).collect())
     }
 
-    pub(crate) async fn complete_item(&mut self, source: String, key: String) -> Result<(), Error> {
-        let request = self.request(CompleteItemRequest { source, key });
-        self.library.complete_item(request).await?;
-        Ok(())
-    }
-
-    fn request<T>(&self, message: T) -> Request<T> {
-        let mut request = Request::new(message);
-        self.token.apply(&mut request);
-        request
+    pub(crate) async fn complete_item(
+        &mut self,
+        source: String,
+        key: String,
+    ) -> Result<(), ClientError> {
+        self.library.complete_item(source, key).await
     }
 }
 

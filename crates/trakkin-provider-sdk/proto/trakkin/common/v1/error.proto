@@ -1,0 +1,37 @@
+syntax = "proto3";
+
+package trakkin.common.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/empty.proto";
+
+enum FailureKind {
+  FAILURE_KIND_UNSPECIFIED = 0;
+  FAILURE_KIND_UNSUPPORTED = 1;
+  FAILURE_KIND_INVALID_INPUT = 2;
+  FAILURE_KIND_AUTHENTICATION = 3;
+  FAILURE_KIND_PERMISSION = 4;
+  FAILURE_KIND_RATE_LIMITED = 5;
+  FAILURE_KIND_UNAVAILABLE = 6;
+  FAILURE_KIND_CONFLICT = 7;
+  FAILURE_KIND_INVALID_DATA = 8;
+  FAILURE_KIND_INTERNAL = 9;
+}
+
+message FieldProblem {
+  string path = 1;
+  string code = 2;
+  string message = 3;
+}
+
+message Failure {
+  FailureKind kind = 1;
+  string code = 2;
+  string message = 3;
+  oneof retry {
+    google.protobuf.Empty not_retryable = 4;
+    google.protobuf.Empty retryable = 5;
+    google.protobuf.Duration retry_after = 6;
+  }
+  repeated FieldProblem field_problems = 7;
+}
