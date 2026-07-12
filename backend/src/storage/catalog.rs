@@ -1,5 +1,7 @@
+use std::slice;
+
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, PgPool, types::Json};
+use sqlx::{FromRow, PgConnection, PgPool, types::Json};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -16,6 +18,8 @@ pub enum CatalogError {
     Database(#[from] sqlx::Error),
     #[error("library does not exist")]
     SourceNotFound,
+    #[error("{0} has not been read yet")]
+    NotScanned(String),
     #[error("{0}")]
     Invalid(&'static str),
 }
@@ -110,6 +114,41 @@ LIMIT $5
             None
         };
         Ok(Page { items, next_cursor })
+    }
+
+    pub async fn items(&self, source: &Source) -> Result<Vec<Item>, CatalogError> {
+        let mut transaction = self.0.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            .execute(&mut *transaction)
+            .await?;
+        let scanned: bool = sqlx::query_scalar(
+            r#"
+SELECT EXISTS(
+    SELECT 1
+    FROM catalog_scans
+    WHERE source_id = $1 AND status = 'complete'
+)
+"#,
+        )
+        .bind(source.id)
+        .fetch_one(&mut *transaction)
+        .await?;
+        if !scanned {
+            return Err(CatalogError::NotScanned(source.display_name.clone()));
+        }
+        let items = sqlx::query_as(
+            r#"
+SELECT item_key, title, item_references, completed
+FROM catalog_items
+WHERE source_id = $1
+ORDER BY title, item_key
+"#,
+        )
+        .bind(source.id)
+        .fetch_all(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(items)
     }
 
     pub async fn schedule_scans(&self) -> Result<(), CatalogError> {
@@ -210,25 +249,7 @@ WHERE status = 'running'
             .bind(&keys)
             .execute(&mut *transaction)
             .await?;
-        sqlx::query(
-            r#"
-INSERT INTO catalog_items (
-    source_id, item_key, title, item_references, completed
-)
-SELECT $1 AS source_id, item.key, item.title, item."references", item.completed
-FROM jsonb_to_recordset($2) AS item (
-    key TEXT, title TEXT, "references" TEXT [], completed BOOLEAN
-)
-ON CONFLICT (source_id, item_key) DO UPDATE SET
-    title = excluded.title,
-    item_references = excluded.item_references,
-    completed = excluded.completed
-"#,
-        )
-        .bind(scan.source_id)
-        .bind(Json(items))
-        .execute(&mut *transaction)
-        .await?;
+        put_items(&mut transaction, scan.source_id, items).await?;
         sqlx::query(
             r#"
 UPDATE catalog_scans
@@ -241,6 +262,12 @@ WHERE id = $1
         .execute(&mut *transaction)
         .await?;
         transaction.commit().await?;
+        Ok(())
+    }
+
+    pub async fn record(&self, source: Uuid, item: &Item) -> Result<(), CatalogError> {
+        let mut connection = self.0.acquire().await?;
+        put_items(&mut connection, source, slice::from_ref(item)).await?;
         Ok(())
     }
 
@@ -258,6 +285,29 @@ WHERE id = $1
         .await?;
         Ok(())
     }
+}
+
+async fn put_items(db: &mut PgConnection, source: Uuid, items: &[Item]) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"
+INSERT INTO catalog_items (
+    source_id, item_key, title, item_references, completed
+)
+SELECT $1 AS source_id, item.key, item.title, item."references", item.completed
+FROM jsonb_to_recordset($2) AS item (
+    key TEXT, title TEXT, "references" TEXT [], completed BOOLEAN
+)
+ON CONFLICT (source_id, item_key) DO UPDATE SET
+    title = excluded.title,
+    item_references = excluded.item_references,
+    completed = excluded.completed
+"#,
+    )
+    .bind(source)
+    .bind(Json(items))
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 fn encode_cursor(item: &Item) -> String {

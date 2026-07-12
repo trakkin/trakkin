@@ -42,6 +42,7 @@ impl IntoResponse for Error {
                 StatusCode::INTERNAL_SERVER_ERROR
             }
             Self::Provider(status) if status.code() == Code::NotFound => StatusCode::NOT_FOUND,
+            Self::Catalog(CatalogError::NotScanned(_)) => StatusCode::CONFLICT,
             Self::InvalidRequest(_)
             | Self::Mappings(_)
             | Self::Catalog(CatalogError::Invalid(_)) => StatusCode::UNPROCESSABLE_ENTITY,

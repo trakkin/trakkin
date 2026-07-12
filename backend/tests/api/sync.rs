@@ -87,12 +87,14 @@ async fn a_run_reports_every_write() {
     assert_eq!(run["writes"][1]["item"]["title"], "Perfect Blue");
     assert_eq!(run["writes"][1]["error"], json!(null));
 
-    app.scan(&destination).await;
     let (_, page) = app
         .get(&format!("/api/v1/sources/{destination}/items"))
         .await;
     assert_eq!(page["items"][0]["completed"], false);
     assert_eq!(page["items"][1]["completed"], true);
+
+    let (_, run) = app.post("/api/v1/sync/runs", &request).await;
+    assert_eq!(run["writes"].as_array().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -133,9 +135,35 @@ async fn a_run_adds_films_the_destination_does_not_track_yet() {
     assert_eq!(run["writes"][0]["error"], json!(null));
     assert_eq!(run["unmatched"], json!([]));
 
-    app.scan(&destination).await;
     let (_, page) = app
         .get(&format!("/api/v1/sources/{destination}/items"))
         .await;
     assert_eq!(page["items"][0]["completed"], true);
+}
+
+#[tokio::test]
+async fn a_library_that_was_never_read_cannot_be_compared() {
+    let app = App::start().await;
+    let empty = app.connect("Empty", "sources.Films = []").await;
+    let broken = app
+        .connect(
+            "Broken",
+            "sources = { Films = [], Shows = [] }\nlater = [{}]",
+        )
+        .await;
+    for library in ["Films", "Shows"] {
+        let library = app.source(&broken, library).await;
+        if app.scanned(&library).await["status"] == "complete" {
+            continue;
+        }
+        let (status, body) = app
+            .post(
+                "/api/v1/sync/preview",
+                &json!({ "source": app.source(&empty, "Films").await, "destination": library }),
+            )
+            .await;
+        assert_eq!((status, &body["code"]), (409, &json!("source_not_scanned")));
+        return;
+    }
+    panic!("one of the libraries should be missing");
 }
