@@ -1,4 +1,4 @@
-use std::{fs, io, path::Path, time::Duration};
+use std::{fs::DirBuilder, io, os::unix::fs::DirBuilderExt, path::Path, time::Duration};
 
 use postgresql_embedded::{PostgreSQL, SettingsBuilder, VersionReq};
 use sqlx::{PgPool, migrate::Migrator, postgres::PgPoolOptions};
@@ -30,7 +30,11 @@ pub enum DatabaseError {
 impl DatabaseRuntime {
     pub async fn start(data_directory: &Path) -> Result<Self, DatabaseError> {
         let root = data_directory.join("postgres");
-        fs::create_dir_all(&root)?;
+        // PostgreSQL writes a copy of the password with default permissions.
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&root)?;
         let root = root.canonicalize()?;
         let password = files::load_or_create_secret(&root.join("password"))?;
         let settings = SettingsBuilder::new()
