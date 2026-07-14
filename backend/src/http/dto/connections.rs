@@ -4,13 +4,35 @@ use serde::{Deserialize, Serialize};
 use time::{OffsetDateTime, serde::rfc3339};
 use uuid::Uuid;
 
-use crate::{services::connections::NewConnection, storage::connections::ConnectionSummary};
+use crate::{
+    http::dto::providers::ConfigurationFieldResponse,
+    services::connections::{ConnectionConfiguration, NewConnection},
+    storage::connections::ConnectionSummary,
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(in crate::http) struct CreateConnectionRequest {
     provider_id: String,
     display_name: String,
+    settings: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(in crate::http) struct RenameConnectionRequest {
+    pub(in crate::http) display_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::http) struct ReconfigureConnectionRequest {
+    pub(in crate::http) settings: BTreeMap<String, String>,
+}
+
+#[derive(Serialize)]
+pub(in crate::http) struct ConnectionConfigurationResponse {
+    fields: Vec<ConfigurationFieldResponse>,
     settings: BTreeMap<String, String>,
 }
 
@@ -30,6 +52,15 @@ impl From<CreateConnectionRequest> for NewConnection {
             provider_id: request.provider_id,
             display_name: request.display_name,
             settings: request.settings,
+        }
+    }
+}
+
+impl From<ConnectionConfiguration> for ConnectionConfigurationResponse {
+    fn from(configuration: ConnectionConfiguration) -> Self {
+        Self {
+            fields: configuration.fields.into_iter().map(Into::into).collect(),
+            settings: configuration.settings,
         }
     }
 }

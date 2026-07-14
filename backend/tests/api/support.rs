@@ -3,7 +3,7 @@ use std::{env, fs, os::unix::fs::symlink, sync::Arc, time::Duration};
 use axum::{
     Router,
     body::Body,
-    http::{Request, header},
+    http::{Request, header, request::Builder},
 };
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
@@ -97,16 +97,28 @@ impl App {
     }
 
     pub async fn post(&self, path: &str, body: &Value) -> (u16, Value) {
-        let request = Request::post(path)
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(body.to_string()))
-            .unwrap();
-        self.send(request).await
+        self.send_json(Request::post(path), body).await
+    }
+
+    pub async fn put(&self, path: &str, body: &Value) -> (u16, Value) {
+        self.send_json(Request::put(path), body).await
+    }
+
+    pub async fn patch(&self, path: &str, body: &Value) -> (u16, Value) {
+        self.send_json(Request::patch(path), body).await
     }
 
     pub async fn delete(&self, path: &str) -> (u16, Value) {
         self.send(Request::delete(path).body(Body::empty()).unwrap())
             .await
+    }
+
+    async fn send_json(&self, request: Builder, body: &Value) -> (u16, Value) {
+        let request = request
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        self.send(request).await
     }
 
     async fn send(&self, request: Request<Body>) -> (u16, Value) {

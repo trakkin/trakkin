@@ -16,6 +16,11 @@ export type NewConnection = {
   settings: Record<string, string>;
 };
 
+export type Configuration = {
+  fields: ConfigurationField[];
+  settings: Record<string, string>;
+};
+
 export type Connection = {
   id: string;
   providerId: string;
@@ -101,9 +106,9 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   return response.status === 204 ? (undefined as T) : response.json();
 }
 
-function post<T>(path: string, body?: unknown) {
+function send<T>(method: string, path: string, body?: unknown) {
   return request<T>(path, {
-    method: "POST",
+    method,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
@@ -122,7 +127,19 @@ export function listConnections() {
 }
 
 export function createConnection(connection: NewConnection) {
-  return post<Connection>("/connections", connection);
+  return send<Connection>("POST", "/connections", connection);
+}
+
+export function renameConnection(connection: string, displayName: string) {
+  return send<Connection>("PATCH", `/connections/${encodeURIComponent(connection)}`, { displayName });
+}
+
+export function getConfiguration(connection: string) {
+  return request<Configuration>(`/connections/${encodeURIComponent(connection)}/configuration`);
+}
+
+export function reconfigureConnection(connection: string, settings: Record<string, string>) {
+  return send<void>("PUT", `/connections/${encodeURIComponent(connection)}/configuration`, { settings });
 }
 
 export function deleteConnection(connection: string) {
@@ -134,7 +151,7 @@ export function listSources(connection: string) {
 }
 
 export function discoverSources(connection: string) {
-  return post<Source[]>(`/connections/${encodeURIComponent(connection)}/discovery`);
+  return send<Source[]>("POST", `/connections/${encodeURIComponent(connection)}/discovery`);
 }
 
 export function getSource(source: string) {
@@ -147,7 +164,7 @@ export function listItems(source: string, browse: Browse, signal?: AbortSignal) 
 }
 
 export function startScan(source: string) {
-  return post<Scan>(`/sources/${encodeURIComponent(source)}/scans`);
+  return send<Scan>("POST", `/sources/${encodeURIComponent(source)}/scans`);
 }
 
 export function getLatestScan(source: string) {
@@ -155,9 +172,9 @@ export function getLatestScan(source: string) {
 }
 
 export function previewSync(route: Route) {
-  return post<Plan>("/sync/preview", route);
+  return send<Plan>("POST", "/sync/preview", route);
 }
 
 export function runSync(route: Route) {
-  return post<Run>("/sync/runs", route);
+  return send<Run>("POST", "/sync/runs", route);
 }

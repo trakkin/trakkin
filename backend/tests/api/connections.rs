@@ -70,3 +70,31 @@ async fn a_connection_that_does_not_open_is_not_stored() {
     }
     assert_eq!(app.get("/api/v1/connections").await, (200, json!([])));
 }
+
+#[tokio::test]
+async fn a_connection_keeps_its_secrets_when_other_settings_change() {
+    let app = App::start().await;
+    let id = app.connect("Shelf", "sources.Films = []").await;
+    let source = app.source(&id, "Films").await;
+    let path = format!("/api/v1/connections/{id}");
+    let (_, renamed) = app
+        .patch(&path, &json!({ "displayName": " Basement " }))
+        .await;
+    assert_eq!(renamed["displayName"], "Basement");
+
+    let configuration = format!("{path}/configuration");
+    let settings = json!({ "settings": { "prefix": "Old " } });
+    assert_eq!(app.put(&configuration, &settings).await.0, 204);
+    assert_eq!(app.source(&id, "Old Films").await, source);
+    let (_, stored) = app.get(&configuration).await;
+    assert_eq!(stored["settings"], json!({ "prefix": "Old " }));
+    assert_eq!(stored["fields"][0]["key"], "contents");
+
+    let settings = json!({ "settings": { "contents": "sources = {}" } });
+    let (status, body) = app.put(&configuration, &settings).await;
+    assert_eq!(
+        (status, &body["code"]),
+        (502, &json!("provider_authentication_failed"))
+    );
+    assert_eq!(app.source(&id, "Old Films").await, source);
+}

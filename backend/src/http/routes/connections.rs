@@ -4,7 +4,7 @@ use axum::{
     Json, Router,
     extract::{Path, State},
     http::StatusCode,
-    routing::{delete, get, post},
+    routing::{get, patch, post},
 };
 use uuid::Uuid;
 
@@ -13,7 +13,10 @@ use crate::{
     error::Error,
     http::dto::{
         catalog::SourceResponse,
-        connections::{ConnectionResponse, CreateConnectionRequest},
+        connections::{
+            ConnectionConfigurationResponse, ConnectionResponse, CreateConnectionRequest,
+            ReconfigureConnectionRequest, RenameConnectionRequest,
+        },
     },
 };
 
@@ -23,7 +26,14 @@ pub(super) fn router() -> Router<Arc<Application>> {
             "/api/v1/connections",
             get(list_connections).post(create_connection),
         )
-        .route("/api/v1/connections/{id}", delete(delete_connection))
+        .route(
+            "/api/v1/connections/{id}",
+            patch(rename_connection).delete(delete_connection),
+        )
+        .route(
+            "/api/v1/connections/{id}/configuration",
+            get(get_configuration).put(reconfigure_connection),
+        )
         .route("/api/v1/connections/{id}/sources", get(list_sources))
         .route("/api/v1/connections/{id}/discovery", post(discover_sources))
 }
@@ -41,6 +51,38 @@ async fn create_connection(
 ) -> Result<(StatusCode, Json<ConnectionResponse>), Error> {
     let connection = application.connections.create(request.into()).await?;
     Ok((StatusCode::CREATED, Json(connection.into())))
+}
+
+async fn rename_connection(
+    State(application): State<Arc<Application>>,
+    Path(id): Path<Uuid>,
+    Json(request): Json<RenameConnectionRequest>,
+) -> Result<Json<ConnectionResponse>, Error> {
+    let connection = application
+        .connections
+        .rename(id, &request.display_name)
+        .await?;
+    Ok(Json(connection.into()))
+}
+
+async fn get_configuration(
+    State(application): State<Arc<Application>>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ConnectionConfigurationResponse>, Error> {
+    let configuration = application.connections.configuration(id).await?;
+    Ok(Json(configuration.into()))
+}
+
+async fn reconfigure_connection(
+    State(application): State<Arc<Application>>,
+    Path(id): Path<Uuid>,
+    Json(request): Json<ReconfigureConnectionRequest>,
+) -> Result<StatusCode, Error> {
+    application
+        .connections
+        .reconfigure(id, request.settings)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn delete_connection(

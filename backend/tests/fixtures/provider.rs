@@ -23,6 +23,8 @@ struct Contents {
     catalog: Vec<Film>,
     #[serde(default)]
     busy: bool,
+    #[serde(default)]
+    prefix: String,
 }
 
 #[derive(Default)]
@@ -69,13 +71,20 @@ impl Shelf {
 #[async_trait]
 impl ProviderControl for Shelf {
     async fn describe_connection(&self) -> Result<Vec<ConfigurationField>, Failure> {
-        Ok(vec![ConfigurationField {
-            key: "contents".to_owned(),
-            display_name: "Contents".to_owned(),
-            required: true,
-            secret: true,
-            ..Default::default()
-        }])
+        Ok(vec![
+            ConfigurationField {
+                key: "contents".to_owned(),
+                display_name: "Contents".to_owned(),
+                required: true,
+                secret: true,
+                ..Default::default()
+            },
+            ConfigurationField {
+                key: "prefix".to_owned(),
+                display_name: "Library prefix".to_owned(),
+                ..Default::default()
+            },
+        ])
     }
 
     async fn open_connection(&self, settings: Vec<ConfigurationValue>) -> Result<(), Failure> {
@@ -83,7 +92,7 @@ impl ProviderControl for Shelf {
             .iter()
             .find(|setting| setting.key == "contents")
             .ok_or_else(|| Failure::invalid("contents are required"))?;
-        let contents: Contents = toml::from_str(&contents.value).map_err(|error| {
+        let mut contents: Contents = toml::from_str(&contents.value).map_err(|error| {
             Failure::invalid("the contents are not valid").with_field_problem(
                 "contents",
                 "invalid",
@@ -93,6 +102,8 @@ impl ProviderControl for Shelf {
         if contents.sources.is_empty() {
             return Err(Failure::new(FailureKind::Authentication, "sign in again"));
         }
+        let prefix = settings.iter().find(|setting| setting.key == "prefix");
+        contents.prefix = prefix.map_or_else(String::new, |setting| setting.value.clone());
         *self.contents() = contents;
         Ok(())
     }
@@ -101,7 +112,7 @@ impl ProviderControl for Shelf {
         let contents = self.contents();
         let sources = contents.sources.keys().map(|name| Source {
             key: name.to_lowercase(),
-            display_name: name.clone(),
+            display_name: format!("{}{name}", contents.prefix),
         });
         Ok(sources.collect())
     }

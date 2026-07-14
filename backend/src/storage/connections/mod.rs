@@ -6,7 +6,7 @@ use chacha20poly1305::{
     XChaCha20Poly1305, XNonce,
     aead::{Aead, KeyInit, Payload},
 };
-use sqlx::{FromRow, PgPool};
+use sqlx::{FromRow, PgConnection, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -35,6 +35,7 @@ pub struct ConnectionSummary {
 pub struct StoredConnection {
     pub provider_id: String,
     pub settings: BTreeMap<String, String>,
+    pub secrets: BTreeMap<String, String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -123,32 +124,96 @@ RETURNING id, provider_id, display_name, created_at",
         .bind(command.display_name)
         .fetch_one(&mut *transaction)
         .await?;
-        for (key, value) in command.settings {
-            sqlx::query(
-                "INSERT INTO connection_settings (connection_id, setting_key, value)
-VALUES ($1, $2, $3)",
-            )
-            .bind(connection.id)
-            .bind(key)
-            .bind(value)
+        self.insert_settings(
+            &mut transaction,
+            connection.id,
+            command.settings,
+            command.secrets,
+        )
+        .await?;
+        transaction.commit().await?;
+        Ok(connection)
+    }
+
+    pub async fn rename_connection(
+        &self,
+        id: Uuid,
+        display_name: &str,
+    ) -> Result<ConnectionSummary, ConnectionPersistenceError> {
+        sqlx::query_as(
+            "UPDATE connections
+SET display_name = $2
+WHERE id = $1
+RETURNING id, provider_id, display_name, created_at
+",
+        )
+        .bind(id)
+        .bind(display_name)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(ConnectionPersistenceError::ConnectionNotFound)
+    }
+
+    pub async fn replace_settings(
+        &self,
+        id: Uuid,
+        settings: BTreeMap<String, String>,
+        secrets: BTreeMap<String, String>,
+    ) -> Result<(), ConnectionPersistenceError> {
+        let mut transaction = self.pool.begin().await?;
+        sqlx::query("SELECT id FROM connections WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *transaction)
+            .await?
+            .ok_or(ConnectionPersistenceError::ConnectionNotFound)?;
+        sqlx::query("DELETE FROM connection_settings WHERE connection_id = $1")
+            .bind(id)
             .execute(&mut *transaction)
             .await?;
+        sqlx::query("DELETE FROM connection_secrets WHERE connection_id = $1")
+            .bind(id)
+            .execute(&mut *transaction)
+            .await?;
+        self.insert_settings(&mut transaction, id, settings, secrets)
+            .await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    async fn insert_settings(
+        &self,
+        db: &mut PgConnection,
+        id: Uuid,
+        settings: BTreeMap<String, String>,
+        secrets: BTreeMap<String, String>,
+    ) -> Result<(), ConnectionPersistenceError> {
+        for (key, value) in settings {
+            sqlx::query(
+                "INSERT INTO connection_settings (connection_id, setting_key, value)
+VALUES ($1, $2, $3)
+",
+            )
+            .bind(id)
+            .bind(key)
+            .bind(value)
+            .execute(&mut *db)
+            .await?;
         }
-        for (key, value) in command.secrets {
-            let (nonce, ciphertext) = self.master_key.encrypt(connection.id, &key, &value)?;
+        for (key, value) in secrets {
+            let (nonce, ciphertext) = self.master_key.encrypt(id, &key, &value)?;
             sqlx::query(
                 "INSERT INTO connection_secrets (connection_id, setting_key, nonce, ciphertext)
-VALUES ($1, $2, $3, $4)",
+VALUES ($1, $2, $3, $4)
+",
             )
-            .bind(connection.id)
+            .bind(id)
             .bind(key)
             .bind(nonce)
             .bind(ciphertext)
-            .execute(&mut *transaction)
+            .execute(&mut *db)
             .await?;
         }
-        transaction.commit().await?;
-        Ok(connection)
+        Ok(())
     }
 
     pub async fn list_connections(
@@ -174,7 +239,7 @@ ORDER BY created_at, id",
                 .fetch_optional(&mut *transaction)
                 .await?
                 .ok_or(ConnectionPersistenceError::ConnectionNotFound)?;
-        let mut settings: BTreeMap<String, String> = sqlx::query_as::<_, (String, String)>(
+        let settings: BTreeMap<String, String> = sqlx::query_as::<_, (String, String)>(
             "SELECT setting_key, value FROM connection_settings WHERE connection_id = $1",
         )
         .bind(id)
@@ -182,20 +247,22 @@ ORDER BY created_at, id",
         .await?
         .into_iter()
         .collect();
-        let secrets: Vec<SecretRow> = sqlx::query_as(
+        let rows: Vec<SecretRow> = sqlx::query_as(
             "SELECT setting_key, nonce, ciphertext FROM connection_secrets WHERE connection_id = $1",
         )
         .bind(id)
         .fetch_all(&mut *transaction)
         .await?;
         transaction.commit().await?;
-        for secret in secrets {
-            let value = self.master_key.decrypt(id, &secret)?;
-            settings.insert(secret.setting_key, value);
+        let mut secrets = BTreeMap::new();
+        for row in rows {
+            let value = self.master_key.decrypt(id, &row)?;
+            secrets.insert(row.setting_key, value);
         }
         Ok(StoredConnection {
             provider_id,
             settings,
+            secrets,
         })
     }
 

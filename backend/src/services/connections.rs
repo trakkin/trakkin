@@ -27,6 +27,11 @@ pub struct NewConnection {
     pub settings: BTreeMap<String, String>,
 }
 
+pub struct ConnectionConfiguration {
+    pub fields: Vec<ConfigurationField>,
+    pub settings: BTreeMap<String, String>,
+}
+
 impl ConnectionService {
     pub fn new(repository: PostgresConnectionRepository, providers: Providers) -> Self {
         Self {
@@ -50,24 +55,18 @@ impl ConnectionService {
     }
 
     pub async fn create(&self, connection: NewConnection) -> Result<ConnectionSummary, Error> {
-        let display_name = connection.display_name.trim().to_owned();
-        if display_name.is_empty() {
-            return Err(Error::InvalidRequest("the connection needs a name"));
-        }
+        let display_name = valid_name(&connection.display_name)?;
         let process = self.start(&connection.provider_id).await?;
         let fields = process.client().describe().await?;
         process.client().open(&connection.settings).await?;
         let sources = sources(process.client()).await?;
 
-        let (secrets, settings) = connection
-            .settings
-            .into_iter()
-            .partition(|(key, _)| fields.iter().any(|field| field.secret && field.key == *key));
+        let (secrets, settings) = split_secrets(connection.settings, &fields);
         let summary = self
             .repository
             .create_connection(CreateConnection {
                 provider_id: connection.provider_id,
-                display_name,
+                display_name: display_name.to_owned(),
                 settings,
                 secrets,
             })
@@ -78,6 +77,46 @@ impl ConnectionService {
             .await
             .insert(summary.id, Arc::new(Mutex::new(Some(process))));
         Ok(summary)
+    }
+
+    pub async fn rename(&self, id: Uuid, display_name: &str) -> Result<ConnectionSummary, Error> {
+        let display_name = valid_name(display_name)?;
+        Ok(self.repository.rename_connection(id, display_name).await?)
+    }
+
+    pub async fn configuration(&self, id: Uuid) -> Result<ConnectionConfiguration, Error> {
+        let stored = self.repository.load_connection(id).await?;
+        Ok(ConnectionConfiguration {
+            fields: self.describe(&stored.provider_id).await?,
+            settings: stored.settings,
+        })
+    }
+
+    // Secrets are never sent to the browser, so one that is missing from the request keeps its value.
+    pub async fn reconfigure(
+        &self,
+        id: Uuid,
+        mut settings: BTreeMap<String, String>,
+    ) -> Result<(), Error> {
+        let stored = self.repository.load_connection(id).await?;
+        for (key, value) in stored.secrets {
+            settings.entry(key).or_insert(value);
+        }
+        let process = self.start(&stored.provider_id).await?;
+        let fields = process.client().describe().await?;
+        process.client().open(&settings).await?;
+        let sources = sources(process.client()).await?;
+
+        let (secrets, settings) = split_secrets(settings, &fields);
+        self.repository
+            .replace_settings(id, settings, secrets)
+            .await?;
+        self.repository.record_sources(id, &sources).await?;
+        self.processes
+            .lock()
+            .await
+            .insert(id, Arc::new(Mutex::new(Some(process))));
+        Ok(())
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<(), Error> {
@@ -128,7 +167,8 @@ impl ConnectionService {
             return Ok(process.client());
         }
         let started = self.start(&stored.provider_id).await?;
-        started.client().open(&stored.settings).await?;
+        let settings = stored.settings.into_iter().chain(stored.secrets).collect();
+        started.client().open(&settings).await?;
         Ok(process.insert(started).client())
     }
 
@@ -136,6 +176,23 @@ impl ConnectionService {
         let executable = self.providers.executable(provider_id)?;
         Ok(ProviderProcess::start(&executable).await?)
     }
+}
+
+fn valid_name(name: &str) -> Result<&str, Error> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(Error::InvalidRequest("the connection needs a name"));
+    }
+    Ok(name)
+}
+
+fn split_secrets(
+    settings: BTreeMap<String, String>,
+    fields: &[ConfigurationField],
+) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
+    settings
+        .into_iter()
+        .partition(|(key, _)| fields.iter().any(|field| field.secret && field.key == *key))
 }
 
 async fn sources(mut client: ProviderClient) -> Result<Vec<(String, String)>, Error> {

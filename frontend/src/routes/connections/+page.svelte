@@ -8,6 +8,7 @@ import { onMount } from "svelte";
 let connections = $state.raw<Connection[]>();
 let providers = $state.raw<Provider[]>([]);
 let adding = $state("");
+let editing = $state("");
 let error = $state("");
 
 onMount(refresh);
@@ -31,8 +32,9 @@ async function remove({ id, displayName }: Connection) {
   }
 }
 
-async function created() {
+async function saved() {
   adding = "";
+  editing = "";
   await refresh();
 }
 </script>
@@ -46,12 +48,28 @@ async function created() {
 {#if connections}
   <ul class="mb-6 divide-y divide-line rounded-md border border-line bg-panel">
     {#each connections as connection (connection.id)}
-      <li class="flex items-center justify-between gap-4 px-4 py-3">
-        <span>{connection.displayName} <span class="text-muted">{connection.providerId}</span></span>
-        <Button
-          aria-label={`Remove ${connection.displayName}`}
-          onclick={() => remove(connection)}>Remove</Button
-        >
+      <li class="px-4 py-3">
+        <div class="flex items-center gap-2">
+          <span class="flex-1">{connection.displayName} <span class="text-muted">{connection.providerId}</span></span>
+          <Button
+            aria-label={`Edit ${connection.displayName}`}
+            aria-expanded={editing === connection.id}
+            onclick={() => (editing = editing === connection.id ? "" : connection.id)}>Edit</Button
+          >
+          <Button
+            aria-label={`Remove ${connection.displayName}`}
+            onclick={() => remove(connection)}>Remove</Button
+          >
+        </div>
+        {#if editing === connection.id}
+          <div class="mt-3">
+            <ConnectionForm
+              provider={connection.providerId}
+              {connection}
+              onsaved={saved}
+            />
+          </div>
+        {/if}
       </li>
     {:else}
       <li class="px-4 py-3 text-muted">Nothing is connected yet.</li>
@@ -74,7 +92,7 @@ async function created() {
   {#key adding}
     {#if adding}<ConnectionForm
         provider={adding}
-        oncreated={created}
+        onsaved={saved}
       />{/if}
   {/key}
 {:else if !error}
