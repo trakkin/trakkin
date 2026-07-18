@@ -31,6 +31,7 @@ pub struct Scan {
     pub source_id: Uuid,
     pub status: ScanStatus,
     pub item_count: i32,
+    pub started_at: Option<OffsetDateTime>,
     pub finished_at: Option<OffsetDateTime>,
     pub error: Option<String>,
 }
@@ -201,7 +202,7 @@ ON CONFLICT DO NOTHING
         self.source(source).await?;
         Ok(sqlx::query_as(
             r#"
-SELECT id, source_id, status, item_count, finished_at, error
+SELECT id, source_id, status, item_count, started_at, finished_at, error
 FROM catalog_scans
 WHERE source_id = $1
 ORDER BY revision DESC
@@ -227,7 +228,7 @@ WHERE
         LIMIT 1
         FOR UPDATE SKIP LOCKED
     )
-RETURNING id, source_id, status, item_count, finished_at, error
+RETURNING id, source_id, status, item_count, started_at, finished_at, error
 "#,
         )
         .fetch_optional(&self.0)
@@ -250,12 +251,18 @@ WHERE status = 'running'
     pub async fn complete(&self, scan: &Scan, items: &[Item]) -> Result<(), CatalogError> {
         let mut transaction = self.0.begin().await?;
         let keys: Vec<_> = items.iter().map(|item| item.key.as_str()).collect();
-        sqlx::query("DELETE FROM catalog_items WHERE source_id = $1 AND item_key <> ALL($2)")
-            .bind(scan.source_id)
-            .bind(&keys)
-            .execute(&mut *transaction)
-            .await?;
-        put_items(&mut transaction, scan.source_id, items).await?;
+        sqlx::query(
+            r#"
+DELETE FROM catalog_items
+WHERE source_id = $1 AND item_key <> ALL($2) AND observed_at < $3
+"#,
+        )
+        .bind(scan.source_id)
+        .bind(&keys)
+        .bind(scan.started_at)
+        .execute(&mut *transaction)
+        .await?;
+        put_items(&mut transaction, scan.source_id, items, scan.started_at).await?;
         sqlx::query(
             r#"
 UPDATE catalog_scans
@@ -273,7 +280,7 @@ WHERE id = $1
 
     pub async fn record(&self, source: Uuid, item: &Item) -> Result<(), CatalogError> {
         let mut connection = self.0.acquire().await?;
-        put_items(&mut connection, source, slice::from_ref(item)).await?;
+        put_items(&mut connection, source, slice::from_ref(item), None).await?;
         Ok(())
     }
 
@@ -293,7 +300,13 @@ WHERE id = $1
     }
 }
 
-async fn put_items(db: &mut PgConnection, source: Uuid, items: &[Item]) -> Result<(), sqlx::Error> {
+// A scan can take minutes. Items written since it started are newer than what it read.
+async fn put_items(
+    db: &mut PgConnection,
+    source: Uuid,
+    items: &[Item],
+    scan_started_at: Option<OffsetDateTime>,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"
 INSERT INTO catalog_items (
@@ -306,11 +319,14 @@ FROM jsonb_to_recordset($2) AS item (
 ON CONFLICT (source_id, item_key) DO UPDATE SET
     title = excluded.title,
     item_references = excluded.item_references,
-    completed = excluded.completed
+    completed = excluded.completed,
+    observed_at = excluded.observed_at
+WHERE $3::TIMESTAMPTZ IS NULL OR catalog_items.observed_at < $3
 "#,
     )
     .bind(source)
     .bind(Json(items))
+    .bind(scan_started_at)
     .execute(db)
     .await?;
     Ok(())

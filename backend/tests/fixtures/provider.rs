@@ -21,8 +21,9 @@ struct Contents {
     later: VecDeque<BTreeMap<String, Vec<Film>>>,
     #[serde(default)]
     catalog: Vec<Film>,
+    // Milliseconds to wait halfway through each listing.
     #[serde(default)]
-    busy: bool,
+    busy: VecDeque<u64>,
     #[serde(default)]
     prefix: String,
 }
@@ -125,10 +126,11 @@ impl LibraryProvider for Shelf {
         let start = cursor.map_or(0, |cursor| cursor.parse().unwrap());
         let films = contents.films(source)?.clone();
         let end = films.len().min(start + PAGE_SIZE);
-        if end < films.len() && contents.busy {
-            contents.busy = false;
+        if start > 0
+            && let Some(delay) = contents.busy.pop_front()
+        {
             return Err(Failure::new(FailureKind::RateLimited, "one moment")
-                .with_retry_after(Duration::from_millis(10)));
+                .with_retry_after(Duration::from_millis(delay)));
         }
         if end == films.len()
             && let Some(sources) = contents.later.pop_front()

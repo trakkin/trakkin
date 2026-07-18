@@ -54,6 +54,7 @@ CREATE TABLE catalog_items (
     title TEXT NOT NULL,
     item_references TEXT [] NOT NULL,
     completed BOOLEAN NOT NULL,
+    observed_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (source_id, item_key)
 );
 CREATE INDEX catalog_items_browse ON catalog_items (source_id, title, item_key);

@@ -1,4 +1,7 @@
+use std::time::Duration;
+
 use serde_json::json;
+use tokio::time::sleep;
 
 use crate::support::App;
 
@@ -9,7 +12,7 @@ async fn a_new_library_is_scanned_and_can_be_searched() {
         .connect(
             "Shelf",
             r#"
-                busy = true
+                busy = [10]
                 sources.Films = [
                     { title = "Perfect Blue" },
                     { title = "Millennium Actress" },
@@ -73,6 +76,46 @@ async fn a_scan_replaces_what_an_earlier_scan_found() {
     assert_eq!(scan["error"], "this library no longer exists");
     let (_, unchanged) = app.get(&format!("/api/v1/sources/{source}/items")).await;
     assert_eq!(unchanged, page);
+}
+
+#[tokio::test]
+async fn a_write_during_a_scan_is_kept() {
+    let app = App::start().await;
+    let films = r#"
+        { title = "Akira", references = ["com.imdb://title/tt0094625"] },
+        { title = "Paprika" },
+        { title = "Perfect Blue" },
+    "#;
+    let watched = films.replace("] }", "], completed = true }");
+    let shelf = app
+        .connect("Shelf", &format!("sources.Films = [{watched}]"))
+        .await;
+    let diary = app
+        .connect(
+            "Diary",
+            &format!("busy = [0, 1000]\nsources.Films = [{films}]"),
+        )
+        .await;
+    let source = app.source(&shelf, "Films").await;
+    let destination = app.source(&diary, "Films").await;
+
+    let scans = format!("/api/v1/sources/{destination}/scans");
+    app.post(&scans, &json!(null)).await;
+    while app.get(&format!("{scans}/latest")).await.1["status"] == "queued" {
+        sleep(Duration::from_millis(50)).await;
+    }
+    sleep(Duration::from_millis(200)).await;
+    app.post(
+        "/api/v1/sync/runs",
+        &json!({ "source": source, "destination": destination }),
+    )
+    .await;
+
+    app.scanned(&destination).await;
+    let (_, page) = app
+        .get(&format!("/api/v1/sources/{destination}/items"))
+        .await;
+    assert_eq!(page["items"][0]["completed"], true);
 }
 
 #[tokio::test]
