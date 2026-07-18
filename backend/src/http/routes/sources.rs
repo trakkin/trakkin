@@ -11,7 +11,10 @@ use uuid::Uuid;
 use crate::{
     Application,
     error::Error,
-    http::dto::catalog::{PageResponse, ScanResponse, SourceResponse},
+    http::{
+        dto::catalog::{PageResponse, ScanResponse, SourceResponse},
+        error::ErrorResponse,
+    },
     storage::catalog::Browse,
 };
 
@@ -23,14 +26,36 @@ pub(super) fn router() -> Router<Arc<Application>> {
         .route("/api/v1/sources/{id}/scans/latest", get(latest_scan))
 }
 
-async fn get_source(
+#[utoipa::path(
+    get, path = "/api/v1/sources/{id}",
+    tag = "catalog",
+    summary = "Read a library",
+    params(("id" = Uuid, Path, description = "ID of the library.")),
+    responses(
+        (status = 200, description = "The library.", body = SourceResponse),
+        (status = 404, description = "The library does not exist.", body = ErrorResponse)
+    )
+)]
+pub(in crate::http) async fn get_source(
     State(application): State<Arc<Application>>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<SourceResponse>, Error> {
     Ok(Json(application.catalog.store.source(id).await?.into()))
 }
 
-async fn list_items(
+#[utoipa::path(
+    get, path = "/api/v1/sources/{id}/items",
+    tag = "catalog",
+    summary = "Browse a library",
+    params(("id" = Uuid, Path, description = "ID of the library."),
+        Browse),
+    responses(
+        (status = 200, description = "A page of items ordered by title.", body = PageResponse),
+        (status = 404, description = "The library does not exist.", body = ErrorResponse),
+        (status = 422, description = "The page size or cursor is invalid.", body = ErrorResponse)
+    )
+)]
+pub(in crate::http) async fn list_items(
     State(application): State<Arc<Application>>,
     Path(id): Path<Uuid>,
     Query(browse): Query<Browse>,
@@ -39,7 +64,17 @@ async fn list_items(
     Ok(Json(page.into()))
 }
 
-async fn start_scan(
+#[utoipa::path(
+    post, path = "/api/v1/sources/{id}/scans",
+    tag = "catalog",
+    summary = "Read a library again",
+    params(("id" = Uuid, Path, description = "ID of the library.")),
+    responses(
+        (status = 202, description = "The queued scan, or the one already in progress.", body = ScanResponse),
+        (status = 404, description = "The library does not exist.", body = ErrorResponse)
+    )
+)]
+pub(in crate::http) async fn start_scan(
     State(application): State<Arc<Application>>,
     Path(id): Path<Uuid>,
 ) -> Result<(StatusCode, Json<ScanResponse>), Error> {
@@ -47,7 +82,17 @@ async fn start_scan(
     Ok((StatusCode::ACCEPTED, Json(scan.into())))
 }
 
-async fn latest_scan(
+#[utoipa::path(
+    get, path = "/api/v1/sources/{id}/scans/latest",
+    tag = "catalog",
+    summary = "Read the latest scan of a library",
+    params(("id" = Uuid, Path, description = "ID of the library.")),
+    responses(
+        (status = 200, description = "The latest scan, or null if there is none.", body = Option<ScanResponse>),
+        (status = 404, description = "The library does not exist.", body = ErrorResponse)
+    )
+)]
+pub(in crate::http) async fn latest_scan(
     State(application): State<Arc<Application>>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Option<ScanResponse>>, Error> {

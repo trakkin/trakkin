@@ -1,12 +1,12 @@
 <script lang="ts">
-import { discoverSources, listSources, type Connection } from "$/lib/api";
+import { discoverSources, listSources, type ConnectionResponse } from "$/lib/api/generated/client";
 import Button from "$/lib/components/Button.svelte";
 import Notice from "$/lib/components/Notice.svelte";
 import { resolve } from "$app/paths";
 import { untrack } from "svelte";
 
 type Props = {
-  connection: Connection;
+  connection: ConnectionResponse;
 };
 
 let { connection }: Props = $props();

@@ -65,7 +65,7 @@ async fn a_connection_that_does_not_open_is_not_stored() {
             .await;
         assert_eq!((actual, &body["code"]), (status, &json!(code)), "{body}");
         if status == 422 {
-            assert_eq!(body["fields"][0]["path"], "contents");
+            assert_eq!(body["fieldProblems"][0]["path"], "contents");
         }
     }
     assert_eq!(app.get("/api/v1/connections").await, (200, json!([])));

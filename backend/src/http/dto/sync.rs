@@ -1,29 +1,30 @@
 use serde::Serialize;
+use utoipa::ToSchema;
 
 use crate::{
     http::{dto::catalog::ItemResponse, error::ErrorResponse},
     services::sync::{Change, Plan, Run, Write},
 };
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 pub(in crate::http) struct PlanResponse {
     changes: Vec<ChangeResponse>,
     unmatched: Vec<ItemResponse>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 pub(in crate::http) struct ChangeResponse {
     item: ItemResponse,
     destination: ItemResponse,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 pub(in crate::http) struct RunResponse {
     writes: Vec<WriteResponse>,
     unmatched: Vec<ItemResponse>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 pub(in crate::http) struct WriteResponse {
     #[serde(flatten)]
     change: ChangeResponse,

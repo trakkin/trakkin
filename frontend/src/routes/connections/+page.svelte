@@ -1,12 +1,19 @@
 <script lang="ts">
-import { deleteConnection, listConnections, listProviders, type Connection, type Provider } from "$/lib/api";
+import { getErrorMessage } from "$/lib/api/client";
+import {
+  deleteConnection,
+  listConnections,
+  listProviders,
+  type ConnectionResponse,
+  type ProviderResponse,
+} from "$/lib/api/generated/client";
 import Button from "$/lib/components/Button.svelte";
 import Notice from "$/lib/components/Notice.svelte";
 import ConnectionForm from "$/routes/connections/ConnectionForm.svelte";
 import { onMount } from "svelte";
 
-let connections = $state.raw<Connection[]>();
-let providers = $state.raw<Provider[]>([]);
+let connections = $state.raw<ConnectionResponse[]>();
+let providers = $state.raw<ProviderResponse[]>([]);
 let adding = $state("");
 let editing = $state("");
 let error = $state("");
@@ -18,17 +25,17 @@ async function refresh() {
   try {
     [connections, providers] = await Promise.all([listConnections(), listProviders()]);
   } catch (cause) {
-    error = cause instanceof Error ? cause.message : "The connections could not be loaded";
+    error = getErrorMessage(cause, "The connections could not be loaded");
   }
 }
 
-async function remove({ id, displayName }: Connection) {
+async function remove({ id, displayName }: ConnectionResponse) {
   if (!confirm(`Remove ${displayName}? Its settings are deleted too.`)) return;
   try {
     await deleteConnection(id);
     await refresh();
   } catch (cause) {
-    error = cause instanceof Error ? cause.message : "The connection could not be removed";
+    error = getErrorMessage(cause, "The connection could not be removed");
   }
 }
 

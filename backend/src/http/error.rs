@@ -5,23 +5,25 @@ use axum::{
 };
 use serde::Serialize;
 use trakkin_provider_sdk::{ClientError, FailureKind};
+use utoipa::ToSchema;
 
 use crate::{
     error::Error,
     storage::{catalog::CatalogError, connections::ConnectionPersistenceError},
 };
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub(in crate::http) struct ErrorResponse {
     code: &'static str,
     message: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    fields: Vec<FieldProblemResponse>,
+    field_problems: Vec<FieldProblemResponse>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 pub(in crate::http) struct FieldProblemResponse {
     path: String,
+    code: String,
     message: String,
 }
 
@@ -35,12 +37,13 @@ impl From<&Error> for ErrorResponse {
                 | Error::Database(_) => "the database is not available".to_owned(),
                 error => error.to_string(),
             },
-            fields: match error {
+            field_problems: match error {
                 Error::Provider(ClientError::Provider(failure)) => failure
                     .field_problems
                     .iter()
                     .map(|problem| FieldProblemResponse {
                         path: problem.path.clone(),
+                        code: problem.code.clone(),
                         message: problem.message.clone(),
                     })
                     .collect(),

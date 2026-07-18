@@ -14,6 +14,10 @@ description = "Restart the backend when its sources change"
 env = { TRAKKIN_APP_PROVIDER_DIR = "../../trakkin-providers/target/debug" }
 run = "watchexec --restart --stop-signal SIGTERM --watch . --watch ../crates --exts rs,toml,lock,sql,proto --shell=none -- cargo run --locked"
 
+[tasks."export:api"]
+description = "Write the OpenAPI document for the frontend"
+run = "cargo run --locked --quiet --bin export_openapi"
+
 [tasks.format]
 run = "cargo fmt"
 

@@ -1,14 +1,14 @@
 <script lang="ts">
+import { ApiRequestError, getErrorMessage } from "$/lib/api/client";
 import {
-  ApiError,
   createConnection,
+  describeProvider,
   getConfiguration,
-  listSettings,
   reconfigureConnection,
   renameConnection,
-  type Configuration,
-  type Connection,
-} from "$/lib/api";
+  type ConnectionConfigurationResponse,
+  type ConnectionResponse,
+} from "$/lib/api/generated/client";
 import Button from "$/lib/components/Button.svelte";
 import Field from "$/lib/components/Field.svelte";
 import Notice from "$/lib/components/Notice.svelte";
@@ -16,7 +16,7 @@ import { untrack } from "svelte";
 
 type Props = {
   provider: string;
-  connection?: Connection;
+  connection?: ConnectionResponse;
   onsaved: () => void;
 };
 
@@ -29,8 +29,8 @@ let busy = $state(false);
 let error = $state("");
 let problems = $state.raw<Record<string, string>>({});
 
-async function load(): Promise<Configuration> {
-  if (!connection) return { fields: await listSettings(provider), settings: {} };
+async function load(): Promise<ConnectionConfigurationResponse> {
+  if (!connection) return { fields: await describeProvider(provider), settings: {} };
   const configuration = await getConfiguration(connection.id);
   settings = { ...configuration.settings };
   return configuration;
@@ -44,16 +44,17 @@ async function submit(event: SubmitEvent) {
   try {
     const filled = Object.fromEntries(Object.entries(settings).filter(([, value]) => value));
     if (connection) {
-      await reconfigureConnection(connection.id, filled);
-      await renameConnection(connection.id, displayName);
+      await reconfigureConnection(connection.id, { settings: filled });
+      await renameConnection(connection.id, { displayName });
     } else {
       await createConnection({ providerId: provider, displayName, settings: filled });
     }
     onsaved();
   } catch (cause) {
-    error = cause instanceof Error ? cause.message : "The connection could not be saved";
-    if (cause instanceof ApiError)
-      problems = Object.fromEntries(cause.fields.map(({ path, message }) => [path, message]));
+    error = getErrorMessage(cause, "The connection could not be saved");
+    if (cause instanceof ApiRequestError) {
+      problems = Object.fromEntries(cause.fieldProblems.map(({ path, message }) => [path, message]));
+    }
   } finally {
     busy = false;
   }

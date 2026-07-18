@@ -1,5 +1,6 @@
 use serde::Serialize;
 use time::{OffsetDateTime, serde::rfc3339};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::{
@@ -7,7 +8,7 @@ use crate::{
     storage::catalog::{Page, Scan, ScanStatus},
 };
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::http) struct SourceResponse {
     id: Uuid,
@@ -15,7 +16,7 @@ pub(in crate::http) struct SourceResponse {
     display_name: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 pub(in crate::http) struct ItemResponse {
     key: String,
     title: String,
@@ -23,14 +24,14 @@ pub(in crate::http) struct ItemResponse {
     completed: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::http) struct PageResponse {
     items: Vec<ItemResponse>,
     next_cursor: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::http) struct ScanResponse {
     id: Uuid,

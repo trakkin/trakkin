@@ -11,12 +11,15 @@ use uuid::Uuid;
 use crate::{
     Application,
     error::Error,
-    http::dto::{
-        catalog::SourceResponse,
-        connections::{
-            ConnectionConfigurationResponse, ConnectionResponse, CreateConnectionRequest,
-            ReconfigureConnectionRequest, RenameConnectionRequest,
+    http::{
+        dto::{
+            catalog::SourceResponse,
+            connections::{
+                ConnectionConfigurationResponse, ConnectionResponse, CreateConnectionRequest,
+                ReconfigureConnectionRequest, RenameConnectionRequest,
+            },
         },
+        error::ErrorResponse,
     },
 };
 
@@ -38,14 +41,34 @@ pub(super) fn router() -> Router<Arc<Application>> {
         .route("/api/v1/connections/{id}/discovery", post(discover_sources))
 }
 
-async fn list_connections(
+#[utoipa::path(
+    get, path = "/api/v1/connections",
+    tag = "connections",
+    summary = "List connections",
+    responses(
+        (status = 200, description = "Connections, oldest first.", body = Vec<ConnectionResponse>)
+    )
+)]
+pub(in crate::http) async fn list_connections(
     State(application): State<Arc<Application>>,
 ) -> Result<Json<Vec<ConnectionResponse>>, Error> {
     let connections = application.connections.list().await?;
     Ok(Json(connections.into_iter().map(Into::into).collect()))
 }
 
-async fn create_connection(
+#[utoipa::path(
+    post, path = "/api/v1/connections",
+    tag = "connections",
+    summary = "Add a connection",
+    request_body = CreateConnectionRequest,
+    responses(
+        (status = 201, description = "The connection opened and was saved.", body = ConnectionResponse),
+        (status = 404, description = "The provider is not installed.", body = ErrorResponse),
+        (status = 422, description = "The provider rejected a setting.", body = ErrorResponse),
+        (status = 502, description = "The provider or its service is unavailable.", body = ErrorResponse)
+    )
+)]
+pub(in crate::http) async fn create_connection(
     State(application): State<Arc<Application>>,
     Json(request): Json<CreateConnectionRequest>,
 ) -> Result<(StatusCode, Json<ConnectionResponse>), Error> {
@@ -53,7 +76,19 @@ async fn create_connection(
     Ok((StatusCode::CREATED, Json(connection.into())))
 }
 
-async fn rename_connection(
+#[utoipa::path(
+    patch, path = "/api/v1/connections/{id}",
+    tag = "connections",
+    summary = "Rename a connection",
+    params(("id" = Uuid, Path, description = "ID of the connection.")),
+    request_body = RenameConnectionRequest,
+    responses(
+        (status = 200, description = "The renamed connection.", body = ConnectionResponse),
+        (status = 404, description = "The connection does not exist.", body = ErrorResponse),
+        (status = 422, description = "The name is empty.", body = ErrorResponse)
+    )
+)]
+pub(in crate::http) async fn rename_connection(
     State(application): State<Arc<Application>>,
     Path(id): Path<Uuid>,
     Json(request): Json<RenameConnectionRequest>,
@@ -65,7 +100,18 @@ async fn rename_connection(
     Ok(Json(connection.into()))
 }
 
-async fn get_configuration(
+#[utoipa::path(
+    get, path = "/api/v1/connections/{id}/configuration",
+    tag = "connections",
+    summary = "Read the settings of a connection",
+    params(("id" = Uuid, Path, description = "ID of the connection.")),
+    responses(
+        (status = 200, description = "Fields with their current values. Secrets are left out.", body = ConnectionConfigurationResponse),
+        (status = 404, description = "The connection does not exist.", body = ErrorResponse),
+        (status = 502, description = "The provider or its service is unavailable.", body = ErrorResponse)
+    )
+)]
+pub(in crate::http) async fn get_configuration(
     State(application): State<Arc<Application>>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<ConnectionConfigurationResponse>, Error> {
@@ -73,7 +119,20 @@ async fn get_configuration(
     Ok(Json(configuration.into()))
 }
 
-async fn reconfigure_connection(
+#[utoipa::path(
+    put, path = "/api/v1/connections/{id}/configuration",
+    tag = "connections",
+    summary = "Change the settings of a connection",
+    params(("id" = Uuid, Path, description = "ID of the connection.")),
+    request_body = ReconfigureConnectionRequest,
+    responses(
+        (status = 204, description = "The connection opened with the new settings."),
+        (status = 404, description = "The connection does not exist.", body = ErrorResponse),
+        (status = 422, description = "The provider rejected a setting.", body = ErrorResponse),
+        (status = 502, description = "The provider or its service is unavailable.", body = ErrorResponse)
+    )
+)]
+pub(in crate::http) async fn reconfigure_connection(
     State(application): State<Arc<Application>>,
     Path(id): Path<Uuid>,
     Json(request): Json<ReconfigureConnectionRequest>,
@@ -85,7 +144,17 @@ async fn reconfigure_connection(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn delete_connection(
+#[utoipa::path(
+    delete, path = "/api/v1/connections/{id}",
+    tag = "connections",
+    summary = "Remove a connection",
+    params(("id" = Uuid, Path, description = "ID of the connection.")),
+    responses(
+        (status = 204, description = "The connection, its settings and its libraries are gone."),
+        (status = 404, description = "The connection does not exist.", body = ErrorResponse)
+    )
+)]
+pub(in crate::http) async fn delete_connection(
     State(application): State<Arc<Application>>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, Error> {
@@ -93,7 +162,17 @@ async fn delete_connection(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn list_sources(
+#[utoipa::path(
+    get, path = "/api/v1/connections/{id}/sources",
+    tag = "connections",
+    summary = "List the libraries of a connection",
+    params(("id" = Uuid, Path, description = "ID of the connection.")),
+    responses(
+        (status = 200, description = "Libraries found the last time the connection opened.", body = Vec<SourceResponse>),
+        (status = 404, description = "The connection does not exist.", body = ErrorResponse)
+    )
+)]
+pub(in crate::http) async fn list_sources(
     State(application): State<Arc<Application>>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Vec<SourceResponse>>, Error> {
@@ -101,7 +180,18 @@ async fn list_sources(
     Ok(Json(sources.into_iter().map(Into::into).collect()))
 }
 
-async fn discover_sources(
+#[utoipa::path(
+    post, path = "/api/v1/connections/{id}/discovery",
+    tag = "connections",
+    summary = "Look for new libraries",
+    params(("id" = Uuid, Path, description = "ID of the connection.")),
+    responses(
+        (status = 200, description = "Libraries the service offers now.", body = Vec<SourceResponse>),
+        (status = 404, description = "The connection does not exist.", body = ErrorResponse),
+        (status = 502, description = "The provider or its service is unavailable.", body = ErrorResponse)
+    )
+)]
+pub(in crate::http) async fn discover_sources(
     State(application): State<Arc<Application>>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Vec<SourceResponse>>, Error> {

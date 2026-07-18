@@ -1,17 +1,18 @@
-mod connections;
-mod providers;
-mod sources;
-mod sync;
+pub(super) mod connections;
+pub(super) mod providers;
+pub(super) mod sources;
+pub(super) mod sync;
 
 use std::sync::Arc;
 
 use axum::{Router, routing::get};
 
-use crate::Application;
+use crate::{Application, http::openapi::get_openapi};
 
 pub(super) fn router() -> Router<Arc<Application>> {
     Router::new()
         .route("/health", get(async || "ok"))
+        .route("/api/v1/openapi.json", get(get_openapi))
         .merge(connections::router())
         .merge(providers::router())
         .merge(sources::router())

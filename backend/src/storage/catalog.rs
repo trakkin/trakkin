@@ -3,6 +3,7 @@ use std::slice;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection, PgPool, types::Json};
 use time::OffsetDateTime;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::models::catalog::{Item, Source};
@@ -34,7 +35,7 @@ pub struct Scan {
     pub error: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, sqlx::Type)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 pub enum ScanStatus {
@@ -44,11 +45,16 @@ pub enum ScanStatus {
     Failed,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, IntoParams)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
 pub struct Browse {
+    #[doc = "Case-insensitive substring of the item title."]
     pub search: Option<String>,
+    #[doc = "Maximum items per page. Defaults to 100."]
+    #[param(minimum = 1, maximum = 100)]
     pub limit: Option<u32>,
+    #[doc = "Continue with `nextCursor` from the same library and search."]
     pub cursor: Option<String>,
 }
 

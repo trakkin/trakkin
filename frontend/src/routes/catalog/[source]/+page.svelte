@@ -1,5 +1,14 @@
 <script lang="ts">
-import { getLatestScan, getSource, listItems, startScan, type Item, type Scan } from "$/lib/api";
+import { getErrorMessage } from "$/lib/api/client";
+import {
+  getSource,
+  latestScan,
+  listItems,
+  startScan,
+  type ItemResponse,
+  type PageResponse,
+  type ScanResponse,
+} from "$/lib/api/generated/client";
 import Button from "$/lib/components/Button.svelte";
 import Field from "$/lib/components/Field.svelte";
 import Notice from "$/lib/components/Notice.svelte";
@@ -12,9 +21,9 @@ let { params }: Props = $props();
 
 let name = $state("");
 let search = $state("");
-let items = $state.raw<Item[]>();
-let cursor = $state.raw<string | null>(null);
-let scan = $state.raw<Scan | null>(null);
+let items = $state.raw<ItemResponse[]>();
+let cursor = $state.raw<string>();
+let scan = $state.raw<ScanResponse | null>(null);
 let error = $state("");
 
 const scanning = $derived(scan !== null && scan.finishedAt === null);
@@ -28,7 +37,7 @@ $effect(() => {
   const query = { search };
   const controller = new AbortController();
   const timer = setTimeout(
-    () => run(async () => show(await listItems(source, query, controller.signal), []), controller.signal),
+    () => run(async () => show(await listItems(source, query, { signal: controller.signal }), []), controller.signal),
     search ? 200 : 0,
   );
   return () => {
@@ -38,7 +47,7 @@ $effect(() => {
 });
 
 $effect(() => {
-  void run(async () => void (scan = await getLatestScan(params.source)));
+  void run(async () => void (scan = await latestScan(params.source)));
 });
 
 $effect(() => {
@@ -47,7 +56,7 @@ $effect(() => {
   const timer = setInterval(
     () =>
       run(async () => {
-        scan = await getLatestScan(source);
+        scan = await latestScan(source);
         if (scan?.finishedAt) show(await listItems(source, { search }), []);
       }),
     POLL_INTERVAL,
@@ -61,16 +70,16 @@ async function run(action: () => Promise<void>, signal?: AbortSignal) {
     error = "";
   } catch (cause) {
     if (signal?.aborted) return;
-    error = cause instanceof Error ? cause.message : "The library could not be loaded";
+    error = getErrorMessage(cause, "The library could not be loaded");
   }
 }
 
-function show(page: { items: Item[]; nextCursor: string | null }, previous: Item[]) {
+function show(page: PageResponse, previous: ItemResponse[]) {
   items = [...previous, ...page.items];
-  cursor = page.nextCursor;
+  cursor = page.nextCursor ?? undefined;
 }
 
-const more = () => run(async () => show(await listItems(params.source, { search, cursor: cursor ?? "" }), items ?? []));
+const more = () => run(async () => show(await listItems(params.source, { search, cursor }), items ?? []));
 const refresh = () => run(async () => void (scan = await startScan(params.source)));
 </script>
 

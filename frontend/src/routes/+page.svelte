@@ -1,5 +1,5 @@
 <script lang="ts">
-import { listConnections } from "$/lib/api";
+import { listConnections } from "$/lib/api/generated/client";
 import Notice from "$/lib/components/Notice.svelte";
 import Sources from "$/routes/Sources.svelte";
 import { resolve } from "$app/paths";

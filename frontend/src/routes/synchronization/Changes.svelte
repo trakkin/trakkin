@@ -1,17 +1,17 @@
 <script lang="ts">
-import type { Change, Item, Write } from "$/lib/api";
+import type { ChangeResponse, ItemResponse, WriteResponse } from "$/lib/api/generated/client";
 import type { Snippet } from "svelte";
 
 type Props = {
   title: string;
-  changes: (Change | Write)[];
-  unmatched: Item[];
+  changes: (ChangeResponse | WriteResponse)[];
+  unmatched: ItemResponse[];
   children?: Snippet;
 };
 
 let { title, changes, unmatched, children }: Props = $props();
 
-function verb(change: Change | Write) {
+function verb(change: ChangeResponse | WriteResponse) {
   if (!("error" in change)) return "Mark";
   return change.error ? "Could not mark" : "Marked";
 }

@@ -1,5 +1,14 @@
 <script lang="ts">
-import { listConnections, listSources, previewSync, runSync, type Plan, type Route, type Run } from "$/lib/api";
+import { getErrorMessage } from "$/lib/api/client";
+import {
+  listConnections,
+  listSources,
+  previewSync,
+  runSync,
+  type PlanResponse,
+  type Route,
+  type RunResponse,
+} from "$/lib/api/generated/client";
 import Button from "$/lib/components/Button.svelte";
 import Notice from "$/lib/components/Notice.svelte";
 import Changes from "$/routes/synchronization/Changes.svelte";
@@ -9,8 +18,8 @@ import { onMount } from "svelte";
 let options = $state.raw<Option[]>([]);
 let source = $state("");
 let destination = $state("");
-let plan = $state.raw<Plan>();
-let run = $state.raw<Run>();
+let plan = $state.raw<PlanResponse>();
+let run = $state.raw<RunResponse>();
 let busy = $state(false);
 let error = $state("");
 
@@ -18,7 +27,7 @@ onMount(async () => {
   try {
     options = await loadOptions();
   } catch (cause) {
-    error = cause instanceof Error ? cause.message : "The libraries could not be loaded";
+    error = getErrorMessage(cause, "The libraries could not be loaded");
   }
 });
 
@@ -42,7 +51,7 @@ async function start(action: (route: Route) => Promise<void>) {
   try {
     await action({ source, destination });
   } catch (cause) {
-    error = cause instanceof Error ? cause.message : "The synchronization failed";
+    error = getErrorMessage(cause, "The synchronization failed");
   } finally {
     busy = false;
   }

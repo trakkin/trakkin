@@ -7,8 +7,20 @@ outputs = ["build/index.html"]
 run = "pnpm build"
 
 [tasks.check]
-depends = [":check:format"]
-run = ["pnpm exec svelte-kit sync", "oxlint .", "pnpm exec svelte-check --tsconfig ./tsconfig.json --fail-on-warnings"]
+depends = [":check:api"]
+run = [{ task = ":check:format" }, "oxlint .", "pnpm exec svelte-check --tsconfig ./tsconfig.json --fail-on-warnings"]
+
+[tasks."check:api"]
+description = "Verify the generated client against the backend"
+depends = [":generate:types", "//backend:export:api"]
+shell = "bash -c"
+run = '''
+set -euo pipefail
+target=$(mktemp src/lib/api/generated/.client-check-XXXXXX.ts)
+trap 'rm -f "$target"' EXIT
+TRAKKIN_APP_API_GENERATION_TARGET="$target" pnpm exec orval --config orval.config.ts
+diff -u src/lib/api/generated/client.ts "$target"
+'''
 
 [tasks."check:format"]
 run = "oxfmt --check ."
@@ -18,6 +30,14 @@ run = "pnpm dev"
 
 [tasks.format]
 run = "oxfmt ."
+
+[tasks."generate:api"]
+description = "Generate the client from the backend"
+depends = [":generate:types", "//backend:export:api"]
+run = "pnpm exec orval --config orval.config.ts"
+
+[tasks."generate:types"]
+run = "pnpm exec svelte-kit sync"
 
 [tasks.setup]
 run = "pnpm install --frozen-lockfile"

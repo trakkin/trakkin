@@ -1,12 +1,13 @@
 use serde::Serialize;
 use trakkin_provider_sdk::ConfigurationField;
+use utoipa::ToSchema;
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 pub(in crate::http) struct ProviderResponse {
     pub(in crate::http) id: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::http) struct ConfigurationFieldResponse {
     key: String,
