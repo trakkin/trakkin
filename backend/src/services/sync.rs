@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::{
     Application,
     error::Error,
-    mappings::Mappings,
+    mappings::{Mappings, Selection},
     models::catalog::{Item, Source},
 };
 
@@ -56,7 +56,8 @@ pub async fn preview(application: &Application, route: Route) -> Result<Plan, Er
     let references = unmatched
         .iter()
         .flat_map(|item| candidates(item, &mappings))
-        .cloned()
+        .filter(|address| address.selector.is_none())
+        .map(|address| address.reference)
         .collect::<BTreeSet<_>>();
     if references.is_empty() {
         return Ok(Plan { changes, unmatched });
@@ -127,7 +128,8 @@ fn plan(items: Vec<Item>, destinations: &[Item], mappings: &Mappings) -> Plan {
     let mut unmatched = Vec::new();
     for item in items.into_iter().filter(|item| item.completed) {
         let matches: BTreeSet<usize> = candidates(&item, mappings)
-            .filter_map(|reference| by_reference.get(reference.as_str()))
+            .filter(|address| address.selector.is_none())
+            .filter_map(|address| by_reference.get(address.reference.as_str()))
             .flatten()
             .copied()
             .collect();
@@ -149,10 +151,12 @@ fn plan(items: Vec<Item>, destinations: &[Item], mappings: &Mappings) -> Plan {
     Plan { changes, unmatched }
 }
 
-fn candidates<'a>(item: &'a Item, mappings: &'a Mappings) -> impl Iterator<Item = &'a String> {
-    item.references
-        .iter()
-        .flat_map(|reference| iter::once(reference).chain(mappings.counterparts(reference)))
+fn candidates(item: &Item, mappings: &Mappings) -> impl Iterator<Item = Selection> {
+    item.references.iter().flat_map(|reference| {
+        let address = Selection::whole(reference);
+        let counterparts = mappings.counterparts(&address).collect::<Vec<_>>();
+        iter::once(address).chain(counterparts)
+    })
 }
 
 #[cfg(test)]
