@@ -39,6 +39,7 @@ impl Error {
                 "connection_not_found"
             }
             Self::Catalog(CatalogError::SourceNotFound) => "source_not_found",
+            Self::Catalog(CatalogError::ItemNotFound) => "item_not_found",
             Self::Catalog(CatalogError::NotScanned(_)) => "source_not_scanned",
             Self::Catalog(CatalogError::Invalid(_)) => "invalid_request",
             Self::Connection(_) | Self::Catalog(CatalogError::Database(_)) | Self::Database(_) => {

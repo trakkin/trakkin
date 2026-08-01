@@ -36,8 +36,9 @@ async fn a_new_library_is_scanned_and_can_be_searched() {
         json!({
             "key": "paprika",
             "title": "Paprika",
-            "references": ["com.imdb://title/tt0851578"],
+            "addresses": ["com.imdb://title/tt0851578"],
             "completed": true,
+            "children": 0,
         })
     );
     let cursor = first["nextCursor"].as_str().unwrap();
@@ -51,6 +52,50 @@ async fn a_new_library_is_scanned_and_can_be_searched() {
         let (status, body) = app.get(&format!("{items}?{query}")).await;
         assert_eq!((status, &body["code"]), (422, &json!("invalid_request")));
     }
+}
+
+#[tokio::test]
+async fn a_show_contains_its_seasons_and_episodes() {
+    let app = App::start().await;
+    let shelf = app
+        .connect(
+            "Shelf",
+            r#"
+                sources.Shows = [{
+                    title = "Paranoia Agent",
+                    references = ["com.thetvdb://series/78881"],
+                    seasons = [[true, true, false, false, false, false, false, false, false, false]],
+                }]
+            "#,
+        )
+        .await;
+    let source = app.source(&shelf, "Shows").await;
+    let items = format!("/api/v1/sources/{source}/items");
+
+    let (_, shows) = app.get(&items).await;
+    assert_eq!(shows["items"].as_array().unwrap().len(), 1);
+    assert_eq!(shows["items"][0]["children"], 1);
+    let (_, episodes) = app
+        .get(&format!("{items}?parent=paranoia%20agent-1&limit=9"))
+        .await;
+    assert_eq!(episodes["items"][8]["title"], "Episode 9");
+    let cursor = episodes["nextCursor"].as_str().unwrap();
+    let (_, last) = app
+        .get(&format!(
+            "{items}?parent=paranoia%20agent-1&cursor={cursor}"
+        ))
+        .await;
+    assert_eq!(last["items"][0]["title"], "Episode 10");
+
+    let (_, episode) = app.get(&format!("{items}/paranoia%20agent-1-2")).await;
+    assert_eq!(
+        episode["addresses"],
+        json!(["com.thetvdb://series/78881 :: episode(season=1, episode=2)"])
+    );
+    assert_eq!(episode["ancestors"][0]["title"], "Paranoia Agent");
+    assert_eq!(episode["ancestors"][1]["title"], "Season 1");
+    let (status, body) = app.get(&format!("{items}/missing")).await;
+    assert_eq!((status, &body["code"]), (404, &json!("item_not_found")));
 }
 
 #[tokio::test]

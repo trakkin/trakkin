@@ -8,10 +8,10 @@ use tokio::{
 use tonic::transport::Endpoint;
 use trakkin_provider_sdk::{
     ClientError, ConfigurationField, ConfigurationValue, Launch, LaunchToken, Source, control,
-    library,
+    library::{self, content_address::Location},
 };
 
-use crate::models::catalog::Item;
+use crate::models::catalog::{ContentAddress, Item};
 
 const START_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
@@ -27,12 +27,28 @@ pub(crate) struct ProviderClient {
     library: library::Client,
 }
 
+impl From<Location> for ContentAddress {
+    fn from(location: Location) -> Self {
+        match location {
+            Location::Reference(reference) => Self::Reference { reference },
+            Location::Selection(selection) => Self::Selection { selection },
+        }
+    }
+}
+
 impl From<trakkin_provider_sdk::Item> for Item {
     fn from(item: trakkin_provider_sdk::Item) -> Self {
         Self {
             key: item.key,
+            parent: item.parent,
             title: item.title,
-            references: item.references,
+            order: item.order,
+            addresses: item
+                .addresses
+                .into_iter()
+                .filter_map(|address| address.location)
+                .map(ContentAddress::from)
+                .collect(),
             completed: item.completed,
         }
     }

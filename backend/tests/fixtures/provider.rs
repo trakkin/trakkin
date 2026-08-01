@@ -7,20 +7,20 @@ use std::{
 
 use serde::Deserialize;
 use trakkin_provider_sdk::{
-    ConfigurationField, ConfigurationValue, Failure, FailureKind, Item, ItemPage, LibraryProvider,
-    ProviderControl, Source, async_trait, run_provider,
+    ConfigurationField, ConfigurationValue, ContentAddress, Failure, FailureKind, Item, ItemPage,
+    LibraryProvider, ProviderControl, Source, async_trait, run_provider,
 };
 
 const PAGE_SIZE: usize = 2;
 
 #[derive(Default, Deserialize)]
 struct Contents {
-    sources: BTreeMap<String, Vec<Film>>,
+    sources: BTreeMap<String, Vec<Title>>,
     // What the sources become after each listing.
     #[serde(default)]
-    later: VecDeque<BTreeMap<String, Vec<Film>>>,
+    later: VecDeque<BTreeMap<String, Vec<Title>>>,
     #[serde(default)]
-    catalog: Vec<Film>,
+    catalog: Vec<Title>,
     // Milliseconds to wait halfway through each listing.
     #[serde(default)]
     busy: VecDeque<u64>,
@@ -32,34 +32,93 @@ struct Contents {
 struct Shelf(Mutex<Contents>);
 
 #[derive(Clone, Deserialize)]
-struct Film {
+struct Title {
     title: String,
     #[serde(default)]
     references: Vec<String>,
     #[serde(default)]
     completed: bool,
+    // Which episodes of each season have been watched.
+    #[serde(default)]
+    seasons: Vec<Vec<bool>>,
     #[serde(default)]
     read_only: bool,
 }
 
 impl Contents {
-    fn films(&mut self, source: &str) -> Result<&mut Vec<Film>, Failure> {
+    fn titles(&mut self, source: &str) -> Result<&mut Vec<Title>, Failure> {
         self.sources
             .iter_mut()
             .find(|(name, _)| name.to_lowercase() == source)
-            .map(|(_, films)| films)
+            .map(|(_, titles)| titles)
             .ok_or_else(|| Failure::invalid("this library no longer exists"))
     }
 }
 
-impl From<Film> for Item {
-    fn from(film: Film) -> Self {
-        Self {
-            key: film.title.to_lowercase(),
-            title: film.title,
-            references: film.references,
-            completed: film.completed,
+impl Title {
+    fn key(&self) -> String {
+        self.title.to_lowercase()
+    }
+
+    fn item(&self) -> Item {
+        Item {
+            key: self.key(),
+            title: self.title.clone(),
+            addresses: self
+                .references
+                .iter()
+                .map(ContentAddress::reference)
+                .collect(),
+            completed: self.completed,
+            ..Default::default()
         }
+    }
+
+    fn items(&self) -> Vec<Item> {
+        let mut items = vec![self.item()];
+        for (season, episodes) in (1..).zip(&self.seasons) {
+            let season_key = format!("{}-{season}", self.key());
+            items.push(Item {
+                key: season_key.clone(),
+                parent: Some(self.key()),
+                title: format!("Season {season}"),
+                order: vec![season],
+                ..Default::default()
+            });
+            items.extend((1..).zip(episodes).map(|(episode, &completed)| {
+                let address = |reference| {
+                    ContentAddress::selection(format!(
+                        "{reference} :: episode(season={season}, episode={episode})"
+                    ))
+                };
+                Item {
+                    key: format!("{season_key}-{episode}"),
+                    parent: Some(season_key.clone()),
+                    title: format!("Episode {episode}"),
+                    order: vec![episode],
+                    addresses: self.references.iter().map(address).collect(),
+                    completed,
+                }
+            }));
+        }
+        items
+    }
+
+    fn complete(&mut self, key: &str) -> bool {
+        if self.key() == key {
+            self.completed = true;
+            return true;
+        }
+        let prefix = self.key();
+        for (season, episodes) in (1..).zip(&mut self.seasons) {
+            for (episode, completed) in (1..).zip(episodes) {
+                if format!("{prefix}-{season}-{episode}") == key {
+                    *completed = true;
+                    return true;
+                }
+            }
+        }
+        false
     }
 }
 
@@ -124,55 +183,56 @@ impl LibraryProvider for Shelf {
     async fn list_items(&self, source: &str, cursor: Option<String>) -> Result<ItemPage, Failure> {
         let mut contents = self.contents();
         let start = cursor.map_or(0, |cursor| cursor.parse().unwrap());
-        let films = contents.films(source)?.clone();
-        let end = films.len().min(start + PAGE_SIZE);
+        let titles = contents.titles(source)?;
+        let items: Vec<Item> = titles.iter().flat_map(Title::items).collect();
+        let end = items.len().min(start + PAGE_SIZE);
         if start > 0
             && let Some(delay) = contents.busy.pop_front()
         {
             return Err(Failure::new(FailureKind::RateLimited, "one moment")
                 .with_retry_after(Duration::from_millis(delay)));
         }
-        if end == films.len()
+        if end == items.len()
             && let Some(sources) = contents.later.pop_front()
         {
             contents.sources = sources;
         }
         Ok(ItemPage {
-            items: films[start..end].iter().cloned().map(Item::from).collect(),
-            cursor: (end < films.len()).then(|| end.to_string()),
+            items: items[start..end].to_vec(),
+            cursor: (end < items.len()).then(|| end.to_string()),
         })
     }
 
     async fn lookup(&self, _: &str, references: &[String]) -> Result<Vec<Item>, Failure> {
         let contents = self.contents();
-        let films = contents.catalog.iter().filter(|film| {
-            film.references
+        let titles = contents.catalog.iter().filter(|title| {
+            title
+                .references
                 .iter()
                 .any(|reference| references.contains(reference))
         });
-        Ok(films.cloned().map(Item::from).collect())
+        Ok(titles.map(Title::item).collect())
     }
 
     async fn complete_item(&self, source: &str, key: &str) -> Result<(), Failure> {
         let mut contents = self.contents();
-        let added = contents
-            .catalog
-            .iter()
-            .position(|film| film.title.to_lowercase() == key);
+        let added = contents.catalog.iter().position(|title| title.key() == key);
         if let Some(index) = added {
-            let film = contents.catalog.remove(index);
-            contents.films(source)?.push(film);
+            let title = contents.catalog.remove(index);
+            contents.titles(source)?.push(title);
         }
-        let film = contents
-            .films(source)?
-            .iter_mut()
-            .find(|film| film.title.to_lowercase() == key)
-            .ok_or_else(|| Failure::invalid("this film no longer exists"))?;
-        if film.read_only {
+        let titles = contents.titles(source)?;
+        if titles
+            .iter()
+            .any(|title| title.read_only && title.key() == key)
+        {
             return Err(Failure::unsupported());
         }
-        film.completed = true;
-        Ok(())
+        if titles.iter_mut().any(|title| title.complete(key)) {
+            Ok(())
+        } else {
+            Err(Failure::invalid("this title no longer exists"))
+        }
     }
 }
 

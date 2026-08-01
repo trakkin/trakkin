@@ -51,10 +51,13 @@ CREATE INDEX catalog_scan_history ON catalog_scans (source_id, revision DESC);
 CREATE TABLE catalog_items (
     source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
     item_key TEXT NOT NULL,
+    parent_key TEXT,
+    sort_order BIGINT [] NOT NULL,
     title TEXT NOT NULL,
-    item_references TEXT [] NOT NULL,
-    completed BOOLEAN NOT NULL,
+    document JSONB NOT NULL,
     observed_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (source_id, item_key)
 );
-CREATE INDEX catalog_items_browse ON catalog_items (source_id, title, item_key);
+CREATE INDEX catalog_items_browse ON catalog_items (
+    source_id, parent_key, sort_order, title, item_key
+);

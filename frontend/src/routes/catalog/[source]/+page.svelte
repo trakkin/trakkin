@@ -1,11 +1,13 @@
 <script lang="ts">
 import { getErrorMessage } from "$/lib/api/client";
 import {
+  getItem,
   getSource,
   latestScan,
   listItems,
   startScan,
-  type ItemResponse,
+  type EntryResponse,
+  type ItemDetailResponse,
   type PageResponse,
   type ScanResponse,
 } from "$/lib/api/generated/client";
@@ -13,6 +15,8 @@ import Button from "$/lib/components/Button.svelte";
 import Field from "$/lib/components/Field.svelte";
 import Notice from "$/lib/components/Notice.svelte";
 import type { PageProps as Props } from "$/routes/catalog/[source]/$types";
+import { resolve } from "$app/paths";
+import { page } from "$app/state";
 import Check from "@lucide/svelte/icons/check";
 
 const POLL_INTERVAL = 1000;
@@ -21,11 +25,13 @@ let { params }: Props = $props();
 
 let name = $state("");
 let search = $state("");
-let items = $state.raw<ItemResponse[]>();
+let item = $state.raw<ItemDetailResponse>();
+let items = $state.raw<EntryResponse[]>();
 let cursor = $state.raw<string>();
 let scan = $state.raw<ScanResponse | null>(null);
 let error = $state("");
 
+const parent = $derived(page.url.searchParams.get("item") ?? undefined);
 const scanning = $derived(scan !== null && scan.finishedAt === null);
 
 $effect(() => {
@@ -34,7 +40,14 @@ $effect(() => {
 
 $effect(() => {
   const { source } = params;
-  const query = { search };
+  const key = parent;
+  search = "";
+  void run(async () => void (item = key === undefined ? undefined : await getItem(source, key)));
+});
+
+$effect(() => {
+  const { source } = params;
+  const query = { parent, search };
   const controller = new AbortController();
   const timer = setTimeout(
     () => run(async () => show(await listItems(source, query, { signal: controller.signal }), []), controller.signal),
@@ -57,7 +70,7 @@ $effect(() => {
     () =>
       run(async () => {
         scan = await latestScan(source);
-        if (scan?.finishedAt) show(await listItems(source, { search }), []);
+        if (scan?.finishedAt) show(await listItems(source, { parent, search }), []);
       }),
     POLL_INTERVAL,
   );
@@ -74,12 +87,17 @@ async function run(action: () => Promise<void>, signal?: AbortSignal) {
   }
 }
 
-function show(page: PageResponse, previous: ItemResponse[]) {
-  items = [...previous, ...page.items];
-  cursor = page.nextCursor ?? undefined;
+function show(next: PageResponse, previous: EntryResponse[]) {
+  items = [...previous, ...next.items];
+  cursor = next.nextCursor ?? undefined;
 }
 
-const more = () => run(async () => show(await listItems(params.source, { search, cursor }), items ?? []));
+function link(key?: string) {
+  const path = resolve("/catalog/[source]", { source: params.source });
+  return key === undefined ? path : `${path}?${new URLSearchParams({ item: key })}`;
+}
+
+const more = () => run(async () => show(await listItems(params.source, { parent, search, cursor }), items ?? []));
 const refresh = () => run(async () => void (scan = await startScan(params.source)));
 </script>
 
@@ -89,12 +107,30 @@ const refresh = () => run(async () => void (scan = await startScan(params.source
 
 <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
   <div>
-    <h1 class="text-xl font-semibold">{name}</h1>
+    {#if item}
+      <nav
+        aria-label="Path"
+        class="flex gap-2 text-muted"
+      >
+        <a
+          href={link()}
+          class="hover:text-text">{name}</a
+        >
+        {#each item.ancestors as ancestor (ancestor.key)}
+          <span aria-hidden="true">/</span>
+          <a
+            href={link(ancestor.key)}
+            class="hover:text-text">{ancestor.title}</a
+          >
+        {/each}
+      </nav>
+    {/if}
+    <h1 class="text-xl font-semibold">{item?.title ?? name}</h1>
     <p class="text-muted">
       {#if scanning}
         Reading the library&hellip;
       {:else if scan?.finishedAt && !scan.error}
-        {scan.itemCount} titles, read {new Date(scan.finishedAt).toLocaleString()}
+        {item ? "Read" : `${scan.itemCount} items, read`} {new Date(scan.finishedAt).toLocaleString()}
       {/if}
     </p>
   </div>
@@ -118,15 +154,20 @@ const refresh = () => run(async () => void (scan = await startScan(params.source
     <thead class="text-muted">
       <tr class="border-b border-line">
         <th class="py-2 pr-4 font-medium">Title</th>
-        <th class="py-2 pr-4 font-medium">References</th>
+        <th class="py-2 pr-4 font-medium">Addresses</th>
         <th class="py-2 font-medium">Completed</th>
       </tr>
     </thead>
     <tbody>
       {#each items as item (item.key)}
         <tr class="border-b border-line">
-          <td class="py-2 pr-4">{item.title}</td>
-          <td class="py-2 pr-4 font-mono text-xs text-muted">{item.references.join(", ")}</td>
+          <td class="py-2 pr-4">
+            {#if item.children}<a
+                href={link(item.key)}
+                class="hover:text-accent">{item.title}</a
+              >{:else}{item.title}{/if}
+          </td>
+          <td class="py-2 pr-4 font-mono text-xs text-muted">{item.addresses.join(", ")}</td>
           <td class="py-2">
             {#if item.completed}<Check
                 size={16}
@@ -139,7 +180,7 @@ const refresh = () => run(async () => void (scan = await startScan(params.source
         <tr>
           <td
             colspan="3"
-            class="py-6 text-center text-muted">{search ? "Nothing matches this search." : "This library is empty."}</td
+            class="py-6 text-center text-muted">{search ? "Nothing matches this search." : "There is nothing here."}</td
           >
         </tr>
       {/each}

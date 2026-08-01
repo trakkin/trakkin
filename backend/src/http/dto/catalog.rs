@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use crate::{
     models::catalog::{Item, Source},
-    storage::catalog::{Page, Scan, ScanStatus},
+    storage::catalog::{Entry, ItemDetail, Page, Scan, ScanStatus},
 };
 
 #[derive(Serialize, ToSchema)]
@@ -20,14 +20,30 @@ pub(in crate::http) struct SourceResponse {
 pub(in crate::http) struct ItemResponse {
     key: String,
     title: String,
-    references: Vec<String>,
+    addresses: Vec<String>,
     completed: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub(in crate::http) struct EntryResponse {
+    #[serde(flatten)]
+    item: ItemResponse,
+    #[doc = "Number of items directly inside this one."]
+    children: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub(in crate::http) struct ItemDetailResponse {
+    #[serde(flatten)]
+    entry: EntryResponse,
+    #[doc = "Items that contain this one, outermost first."]
+    ancestors: Vec<ItemResponse>,
 }
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::http) struct PageResponse {
-    items: Vec<ItemResponse>,
+    items: Vec<EntryResponse>,
     next_cursor: Option<String>,
 }
 
@@ -57,8 +73,30 @@ impl From<Item> for ItemResponse {
         Self {
             key: item.key,
             title: item.title,
-            references: item.references,
+            addresses: item
+                .addresses
+                .iter()
+                .map(|address| address.location().to_owned())
+                .collect(),
             completed: item.completed,
+        }
+    }
+}
+
+impl From<Entry> for EntryResponse {
+    fn from(entry: Entry) -> Self {
+        Self {
+            item: entry.item.into(),
+            children: entry.children,
+        }
+    }
+}
+
+impl From<ItemDetail> for ItemDetailResponse {
+    fn from(detail: ItemDetail) -> Self {
+        Self {
+            entry: detail.entry.into(),
+            ancestors: detail.ancestors.into_iter().map(Into::into).collect(),
         }
     }
 }

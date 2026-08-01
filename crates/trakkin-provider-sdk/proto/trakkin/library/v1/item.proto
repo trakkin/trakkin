@@ -4,11 +4,20 @@ package trakkin.library.v1;
 
 import "trakkin/common/v1/error.proto";
 
+message ContentAddress {
+  oneof location {
+    string reference = 1;
+    string selection = 2;
+  }
+}
+
 message Item {
   string key = 1;
-  string title = 2;
-  repeated string references = 3;
-  bool completed = 4;
+  optional string parent = 2;
+  string title = 3;
+  repeated int64 order = 4;
+  repeated ContentAddress addresses = 5;
+  bool completed = 6;
 }
 
 message ItemPage {

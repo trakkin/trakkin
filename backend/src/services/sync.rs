@@ -11,7 +11,7 @@ use crate::{
     Application,
     error::Error,
     mappings::{Mappings, Selection},
-    models::catalog::{Item, Source},
+    models::catalog::{ContentAddress, Item, Source},
 };
 
 #[derive(Clone, Copy, Deserialize, ToSchema)]
@@ -117,10 +117,10 @@ async fn complete(
 }
 
 fn plan(items: Vec<Item>, destinations: &[Item], mappings: &Mappings) -> Plan {
-    let mut by_reference: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    let mut by_address: BTreeMap<Selection, Vec<usize>> = BTreeMap::new();
     for (index, item) in destinations.iter().enumerate() {
-        for reference in &item.references {
-            by_reference.entry(reference).or_default().push(index);
+        for address in item.addresses.iter().filter_map(ContentAddress::selected) {
+            by_address.entry(address).or_default().push(index);
         }
     }
 
@@ -128,8 +128,7 @@ fn plan(items: Vec<Item>, destinations: &[Item], mappings: &Mappings) -> Plan {
     let mut unmatched = Vec::new();
     for item in items.into_iter().filter(|item| item.completed) {
         let matches: BTreeSet<usize> = candidates(&item, mappings)
-            .filter(|address| address.selector.is_none())
-            .filter_map(|address| by_reference.get(address.reference.as_str()))
+            .filter_map(|address| by_address.get(&address))
             .flatten()
             .copied()
             .collect();
@@ -152,8 +151,8 @@ fn plan(items: Vec<Item>, destinations: &[Item], mappings: &Mappings) -> Plan {
 }
 
 fn candidates(item: &Item, mappings: &Mappings) -> impl Iterator<Item = Selection> {
-    item.references.iter().flat_map(|reference| {
-        let address = Selection::whole(reference);
+    let addresses = item.addresses.iter().filter_map(ContentAddress::selected);
+    addresses.flat_map(|address| {
         let counterparts = mappings.counterparts(&address).collect::<Vec<_>>();
         iter::once(address).chain(counterparts)
     })
@@ -163,15 +162,16 @@ fn candidates(item: &Item, mappings: &Mappings) -> impl Iterator<Item = Selectio
 mod tests {
     use super::*;
 
-    fn item(key: &str, references: &[&str], completed: bool) -> Item {
+    fn item(key: &str, addresses: &[&str], completed: bool) -> Item {
+        let address = |&address: &&str| ContentAddress::Selection {
+            selection: address.to_owned(),
+        };
         Item {
             key: key.to_owned(),
             title: key.to_owned(),
-            references: references
-                .iter()
-                .map(|&reference| reference.to_owned())
-                .collect(),
+            addresses: addresses.iter().map(address).collect(),
             completed,
+            ..Default::default()
         }
     }
 
@@ -182,7 +182,8 @@ mod tests {
              a://1 <=> b://2\n\
              c://1 <=> b://1\n\
              a://3 <=> b://3\n\
-             a://4 <=> b://4\n",
+             a://4 <=> b://4\n\
+             a://7 :: episode(season=2, episode=1..12) <=> b://7 :: episode(episode=13..24)\n",
         )
         .unwrap();
         let items = vec![
@@ -191,6 +192,7 @@ mod tests {
             item("unwatched", &["a://4"], false),
             item("unmapped", &["a://5"], true),
             item("shared", &["d://6"], true),
+            item("episode", &["a://7 :: episode(season=2, episode=3)"], true),
         ];
         let destinations = [
             item("1", &["b://1"], false),
@@ -198,6 +200,7 @@ mod tests {
             item("3", &["b://3"], true),
             item("4", &["b://4"], false),
             item("6", &["b://6", "d://6"], false),
+            item("7", &["b://7 :: episode(episode=15)"], false),
         ];
 
         let plan = plan(items, &destinations, &mappings);
@@ -206,7 +209,15 @@ mod tests {
             .iter()
             .map(|change| (change.item.key.as_str(), change.destination.key.as_str()))
             .collect();
-        assert_eq!(changes, [("both", "1"), ("both", "2"), ("shared", "6")]);
+        assert_eq!(
+            changes,
+            [
+                ("both", "1"),
+                ("both", "2"),
+                ("shared", "6"),
+                ("episode", "7")
+            ]
+        );
         assert_eq!(plan.unmatched.len(), 1);
         assert_eq!(plan.unmatched[0].key, "unmapped");
     }

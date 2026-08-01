@@ -12,7 +12,7 @@ use crate::{
     Application,
     error::Error,
     http::{
-        dto::catalog::{PageResponse, ScanResponse, SourceResponse},
+        dto::catalog::{ItemDetailResponse, PageResponse, ScanResponse, SourceResponse},
         error::ErrorResponse,
     },
     storage::catalog::Browse,
@@ -22,6 +22,7 @@ pub(super) fn router() -> Router<Arc<Application>> {
     Router::new()
         .route("/api/v1/sources/{id}", get(get_source))
         .route("/api/v1/sources/{id}/items", get(list_items))
+        .route("/api/v1/sources/{id}/items/{key}", get(get_item))
         .route("/api/v1/sources/{id}/scans", post(start_scan))
         .route("/api/v1/sources/{id}/scans/latest", get(latest_scan))
 }
@@ -50,7 +51,7 @@ pub(in crate::http) async fn get_source(
     params(("id" = Uuid, Path, description = "ID of the library."),
         Browse),
     responses(
-        (status = 200, description = "A page of items ordered by title.", body = PageResponse),
+        (status = 200, description = "A page of items in library order.", body = PageResponse),
         (status = 404, description = "The library does not exist.", body = ErrorResponse),
         (status = 422, description = "The page size or cursor is invalid.", body = ErrorResponse)
     )
@@ -62,6 +63,26 @@ pub(in crate::http) async fn list_items(
 ) -> Result<Json<PageResponse>, Error> {
     let page = application.catalog.store.browse(id, browse).await?;
     Ok(Json(page.into()))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/sources/{id}/items/{key}",
+    tag = "catalog",
+    summary = "Read an item",
+    params(
+        ("id" = Uuid, Path, description = "ID of the library."),
+        ("key" = String, Path, description = "Key of the item.")
+    ),
+    responses(
+        (status = 200, description = "The item and the items that contain it.", body = ItemDetailResponse),
+        (status = 404, description = "The library or item does not exist.", body = ErrorResponse)
+    )
+)]
+pub(in crate::http) async fn get_item(
+    State(application): State<Arc<Application>>,
+    Path((id, key)): Path<(Uuid, String)>,
+) -> Result<Json<ItemDetailResponse>, Error> {
+    Ok(Json(application.catalog.store.item(id, &key).await?.into()))
 }
 
 #[utoipa::path(

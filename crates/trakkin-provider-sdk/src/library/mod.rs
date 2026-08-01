@@ -5,7 +5,7 @@ use std::sync::Arc;
 use tonic::{Request, Response, Status};
 
 pub use crate::wire::trakkin::library::v1::{
-    Item, ItemPage, library_service_server::LibraryServiceServer,
+    ContentAddress, Item, ItemPage, content_address, library_service_server::LibraryServiceServer,
 };
 use crate::{
     common::Failure,
@@ -31,6 +31,21 @@ pub trait LibraryProvider: Send + Sync + 'static {
 
     async fn complete_item(&self, _source: &str, _key: &str) -> Result<(), Failure> {
         Err(Failure::unsupported())
+    }
+}
+
+impl ContentAddress {
+    pub fn reference(reference: impl Into<String>) -> Self {
+        Self {
+            location: Some(content_address::Location::Reference(reference.into())),
+        }
+    }
+
+    // A selection is written as in a mapping, such as `com.thetvdb://series/1 :: episode(season=1, episode=3)`.
+    pub fn selection(selection: impl Into<String>) -> Self {
+        Self {
+            location: Some(content_address::Location::Selection(selection.into())),
+        }
     }
 }
 

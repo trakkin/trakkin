@@ -1,8 +1,8 @@
 import { generatedFetch } from "../client.ts";
 export interface ItemResponse {
+  addresses: string[];
   completed: boolean;
   key: string;
-  references: string[];
   title: string;
 }
 
@@ -41,6 +41,10 @@ export interface CreateConnectionRequest {
   settings: CreateConnectionRequestSettings;
 }
 
+export type EntryResponse = ItemResponse & {
+  children: number;
+};
+
 export interface FieldProblemResponse {
   code: string;
   message: string;
@@ -53,8 +57,12 @@ export interface ErrorResponse {
   message: string;
 }
 
+export type ItemDetailResponse = EntryResponse & {
+  ancestors: ItemResponse[];
+};
+
 export interface PageResponse {
-  items: ItemResponse[];
+  items: EntryResponse[];
   nextCursor?: string | null;
 }
 
@@ -115,6 +123,7 @@ export interface SourceResponse {
 }
 
 export type ListItemsParams = {
+  parent?: string;
   search?: string;
   limit?: number;
   cursor?: string;
@@ -312,6 +321,20 @@ export const getListItemsUrl = (id: string, params?: ListItemsParams) => {
  */
 export const listItems = async (id: string, params?: ListItemsParams, options?: RequestInit): Promise<PageResponse> => {
   return generatedFetch<PageResponse>(getListItemsUrl(id, params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetItemUrl = (id: string, key: string) => {
+  return `/api/v1/sources/${encodeURIComponent(String(id))}/items/${encodeURIComponent(String(key))}`;
+};
+
+/**
+ * @summary Read an item
+ */
+export const getItem = async (id: string, key: string, options?: RequestInit): Promise<ItemDetailResponse> => {
+  return generatedFetch<ItemDetailResponse>(getGetItemUrl(id, key), {
     ...options,
     method: "GET",
   });

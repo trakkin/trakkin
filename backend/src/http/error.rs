@@ -58,7 +58,9 @@ impl IntoResponse for Error {
         let status = match &self {
             Self::ProviderNotFound(_)
             | Self::Connection(ConnectionPersistenceError::ConnectionNotFound)
-            | Self::Catalog(CatalogError::SourceNotFound) => StatusCode::NOT_FOUND,
+            | Self::Catalog(CatalogError::SourceNotFound | CatalogError::ItemNotFound) => {
+                StatusCode::NOT_FOUND
+            }
             Self::Connection(_) | Self::Catalog(CatalogError::Database(_)) | Self::Database(_) => {
                 tracing::error!(error = %self, "request failed");
                 StatusCode::INTERNAL_SERVER_ERROR

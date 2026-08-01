@@ -19,6 +19,7 @@ use crate::http::routes::{connections, providers, sources, sync};
         connections::discover_sources,
         sources::get_source,
         sources::list_items,
+        sources::get_item,
         sources::start_scan,
         sources::latest_scan,
         sync::preview_sync,

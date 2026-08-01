@@ -40,7 +40,7 @@ function verb(change: ChangeResponse | WriteResponse) {
     {#each unmatched as item (item.key)}
       <li class="flex flex-wrap items-baseline justify-between gap-3 px-4 py-3">
         {item.title}
-        <span class="font-mono text-xs text-muted">{item.references.join(", ")}</span>
+        <span class="font-mono text-xs text-muted">{item.addresses.join(", ")}</span>
       </li>
     {/each}
   </ul>

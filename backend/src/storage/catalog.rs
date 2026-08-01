@@ -19,6 +19,8 @@ pub enum CatalogError {
     Database(#[from] sqlx::Error),
     #[error("library does not exist")]
     SourceNotFound,
+    #[error("item does not exist")]
+    ItemNotFound,
     #[error("{0} has not been read yet")]
     NotScanned(String),
     #[error("{0}")]
@@ -50,18 +52,32 @@ pub enum ScanStatus {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct Browse {
-    #[doc = "Case-insensitive substring of the item title."]
+    #[doc = "Key of the item to look inside. Leave it out for the top level."]
+    pub parent: Option<String>,
+    #[doc = "Case-insensitive substring of the item title, at any level."]
     pub search: Option<String>,
     #[doc = "Maximum items per page. Defaults to 100."]
     #[param(minimum = 1, maximum = 100)]
     pub limit: Option<u32>,
-    #[doc = "Continue with `nextCursor` from the same library and search."]
+    #[doc = "Continue with `nextCursor` from the same library, parent and search."]
     pub cursor: Option<String>,
 }
 
 pub struct Page {
-    pub items: Vec<Item>,
+    pub items: Vec<Entry>,
     pub next_cursor: Option<String>,
+}
+
+#[derive(FromRow)]
+pub struct Entry {
+    #[sqlx(json, rename = "document")]
+    pub item: Item,
+    pub children: i64,
+}
+
+pub struct ItemDetail {
+    pub entry: Entry,
+    pub ancestors: Vec<Item>,
 }
 
 impl CatalogStore {
@@ -89,26 +105,35 @@ WHERE id = $1 AND removed_at IS NULL
         if !(1..=MAX_PAGE_SIZE).contains(&limit) {
             return Err(CatalogError::Invalid("limit must be between 1 and 100"));
         }
-        let (title, key) = browse
-            .cursor
-            .as_deref()
-            .map(decode_cursor)
-            .transpose()?
-            .unzip();
-        let mut items: Vec<Item> = sqlx::query_as(
+        let (order, title, key) = match browse.cursor.as_deref().map(decode_cursor).transpose()? {
+            Some((order, title, key)) => (Some(order), Some(title), Some(key)),
+            None => (None, None, None),
+        };
+        let mut items: Vec<Entry> = sqlx::query_as(
             r#"
-SELECT item_key, title, item_references, completed
-FROM catalog_items
+SELECT
+    item.document,
+    (
+        SELECT count(*)
+        FROM catalog_items child
+        WHERE child.source_id = item.source_id AND child.parent_key = item.item_key
+    ) AS children
+FROM catalog_items item
 WHERE
-    source_id = $1
-    AND ($2::text IS NULL OR strpos(lower(title), lower($2)) > 0)
-    AND ($3::text IS NULL OR (title, item_key) > ($3, $4))
-ORDER BY title, item_key
-LIMIT $5
+    item.source_id = $1
+    AND CASE
+        WHEN $3::text IS NULL THEN item.parent_key IS NOT DISTINCT FROM $2::text
+        ELSE strpos(lower(item.title), lower($3)) > 0
+    END
+    AND ($4::bigint[] IS NULL OR (item.sort_order, item.title, item.item_key) > ($4, $5, $6))
+ORDER BY item.sort_order, item.title, item.item_key
+LIMIT $7
 "#,
         )
         .bind(source)
-        .bind(browse.search)
+        .bind(browse.parent)
+        .bind(browse.search.filter(|search| !search.is_empty()))
+        .bind(order)
         .bind(title)
         .bind(key)
         .bind(i64::from(limit) + 1)
@@ -116,11 +141,47 @@ LIMIT $5
         .await?;
         let next_cursor = if items.len() > limit as usize {
             items.truncate(limit as usize);
-            items.last().map(encode_cursor)
+            items.last().map(|entry| encode_cursor(&entry.item))
         } else {
             None
         };
         Ok(Page { items, next_cursor })
+    }
+
+    pub async fn item(&self, source: Uuid, key: &str) -> Result<ItemDetail, CatalogError> {
+        self.source(source).await?;
+        let mut path: Vec<Entry> = sqlx::query_as(
+            r#"
+WITH RECURSIVE path AS (
+    SELECT item_key, parent_key, document, 0 AS depth
+    FROM catalog_items
+    WHERE source_id = $1 AND item_key = $2
+    UNION ALL
+    SELECT parent.item_key, parent.parent_key, parent.document, path.depth + 1
+    FROM path
+    INNER JOIN catalog_items parent
+        ON parent.source_id = $1 AND parent.item_key = path.parent_key
+)
+CYCLE item_key SET repeated USING visited
+SELECT
+    path.document,
+    (
+        SELECT count(*)
+        FROM catalog_items child
+        WHERE child.source_id = $1 AND child.parent_key = path.item_key
+    ) AS children
+FROM path
+WHERE NOT path.repeated
+ORDER BY path.depth DESC
+"#,
+        )
+        .bind(source)
+        .bind(key)
+        .fetch_all(&self.0)
+        .await?;
+        let entry = path.pop().ok_or(CatalogError::ItemNotFound)?;
+        let ancestors = path.into_iter().map(|entry| entry.item).collect();
+        Ok(ItemDetail { entry, ancestors })
     }
 
     pub async fn items(&self, source: &Source) -> Result<Vec<Item>, CatalogError> {
@@ -143,19 +204,19 @@ SELECT EXISTS(
         if !scanned {
             return Err(CatalogError::NotScanned(source.display_name.clone()));
         }
-        let items = sqlx::query_as(
+        let items: Vec<Json<Item>> = sqlx::query_scalar(
             r#"
-SELECT item_key, title, item_references, completed
+SELECT document
 FROM catalog_items
 WHERE source_id = $1
-ORDER BY title, item_key
+ORDER BY sort_order, title, item_key
 "#,
         )
         .bind(source.id)
         .fetch_all(&mut *transaction)
         .await?;
         transaction.commit().await?;
-        Ok(items)
+        Ok(items.into_iter().map(|Json(item)| item).collect())
     }
 
     pub async fn schedule_scans(&self) -> Result<(), CatalogError> {
@@ -310,16 +371,24 @@ async fn put_items(
     sqlx::query(
         r#"
 INSERT INTO catalog_items (
-    source_id, item_key, title, item_references, completed
+    source_id, item_key, parent_key, sort_order, title, document
 )
-SELECT $1 AS source_id, item.key, item.title, item."references", item.completed
-FROM jsonb_to_recordset($2) AS item (
-    key TEXT, title TEXT, "references" TEXT [], completed BOOLEAN
+SELECT
+    $1 AS source_id,
+    item.key,
+    item.parent,
+    item."order",
+    item.title,
+    document.value
+FROM jsonb_array_elements($2) document
+CROSS JOIN LATERAL jsonb_to_record(document.value) AS item (
+    key TEXT, parent TEXT, "order" BIGINT [], title TEXT
 )
 ON CONFLICT (source_id, item_key) DO UPDATE SET
+    parent_key = excluded.parent_key,
+    sort_order = excluded.sort_order,
     title = excluded.title,
-    item_references = excluded.item_references,
-    completed = excluded.completed,
+    document = excluded.document,
     observed_at = excluded.observed_at
 WHERE $3::TIMESTAMPTZ IS NULL OR catalog_items.observed_at < $3
 "#,
@@ -333,10 +402,11 @@ WHERE $3::TIMESTAMPTZ IS NULL OR catalog_items.observed_at < $3
 }
 
 fn encode_cursor(item: &Item) -> String {
-    hex::encode(serde_json::to_vec(&(&item.title, &item.key)).expect("a cursor serializes"))
+    let position = (&item.order, &item.title, &item.key);
+    hex::encode(serde_json::to_vec(&position).expect("a cursor serializes"))
 }
 
-fn decode_cursor(text: &str) -> Result<(String, String), CatalogError> {
+fn decode_cursor(text: &str) -> Result<(Vec<i64>, String, String), CatalogError> {
     hex::decode(text)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
