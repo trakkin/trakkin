@@ -1,14 +1,45 @@
 import { generatedFetch } from "../client.ts";
+export interface Extent {
+  axis: string;
+  count: number;
+}
+
+export type Field =
+  | {
+      kind: "completed";
+    }
+  | {
+      axis: string;
+      kind: "progress";
+    };
+
+export type ItemValue =
+  | {
+      kind: "flag";
+      value: boolean;
+    }
+  | {
+      kind: "count";
+      value: number;
+    };
+
+export interface FieldValue {
+  field: Field;
+  value: ItemValue;
+}
+
 export interface ItemResponse {
   addresses: string[];
-  completed: boolean;
+  extents: Extent[];
+  fields: FieldValue[];
   key: string;
   title: string;
 }
 
 export interface ChangeResponse {
+  contributors: ItemResponse[];
   destination: ItemResponse;
-  item: ItemResponse;
+  fields: FieldValue[];
 }
 
 export interface ConfigurationFieldResponse {
@@ -66,9 +97,14 @@ export interface PageResponse {
   nextCursor?: string | null;
 }
 
+export interface UnmatchedResponse {
+  count: number;
+  item: ItemResponse;
+}
+
 export interface PlanResponse {
   changes: ChangeResponse[];
-  unmatched: ItemResponse[];
+  unmatched: UnmatchedResponse[];
 }
 
 export interface ProviderResponse {
@@ -95,7 +131,7 @@ export type WriteResponse = ChangeResponse & {
 };
 
 export interface RunResponse {
-  unmatched: ItemResponse[];
+  unmatched: UnmatchedResponse[];
   writes: WriteResponse[];
 }
 

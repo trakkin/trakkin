@@ -140,7 +140,7 @@ async fn a_connection_opens_with_the_settings_it_describes() {
     }
     assert_eq!(titles, ["Paprika", "Perfect Blue"]);
 
-    let error = library.complete_item(source.clone(), "paprika".to_owned());
+    let error = library.write(source.clone(), "paprika".to_owned(), Vec::new());
     assert_eq!(
         failure(error.await.unwrap_err()).kind,
         FailureKind::Unsupported

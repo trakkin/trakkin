@@ -39,6 +39,30 @@ impl Selection {
         }
     }
 
+    pub fn position(reference: impl Into<String>, axis: &str, position: u32) -> Self {
+        let predicates = BTreeMap::from([(axis.to_owned(), Value::Scalar(position))]);
+        Self {
+            reference: reference.into(),
+            selector: Some(Selector {
+                target: axis.to_owned(),
+                predicates,
+            }),
+        }
+    }
+
+    // The position on an axis that has no other coordinates, such as `episode(episode=3)`.
+    pub fn position_on(&self, axis: &str) -> Option<u32> {
+        let selector = self.selector.as_ref()?;
+        match selector.predicates.first_key_value()? {
+            (name, Value::Scalar(position))
+                if selector.target == axis && name == axis && selector.predicates.len() == 1 =>
+            {
+                Some(*position)
+            }
+            _ => None,
+        }
+    }
+
     pub fn range(&self) -> Option<(u32, Option<u32>)> {
         self.selector
             .iter()

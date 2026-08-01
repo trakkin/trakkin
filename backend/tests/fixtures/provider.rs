@@ -7,8 +7,10 @@ use std::{
 
 use serde::Deserialize;
 use trakkin_provider_sdk::{
-    ConfigurationField, ConfigurationValue, ContentAddress, Failure, FailureKind, Item, ItemPage,
-    LibraryProvider, ProviderControl, Source, async_trait, run_provider,
+    ConfigurationField, ConfigurationValue, ContentAddress, Extent, Failure, FailureKind,
+    FieldValue, Item, ItemPage, LibraryProvider, ProviderControl, Source, State, async_trait,
+    library::{field, value},
+    run_provider,
 };
 
 const PAGE_SIZE: usize = 2;
@@ -41,6 +43,11 @@ struct Title {
     // Which episodes of each season have been watched.
     #[serde(default)]
     seasons: Vec<Vec<bool>>,
+    // Titles that count episodes instead of listing them.
+    #[serde(default)]
+    episodes: u32,
+    #[serde(default)]
+    progress: u32,
     #[serde(default)]
     read_only: bool,
 }
@@ -61,7 +68,7 @@ impl Title {
     }
 
     fn item(&self) -> Item {
-        Item {
+        let mut item = Item {
             key: self.key(),
             title: self.title.clone(),
             addresses: self
@@ -69,9 +76,28 @@ impl Title {
                 .iter()
                 .map(ContentAddress::reference)
                 .collect(),
-            completed: self.completed,
             ..Default::default()
+        };
+        if self.episodes > 0 {
+            let counters = self
+                .references
+                .iter()
+                .map(|reference| ContentAddress::counter(reference, "episode"));
+            item.addresses.extend(counters);
+            item.extents.push(Extent {
+                axis: "episode".to_owned(),
+                count: self.episodes,
+            });
+            item.state = Some(State {
+                fields: vec![
+                    FieldValue::completed(self.completed),
+                    FieldValue::progress("episode", self.progress),
+                ],
+            });
+        } else if self.seasons.is_empty() {
+            item.state = Some(completed(self.completed));
         }
+        item
     }
 
     fn items(&self) -> Vec<Item> {
@@ -85,7 +111,7 @@ impl Title {
                 order: vec![season],
                 ..Default::default()
             });
-            items.extend((1..).zip(episodes).map(|(episode, &completed)| {
+            items.extend((1..).zip(episodes).map(|(episode, &watched)| {
                 let address = |reference| {
                     ContentAddress::selection(format!(
                         "{reference} :: episode(season={season}, episode={episode})"
@@ -97,28 +123,47 @@ impl Title {
                     title: format!("Episode {episode}"),
                     order: vec![episode],
                     addresses: self.references.iter().map(address).collect(),
-                    completed,
+                    state: Some(completed(watched)),
+                    ..Default::default()
                 }
             }));
         }
         items
     }
 
-    fn complete(&mut self, key: &str) -> bool {
-        if self.key() == key {
-            self.completed = true;
-            return true;
-        }
+    fn write(&mut self, key: &str, fields: &[FieldValue]) {
         let prefix = self.key();
-        for (season, episodes) in (1..).zip(&mut self.seasons) {
-            for (episode, completed) in (1..).zip(episodes) {
-                if format!("{prefix}-{season}-{episode}") == key {
-                    *completed = true;
-                    return true;
+        for field in fields {
+            let kind = field.field.as_ref().and_then(|field| field.kind.as_ref());
+            let value = field.value.as_ref().and_then(|value| value.kind.as_ref());
+            match (kind, value) {
+                (Some(field::Kind::Completed(())), Some(value::Kind::Flag(flag))) => {
+                    let position = key.strip_prefix(&prefix).unwrap();
+                    *self.episode(position).unwrap() = *flag;
                 }
+                (Some(field::Kind::Progress(_)), Some(value::Kind::Count(count))) => {
+                    self.progress = *count;
+                }
+                _ => {}
             }
         }
-        false
+    }
+
+    fn episode(&mut self, position: &str) -> Option<&mut bool> {
+        if position.is_empty() {
+            return Some(&mut self.completed);
+        }
+        let mut numbers = position[1..]
+            .split('-')
+            .map(|number| number.parse::<usize>().ok());
+        let (season, episode) = (numbers.next()??, numbers.next()??);
+        self.seasons.get_mut(season - 1)?.get_mut(episode - 1)
+    }
+}
+
+fn completed(completed: bool) -> State {
+    State {
+        fields: vec![FieldValue::completed(completed)],
     }
 }
 
@@ -214,7 +259,12 @@ impl LibraryProvider for Shelf {
         Ok(titles.map(Title::item).collect())
     }
 
-    async fn complete_item(&self, source: &str, key: &str) -> Result<(), Failure> {
+    async fn write(
+        &self,
+        source: &str,
+        key: &str,
+        fields: Vec<FieldValue>,
+    ) -> Result<Item, Failure> {
         let mut contents = self.contents();
         let added = contents.catalog.iter().position(|title| title.key() == key);
         if let Some(index) = added {
@@ -222,17 +272,16 @@ impl LibraryProvider for Shelf {
             contents.titles(source)?.push(title);
         }
         let titles = contents.titles(source)?;
-        if titles
-            .iter()
-            .any(|title| title.read_only && title.key() == key)
-        {
+        let title = titles
+            .iter_mut()
+            .find(|title| title.items().iter().any(|item| item.key == key))
+            .ok_or_else(|| Failure::invalid("this title no longer exists"))?;
+        if title.read_only {
             return Err(Failure::unsupported());
         }
-        if titles.iter_mut().any(|title| title.complete(key)) {
-            Ok(())
-        } else {
-            Err(Failure::invalid("this title no longer exists"))
-        }
+        title.write(key, &fields);
+        let mut items = title.items().into_iter();
+        Ok(items.find(|item| item.key == key).unwrap())
     }
 }
 

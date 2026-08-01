@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::{
     adapters::provider::{ProviderClient, ProviderProcess},
     error::Error,
-    models::catalog::{Item, Source},
+    models::catalog::{FieldValue, Item, Source},
     services::providers::Providers,
     storage::connections::{ConnectionSummary, CreateConnection, PostgresConnectionRepository},
 };
@@ -153,8 +153,14 @@ impl ConnectionService {
         Ok(self.client(id).await?.lookup(source, references).await?)
     }
 
-    pub async fn complete_item(&self, id: Uuid, source: String, key: String) -> Result<(), Error> {
-        Ok(self.client(id).await?.complete_item(source, key).await?)
+    pub async fn write(
+        &self,
+        id: Uuid,
+        source: String,
+        item: String,
+        fields: Vec<FieldValue>,
+    ) -> Result<Item, Error> {
+        Ok(self.client(id).await?.write(source, item, fields).await?)
     }
 
     async fn client(&self, id: Uuid) -> Result<ProviderClient, Error> {

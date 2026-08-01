@@ -3,7 +3,7 @@ use std::time::Duration;
 use serde_json::json;
 use tokio::time::sleep;
 
-use crate::support::App;
+use crate::support::{App, is_completed};
 
 #[tokio::test]
 async fn a_new_library_is_scanned_and_can_be_searched() {
@@ -37,7 +37,8 @@ async fn a_new_library_is_scanned_and_can_be_searched() {
             "key": "paprika",
             "title": "Paprika",
             "addresses": ["com.imdb://title/tt0851578"],
-            "completed": true,
+            "extents": [],
+            "fields": [{ "field": { "kind": "completed" }, "value": { "kind": "flag", "value": true } }],
             "children": 0,
         })
     );
@@ -114,7 +115,7 @@ async fn a_scan_replaces_what_an_earlier_scan_found() {
     app.scan(&source).await;
     let (_, page) = app.get(&format!("/api/v1/sources/{source}/items")).await;
     assert_eq!(page["items"][0]["title"], "Akira");
-    assert_eq!(page["items"][1]["completed"], true);
+    assert!(is_completed(&page["items"][1]));
 
     let scan = app.scan(&source).await;
     assert_eq!(scan["status"], "failed");
@@ -160,7 +161,7 @@ async fn a_write_during_a_scan_is_kept() {
     let (_, page) = app
         .get(&format!("/api/v1/sources/{destination}/items"))
         .await;
-    assert_eq!(page["items"][0]["completed"], true);
+    assert!(is_completed(&page["items"][0]));
 }
 
 #[tokio::test]

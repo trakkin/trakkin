@@ -3,25 +3,35 @@ use utoipa::ToSchema;
 
 use crate::{
     http::{dto::catalog::ItemResponse, error::ErrorResponse},
-    services::sync::{Change, Plan, Run, Write},
+    models::catalog::FieldValue,
+    services::sync::{Change, Plan, Run, Unmatched, Write},
 };
 
 #[derive(Serialize, ToSchema)]
 pub(in crate::http) struct PlanResponse {
     changes: Vec<ChangeResponse>,
-    unmatched: Vec<ItemResponse>,
+    unmatched: Vec<UnmatchedResponse>,
 }
 
 #[derive(Serialize, ToSchema)]
 pub(in crate::http) struct ChangeResponse {
-    item: ItemResponse,
     destination: ItemResponse,
+    fields: Vec<FieldValue>,
+    #[doc = "Items that the change was decided from."]
+    contributors: Vec<ItemResponse>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub(in crate::http) struct UnmatchedResponse {
+    item: ItemResponse,
+    #[doc = "Completed items in or below this one that have no match."]
+    count: usize,
 }
 
 #[derive(Serialize, ToSchema)]
 pub(in crate::http) struct RunResponse {
     writes: Vec<WriteResponse>,
-    unmatched: Vec<ItemResponse>,
+    unmatched: Vec<UnmatchedResponse>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -43,8 +53,18 @@ impl From<Plan> for PlanResponse {
 impl From<Change> for ChangeResponse {
     fn from(change: Change) -> Self {
         Self {
-            item: change.item.into(),
             destination: change.destination.into(),
+            fields: change.fields,
+            contributors: change.contributors.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<Unmatched> for UnmatchedResponse {
+    fn from(unmatched: Unmatched) -> Self {
+        Self {
+            item: unmatched.item.into(),
+            count: unmatched.count,
         }
     }
 }

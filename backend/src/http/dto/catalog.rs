@@ -4,7 +4,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::{
-    models::catalog::{Item, Source},
+    models::catalog::{ContentAddress, Extent, FieldValue, Item, Source},
     storage::catalog::{Entry, ItemDetail, Page, Scan, ScanStatus},
 };
 
@@ -21,7 +21,8 @@ pub(in crate::http) struct ItemResponse {
     key: String,
     title: String,
     addresses: Vec<String>,
-    completed: bool,
+    extents: Vec<Extent>,
+    fields: Vec<FieldValue>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -70,15 +71,15 @@ impl From<Source> for SourceResponse {
 
 impl From<Item> for ItemResponse {
     fn from(item: Item) -> Self {
+        let locations = item.addresses.iter().map(ContentAddress::location);
+        let mut addresses: Vec<_> = locations.map(str::to_owned).collect();
+        addresses.dedup();
         Self {
             key: item.key,
             title: item.title,
-            addresses: item
-                .addresses
-                .iter()
-                .map(|address| address.location().to_owned())
-                .collect(),
-            completed: item.completed,
+            addresses,
+            extents: item.extents,
+            fields: item.state.unwrap_or_default().fields,
         }
     }
 }

@@ -3,11 +3,23 @@ syntax = "proto3";
 package trakkin.library.v1;
 
 import "trakkin/common/v1/error.proto";
+import "trakkin/library/v1/state.proto";
+
+message Extent {
+  string axis = 1;
+  uint32 count = 2;
+}
+
+message CounterAddress {
+  string reference = 1;
+  string axis = 2;
+}
 
 message ContentAddress {
   oneof location {
     string reference = 1;
     string selection = 2;
+    CounterAddress counter = 3;
   }
 }
 
@@ -17,7 +29,8 @@ message Item {
   string title = 3;
   repeated int64 order = 4;
   repeated ContentAddress addresses = 5;
-  bool completed = 6;
+  repeated Extent extents = 6;
+  State state = 7;
 }
 
 message ItemPage {

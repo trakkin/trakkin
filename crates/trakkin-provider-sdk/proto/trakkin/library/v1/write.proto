@@ -2,17 +2,19 @@ syntax = "proto3";
 
 package trakkin.library.v1;
 
-import "google/protobuf/empty.proto";
 import "trakkin/common/v1/error.proto";
+import "trakkin/library/v1/item.proto";
+import "trakkin/library/v1/state.proto";
 
-message CompleteItemRequest {
+message WriteRequest {
   string source = 1;
-  string key = 2;
+  string item = 2;
+  repeated FieldValue fields = 3;
 }
 
-message CompleteItemResponse {
+message WriteResponse {
   oneof outcome {
-    google.protobuf.Empty result = 1;
+    Item result = 1;
     trakkin.common.v1.Failure failure = 2;
   }
 }

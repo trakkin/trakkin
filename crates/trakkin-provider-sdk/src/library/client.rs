@@ -2,15 +2,16 @@ use std::time::Duration;
 
 use tonic::transport::Channel;
 
-use super::{Item, ItemPage};
+use super::{FieldValue, Item, ItemPage};
 use crate::{
     LaunchToken,
     common::ClientError,
     wire::{
         call,
         trakkin::library::v1::{
-            CompleteItemRequest, ListItemsRequest, LookupRequest, complete_item_response,
+            ListItemsRequest, LookupRequest, WriteRequest,
             library_service_client::LibraryServiceClient, list_items_response, lookup_response,
+            write_response,
         },
     },
 };
@@ -58,12 +59,21 @@ impl Client {
         Ok(items.items)
     }
 
-    pub async fn complete_item(&mut self, source: String, key: String) -> Result<(), ClientError> {
+    pub async fn write(
+        &mut self,
+        source: String,
+        item: String,
+        fields: Vec<FieldValue>,
+    ) -> Result<Item, ClientError> {
         call!(
             self,
-            complete_item,
-            complete_item_response,
-            CompleteItemRequest { source, key }
+            write,
+            write_response,
+            WriteRequest {
+                source,
+                item,
+                fields
+            }
         )
     }
 }

@@ -8,10 +8,12 @@ use tokio::{
 use tonic::transport::Endpoint;
 use trakkin_provider_sdk::{
     ClientError, ConfigurationField, ConfigurationValue, Launch, LaunchToken, Source, control,
-    library::{self, content_address::Location},
+    library::{self, content_address::Location, field, value},
 };
 
-use crate::models::catalog::{ContentAddress, Item};
+use crate::models::catalog::{
+    ContentAddress, Extent, Field, FieldValue, Item, ItemValue, ProgressCounter, State,
+};
 
 const START_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
@@ -32,6 +34,10 @@ impl From<Location> for ContentAddress {
         match location {
             Location::Reference(reference) => Self::Reference { reference },
             Location::Selection(selection) => Self::Selection { selection },
+            Location::Counter(counter) => Self::Counter(ProgressCounter {
+                reference: counter.reference,
+                axis: counter.axis,
+            }),
         }
     }
 }
@@ -49,7 +55,34 @@ impl From<trakkin_provider_sdk::Item> for Item {
                 .filter_map(|address| address.location)
                 .map(ContentAddress::from)
                 .collect(),
-            completed: item.completed,
+            extents: item
+                .extents
+                .into_iter()
+                .map(|extent| Extent {
+                    axis: extent.axis,
+                    count: extent.count,
+                })
+                .collect(),
+            state: item.state.map(|state| State {
+                fields: state.fields.into_iter().filter_map(field_value).collect(),
+            }),
+        }
+    }
+}
+
+impl From<FieldValue> for library::FieldValue {
+    fn from(value: FieldValue) -> Self {
+        let field = match value.field {
+            Field::Completed => field::Kind::Completed(()),
+            Field::Progress { axis } => field::Kind::Progress(axis),
+        };
+        let value = match value.value {
+            ItemValue::Flag(flag) => value::Kind::Flag(flag),
+            ItemValue::Count(count) => value::Kind::Count(count),
+        };
+        Self {
+            field: Some(library::Field { kind: Some(field) }),
+            value: Some(library::Value { kind: Some(value) }),
         }
     }
 }
@@ -133,13 +166,28 @@ impl ProviderClient {
         Ok(items.into_iter().map(Item::from).collect())
     }
 
-    pub(crate) async fn complete_item(
+    pub(crate) async fn write(
         &mut self,
         source: String,
-        key: String,
-    ) -> Result<(), ClientError> {
-        self.library.complete_item(source, key).await
+        item: String,
+        fields: Vec<FieldValue>,
+    ) -> Result<Item, ClientError> {
+        let fields = fields.into_iter().map(Into::into).collect();
+        Ok(self.library.write(source, item, fields).await?.into())
     }
+}
+
+// Fields that this version doesn't know are left out.
+fn field_value(value: library::FieldValue) -> Option<FieldValue> {
+    let field = match value.field?.kind? {
+        field::Kind::Completed(()) => Field::Completed,
+        field::Kind::Progress(axis) => Field::Progress { axis },
+    };
+    let value = match value.value?.kind? {
+        value::Kind::Flag(flag) => ItemValue::Flag(flag),
+        value::Kind::Count(count) => ItemValue::Count(count),
+    };
+    Some(FieldValue { field, value })
 }
 
 async fn exchange(child: &mut Child, launch: &Launch) -> io::Result<String> {

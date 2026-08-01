@@ -5,16 +5,17 @@ use std::sync::Arc;
 use tonic::{Request, Response, Status};
 
 pub use crate::wire::trakkin::library::v1::{
-    ContentAddress, Item, ItemPage, content_address, library_service_server::LibraryServiceServer,
+    ContentAddress, CounterAddress, Extent, Field, FieldValue, Item, ItemPage, State, Value,
+    content_address, field, library_service_server::LibraryServiceServer, value,
 };
 use crate::{
     common::Failure,
     wire::{
         respond,
         trakkin::library::v1::{
-            CompleteItemRequest, CompleteItemResponse, Items, ListItemsRequest, ListItemsResponse,
-            LookupRequest, LookupResponse, complete_item_response,
-            library_service_server::LibraryService, list_items_response, lookup_response,
+            Items, ListItemsRequest, ListItemsResponse, LookupRequest, LookupResponse,
+            WriteRequest, WriteResponse, library_service_server::LibraryService,
+            list_items_response, lookup_response, write_response,
         },
     },
 };
@@ -29,7 +30,8 @@ pub trait LibraryProvider: Send + Sync + 'static {
         Ok(Vec::new())
     }
 
-    async fn complete_item(&self, _source: &str, _key: &str) -> Result<(), Failure> {
+    // Returns the item as it is after the write.
+    async fn write(&self, _source: &str, _item: &str, _: Vec<FieldValue>) -> Result<Item, Failure> {
         Err(Failure::unsupported())
     }
 }
@@ -45,6 +47,35 @@ impl ContentAddress {
     pub fn selection(selection: impl Into<String>) -> Self {
         Self {
             location: Some(content_address::Location::Selection(selection.into())),
+        }
+    }
+
+    pub fn counter(reference: impl Into<String>, axis: impl Into<String>) -> Self {
+        Self {
+            location: Some(content_address::Location::Counter(CounterAddress {
+                reference: reference.into(),
+                axis: axis.into(),
+            })),
+        }
+    }
+}
+
+impl FieldValue {
+    pub fn completed(completed: bool) -> Self {
+        Self::new(field::Kind::Completed(()), value::Kind::Flag(completed))
+    }
+
+    pub fn progress(axis: impl Into<String>, count: u32) -> Self {
+        Self::new(
+            field::Kind::Progress(axis.into()),
+            value::Kind::Count(count),
+        )
+    }
+
+    fn new(field: field::Kind, value: value::Kind) -> Self {
+        Self {
+            field: Some(Field { kind: Some(field) }),
+            value: Some(Value { kind: Some(value) }),
         }
     }
 }
@@ -72,12 +103,16 @@ impl<T: LibraryProvider> LibraryService for Service<T> {
         respond!(LookupResponse, lookup_response, items)
     }
 
-    async fn complete_item(
+    async fn write(
         &self,
-        request: Request<CompleteItemRequest>,
-    ) -> Result<Response<CompleteItemResponse>, Status> {
-        let CompleteItemRequest { source, key } = request.into_inner();
-        let completed = self.0.complete_item(&source, &key).await;
-        respond!(CompleteItemResponse, complete_item_response, completed)
+        request: Request<WriteRequest>,
+    ) -> Result<Response<WriteResponse>, Status> {
+        let WriteRequest {
+            source,
+            item,
+            fields,
+        } = request.into_inner();
+        let item = self.0.write(&source, &item, fields).await;
+        respond!(WriteResponse, write_response, item)
     }
 }

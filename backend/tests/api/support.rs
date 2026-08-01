@@ -133,3 +133,11 @@ impl App {
         (status, body)
     }
 }
+
+pub fn is_completed(item: &Value) -> bool {
+    item["fields"][0]
+        == json!({
+            "field": { "kind": "completed" },
+            "value": { "kind": "flag", "value": true },
+        })
+}

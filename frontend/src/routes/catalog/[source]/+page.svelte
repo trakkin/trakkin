@@ -14,6 +14,7 @@ import {
 import Button from "$/lib/components/Button.svelte";
 import Field from "$/lib/components/Field.svelte";
 import Notice from "$/lib/components/Notice.svelte";
+import { isCompleted } from "$/lib/fields";
 import type { PageProps as Props } from "$/routes/catalog/[source]/$types";
 import { resolve } from "$app/paths";
 import { page } from "$app/state";
@@ -155,7 +156,7 @@ const refresh = () => run(async () => void (scan = await startScan(params.source
       <tr class="border-b border-line">
         <th class="py-2 pr-4 font-medium">Title</th>
         <th class="py-2 pr-4 font-medium">Addresses</th>
-        <th class="py-2 font-medium">Completed</th>
+        <th class="py-2 font-medium">State</th>
       </tr>
     </thead>
     <tbody>
@@ -169,10 +170,16 @@ const refresh = () => run(async () => void (scan = await startScan(params.source
           </td>
           <td class="py-2 pr-4 font-mono text-xs text-muted">{item.addresses.join(", ")}</td>
           <td class="py-2">
-            {#if item.completed}<Check
+            {#each item.fields as { field, value }, index (index)}
+              {#if field.kind === "progress"}
+                {@const extent = item.extents.find(({ axis }) => axis === field.axis)}
+                <span class="text-muted">{value.value}{extent ? ` / ${extent.count}` : ""}</span>
+              {/if}
+            {/each}
+            {#if isCompleted(item)}<Check
                 size={16}
                 aria-label="Completed"
-                class="text-accent"
+                class="inline text-accent"
               />{/if}
           </td>
         </tr>

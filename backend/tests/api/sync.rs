@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use crate::support::App;
+use crate::support::{App, is_completed};
 
 #[tokio::test]
 async fn previews_the_changes_between_two_libraries() {
@@ -40,9 +40,9 @@ async fn previews_the_changes_between_two_libraries() {
         "com.imdb://title/tt0851578 <=> co.anilist://media/1943",
     );
     let (_, plan) = app.post("/api/v1/sync/preview", &request).await;
-    assert_eq!(plan["changes"][0]["item"]["title"], "Paprika");
+    assert_eq!(plan["changes"][0]["contributors"][0]["title"], "Paprika");
     assert_eq!(plan["changes"][0]["destination"]["title"], "Papurika");
-    assert_eq!(plan["unmatched"][0]["title"], "Home video");
+    assert_eq!(plan["unmatched"][0]["item"]["title"], "Home video");
 
     app.write("mappings.trk", "not a mapping");
     let (status, body) = app.post("/api/v1/sync/preview", &request).await;
@@ -82,16 +82,16 @@ async fn a_run_reports_every_write() {
 
     let (status, run) = app.post("/api/v1/sync/runs", &request).await;
     assert_eq!(status, 200, "{run}");
-    assert_eq!(run["writes"][0]["item"]["title"], "Paprika");
+    assert_eq!(run["writes"][0]["destination"]["title"], "Paprika");
     assert_eq!(run["writes"][0]["error"]["code"], "provider_unsupported");
-    assert_eq!(run["writes"][1]["item"]["title"], "Perfect Blue");
+    assert_eq!(run["writes"][1]["destination"]["title"], "Perfect Blue");
     assert_eq!(run["writes"][1]["error"], json!(null));
 
     let (_, page) = app
         .get(&format!("/api/v1/sources/{destination}/items"))
         .await;
-    assert_eq!(page["items"][0]["completed"], false);
-    assert_eq!(page["items"][1]["completed"], true);
+    assert!(!is_completed(&page["items"][0]));
+    assert!(is_completed(&page["items"][1]));
 
     let (_, run) = app.post("/api/v1/sync/runs", &request).await;
     assert_eq!(run["writes"].as_array().unwrap().len(), 1);
@@ -138,7 +138,66 @@ async fn a_run_adds_films_the_destination_does_not_track_yet() {
     let (_, page) = app
         .get(&format!("/api/v1/sources/{destination}/items"))
         .await;
-    assert_eq!(page["items"][0]["completed"], true);
+    assert!(is_completed(&page["items"][0]));
+}
+
+#[tokio::test]
+async fn watched_episodes_become_progress() {
+    let app = App::start().await;
+    let server = app
+        .connect(
+            "Server",
+            r#"
+                sources.Shows = [{
+                    title = "Mononoke",
+                    references = ["com.thetvdb://series/80644"],
+                    seasons = [[true, true, false], [true, true, true]],
+                }]
+            "#,
+        )
+        .await;
+    let tracker = app
+        .connect(
+            "Tracker",
+            r#"
+                sources.Anime = [
+                    { title = "Mononoke", references = ["co.anilist://media/2246"], episodes = 3, progress = 1 },
+                ]
+                catalog = [{ title = "Mononoke 2", references = ["co.anilist://media/2247"], episodes = 3 }]
+            "#,
+        )
+        .await;
+    app.write(
+        "mappings.trk",
+        "com.thetvdb://series/80644 :: episode(season=1, episode=1..3) <=> co.anilist://media/2246 :: episode(episode=1..3)\n\
+         com.thetvdb://series/80644 :: episode(season=2, episode=1..3) <=> co.anilist://media/2247 :: episode(episode=1..3)\n",
+    );
+    let source = app.source(&server, "Shows").await;
+    let destination = app.source(&tracker, "Anime").await;
+
+    let (_, run) = app
+        .post(
+            "/api/v1/sync/runs",
+            &json!({ "source": source, "destination": destination }),
+        )
+        .await;
+    assert_eq!(run["unmatched"], json!([]));
+    let progress = json!({ "field": { "kind": "progress", "axis": "episode" }, "value": { "kind": "count", "value": 2 } });
+    assert_eq!(run["writes"][0]["fields"], json!([progress]));
+    let (_, page) = app
+        .get(&format!("/api/v1/sources/{destination}/items"))
+        .await;
+    assert_eq!(page["items"][0]["fields"][1], progress);
+    assert!(!is_completed(&page["items"][0]));
+    assert!(is_completed(&page["items"][1]));
+
+    let (_, plan) = app
+        .post(
+            "/api/v1/sync/preview",
+            &json!({ "source": destination, "destination": source }),
+        )
+        .await;
+    assert_eq!(plan["changes"], json!([]));
 }
 
 #[tokio::test]
