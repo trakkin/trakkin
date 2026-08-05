@@ -1,11 +1,12 @@
 use std::{fmt::Display, future::Future, time::Duration};
 
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 
 const IDLE_WAIT: Duration = Duration::from_secs(1);
 
 pub async fn run_worker<Cycle, Work, Error>(
     worker: &'static str,
+    wake: &Notify,
     mut shutdown: watch::Receiver<bool>,
     mut cycle: Cycle,
 ) where
@@ -25,6 +26,7 @@ pub async fn run_worker<Cycle, Work, Error>(
         if !worked {
             tokio::select! {
                 _ = shutdown.wait_for(|stop| *stop) => return,
+                () = wake.notified() => {}
                 () = tokio::time::sleep(IDLE_WAIT) => {}
             }
         }
@@ -41,7 +43,7 @@ mod tests {
     async fn a_worker_recovers_after_a_failure_and_stops_on_shutdown() {
         let (sender, receiver) = watch::channel(false);
         let attempts = Cell::new(0);
-        run_worker("test", receiver, async || {
+        run_worker("test", &Notify::new(), receiver, async || {
             attempts.set(attempts.get() + 1);
             if attempts.get() == 1 {
                 return Err("cycle failed");

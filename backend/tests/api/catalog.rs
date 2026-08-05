@@ -151,11 +151,8 @@ async fn a_write_during_a_scan_is_kept() {
         sleep(Duration::from_millis(50)).await;
     }
     sleep(Duration::from_millis(200)).await;
-    app.post(
-        "/api/v1/sync/runs",
-        &json!({ "source": source, "destination": destination }),
-    )
-    .await;
+    let run = app.compare(&source, &destination).await;
+    app.apply(&run).await;
 
     app.scanned(&destination).await;
     let (_, page) = app

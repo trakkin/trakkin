@@ -1,31 +1,24 @@
 <script lang="ts">
 import { getErrorMessage } from "$/lib/api/client";
-import {
-  listConnections,
-  listSources,
-  previewSync,
-  runSync,
-  type PlanResponse,
-  type Route,
-  type RunResponse,
-} from "$/lib/api/generated/client";
+import { listConnections, listRuns, listSources, startRun, type RunResponse } from "$/lib/api/generated/client";
 import Button from "$/lib/components/Button.svelte";
 import Notice from "$/lib/components/Notice.svelte";
-import Changes from "$/routes/synchronization/Changes.svelte";
+import { runStatus } from "$/lib/runs";
 import LibrarySelect, { type Option } from "$/routes/synchronization/LibrarySelect.svelte";
+import { goto } from "$app/navigation";
+import { resolve } from "$app/paths";
 import { onMount } from "svelte";
 
 let options = $state.raw<Option[]>([]);
+let runs = $state.raw<RunResponse[]>();
 let source = $state("");
 let destination = $state("");
-let plan = $state.raw<PlanResponse>();
-let run = $state.raw<RunResponse>();
 let busy = $state(false);
 let error = $state("");
 
 onMount(async () => {
   try {
-    options = await loadOptions();
+    [options, runs] = await Promise.all([loadOptions(), listRuns()]);
   } catch (cause) {
     error = getErrorMessage(cause, "The libraries could not be loaded");
   }
@@ -34,7 +27,7 @@ onMount(async () => {
 async function loadOptions() {
   const connections = await listConnections();
   const sources = await Promise.all(connections.map(({ id }) => listSources(id).catch(() => [])));
-  return connections.flatMap(({ id, displayName }, index) =>
+  return connections.flatMap(({ displayName }, index) =>
     sources[index].map((source) => ({
       label: `${displayName} \u00b7 ${source.displayName}`,
       source: source.id,
@@ -42,23 +35,23 @@ async function loadOptions() {
   );
 }
 
-async function start(action: (route: Route) => Promise<void>) {
-  if (!source || !destination) return;
+async function compare() {
   busy = true;
   error = "";
-  plan = undefined;
-  run = undefined;
   try {
-    await action({ source, destination });
+    const run = await startRun({ source, destination });
+    await goto(resolve("/synchronization/[run]", { run: run.id }));
   } catch (cause) {
-    error = getErrorMessage(cause, "The synchronization failed");
+    error = getErrorMessage(cause, "The libraries could not be compared");
   } finally {
     busy = false;
   }
 }
 
-const preview = () => start(async (route) => void (plan = await previewSync(route)));
-const apply = () => start(async (route) => void (run = await runSync(route)));
+function summary({ changes, applied, failed }: RunResponse) {
+  if (!changes) return "No changes";
+  return [`${applied} of ${changes} written`, failed && `${failed} failed`].filter(Boolean).join(", ");
+}
 </script>
 
 <svelte:head>
@@ -79,23 +72,28 @@ const apply = () => start(async (route) => void (run = await runSync(route)));
   />
   <Button
     disabled={busy || !source || !destination || source === destination}
-    onclick={preview}>{busy ? "Working\u2026" : "Preview"}</Button
+    onclick={compare}>Compare</Button
   >
 </div>
 
 {#if error}<Notice>{error}</Notice>{/if}
-{#if plan}
-  <Changes
-    title="Changes"
-    changes={plan.changes}
-    unmatched={plan.unmatched}
-  >
-    {#if plan.changes.length}<Button onclick={apply}>Apply</Button>{/if}
-  </Changes>
-{:else if run}
-  <Changes
-    title="Result"
-    changes={run.writes}
-    unmatched={run.unmatched}
-  />
+{#if runs?.length}
+  <h2 class="mb-2 font-medium">Runs</h2>
+  <ul class="divide-y divide-line rounded-md border border-line bg-panel">
+    {#each runs as run (run.id)}
+      <li class="flex flex-wrap items-baseline justify-between gap-3 px-4 py-3">
+        <a
+          href={resolve("/synchronization/[run]", { run: run.id })}
+          class="hover:text-accent">{run.source.name} &rarr; {run.destination.name}</a
+        >
+        <span class="text-muted">
+          {runStatus[run.status]}{run.status === "completed" ? `. ${summary(run)}` : ""}
+          <time
+            datetime={run.createdAt}
+            class="ml-3">{new Date(run.createdAt).toLocaleString()}</time
+          >
+        </span>
+      </li>
+    {/each}
+  </ul>
 {/if}

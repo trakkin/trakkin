@@ -4,7 +4,9 @@ use std::{
     time::Duration,
 };
 
+use tokio::sync::Notify;
 use trakkin_provider_sdk::ClientError;
+use uuid::Uuid;
 
 use crate::{
     error::Error,
@@ -19,12 +21,23 @@ const MAXIMUM_WAIT: Duration = Duration::from_secs(120);
 #[derive(Clone)]
 pub struct CatalogService {
     pub store: CatalogStore,
+    pub(crate) wake: Arc<Notify>,
     connections: Arc<ConnectionService>,
 }
 
 impl CatalogService {
     pub fn new(store: CatalogStore, connections: Arc<ConnectionService>) -> Self {
-        Self { store, connections }
+        Self {
+            store,
+            wake: Arc::default(),
+            connections,
+        }
+    }
+
+    pub async fn scan(&self, source: Uuid) -> Result<Scan, Error> {
+        let scan = self.store.queue(source).await?;
+        self.wake.notify_one();
+        Ok(scan)
     }
 
     pub async fn scan_next(&self) -> Result<bool, Error> {

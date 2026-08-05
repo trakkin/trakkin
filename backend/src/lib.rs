@@ -11,10 +11,10 @@ pub mod workers;
 pub struct Application {
     catalog: services::catalog::CatalogService,
     connections: std::sync::Arc<services::connections::ConnectionService>,
-    data_directory: std::path::PathBuf,
     database: storage::database::DatabaseRuntime,
-    scanner: tokio::task::JoinHandle<()>,
     stop: tokio::sync::watch::Sender<bool>,
+    sync: services::sync::SyncService,
+    workers: [tokio::task::JoinHandle<()>; 2],
 }
 
 impl Application {
@@ -37,28 +37,52 @@ impl Application {
             connections.clone(),
         );
         catalog.store.recover().await?;
+        let sync = services::sync::SyncService::new(
+            storage::sync::SyncStore::new(database.pool()),
+            catalog.store.clone(),
+            connections.clone(),
+            data_directory,
+        );
+        sync.store.recover().await?;
 
         let stop = tokio::sync::watch::Sender::new(false);
-        let scanner = tokio::spawn({
-            let catalog = catalog.clone();
-            let shutdown = stop.subscribe();
-            async move {
-                workers::runner::run_worker("catalog", shutdown, || catalog.scan_next()).await;
-            }
-        });
+        let workers = [
+            tokio::spawn({
+                let catalog = catalog.clone();
+                let shutdown = stop.subscribe();
+                async move {
+                    workers::runner::run_worker("catalog", &catalog.wake, shutdown, || {
+                        catalog.scan_next()
+                    })
+                    .await;
+                }
+            }),
+            tokio::spawn({
+                let sync = sync.clone();
+                let shutdown = stop.subscribe();
+                async move {
+                    workers::runner::run_worker("synchronization", &sync.wake, shutdown, || {
+                        sync.work()
+                    })
+                    .await;
+                }
+            }),
+        ];
         Ok(Self {
             catalog,
             connections,
-            data_directory,
             database,
-            scanner,
             stop,
+            sync,
+            workers,
         })
     }
 
     pub async fn shutdown(self) -> Result<(), storage::database::DatabaseError> {
         self.stop.send_replace(true);
-        let _ = self.scanner.await;
+        for worker in self.workers {
+            let _ = worker.await;
+        }
         self.database.shutdown().await
     }
 }

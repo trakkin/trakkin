@@ -1,4 +1,39 @@
 import { generatedFetch } from "../client.ts";
+export interface ConfigurationFieldResponse {
+  displayName: string;
+  key: string;
+  placeholder: string;
+  required: boolean;
+  secret: boolean;
+}
+
+export type ConnectionConfigurationResponseSettings = { [key: string]: string };
+
+export interface ConnectionConfigurationResponse {
+  fields: ConfigurationFieldResponse[];
+  settings: ConnectionConfigurationResponseSettings;
+}
+
+export interface ConnectionResponse {
+  createdAt: string;
+  displayName: string;
+  id: string;
+  providerId: string;
+}
+
+export interface Contributor {
+  key: string;
+  title: string;
+}
+
+export type CreateConnectionRequestSettings = { [key: string]: string };
+
+export interface CreateConnectionRequest {
+  displayName: string;
+  providerId: string;
+  settings: CreateConnectionRequestSettings;
+}
+
 export interface Extent {
   axis: string;
   count: number;
@@ -36,42 +71,6 @@ export interface ItemResponse {
   title: string;
 }
 
-export interface ChangeResponse {
-  contributors: ItemResponse[];
-  destination: ItemResponse;
-  fields: FieldValue[];
-}
-
-export interface ConfigurationFieldResponse {
-  displayName: string;
-  key: string;
-  placeholder: string;
-  required: boolean;
-  secret: boolean;
-}
-
-export type ConnectionConfigurationResponseSettings = { [key: string]: string };
-
-export interface ConnectionConfigurationResponse {
-  fields: ConfigurationFieldResponse[];
-  settings: ConnectionConfigurationResponseSettings;
-}
-
-export interface ConnectionResponse {
-  createdAt: string;
-  displayName: string;
-  id: string;
-  providerId: string;
-}
-
-export type CreateConnectionRequestSettings = { [key: string]: string };
-
-export interface CreateConnectionRequest {
-  displayName: string;
-  providerId: string;
-  settings: CreateConnectionRequestSettings;
-}
-
 export type EntryResponse = ItemResponse & {
   children: number;
 };
@@ -97,16 +96,6 @@ export interface PageResponse {
   nextCursor?: string | null;
 }
 
-export interface UnmatchedResponse {
-  count: number;
-  item: ItemResponse;
-}
-
-export interface PlanResponse {
-  changes: ChangeResponse[];
-  unmatched: UnmatchedResponse[];
-}
-
 export interface ProviderResponse {
   id: string;
 }
@@ -126,13 +115,34 @@ export interface Route {
   source: string;
 }
 
-export type WriteResponse = ChangeResponse & {
-  error?: null | ErrorResponse;
-};
+export interface RunLibraryResponse {
+  id: string;
+  name: string;
+}
+
+export type RunStatus = (typeof RunStatus)[keyof typeof RunStatus];
+
+export const RunStatus = {
+  queued: "queued",
+  planning: "planning",
+  awaiting_review: "awaiting_review",
+  applying: "applying",
+  completed: "completed",
+  failed: "failed",
+  cancelled: "cancelled",
+} as const;
 
 export interface RunResponse {
-  unmatched: UnmatchedResponse[];
-  writes: WriteResponse[];
+  applied: number;
+  changes: number;
+  createdAt: string;
+  destination: RunLibraryResponse;
+  error?: string | null;
+  failed: number;
+  finishedAt?: string | null;
+  id: string;
+  source: RunLibraryResponse;
+  status: RunStatus;
 }
 
 export type ScanStatus = (typeof ScanStatus)[keyof typeof ScanStatus];
@@ -156,6 +166,34 @@ export interface SourceResponse {
   connectionId: string;
   displayName: string;
   id: string;
+}
+
+export interface Unmatched {
+  count: number;
+  key: string;
+  title: string;
+}
+
+export type WriteStatus = (typeof WriteStatus)[keyof typeof WriteStatus];
+
+export const WriteStatus = {
+  review: "review",
+  queued: "queued",
+  writing: "writing",
+  applied: "applied",
+  failed: "failed",
+  cancelled: "cancelled",
+} as const;
+
+export interface WriteResponse {
+  attempts: number;
+  contributors: Contributor[];
+  destination: ItemResponse;
+  error?: string | null;
+  fields: FieldValue[];
+  id: string;
+  nextAttemptAt: string;
+  status: WriteStatus;
 }
 
 export type ListItemsParams = {
@@ -404,15 +442,29 @@ export const latestScan = async (id: string, options?: RequestInit): Promise<nul
   });
 };
 
-export const getPreviewSyncUrl = () => {
-  return `/api/v1/sync/preview`;
+export const getListRunsUrl = () => {
+  return `/api/v1/sync/runs`;
+};
+
+/**
+ * @summary List recent runs
+ */
+export const listRuns = async (options?: RequestInit): Promise<RunResponse[]> => {
+  return generatedFetch<RunResponse[]>(getListRunsUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getStartRunUrl = () => {
+  return `/api/v1/sync/runs`;
 };
 
 /**
  * @summary Compare two libraries
  */
-export const previewSync = async (route: Route, options?: RequestInit): Promise<PlanResponse> => {
-  return generatedFetch<PlanResponse>(getPreviewSyncUrl(), {
+export const startRun = async (route: Route, options?: RequestInit): Promise<RunResponse> => {
+  return generatedFetch<RunResponse>(getStartRunUrl(), {
     ...options,
     method: "POST",
     headers: { "Content-Type": "application/json", ...options?.headers },
@@ -420,18 +472,72 @@ export const previewSync = async (route: Route, options?: RequestInit): Promise<
   });
 };
 
-export const getRunSyncUrl = () => {
-  return `/api/v1/sync/runs`;
+export const getGetRunUrl = (id: string) => {
+  return `/api/v1/sync/runs/${encodeURIComponent(String(id))}`;
 };
 
 /**
- * @summary Apply the changes between two libraries
+ * @summary Read a run
  */
-export const runSync = async (route: Route, options?: RequestInit): Promise<RunResponse> => {
-  return generatedFetch<RunResponse>(getRunSyncUrl(), {
+export const getRun = async (id: string, options?: RequestInit): Promise<RunResponse> => {
+  return generatedFetch<RunResponse>(getGetRunUrl(id), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getApplyRunUrl = (id: string) => {
+  return `/api/v1/sync/runs/${encodeURIComponent(String(id))}/apply`;
+};
+
+/**
+ * @summary Write the changes of a reviewed run
+ */
+export const applyRun = async (id: string, options?: RequestInit): Promise<RunResponse> => {
+  return generatedFetch<RunResponse>(getApplyRunUrl(id), {
     ...options,
     method: "POST",
-    headers: { "Content-Type": "application/json", ...options?.headers },
-    body: JSON.stringify(route),
+  });
+};
+
+export const getCancelRunUrl = (id: string) => {
+  return `/api/v1/sync/runs/${encodeURIComponent(String(id))}/cancel`;
+};
+
+/**
+ * @summary Cancel a run
+ */
+export const cancelRun = async (id: string, options?: RequestInit): Promise<RunResponse> => {
+  return generatedFetch<RunResponse>(getCancelRunUrl(id), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getListUnmatchedUrl = (id: string) => {
+  return `/api/v1/sync/runs/${encodeURIComponent(String(id))}/unmatched`;
+};
+
+/**
+ * @summary List what a run could not match
+ */
+export const listUnmatched = async (id: string, options?: RequestInit): Promise<Unmatched[]> => {
+  return generatedFetch<Unmatched[]>(getListUnmatchedUrl(id), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListWritesUrl = (id: string) => {
+  return `/api/v1/sync/runs/${encodeURIComponent(String(id))}/writes`;
+};
+
+/**
+ * @summary List the writes of a run
+ */
+export const listWrites = async (id: string, options?: RequestInit): Promise<WriteResponse[]> => {
+  return generatedFetch<WriteResponse[]>(getListWritesUrl(id), {
+    ...options,
+    method: "GET",
   });
 };

@@ -26,6 +26,9 @@ struct Contents {
     // Milliseconds to wait halfway through each listing.
     #[serde(default)]
     busy: VecDeque<u64>,
+    // Seconds to wait before each of the first writes.
+    #[serde(default)]
+    limits: VecDeque<f64>,
     #[serde(default)]
     prefix: String,
 }
@@ -266,6 +269,10 @@ impl LibraryProvider for Shelf {
         fields: Vec<FieldValue>,
     ) -> Result<Item, Failure> {
         let mut contents = self.contents();
+        if let Some(seconds) = contents.limits.pop_front() {
+            return Err(Failure::new(FailureKind::RateLimited, "one moment")
+                .with_retry_after(Duration::from_secs_f64(seconds)));
+        }
         let added = contents.catalog.iter().position(|title| title.key() == key);
         if let Some(index) = added {
             let title = contents.catalog.remove(index);

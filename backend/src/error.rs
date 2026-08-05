@@ -1,4 +1,4 @@
-use std::io;
+use std::{io, time::Duration};
 
 use trakkin_provider_sdk::{ClientError, FailureKind};
 
@@ -6,6 +6,7 @@ use crate::{
     mappings::MappingError,
     storage::{
         catalog::CatalogError, connections::ConnectionPersistenceError, database::DatabaseError,
+        sync::SyncStoreError,
     },
 };
 
@@ -17,6 +18,8 @@ pub enum Error {
     Connection(#[from] ConnectionPersistenceError),
     #[error(transparent)]
     Catalog(#[from] CatalogError),
+    #[error(transparent)]
+    Sync(#[from] SyncStoreError),
     #[error(transparent)]
     Database(#[from] DatabaseError),
     #[error(transparent)]
@@ -32,6 +35,24 @@ pub enum Error {
 }
 
 impl Error {
+    pub fn is_temporary(&self) -> bool {
+        match self {
+            Self::ProviderStart(_) | Self::Provider(ClientError::Transport(_)) => true,
+            Self::Provider(ClientError::Provider(failure)) => matches!(
+                failure.kind,
+                FailureKind::RateLimited | FailureKind::Unavailable
+            ),
+            _ => false,
+        }
+    }
+
+    pub fn retry_after(&self) -> Option<Duration> {
+        match self {
+            Self::Provider(ClientError::Provider(failure)) => failure.retry.delay(),
+            _ => None,
+        }
+    }
+
     pub fn code(&self) -> &'static str {
         match self {
             Self::InvalidRequest(_) => "invalid_request",
@@ -42,9 +63,12 @@ impl Error {
             Self::Catalog(CatalogError::ItemNotFound) => "item_not_found",
             Self::Catalog(CatalogError::NotScanned(_)) => "source_not_scanned",
             Self::Catalog(CatalogError::Invalid(_)) => "invalid_request",
-            Self::Connection(_) | Self::Catalog(CatalogError::Database(_)) | Self::Database(_) => {
-                "internal"
-            }
+            Self::Sync(SyncStoreError::RunNotFound) => "run_not_found",
+            Self::Sync(SyncStoreError::NotAwaitingReview) => "run_not_awaiting_review",
+            Self::Connection(_)
+            | Self::Catalog(CatalogError::Database(_))
+            | Self::Sync(SyncStoreError::Database(_))
+            | Self::Database(_) => "internal",
             Self::Mappings(_) => "invalid_mappings",
             Self::ProviderNotFound(_) => "provider_not_found",
             Self::ProviderStart(_) => "provider_unavailable",

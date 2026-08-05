@@ -61,3 +61,49 @@ CREATE TABLE catalog_items (
 CREATE INDEX catalog_items_browse ON catalog_items (
     source_id, parent_key, sort_order, title, item_key
 );
+
+CREATE TABLE sync_runs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    destination_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    status TEXT NOT NULL CHECK (status IN (
+        'queued', 'planning', 'awaiting_review', 'applying',
+        'completed', 'failed', 'cancelled'
+    )),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
+    finished_at TIMESTAMPTZ,
+    error TEXT,
+    CHECK (
+        (status IN ('completed', 'failed', 'cancelled'))
+        = (finished_at IS NOT NULL)
+    ),
+    CHECK ((status = 'failed') = (error IS NOT NULL))
+);
+CREATE INDEX sync_run_history ON sync_runs (created_at DESC);
+
+CREATE TABLE sync_writes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    run_id UUID NOT NULL REFERENCES sync_runs (id) ON DELETE CASCADE,
+    position BIGINT NOT NULL,
+    document JSONB NOT NULL,
+    status TEXT NOT NULL CHECK (status IN (
+        'review', 'queued', 'writing', 'applied', 'failed', 'cancelled'
+    )),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
+    error TEXT,
+    UNIQUE (run_id, position)
+);
+CREATE INDEX sync_write_queue ON sync_writes (next_attempt_at)
+WHERE status = 'queued';
+
+CREATE TABLE sync_unmatched (
+    run_id UUID NOT NULL REFERENCES sync_runs (id) ON DELETE CASCADE,
+    position BIGINT NOT NULL,
+    item_key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    count BIGINT NOT NULL CHECK (count > 0),
+    PRIMARY KEY (run_id, position)
+);

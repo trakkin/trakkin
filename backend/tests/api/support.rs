@@ -87,6 +87,41 @@ impl App {
         panic!("the scan did not finish");
     }
 
+    pub async fn compare(&self, source: &str, destination: &str) -> Value {
+        let route = json!({ "source": source, "destination": destination });
+        let (status, run) = self.post("/api/v1/sync/runs", &route).await;
+        assert_eq!(status, 202, "{run}");
+        self.settled(&run, &["queued", "planning"]).await
+    }
+
+    pub async fn apply(&self, run: &Value) -> Value {
+        let id = run["id"].as_str().unwrap();
+        let (status, run) = self
+            .post(&format!("/api/v1/sync/runs/{id}/apply"), &Value::Null)
+            .await;
+        assert_eq!(status, 200, "{run}");
+        self.settled(&run, &["applying"]).await
+    }
+
+    pub async fn run_detail(&self, run: &Value, detail: &str) -> Value {
+        let id = run["id"].as_str().unwrap();
+        let (status, detail) = self.get(&format!("/api/v1/sync/runs/{id}/{detail}")).await;
+        assert_eq!(status, 200, "{detail}");
+        detail
+    }
+
+    async fn settled(&self, run: &Value, busy: &[&str]) -> Value {
+        let path = format!("/api/v1/sync/runs/{}", run["id"].as_str().unwrap());
+        for _ in 0..200 {
+            let (_, run) = self.get(&path).await;
+            if !busy.contains(&run["status"].as_str().unwrap()) {
+                return run;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the run did not settle");
+    }
+
     pub fn write(&self, file: &str, text: &str) {
         fs::write(self.data_directory.path().join(file), text).unwrap();
     }

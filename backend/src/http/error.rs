@@ -9,7 +9,9 @@ use utoipa::ToSchema;
 
 use crate::{
     error::Error,
-    storage::{catalog::CatalogError, connections::ConnectionPersistenceError},
+    storage::{
+        catalog::CatalogError, connections::ConnectionPersistenceError, sync::SyncStoreError,
+    },
 };
 
 #[derive(Serialize, ToSchema)]
@@ -34,6 +36,7 @@ impl From<&Error> for ErrorResponse {
             message: match error {
                 Error::Connection(ConnectionPersistenceError::Database(_))
                 | Error::Catalog(CatalogError::Database(_))
+                | Error::Sync(SyncStoreError::Database(_))
                 | Error::Database(_) => "the database is not available".to_owned(),
                 error => error.to_string(),
             },
@@ -58,10 +61,12 @@ impl IntoResponse for Error {
         let status = match &self {
             Self::ProviderNotFound(_)
             | Self::Connection(ConnectionPersistenceError::ConnectionNotFound)
-            | Self::Catalog(CatalogError::SourceNotFound | CatalogError::ItemNotFound) => {
-                StatusCode::NOT_FOUND
-            }
-            Self::Connection(_) | Self::Catalog(CatalogError::Database(_)) | Self::Database(_) => {
+            | Self::Catalog(CatalogError::SourceNotFound | CatalogError::ItemNotFound)
+            | Self::Sync(SyncStoreError::RunNotFound) => StatusCode::NOT_FOUND,
+            Self::Connection(_)
+            | Self::Catalog(CatalogError::Database(_))
+            | Self::Sync(SyncStoreError::Database(_))
+            | Self::Database(_) => {
                 tracing::error!(error = %self, "request failed");
                 StatusCode::INTERNAL_SERVER_ERROR
             }
@@ -70,7 +75,8 @@ impl IntoResponse for Error {
             {
                 StatusCode::UNPROCESSABLE_ENTITY
             }
-            Self::Catalog(CatalogError::NotScanned(_)) => StatusCode::CONFLICT,
+            Self::Catalog(CatalogError::NotScanned(_))
+            | Self::Sync(SyncStoreError::NotAwaitingReview) => StatusCode::CONFLICT,
             Self::InvalidRequest(_)
             | Self::Mappings(_)
             | Self::Catalog(CatalogError::Invalid(_)) => StatusCode::UNPROCESSABLE_ENTITY,

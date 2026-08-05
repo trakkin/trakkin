@@ -99,7 +99,7 @@ pub(in crate::http) async fn start_scan(
     State(application): State<Arc<Application>>,
     Path(id): Path<Uuid>,
 ) -> Result<(StatusCode, Json<ScanResponse>), Error> {
-    let scan = application.catalog.store.queue(id).await?;
+    let scan = application.catalog.scan(id).await?;
     Ok((StatusCode::ACCEPTED, Json(scan.into())))
 }
 

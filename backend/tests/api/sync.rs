@@ -1,9 +1,9 @@
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::support::{App, is_completed};
 
 #[tokio::test]
-async fn previews_the_changes_between_two_libraries() {
+async fn a_run_waits_for_a_review() {
     let app = App::start().await;
     let server = app
         .connect(
@@ -24,29 +24,60 @@ async fn previews_the_changes_between_two_libraries() {
             "#,
         )
         .await;
+    let source = app.source(&server, "Films").await;
     let destination = app.source(&tracker, "Anime").await;
-    let request = json!({
-        "source": app.source(&server, "Films").await,
-        "destination": destination,
-    });
 
-    let (status, plan) = app.post("/api/v1/sync/preview", &request).await;
-    assert_eq!(status, 200, "{plan}");
-    assert_eq!(plan["changes"], json!([]));
-    assert_eq!(plan["unmatched"].as_array().unwrap().len(), 2);
+    let run = app.compare(&source, &destination).await;
+    assert_eq!(run["status"], "completed");
+    assert_eq!(app.run_detail(&run, "writes").await, json!([]));
 
     app.write(
         "mappings.trk",
         "com.imdb://title/tt0851578 <=> co.anilist://media/1943",
     );
-    let (_, plan) = app.post("/api/v1/sync/preview", &request).await;
-    assert_eq!(plan["changes"][0]["contributors"][0]["title"], "Paprika");
-    assert_eq!(plan["changes"][0]["destination"]["title"], "Papurika");
-    assert_eq!(plan["unmatched"][0]["item"]["title"], "Home video");
+    let run = app.compare(&source, &destination).await;
+    assert_eq!(
+        (&run["status"], &run["changes"], &run["source"]["name"]),
+        (
+            &json!("awaiting_review"),
+            &json!(1),
+            &json!("Server · Films")
+        )
+    );
+    let writes = app.run_detail(&run, "writes").await;
+    assert_eq!(writes[0]["destination"]["title"], "Papurika");
+    assert_eq!(writes[0]["contributors"][0]["title"], "Paprika");
+    assert_eq!(writes[0]["status"], "review");
+    assert_eq!(
+        app.run_detail(&run, "unmatched").await,
+        json!([{ "key": "home video", "title": "Home video", "count": 1 }])
+    );
+
+    let run_path = format!("/api/v1/sync/runs/{}", run["id"].as_str().unwrap());
+    let (_, cancelled) = app.post(&format!("{run_path}/cancel"), &Value::Null).await;
+    assert_eq!(cancelled["status"], "cancelled");
+    let (status, body) = app.post(&format!("{run_path}/apply"), &Value::Null).await;
+    assert_eq!(
+        (status, &body["code"]),
+        (409, &json!("run_not_awaiting_review"))
+    );
+    let (_, page) = app
+        .get(&format!("/api/v1/sources/{destination}/items"))
+        .await;
+    assert!(!is_completed(&page["items"][0]));
 
     app.write("mappings.trk", "not a mapping");
-    let (status, body) = app.post("/api/v1/sync/preview", &request).await;
-    assert_eq!((status, &body["code"]), (422, &json!("invalid_mappings")));
+    let run = app.compare(&source, &destination).await;
+    assert_eq!(run["status"], "failed");
+    assert!(
+        run["error"]
+            .as_str()
+            .unwrap()
+            .contains("mappings.trk is invalid on line 1")
+    );
+    let (_, runs) = app.get("/api/v1/sync/runs").await;
+    assert_eq!(runs.as_array().unwrap().len(), 3);
+    assert_eq!(runs[0], run);
 }
 
 #[tokio::test]
@@ -71,30 +102,34 @@ async fn a_run_reports_every_write() {
                     { title = "Paprika", references = ["com.imdb://title/tt0851578"], read_only = true },
                     { title = "Perfect Blue", references = ["com.imdb://title/tt0156887"] },
                 ]
+                limits = [0.05]
             "#,
         )
         .await;
+    let source = app.source(&server, "Films").await;
     let destination = app.source(&tracker, "Films").await;
-    let request = json!({
-        "source": app.source(&server, "Films").await,
-        "destination": destination,
-    });
 
-    let (status, run) = app.post("/api/v1/sync/runs", &request).await;
-    assert_eq!(status, 200, "{run}");
-    assert_eq!(run["writes"][0]["destination"]["title"], "Paprika");
-    assert_eq!(run["writes"][0]["error"]["code"], "provider_unsupported");
-    assert_eq!(run["writes"][1]["destination"]["title"], "Perfect Blue");
-    assert_eq!(run["writes"][1]["error"], json!(null));
+    let run = app.compare(&source, &destination).await;
+    let run = app.apply(&run).await;
+    assert_eq!(
+        (&run["status"], &run["applied"], &run["failed"]),
+        (&json!("completed"), &json!(1), &json!(1))
+    );
+    let writes = app.run_detail(&run, "writes").await;
+    assert_eq!(writes[0]["destination"]["title"], "Paprika");
+    assert_eq!(writes[0]["status"], "failed");
+    assert_eq!(writes[0]["attempts"], 2);
+    assert!(writes[0]["error"].is_string());
+    assert_eq!(writes[1]["status"], "applied");
+    assert_eq!(writes[1]["error"], json!(null));
 
     let (_, page) = app
         .get(&format!("/api/v1/sources/{destination}/items"))
         .await;
     assert!(!is_completed(&page["items"][0]));
     assert!(is_completed(&page["items"][1]));
-
-    let (_, run) = app.post("/api/v1/sync/runs", &request).await;
-    assert_eq!(run["writes"].as_array().unwrap().len(), 1);
+    let run = app.compare(&source, &destination).await;
+    assert_eq!(run["changes"], 1);
 }
 
 #[tokio::test]
@@ -123,21 +158,16 @@ async fn a_run_adds_films_the_destination_does_not_track_yet() {
         "mappings.trk",
         "com.imdb://title/tt0851578 <=> co.anilist://media/1943",
     );
+    let source = app.source(&server, "Films").await;
     let destination = app.source(&tracker, "Anime").await;
-    let request = json!({
-        "source": app.source(&server, "Films").await,
-        "destination": destination,
-    });
 
-    let (status, run) = app.post("/api/v1/sync/runs", &request).await;
-    assert_eq!(status, 200, "{run}");
-    assert_eq!(run["writes"][0]["destination"]["title"], "Papurika");
-    assert_eq!(run["writes"][0]["error"], json!(null));
-    assert_eq!(run["unmatched"], json!([]));
-
+    let run = app.compare(&source, &destination).await;
+    let run = app.apply(&run).await;
+    assert_eq!(run["applied"], 1);
     let (_, page) = app
         .get(&format!("/api/v1/sources/{destination}/items"))
         .await;
+    assert_eq!(page["items"][0]["title"], "Papurika");
     assert!(is_completed(&page["items"][0]));
 }
 
@@ -175,15 +205,12 @@ async fn watched_episodes_become_progress() {
     let source = app.source(&server, "Shows").await;
     let destination = app.source(&tracker, "Anime").await;
 
-    let (_, run) = app
-        .post(
-            "/api/v1/sync/runs",
-            &json!({ "source": source, "destination": destination }),
-        )
-        .await;
-    assert_eq!(run["unmatched"], json!([]));
+    let run = app.compare(&source, &destination).await;
     let progress = json!({ "field": { "kind": "progress", "axis": "episode" }, "value": { "kind": "count", "value": 2 } });
-    assert_eq!(run["writes"][0]["fields"], json!([progress]));
+    let writes = app.run_detail(&run, "writes").await;
+    assert_eq!(writes[0]["fields"], json!([progress]));
+    assert_eq!(app.run_detail(&run, "unmatched").await, json!([]));
+    app.apply(&run).await;
     let (_, page) = app
         .get(&format!("/api/v1/sources/{destination}/items"))
         .await;
@@ -191,13 +218,8 @@ async fn watched_episodes_become_progress() {
     assert!(!is_completed(&page["items"][0]));
     assert!(is_completed(&page["items"][1]));
 
-    let (_, plan) = app
-        .post(
-            "/api/v1/sync/preview",
-            &json!({ "source": destination, "destination": source }),
-        )
-        .await;
-    assert_eq!(plan["changes"], json!([]));
+    let run = app.compare(&destination, &source).await;
+    assert_eq!(run["changes"], 0);
 }
 
 #[tokio::test]
@@ -210,19 +232,30 @@ async fn a_library_that_was_never_read_cannot_be_compared() {
             "sources = { Films = [], Shows = [] }\nlater = [{}]",
         )
         .await;
+    let source = app.source(&empty, "Films").await;
     for library in ["Films", "Shows"] {
         let library = app.source(&broken, library).await;
         if app.scanned(&library).await["status"] == "complete" {
             continue;
         }
-        let (status, body) = app
-            .post(
-                "/api/v1/sync/preview",
-                &json!({ "source": app.source(&empty, "Films").await, "destination": library }),
-            )
-            .await;
-        assert_eq!((status, &body["code"]), (409, &json!("source_not_scanned")));
+        let run = app.compare(&source, &library).await;
+        assert_eq!(run["status"], "failed");
+        let error = run["error"].as_str().unwrap();
+        assert!(error.ends_with("has not been read yet"), "{error}");
         return;
     }
     panic!("one of the libraries should be missing");
+}
+
+#[tokio::test]
+async fn unknown_runs_and_libraries_are_not_found() {
+    let app = App::start().await;
+    let missing = "00000000-0000-0000-0000-000000000000";
+    let route = json!({ "source": missing, "destination": missing });
+    let (status, body) = app.post("/api/v1/sync/runs", &route).await;
+    assert_eq!((status, &body["code"]), (404, &json!("source_not_found")));
+    for path in ["", "/writes", "/unmatched"] {
+        let (status, body) = app.get(&format!("/api/v1/sync/runs/{missing}{path}")).await;
+        assert_eq!((status, &body["code"]), (404, &json!("run_not_found")));
+    }
 }

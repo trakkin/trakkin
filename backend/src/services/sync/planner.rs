@@ -2,24 +2,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
     mappings::{Mappings, Selection},
-    models::catalog::{ContentAddress, Field, FieldValue, Item, ItemValue, ProgressCounter},
+    models::{
+        catalog::{ContentAddress, Field, FieldValue, Item, ItemValue, ProgressCounter},
+        sync::{Change, Contributor, Plan, Unmatched},
+    },
 };
-
-pub struct Plan {
-    pub changes: Vec<Change>,
-    pub unmatched: Vec<Unmatched>,
-}
-
-pub struct Change {
-    pub destination: Item,
-    pub fields: Vec<FieldValue>,
-    pub contributors: Vec<Item>,
-}
-
-pub struct Unmatched {
-    pub item: Item,
-    pub count: usize,
-}
 
 // What the source has completed, by every address that is known for it.
 pub struct Watched<'a> {
@@ -104,7 +91,10 @@ impl<'a> Watched<'a> {
                     fields,
                     contributors: contributors
                         .into_iter()
-                        .map(|index: usize| self.items[index].clone())
+                        .map(|index: usize| Contributor {
+                            key: self.items[index].key.clone(),
+                            title: self.items[index].title.clone(),
+                        })
                         .collect(),
                 });
             }
@@ -127,7 +117,7 @@ impl<'a> Watched<'a> {
     fn unmatched(&self, matched: &BTreeSet<usize>) -> Vec<Unmatched> {
         let keys = self.items.iter().map(|item| item.key.as_str());
         let by_key: BTreeMap<_, _> = keys.zip(0..).collect();
-        let mut counts: BTreeMap<usize, usize> = BTreeMap::new();
+        let mut counts: BTreeMap<usize, i64> = BTreeMap::new();
         for (mut index, item) in self.items.iter().enumerate() {
             let counted = |counter: &ProgressCounter| item.progress(&counter.axis) > 0;
             let watched = item.completed() || item.counters().any(counted);
@@ -144,7 +134,8 @@ impl<'a> Watched<'a> {
             *counts.entry(index).or_default() += 1;
         }
         let unmatched = counts.into_iter().map(|(index, count)| Unmatched {
-            item: self.items[index].clone(),
+            key: self.items[index].key.clone(),
+            title: self.items[index].title.clone(),
             count,
         });
         unmatched.collect()
@@ -267,7 +258,7 @@ mod tests {
             .collect();
         assert_eq!(changes, [("both", "1"), ("shared", "6")]);
         assert_eq!(plan.unmatched.len(), 1);
-        assert_eq!(plan.unmatched[0].item.key, "unmapped");
+        assert_eq!(plan.unmatched[0].key, "unmapped");
     }
 
     #[test]
@@ -306,7 +297,7 @@ mod tests {
         );
         assert_eq!(plan.unmatched.len(), 1);
         assert_eq!(
-            (plan.unmatched[0].item.key.as_str(), plan.unmatched[0].count),
+            (plan.unmatched[0].key.as_str(), plan.unmatched[0].count),
             ("show", 2)
         );
     }
