@@ -6,15 +6,30 @@ import "trakkin/common/v1/error.proto";
 import "trakkin/library/v1/item.proto";
 import "trakkin/library/v1/state.proto";
 
+message Write {
+  string item = 1;
+  repeated FieldValue fields = 2;
+  optional string expected_revision = 3;
+}
+
+message WriteResult {
+  oneof outcome {
+    Item applied = 1;
+    Item unchanged = 2;
+    Item conflicted = 3;
+    trakkin.common.v1.Failure rejected = 4;
+    trakkin.common.v1.Failure uncertain = 5;
+  }
+}
+
 message WriteRequest {
   string source = 1;
-  string item = 2;
-  repeated FieldValue fields = 3;
+  Write write = 2;
 }
 
 message WriteResponse {
   oneof outcome {
-    Item result = 1;
+    WriteResult result = 1;
     trakkin.common.v1.Failure failure = 2;
   }
 }

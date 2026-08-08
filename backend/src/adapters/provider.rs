@@ -7,12 +7,20 @@ use tokio::{
 };
 use tonic::transport::Endpoint;
 use trakkin_provider_sdk::{
-    ClientError, ConfigurationField, ConfigurationValue, Launch, LaunchToken, Source, control,
-    library::{self, content_address::Location, field, value},
+    ClientError, ConfigurationField, ConfigurationValue, Failure, Launch, LaunchToken, Source,
+    control,
+    library::{self, content_address::Location, field, value, write_result::Outcome},
+    wire::trakkin::common::v1 as wire,
 };
 
-use crate::models::catalog::{
-    ContentAddress, Extent, Field, FieldValue, Item, ItemValue, ProgressCounter, State,
+use crate::{
+    error::Error,
+    models::{
+        catalog::{
+            ContentAddress, Extent, Field, FieldValue, Item, ItemValue, ProgressCounter, State,
+        },
+        sync::{Change, WriteOutcome},
+    },
 };
 
 const START_TIMEOUT: Duration = Duration::from_secs(5);
@@ -65,6 +73,7 @@ impl From<trakkin_provider_sdk::Item> for Item {
                 .collect(),
             state: item.state.map(|state| State {
                 fields: state.fields.into_iter().filter_map(field_value).collect(),
+                revision: state.revision,
             }),
         }
     }
@@ -169,12 +178,29 @@ impl ProviderClient {
     pub(crate) async fn write(
         &mut self,
         source: String,
-        item: String,
-        fields: Vec<FieldValue>,
-    ) -> Result<Item, ClientError> {
-        let fields = fields.into_iter().map(Into::into).collect();
-        Ok(self.library.write(source, item, fields).await?.into())
+        change: &Change,
+    ) -> Result<WriteOutcome, Error> {
+        let write = library::Write {
+            item: change.destination.key.clone(),
+            fields: change.fields.iter().cloned().map(Into::into).collect(),
+            expected_revision: change.destination.revision().map(str::to_owned),
+        };
+        let result = self.library.write(source, write).await?;
+        match result.outcome {
+            Some(Outcome::Applied(item)) => Ok(WriteOutcome::Applied(item.into())),
+            Some(Outcome::Unchanged(item)) => Ok(WriteOutcome::Unchanged(item.into())),
+            Some(Outcome::Conflicted(item)) => Ok(WriteOutcome::Conflicted(item.into())),
+            Some(Outcome::Rejected(failure)) => {
+                Err(ClientError::Provider(received(failure)?).into())
+            }
+            Some(Outcome::Uncertain(failure)) => Err(Error::UncertainWrite(received(failure)?)),
+            None => Err(Error::InvalidProviderData("the write has no result")),
+        }
     }
+}
+
+fn received(failure: wire::Failure) -> Result<Failure, ClientError> {
+    failure.try_into().map_err(ClientError::Provider)
 }
 
 // Fields that this version doesn't know are left out.

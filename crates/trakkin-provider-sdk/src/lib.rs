@@ -10,6 +10,7 @@ pub use control::{ConfigurationField, ConfigurationValue, ProviderControl, Sourc
 pub use launch::{InvalidLaunchToken, Launch, LaunchToken, LaunchTokenInterceptor};
 pub use library::{
     ContentAddress, Extent, Field, FieldValue, Item, ItemPage, LibraryProvider, State, Value,
+    Write, WriteResult,
 };
 pub use server::{run_provider, serve_provider};
 pub use tonic::async_trait;

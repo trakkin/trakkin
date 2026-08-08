@@ -185,6 +185,7 @@ mod tests {
             addresses: addresses.iter().map(address).collect(),
             state: Some(State {
                 fields: vec![completed(is_completed)],
+                ..Default::default()
             }),
             ..Default::default()
         }
@@ -211,6 +212,7 @@ mod tests {
             }],
             state: Some(State {
                 fields: vec![progress(count), completed(false)],
+                ..Default::default()
             }),
             ..Default::default()
         }

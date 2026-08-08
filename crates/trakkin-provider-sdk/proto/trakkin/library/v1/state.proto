@@ -25,4 +25,5 @@ message FieldValue {
 
 message State {
   repeated FieldValue fields = 1;
+  optional string revision = 2;
 }

@@ -80,6 +80,7 @@ pub enum WriteStatus {
     Queued,
     Writing,
     Applied,
+    Unchanged,
     Failed,
     Cancelled,
 }
@@ -324,20 +325,16 @@ RETURNING id, run_id, document, status, attempts, next_attempt_at, error
     pub async fn finish_write(
         &self,
         write: &Write,
+        status: WriteStatus,
         error: Option<&str>,
     ) -> Result<(), SyncStoreError> {
         let mut transaction = self.0.begin().await?;
-        sqlx::query(
-            r#"
-UPDATE sync_writes
-SET status = CASE WHEN $2::text IS NULL THEN 'applied' ELSE 'failed' END, error = $2
-WHERE id = $1
-"#,
-        )
-        .bind(write.id)
-        .bind(error)
-        .execute(&mut *transaction)
-        .await?;
+        sqlx::query("UPDATE sync_writes SET status = $2, error = $3 WHERE id = $1")
+            .bind(write.id)
+            .bind(status)
+            .bind(error)
+            .execute(&mut *transaction)
+            .await?;
         sqlx::query(
             r#"
 UPDATE sync_runs
@@ -385,7 +382,7 @@ WHERE id = $1 OR (run_id = $2 AND status = 'queued')
         Ok(())
     }
 
-    // Writes set fields to a value, so one that was interrupted can be sent again.
+    // An interrupted write can be sent again. If it arrived, the item no longer has the expected revision.
     pub async fn recover(&self) -> Result<(), SyncStoreError> {
         for query in [
             "UPDATE sync_runs SET status = 'queued' WHERE status = 'planning'",

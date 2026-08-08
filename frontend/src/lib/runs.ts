@@ -15,6 +15,7 @@ export const writeStatus: Record<WriteStatus, string> = {
   queued: "Waiting",
   writing: "Writing",
   applied: "Written",
+  unchanged: "Already done",
   failed: "Failed",
   cancelled: "Cancelled",
 };

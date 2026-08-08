@@ -89,7 +89,8 @@ CREATE TABLE sync_writes (
     position BIGINT NOT NULL,
     document JSONB NOT NULL,
     status TEXT NOT NULL CHECK (status IN (
-        'review', 'queued', 'writing', 'applied', 'failed', 'cancelled'
+        'review', 'queued', 'writing',
+        'applied', 'unchanged', 'failed', 'cancelled'
     )),
     attempts INTEGER NOT NULL DEFAULT 0,
     next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,

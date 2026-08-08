@@ -80,9 +80,10 @@ impl IntoResponse for Error {
             Self::InvalidRequest(_)
             | Self::Mappings(_)
             | Self::Catalog(CatalogError::Invalid(_)) => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::ProviderStart(_) | Self::InvalidProviderData(_) | Self::Provider(_) => {
-                StatusCode::BAD_GATEWAY
-            }
+            Self::ProviderStart(_)
+            | Self::InvalidProviderData(_)
+            | Self::Provider(_)
+            | Self::UncertainWrite(_) => StatusCode::BAD_GATEWAY,
         };
         (status, Json(ErrorResponse::from(&self))).into_response()
     }

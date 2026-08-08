@@ -8,7 +8,8 @@ use std::{
 use serde::Deserialize;
 use trakkin_provider_sdk::{
     ConfigurationField, ConfigurationValue, ContentAddress, Extent, Failure, FailureKind,
-    FieldValue, Item, ItemPage, LibraryProvider, ProviderControl, Source, State, async_trait,
+    FieldValue, Item, ItemPage, LibraryProvider, ProviderControl, Source, State, Write,
+    WriteResult, async_trait,
     library::{field, value},
     run_provider,
 };
@@ -29,6 +30,9 @@ struct Contents {
     // Seconds to wait before each of the first writes.
     #[serde(default)]
     limits: VecDeque<f64>,
+    // Titles as somebody else changed them just before each write.
+    #[serde(default)]
+    meanwhile: VecDeque<Title>,
     #[serde(default)]
     prefix: String,
 }
@@ -51,6 +55,8 @@ struct Title {
     episodes: u32,
     #[serde(default)]
     progress: u32,
+    #[serde(default)]
+    revision: u32,
     #[serde(default)]
     read_only: bool,
 }
@@ -96,6 +102,7 @@ impl Title {
                     FieldValue::completed(self.completed),
                     FieldValue::progress("episode", self.progress),
                 ],
+                revision: Some(self.revision.to_string()),
             });
         } else if self.seasons.is_empty() {
             item.state = Some(completed(self.completed));
@@ -167,6 +174,7 @@ impl Title {
 fn completed(completed: bool) -> State {
     State {
         fields: vec![FieldValue::completed(completed)],
+        revision: None,
     }
 }
 
@@ -262,33 +270,45 @@ impl LibraryProvider for Shelf {
         Ok(titles.map(Title::item).collect())
     }
 
-    async fn write(
-        &self,
-        source: &str,
-        key: &str,
-        fields: Vec<FieldValue>,
-    ) -> Result<Item, Failure> {
+    async fn write(&self, source: &str, write: Write) -> Result<WriteResult, Failure> {
         let mut contents = self.contents();
         if let Some(seconds) = contents.limits.pop_front() {
             return Err(Failure::new(FailureKind::RateLimited, "one moment")
                 .with_retry_after(Duration::from_secs_f64(seconds)));
         }
-        let added = contents.catalog.iter().position(|title| title.key() == key);
+        let added = contents
+            .catalog
+            .iter()
+            .position(|title| title.key() == write.item);
         if let Some(index) = added {
             let title = contents.catalog.remove(index);
             contents.titles(source)?.push(title);
         }
+        let meanwhile = contents.meanwhile.pop_front();
         let titles = contents.titles(source)?;
+        if let Some(changed) = meanwhile {
+            titles.retain(|title| title.key() != changed.key());
+            titles.push(changed);
+        }
         let title = titles
             .iter_mut()
-            .find(|title| title.items().iter().any(|item| item.key == key))
+            .find(|title| title.items().iter().any(|item| item.key == write.item))
             .ok_or_else(|| Failure::invalid("this title no longer exists"))?;
         if title.read_only {
             return Err(Failure::unsupported());
         }
-        title.write(key, &fields);
-        let mut items = title.items().into_iter();
-        Ok(items.find(|item| item.key == key).unwrap())
+        let find = |title: &Title| {
+            let mut items = title.items().into_iter();
+            items.find(|item| item.key == write.item).unwrap()
+        };
+        let current = find(title);
+        let state = current.state.as_ref().unwrap();
+        if state.revision != write.expected_revision {
+            return Ok(WriteResult::conflicted(current));
+        }
+        title.write(&write.item, &write.fields);
+        title.revision += 1;
+        Ok(WriteResult::applied(find(title)))
     }
 }
 

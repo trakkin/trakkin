@@ -27,6 +27,13 @@ pub struct Change {
     pub contributors: Vec<Contributor>,
 }
 
+#[derive(Debug)]
+pub enum WriteOutcome {
+    Applied(Item),
+    Unchanged(Item),
+    Conflicted(Item),
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 pub struct Contributor {
     pub key: String,

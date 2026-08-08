@@ -39,6 +39,7 @@ pub struct Extent {
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct State {
     pub fields: Vec<FieldValue>,
+    pub revision: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -83,6 +84,20 @@ impl Item {
             Some(ItemValue::Count(count)) => *count,
             _ => 0,
         }
+    }
+
+    pub fn has_reached(&self, value: &FieldValue) -> bool {
+        self.completed()
+            || match (&value.field, &value.value) {
+                (Field::Progress { axis }, ItemValue::Count(count)) => {
+                    self.progress(axis) >= *count
+                }
+                (field, value) => self.value(field) == Some(value),
+            }
+    }
+
+    pub fn revision(&self) -> Option<&str> {
+        self.state.as_ref()?.revision.as_deref()
     }
 
     pub fn extent(&self, axis: &str) -> Option<u32> {

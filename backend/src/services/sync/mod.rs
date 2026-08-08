@@ -8,16 +8,17 @@ use uuid::Uuid;
 use crate::{
     error::Error,
     mappings::Mappings,
-    models::sync::{Change, Plan, Route},
+    models::sync::{Plan, Route, WriteOutcome},
     services::connections::ConnectionService,
     storage::{
         catalog::CatalogStore,
-        sync::{Run, SyncStore, Write},
+        sync::{Run, SyncStore, Write, WriteStatus},
     },
 };
 use planner::Watched;
 
 const MAXIMUM_ATTEMPTS: i32 = 6;
+const MAXIMUM_CONFLICTS: usize = 3;
 const FIRST_RETRY: Duration = Duration::from_secs(15);
 
 #[derive(Clone)]
@@ -73,7 +74,7 @@ impl SyncService {
         }
         if let Some(write) = self.store.claim_write().await? {
             match self.write(&write).await {
-                Ok(()) => self.store.finish_write(&write, None).await?,
+                Ok(status) => self.store.finish_write(&write, status, None).await?,
                 Err(error) => {
                     let message = error.to_string();
                     match retry_delay(&error, write.attempts) {
@@ -81,7 +82,12 @@ impl SyncService {
                             tracing::info!(run = %write.run_id, ?delay, %error, "waiting to write");
                             self.store.postpone_writes(&write, delay, &message).await?;
                         }
-                        None => self.store.finish_write(&write, Some(&message)).await?,
+                        None => {
+                            let status = WriteStatus::Failed;
+                            self.store
+                                .finish_write(&write, status, Some(&message))
+                                .await?;
+                        }
                     }
                 }
             }
@@ -109,24 +115,32 @@ impl SyncService {
         Ok(watched.plan(&destinations))
     }
 
-    async fn write(&self, write: &Write) -> Result<(), Error> {
-        let Change {
-            destination: item,
-            fields,
-            ..
-        } = &write.change;
+    async fn write(&self, write: &Write) -> Result<WriteStatus, Error> {
         let run = self.store.run(write.run_id).await?;
         let destination = self.catalog.source(run.route.destination).await?;
-        let item = self
-            .connections
-            .write(
-                destination.connection_id,
-                destination.key,
-                item.key.clone(),
-                fields.clone(),
-            )
-            .await?;
-        Ok(self.catalog.record(destination.id, &item).await?)
+        let mut change = write.change.clone();
+        for _ in 0..MAXIMUM_CONFLICTS {
+            let outcome = self
+                .connections
+                .write(destination.connection_id, destination.key.clone(), &change)
+                .await?;
+            let (item, status) = match outcome {
+                WriteOutcome::Applied(item) => (item, Some(WriteStatus::Applied)),
+                WriteOutcome::Unchanged(item) => (item, Some(WriteStatus::Unchanged)),
+                WriteOutcome::Conflicted(item) => (item, None),
+            };
+            self.catalog.record(destination.id, &item).await?;
+            if let Some(status) = status {
+                return Ok(status);
+            }
+            // The item changed after the comparison. Only what it still lacks is written.
+            change.fields.retain(|value| !item.has_reached(value));
+            if change.fields.is_empty() {
+                return Ok(WriteStatus::Unchanged);
+            }
+            change.destination = item;
+        }
+        Err(Error::InvalidProviderData("the item keeps changing"))
     }
 }
 

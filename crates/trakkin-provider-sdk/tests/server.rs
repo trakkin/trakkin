@@ -7,7 +7,7 @@ use tonic::{
 };
 use trakkin_provider_sdk::{
     ClientError, ConfigurationField, ConfigurationValue, Failure, FailureKind, Item, ItemPage,
-    LaunchToken, LibraryProvider, ProviderControl, Source, control, library, serve_provider,
+    LaunchToken, LibraryProvider, ProviderControl, Source, Write, control, library, serve_provider,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -140,7 +140,7 @@ async fn a_connection_opens_with_the_settings_it_describes() {
     }
     assert_eq!(titles, ["Paprika", "Perfect Blue"]);
 
-    let error = library.write(source.clone(), "paprika".to_owned(), Vec::new());
+    let error = library.write(source.clone(), Write::default());
     assert_eq!(
         failure(error.await.unwrap_err()).kind,
         FailureKind::Unsupported

@@ -5,8 +5,9 @@ use std::sync::Arc;
 use tonic::{Request, Response, Status};
 
 pub use crate::wire::trakkin::library::v1::{
-    ContentAddress, CounterAddress, Extent, Field, FieldValue, Item, ItemPage, State, Value,
-    content_address, field, library_service_server::LibraryServiceServer, value,
+    ContentAddress, CounterAddress, Extent, Field, FieldValue, Item, ItemPage, State, Value, Write,
+    WriteResult, content_address, field, library_service_server::LibraryServiceServer, value,
+    write_result,
 };
 use crate::{
     common::Failure,
@@ -30,8 +31,8 @@ pub trait LibraryProvider: Send + Sync + 'static {
         Ok(Vec::new())
     }
 
-    // Returns the item as it is after the write.
-    async fn write(&self, _source: &str, _item: &str, _: Vec<FieldValue>) -> Result<Item, Failure> {
+    // Changes nothing when the item no longer has the expected revision.
+    async fn write(&self, _source: &str, _write: Write) -> Result<WriteResult, Failure> {
         Err(Failure::unsupported())
     }
 }
@@ -80,6 +81,39 @@ impl FieldValue {
     }
 }
 
+impl WriteResult {
+    pub fn applied(item: Item) -> Self {
+        Self {
+            outcome: Some(write_result::Outcome::Applied(item)),
+        }
+    }
+
+    pub fn unchanged(item: Item) -> Self {
+        Self {
+            outcome: Some(write_result::Outcome::Unchanged(item)),
+        }
+    }
+
+    pub fn conflicted(item: Item) -> Self {
+        Self {
+            outcome: Some(write_result::Outcome::Conflicted(item)),
+        }
+    }
+
+    pub fn rejected(failure: Failure) -> Self {
+        Self {
+            outcome: Some(write_result::Outcome::Rejected(failure.into())),
+        }
+    }
+
+    // The request was sent, but nothing says whether it arrived.
+    pub fn uncertain(failure: Failure) -> Self {
+        Self {
+            outcome: Some(write_result::Outcome::Uncertain(failure.into())),
+        }
+    }
+}
+
 pub(crate) struct Service<T>(pub(crate) Arc<T>);
 
 #[tonic::async_trait]
@@ -107,12 +141,8 @@ impl<T: LibraryProvider> LibraryService for Service<T> {
         &self,
         request: Request<WriteRequest>,
     ) -> Result<Response<WriteResponse>, Status> {
-        let WriteRequest {
-            source,
-            item,
-            fields,
-        } = request.into_inner();
-        let item = self.0.write(&source, &item, fields).await;
-        respond!(WriteResponse, write_response, item)
+        let WriteRequest { source, write } = request.into_inner();
+        let result = self.0.write(&source, write.unwrap_or_default()).await;
+        respond!(WriteResponse, write_response, result)
     }
 }

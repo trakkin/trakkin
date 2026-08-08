@@ -181,6 +181,7 @@ export const WriteStatus = {
   queued: "queued",
   writing: "writing",
   applied: "applied",
+  unchanged: "unchanged",
   failed: "failed",
   cancelled: "cancelled",
 } as const;

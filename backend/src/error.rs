@@ -1,6 +1,6 @@
 use std::{io, time::Duration};
 
-use trakkin_provider_sdk::{ClientError, FailureKind};
+use trakkin_provider_sdk::{ClientError, Failure, FailureKind};
 
 use crate::{
     mappings::MappingError,
@@ -32,12 +32,16 @@ pub enum Error {
     InvalidProviderData(&'static str),
     #[error(transparent)]
     Provider(#[from] ClientError),
+    #[error("nothing confirms the write: {0}")]
+    UncertainWrite(Failure),
 }
 
 impl Error {
     pub fn is_temporary(&self) -> bool {
         match self {
-            Self::ProviderStart(_) | Self::Provider(ClientError::Transport(_)) => true,
+            Self::ProviderStart(_)
+            | Self::Provider(ClientError::Transport(_))
+            | Self::UncertainWrite(_) => true,
             Self::Provider(ClientError::Provider(failure)) => matches!(
                 failure.kind,
                 FailureKind::RateLimited | FailureKind::Unavailable
@@ -48,7 +52,9 @@ impl Error {
 
     pub fn retry_after(&self) -> Option<Duration> {
         match self {
-            Self::Provider(ClientError::Provider(failure)) => failure.retry.delay(),
+            Self::Provider(ClientError::Provider(failure)) | Self::UncertainWrite(failure) => {
+                failure.retry.delay()
+            }
             _ => None,
         }
     }
@@ -74,17 +80,19 @@ impl Error {
             Self::ProviderStart(_) => "provider_unavailable",
             Self::InvalidProviderData(_) => "invalid_provider_data",
             Self::Provider(ClientError::Transport(_)) => "provider_unavailable",
-            Self::Provider(ClientError::Provider(failure)) => match failure.kind {
-                FailureKind::InvalidInput => "provider_rejected_input",
-                FailureKind::Authentication => "provider_authentication_failed",
-                FailureKind::Permission => "provider_permission_denied",
-                FailureKind::RateLimited => "provider_rate_limited",
-                FailureKind::Unavailable => "provider_unavailable",
-                FailureKind::Unsupported => "provider_unsupported",
-                FailureKind::Conflict => "provider_conflict",
-                FailureKind::InvalidData => "invalid_provider_data",
-                FailureKind::Internal | FailureKind::Unspecified => "provider_error",
-            },
+            Self::Provider(ClientError::Provider(failure)) | Self::UncertainWrite(failure) => {
+                match failure.kind {
+                    FailureKind::InvalidInput => "provider_rejected_input",
+                    FailureKind::Authentication => "provider_authentication_failed",
+                    FailureKind::Permission => "provider_permission_denied",
+                    FailureKind::RateLimited => "provider_rate_limited",
+                    FailureKind::Unavailable => "provider_unavailable",
+                    FailureKind::Unsupported => "provider_unsupported",
+                    FailureKind::Conflict => "provider_conflict",
+                    FailureKind::InvalidData => "invalid_provider_data",
+                    FailureKind::Internal | FailureKind::Unspecified => "provider_error",
+                }
+            }
         }
     }
 }

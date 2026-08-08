@@ -223,6 +223,32 @@ async fn watched_episodes_become_progress() {
 }
 
 #[tokio::test]
+async fn progress_never_goes_back() {
+    let app = App::start().await;
+    let shows = r#"sources.Shows = [{ title = "Mononoke", references = ["a://1"], episodes = 12, progress = 5 }]"#;
+    let source = app.connect("Source", shows).await;
+    let source = app.source(&source, "Shows").await;
+    for (progress, status, expected) in [(3, "applied", 5), (7, "unchanged", 7)] {
+        let contents = shows.replace("progress = 5", "progress = 1");
+        let meanwhile = format!(
+            r#"meanwhile = [{{ title = "Mononoke", references = ["a://1"], episodes = 12, progress = {progress}, revision = 4 }}]"#
+        );
+        let connection = app
+            .connect(status, &format!("{contents}\n{meanwhile}"))
+            .await;
+        let destination = app.source(&connection, "Shows").await;
+        let run = app.compare(&source, &destination).await;
+        let run = app.apply(&run).await;
+        assert_eq!(run["status"], "completed");
+        assert_eq!(app.run_detail(&run, "writes").await[0]["status"], status);
+        let (_, page) = app
+            .get(&format!("/api/v1/sources/{destination}/items"))
+            .await;
+        assert_eq!(page["items"][0]["fields"][1]["value"]["value"], expected);
+    }
+}
+
+#[tokio::test]
 async fn a_library_that_was_never_read_cannot_be_compared() {
     let app = App::start().await;
     let empty = app.connect("Empty", "sources.Films = []").await;

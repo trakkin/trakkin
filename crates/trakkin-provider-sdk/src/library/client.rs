@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use tonic::transport::Channel;
 
-use super::{FieldValue, Item, ItemPage};
+use super::{Item, ItemPage, Write, WriteResult};
 use crate::{
     LaunchToken,
     common::ClientError,
@@ -62,17 +62,15 @@ impl Client {
     pub async fn write(
         &mut self,
         source: String,
-        item: String,
-        fields: Vec<FieldValue>,
-    ) -> Result<Item, ClientError> {
+        write: Write,
+    ) -> Result<WriteResult, ClientError> {
         call!(
             self,
             write,
             write_response,
             WriteRequest {
                 source,
-                item,
-                fields
+                write: Some(write),
             }
         )
     }
