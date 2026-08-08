@@ -110,6 +110,10 @@ export interface RenameConnectionRequest {
   displayName: string;
 }
 
+export interface ReviewRequest {
+  include: boolean;
+}
+
 export interface Route {
   destination: string;
   source: string;
@@ -182,6 +186,7 @@ export const WriteStatus = {
   writing: "writing",
   applied: "applied",
   unchanged: "unchanged",
+  skipped: "skipped",
   failed: "failed",
   cancelled: "cancelled",
 } as const;
@@ -540,5 +545,26 @@ export const listWrites = async (id: string, options?: RequestInit): Promise<Wri
   return generatedFetch<WriteResponse[]>(getListWritesUrl(id), {
     ...options,
     method: "GET",
+  });
+};
+
+export const getReviewWriteUrl = (id: string, writeId: string) => {
+  return `/api/v1/sync/runs/${encodeURIComponent(String(id))}/writes/${encodeURIComponent(String(writeId))}`;
+};
+
+/**
+ * @summary Keep or leave out a change
+ */
+export const reviewWrite = async (
+  id: string,
+  writeId: string,
+  reviewRequest: ReviewRequest,
+  options?: RequestInit,
+): Promise<WriteResponse> => {
+  return generatedFetch<WriteResponse>(getReviewWriteUrl(id, writeId), {
+    ...options,
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(reviewRequest),
   });
 };

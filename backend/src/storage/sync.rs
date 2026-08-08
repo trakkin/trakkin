@@ -21,6 +21,8 @@ pub enum SyncStoreError {
     RunNotFound,
     #[error("the run is not waiting for a review")]
     NotAwaitingReview,
+    #[error("the run has no such change")]
+    WriteNotFound,
 }
 
 #[derive(Debug, FromRow)]
@@ -81,6 +83,7 @@ pub enum WriteStatus {
     Writing,
     Applied,
     Unchanged,
+    Skipped,
     Failed,
     Cancelled,
 }
@@ -160,12 +163,48 @@ WHERE id = $1 AND status = 'awaiting_review'
         if updated.rows_affected() == 0 {
             return Err(SyncStoreError::NotAwaitingReview);
         }
-        sqlx::query("UPDATE sync_writes SET status = 'queued' WHERE run_id = $1")
-            .bind(run)
-            .execute(&mut *transaction)
-            .await?;
+        sqlx::query(
+            r#"
+UPDATE sync_writes
+SET status = 'queued'
+WHERE run_id = $1 AND status = 'review'
+"#,
+        )
+        .bind(run)
+        .execute(&mut *transaction)
+        .await?;
         transaction.commit().await?;
         self.run(run).await
+    }
+
+    pub async fn include(
+        &self,
+        run: Uuid,
+        write: Uuid,
+        include: bool,
+    ) -> Result<Write, SyncStoreError> {
+        if self.run(run).await?.status != RunStatus::AwaitingReview {
+            return Err(SyncStoreError::NotAwaitingReview);
+        }
+        let status = if include {
+            WriteStatus::Review
+        } else {
+            WriteStatus::Skipped
+        };
+        sqlx::query_as(
+            r#"
+UPDATE sync_writes
+SET status = $3
+WHERE id = $2 AND run_id = $1 AND status IN ('review', 'skipped')
+RETURNING id, run_id, document, status, attempts, next_attempt_at, error
+"#,
+        )
+        .bind(run)
+        .bind(write)
+        .bind(status)
+        .fetch_optional(&self.0)
+        .await?
+        .ok_or(SyncStoreError::WriteNotFound)
     }
 
     // A write that has already been sent is allowed to finish.
@@ -408,7 +447,7 @@ SELECT
     || ' · ' || source.display_name AS source_name,
     destination_connection.display_name
     || ' · ' || destination.display_name AS destination_name,
-    count(sync_write.id) AS changes,
+    count(*) FILTER (WHERE sync_write.status <> 'skipped') AS changes,
     count(*) FILTER (WHERE sync_write.status = 'applied') AS applied,
     count(*) FILTER (WHERE sync_write.status = 'failed') AS failed
 FROM sync_runs run

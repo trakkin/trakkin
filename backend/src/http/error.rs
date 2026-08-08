@@ -62,7 +62,9 @@ impl IntoResponse for Error {
             Self::ProviderNotFound(_)
             | Self::Connection(ConnectionPersistenceError::ConnectionNotFound)
             | Self::Catalog(CatalogError::SourceNotFound | CatalogError::ItemNotFound)
-            | Self::Sync(SyncStoreError::RunNotFound) => StatusCode::NOT_FOUND,
+            | Self::Sync(SyncStoreError::RunNotFound | SyncStoreError::WriteNotFound) => {
+                StatusCode::NOT_FOUND
+            }
             Self::Connection(_)
             | Self::Catalog(CatalogError::Database(_))
             | Self::Sync(SyncStoreError::Database(_))

@@ -26,6 +26,7 @@ use crate::http::routes::{connections, providers, sources, sync};
         sync::start_run,
         sync::get_run,
         sync::list_writes,
+        sync::review_write,
         sync::list_unmatched,
         sync::apply_run,
         sync::cancel_run,

@@ -6,6 +6,7 @@ import {
   getRun,
   listUnmatched,
   listWrites,
+  reviewWrite,
   type RunResponse,
   type Unmatched,
   type WriteResponse,
@@ -52,6 +53,14 @@ async function update(action: () => Promise<RunResponse>) {
   }
 }
 
+async function review(id: string, include: boolean) {
+  await update(async () => {
+    const reviewed = await reviewWrite(params.run, id, { include });
+    writes = writes.map((write) => (write.id === id ? reviewed : write));
+    return getRun(params.run);
+  });
+}
+
 function origin({ contributors, destination }: WriteResponse) {
   if (contributors.length > 1) return `from ${contributors.length} items`;
   const [item] = contributors;
@@ -74,7 +83,10 @@ function origin({ contributors, destination }: WriteResponse) {
     </div>
     <div class="flex gap-3">
       {#if run.status === "awaiting_review"}
-        <Button onclick={() => update(() => applyRun(params.run))}>Apply</Button>
+        <Button
+          disabled={!run.changes}
+          onclick={() => update(() => applyRun(params.run))}>Apply {run.changes}</Button
+        >
       {/if}
       {#if !run.finishedAt}
         <Button onclick={() => update(() => cancelRun(params.run))}>Cancel</Button>
@@ -94,7 +106,19 @@ function origin({ contributors, destination }: WriteResponse) {
               {write.fields.map(describe).join(", ")}
               <span class="text-muted">{origin(write)}</span>
             </span>
-            <span class="text-muted">{writeStatus[write.status]}</span>
+            {#if run.status === "awaiting_review"}
+              <label class="flex items-center gap-2 text-muted">
+                <input
+                  type="checkbox"
+                  checked={write.status === "review"}
+                  onchange={({ currentTarget }) => review(write.id, currentTarget.checked)}
+                  class="accent-accent"
+                />
+                Include
+              </label>
+            {:else}
+              <span class="text-muted">{writeStatus[write.status]}</span>
+            {/if}
           </div>
           {#if write.error}<p class="text-danger">{write.error}</p>{/if}
         </li>

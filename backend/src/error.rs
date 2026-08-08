@@ -70,6 +70,7 @@ impl Error {
             Self::Catalog(CatalogError::NotScanned(_)) => "source_not_scanned",
             Self::Catalog(CatalogError::Invalid(_)) => "invalid_request",
             Self::Sync(SyncStoreError::RunNotFound) => "run_not_found",
+            Self::Sync(SyncStoreError::WriteNotFound) => "write_not_found",
             Self::Sync(SyncStoreError::NotAwaitingReview) => "run_not_awaiting_review",
             Self::Connection(_)
             | Self::Catalog(CatalogError::Database(_))

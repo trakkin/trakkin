@@ -4,7 +4,7 @@ use axum::{
     Json, Router,
     extract::{Path, State},
     http::StatusCode,
-    routing::{get, post},
+    routing::{get, patch, post},
 };
 use uuid::Uuid;
 
@@ -12,7 +12,7 @@ use crate::{
     Application,
     error::Error,
     http::{
-        dto::sync::{RunResponse, WriteResponse},
+        dto::sync::{ReviewRequest, RunResponse, WriteResponse},
         error::ErrorResponse,
     },
     models::sync::{Route, Unmatched},
@@ -23,6 +23,10 @@ pub(super) fn router() -> Router<Arc<Application>> {
         .route("/api/v1/sync/runs", get(list_runs).post(start_run))
         .route("/api/v1/sync/runs/{id}", get(get_run))
         .route("/api/v1/sync/runs/{id}/writes", get(list_writes))
+        .route(
+            "/api/v1/sync/runs/{id}/writes/{write_id}",
+            patch(review_write),
+        )
         .route("/api/v1/sync/runs/{id}/unmatched", get(list_unmatched))
         .route("/api/v1/sync/runs/{id}/apply", post(apply_run))
         .route("/api/v1/sync/runs/{id}/cancel", post(cancel_run))
@@ -94,6 +98,32 @@ pub(in crate::http) async fn list_writes(
 ) -> Result<Json<Vec<WriteResponse>>, Error> {
     let writes = application.sync.store.writes(id).await?;
     Ok(Json(writes.into_iter().map(Into::into).collect()))
+}
+
+#[utoipa::path(
+    patch, path = "/api/v1/sync/runs/{id}/writes/{write_id}",
+    tag = "synchronization",
+    summary = "Keep or leave out a change",
+    params(
+        ("id" = Uuid, Path, description = "ID of the run."),
+        ("write_id" = Uuid, Path, description = "ID of the write.")
+    ),
+    request_body = ReviewRequest,
+    responses(
+        (status = 200, description = "The write.", body = WriteResponse),
+        (status = 404, description = "The run or write does not exist.", body = ErrorResponse),
+        (status = 409, description = "The run is not waiting for a review.", body = ErrorResponse)
+    )
+)]
+pub(in crate::http) async fn review_write(
+    State(application): State<Arc<Application>>,
+    Path((id, write_id)): Path<(Uuid, Uuid)>,
+    Json(request): Json<ReviewRequest>,
+) -> Result<Json<WriteResponse>, Error> {
+    let store = &application.sync.store;
+    Ok(Json(
+        store.include(id, write_id, request.include).await?.into(),
+    ))
 }
 
 #[utoipa::path(

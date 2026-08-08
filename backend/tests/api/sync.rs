@@ -223,6 +223,39 @@ async fn watched_episodes_become_progress() {
 }
 
 #[tokio::test]
+async fn a_change_can_be_left_out() {
+    let app = App::start().await;
+    let watched = r#"sources.Films = [
+        { title = "Paprika", references = ["a://1"], completed = true },
+        { title = "Perfect Blue", references = ["a://2"], completed = true },
+    ]"#;
+    let source = app.connect("Source", watched).await;
+    let tracker = app
+        .connect("Tracker", &watched.replace(", completed = true", ""))
+        .await;
+    let source = app.source(&source, "Films").await;
+    let destination = app.source(&tracker, "Films").await;
+
+    let run = app.compare(&source, &destination).await;
+    let writes = app.run_detail(&run, "writes").await;
+    let write = format!(
+        "/api/v1/sync/runs/{}/writes/{}",
+        run["id"].as_str().unwrap(),
+        writes[0]["id"].as_str().unwrap()
+    );
+    let (status, skipped) = app.patch(&write, &json!({ "include": false })).await;
+    assert_eq!((status, &skipped["status"]), (200, &json!("skipped")));
+
+    let run = app.apply(&run).await;
+    assert_eq!((&run["changes"], &run["applied"]), (&json!(1), &json!(1)));
+    let (status, body) = app.patch(&write, &json!({ "include": true })).await;
+    assert_eq!(
+        (status, &body["code"]),
+        (409, &json!("run_not_awaiting_review"))
+    );
+}
+
+#[tokio::test]
 async fn progress_never_goes_back() {
     let app = App::start().await;
     let shows = r#"sources.Shows = [{ title = "Mononoke", references = ["a://1"], episodes = 12, progress = 5 }]"#;

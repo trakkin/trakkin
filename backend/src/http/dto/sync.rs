@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use time::{OffsetDateTime, serde::rfc3339};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -46,6 +46,13 @@ pub(in crate::http) struct WriteResponse {
     #[serde(with = "rfc3339")]
     next_attempt_at: OffsetDateTime,
     error: Option<String>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(in crate::http) struct ReviewRequest {
+    #[doc = "Whether the run writes this change."]
+    pub(in crate::http) include: bool,
 }
 
 impl From<Run> for RunResponse {
