@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::time::sleep;
 use tower::ServiceExt;
-use trakkin::{Application, http};
+use trakkin::{Application, Configuration, http};
 
 pub struct App {
     router: Router,
@@ -29,9 +29,13 @@ impl App {
         let provider_directory = data_directory.path().join("providers");
         fs::create_dir(&provider_directory).unwrap();
         symlink(fixture, provider_directory.join("trakkin-provider-fixture")).unwrap();
-        let application = Application::start(data_directory.path().to_owned(), provider_directory)
-            .await
-            .unwrap();
+        let application = Application::start(Configuration {
+            data_directory: data_directory.path().to_owned(),
+            database_url: None,
+            provider_directory,
+        })
+        .await
+        .unwrap();
         Self {
             router: http::router(Arc::new(application)),
             data_directory,

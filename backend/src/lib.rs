@@ -17,12 +17,23 @@ pub struct Application {
     workers: [tokio::task::JoinHandle<()>; 2],
 }
 
+pub struct Configuration {
+    pub data_directory: std::path::PathBuf,
+    pub database_url: Option<String>,
+    pub provider_directory: std::path::PathBuf,
+}
+
 impl Application {
-    pub async fn start(
-        data_directory: std::path::PathBuf,
-        provider_directory: std::path::PathBuf,
-    ) -> Result<Self, error::Error> {
-        let database = storage::database::DatabaseRuntime::start(&data_directory).await?;
+    pub async fn start(configuration: Configuration) -> Result<Self, error::Error> {
+        let Configuration {
+            data_directory,
+            database_url,
+            provider_directory,
+        } = configuration;
+        let database = match database_url {
+            Some(url) => storage::database::DatabaseRuntime::connect(&url).await?,
+            None => storage::database::DatabaseRuntime::start(&data_directory).await?,
+        };
         let master_key = files::load_or_create_secret(&data_directory.join("master.key"))
             .map_err(storage::database::DatabaseError::from)?;
         let connections = std::sync::Arc::new(services::connections::ConnectionService::new(
