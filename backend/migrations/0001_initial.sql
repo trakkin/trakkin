@@ -62,6 +62,12 @@ CREATE INDEX catalog_items_browse ON catalog_items (
     source_id, parent_key, sort_order, title, item_key
 );
 
+CREATE TABLE catalog_sightings (
+    scan_id UUID NOT NULL REFERENCES catalog_scans (id) ON DELETE CASCADE,
+    item_key TEXT NOT NULL,
+    PRIMARY KEY (scan_id, item_key)
+);
+
 CREATE TABLE sync_runs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,

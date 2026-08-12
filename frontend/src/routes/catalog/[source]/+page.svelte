@@ -129,7 +129,7 @@ const refresh = () => run(async () => void (scan = await startScan(params.source
     <h1 class="text-xl font-semibold">{item?.title ?? name}</h1>
     <p class="text-muted">
       {#if scanning}
-        Reading the library&hellip;
+        Reading the library, {scan?.itemCount} items so far&hellip;
       {:else if scan?.finishedAt && !scan.error}
         {item ? "Read" : `${scan.itemCount} items, read`} {new Date(scan.finishedAt).toLocaleString()}
       {/if}

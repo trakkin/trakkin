@@ -309,32 +309,68 @@ WHERE status = 'running'
         Ok(())
     }
 
-    pub async fn complete(&self, scan: &Scan, items: &[Item]) -> Result<(), CatalogError> {
+    pub async fn record_page(&self, scan: &Scan, items: &[Item]) -> Result<(), CatalogError> {
         let mut transaction = self.0.begin().await?;
+        put_items(&mut transaction, scan.source_id, items, scan.started_at).await?;
         let keys: Vec<_> = items.iter().map(|item| item.key.as_str()).collect();
         sqlx::query(
             r#"
-DELETE FROM catalog_items
-WHERE source_id = $1 AND item_key <> ALL($2) AND observed_at < $3
+INSERT INTO catalog_sightings (scan_id, item_key)
+SELECT $1 AS scan_id, item_key
+FROM unnest($2::text[]) AS item_key
+ON CONFLICT DO NOTHING
 "#,
         )
-        .bind(scan.source_id)
+        .bind(scan.id)
         .bind(&keys)
-        .bind(scan.started_at)
         .execute(&mut *transaction)
         .await?;
-        put_items(&mut transaction, scan.source_id, items, scan.started_at).await?;
         sqlx::query(
             r#"
 UPDATE catalog_scans
-SET status = 'complete', item_count = $2, finished_at = current_timestamp
+SET item_count = (SELECT count(*) FROM catalog_sightings WHERE scan_id = $1)
 WHERE id = $1
 "#,
         )
         .bind(scan.id)
-        .bind(i32::try_from(items.len()).unwrap_or(i32::MAX))
         .execute(&mut *transaction)
         .await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    // Only a scan that saw the whole library knows what was removed from it.
+    pub async fn complete(&self, scan: &Scan) -> Result<(), CatalogError> {
+        let mut transaction = self.0.begin().await?;
+        sqlx::query(
+            r#"
+DELETE FROM catalog_items item
+WHERE
+    item.source_id = $1
+    AND item.observed_at < $3
+    AND NOT EXISTS (
+        SELECT 1
+        FROM catalog_sightings sighting
+        WHERE sighting.scan_id = $2 AND sighting.item_key = item.item_key
+    )
+"#,
+        )
+        .bind(scan.source_id)
+        .bind(scan.id)
+        .bind(scan.started_at)
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"
+UPDATE catalog_scans
+SET status = 'complete', finished_at = current_timestamp
+WHERE id = $1
+"#,
+        )
+        .bind(scan.id)
+        .execute(&mut *transaction)
+        .await?;
+        forget_sightings(&mut transaction, scan.id).await?;
         transaction.commit().await?;
         Ok(())
     }
@@ -346,6 +382,7 @@ WHERE id = $1
     }
 
     pub async fn fail(&self, scan: &Scan, error: &str) -> Result<(), CatalogError> {
+        let mut transaction = self.0.begin().await?;
         sqlx::query(
             r#"
 UPDATE catalog_scans
@@ -355,10 +392,20 @@ WHERE id = $1
         )
         .bind(scan.id)
         .bind(error)
-        .execute(&self.0)
+        .execute(&mut *transaction)
         .await?;
+        forget_sightings(&mut transaction, scan.id).await?;
+        transaction.commit().await?;
         Ok(())
     }
+}
+
+async fn forget_sightings(db: &mut PgConnection, scan: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM catalog_sightings WHERE scan_id = $1")
+        .bind(scan)
+        .execute(db)
+        .await?;
+    Ok(())
 }
 
 // A scan can take minutes. Items written since it started are newer than what it read.
@@ -373,7 +420,7 @@ async fn put_items(
 INSERT INTO catalog_items (
     source_id, item_key, parent_key, sort_order, title, document
 )
-SELECT
+SELECT DISTINCT ON (item.key)
     $1 AS source_id,
     item.key,
     item.parent,

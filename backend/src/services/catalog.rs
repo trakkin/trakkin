@@ -1,8 +1,4 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use tokio::sync::Notify;
 use trakkin_provider_sdk::ClientError;
@@ -46,23 +42,22 @@ impl CatalogService {
             return Ok(false);
         };
         match self.read(&scan).await {
-            Ok(items) => self.store.complete(&scan, &items).await?,
+            Ok(()) => self.store.complete(&scan).await?,
             Err(error) => self.store.fail(&scan, &error.to_string()).await?,
         }
         Ok(true)
     }
 
-    async fn read(&self, scan: &Scan) -> Result<Vec<Item>, Error> {
+    async fn read(&self, scan: &Scan) -> Result<(), Error> {
         let source = self.store.source(scan.source_id).await?;
-        let mut items = BTreeMap::new();
         let mut cursors = BTreeSet::new();
         let mut cursor = None;
         loop {
-            let (page, next) = self.read_page(&source, cursor).await?;
-            items.extend(page.into_iter().map(|item| (item.key.clone(), item)));
+            let (items, next) = self.read_page(&source, cursor).await?;
+            self.store.record_page(scan, &items).await?;
             cursor = next;
             match &cursor {
-                None => return Ok(items.into_values().collect()),
+                None => return Ok(()),
                 Some(cursor) if !cursors.insert(cursor.clone()) => {
                     return Err(Error::InvalidProviderData("the provider repeated a page"));
                 }
