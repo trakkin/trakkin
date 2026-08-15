@@ -192,6 +192,7 @@ export const WriteStatus = {
 } as const;
 
 export interface WriteResponse {
+  ancestors: string[];
   attempts: number;
   contributors: Contributor[];
   destination: ItemResponse;

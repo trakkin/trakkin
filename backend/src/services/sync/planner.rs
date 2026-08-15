@@ -44,6 +44,8 @@ impl<'a> Watched<'a> {
     }
 
     pub fn plan(&self, destinations: &[Item]) -> Plan {
+        let keys = destinations.iter().map(|item| item.key.as_str());
+        let by_key: BTreeMap<_, _> = keys.zip(destinations).collect();
         let mut matched = BTreeSet::new();
         let mut changes = Vec::new();
         for destination in destinations {
@@ -88,6 +90,7 @@ impl<'a> Watched<'a> {
             if !fields.is_empty() {
                 changes.push(Change {
                     destination: destination.clone(),
+                    ancestors: ancestors(&by_key, destination),
                     fields,
                     contributors: contributors
                         .into_iter()
@@ -140,6 +143,20 @@ impl<'a> Watched<'a> {
         });
         unmatched.collect()
     }
+}
+
+// The titles that contain an item, outermost first.
+fn ancestors<'a>(by_key: &BTreeMap<&'a str, &'a Item>, mut item: &'a Item) -> Vec<String> {
+    let mut titles = Vec::new();
+    let mut seen = BTreeSet::from([item.key.as_str()]);
+    while let Some(parent) = item.parent.as_deref().and_then(|key| by_key.get(key))
+        && seen.insert(&parent.key)
+    {
+        titles.push(parent.title.clone());
+        item = parent;
+    }
+    titles.reverse();
+    titles
 }
 
 fn completed_addresses(item: &Item) -> Vec<Selection> {
@@ -310,16 +327,24 @@ mod tests {
             "a://1 :: episode(season=1, episode=1..3) <=> b://1 :: episode(episode=1..3)",
         )
         .unwrap();
-        let destinations = [1, 2, 3].map(|number| Item {
+        let mut destinations = vec![Item {
+            key: "show".to_owned(),
+            title: "Show".to_owned(),
+            ..Default::default()
+        }];
+        destinations.extend([1, 2, 3].map(|number| Item {
             state: None,
             ..episode(1, number)
-        });
+        }));
         let plan = Watched::new(&[counter("first", "b://1", 2, 3)], &mappings).plan(&destinations);
         let changes: Vec<_> = plan
             .changes
             .iter()
-            .map(|change| change.destination.key.as_str())
+            .map(|change| (change.destination.key.as_str(), change.ancestors.join(" ")))
             .collect();
-        assert_eq!(changes, ["1-1", "1-2"]);
+        assert_eq!(
+            changes,
+            [("1-1", "Show".to_owned()), ("1-2", "Show".to_owned())]
+        );
     }
 }

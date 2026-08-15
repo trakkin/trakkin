@@ -38,6 +38,8 @@ pub(in crate::http) struct RunLibraryResponse {
 pub(in crate::http) struct WriteResponse {
     id: Uuid,
     destination: ItemResponse,
+    #[doc = "Titles that contain the item, outermost first."]
+    ancestors: Vec<String>,
     fields: Vec<FieldValue>,
     #[doc = "Items that the change was decided from."]
     contributors: Vec<Contributor>,
@@ -83,6 +85,7 @@ impl From<Write> for WriteResponse {
         Self {
             id: write.id,
             destination: write.change.destination.into(),
+            ancestors: write.change.ancestors,
             fields: write.change.fields,
             contributors: write.change.contributors,
             status: write.status,

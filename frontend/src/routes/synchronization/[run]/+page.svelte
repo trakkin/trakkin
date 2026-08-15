@@ -102,7 +102,9 @@ function origin({ contributors, destination }: WriteResponse) {
         <li class="px-4 py-3">
           <div class="flex flex-wrap items-baseline justify-between gap-3">
             <span>
-              Set <strong class="font-medium">{write.destination.title}</strong> to
+              Set
+              {#if write.ancestors.length}<span class="text-muted">{write.ancestors.join(" / ")} /</span>{/if}
+              <strong class="font-medium">{write.destination.title}</strong> to
               {write.fields.map(describe).join(", ")}
               <span class="text-muted">{origin(write)}</span>
             </span>

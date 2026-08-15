@@ -23,6 +23,7 @@ pub struct Plan {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Change {
     pub destination: Item,
+    pub ancestors: Vec<String>,
     pub fields: Vec<FieldValue>,
     pub contributors: Vec<Contributor>,
 }
