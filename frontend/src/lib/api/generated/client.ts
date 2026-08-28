@@ -217,7 +217,9 @@ export const getListConnectionsUrl = () => {
 /**
  * @summary List connections
  */
-export const listConnections = async (options?: RequestInit): Promise<ConnectionResponse[]> => {
+export const listConnections = async (
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ConnectionResponse[]> => {
   return generatedFetch<ConnectionResponse[]>(getListConnectionsUrl(), {
     ...options,
     method: "GET",
@@ -233,12 +235,18 @@ export const getCreateConnectionUrl = () => {
  */
 export const createConnection = async (
   createConnectionRequest: CreateConnectionRequest,
-  options?: RequestInit,
+  options?: Parameters<typeof generatedFetch>[1],
 ): Promise<ConnectionResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Array.isArray(h)) return Object.fromEntries(h);
+    return h;
+  };
   return generatedFetch<ConnectionResponse>(getCreateConnectionUrl(), {
     ...options,
     method: "POST",
-    headers: { "Content-Type": "application/json", ...options?.headers },
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(createConnectionRequest),
   });
 };
@@ -250,7 +258,7 @@ export const getDeleteConnectionUrl = (id: string) => {
 /**
  * @summary Remove a connection
  */
-export const deleteConnection = async (id: string, options?: RequestInit): Promise<void> => {
+export const deleteConnection = async (id: string, options?: Parameters<typeof generatedFetch>[1]): Promise<void> => {
   return generatedFetch<void>(getDeleteConnectionUrl(id), {
     ...options,
     method: "DELETE",
@@ -267,12 +275,18 @@ export const getRenameConnectionUrl = (id: string) => {
 export const renameConnection = async (
   id: string,
   renameConnectionRequest: RenameConnectionRequest,
-  options?: RequestInit,
+  options?: Parameters<typeof generatedFetch>[1],
 ): Promise<ConnectionResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Array.isArray(h)) return Object.fromEntries(h);
+    return h;
+  };
   return generatedFetch<ConnectionResponse>(getRenameConnectionUrl(id), {
     ...options,
     method: "PATCH",
-    headers: { "Content-Type": "application/json", ...options?.headers },
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(renameConnectionRequest),
   });
 };
@@ -284,7 +298,10 @@ export const getGetConfigurationUrl = (id: string) => {
 /**
  * @summary Read the settings of a connection
  */
-export const getConfiguration = async (id: string, options?: RequestInit): Promise<ConnectionConfigurationResponse> => {
+export const getConfiguration = async (
+  id: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ConnectionConfigurationResponse> => {
   return generatedFetch<ConnectionConfigurationResponse>(getGetConfigurationUrl(id), {
     ...options,
     method: "GET",
@@ -301,12 +318,18 @@ export const getReconfigureConnectionUrl = (id: string) => {
 export const reconfigureConnection = async (
   id: string,
   reconfigureConnectionRequest: ReconfigureConnectionRequest,
-  options?: RequestInit,
+  options?: Parameters<typeof generatedFetch>[1],
 ): Promise<void> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Array.isArray(h)) return Object.fromEntries(h);
+    return h;
+  };
   return generatedFetch<void>(getReconfigureConnectionUrl(id), {
     ...options,
     method: "PUT",
-    headers: { "Content-Type": "application/json", ...options?.headers },
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(reconfigureConnectionRequest),
   });
 };
@@ -318,7 +341,10 @@ export const getDiscoverSourcesUrl = (id: string) => {
 /**
  * @summary Look for new libraries
  */
-export const discoverSources = async (id: string, options?: RequestInit): Promise<SourceResponse[]> => {
+export const discoverSources = async (
+  id: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<SourceResponse[]> => {
   return generatedFetch<SourceResponse[]>(getDiscoverSourcesUrl(id), {
     ...options,
     method: "POST",
@@ -332,7 +358,10 @@ export const getListSourcesUrl = (id: string) => {
 /**
  * @summary List the libraries of a connection
  */
-export const listSources = async (id: string, options?: RequestInit): Promise<SourceResponse[]> => {
+export const listSources = async (
+  id: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<SourceResponse[]> => {
   return generatedFetch<SourceResponse[]>(getListSourcesUrl(id), {
     ...options,
     method: "GET",
@@ -346,7 +375,7 @@ export const getListProvidersUrl = () => {
 /**
  * @summary List installed providers
  */
-export const listProviders = async (options?: RequestInit): Promise<ProviderResponse[]> => {
+export const listProviders = async (options?: Parameters<typeof generatedFetch>[1]): Promise<ProviderResponse[]> => {
   return generatedFetch<ProviderResponse[]>(getListProvidersUrl(), {
     ...options,
     method: "GET",
@@ -360,7 +389,10 @@ export const getDescribeProviderUrl = (id: string) => {
 /**
  * @summary Describe the settings a provider needs
  */
-export const describeProvider = async (id: string, options?: RequestInit): Promise<ConfigurationFieldResponse[]> => {
+export const describeProvider = async (
+  id: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ConfigurationFieldResponse[]> => {
   return generatedFetch<ConfigurationFieldResponse[]>(getDescribeProviderUrl(id), {
     ...options,
     method: "GET",
@@ -374,7 +406,10 @@ export const getGetSourceUrl = (id: string) => {
 /**
  * @summary Read a library
  */
-export const getSource = async (id: string, options?: RequestInit): Promise<SourceResponse> => {
+export const getSource = async (
+  id: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<SourceResponse> => {
   return generatedFetch<SourceResponse>(getGetSourceUrl(id), {
     ...options,
     method: "GET",
@@ -400,7 +435,11 @@ export const getListItemsUrl = (id: string, params?: ListItemsParams) => {
 /**
  * @summary Browse a library
  */
-export const listItems = async (id: string, params?: ListItemsParams, options?: RequestInit): Promise<PageResponse> => {
+export const listItems = async (
+  id: string,
+  params?: ListItemsParams,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<PageResponse> => {
   return generatedFetch<PageResponse>(getListItemsUrl(id, params), {
     ...options,
     method: "GET",
@@ -414,7 +453,11 @@ export const getGetItemUrl = (id: string, key: string) => {
 /**
  * @summary Read an item
  */
-export const getItem = async (id: string, key: string, options?: RequestInit): Promise<ItemDetailResponse> => {
+export const getItem = async (
+  id: string,
+  key: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ItemDetailResponse> => {
   return generatedFetch<ItemDetailResponse>(getGetItemUrl(id, key), {
     ...options,
     method: "GET",
@@ -428,7 +471,7 @@ export const getStartScanUrl = (id: string) => {
 /**
  * @summary Read a library again
  */
-export const startScan = async (id: string, options?: RequestInit): Promise<ScanResponse> => {
+export const startScan = async (id: string, options?: Parameters<typeof generatedFetch>[1]): Promise<ScanResponse> => {
   return generatedFetch<ScanResponse>(getStartScanUrl(id), {
     ...options,
     method: "POST",
@@ -442,7 +485,10 @@ export const getLatestScanUrl = (id: string) => {
 /**
  * @summary Read the latest scan of a library
  */
-export const latestScan = async (id: string, options?: RequestInit): Promise<null | ScanResponse> => {
+export const latestScan = async (
+  id: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<null | ScanResponse> => {
   return generatedFetch<null | ScanResponse>(getLatestScanUrl(id), {
     ...options,
     method: "GET",
@@ -456,7 +502,7 @@ export const getListRunsUrl = () => {
 /**
  * @summary List recent runs
  */
-export const listRuns = async (options?: RequestInit): Promise<RunResponse[]> => {
+export const listRuns = async (options?: Parameters<typeof generatedFetch>[1]): Promise<RunResponse[]> => {
   return generatedFetch<RunResponse[]>(getListRunsUrl(), {
     ...options,
     method: "GET",
@@ -470,11 +516,17 @@ export const getStartRunUrl = () => {
 /**
  * @summary Compare two libraries
  */
-export const startRun = async (route: Route, options?: RequestInit): Promise<RunResponse> => {
+export const startRun = async (route: Route, options?: Parameters<typeof generatedFetch>[1]): Promise<RunResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Array.isArray(h)) return Object.fromEntries(h);
+    return h;
+  };
   return generatedFetch<RunResponse>(getStartRunUrl(), {
     ...options,
     method: "POST",
-    headers: { "Content-Type": "application/json", ...options?.headers },
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(route),
   });
 };
@@ -486,7 +538,7 @@ export const getGetRunUrl = (id: string) => {
 /**
  * @summary Read a run
  */
-export const getRun = async (id: string, options?: RequestInit): Promise<RunResponse> => {
+export const getRun = async (id: string, options?: Parameters<typeof generatedFetch>[1]): Promise<RunResponse> => {
   return generatedFetch<RunResponse>(getGetRunUrl(id), {
     ...options,
     method: "GET",
@@ -500,7 +552,7 @@ export const getApplyRunUrl = (id: string) => {
 /**
  * @summary Write the changes of a reviewed run
  */
-export const applyRun = async (id: string, options?: RequestInit): Promise<RunResponse> => {
+export const applyRun = async (id: string, options?: Parameters<typeof generatedFetch>[1]): Promise<RunResponse> => {
   return generatedFetch<RunResponse>(getApplyRunUrl(id), {
     ...options,
     method: "POST",
@@ -514,7 +566,7 @@ export const getCancelRunUrl = (id: string) => {
 /**
  * @summary Cancel a run
  */
-export const cancelRun = async (id: string, options?: RequestInit): Promise<RunResponse> => {
+export const cancelRun = async (id: string, options?: Parameters<typeof generatedFetch>[1]): Promise<RunResponse> => {
   return generatedFetch<RunResponse>(getCancelRunUrl(id), {
     ...options,
     method: "POST",
@@ -528,7 +580,10 @@ export const getListUnmatchedUrl = (id: string) => {
 /**
  * @summary List what a run could not match
  */
-export const listUnmatched = async (id: string, options?: RequestInit): Promise<Unmatched[]> => {
+export const listUnmatched = async (
+  id: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<Unmatched[]> => {
   return generatedFetch<Unmatched[]>(getListUnmatchedUrl(id), {
     ...options,
     method: "GET",
@@ -542,7 +597,10 @@ export const getListWritesUrl = (id: string) => {
 /**
  * @summary List the writes of a run
  */
-export const listWrites = async (id: string, options?: RequestInit): Promise<WriteResponse[]> => {
+export const listWrites = async (
+  id: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<WriteResponse[]> => {
   return generatedFetch<WriteResponse[]>(getListWritesUrl(id), {
     ...options,
     method: "GET",
@@ -560,12 +618,18 @@ export const reviewWrite = async (
   id: string,
   writeId: string,
   reviewRequest: ReviewRequest,
-  options?: RequestInit,
+  options?: Parameters<typeof generatedFetch>[1],
 ): Promise<WriteResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Array.isArray(h)) return Object.fromEntries(h);
+    return h;
+  };
   return generatedFetch<WriteResponse>(getReviewWriteUrl(id, writeId), {
     ...options,
     method: "PATCH",
-    headers: { "Content-Type": "application/json", ...options?.headers },
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(reviewRequest),
   });
 };

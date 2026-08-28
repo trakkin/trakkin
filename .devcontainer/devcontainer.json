@@ -1,10 +1,10 @@
 {
   "$schema": "https://raw.githubusercontent.com/devcontainers/spec/main/schemas/devContainer.schema.json",
   "name": "trakkin",
-  "image": "mcr.microsoft.com/devcontainers/base:2.1.10-debian13@sha256:b60cd6e70901c42c23dc312b8e0cf2c704cad3acf65c55739ff1ef33a30166d2",
+  "image": "mcr.microsoft.com/devcontainers/base:2.1.11-debian13@sha256:1a00517e89d3075f8c9dc8d9911404de0ff8991a4d71c62068573e9b016a89da",
   "features": {
     "ghcr.io/devcontainers-extra/features/mise:1.0.0": {
-      "version": "2026.6.14"
+      "version": "2026.8.14"
     }
   },
   "customizations": {
@@ -42,5 +42,5 @@
   "init": true,
   "remoteUser": "vscode",
   "updateContentCommand": "mise install --locked && mise run setup",
-  "postCreateCommand": "echo 'eval \"$(mise activate bash)\"' >> ~/.bashrc"
+  "postCreateCommand": "mise bootstrap mise-shell-activate apply --yes"
 }

@@ -3,6 +3,9 @@ monorepo_root = true
 [monorepo]
 config_roots = ["backend", "crates", "frontend"]
 
+[bootstrap.mise_shell_activate]
+bashrc = "activate"
+
 [settings]
 lockfile = true
 minimum_release_age = "3d"
@@ -12,19 +15,19 @@ npm.package_manager = "pnpm"
 CARGO_TARGET_DIR = "{{config_root}}/target"
 
 [tools]
-"aqua:bufbuild/buf" = "1.71.0"
-"aqua:cargo-bins/cargo-binstall" = "1.20.1"
-"aqua:evilmartians/lefthook" = "2.1.9"
-"aqua:pnpm/pnpm" = "11.9.0"
+"aqua:bufbuild/buf" = "1.72.0"
+"aqua:cargo-bins/cargo-binstall" = "1.22.0"
+"aqua:evilmartians/lefthook" = "2.1.11"
+"aqua:pnpm/pnpm" = "11.24.0"
 "aqua:quarylabs/sqruff" = "0.38.0"
-"aqua:watchexec/watchexec" = "2.5.1"
-"cargo:cargo-edit" = "0.13.11"
-"core:node" = "26.4.0"
-"core:rust" = { version = "1.96.0", components = "rust-analyzer,rust-src,rustfmt,clippy" }
-"npm:@devcontainers/cli" = "0.87.0"
-"npm:oxfmt" = "0.56.0"
-"npm:oxlint" = "1.71.0"
-"npm:oxlint-tsgolint" = "0.23.0"
+"aqua:watchexec/watchexec" = "2.7.0"
+"cargo:cargo-edit" = "0.13.13"
+"core:node" = "26.8.0"
+"core:rust" = { version = "1.97.1", components = "rust-analyzer,rust-src,rustfmt,clippy" }
+"npm:@devcontainers/cli" = "0.88.0"
+"npm:oxfmt" = "0.65.0"
+"npm:oxlint" = "1.80.0"
+"npm:oxlint-tsgolint" = "7.0.2001"
 
 [tasks.check]
 description = "Run all project checks"
