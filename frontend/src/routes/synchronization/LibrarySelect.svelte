@@ -1,4 +1,6 @@
 <script lang="ts">
+import { Field } from "@trakkin/svelte";
+
 export type Option = {
   label: string;
   source: string;
@@ -13,14 +15,13 @@ type Props = {
 let { label, options, value = $bindable() }: Props = $props();
 </script>
 
-<label class="grid gap-1">
-  <span class="text-muted">{label}</span>
+<Field {label}>
   <select
     bind:value
-    class="h-8 min-w-56 rounded-md border border-line bg-panel px-2"
+    class="h-(--control-height-md) min-w-56 rounded-control border border-border-strong bg-surface-panel px-2 text-text-primary"
   >
     {#each options as { label, source } (source)}
       <option value={source}>{label}</option>
     {/each}
   </select>
-</label>
+</Field>

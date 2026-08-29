@@ -17,6 +17,10 @@
       "path": ".",
     },
     {
+      "name": "trakkin-design",
+      "path": "../trakkin-design",
+    },
+    {
       "name": "trakkin-providers",
       "path": "../trakkin-providers",
     },
@@ -147,7 +151,7 @@
         "type": "process",
       },
       {
-        "command": "set -e; for dir in . ../trakkin-providers; do [ -f \"$dir/.config/mise.toml\" ] || continue; mise -C \"$dir\" install --locked; mise -C \"$dir\" run setup; done",
+        "command": "set -e; for dir in . ../trakkin-design ../trakkin-providers; do [ -f \"$dir/.config/mise.toml\" ] || continue; mise -C \"$dir\" install --locked; mise -C \"$dir\" run setup; done",
         "label": "Setup: Repositories",
         "options": {
           "cwd": "${workspaceFolder:trakkin}",

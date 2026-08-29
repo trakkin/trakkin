@@ -1,0 +1,36 @@
+<script lang="ts">
+import { navigation } from "$/lib/components/layout/navigation";
+import { goto } from "$app/navigation";
+import { page } from "$app/state";
+import icon from "@trakkin/brand/main/icon.svg";
+import { WorkspaceShell } from "@trakkin/svelte";
+import type { Snippet } from "svelte";
+
+type Props = {
+  children: Snippet;
+};
+
+let { children }: Props = $props();
+
+const year = new Date().getFullYear();
+const current = $derived(
+  navigation.find(({ href }) => page.url.pathname === href || page.url.pathname.startsWith(href + "/"))?.href,
+);
+</script>
+
+<WorkspaceShell
+  brand={{ icon, name: "Trakkin" }}
+  formatTitle={(title) => `Trakkin \u00b7 ${title}`}
+  {navigation}
+  {current}
+  onnavigate={(href) => void goto(href)}
+>
+  {#snippet sidebarFooter()}
+    <a
+      class="mb-2 ml-auto block w-fit px-2 text-meta text-text-disabled transition-colors duration-(--motion-fast) hover:text-text-secondary"
+      href="https://trakkin.dev"
+      title="Made by @eliasbenb">&copy; {year}</a
+    >
+  {/snippet}
+  {@render children()}
+</WorkspaceShell>

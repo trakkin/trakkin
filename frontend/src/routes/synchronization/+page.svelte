@@ -1,12 +1,11 @@
 <script lang="ts">
 import { getErrorMessage } from "$/lib/api/client";
 import { listConnections, listRuns, listSources, startRun, type RunResponse } from "$/lib/api/generated/client";
-import Button from "$/lib/components/Button.svelte";
-import Notice from "$/lib/components/Notice.svelte";
 import { runStatus } from "$/lib/runs";
 import LibrarySelect, { type Option } from "$/routes/synchronization/LibrarySelect.svelte";
 import { goto } from "$app/navigation";
 import { resolve } from "$app/paths";
+import { Button, Notice, PageFrame, Panel, SectionHeading } from "@trakkin/svelte";
 import { onMount } from "svelte";
 
 let options = $state.raw<Option[]>([]);
@@ -54,46 +53,51 @@ function summary({ changes, applied, failed }: RunResponse) {
 }
 </script>
 
-<svelte:head>
-  <title>Synchronization &middot; Trakkin</title>
-</svelte:head>
+<PageFrame title="Synchronization">
+  {#if error}<Notice banner>{error}</Notice>{/if}
+  <div class="page-gutter grid min-h-0 flex-1 content-start gap-6 overflow-y-auto py-4">
+    <div class="flex flex-wrap items-end gap-3">
+      <LibrarySelect
+        label="From"
+        {options}
+        bind:value={source}
+      />
+      <LibrarySelect
+        label="To"
+        {options}
+        bind:value={destination}
+      />
+      <Button
+        variant="primary"
+        loading={busy}
+        disabled={!source || !destination || source === destination}
+        onclick={compare}>Compare</Button
+      >
+    </div>
 
-<h1 class="mb-4 text-xl font-semibold">Synchronization</h1>
-<div class="mb-6 flex flex-wrap items-end gap-3">
-  <LibrarySelect
-    label="From"
-    {options}
-    bind:value={source}
-  />
-  <LibrarySelect
-    label="To"
-    {options}
-    bind:value={destination}
-  />
-  <Button
-    disabled={busy || !source || !destination || source === destination}
-    onclick={compare}>Compare</Button
-  >
-</div>
-
-{#if error}<Notice>{error}</Notice>{/if}
-{#if runs?.length}
-  <h2 class="mb-2 font-medium">Runs</h2>
-  <ul class="divide-y divide-line rounded-md border border-line bg-panel">
-    {#each runs as run (run.id)}
-      <li class="flex flex-wrap items-baseline justify-between gap-3 px-4 py-3">
-        <a
-          href={resolve("/synchronization/[run]", { run: run.id })}
-          class="hover:text-accent">{run.source.name} &rarr; {run.destination.name}</a
-        >
-        <span class="text-muted">
-          {runStatus[run.status]}{run.status === "completed" ? `. ${summary(run)}` : ""}
-          <time
-            datetime={run.createdAt}
-            class="ml-3">{new Date(run.createdAt).toLocaleString()}</time
-          >
-        </span>
-      </li>
-    {/each}
-  </ul>
-{/if}
+    {#if runs?.length}
+      <section>
+        <SectionHeading class="mb-2">Runs</SectionHeading>
+        <Panel>
+          <ul class="divide-y divide-border-subtle">
+            {#each runs as run (run.id)}
+              <li class="flex flex-wrap items-baseline justify-between gap-3 px-4 py-3">
+                <a
+                  href={resolve("/synchronization/[run]", { run: run.id })}
+                  class="hover:text-accent">{run.source.name} &rarr; {run.destination.name}</a
+                >
+                <span class="text-text-muted">
+                  {runStatus[run.status]}{run.status === "completed" ? `. ${summary(run)}` : ""}
+                  <time
+                    datetime={run.createdAt}
+                    class="ml-3">{new Date(run.createdAt).toLocaleString()}</time
+                  >
+                </span>
+              </li>
+            {/each}
+          </ul>
+        </Panel>
+      </section>
+    {/if}
+  </div>
+</PageFrame>

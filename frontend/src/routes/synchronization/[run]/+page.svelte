@@ -11,11 +11,10 @@ import {
   type Unmatched,
   type WriteResponse,
 } from "$/lib/api/generated/client";
-import Button from "$/lib/components/Button.svelte";
-import Notice from "$/lib/components/Notice.svelte";
 import { describe } from "$/lib/fields";
 import { runStatus, writeStatus } from "$/lib/runs";
 import type { PageProps as Props } from "$/routes/synchronization/[run]/$types";
+import { Button, Checkbox, LoadingState, Notice, PageFrame, Panel, SectionHeading } from "@trakkin/svelte";
 
 const POLL_INTERVAL = 1000;
 
@@ -68,76 +67,81 @@ function origin({ contributors, destination }: WriteResponse) {
 }
 </script>
 
-<svelte:head>
-  <title>Synchronization &middot; Trakkin</title>
-</svelte:head>
+<PageFrame
+  title={run ? `${run.source.name} \u2192 ${run.destination.name}` : "Run"}
+  documentTitle="Synchronization"
+>
+  {#snippet actions()}
+    {#if run?.status === "awaiting_review"}
+      <Button
+        variant="primary"
+        disabled={!run.changes}
+        onclick={() => update(() => applyRun(params.run))}>Apply {run.changes}</Button
+      >
+    {/if}
+    {#if run && !run.finishedAt}
+      <Button onclick={() => update(() => cancelRun(params.run))}>Cancel</Button>
+    {/if}
+  {/snippet}
 
-{#if error}<Notice>{error}</Notice>{/if}
-{#if run}
-  <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
-    <div>
-      <h1 class="text-xl font-semibold">{run.source.name} &rarr; {run.destination.name}</h1>
-      <p class="text-muted">
+  {#if error}<Notice banner>{error}</Notice>{/if}
+  {#if run}
+    {#if run.error}<Notice banner>{run.error}</Notice>{/if}
+    <div class="page-gutter grid min-h-0 flex-1 content-start gap-6 overflow-y-auto py-4">
+      <p class="text-text-muted">
         {runStatus[run.status]}{working ? "\u2026" : ""}, started {new Date(run.createdAt).toLocaleString()}
+        {#if run.status === "completed" && !writes.length}<br />Both libraries agree.{/if}
       </p>
-    </div>
-    <div class="flex gap-3">
-      {#if run.status === "awaiting_review"}
-        <Button
-          disabled={!run.changes}
-          onclick={() => update(() => applyRun(params.run))}>Apply {run.changes}</Button
-        >
+      {#if writes.length}
+        <section>
+          <SectionHeading class="mb-2">Changes</SectionHeading>
+          <Panel>
+            <ul class="divide-y divide-border-subtle">
+              {#each writes as write (write.id)}
+                <li class="px-4 py-3">
+                  <div class="flex flex-wrap items-baseline justify-between gap-3">
+                    <span>
+                      Set
+                      {#if write.ancestors.length}<span class="text-text-muted">{write.ancestors.join(" / ")} /</span
+                        >{/if}
+                      <strong class="font-medium">{write.destination.title}</strong> to
+                      {write.fields.map(describe).join(", ")}
+                      <span class="text-text-muted">{origin(write)}</span>
+                    </span>
+                    {#if run.status === "awaiting_review"}
+                      <Checkbox
+                        aria-label={`Include ${write.destination.title}`}
+                        checked={write.status === "review"}
+                        onCheckedChange={(include) => review(write.id, include === true)}
+                      />
+                    {:else}
+                      <span class="text-text-muted">{writeStatus[write.status]}</span>
+                    {/if}
+                  </div>
+                  {#if write.error}<p class="text-danger">{write.error}</p>{/if}
+                </li>
+              {/each}
+            </ul>
+          </Panel>
+        </section>
       {/if}
-      {#if !run.finishedAt}
-        <Button onclick={() => update(() => cancelRun(params.run))}>Cancel</Button>
+      {#if unmatched.length}
+        <section>
+          <SectionHeading class="mb-2">Without a match</SectionHeading>
+          <Panel>
+            <ul class="divide-y divide-border-subtle">
+              {#each unmatched as { key, title, count } (key)}
+                <li class="px-4 py-3">
+                  {title}
+                  {#if count > 1}<span class="text-text-muted">{count} items</span>{/if}
+                </li>
+              {/each}
+            </ul>
+          </Panel>
+        </section>
       {/if}
     </div>
-  </div>
-
-  {#if run.error}<Notice>{run.error}</Notice>{/if}
-  {#if writes.length}
-    <h2 class="mb-2 font-medium">Changes</h2>
-    <ul class="mb-6 divide-y divide-line rounded-md border border-line bg-panel">
-      {#each writes as write (write.id)}
-        <li class="px-4 py-3">
-          <div class="flex flex-wrap items-baseline justify-between gap-3">
-            <span>
-              Set
-              {#if write.ancestors.length}<span class="text-muted">{write.ancestors.join(" / ")} /</span>{/if}
-              <strong class="font-medium">{write.destination.title}</strong> to
-              {write.fields.map(describe).join(", ")}
-              <span class="text-muted">{origin(write)}</span>
-            </span>
-            {#if run.status === "awaiting_review"}
-              <label class="flex items-center gap-2 text-muted">
-                <input
-                  type="checkbox"
-                  checked={write.status === "review"}
-                  onchange={({ currentTarget }) => review(write.id, currentTarget.checked)}
-                  class="accent-accent"
-                />
-                Include
-              </label>
-            {:else}
-              <span class="text-muted">{writeStatus[write.status]}</span>
-            {/if}
-          </div>
-          {#if write.error}<p class="text-danger">{write.error}</p>{/if}
-        </li>
-      {/each}
-    </ul>
-  {:else if run.status === "completed"}
-    <p class="mb-6 text-muted">Both libraries agree.</p>
+  {:else if !error}
+    <LoadingState />
   {/if}
-  {#if unmatched.length}
-    <h2 class="mb-2 font-medium">Without a match</h2>
-    <ul class="divide-y divide-line rounded-md border border-line bg-panel">
-      {#each unmatched as { key, title, count } (key)}
-        <li class="px-4 py-3">
-          {title}
-          {#if count > 1}<span class="text-muted">{count} items</span>{/if}
-        </li>
-      {/each}
-    </ul>
-  {/if}
-{/if}
+</PageFrame>

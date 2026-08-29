@@ -11,14 +11,12 @@ import {
   type PageResponse,
   type ScanResponse,
 } from "$/lib/api/generated/client";
-import Button from "$/lib/components/Button.svelte";
-import Field from "$/lib/components/Field.svelte";
-import Notice from "$/lib/components/Notice.svelte";
 import { isCompleted } from "$/lib/fields";
 import type { PageProps as Props } from "$/routes/catalog/[source]/$types";
 import { resolve } from "$app/paths";
 import { page } from "$app/state";
-import Check from "@lucide/svelte/icons/check";
+import { Check, Library } from "@lucide/svelte";
+import { Button, EmptyState, LoadingState, NoResults, Notice, PageFrame, SearchToolbar } from "@trakkin/svelte";
 
 const POLL_INTERVAL = 1000;
 
@@ -102,100 +100,104 @@ const more = () => run(async () => show(await listItems(params.source, { parent,
 const refresh = () => run(async () => void (scan = await startScan(params.source)));
 </script>
 
-<svelte:head>
-  <title>{name ? `${name} \u00b7 Trakkin` : "Trakkin"}</title>
-</svelte:head>
-
-<div class="mb-4 flex flex-wrap items-end justify-between gap-3">
-  <div>
-    {#if item}
-      <nav
-        aria-label="Path"
-        class="flex gap-2 text-muted"
-      >
-        <a
-          href={link()}
-          class="hover:text-text">{name}</a
+<PageFrame
+  title={item?.title ?? name}
+  documentTitle={name}
+  refresh={{ label: "Read the library again", busy: scanning, onclick: refresh }}
+>
+  <SearchToolbar
+    label="Items"
+    searchLabel="Search titles"
+    bind:value={search}
+  >
+    {#snippet before()}
+      {#if item}
+        <nav
+          aria-label="Path"
+          class="flex gap-2 text-label text-text-muted"
         >
-        {#each item.ancestors as ancestor (ancestor.key)}
-          <span aria-hidden="true">/</span>
           <a
-            href={link(ancestor.key)}
-            class="hover:text-text">{ancestor.title}</a
+            href={link()}
+            class="hover:text-text-primary">{name}</a
           >
-        {/each}
-      </nav>
-    {/if}
-    <h1 class="text-xl font-semibold">{item?.title ?? name}</h1>
-    <p class="text-muted">
-      {#if scanning}
-        Reading the library, {scan?.itemCount} items so far&hellip;
-      {:else if scan?.finishedAt && !scan.error}
-        {item ? "Read" : `${scan.itemCount} items, read`} {new Date(scan.finishedAt).toLocaleString()}
+          {#each item.ancestors as ancestor (ancestor.key)}
+            <span aria-hidden="true">/</span>
+            <a
+              href={link(ancestor.key)}
+              class="hover:text-text-primary">{ancestor.title}</a
+            >
+          {/each}
+        </nav>
       {/if}
-    </p>
-  </div>
-  <div class="flex items-end gap-3">
-    <Field
-      label="Search"
-      type="search"
-      bind:value={search}
-    />
-    <Button
-      disabled={scanning}
-      onclick={refresh}>Read again</Button
-    >
-  </div>
-</div>
+    {/snippet}
+    {#snippet actions()}
+      <span class="text-meta text-text-muted">
+        {#if scanning}
+          Reading the library, {scan?.itemCount} items so far&hellip;
+        {:else if scan?.finishedAt && !scan.error}
+          {item ? "Read" : `${scan.itemCount} items, read`} {new Date(scan.finishedAt).toLocaleString()}
+        {/if}
+      </span>
+    {/snippet}
+  </SearchToolbar>
 
-{#if error}<Notice>{error}</Notice>{/if}
-{#if scan?.error}<Notice>The last read failed: {scan.error}</Notice>{/if}
-{#if items}
-  <table class="w-full border-collapse text-left">
-    <thead class="text-muted">
-      <tr class="border-b border-line">
-        <th class="py-2 pr-4 font-medium">Title</th>
-        <th class="py-2 pr-4 font-medium">Addresses</th>
-        <th class="py-2 font-medium">State</th>
-      </tr>
-    </thead>
-    <tbody>
-      {#each items as item (item.key)}
-        <tr class="border-b border-line">
-          <td class="py-2 pr-4">
-            {#if item.children}<a
-                href={link(item.key)}
-                class="hover:text-accent">{item.title}</a
-              >{:else}{item.title}{/if}
-          </td>
-          <td class="py-2 pr-4 font-mono text-xs text-muted">{item.addresses.join(", ")}</td>
-          <td class="py-2">
-            {#each item.fields as { field, value }, index (index)}
-              {#if field.kind === "progress"}
-                {@const extent = item.extents.find(({ axis }) => axis === field.axis)}
-                <span class="text-muted">{value.value}{extent ? ` / ${extent.count}` : ""}</span>
-              {/if}
-            {/each}
-            {#if isCompleted(item)}<Check
-                size={16}
-                aria-label="Completed"
-                class="inline text-accent"
-              />{/if}
-          </td>
-        </tr>
-      {:else}
-        <tr>
-          <td
-            colspan="3"
-            class="py-6 text-center text-muted">{search ? "Nothing matches this search." : "There is nothing here."}</td
-          >
-        </tr>
-      {/each}
-    </tbody>
-  </table>
-  {#if cursor}
-    <div class="mt-4 text-center"><Button onclick={more}>Show more</Button></div>
+  {#if error}<Notice banner>{error}</Notice>{/if}
+  {#if scan?.error}<Notice banner>The last read failed: {scan.error}</Notice>{/if}
+  {#if items?.length}
+    <div class="page-gutter min-h-0 flex-1 overflow-y-auto py-2">
+      <table class="w-full border-collapse text-left text-label">
+        <thead class="text-text-muted">
+          <tr class="border-b border-border-subtle">
+            <th class="py-2 pr-4 font-medium">Title</th>
+            <th class="py-2 pr-4 font-medium">Addresses</th>
+            <th class="py-2 font-medium">State</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each items as item (item.key)}
+            <tr class="border-b border-border-subtle">
+              <td class="py-2 pr-4">
+                {#if item.children}<a
+                    href={link(item.key)}
+                    class="hover:text-accent">{item.title}</a
+                  >{:else}{item.title}{/if}
+              </td>
+              <td class="py-2 pr-4 font-mono text-meta text-text-muted">{item.addresses.join(", ")}</td>
+              <td class="py-2">
+                {#each item.fields as { field, value }, index (index)}
+                  {#if field.kind === "progress"}
+                    {@const extent = item.extents.find(({ axis }) => axis === field.axis)}
+                    <span class="text-text-muted">{value.value}{extent ? ` / ${extent.count}` : ""}</span>
+                  {/if}
+                {/each}
+                {#if isCompleted(item)}<Check
+                    size={16}
+                    aria-label="Completed"
+                    class="inline text-accent"
+                  />{/if}
+              </td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+      {#if cursor}
+        <div class="mt-4 text-center"><Button onclick={more}>Show more</Button></div>
+      {/if}
+    </div>
+  {:else if items && search}
+    <NoResults
+      fill
+      title="Nothing matches this search"
+      clearLabel="Clear search"
+      onclear={() => (search = "")}
+    />
+  {:else if items}
+    <EmptyState
+      fill
+      icon={Library}
+      title="There is nothing here"
+    />
+  {:else if !error}
+    <LoadingState />
   {/if}
-{:else if !error}
-  <p class="text-muted">Loading&hellip;</p>
-{/if}
+</PageFrame>

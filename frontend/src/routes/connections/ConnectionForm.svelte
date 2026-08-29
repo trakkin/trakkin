@@ -9,9 +9,7 @@ import {
   type ConnectionConfigurationResponse,
   type ConnectionResponse,
 } from "$/lib/api/generated/client";
-import Button from "$/lib/components/Button.svelte";
-import Field from "$/lib/components/Field.svelte";
-import Notice from "$/lib/components/Notice.svelte";
+import { Button, Field, LoadingState, Notice, TextInput } from "@trakkin/svelte";
 import { untrack } from "svelte";
 
 type Props = {
@@ -62,36 +60,40 @@ async function submit(event: SubmitEvent) {
 </script>
 
 {#await configuration}
-  <p class="text-muted">Loading&hellip;</p>
+  <LoadingState inline />
 {:then { fields }}
   <form
     class="grid max-w-md gap-3"
     onsubmit={submit}
   >
-    <Field
-      label="Name"
-      required
-      bind:value={displayName}
-    />
-    {#each fields as field (field.key)}
-      <Field
-        label={field.displayName}
-        type={field.secret ? "password" : "text"}
-        autocomplete="off"
-        placeholder={connection && field.secret ? "Leave empty to keep the current one" : field.placeholder}
-        required={field.required && !(connection && field.secret)}
-        problem={problems[field.key]}
-        bind:value={settings[field.key]}
+    <Field label="Name">
+      <TextInput
+        required
+        bind:value={displayName}
       />
+    </Field>
+    {#each fields as field (field.key)}
+      <Field label={field.displayName}>
+        <TextInput
+          type={field.secret ? "password" : "text"}
+          autocomplete="off"
+          placeholder={connection && field.secret ? "Leave empty to keep the current one" : field.placeholder}
+          required={field.required && !(connection && field.secret)}
+          aria-invalid={problems[field.key] ? true : undefined}
+          bind:value={settings[field.key]}
+        />
+        {#if problems[field.key]}<span class="text-danger">{problems[field.key]}</span>{/if}
+      </Field>
     {/each}
     {#if error}<Notice>{error}</Notice>{/if}
     <div>
       <Button
         type="submit"
-        disabled={busy}>{busy ? "Connecting\u2026" : connection ? "Save" : "Connect"}</Button
+        variant="primary"
+        loading={busy}>{connection ? "Save" : "Connect"}</Button
       >
     </div>
   </form>
 {:catch error}
-  <Notice>{error.message}</Notice>
+  <Notice>{getErrorMessage(error, "The settings could not be loaded")}</Notice>
 {/await}
