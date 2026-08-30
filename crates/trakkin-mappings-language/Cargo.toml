@@ -1,0 +1,18 @@
+[package]
+name = "trakkin-mappings-language"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Mappings language for Trakkin"
+repository.workspace = true
+license.workspace = true
+publish = true
+
+[dependencies]
+num-bigint = "0.4.8"
+num-rational.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+trakkin-identifiers.workspace = true

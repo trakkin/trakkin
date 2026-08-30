@@ -11,5 +11,15 @@ repository = "https://github.com/trakkin/trakkin"
 license = "Apache-2.0"
 publish = false
 
+[workspace.dependencies]
+hex = "0.4.3"
+num-rational = "0.4.2"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.151"
+sha2 = "0.11.0"
+thiserror = "2.0.20"
+trakkin-identifiers = { version = "0.0.0", path = "trakkin-identifiers" }
+trakkin-mappings-language = { version = "0.0.0", path = "trakkin-mappings-language" }
+
 [profile.dev]
 debug = "line-tables-only"
