@@ -1,0 +1,9 @@
+# A reviewed subsection of an ongoing sequence.
+a://root :: episode(episode=1..) => b://b :: episode(episode=3..)
+
+example.a://media/100 <=> example.c://anime/200
+
+source-a://extended => {source-b://theatrical}
+
+# These adaptations share a title but contain different material.
+example.a://media/104 !<=> {example.d://tv/304}
