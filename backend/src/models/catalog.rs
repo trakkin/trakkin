@@ -3,7 +3,7 @@ use sqlx::FromRow;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::mappings::Selection;
+use crate::mappings::Position;
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Item {
@@ -139,10 +139,10 @@ impl ContentAddress {
             .map_or(location, |(reference, _)| reference.trim_end())
     }
 
-    pub fn selected(&self) -> Option<Selection> {
+    pub fn position(&self) -> Option<Position> {
         match self {
-            Self::Reference { reference } => Some(Selection::whole(reference)),
-            Self::Selection { selection } => selection.parse().ok(),
+            Self::Reference { reference } => Position::reference(reference),
+            Self::Selection { selection } => Position::selection(selection),
             Self::Counter(_) => None,
         }
     }

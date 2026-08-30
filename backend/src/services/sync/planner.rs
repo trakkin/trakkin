@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
-    mappings::{Mappings, Selection},
+    mappings::{Mappings, Position},
     models::{
         catalog::{ContentAddress, Field, FieldValue, Item, ItemValue, ProgressCounter},
         sync::{Change, Contributor, Plan, Unmatched},
@@ -11,14 +11,14 @@ use crate::{
 // What the source has completed, by every address that is known for it.
 pub struct Watched<'a> {
     items: &'a [Item],
-    addresses: BTreeMap<Selection, BTreeSet<usize>>,
+    addresses: BTreeMap<Position, BTreeSet<usize>>,
 }
 
 impl<'a> Watched<'a> {
     pub fn new(items: &'a [Item], mappings: &Mappings) -> Self {
         let mut addresses: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
         for (index, item) in items.iter().enumerate() {
-            for address in completed_addresses(item) {
+            for address in completed_positions(item) {
                 for counterpart in mappings.counterparts(&address) {
                     addresses.entry(counterpart).or_default().insert(index);
                 }
@@ -37,7 +37,7 @@ impl<'a> Watched<'a> {
         let references: BTreeSet<_> = self
             .addresses
             .keys()
-            .map(|address| address.reference.as_str())
+            .map(|address| address.domain.root().as_str())
             .filter(|reference| !known.contains(reference))
             .collect();
         references.into_iter().map(str::to_owned).collect()
@@ -52,7 +52,7 @@ impl<'a> Watched<'a> {
             let mut fields = Vec::new();
             let mut contributors = BTreeSet::new();
             let addresses = destination.addresses.iter();
-            for address in addresses.filter_map(ContentAddress::selected) {
+            for address in addresses.filter_map(ContentAddress::position) {
                 contributors.extend(self.addresses.get(&address).into_iter().flatten());
             }
             let mut completed = !contributors.is_empty();
@@ -109,10 +109,15 @@ impl<'a> Watched<'a> {
     }
 
     fn positions(&self, counter: &ProgressCounter) -> BTreeMap<u32, &BTreeSet<usize>> {
+        let Some(first) = Position::count(&counter.reference, &counter.axis, 1) else {
+            return BTreeMap::new();
+        };
         self.addresses
-            .range(Selection::whole(&counter.reference)..)
-            .take_while(|(address, _)| address.reference == counter.reference)
-            .filter_map(|(address, items)| Some((address.position_on(&counter.axis)?, items)))
+            .range(&first..)
+            .take_while(|(position, _)| position.domain == first.domain)
+            .filter_map(|(position, items)| {
+                Some((position.start.to_integer().try_into().ok()?, items))
+            })
             .collect()
     }
 
@@ -159,14 +164,14 @@ fn ancestors<'a>(by_key: &BTreeMap<&'a str, &'a Item>, mut item: &'a Item) -> Ve
     titles
 }
 
-fn completed_addresses(item: &Item) -> Vec<Selection> {
+fn completed_positions(item: &Item) -> Vec<Position> {
     let counted = item.counters().flat_map(|counter| {
         (1..=item.progress(&counter.axis))
-            .map(|count| Selection::position(&counter.reference, &counter.axis, count))
+            .filter_map(|count| Position::count(&counter.reference, &counter.axis, count))
     });
     let whole = item.addresses.iter().filter(|_| item.completed());
     whole
-        .filter_map(ContentAddress::selected)
+        .filter_map(ContentAddress::position)
         .chain(counted)
         .collect()
 }
