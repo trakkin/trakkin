@@ -16,3 +16,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 trakkin-identifiers.workspace = true
+utoipa = { workspace = true, optional = true }
+
+[features]
+schema = ["dep:utoipa"]

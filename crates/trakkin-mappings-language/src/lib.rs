@@ -1,4 +1,5 @@
 mod ast;
+mod author;
 mod canonical;
 mod evaluate;
 mod meaning;
@@ -7,6 +8,10 @@ mod resolve;
 mod validate;
 
 pub use ast::*;
+pub use author::{
+    ExpressionForm, FormError, Location, PredicateForm, SelectionForm, Side, StatementForm,
+    ValueForm, apply_form, parse_record, replace_statement,
+};
 pub use evaluate::*;
 pub use meaning::*;
 pub use parse::{Limits, parse, parse_selection, parse_with_limits};

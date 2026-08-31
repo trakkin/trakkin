@@ -23,6 +23,11 @@ pub enum Code {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(
+    feature = "schema",
+    derive(utoipa::ToSchema),
+    schema(description = "Whether a diagnostic blocks the mapping.")
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
     Error,
@@ -97,6 +102,11 @@ pub enum Polarity {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(
+    feature = "schema",
+    derive(utoipa::ToSchema),
+    schema(description = "How the selections on one side combine.")
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Composition {
     Single,
@@ -254,3 +264,17 @@ impl From<Operator> for String {
         operator.as_str().to_owned()
     }
 }
+
+#[cfg(feature = "schema")]
+impl utoipa::PartialSchema for Operator {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        utoipa::openapi::schema::ObjectBuilder::new()
+            .schema_type(utoipa::openapi::schema::Type::String)
+            .description(Some("How the left side relates to the right side."))
+            .enum_values(Some(Self::ALL.map(Self::as_str)))
+            .into()
+    }
+}
+
+#[cfg(feature = "schema")]
+impl utoipa::ToSchema for Operator {}
