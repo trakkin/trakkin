@@ -2,6 +2,7 @@ mod corpus;
 mod error;
 mod git;
 mod layout;
+mod location;
 mod manifest;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
@@ -10,6 +11,7 @@ mod tests;
 
 pub use corpus::{Assertion, Corpus, Snapshot};
 pub use error::{Error, Result};
-pub use git::{Commit, GitRepository};
+pub use git::{Commit, GitRepository, GitTransport, RemoteBranch};
 pub use layout::SHARD_LIMITS;
+pub use location::{Location, cache_directory};
 pub use manifest::{Agreement, Manifest, NamespaceDefinition, Pattern, ReferenceRule, Selectors};

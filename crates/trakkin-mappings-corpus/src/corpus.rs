@@ -2,6 +2,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ops::{Bound, Range},
     sync::Arc,
+    time::SystemTime,
 };
 
 use trakkin_mappings_language::{
@@ -9,8 +10,9 @@ use trakkin_mappings_language::{
 };
 
 use crate::{
-    Commit, Error, GitRepository, Manifest, Result,
+    Commit, Error, GitRepository, GitTransport, Manifest, RemoteBranch, Result,
     layout::{MAX_SHARD, PathKind, SHARD_LIMITS},
+    location::{Location, short_branch},
 };
 
 #[derive(Debug)]
@@ -41,8 +43,10 @@ struct Entry {
 pub struct Corpus {
     git: GitRepository,
     branch: String,
+    remote: Option<RemoteBranch>,
     expected_instance: String,
     visible: Option<Arc<Snapshot>>,
+    observed: Option<(Commit, SystemTime)>,
 }
 
 impl Assertion {
@@ -207,22 +211,67 @@ impl Corpus {
         Self::local(git, branch, &manifest.instance)
     }
 
+    pub fn instance(&self) -> &str {
+        &self.expected_instance
+    }
+
+    pub fn location(&self) -> Location {
+        match &self.remote {
+            Some(remote) => Location::recorded(
+                remote.url().to_owned(),
+                short_branch(remote.branch_ref()).to_owned(),
+            ),
+            None => Location::local(self.git.path(), &self.branch),
+        }
+    }
+
     pub fn local(git: GitRepository, branch: &str, expected_instance: &str) -> Result<Self> {
         crate::git::check_branch(branch)?;
         Ok(Self {
             git,
             branch: branch.into(),
+            remote: None,
             expected_instance: expected_instance.into(),
             visible: None,
+            observed: None,
         })
+    }
+
+    pub fn remote(
+        git: GitRepository,
+        url: &str,
+        branch: &str,
+        expected_instance: &str,
+    ) -> Result<Self> {
+        let remote = RemoteBranch::new(url, branch, GitTransport::HttpsOnly)?;
+        Self::tracking(git, remote, Some(expected_instance))
+    }
+
+    pub(crate) fn tracking(
+        git: GitRepository,
+        remote: RemoteBranch,
+        expected_instance: Option<&str>,
+    ) -> Result<Self> {
+        let instance = match expected_instance {
+            Some(instance) => instance.to_owned(),
+            None => read_manifest(&git, &git.fetch_branch(&remote)?)?.instance,
+        };
+        let mut corpus = Self::local(git, remote.branch_ref(), &instance)?;
+        corpus.remote = Some(remote);
+        Ok(corpus)
     }
 
     pub fn visible(&self) -> Option<Arc<Snapshot>> {
         self.visible.clone()
     }
 
+    pub fn observed(&self) -> Option<&(Commit, SystemTime)> {
+        self.observed.as_ref()
+    }
+
     pub fn refresh(&mut self) -> Result<Arc<Snapshot>> {
-        let commit = self.git.head(&self.branch)?;
+        let commit = self.observe_head()?;
+        self.check_forward(&commit)?;
         if let Some(base) = &self.visible
             && base.commit() == &commit
         {
@@ -231,6 +280,27 @@ impl Corpus {
         let staged = Arc::new(self.load(&commit)?);
         self.visible = Some(Arc::clone(&staged));
         Ok(staged)
+    }
+
+    fn check_forward(&self, tip: &Commit) -> Result<()> {
+        if let Some(base) = &self.visible
+            && base.commit() != tip
+            && !self.git.is_ancestor(base.commit(), tip)?
+        {
+            return Err(Error::Rebuild(
+                "observed revision is not a descendant of the visible revision",
+            ));
+        }
+        Ok(())
+    }
+
+    fn observe_head(&mut self) -> Result<Commit> {
+        let head = match &self.remote {
+            Some(remote) => self.git.fetch_branch(remote)?,
+            None => self.git.head(&self.branch)?,
+        };
+        self.observed = Some((head.clone(), SystemTime::now()));
+        Ok(head)
     }
 
     fn read_manifest(&self, commit: &Commit) -> Result<Manifest> {

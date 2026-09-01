@@ -1,9 +1,16 @@
-use std::{fs, sync::Arc};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    net::{TcpListener, TcpStream},
+    path::PathBuf,
+    sync::Arc,
+    thread::{self, JoinHandle},
+};
 
 use trakkin_mappings_language::{Digest, parse};
 
 use crate::{
-    Corpus, Error, Snapshot,
+    Commit, Corpus, Error, GitRepository, GitTransport, RemoteBranch, Snapshot,
     testing::{MANIFEST, Repository},
 };
 
@@ -12,7 +19,20 @@ const B: &str = "a://2 => b://2\n";
 const SHARD: &str = "mappings/a+b/12/3.trk";
 const MOVED: &str = "mappings/a+b/ab/c.trk";
 
+struct DumbGitServer {
+    address: std::net::SocketAddr,
+    worker: Option<JoinHandle<()>>,
+}
+
 impl Repository {
+    fn unrelated_commit(&self) -> Commit {
+        let tree = self.run(&["mktree"]);
+        self.run(&["commit-tree", tree.trim(), "-m", "unrelated"])
+            .trim()
+            .parse()
+            .unwrap()
+    }
+
     fn commit_and_refresh(&self, corpus: &mut Corpus) -> crate::Result<Arc<Snapshot>> {
         self.commit();
         corpus.refresh()
@@ -37,6 +57,10 @@ fn relocation_and_failed_refresh_are_atomic() {
     assert_eq!(repo.git.head("refs/heads/main").unwrap(), first);
     let mut corpus = Corpus::local(repo.git.clone(), "refs/heads/main", "example").unwrap();
     let base = corpus.refresh().unwrap();
+    let unrelated = repo.unrelated_commit();
+    repo.run(&["update-ref", "refs/heads/main", unrelated.as_str()]);
+    assert!(matches!(corpus.refresh(), Err(Error::Rebuild(_))));
+    repo.run(&["update-ref", "refs/heads/main", first.as_str()]);
     assert_eq!(
         base.by_reference(&"b://1".parse().unwrap(), None, 10)
             .count(),
@@ -63,8 +87,9 @@ fn relocation_and_failed_refresh_are_atomic() {
     assert_eq!(indexed.get(&id(A)).unwrap().path, MOVED);
 
     repo.write(SHARD, A);
-    repo.commit();
+    let duplicate = repo.commit();
     assert!(corpus.refresh().is_err());
+    assert_eq!(&corpus.observed().unwrap().0, &duplicate);
     assert_eq!(corpus.visible().unwrap().commit(), &next);
     assert!(
         Corpus::local(repo.git, "refs/heads/main", "different")
@@ -72,6 +97,53 @@ fn relocation_and_failed_refresh_are_atomic() {
             .refresh()
             .is_err()
     );
+}
+
+impl DumbGitServer {
+    fn new(repository: PathBuf) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let worker = thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut input = BufReader::new(&mut stream);
+                let mut line = String::new();
+                if input.read_line(&mut line).unwrap() == 0 {
+                    break;
+                }
+                let request = line.split_whitespace().nth(1).unwrap().to_owned();
+                let path = request.trim_start_matches('/').split('?').next().unwrap();
+                loop {
+                    line.clear();
+                    if input.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                assert!(!path.contains(".."));
+                if let Ok(body) = fs::read(repository.join(path)) {
+                    write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+                    stream.write_all(&body).unwrap();
+                } else {
+                    write!(
+                        stream,
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .unwrap();
+                }
+            }
+        });
+        Self {
+            address,
+            worker: Some(worker),
+        }
+    }
+}
+
+impl Drop for DumbGitServer {
+    fn drop(&mut self) {
+        drop(TcpStream::connect(self.address).unwrap());
+        self.worker.take().unwrap().join().unwrap();
+    }
 }
 
 #[test]
@@ -110,6 +182,70 @@ fn namespace_references_reject_nonconforming_selections() {
         ));
         assert_eq!(corpus.visible().unwrap().commit(), valid.commit());
     }
+}
+
+#[test]
+fn remote_corpus_follows_its_branch_and_rejects_replaced_history() {
+    let repo = Repository::example();
+    repo.write(SHARD, A);
+    let first = repo.commit();
+    repo.run(&["update-server-info"]);
+    let server = DumbGitServer::new(repo.path(".git"));
+    let url = format!("http://{}", server.address);
+    let branch = "refs/heads/main";
+    let transport = GitTransport::HttpsOrLoopbackHttp;
+    let remote = RemoteBranch::new(&url, branch, transport).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let init = |name| GitRepository::init_cache(cache.path().join(name)).unwrap();
+    let open = |git| Corpus::tracking(git, remote.clone(), None).unwrap();
+    let mut corpus = open(init("cache"));
+    let base = corpus.refresh().unwrap();
+    assert_eq!(base.commit(), &first);
+
+    repo.write(MOVED, B);
+    let next = repo.commit();
+    repo.run(&["update-server-info"]);
+    let hot = corpus.refresh().unwrap();
+    let cold = open(init("fresh")).refresh().unwrap();
+    assert_eq!(hot.commit(), &next);
+    assert_eq!(cold.commit(), &next);
+    assert!(hot.contains(&id(B)) && !base.contains(&id(B)));
+    assert_eq!(hot.len(), cold.len());
+
+    repo.run(&["checkout", "--detach", first.as_str()]);
+    repo.write(MOVED, shard(&[A, B]));
+    fs::remove_file(repo.path(SHARD)).unwrap();
+    let replacement = repo.commit();
+    repo.run(&["update-ref", branch, replacement.as_str()]);
+    repo.run(&["update-server-info"]);
+    assert!(matches!(corpus.refresh(), Err(Error::Rebuild(_))));
+    assert_eq!(
+        open(init("empty")).refresh().unwrap().commit(),
+        &replacement
+    );
+    assert_eq!(corpus.visible().unwrap().commit(), &next);
+}
+
+#[test]
+fn remote_branch_requires_an_explicit_transport_and_ref() {
+    let branch = "refs/heads/main";
+    let dev = GitTransport::HttpsOrLoopbackHttp;
+    for url in [
+        "file:///tmp/repository",
+        "http://localhost/repo",
+        "http://192.0.2.1/repo",
+        "https://user:pass@example.invalid/repo",
+        "https://example.invalid/repo?branch=main",
+        "https://example.invalid/repo#ref",
+    ] {
+        assert!(
+            RemoteBranch::new(url, branch, dev).is_err(),
+            "accepted {url}"
+        );
+    }
+    assert!(RemoteBranch::new("http://[::1]/repo", branch, dev).is_ok());
+    assert!(RemoteBranch::new("http://[::1]/repo", branch, GitTransport::HttpsOnly).is_err());
+    assert!(RemoteBranch::new("https://example.invalid/repo", "main", dev).is_err());
 }
 
 #[test]
