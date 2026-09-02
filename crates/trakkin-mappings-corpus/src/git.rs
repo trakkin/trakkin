@@ -8,7 +8,8 @@ use std::{
 
 use crate::{Error, Result, layout::check_path, location::short_branch};
 
-#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd, serde::Deserialize)]
+#[serde(try_from = "String")]
 pub struct Commit(String);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -43,6 +44,14 @@ impl Commit {
 impl fmt::Display for Commit {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+impl TryFrom<String> for Commit {
+    type Error = Error;
+
+    fn try_from(value: String) -> Result<Self> {
+        value.parse()
     }
 }
 

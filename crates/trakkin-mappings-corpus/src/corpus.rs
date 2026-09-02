@@ -23,18 +23,21 @@ pub struct Assertion {
 }
 
 // Parsed records are many times larger than their text, so they are parsed again when read.
+#[derive(Clone)]
 pub struct Snapshot {
     commit: Commit,
     manifest: Manifest,
     entries: BTreeMap<Digest, Entry>,
+    pub(crate) shards: BTreeMap<String, Arc<Shard>>,
     references: BTreeMap<NativeRef, BTreeSet<Digest>>,
 }
 
-struct Shard {
+pub(crate) struct Shard {
     path: String,
-    text: String,
+    pub(crate) text: String,
 }
 
+#[derive(Clone)]
 struct Entry {
     shard: Arc<Shard>,
     span: Range<u32>,
@@ -56,6 +59,15 @@ impl Assertion {
     }
 }
 
+impl Shard {
+    pub(crate) fn records(&self) -> impl Iterator<Item = Record> {
+        parse_with_limits(&self.text, SHARD_LIMITS)
+            .expect("indexed shards were parsed when loaded")
+            .into_records()
+            .into_iter()
+    }
+}
+
 impl Entry {
     fn text(&self) -> &str {
         &self.shard.text[self.span.start as usize..self.span.end as usize]
@@ -68,6 +80,12 @@ impl Entry {
             record: parse_record(self.text(), SHARD_LIMITS)
                 .expect("indexed assertions were parsed when loaded"),
         }
+    }
+}
+
+impl PartialEq for Entry {
+    fn eq(&self, other: &Self) -> bool {
+        self.shard.path == other.shard.path && self.text() == other.text()
     }
 }
 
@@ -129,23 +147,50 @@ impl Snapshot {
             .map(|id| (id, self.entries[id].assertion()))
     }
 
+    pub fn changed_since<'a>(&'a self, base: &'a Self) -> impl Iterator<Item = &'a Digest> {
+        base.entries
+            .keys()
+            .chain(self.entries.keys())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .filter(|id| base.entries.get(id) != self.entries.get(id))
+    }
+
     fn empty(commit: Commit, manifest: Manifest) -> Self {
         Self {
             commit,
             manifest,
             entries: BTreeMap::new(),
+            shards: BTreeMap::new(),
             references: BTreeMap::new(),
         }
     }
 
-    fn insert_shard(&mut self, path: &str, bytes: &[u8]) -> Result<()> {
+    pub(crate) fn insert_shard(&mut self, path: &str, bytes: &[u8]) -> Result<()> {
+        let (directory, leaf) = path.rsplit_once('/').expect("validated shard path");
+        let leaf = leaf
+            .strip_suffix(".trk")
+            .expect("validated shard extension");
+        if (1..leaf.len()).any(|length| {
+            self.shards
+                .contains_key(&format!("{directory}/{}.trk", &leaf[..length]))
+        }) || self
+            .shards
+            .range(format!("{directory}/{leaf}0")..)
+            .next()
+            .is_some_and(|(path, _)| path.starts_with(&format!("{directory}/{leaf}")))
+        {
+            return Err(Error::Invalid(format!(
+                "overlapping radix leaves at {path}"
+            )));
+        }
         let input = std::str::from_utf8(bytes)
             .map_err(|_| Error::Invalid(format!("non-UTF-8 shard: {path}")))?;
-        let error = |diagnostic| Error::Language {
-            path: path.into(),
-            diagnostic,
-        };
-        let document = parse_with_limits(input, SHARD_LIMITS).map_err(error)?;
+        let document =
+            parse_with_limits(input, SHARD_LIMITS).map_err(|diagnostic| Error::Language {
+                path: path.into(),
+                diagnostic,
+            })?;
         let shard = Arc::new(Shard {
             path: path.to_owned(),
             text: input.to_owned(),
@@ -164,13 +209,11 @@ impl Snapshot {
                     "records are not in assertion ID order: {path}"
                 )));
             }
-            record
-                .check_selections(|selection| self.manifest.check_selection(selection))
-                .map_err(error)?;
-            evaluate(&record, &mut EvaluationBudget::default()).map_err(error)?;
+            evaluate_record(&self.manifest, path, &record)?;
             self.insert(&shard, id.clone(), &record)?;
             last = Some(id);
         }
+        self.shards.insert(path.to_owned(), shard);
         Ok(())
     }
 
@@ -188,9 +231,9 @@ impl Snapshot {
                 existing.shard.path, shard.path
             )));
         }
-        for selection in record.statement().selections() {
+        for reference in roots(record) {
             self.references
-                .entry(selection.root.clone())
+                .entry(reference.clone())
                 .or_default()
                 .insert(id.clone());
         }
@@ -202,6 +245,41 @@ impl Snapshot {
         self.entries.insert(id, entry);
         Ok(())
     }
+
+    pub(crate) fn remove_shard(&mut self, path: &str) {
+        for record in self
+            .shards
+            .remove(path)
+            .iter()
+            .flat_map(|shard| shard.records())
+        {
+            let id = record.assertion_id();
+            for reference in roots(&record) {
+                if let Some(ids) = self.references.get_mut(reference) {
+                    ids.remove(&id);
+                }
+            }
+            self.entries.remove(&id);
+        }
+    }
+}
+
+pub(crate) fn evaluate_record(manifest: &Manifest, path: &str, record: &Record) -> Result<Meaning> {
+    let error = |diagnostic| Error::Language {
+        path: path.into(),
+        diagnostic,
+    };
+    record
+        .check_selections(|selection| manifest.check_selection(selection))
+        .map_err(error)?;
+    evaluate(record, &mut EvaluationBudget::default()).map_err(error)
+}
+
+pub(crate) fn roots(record: &Record) -> impl Iterator<Item = &NativeRef> {
+    record
+        .statement()
+        .selections()
+        .map(|selection| &selection.root)
 }
 
 impl Corpus {
@@ -301,6 +379,30 @@ impl Corpus {
         };
         self.observed = Some((head.clone(), SystemTime::now()));
         Ok(head)
+    }
+
+    pub fn patch_inputs(
+        &self,
+        revision: &Commit,
+        paths: &[String],
+    ) -> Result<BTreeMap<String, Vec<u8>>> {
+        if paths.len() > 128 {
+            return Err(Error::Limit("patch preview paths"));
+        }
+        let blobs = self.git.tree(revision, paths)?;
+        let mut remaining = 16 * 1024 * 1024;
+        blobs
+            .into_iter()
+            .filter(|(path, _)| paths.contains(path))
+            .map(|(path, blob)| {
+                if blob.size > remaining {
+                    return Err(Error::Limit("Git blob size"));
+                }
+                remaining -= blob.size;
+                let content = self.git.read(&[&blob])?.pop().expect("one requested blob");
+                Ok((path, content))
+            })
+            .collect()
     }
 
     fn read_manifest(&self, commit: &Commit) -> Result<Manifest> {

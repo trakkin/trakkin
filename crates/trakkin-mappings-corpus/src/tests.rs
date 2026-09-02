@@ -2,7 +2,7 @@ use std::{
     fs,
     io::{BufRead, BufReader, Write},
     net::{TcpListener, TcpStream},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     thread::{self, JoinHandle},
 };
@@ -10,7 +10,8 @@ use std::{
 use trakkin_mappings_language::{Digest, parse};
 
 use crate::{
-    Commit, Corpus, Error, GitRepository, GitTransport, RemoteBranch, Snapshot,
+    Commit, Corpus, Edit, Error, FileChange, GitRepository, GitTransport, Patch, RemoteBranch,
+    Snapshot,
     testing::{MANIFEST, Repository},
 };
 
@@ -36,6 +37,16 @@ impl Repository {
     fn commit_and_refresh(&self, corpus: &mut Corpus) -> crate::Result<Arc<Snapshot>> {
         self.commit();
         corpus.refresh()
+    }
+
+    fn apply(&self, changes: Vec<FileChange>) {
+        for FileChange { path, content } in changes {
+            if let Some(bytes) = content {
+                self.write(&path, bytes);
+            } else if self.path(&path).exists() {
+                fs::remove_file(self.path(&path)).unwrap();
+            }
+        }
     }
 }
 
@@ -77,6 +88,7 @@ fn relocation_and_failed_refresh_are_atomic() {
             .map(|(id, row)| (id.clone(), row.text, row.path))
             .collect::<Vec<_>>()
     };
+    assert_eq!(indexed.changed_since(&base).count(), 2);
     let referring = indexed
         .by_reference(&"b://1".parse().unwrap(), None, 10)
         .map(|(id, row)| (id.clone(), row.path))
@@ -209,8 +221,8 @@ fn remote_corpus_follows_its_branch_and_rejects_replaced_history() {
     let cold = open(init("fresh")).refresh().unwrap();
     assert_eq!(hot.commit(), &next);
     assert_eq!(cold.commit(), &next);
-    assert!(hot.contains(&id(B)) && !base.contains(&id(B)));
-    assert_eq!(hot.len(), cold.len());
+    assert_eq!(hot.changed_since(&base).collect::<Vec<_>>(), [&id(B)]);
+    assert_eq!(hot.changed_since(&cold).count(), 0);
 
     repo.run(&["checkout", "--detach", first.as_str()]);
     repo.write(MOVED, shard(&[A, B]));
@@ -270,9 +282,105 @@ fn refresh_rejects_submodules() {
 }
 
 #[test]
-fn indexes_every_operator_in_both_modes() {
+fn patch_rebases_by_token_after_relocation_and_preserves_other_records() {
+    let repo = Repository::example();
+    repo.write(SHARD, A);
+    repo.commit();
+    let mut corpus = Corpus::local(repo.git.clone(), "refs/heads/main", "example").unwrap();
+    let base = corpus.refresh().unwrap();
+    let expected = base.get(&id(A)).unwrap().record.revision().clone();
+    fs::remove_file(repo.path(SHARD)).unwrap();
+    repo.write(MOVED, shard(&[A, B]));
+    let current = repo.commit_and_refresh(&mut corpus).unwrap();
+
+    let unchanged = Patch {
+        edits: vec![Edit::Replace {
+            id: id(A),
+            expected: expected.clone(),
+            text: A.into(),
+        }],
+    }
+    .plan(&current)
+    .unwrap();
+    assert!(unchanged.files.is_empty() && unchanged.records.is_empty());
+
+    let patch = Patch {
+        edits: vec![Edit::Replace {
+            id: id(A),
+            expected,
+            text: format!("# Reviewed provenance\n{A}"),
+        }],
+    };
+    let plan = patch.plan(&current).unwrap();
+    assert_eq!(plan.files.len(), 1);
+    assert_eq!(plan.files[0].path, MOVED);
+    assert_eq!(plan.records.len(), 1);
+    let change = &plan.records[0];
+    assert_eq!(
+        change.before.as_ref().unwrap().meaning,
+        change.after.as_ref().unwrap().meaning
+    );
+    assert_ne!(
+        change.before.as_ref().unwrap().token,
+        change.after.as_ref().unwrap().token
+    );
+    repo.apply(plan.files);
+    let updated = repo.commit_and_refresh(&mut corpus).unwrap();
+    assert_eq!(updated.get(&id(B)).unwrap().text, B);
+    assert_eq!(
+        updated.get(&id(A)).unwrap().evaluated(),
+        current.get(&id(A)).unwrap().evaluated()
+    );
+    assert!(matches!(patch.plan(&updated), Err(Error::Conflict(_))));
+}
+
+#[test]
+fn oversized_logical_addition_splits_by_assertion_id_and_retries_idempotently() {
     let repo = Repository::example();
     let mut corpus = Corpus::local(repo.git.clone(), "refs/heads/main", "example").unwrap();
+    let base = repo.commit_and_refresh(&mut corpus).unwrap();
+    let first = "a://large => b://one\n";
+    let second = "a://large => b://two\n";
+    let note = "a".repeat(72 * 1024);
+    let patch = Patch {
+        edits: [first, second]
+            .map(|stmt| Edit::Add {
+                text: format!("# {note}\n{stmt}"),
+            })
+            .into(),
+    };
+    let plan = patch.plan(&base).unwrap();
+    assert_eq!(plan.files.len(), 2);
+    assert_eq!(plan.records.len(), 2);
+    for record in &plan.records {
+        let version = record.after.as_ref().unwrap();
+        let leaf = Path::new(&version.path)
+            .file_stem()
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(leaf.len() > 1);
+        assert!(record.id.hex().starts_with(&leaf[1..]));
+    }
+    repo.apply(plan.files);
+    let loaded = repo.commit_and_refresh(&mut corpus).unwrap();
+    assert_eq!(loaded.changed_since(&base).count(), 2);
+    assert!(patch.plan(&loaded).unwrap().files.is_empty());
+}
+
+#[test]
+fn indexes_every_operator_in_both_modes_and_rejects_non_relationship_drafts() {
+    let repo = Repository::example();
+    let mut corpus = Corpus::local(repo.git.clone(), "refs/heads/main", "example").unwrap();
+    let base = repo.commit_and_refresh(&mut corpus).unwrap();
+
+    let retired = "absent a://1 in b scope=series, relation=eq\n";
+    let patch = Patch {
+        edits: vec![Edit::Add {
+            text: retired.into(),
+        }],
+    };
+    assert!(matches!(patch.plan(&base), Err(Error::Language { .. })));
 
     let mut records = Vec::new();
     for (i, operator) in ["<=>", "=>", "!<=>", "!=>"].into_iter().enumerate() {
@@ -283,11 +391,14 @@ fn indexes_every_operator_in_both_modes() {
             "# Reviewed relationship\na://{i}-group {operator} {{b://{i}-group}}\n"
         ));
     }
-    repo.write(
-        SHARD,
-        shard(&records.iter().map(String::as_str).collect::<Vec<_>>()),
-    );
-    repo.commit();
+    let patch = Patch {
+        edits: records
+            .iter()
+            .map(|text| Edit::Add { text: text.clone() })
+            .collect(),
+    };
+    repo.apply(patch.plan(&base).unwrap().files);
+    let accepted = repo.commit();
     let visible = corpus.refresh().unwrap();
     assert_eq!(visible.len(), records.len());
     for (i, operator) in ["<=>", "=>", "!<=>", "!=>"].into_iter().enumerate() {
@@ -304,6 +415,11 @@ fn indexes_every_operator_in_both_modes() {
             trakkin_mappings_language::Alignment::Collective
         ));
     }
+
+    repo.write(MOVED, retired);
+    repo.commit();
+    assert!(matches!(corpus.refresh(), Err(Error::Language { .. })));
+    assert_eq!(corpus.visible().unwrap().commit(), &accepted);
 }
 
 #[test]
@@ -322,6 +438,12 @@ fn shards_live_under_their_namespace_pair() {
         assert!(corpus.refresh().is_err(), "{misplaced}");
         assert_eq!(corpus.visible().unwrap().commit(), valid.commit());
     }
+    let record = trakkin_mappings_language::parse(A)
+        .unwrap()
+        .into_records()
+        .remove(0);
+    let path = valid.manifest().shard_path(&record);
+    assert!(path.starts_with("mappings/a+b/"), "{path}");
 }
 
 #[test]
@@ -332,7 +454,15 @@ fn shards_live_in_the_mappings_folder_unless_the_manifest_names_another_and_stra
     repo.write("docs/guide.md", "Guide\n");
     repo.commit();
     let mut corpus = Corpus::local(repo.git.clone(), "refs/heads/main", "example").unwrap();
-    assert_eq!(corpus.refresh().unwrap().len(), 1);
+    let valid = corpus.refresh().unwrap();
+    assert_eq!(valid.len(), 1);
+    let record = parse(B).unwrap().into_records().remove(0);
+    assert!(
+        valid
+            .manifest()
+            .shard_path(&record)
+            .starts_with("mappings/a+b/")
+    );
     repo.write("README.md", "# Corpus, revised\n");
     repo.commit();
     assert_eq!(corpus.refresh().unwrap().len(), 1);
@@ -359,7 +489,14 @@ fn shards_live_in_the_mappings_folder_unless_the_manifest_names_another_and_stra
     fs::create_dir_all(repo.path("data/mappings")).unwrap();
     repo.run(&["mv", "mappings/a+b", "data/mappings/a+b"]);
     repo.commit();
-    assert_eq!(corpus.refresh().unwrap().len(), 1);
+    let nested = corpus.refresh().unwrap();
+    assert_eq!(nested.len(), 1);
+    assert!(
+        nested
+            .manifest()
+            .shard_path(&record)
+            .starts_with("data/mappings/a+b/")
+    );
     repo.write(
         "manifest.toml",
         MANIFEST.replace("licenses", "shards = \".\"\nlicenses"),
@@ -367,7 +504,9 @@ fn shards_live_in_the_mappings_folder_unless_the_manifest_names_another_and_stra
     let _ = fs::remove_dir_all(repo.path("a+b"));
     repo.run(&["mv", "data/mappings/a+b", "a+b"]);
     repo.commit();
-    assert_eq!(corpus.refresh().unwrap().len(), 1);
+    let root = corpus.refresh().unwrap();
+    assert_eq!(root.len(), 1);
+    assert!(root.manifest().shard_path(&record).starts_with("a+b/"));
     for invalid in [
         "",
         "/data",

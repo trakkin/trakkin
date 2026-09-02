@@ -1,23 +1,34 @@
 use std::{env, path::Path};
 
-use trakkin_mappings_corpus::{Corpus, GitRepository};
+use trakkin_mappings_corpus::{Corpus, GitRepository, SHARD_LIMITS};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args().skip(1);
-    let usage = "usage: trakkin-corpus CHECKOUT BRANCH";
+    let usage = "usage: trakkin-corpus <check|path> CHECKOUT BRANCH [ASSERTION]";
+    let operation = args.next().ok_or(usage)?;
     let directory = args.next().ok_or(usage)?;
     let branch = args.next().ok_or(usage)?;
+    let value = args.next();
     if args.next().is_some() {
         return Err(usage.into());
     }
     let git = GitRepository::open(Path::new(&directory))?;
     let mut corpus = Corpus::local_inferred(git, &format!("refs/heads/{branch}"))?;
     let revision = corpus.refresh()?;
-    println!(
-        "{} {} {} assertions",
-        revision.manifest().instance,
-        revision.commit(),
-        revision.len()
-    );
+    match operation.as_str() {
+        "check" if value.is_none() => println!(
+            "{} {} {} assertions",
+            revision.manifest().instance,
+            revision.commit(),
+            revision.len()
+        ),
+        "path" => {
+            let record =
+                trakkin_mappings_language::parse_record(&value.ok_or(usage)?, SHARD_LIMITS)
+                    .map_err(|error| format!("{error}"))?;
+            println!("{}", revision.manifest().shard_path(&record));
+        }
+        _ => return Err(usage.into()),
+    }
     Ok(())
 }

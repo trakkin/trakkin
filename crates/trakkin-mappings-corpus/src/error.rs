@@ -20,6 +20,8 @@ pub enum Error {
     Limit(&'static str),
     #[error("corpus requires explicit rebuild: {0}")]
     Rebuild(&'static str),
+    #[error("logical patch conflict: {0}")]
+    Conflict(String),
     #[error("corpus configuration: {0}")]
     Config(String),
 }

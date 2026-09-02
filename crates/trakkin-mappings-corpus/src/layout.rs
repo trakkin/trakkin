@@ -45,6 +45,10 @@ impl Manifest {
             namespaces: &self.namespaces,
         }
     }
+
+    pub fn shard_path(&self, record: &Record) -> String {
+        format!("{}.trk", self.layout().placement(record))
+    }
 }
 
 impl Layout<'_> {
@@ -90,7 +94,7 @@ impl Layout<'_> {
         let parts: Vec<_> = leaf.split('/').collect();
         if parts.len() != 2
             || parts[0].len() != 2
-            || parts[1].len() != 1
+            || parts[1].len() > 65
             || !parts.iter().all(|part| lower_hex(part))
         {
             return Err(invalid());
@@ -125,6 +129,24 @@ impl Layout<'_> {
         }
     }
 
+    pub(crate) fn placement(&self, record: &Record) -> String {
+        let anchor = record
+            .statement()
+            .selections()
+            .map(|selection| &selection.root)
+            .min()
+            .expect("statements select at least one root");
+        let hash = Digest::of_bytes(anchor.as_str().as_bytes());
+        let hash = hash.hex();
+        format!(
+            "{}{}/{}/{}",
+            self.prefix(),
+            directory(record),
+            &hash[..2],
+            &hash[2..3]
+        )
+    }
+
     pub(crate) fn check_placement(&self, path: &str, record: &Record, id: &Digest) -> Result<()> {
         let expected = directory(record);
         let located = self
@@ -137,13 +159,24 @@ impl Layout<'_> {
                 self.prefix()
             )));
         }
+        let radix = path
+            .rsplit_once('/')
+            .and_then(|(_, leaf)| leaf.strip_suffix(".trk"))
+            .and_then(|leaf| leaf.get(1..))
+            .expect("classified shard path");
+        if !id.hex().starts_with(radix) {
+            return Err(Error::Invalid(format!(
+                "assertion {id} is outside the shard's radix prefix: {path}"
+            )));
+        }
         Ok(())
     }
 }
 
 fn lower_hex(s: &str) -> bool {
-    s.bytes()
-        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 fn directory(record: &Record) -> String {
