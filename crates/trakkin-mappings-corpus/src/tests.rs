@@ -10,8 +10,8 @@ use std::{
 use trakkin_mappings_language::{Digest, parse};
 
 use crate::{
-    Commit, Corpus, Edit, Error, FileChange, GitRepository, GitTransport, Patch, RemoteBranch,
-    Snapshot,
+    Commit, Corpus, Edit, Error, FileChange, GitRepository, GitTransport, Patch, PatchLimits,
+    RemoteBranch, Snapshot,
     testing::{MANIFEST, Repository},
 };
 
@@ -335,6 +335,55 @@ fn patch_rebases_by_token_after_relocation_and_preserves_other_records() {
 }
 
 #[test]
+fn bulk_write_follows_the_checkout_and_refuses_a_stale_base() {
+    let repo = Repository::example();
+    repo.write(SHARD, A);
+    let head = repo.commit();
+    repo.run(&["config", "user.name", "Corpus Test"]);
+    repo.run(&["config", "user.email", "test@example.invalid"]);
+    let mut corpus = Corpus::local(repo.git.clone(), "refs/heads/main", "example").unwrap();
+    let base = corpus.refresh().unwrap();
+    let add = |text: &str| Patch {
+        edits: vec![Edit::Add { text: text.into() }],
+    };
+    let limits = PatchLimits {
+        edits: 2,
+        bytes: 1024,
+    };
+    let patch = add("a://1 :: part(part=1..) <=> b://1 :: part(part=1..)");
+    let commit = corpus
+        .commit_local(&base, &patch, limits, "discovery fixture")
+        .unwrap()
+        .unwrap();
+    assert_eq!(repo.run(&["rev-parse", "HEAD"]).trim(), commit.as_str());
+    assert_eq!(repo.run(&["rev-parse", "main^"]).trim(), head.as_str());
+    assert!(repo.run(&["status", "--porcelain"]).is_empty());
+    assert!(
+        corpus
+            .commit_local(&base, &patch, limits, "stale plan")
+            .is_err()
+    );
+    let next = corpus.refresh().unwrap();
+    assert_eq!(next.len(), 2);
+
+    let other = repo.unrelated_commit();
+    repo.run(&["checkout", "-b", "elsewhere", other.as_str()]);
+    let published = corpus
+        .commit_local(
+            &next,
+            &add("a://3 :: part(part=1..) <=> b://3 :: part(part=1..)"),
+            limits,
+            "discovery fixture",
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(repo.git.head("refs/heads/main").unwrap(), published);
+    assert_eq!(repo.git.head("refs/heads/elsewhere").unwrap(), other);
+    assert_eq!(corpus.refresh().unwrap().len(), 3);
+    assert!(!repo.path("manifest.toml").exists());
+}
+
+#[test]
 fn oversized_logical_addition_splits_by_assertion_id_and_retries_idempotently() {
     let repo = Repository::example();
     let mut corpus = Corpus::local(repo.git.clone(), "refs/heads/main", "example").unwrap();
@@ -420,6 +469,29 @@ fn indexes_every_operator_in_both_modes_and_rejects_non_relationship_drafts() {
     repo.commit();
     assert!(matches!(corpus.refresh(), Err(Error::Language { .. })));
     assert_eq!(corpus.visible().unwrap().commit(), &accepted);
+}
+
+#[test]
+fn candidate_commit_cannot_be_published_without_the_configured_branch() {
+    let repo = Repository::example();
+    repo.write(SHARD, A);
+    let accepted = repo.commit();
+    let mut corpus = Corpus::local(repo.git.clone(), "refs/heads/main", "example").unwrap();
+    let initial = corpus.refresh().unwrap();
+
+    repo.run(&["checkout", "-b", "candidate"]);
+    let content = shard(&[A, B]);
+    repo.write(SHARD, &content);
+    let candidate = repo.commit();
+    assert!(corpus.candidate(&candidate).unwrap().get(&id(B)).is_some());
+    assert_eq!(corpus.refresh().unwrap().commit(), &accepted);
+
+    repo.run(&["checkout", "main"]);
+    repo.run(&["merge", "--ff-only", "candidate"]);
+    let accepted_candidate = corpus.refresh().unwrap();
+    assert_eq!(accepted_candidate.commit(), &candidate);
+    assert!(initial.get(&id(B)).is_none());
+    assert_eq!(accepted_candidate.get(&id(B)).unwrap().text, B);
 }
 
 #[test]

@@ -43,6 +43,12 @@ struct Entry {
     span: Range<u32>,
 }
 
+pub struct Candidate<'a> {
+    corpus: &'a Corpus,
+    base: Commit,
+    commit: Option<Commit>,
+}
+
 pub struct Corpus {
     git: GitRepository,
     branch: String,
@@ -282,7 +288,41 @@ pub(crate) fn roots(record: &Record) -> impl Iterator<Item = &NativeRef> {
         .map(|selection| &selection.root)
 }
 
+impl Candidate<'_> {
+    pub fn commit(&self) -> Option<&Commit> {
+        self.commit.as_ref()
+    }
+
+    pub fn publish(self) -> Result<Option<Commit>> {
+        if let Some(commit) = &self.commit {
+            self.corpus
+                .git
+                .advance(&self.corpus.branch, &self.base, commit)?;
+        }
+        if self.corpus.git.head(&self.corpus.branch)? != *self.commit.as_ref().unwrap_or(&self.base)
+        {
+            return Err(Error::Conflict(
+                "candidate revision changed during publication".into(),
+            ));
+        }
+        Ok(self.commit)
+    }
+}
+
 impl Corpus {
+    pub fn tree_id(&self, commit: &Commit) -> Result<String> {
+        self.git.tree_id(commit)
+    }
+
+    pub fn verify_head(&self, expected: &Commit) -> Result<String> {
+        if self.git.head(&self.branch)? != *expected {
+            return Err(Error::Conflict(
+                "repository head changed during discovery".into(),
+            ));
+        }
+        self.tree_id(expected)
+    }
+
     pub fn local_inferred(git: GitRepository, branch: &str) -> Result<Self> {
         let commit = git.head(branch)?;
         let manifest = read_manifest(&git, &commit)?;
@@ -339,6 +379,47 @@ impl Corpus {
         Ok(corpus)
     }
 
+    pub fn commit_local(
+        &self,
+        base: &Snapshot,
+        patch: &crate::Patch,
+        limits: crate::PatchLimits,
+        message: &str,
+    ) -> Result<Option<Commit>> {
+        self.prepare_local(base, patch, limits, message)?.publish()
+    }
+
+    pub fn prepare_local(
+        &self,
+        base: &Snapshot,
+        patch: &crate::Patch,
+        limits: crate::PatchLimits,
+        message: &str,
+    ) -> Result<Candidate<'_>> {
+        if self.remote.is_some() || base.manifest().instance != self.expected_instance {
+            return Err(Error::Invalid(
+                "bulk writes require the matching local repository".into(),
+            ));
+        }
+        let (files, _) = patch.apply(base, limits)?;
+        let layout = base.manifest().layout();
+        for file in &files {
+            if layout.classify(&file.path)? != PathKind::Shard {
+                return Err(Error::Invalid(
+                    "bulk edits must change assertions only".into(),
+                ));
+            }
+        }
+        let commit = self
+            .git
+            .prepare_local(&self.branch, base.commit(), &files, message)?;
+        Ok(Candidate {
+            corpus: self,
+            base: base.commit().clone(),
+            commit,
+        })
+    }
+
     pub fn visible(&self) -> Option<Arc<Snapshot>> {
         self.visible.clone()
     }
@@ -379,6 +460,17 @@ impl Corpus {
         };
         self.observed = Some((head.clone(), SystemTime::now()));
         Ok(head)
+    }
+
+    pub fn candidate(&self, commit: &Commit) -> Result<Snapshot> {
+        if let Some(base) = &self.visible
+            && !self.git.is_ancestor(base.commit(), commit)?
+        {
+            return Err(Error::Rebuild(
+                "candidate does not include the accepted base",
+            ));
+        }
+        self.load(commit)
     }
 
     pub fn patch_inputs(

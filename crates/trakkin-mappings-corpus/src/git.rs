@@ -200,6 +200,16 @@ impl GitRepository {
         self.resolve(branch_ref)
     }
 
+    pub(crate) fn tree_id(&self, commit: &Commit) -> Result<String> {
+        let object = format!("{commit}^{{tree}}");
+        let bytes = self.run(&["rev-parse", "--verify", "--end-of-options", &object])?;
+        let oid = utf8(&bytes)?.trim_end();
+        if !valid_oid(oid) {
+            return Err(Error::Git("expected a full tree object ID".into()));
+        }
+        Ok(oid.into())
+    }
+
     fn resolve(&self, reference: &str) -> Result<Commit> {
         let object = format!("{reference}^{{commit}}");
         let bytes = self.run(&["rev-parse", "--verify", "--end-of-options", &object])?;
@@ -269,7 +279,7 @@ impl GitRepository {
             return Ok(Vec::new());
         }
         let input: String = blobs.iter().map(|blob| format!("{}\n", blob.oid)).collect();
-        let bytes = self.run_with_input(&["cat-file", "--batch"], input.as_bytes())?;
+        let bytes = self.run_with_index(&["cat-file", "--batch"], input.as_bytes(), None)?;
         let mut rest = bytes.as_slice();
         blobs
             .iter()
@@ -290,13 +300,128 @@ impl GitRepository {
             .collect()
     }
 
-    fn run(&self, args: &[&str]) -> Result<Vec<u8>> {
-        self.run_with_input(args, &[])
+    pub(crate) fn prepare_local(
+        &self,
+        branch: &str,
+        base: &Commit,
+        files: &[crate::FileChange],
+        message: &str,
+    ) -> Result<Option<Commit>> {
+        check_branch(branch)?;
+        if &self.head(branch)? != base {
+            return Err(Error::Conflict("the local branch moved".into()));
+        }
+        if files.is_empty() {
+            return Ok(None);
+        }
+        let directory = tempfile::tempdir()?;
+        let index = directory.path().join("index");
+        let run = |args: &[&str], input: &[u8]| self.run_with_index(args, input, Some(&index));
+        run(&["read-tree", base.as_str()], &[])?;
+        let mut paths = Vec::new();
+        for (i, file) in files.iter().enumerate() {
+            check_path(&file.path)?;
+            if let Some(bytes) = &file.content {
+                let blob = directory.path().join(i.to_string());
+                let name = blob
+                    .to_str()
+                    .filter(|s| !s.contains(['\n', '\r']))
+                    .ok_or_else(|| Error::Git("invalid temporary Git object path".into()))?;
+                fs::write(&blob, bytes)?;
+                writeln!(paths, "{name}")?;
+            }
+        }
+        let hashes = if paths.is_empty() {
+            Vec::new()
+        } else {
+            run(
+                &["hash-object", "-w", "--no-filters", "--stdin-paths"],
+                &paths,
+            )?
+        };
+        let mut hashes = utf8(&hashes)?.lines();
+        let mut entries = Vec::new();
+        let zero = "0".repeat(base.as_str().len());
+        for file in files {
+            if file.content.is_some() {
+                let oid = hashes
+                    .next()
+                    .filter(|oid| valid_oid(oid))
+                    .ok_or_else(|| Error::Git("missing written blob".into()))?;
+                write!(entries, "100644 {oid}\t{}\0", file.path)?;
+            } else {
+                write!(entries, "0 {zero}\t{}\0", file.path)?;
+            }
+        }
+        if hashes.next().is_some() {
+            return Err(Error::Git("unexpected written blob".into()));
+        }
+        run(&["update-index", "-z", "--index-info"], &entries)?;
+        let tree = run(&["write-tree"], &[])?;
+        let tree = utf8(&tree)?.trim_end();
+        let commit = run(
+            &["commit-tree", tree, "-p", base.as_str(), "-F", "-"],
+            message.as_bytes(),
+        )?;
+        let commit: Commit = utf8(&commit)?.trim_end().parse()?;
+        Ok(Some(commit))
     }
 
-    fn run_with_input(&self, args: &[&str], input: &[u8]) -> Result<Vec<u8>> {
-        let mut child = self
-            .command(args)
+    pub(crate) fn advance(&self, branch: &str, base: &Commit, commit: &Commit) -> Result<()> {
+        if self.head(branch)? != *base {
+            return Err(Error::Conflict("the local branch moved".into()));
+        }
+        if let Some(worktree) = self.worktree_of(branch)? {
+            let checkout = Self { path: worktree };
+            let status = checkout.status(&["merge", "--ff-only", "--quiet", commit.as_str()])?;
+            if !status.success() {
+                return Err(Error::Conflict(format!(
+                    "could not fast-forward {}; commit or stash local changes to assertions first",
+                    checkout.path.display()
+                )));
+            }
+            return Ok(());
+        }
+        let status = self.status(&[
+            "update-ref",
+            "--no-deref",
+            branch,
+            commit.as_str(),
+            base.as_str(),
+        ])?;
+        if !status.success() {
+            return Err(Error::Conflict(
+                "could not advance the local branch from the planned head".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn worktree_of(&self, branch: &str) -> Result<Option<PathBuf>> {
+        let listing = self.run(&["worktree", "list", "--porcelain", "-z"])?;
+        let checked_out = format!("branch {branch}");
+        let mut current = None;
+        for field in nul(&listing) {
+            let field = utf8(field)?;
+            if let Some(path) = field.strip_prefix("worktree ") {
+                current = Some(PathBuf::from(path));
+            } else if field == checked_out {
+                return Ok(current);
+            }
+        }
+        Ok(None)
+    }
+
+    fn run(&self, args: &[&str]) -> Result<Vec<u8>> {
+        self.run_with_index(args, &[], None)
+    }
+
+    fn run_with_index(&self, args: &[&str], input: &[u8], index: Option<&Path>) -> Result<Vec<u8>> {
+        let mut command = self.command(args);
+        if let Some(index) = index {
+            command.env("GIT_INDEX_FILE", index);
+        }
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;

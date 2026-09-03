@@ -5,8 +5,13 @@ use trakkin_mappings_language::{Digest, Limits, Metadata, parse_with_limits};
 use crate::{Assertion, Error, Result, Snapshot, corpus::evaluate_record, layout::MAX_SHARD};
 
 const TARGET_SHARD: usize = 128 * 1024;
-const MAX_PATCH_EDITS: usize = 1024;
 const MAX_PATCH_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug)]
+pub struct PatchLimits {
+    pub edits: usize,
+    pub bytes: usize,
+}
 
 #[derive(Debug)]
 pub enum Edit {
@@ -55,9 +60,42 @@ pub struct Plan {
     pub records: Vec<RecordChange>,
 }
 
+impl Default for PatchLimits {
+    fn default() -> Self {
+        Self {
+            edits: 1024,
+            bytes: MAX_PATCH_BYTES,
+        }
+    }
+}
+
 impl Patch {
     pub fn plan(&self, base: &Snapshot) -> Result<Plan> {
-        if self.edits.len() > MAX_PATCH_EDITS {
+        let (files, staged) = self.apply(base, PatchLimits::default())?;
+        let version = |snapshot: &Snapshot, id| {
+            snapshot.get(id).map(|current| RecordVersion {
+                path: current.path.clone(),
+                token: current.record.revision().clone(),
+                meaning: current.evaluated().fingerprint(),
+            })
+        };
+        let records = staged
+            .changed_since(base)
+            .map(|id| RecordChange {
+                id: id.clone(),
+                before: version(base, id),
+                after: version(&staged, id),
+            })
+            .collect();
+        Ok(Plan { files, records })
+    }
+
+    pub(crate) fn apply(
+        &self,
+        base: &Snapshot,
+        limits: PatchLimits,
+    ) -> Result<(Vec<FileChange>, Snapshot)> {
+        if self.edits.len() > limits.edits {
             return Err(Error::Limit("patch edits"));
         }
         let input_bytes = self.edits.iter().try_fold(0usize, |sum, edit| {
@@ -65,13 +103,12 @@ impl Patch {
                 Edit::Add { text } | Edit::Replace { text, .. } => text.len(),
                 Edit::Remove { .. } => 0,
             };
-            sum.checked_add(size)
-                .filter(|&total| total <= MAX_PATCH_BYTES)
+            sum.checked_add(size).filter(|&total| total <= limits.bytes)
         });
         if input_bytes.is_none() {
             return Err(Error::Limit("patch input bytes"));
         }
-        let mut file_budget = MAX_PATCH_BYTES;
+        let mut file_budget = limits.bytes;
         let mut seen = BTreeSet::new();
         let mut shards = BTreeMap::new();
         let mut files = Vec::new();
@@ -188,22 +225,7 @@ impl Patch {
             }
         }
         files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
-        let version = |snapshot: &Snapshot, id| {
-            snapshot.get(id).map(|current| RecordVersion {
-                path: current.path.clone(),
-                token: current.record.revision().clone(),
-                meaning: current.evaluated().fingerprint(),
-            })
-        };
-        let records = staged
-            .changed_since(base)
-            .map(|id| RecordChange {
-                id: id.clone(),
-                before: version(base, id),
-                after: version(&staged, id),
-            })
-            .collect();
-        Ok(Plan { files, records })
+        Ok((files, staged))
     }
 }
 
