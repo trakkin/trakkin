@@ -219,11 +219,11 @@ impl Patch {
                 });
             }
         }
-        for file in &files {
-            if let Some(content) = &file.content {
-                staged.insert_shard(&file.path, content)?;
-            }
-        }
+        let written: Vec<_> = files
+            .iter()
+            .filter_map(|file| Some((file.path.as_str(), file.content.as_deref()?)))
+            .collect();
+        staged.insert_shards(&written)?;
         files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
         Ok((files, staged))
     }

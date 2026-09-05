@@ -1,10 +1,13 @@
 use std::{
+    cell::LazyCell,
     collections::{BTreeMap, BTreeSet},
+    hash::{DefaultHasher, Hash, Hasher},
     ops::{Bound, Range},
-    sync::Arc,
+    sync::{Arc, LazyLock},
     time::SystemTime,
 };
 
+use imbl::{OrdMap, OrdSet, ordmap::DiffItem};
 use trakkin_mappings_language::{
     Digest, EvaluationBudget, Expression, Meaning, NativeRef, Polarity, Record, contradicts,
     evaluate, parse_record, parse_with_limits,
@@ -12,9 +15,16 @@ use trakkin_mappings_language::{
 
 use crate::{
     Commit, Error, GitRepository, GitTransport, Manifest, RemoteBranch, Result,
+    git::Blob,
     layout::{MAX_SHARD, PathKind, SHARD_LIMITS},
     location::{Location, short_branch},
 };
+
+static LOWEST_DIGEST: LazyLock<Digest> = LazyLock::new(|| {
+    format!("sha256:{}", "0".repeat(64))
+        .parse()
+        .expect("valid digest")
+});
 
 #[derive(Debug)]
 pub struct Assertion {
@@ -28,13 +38,13 @@ pub struct Assertion {
 pub struct Snapshot {
     commit: Commit,
     manifest: Manifest,
-    entries: BTreeMap<Digest, Entry>,
-    pub(crate) shards: BTreeMap<String, Arc<Shard>>,
+    entries: OrdMap<Digest, Entry>,
+    pub(crate) shards: OrdMap<String, Arc<Shard>>,
     references: Postings,
     rejections: Postings,
 }
 
-type Postings = BTreeMap<NativeRef, BTreeSet<Digest>>;
+type Postings = OrdSet<(u64, Digest)>;
 
 pub(crate) struct Shard {
     path: String,
@@ -45,6 +55,14 @@ pub(crate) struct Shard {
 struct Entry {
     shard: Arc<Shard>,
     span: Range<u32>,
+}
+
+struct Row {
+    id: Digest,
+    span: Range<u32>,
+    polarity: Polarity,
+    left: BTreeSet<u64>,
+    right: BTreeSet<u64>,
 }
 
 pub struct Candidate<'a> {
@@ -99,6 +117,54 @@ impl PartialEq for Entry {
     }
 }
 
+impl Row {
+    fn new(id: Digest, record: &Record) -> Self {
+        let statement = record.statement();
+        let keys = |expression: &Expression| {
+            expression
+                .selections
+                .iter()
+                .map(|selection| reference_key(&selection.root))
+                .collect()
+        };
+        let span = record.span();
+        Self {
+            id,
+            span: span.start as u32..span.end as u32,
+            polarity: statement.operator.polarity,
+            left: keys(&statement.left),
+            right: keys(&statement.right),
+        }
+    }
+
+    fn references(&self) -> impl Iterator<Item = (u64, Digest)> {
+        self.left
+            .union(&self.right)
+            .map(|key| (*key, self.id.clone()))
+    }
+}
+
+fn reference_key(reference: &NativeRef) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    reference.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn posted<'a>(
+    postings: &'a Postings,
+    key: u64,
+    after: Option<&Digest>,
+) -> impl Iterator<Item = &'a Digest> {
+    let lower = match after {
+        Some(after) => Bound::Excluded((key, after.clone())),
+        None => Bound::Included((key, LOWEST_DIGEST.clone())),
+    };
+    postings
+        .range((lower, Bound::Unbounded))
+        .take_while(move |(posted, _)| *posted == key)
+        .map(|(_, id)| id)
+}
+
 impl Snapshot {
     pub fn commit(&self) -> &Commit {
         &self.commit
@@ -130,7 +196,7 @@ impl Snapshot {
         limit: usize,
     ) -> impl Iterator<Item = (&Digest, Assertion)> {
         self.entries
-            .range::<Digest, _>((
+            .range::<_, Digest>((
                 after.map_or(Bound::Unbounded, Bound::Excluded),
                 Bound::Unbounded,
             ))
@@ -144,40 +210,42 @@ impl Snapshot {
         after: Option<&Digest>,
         limit: usize,
     ) -> impl Iterator<Item = (&Digest, Assertion)> {
-        self.references
-            .get(reference)
-            .into_iter()
-            .flat_map(move |ids| {
-                ids.range::<Digest, _>((
-                    after.map_or(Bound::Unbounded, Bound::Excluded),
-                    Bound::Unbounded,
-                ))
-            })
-            .take(limit)
+        posted(&self.references, reference_key(reference), after)
             .map(|id| (id, self.entries[id].assertion()))
+            .filter(move |(_, assertion)| roots(&assertion.record).any(|root| root == reference))
+            .take(limit)
     }
 
     pub fn changed_since<'a>(&'a self, base: &'a Self) -> impl Iterator<Item = &'a Digest> {
-        base.entries
-            .keys()
-            .chain(self.entries.keys())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .filter(|id| base.entries.get(id) != self.entries.get(id))
+        base.entries.diff(&self.entries).map(|change| match change {
+            DiffItem::Add(id, _) | DiffItem::Remove(id, _) => id,
+            DiffItem::Update { new: (id, _), .. } => id,
+        })
     }
 
     fn empty(commit: Commit, manifest: Manifest) -> Self {
         Self {
             commit,
             manifest,
-            entries: BTreeMap::new(),
-            shards: BTreeMap::new(),
-            references: Postings::new(),
-            rejections: Postings::new(),
+            entries: OrdMap::new(),
+            shards: OrdMap::new(),
+            references: OrdSet::new(),
+            rejections: OrdSet::new(),
         }
     }
 
-    pub(crate) fn insert_shard(&mut self, path: &str, bytes: &[u8]) -> Result<()> {
+    pub(crate) fn insert_shards(&mut self, shards: &[(&str, &[u8])]) -> Result<()> {
+        let manifest = &self.manifest;
+        let read = parallel(shards, |(path, bytes)| read_shard(manifest, path, bytes));
+        for shard in read {
+            let (shard, rows) = shard?;
+            self.insert_shard(shard, rows)?;
+        }
+        Ok(())
+    }
+
+    fn insert_shard(&mut self, shard: Shard, rows: Vec<Row>) -> Result<()> {
+        let path = &shard.path;
         let (directory, leaf) = path.rsplit_once('/').expect("validated shard path");
         let leaf = leaf
             .strip_suffix(".trk")
@@ -195,50 +263,23 @@ impl Snapshot {
                 "overlapping radix leaves at {path}"
             )));
         }
-        let input = std::str::from_utf8(bytes)
-            .map_err(|_| Error::Invalid(format!("non-UTF-8 shard: {path}")))?;
-        let document =
-            parse_with_limits(input, SHARD_LIMITS).map_err(|diagnostic| Error::Language {
-                path: path.into(),
-                diagnostic,
-            })?;
-        let shard = Arc::new(Shard {
-            path: path.to_owned(),
-            text: input.to_owned(),
-        });
-        let mut last = None;
-        for record in document.into_records() {
-            let id = record.assertion_id();
-            self.manifest.layout().check_placement(path, &record, &id)?;
-            if last.as_ref() == Some(&id) {
-                return Err(Error::Invalid(format!(
-                    "duplicate assertion {id} in {path}"
-                )));
-            }
-            if last.as_ref() > Some(&id) {
-                return Err(Error::Invalid(format!(
-                    "records are not in assertion ID order: {path}"
-                )));
-            }
-            let meaning = evaluate_record(&self.manifest, path, &record)?;
-            self.insert(&shard, id.clone(), &record, &meaning)?;
-            last = Some(id);
+        let shard = Arc::new(shard);
+        for row in rows {
+            self.insert(&shard, row)?;
         }
-        self.shards.insert(path.to_owned(), shard);
+        self.shards.insert(shard.path.clone(), shard);
         Ok(())
     }
 
-    fn insert(
-        &mut self,
-        shard: &Arc<Shard>,
-        id: Digest,
-        record: &Record,
-        meaning: &Meaning,
-    ) -> Result<()> {
-        if let Some(existing) = self.entries.get(&id) {
-            let detail = if existing.assertion().record.canonical_statement()
-                == record.canonical_statement()
-            {
+    fn insert(&mut self, shard: &Arc<Shard>, row: Row) -> Result<()> {
+        let id = &row.id;
+        let entry = Entry {
+            shard: Arc::clone(shard),
+            span: row.span.clone(),
+        };
+        if let Some(existing) = self.entries.get(id) {
+            let statement = |entry: &Entry| entry.assertion().record.canonical_statement();
+            let detail = if statement(existing) == statement(&entry) {
                 "duplicate assertion"
             } else {
                 "assertion digest collision"
@@ -248,45 +289,50 @@ impl Snapshot {
                 existing.shard.path, shard.path
             )));
         }
-        let statement = record.statement();
-        let polarity = statement.operator.polarity;
-        let candidates = match polarity {
+        let candidates = match row.polarity {
             Polarity::Assert => &self.rejections,
             Polarity::Reject => &self.references,
         };
-        let posted = |expression: &Expression| {
-            expression
-                .selections
-                .iter()
-                .filter_map(|selection| candidates.get(&selection.root))
-                .flatten()
-                .collect::<BTreeSet<_>>()
-        };
-        for other in posted(&statement.left).intersection(&posted(&statement.right)) {
-            if contradicts(meaning, &self.entries[*other].assertion().evaluated()) {
-                return Err(Error::Invalid(format!(
-                    "proved contradiction between {id} and {other}"
-                )));
+        if !candidates.is_empty() {
+            let meaning = LazyCell::new(|| entry.assertion().evaluated());
+            let size = |keys: &BTreeSet<u64>| {
+                keys.iter()
+                    .map(|key| posted(candidates, *key, None).count())
+                    .fold(0usize, usize::saturating_add)
+            };
+            let (shortlist, required) = if size(&row.left) <= size(&row.right) {
+                (&row.left, &row.right)
+            } else {
+                (&row.right, &row.left)
+            };
+            let mut examined = BTreeSet::new();
+            for key in shortlist {
+                for other in posted(candidates, *key, None) {
+                    if !examined.insert(other) {
+                        continue;
+                    }
+                    if examined.len() > 100_000 {
+                        return Err(Error::Limit("contradiction candidates for one assertion"));
+                    }
+                    if required
+                        .iter()
+                        .any(|key| candidates.contains(&(*key, other.clone())))
+                        && contradicts(&meaning, &self.entries[other].assertion().evaluated())
+                    {
+                        return Err(Error::Invalid(format!(
+                            "proved contradiction between {id} and {other}"
+                        )));
+                    }
+                }
             }
         }
-        for reference in roots(record) {
-            if polarity == Polarity::Reject {
-                self.rejections
-                    .entry(reference.clone())
-                    .or_default()
-                    .insert(id.clone());
+        for reference in row.references() {
+            if row.polarity == Polarity::Reject {
+                self.rejections.insert(reference.clone());
             }
-            self.references
-                .entry(reference.clone())
-                .or_default()
-                .insert(id.clone());
+            self.references.insert(reference);
         }
-        let span = record.span();
-        let entry = Entry {
-            shard: Arc::clone(shard),
-            span: span.start as u32..span.end as u32,
-        };
-        self.entries.insert(id, entry);
+        self.entries.insert(row.id, entry);
         Ok(())
     }
 
@@ -297,17 +343,39 @@ impl Snapshot {
             .iter()
             .flat_map(|shard| shard.records())
         {
-            let id = record.assertion_id();
-            for reference in roots(&record) {
-                for postings in [&mut self.references, &mut self.rejections] {
-                    if let Some(ids) = postings.get_mut(reference) {
-                        ids.remove(&id);
-                    }
-                }
+            let row = Row::new(record.assertion_id(), &record);
+            for reference in row.references() {
+                self.references.remove(&reference);
+                self.rejections.remove(&reference);
             }
-            self.entries.remove(&id);
+            self.entries.remove(&row.id);
         }
     }
+}
+
+fn parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let threads = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(items.len());
+    let mut results = std::thread::scope(|scope| {
+        let workers = (0..threads)
+            .map(|first| {
+                let work = &work;
+                scope.spawn(move || {
+                    (first..items.len())
+                        .step_by(threads)
+                        .map(|index| (index, work(&items[index])))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect::<Vec<_>>();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("shard worker panicked"))
+            .collect::<Vec<_>>()
+    });
+    results.sort_unstable_by_key(|(index, _)| *index);
+    results.into_iter().map(|(_, result)| result).collect()
 }
 
 pub(crate) fn evaluate_record(manifest: &Manifest, path: &str, record: &Record) -> Result<Meaning> {
@@ -319,6 +387,41 @@ pub(crate) fn evaluate_record(manifest: &Manifest, path: &str, record: &Record) 
         .check_selections(|selection| manifest.check_selection(selection))
         .map_err(error)?;
     evaluate(record, &mut EvaluationBudget::default()).map_err(error)
+}
+
+fn read_shard(manifest: &Manifest, path: &str, bytes: &[u8]) -> Result<(Shard, Vec<Row>)> {
+    let input = std::str::from_utf8(bytes)
+        .map_err(|_| Error::Invalid(format!("non-UTF-8 shard: {path}")))?;
+    let document =
+        parse_with_limits(input, SHARD_LIMITS).map_err(|diagnostic| Error::Language {
+            path: path.into(),
+            diagnostic,
+        })?;
+    let layout = manifest.layout();
+    let mut rows = Vec::<Row>::new();
+    for record in document.into_records() {
+        let id = record.assertion_id();
+        layout.check_placement(path, &record, &id)?;
+        if let Some(last) = rows.last() {
+            if last.id == id {
+                return Err(Error::Invalid(format!(
+                    "duplicate assertion {id} in {path}"
+                )));
+            }
+            if last.id > id {
+                return Err(Error::Invalid(format!(
+                    "records are not in assertion ID order: {path}"
+                )));
+            }
+        }
+        evaluate_record(manifest, path, &record)?;
+        rows.push(Row::new(id, &record));
+    }
+    let shard = Shard {
+        path: path.to_owned(),
+        text: input.to_owned(),
+    };
+    Ok((shard, rows))
 }
 
 pub(crate) fn roots(record: &Record) -> impl Iterator<Item = &NativeRef> {
@@ -476,7 +579,7 @@ impl Corpus {
         {
             return Ok(Arc::clone(base));
         }
-        let staged = Arc::new(self.load(&commit)?);
+        let staged = Arc::new(self.load(&commit, self.visible.as_deref())?);
         self.visible = Some(Arc::clone(&staged));
         Ok(staged)
     }
@@ -510,7 +613,7 @@ impl Corpus {
                 "candidate does not include the accepted base",
             ));
         }
-        self.load(commit)
+        self.load(commit, self.visible.as_deref())
     }
 
     pub fn patch_inputs(
@@ -547,23 +650,86 @@ impl Corpus {
         Ok(manifest)
     }
 
-    fn load(&self, commit: &Commit) -> Result<Snapshot> {
-        let mut staged = Snapshot::empty(commit.clone(), self.read_manifest(commit)?);
-        let mut shards = Vec::new();
-        for (path, blob) in self.git.tree(commit, &[])? {
-            if staged.manifest.layout().classify(&path)? != PathKind::Shard {
-                continue;
+    fn load(&self, commit: &Commit, base: Option<&Snapshot>) -> Result<Snapshot> {
+        let changed = base
+            .map(|base| self.git.changes(base.commit(), commit))
+            .transpose()?;
+        let manifest = match (base, &changed) {
+            (Some(base), Some(paths)) if !paths.iter().any(|path| path == "manifest.toml") => {
+                base.manifest().clone()
             }
-            if blob.size > MAX_SHARD {
-                return Err(Error::Limit("Git shard bytes"));
+            _ => self.read_manifest(commit)?,
+        };
+        let incremental_base = base.filter(|base| base.manifest() == &manifest);
+        let mut staged = incremental_base
+            .cloned()
+            .unwrap_or_else(|| Snapshot::empty(commit.clone(), manifest));
+        staged.commit = commit.clone();
+        let mut tree = Vec::new();
+        if let (Some(_), Some(paths)) = (incremental_base, &changed) {
+            for path in paths {
+                if staged.manifest.layout().classify(path)? == PathKind::Shard {
+                    staged.remove_shard(path);
+                }
             }
-            shards.push((path, blob));
+            for paths in paths.chunks(64) {
+                let exact: BTreeSet<_> = paths.iter().collect();
+                tree.extend(
+                    self.git
+                        .tree(commit, paths)?
+                        .into_iter()
+                        .filter(|(path, _)| exact.contains(path)),
+                );
+            }
+        } else {
+            tree = self.git.tree(commit, &[])?;
         }
-        let blobs: Vec<_> = shards.iter().map(|(_, blob)| blob).collect();
-        for ((path, _), bytes) in shards.iter().zip(self.git.read(&blobs)?) {
-            staged.insert_shard(path, &bytes)?;
+        tree.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        if let Some(pair) = tree.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+            return Err(Error::Invalid(format!("duplicate Git path {}", pair[0].0)));
+        }
+        let mut batch = Vec::new();
+        let mut bytes = 0;
+        let manifest = staged.manifest.clone();
+        let layout = manifest.layout();
+        for (path, blob) in &tree {
+            match layout.classify(path)? {
+                PathKind::Shard if blob.size <= MAX_SHARD => (),
+                PathKind::Shard => return Err(Error::Limit("Git shard bytes")),
+                _ => continue,
+            }
+            if !batch.is_empty() && (batch.len() == 256 || bytes + blob.size > 8 * 1024 * 1024) {
+                self.apply_batch(&mut staged, &batch)?;
+                batch.clear();
+                bytes = 0;
+            }
+            batch.push((path.as_str(), blob));
+            bytes += blob.size;
+        }
+        self.apply_batch(&mut staged, &batch)?;
+        if let Some(base) = base {
+            for id in staged.changed_since(base) {
+                if let (Some(old), Some(new)) = (base.get(id), staged.get(id))
+                    && old.record.canonical_statement() != new.record.canonical_statement()
+                {
+                    return Err(Error::Invalid(format!(
+                        "assertion digest collision across revisions: {id}"
+                    )));
+                }
+            }
         }
         Ok(staged)
+    }
+
+    fn apply_batch(&self, snapshot: &mut Snapshot, paths: &[(&str, &Blob)]) -> Result<()> {
+        let blobs: Vec<_> = paths.iter().map(|(_, blob)| *blob).collect();
+        let contents = self.git.read(&blobs)?;
+        let shards: Vec<_> = paths
+            .iter()
+            .zip(&contents)
+            .map(|((path, _), bytes)| (*path, bytes.as_slice()))
+            .collect();
+        snapshot.insert_shards(&shards)
     }
 }
 
@@ -584,7 +750,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn postings_agree_with_exhaustive_contradiction_checks() {
+    fn shortened_postings_agree_with_exhaustive_contradiction_checks() {
         let manifest = Manifest::parse(
             b"version=1\ninstance='test'\nlicenses=['CC0-1.0']\n[namespaces]\na={}\nb={}\n",
         )
@@ -611,20 +777,19 @@ mod tests {
                 for (left, right) in [(first, second.as_str()), (second.as_str(), first)] {
                     let mut snapshot =
                         Snapshot::empty("1".repeat(40).parse().unwrap(), manifest.clone());
-                    let read = |text: &str| {
-                        let record = parse_record(text, SHARD_LIMITS).unwrap();
-                        let meaning = evaluate(&record, &mut EvaluationBudget::default()).unwrap();
-                        (record, meaning)
-                    };
                     let mut insert = |text: &str| {
-                        let (record, meaning) = read(text);
+                        let record = parse_record(text, SHARD_LIMITS).unwrap();
                         let shard = Arc::new(Shard {
                             path: "fixture".into(),
                             text: text.into(),
                         });
-                        snapshot.insert(&shard, record.assertion_id(), &record, &meaning)
+                        snapshot.insert(&shard, Row::new(record.assertion_id(), &record))
                     };
-                    let expected = contradicts(&read(left).1, &read(right).1);
+                    let meaning = |text: &str| {
+                        let record = parse_record(text, SHARD_LIMITS).unwrap();
+                        evaluate(&record, &mut EvaluationBudget::default()).unwrap()
+                    };
+                    let expected = contradicts(&meaning(left), &meaning(right));
                     insert(left).unwrap();
                     assert_eq!(insert(right).is_err(), expected);
                 }

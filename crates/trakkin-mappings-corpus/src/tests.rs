@@ -61,7 +61,7 @@ fn shard(records: &[&str]) -> String {
 }
 
 #[test]
-fn relocation_and_failed_refresh_are_atomic() {
+fn delta_relocation_and_failed_refresh_are_atomic() {
     let repo = Repository::example();
     repo.write(SHARD, A);
     let first = repo.commit();
@@ -82,19 +82,24 @@ fn relocation_and_failed_refresh_are_atomic() {
     repo.write(MOVED, shard(&[A, B]));
     let next = repo.commit();
     let indexed = corpus.refresh().unwrap();
+    let rebuilt = Corpus::local(repo.git.clone(), "refs/heads/main", "example")
+        .unwrap()
+        .refresh()
+        .unwrap();
     let list = |current: &Snapshot| {
         current
             .assertions(None, 10)
             .map(|(id, row)| (id.clone(), row.text, row.path))
             .collect::<Vec<_>>()
     };
+    assert_eq!(list(&indexed), list(&rebuilt));
     assert_eq!(indexed.changed_since(&base).count(), 2);
     let referring = indexed
         .by_reference(&"b://1".parse().unwrap(), None, 10)
         .map(|(id, row)| (id.clone(), row.path))
         .collect::<Vec<_>>();
     assert_eq!(referring, [(id(A), MOVED.to_owned())]);
-    assert_eq!(list(&corpus.visible().unwrap()), list(&indexed));
+    assert_eq!(list(&corpus.visible().unwrap()), list(&rebuilt));
     assert_eq!(base.get(&id(A)).unwrap().path, SHARD);
     assert_eq!(indexed.get(&id(A)).unwrap().path, MOVED);
 
@@ -197,7 +202,7 @@ fn namespace_references_reject_nonconforming_selections() {
 }
 
 #[test]
-fn remote_corpus_follows_its_branch_and_rejects_replaced_history() {
+fn remote_corpus_refreshes_incrementally_and_rejects_replaced_history() {
     let repo = Repository::example();
     repo.write(SHARD, A);
     let first = repo.commit();
@@ -425,6 +430,38 @@ fn oversized_logical_addition_splits_by_assertion_id_and_retries_idempotently() 
     let loaded = repo.commit_and_refresh(&mut corpus).unwrap();
     assert_eq!(loaded.changed_since(&base).count(), 2);
     assert!(patch.plan(&loaded).unwrap().files.is_empty());
+}
+
+#[test]
+fn manifest_edits_revalidate_unchanged_assertions() {
+    let repo = Repository::example();
+    repo.write(SHARD, A);
+    let initial = repo.commit();
+    let mut corpus = Corpus::local(repo.git.clone(), "refs/heads/main", "example").unwrap();
+    let accepted = corpus.refresh().unwrap();
+    repo.write("manifest.toml", MANIFEST.replace("b = ", "c = "));
+    assert!(matches!(
+        repo.commit_and_refresh(&mut corpus),
+        Err(Error::Invalid(message)) if message.contains("unregistered shard namespace")
+    ));
+    assert_eq!(corpus.visible().unwrap().commit(), &initial);
+
+    let extended = format!("{MANIFEST}c = {{}}\n");
+    repo.write("manifest.toml", &extended);
+    let valid = repo.commit_and_refresh(&mut corpus).unwrap();
+    assert!(valid.manifest().namespaces.contains_key("c"));
+    assert_eq!(valid.changed_since(&accepted).count(), 0);
+    assert_eq!(valid.get(&id(A)).unwrap().text, A);
+
+    repo.write(
+        "manifest.toml",
+        extended.replace("a = {}", "a = { references = { '[a-z]+' = {} } }"),
+    );
+    assert!(matches!(
+        repo.commit_and_refresh(&mut corpus),
+        Err(Error::Language { diagnostic, .. }) if diagnostic.message.contains("does not match")
+    ));
+    assert_eq!(corpus.visible().unwrap().commit(), valid.commit());
 }
 
 #[test]

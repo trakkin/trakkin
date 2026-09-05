@@ -10,6 +10,7 @@ license.workspace = true
 publish = true
 
 [dependencies]
+imbl = "6.1.0"
 regex = "1.13.1"
 serde.workspace = true
 tempfile.workspace = true

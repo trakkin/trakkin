@@ -274,6 +274,29 @@ impl GitRepository {
             .collect()
     }
 
+    pub(crate) fn changes(&self, base: &Commit, next: &Commit) -> Result<Vec<String>> {
+        self.verify_commit(base)?;
+        self.verify_commit(next)?;
+        let bytes = self.run(&[
+            "diff-tree",
+            "--no-renames",
+            "--no-commit-id",
+            "--name-only",
+            "-r",
+            "-z",
+            base.as_str(),
+            next.as_str(),
+            "--",
+        ])?;
+        nul(&bytes)
+            .map(|path| {
+                let path = utf8(path)?;
+                check_path(path)?;
+                Ok(path.to_owned())
+            })
+            .collect()
+    }
+
     pub(crate) fn read(&self, blobs: &[&Blob]) -> Result<Vec<Vec<u8>>> {
         if blobs.is_empty() {
             return Ok(Vec::new());
