@@ -10,7 +10,9 @@ pub mod testing;
 #[cfg(test)]
 mod tests;
 
-pub use corpus::{Assertion, Candidate, Corpus, Snapshot};
+pub use corpus::{
+    Assertion, Candidate, Changes, Corpus, Evaluated, ShardChange, Snapshot, indexed_references,
+};
 pub use error::{Error, Result};
 pub use git::{Commit, GitRepository, GitTransport, RemoteBranch};
 pub use layout::SHARD_LIMITS;

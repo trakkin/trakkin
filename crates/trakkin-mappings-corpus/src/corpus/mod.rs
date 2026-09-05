@@ -1,3 +1,7 @@
+mod changes;
+
+pub use changes::{Changes, ShardChange};
+
 use std::{
     cell::LazyCell,
     collections::{BTreeMap, BTreeSet},
@@ -9,8 +13,8 @@ use std::{
 
 use imbl::{OrdMap, OrdSet, ordmap::DiffItem};
 use trakkin_mappings_language::{
-    Digest, EvaluationBudget, Expression, Meaning, NativeRef, Polarity, Record, contradicts,
-    evaluate, parse_record, parse_with_limits,
+    Digest, Document, EvaluationBudget, Expression, Meaning, NativeRef, Polarity, Record,
+    contradicts, evaluate, parse_record, parse_with_limits,
 };
 
 use crate::{
@@ -31,6 +35,13 @@ pub struct Assertion {
     pub path: String,
     pub text: String,
     pub record: Record,
+}
+
+#[derive(Debug)]
+pub struct Evaluated {
+    pub assertion: Assertion,
+    pub meaning: Meaning,
+    pub fingerprint: Digest,
 }
 
 // Parsed records are many times larger than their text, so they are parsed again when read.
@@ -389,7 +400,41 @@ pub(crate) fn evaluate_record(manifest: &Manifest, path: &str, record: &Record) 
     evaluate(record, &mut EvaluationBudget::default()).map_err(error)
 }
 
+fn evaluate_assertion(
+    manifest: &Manifest,
+    path: &str,
+    input: &str,
+    record: Record,
+) -> Result<Evaluated> {
+    let meaning = evaluate_record(manifest, path, &record)?;
+    Ok(Evaluated {
+        assertion: Assertion {
+            path: path.into(),
+            text: input[record.span()].to_owned(),
+            record,
+        },
+        fingerprint: meaning.fingerprint(),
+        meaning,
+    })
+}
+
 fn read_shard(manifest: &Manifest, path: &str, bytes: &[u8]) -> Result<(Shard, Vec<Row>)> {
+    let (input, document) = parse_shard(path, bytes)?;
+    let rows = ordered_shard_records(manifest, path, document)?
+        .into_iter()
+        .map(|(id, record)| {
+            evaluate_record(manifest, path, &record)?;
+            Ok(Row::new(id, &record))
+        })
+        .collect::<Result<_>>()?;
+    let shard = Shard {
+        path: path.to_owned(),
+        text: input.to_owned(),
+    };
+    Ok((shard, rows))
+}
+
+fn parse_shard<'a>(path: &str, bytes: &'a [u8]) -> Result<(&'a str, Document)> {
     let input = std::str::from_utf8(bytes)
         .map_err(|_| Error::Invalid(format!("non-UTF-8 shard: {path}")))?;
     let document =
@@ -397,31 +442,34 @@ fn read_shard(manifest: &Manifest, path: &str, bytes: &[u8]) -> Result<(Shard, V
             path: path.into(),
             diagnostic,
         })?;
+    Ok((input, document))
+}
+
+fn ordered_shard_records(
+    manifest: &Manifest,
+    path: &str,
+    document: Document,
+) -> Result<Vec<(Digest, Record)>> {
     let layout = manifest.layout();
-    let mut rows = Vec::<Row>::new();
+    let mut entries = Vec::new();
     for record in document.into_records() {
         let id = record.assertion_id();
         layout.check_placement(path, &record, &id)?;
-        if let Some(last) = rows.last() {
-            if last.id == id {
+        if let Some((last, _)) = entries.last() {
+            if last == &id {
                 return Err(Error::Invalid(format!(
                     "duplicate assertion {id} in {path}"
                 )));
             }
-            if last.id > id {
+            if last > &id {
                 return Err(Error::Invalid(format!(
                     "records are not in assertion ID order: {path}"
                 )));
             }
         }
-        evaluate_record(manifest, path, &record)?;
-        rows.push(Row::new(id, &record));
+        entries.push((id, record));
     }
-    let shard = Shard {
-        path: path.to_owned(),
-        text: input.to_owned(),
-    };
-    Ok((shard, rows))
+    Ok(entries)
 }
 
 pub(crate) fn roots(record: &Record) -> impl Iterator<Item = &NativeRef> {
@@ -584,6 +632,27 @@ impl Corpus {
         Ok(staged)
     }
 
+    pub fn resume(&mut self, indexed: &Commit) -> Result<Arc<Snapshot>> {
+        let tip = self.observe_head()?;
+        self.check_forward(&tip)?;
+        if indexed != &tip && !self.git.is_ancestor(indexed, &tip)? {
+            return Err(Error::Rebuild(
+                "indexed revision is outside the configured ref history",
+            ));
+        }
+        let base = match &self.visible {
+            Some(visible) if visible.commit() == indexed => Arc::clone(visible),
+            visible => Arc::new(self.load(indexed, visible.as_deref())?),
+        };
+        let next = if tip == *indexed {
+            Arc::clone(&base)
+        } else {
+            Arc::new(self.load(&tip, Some(&base))?)
+        };
+        self.visible = Some(next);
+        Ok(base)
+    }
+
     fn check_forward(&self, tip: &Commit) -> Result<()> {
         if let Some(base) = &self.visible
             && base.commit() != tip
@@ -616,6 +685,48 @@ impl Corpus {
         self.load(commit, self.visible.as_deref())
     }
 
+    pub fn historical(
+        &self,
+        commit: &Commit,
+        path: &str,
+        id: &Digest,
+    ) -> Result<Option<Assertion>> {
+        let head = self
+            .visible
+            .as_ref()
+            .ok_or(Error::Rebuild("no visible revision"))?;
+        if !self.git.is_ancestor(commit, head.commit())? {
+            return Err(Error::Invalid(
+                "historical revision is outside the accepted lineage".into(),
+            ));
+        }
+        let manifest = self.read_manifest(commit)?;
+        if manifest.layout().classify(path)? != PathKind::Shard {
+            return Err(Error::Invalid("historical path is not a shard".into()));
+        }
+        let paths = [path.to_owned()];
+        let Some((_, blob)) = self
+            .git
+            .tree(commit, &paths)?
+            .into_iter()
+            .find(|(name, _)| name == path)
+        else {
+            return Ok(None);
+        };
+        let bytes = self.read_one(&blob, MAX_SHARD)?;
+        let (input, doc) = parse_shard(path, &bytes)?;
+        let Some(record) = doc
+            .into_records()
+            .into_iter()
+            .find(|record| record.assertion_id() == *id)
+        else {
+            return Ok(None);
+        };
+        manifest.layout().check_placement(path, &record, id)?;
+        evaluate_assertion(&manifest, path, input, record)
+            .map(|evaluated| Some(evaluated.assertion))
+    }
+
     pub fn patch_inputs(
         &self,
         revision: &Commit,
@@ -630,14 +741,18 @@ impl Corpus {
             .into_iter()
             .filter(|(path, _)| paths.contains(path))
             .map(|(path, blob)| {
-                if blob.size > remaining {
-                    return Err(Error::Limit("Git blob size"));
-                }
-                remaining -= blob.size;
-                let content = self.git.read(&[&blob])?.pop().expect("one requested blob");
+                let content = self.read_one(&blob, remaining)?;
+                remaining -= content.len();
                 Ok((path, content))
             })
             .collect()
+    }
+
+    fn read_one(&self, blob: &Blob, limit: usize) -> Result<Vec<u8>> {
+        if blob.size > limit {
+            return Err(Error::Limit("Git blob size"));
+        }
+        Ok(self.git.read(&[blob])?.pop().expect("one requested blob"))
     }
 
     fn read_manifest(&self, commit: &Commit) -> Result<Manifest> {
@@ -733,7 +848,15 @@ impl Corpus {
     }
 }
 
+pub fn indexed_references(record: &Record) -> BTreeSet<&NativeRef> {
+    roots(record).collect()
+}
+
 fn read_manifest(git: &GitRepository, commit: &Commit) -> Result<Manifest> {
+    Manifest::parse(&manifest_bytes(git, commit)?)
+}
+
+fn manifest_bytes(git: &GitRepository, commit: &Commit) -> Result<Vec<u8>> {
     let (_, blob) = git
         .tree(commit, &["manifest.toml".to_owned()])?
         .into_iter()
@@ -742,7 +865,7 @@ fn read_manifest(git: &GitRepository, commit: &Commit) -> Result<Manifest> {
     if blob.size > 64 * 1024 {
         return Err(Error::Limit("Git blob size"));
     }
-    Manifest::parse(&git.read(&[&blob])?.pop().expect("one requested blob"))
+    Ok(git.read(&[&blob])?.pop().expect("one requested blob"))
 }
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     fs,
     io::{BufRead, BufReader, Write},
     net::{TcpListener, TcpStream},
@@ -10,8 +11,8 @@ use std::{
 use trakkin_mappings_language::{Digest, parse};
 
 use crate::{
-    Commit, Corpus, Edit, Error, FileChange, GitRepository, GitTransport, Patch, PatchLimits,
-    RemoteBranch, Snapshot,
+    Changes, Commit, Corpus, Edit, Error, FileChange, GitRepository, GitTransport, Patch,
+    PatchLimits, RemoteBranch, Snapshot,
     testing::{MANIFEST, Repository},
 };
 
@@ -61,7 +62,7 @@ fn shard(records: &[&str]) -> String {
 }
 
 #[test]
-fn delta_relocation_and_failed_refresh_are_atomic() {
+fn delta_relocation_history_and_failed_refresh_are_atomic() {
     let repo = Repository::example();
     repo.write(SHARD, A);
     let first = repo.commit();
@@ -99,9 +100,19 @@ fn delta_relocation_and_failed_refresh_are_atomic() {
         .map(|(id, row)| (id.clone(), row.path))
         .collect::<Vec<_>>();
     assert_eq!(referring, [(id(A), MOVED.to_owned())]);
+    assert_eq!(list(&corpus.resume(&first).unwrap()), list(&base));
     assert_eq!(list(&corpus.visible().unwrap()), list(&rebuilt));
     assert_eq!(base.get(&id(A)).unwrap().path, SHARD);
     assert_eq!(indexed.get(&id(A)).unwrap().path, MOVED);
+    assert_eq!(
+        corpus
+            .historical(&first, SHARD, &id(A))
+            .unwrap()
+            .unwrap()
+            .text,
+        A
+    );
+    assert!(corpus.historical(&first, SHARD, &id(B)).unwrap().is_none());
 
     repo.write(SHARD, A);
     let duplicate = repo.commit();
@@ -202,7 +213,7 @@ fn namespace_references_reject_nonconforming_selections() {
 }
 
 #[test]
-fn remote_corpus_refreshes_incrementally_and_rejects_replaced_history() {
+fn remote_corpus_refreshes_incrementally_and_rejects_replaced_history_even_when_cold() {
     let repo = Repository::example();
     repo.write(SHARD, A);
     let first = repo.commit();
@@ -215,7 +226,9 @@ fn remote_corpus_refreshes_incrementally_and_rejects_replaced_history() {
     let cache = tempfile::tempdir().unwrap();
     let init = |name| GitRepository::init_cache(cache.path().join(name)).unwrap();
     let open = |git| Corpus::tracking(git, remote.clone(), None).unwrap();
-    let mut corpus = open(init("cache"));
+    let git = init("cache");
+    assert_eq!(git.fetch_snapshot(&remote).unwrap(), first);
+    let mut corpus = open(git.clone());
     let base = corpus.refresh().unwrap();
     assert_eq!(base.commit(), &first);
 
@@ -236,10 +249,13 @@ fn remote_corpus_refreshes_incrementally_and_rejects_replaced_history() {
     repo.run(&["update-ref", branch, replacement.as_str()]);
     repo.run(&["update-server-info"]);
     assert!(matches!(corpus.refresh(), Err(Error::Rebuild(_))));
-    assert_eq!(
-        open(init("empty")).refresh().unwrap().commit(),
-        &replacement
-    );
+    assert!(matches!(
+        open(git.clone()).resume(&next),
+        Err(Error::Rebuild(_))
+    ));
+    let mut empty = open(init("empty"));
+    assert!(empty.resume(&next).is_err());
+    assert_eq!(empty.refresh().unwrap().commit(), &replacement);
     assert_eq!(corpus.visible().unwrap().commit(), &next);
 }
 
@@ -532,13 +548,22 @@ fn candidate_commit_cannot_be_published_without_the_configured_branch() {
     let candidate = repo.commit();
     assert!(corpus.candidate(&candidate).unwrap().get(&id(B)).is_some());
     assert_eq!(corpus.refresh().unwrap().commit(), &accepted);
+    assert!(corpus.historical(&candidate, SHARD, &id(B)).is_err());
 
     repo.run(&["checkout", "main"]);
     repo.run(&["merge", "--ff-only", "candidate"]);
     let accepted_candidate = corpus.refresh().unwrap();
     assert_eq!(accepted_candidate.commit(), &candidate);
     assert!(initial.get(&id(B)).is_none());
-    assert_eq!(accepted_candidate.get(&id(B)).unwrap().text, B);
+
+    let historical = corpus
+        .historical(&candidate, SHARD, &id(B))
+        .unwrap()
+        .unwrap();
+    let indexed = accepted_candidate.get(&id(B)).unwrap();
+    assert_eq!(historical.text, B);
+    assert_eq!(historical.text, indexed.text);
+    assert_eq!(historical.path, indexed.path);
 }
 
 #[test]
@@ -641,4 +666,89 @@ fn shards_live_in_the_mappings_folder_unless_the_manifest_names_another_and_stra
         repo.commit();
         assert!(corpus.refresh().is_err(), "{invalid:?}");
     }
+}
+
+#[test]
+fn keys_from_a_newer_manifest_stop_maintainers_but_not_readers() {
+    let repo = Repository::example();
+    repo.write(SHARD, A);
+    repo.write("manifest.toml", format!("homepage = 'later'\n{MANIFEST}"));
+    let commit = repo.commit();
+    assert_eq!(
+        read_changes(&repo.git, None, &commit),
+        (false, [id(A)].into(), BTreeSet::new())
+    );
+    let error = Corpus::local(repo.git.clone(), "refs/heads/main", "example")
+        .unwrap()
+        .refresh()
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("homepage"), "{error}");
+}
+
+fn read_changes(
+    git: &GitRepository,
+    base: Option<&Commit>,
+    target: &Commit,
+) -> (bool, BTreeSet<Digest>, BTreeSet<Digest>) {
+    let mut changes = Changes::between(git.clone(), base, target).unwrap();
+    let (mut changed, mut removed) = (BTreeSet::new(), BTreeSet::new());
+    while let Some(batch) = changes.next_batch().unwrap() {
+        for shard in batch {
+            changed.extend(
+                shard
+                    .changed
+                    .iter()
+                    .map(|evaluated| evaluated.assertion.record.assertion_id()),
+            );
+            removed.extend(shard.removed);
+        }
+    }
+    (changes.base().is_some(), changed, removed)
+}
+
+#[test]
+fn changes_read_only_what_differs_and_otherwise_the_whole_revision() {
+    let repo = Repository::example();
+    repo.write(SHARD, A);
+    let first = repo.commit();
+    let unrelated = repo.unrelated_commit();
+    assert_eq!(
+        read_changes(&repo.git, None, &first),
+        (false, [id(A)].into(), BTreeSet::new())
+    );
+
+    repo.write(MOVED, B);
+    let added = repo.commit();
+    assert_eq!(
+        read_changes(&repo.git, Some(&first), &added),
+        (true, [id(B)].into(), BTreeSet::new())
+    );
+
+    repo.write(MOVED, format!("# Reviewed\n{B}"));
+    let annotated = repo.commit();
+    assert_eq!(
+        read_changes(&repo.git, Some(&added), &annotated),
+        (true, [id(B)].into(), BTreeSet::new())
+    );
+
+    fs::remove_file(repo.path(SHARD)).unwrap();
+    let removed = repo.commit();
+    assert_eq!(
+        read_changes(&repo.git, Some(&annotated), &removed),
+        (true, BTreeSet::new(), [id(A)].into())
+    );
+
+    repo.write("manifest.toml", format!("{MANIFEST}c = {{}}\n"));
+    let manifest = repo.commit();
+    let whole = (false, [id(B)].into(), BTreeSet::new());
+    assert_eq!(read_changes(&repo.git, Some(&removed), &manifest), whole);
+    assert_eq!(read_changes(&repo.git, Some(&unrelated), &manifest), whole);
+    let missing: Commit = "0".repeat(40).parse().unwrap();
+    assert_eq!(read_changes(&repo.git, Some(&missing), &manifest), whole);
+
+    repo.write("a+c/12/3.trk", "a://1 <=> c://1\n");
+    repo.write("a+d/12/3.trk", "a://1 <=> d://1\n");
+    let unregistered = repo.commit();
+    assert!(Changes::between(repo.git.clone(), Some(&manifest), &unregistered).is_err());
 }

@@ -10,7 +10,6 @@ const MAX_PATTERN: usize = 1024;
 const MAX_COMPILED_PATTERN: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Manifest {
     pub version: u32,
     pub instance: String,
@@ -25,14 +24,12 @@ pub struct Manifest {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Agreement {
     pub title: String,
     pub url: String,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct NamespaceDefinition {
     pub description: Option<String>,
     #[serde(default, deserialize_with = "references")]
@@ -59,10 +56,29 @@ fn default_shards() -> String {
 
 impl Manifest {
     pub(crate) fn parse(bytes: &[u8]) -> Result<Self> {
+        let mut unknown = Vec::new();
+        let manifest = Self::read(bytes, |key| unknown.push(key))?;
+        if !unknown.is_empty() {
+            return Err(Error::Invalid(format!(
+                "manifest: unknown keys: {}",
+                unknown.join(", ")
+            )));
+        }
+        Ok(manifest)
+    }
+
+    pub(crate) fn parse_lenient(bytes: &[u8]) -> Result<Self> {
+        Self::read(bytes, |_| ())
+    }
+
+    fn read(bytes: &[u8], mut unknown: impl FnMut(String)) -> Result<Self> {
         let invalid = |problem: String| Error::Invalid(format!("manifest: {problem}"));
         let text = std::str::from_utf8(bytes)
             .map_err(|_| Error::Invalid("manifest is not UTF-8".into()))?;
-        let manifest: Self = toml::from_str(text).map_err(|error| invalid(error.to_string()))?;
+        let document =
+            toml::Deserializer::parse(text).map_err(|error| invalid(error.to_string()))?;
+        let manifest: Self = serde_ignored::deserialize(document, |path| unknown(path.to_string()))
+            .map_err(|error| invalid(error.to_string()))?;
         manifest.validate().map_err(invalid)?;
         Ok(manifest)
     }

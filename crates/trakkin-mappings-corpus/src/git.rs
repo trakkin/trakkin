@@ -165,6 +165,14 @@ impl GitRepository {
     }
 
     pub fn fetch_branch(&self, remote: &RemoteBranch) -> Result<Commit> {
+        self.fetch_remote(remote, false)
+    }
+
+    pub fn fetch_snapshot(&self, remote: &RemoteBranch) -> Result<Commit> {
+        self.fetch_remote(remote, true)
+    }
+
+    fn fetch_remote(&self, remote: &RemoteBranch, snapshot: bool) -> Result<Commit> {
         if self.run(&["rev-parse", "--is-bare-repository"])? != b"true\n" {
             return Err(Error::Git("fetch requires a dedicated bare cache".into()));
         }
@@ -176,16 +184,25 @@ impl GitRepository {
             .hex()
         );
         let refspec = format!("+{}:{destination}", remote.branch_ref());
-        let status = self.status(&[
-            "fetch",
-            "--no-tags",
-            "--no-recurse-submodules",
-            "--no-write-fetch-head",
-            "--no-auto-maintenance",
-            "--",
-            remote.url(),
-            &refspec,
-        ])?;
+        let fetch = |shallow| {
+            let mut args = vec![
+                "fetch",
+                "--no-tags",
+                "--no-recurse-submodules",
+                "--no-write-fetch-head",
+                "--no-auto-maintenance",
+            ];
+            if shallow {
+                args.push("--depth=1");
+            }
+            args.extend(["--", remote.url(), &refspec]);
+            self.status(&args)
+        };
+        let mut status = fetch(snapshot)?;
+        if snapshot && !status.success() {
+            // Static HTTP repositories do not support shallow fetches.
+            status = fetch(false)?;
+        }
         if !status.success() {
             return Err(Error::Fetch {
                 branch: short_branch(remote.branch_ref()).to_owned(),
@@ -221,6 +238,11 @@ impl GitRepository {
             return Err(Error::Git("revision is not an exact commit object".into()));
         }
         Ok(())
+    }
+
+    pub(crate) fn contains(&self, commit: &Commit) -> Result<bool> {
+        let object = format!("{}^{{commit}}", commit.as_str());
+        Ok(self.status(&["cat-file", "-e", &object])?.success())
     }
 
     pub fn is_ancestor(&self, base: &Commit, next: &Commit) -> Result<bool> {

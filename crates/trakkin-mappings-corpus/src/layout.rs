@@ -18,6 +18,7 @@ pub(crate) enum PathKind {
     Other,
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct Layout<'m> {
     root: &'m str,
     namespaces: &'m BTreeMap<Namespace, NamespaceDefinition>,
@@ -168,6 +169,27 @@ impl Layout<'_> {
             return Err(Error::Invalid(format!(
                 "assertion {id} is outside the shard's radix prefix: {path}"
             )));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_leaves<'a>(&self, paths: impl IntoIterator<Item = &'a str>) -> Result<()> {
+        let shards: BTreeSet<_> = paths
+            .into_iter()
+            .filter(|path| matches!(self.classify(path), Ok(PathKind::Shard)))
+            .collect();
+        for path in &shards {
+            let (directory, leaf) = path.rsplit_once('/').expect("classified shard path");
+            let leaf = leaf
+                .strip_suffix(".trk")
+                .expect("classified shard extension");
+            if (1..leaf.len()).any(|length| {
+                shards.contains(format!("{directory}/{}.trk", &leaf[..length]).as_str())
+            }) {
+                return Err(Error::Invalid(format!(
+                    "overlapping radix leaves at {path}"
+                )));
+            }
         }
         Ok(())
     }
