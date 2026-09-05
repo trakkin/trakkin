@@ -6,7 +6,8 @@ use std::{
 };
 
 use trakkin_mappings_language::{
-    Digest, EvaluationBudget, Meaning, NativeRef, Record, evaluate, parse_record, parse_with_limits,
+    Digest, EvaluationBudget, Expression, Meaning, NativeRef, Polarity, Record, contradicts,
+    evaluate, parse_record, parse_with_limits,
 };
 
 use crate::{
@@ -29,8 +30,11 @@ pub struct Snapshot {
     manifest: Manifest,
     entries: BTreeMap<Digest, Entry>,
     pub(crate) shards: BTreeMap<String, Arc<Shard>>,
-    references: BTreeMap<NativeRef, BTreeSet<Digest>>,
+    references: Postings,
+    rejections: Postings,
 }
+
+type Postings = BTreeMap<NativeRef, BTreeSet<Digest>>;
 
 pub(crate) struct Shard {
     path: String,
@@ -168,7 +172,8 @@ impl Snapshot {
             manifest,
             entries: BTreeMap::new(),
             shards: BTreeMap::new(),
-            references: BTreeMap::new(),
+            references: Postings::new(),
+            rejections: Postings::new(),
         }
     }
 
@@ -215,15 +220,21 @@ impl Snapshot {
                     "records are not in assertion ID order: {path}"
                 )));
             }
-            evaluate_record(&self.manifest, path, &record)?;
-            self.insert(&shard, id.clone(), &record)?;
+            let meaning = evaluate_record(&self.manifest, path, &record)?;
+            self.insert(&shard, id.clone(), &record, &meaning)?;
             last = Some(id);
         }
         self.shards.insert(path.to_owned(), shard);
         Ok(())
     }
 
-    fn insert(&mut self, shard: &Arc<Shard>, id: Digest, record: &Record) -> Result<()> {
+    fn insert(
+        &mut self,
+        shard: &Arc<Shard>,
+        id: Digest,
+        record: &Record,
+        meaning: &Meaning,
+    ) -> Result<()> {
         if let Some(existing) = self.entries.get(&id) {
             let detail = if existing.assertion().record.canonical_statement()
                 == record.canonical_statement()
@@ -237,7 +248,34 @@ impl Snapshot {
                 existing.shard.path, shard.path
             )));
         }
+        let statement = record.statement();
+        let polarity = statement.operator.polarity;
+        let candidates = match polarity {
+            Polarity::Assert => &self.rejections,
+            Polarity::Reject => &self.references,
+        };
+        let posted = |expression: &Expression| {
+            expression
+                .selections
+                .iter()
+                .filter_map(|selection| candidates.get(&selection.root))
+                .flatten()
+                .collect::<BTreeSet<_>>()
+        };
+        for other in posted(&statement.left).intersection(&posted(&statement.right)) {
+            if contradicts(meaning, &self.entries[*other].assertion().evaluated()) {
+                return Err(Error::Invalid(format!(
+                    "proved contradiction between {id} and {other}"
+                )));
+            }
+        }
         for reference in roots(record) {
+            if polarity == Polarity::Reject {
+                self.rejections
+                    .entry(reference.clone())
+                    .or_default()
+                    .insert(id.clone());
+            }
             self.references
                 .entry(reference.clone())
                 .or_default()
@@ -261,8 +299,10 @@ impl Snapshot {
         {
             let id = record.assertion_id();
             for reference in roots(&record) {
-                if let Some(ids) = self.references.get_mut(reference) {
-                    ids.remove(&id);
+                for postings in [&mut self.references, &mut self.rejections] {
+                    if let Some(ids) = postings.get_mut(reference) {
+                        ids.remove(&id);
+                    }
                 }
             }
             self.entries.remove(&id);
@@ -537,4 +577,58 @@ fn read_manifest(git: &GitRepository, commit: &Commit) -> Result<Manifest> {
         return Err(Error::Limit("Git blob size"));
     }
     Manifest::parse(&git.read(&[&blob])?.pop().expect("one requested blob"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn postings_agree_with_exhaustive_contradiction_checks() {
+        let manifest = Manifest::parse(
+            b"version=1\ninstance='test'\nlicenses=['CC0-1.0']\n[namespaces]\na={}\nb={}\n",
+        )
+        .unwrap();
+        let positive = [
+            "a://1 => b://1\n",
+            "a://1 <=> b://1\n",
+            "b://1 => a://1\n",
+            "{a://1, a://2} <=> {b://1}\n",
+            "a://1 @2 <=> [b://1, b://2]\n",
+            "a://2 => b://1\n",
+        ];
+        let negative = [
+            "a://1 !=> b://1\n",
+            "b://1 !<=> a://1\n",
+            "a://1 !=> b://2\n",
+            "{b://1} !<=> {a://1, a://2}\n",
+            "[b://1, b://2] !<=> a://1 @2\n",
+            "b://1 !=> a://2\n",
+        ];
+        for first in positive {
+            for second in negative {
+                let second = format!("# Reason for denial\n{second}");
+                for (left, right) in [(first, second.as_str()), (second.as_str(), first)] {
+                    let mut snapshot =
+                        Snapshot::empty("1".repeat(40).parse().unwrap(), manifest.clone());
+                    let read = |text: &str| {
+                        let record = parse_record(text, SHARD_LIMITS).unwrap();
+                        let meaning = evaluate(&record, &mut EvaluationBudget::default()).unwrap();
+                        (record, meaning)
+                    };
+                    let mut insert = |text: &str| {
+                        let (record, meaning) = read(text);
+                        let shard = Arc::new(Shard {
+                            path: "fixture".into(),
+                            text: text.into(),
+                        });
+                        snapshot.insert(&shard, record.assertion_id(), &record, &meaning)
+                    };
+                    let expected = contradicts(&read(left).1, &read(right).1);
+                    insert(left).unwrap();
+                    assert_eq!(insert(right).is_err(), expected);
+                }
+            }
+        }
+    }
 }

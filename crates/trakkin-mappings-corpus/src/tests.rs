@@ -261,12 +261,22 @@ fn remote_branch_requires_an_explicit_transport_and_ref() {
 }
 
 #[test]
-fn refresh_rejects_submodules() {
+fn candidate_checks_the_combined_tree_and_invalid_modes() {
     let repo = Repository::example();
-    repo.write(SHARD, A);
-    let accepted = repo.commit();
+    repo.commit();
     let mut corpus = Corpus::local(repo.git.clone(), "refs/heads/main", "example").unwrap();
     corpus.refresh().unwrap();
+    repo.write(SHARD, A);
+    let accepted = repo.commit();
+    corpus.refresh().unwrap();
+    repo.write(MOVED, "# Independently reviewed\nb://1 !=> a://1\n");
+    let rejected = repo.commit();
+    assert!(
+        matches!(corpus.candidate(&rejected), Err(Error::Invalid(message)) if message.contains("contradiction"))
+    );
+    assert_eq!(corpus.visible().unwrap().commit(), &accepted);
+
+    fs::remove_file(repo.path(MOVED)).unwrap();
     repo.run(&[
         "update-index",
         "--add",
