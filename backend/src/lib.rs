@@ -12,9 +12,10 @@ pub struct Application {
     catalog: services::catalog::CatalogService,
     connections: std::sync::Arc<services::connections::ConnectionService>,
     database: storage::database::DatabaseRuntime,
+    mappings: services::mappings::MappingService,
     stop: tokio::sync::watch::Sender<bool>,
     sync: services::sync::SyncService,
-    workers: [tokio::task::JoinHandle<()>; 2],
+    workers: [tokio::task::JoinHandle<()>; 3],
 }
 
 pub struct Configuration {
@@ -48,11 +49,15 @@ impl Application {
             connections.clone(),
         );
         catalog.store.recover().await?;
+        let mappings = services::mappings::MappingService::new(
+            storage::mappings::MappingStore::new(database.pool()),
+            data_directory,
+        );
         let sync = services::sync::SyncService::new(
             storage::sync::SyncStore::new(database.pool()),
             catalog.store.clone(),
             connections.clone(),
-            data_directory,
+            mappings.clone(),
         );
         sync.store.recover().await?;
 
@@ -64,6 +69,16 @@ impl Application {
                 async move {
                     workers::runner::run_worker("catalog", &catalog.wake, shutdown, || {
                         catalog.scan_next()
+                    })
+                    .await;
+                }
+            }),
+            tokio::spawn({
+                let mappings = mappings.clone();
+                let shutdown = stop.subscribe();
+                async move {
+                    workers::runner::run_worker("mappings", &mappings.wake, shutdown, || {
+                        mappings.check_next()
                     })
                     .await;
                 }
@@ -83,6 +98,7 @@ impl Application {
             catalog,
             connections,
             database,
+            mappings,
             stop,
             sync,
             workers,

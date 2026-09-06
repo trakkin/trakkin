@@ -1,4 +1,10 @@
 import { generatedFetch } from "../client.ts";
+export interface AddMappingSourceRequest {
+  branch: string;
+  displayName: string;
+  repository: string;
+}
+
 export interface ConfigurationFieldResponse {
   displayName: string;
   key: string;
@@ -90,6 +96,17 @@ export interface ErrorResponse {
 export type ItemDetailResponse = EntryResponse & {
   ancestors: ItemResponse[];
 };
+
+export interface MappingSourceResponse {
+  branch: string;
+  checkedAt?: string | null;
+  displayName: string;
+  error?: string | null;
+  id: string;
+  mappingCount: number;
+  repository: string;
+  revision?: string | null;
+}
 
 export interface PageResponse {
   items: EntryResponse[];
@@ -365,6 +382,78 @@ export const listSources = async (
   return generatedFetch<SourceResponse[]>(getListSourcesUrl(id), {
     ...options,
     method: "GET",
+  });
+};
+
+export const getListMappingSourcesUrl = () => {
+  return `/api/v1/mappings/sources`;
+};
+
+/**
+ * @summary List mapping sources
+ */
+export const listMappingSources = async (
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<MappingSourceResponse[]> => {
+  return generatedFetch<MappingSourceResponse[]>(getListMappingSourcesUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getAddMappingSourceUrl = () => {
+  return `/api/v1/mappings/sources`;
+};
+
+/**
+ * @summary Add a mapping source
+ */
+export const addMappingSource = async (
+  addMappingSourceRequest: AddMappingSourceRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<MappingSourceResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Array.isArray(h)) return Object.fromEntries(h);
+    return h;
+  };
+  return generatedFetch<MappingSourceResponse>(getAddMappingSourceUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(addMappingSourceRequest),
+  });
+};
+
+export const getRemoveMappingSourceUrl = (id: string) => {
+  return `/api/v1/mappings/sources/${encodeURIComponent(String(id))}`;
+};
+
+/**
+ * @summary Remove a mapping source
+ */
+export const removeMappingSource = async (
+  id: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<void> => {
+  return generatedFetch<void>(getRemoveMappingSourceUrl(id), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
+export const getCheckMappingSourceUrl = (id: string) => {
+  return `/api/v1/mappings/sources/${encodeURIComponent(String(id))}/check`;
+};
+
+/**
+ * @summary Look for new mappings
+ */
+export const checkMappingSource = async (id: string, options?: Parameters<typeof generatedFetch>[1]): Promise<void> => {
+  return generatedFetch<void>(getCheckMappingSourceUrl(id), {
+    ...options,
+    method: "POST",
   });
 };
 

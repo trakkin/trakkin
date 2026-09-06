@@ -1,12 +1,11 @@
-use std::{collections::BTreeMap, io, path::Path};
+use std::{collections::BTreeMap, io, sync::Arc};
 
 use num_rational::BigRational;
+use trakkin_mappings_corpus::{Error as CorpusError, Snapshot};
 use trakkin_mappings_language::{
     Alignment, Diagnostic, Domain, EvaluationBudget, Fragment, Interval, Polarity, Relation,
     ResolutionLimit, evaluate, exact_coordinate, parse, parse_selection, resolve,
 };
-
-use crate::files;
 
 const RESOLUTION_WORK: usize = 1_000_000;
 
@@ -26,16 +25,14 @@ pub enum MappingError {
     Read(#[from] io::Error),
     #[error("mappings.trk is invalid on line {line}: {message}")]
     Invalid { line: usize, message: String },
-    #[error("mappings.trk is too complex: {0}")]
+    #[error("the mapping source could not be read: {0}")]
+    Corpus(#[from] CorpusError),
+    #[error("the mappings are too complex: {0}")]
     Limit(#[from] ResolutionLimit),
 }
 
 impl Mappings {
-    pub fn load(data_directory: &Path) -> Result<Self, MappingError> {
-        Self::parse(&files::read_or_empty(&data_directory.join("mappings.trk"))?)
-    }
-
-    pub fn parse(text: &str) -> Result<Self, MappingError> {
+    pub fn resolve(text: &str, sources: &[Arc<Snapshot>]) -> Result<Self, MappingError> {
         let invalid = |error: Diagnostic| MappingError::Invalid {
             line: text[..error.span.start].matches('\n').count() + 1,
             message: error.message,
@@ -44,6 +41,11 @@ impl Mappings {
         let mut claims = Vec::new();
         for record in parse(text).map_err(invalid)?.records() {
             claims.push((0, evaluate(record, &mut budget).map_err(invalid)?));
+        }
+        for (snapshot, priority) in sources.iter().zip(1..) {
+            for (_, assertion) in snapshot.assertions(None, snapshot.len()) {
+                claims.push((priority, assertion.evaluated()));
+            }
         }
         let mut mappings = Self::default();
         for meaning in resolve(claims, RESOLUTION_WORK)?.effective {
@@ -135,7 +137,7 @@ mod tests {
     use super::*;
 
     fn counterparts(mappings: &str, address: &str) -> Vec<Position> {
-        Mappings::parse(mappings)
+        Mappings::resolve(mappings, &[])
             .unwrap()
             .counterparts(&Position::selection(address).unwrap())
             .collect()
@@ -232,7 +234,7 @@ mod tests {
             "a://b <=> c",
             "a://b :: episode(episode=2..1) <=> c://d",
         ] {
-            let result = Mappings::parse(&format!("a://1 <=> b://1\n{text}"));
+            let result = Mappings::resolve(&format!("a://1 <=> b://1\n{text}"), &[]);
             assert!(
                 matches!(result, Err(MappingError::Invalid { line: 2, .. })),
                 "{text}"

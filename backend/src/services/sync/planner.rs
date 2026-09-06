@@ -242,12 +242,13 @@ mod tests {
 
     #[test]
     fn completed_items_reach_their_counterparts_once() {
-        let mappings = Mappings::parse(
+        let mappings = Mappings::resolve(
             "a://1 <=> b://1\n\
              a://1 <=> b://2\n\
              c://1 <=> b://1\n\
              a://3 <=> b://3\n\
              a://4 <=> b://4\n",
+            &[],
         )
         .unwrap();
         let items = [
@@ -287,10 +288,11 @@ mod tests {
 
     #[test]
     fn episodes_without_a_gap_become_progress() {
-        let mappings = Mappings::parse(
+        let mappings = Mappings::resolve(
             "a://1 :: episode(season=1, episode=1..3) <=> b://1 :: episode(episode=1..3)\n\
              a://1 :: episode(season=2, episode=1..12) <=> b://2 :: episode(episode=1..12)\n\
              a://1 :: episode(season=3, episode=1..12) <=> b://3 :: episode(episode=1..12)\n",
+            &[],
         )
         .unwrap();
         let mut items = vec![Item {
@@ -328,8 +330,9 @@ mod tests {
 
     #[test]
     fn progress_becomes_completed_episodes() {
-        let mappings = Mappings::parse(
+        let mappings = Mappings::resolve(
             "a://1 :: episode(season=1, episode=1..3) <=> b://1 :: episode(episode=1..3)",
+            &[],
         )
         .unwrap();
         let mut destinations = vec![Item {

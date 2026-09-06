@@ -6,7 +6,7 @@ use crate::{
     mappings::MappingError,
     storage::{
         catalog::CatalogError, connections::ConnectionPersistenceError, database::DatabaseError,
-        sync::SyncStoreError,
+        mappings::MappingStoreError, sync::SyncStoreError,
     },
 };
 
@@ -22,6 +22,8 @@ pub enum Error {
     Sync(#[from] SyncStoreError),
     #[error(transparent)]
     Database(#[from] DatabaseError),
+    #[error(transparent)]
+    MappingSource(#[from] MappingStoreError),
     #[error(transparent)]
     Mappings(#[from] MappingError),
     #[error("provider `{0}` is not installed")]
@@ -72,8 +74,11 @@ impl Error {
             Self::Sync(SyncStoreError::RunNotFound) => "run_not_found",
             Self::Sync(SyncStoreError::WriteNotFound) => "write_not_found",
             Self::Sync(SyncStoreError::NotAwaitingReview) => "run_not_awaiting_review",
+            Self::MappingSource(MappingStoreError::SourceNotFound) => "mapping_source_not_found",
+            Self::MappingSource(MappingStoreError::SourceExists) => "mapping_source_exists",
             Self::Connection(_)
             | Self::Catalog(CatalogError::Database(_))
+            | Self::MappingSource(MappingStoreError::Database(_))
             | Self::Sync(SyncStoreError::Database(_))
             | Self::Database(_) => "internal",
             Self::Mappings(_) => "invalid_mappings",

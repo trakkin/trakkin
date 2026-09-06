@@ -68,6 +68,20 @@ CREATE TABLE catalog_sightings (
     PRIMARY KEY (scan_id, item_key)
 );
 
+CREATE TABLE mapping_sources (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    display_name TEXT NOT NULL CHECK (display_name <> ''),
+    repository TEXT NOT NULL CHECK (repository <> ''),
+    branch TEXT NOT NULL CHECK (branch <> ''),
+    revision TEXT,
+    mapping_count BIGINT NOT NULL DEFAULT 0,
+    checked_at TIMESTAMPTZ,
+    next_check_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
+    error TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
+    UNIQUE (repository, branch)
+);
+
 CREATE TABLE sync_runs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,

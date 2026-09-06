@@ -1,7 +1,7 @@
 use axum::Json;
 use utoipa::OpenApi;
 
-use crate::http::routes::{connections, providers, sources, sync};
+use crate::http::routes::{connections, mappings, providers, sources, sync};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -22,6 +22,10 @@ use crate::http::routes::{connections, providers, sources, sync};
         sources::get_item,
         sources::start_scan,
         sources::latest_scan,
+        mappings::list_mapping_sources,
+        mappings::add_mapping_source,
+        mappings::remove_mapping_source,
+        mappings::check_mapping_source,
         sync::list_runs,
         sync::start_run,
         sync::get_run,

@@ -1,15 +1,14 @@
 mod planner;
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::{
     error::Error,
-    mappings::Mappings,
     models::sync::{Plan, Route, WriteOutcome},
-    services::connections::ConnectionService,
+    services::{connections::ConnectionService, mappings::MappingService},
     storage::{
         catalog::CatalogStore,
         sync::{Run, SyncStore, Write, WriteStatus},
@@ -27,7 +26,7 @@ pub struct SyncService {
     pub(crate) wake: Arc<Notify>,
     catalog: CatalogStore,
     connections: Arc<ConnectionService>,
-    data_directory: PathBuf,
+    mappings: MappingService,
 }
 
 impl SyncService {
@@ -35,14 +34,14 @@ impl SyncService {
         store: SyncStore,
         catalog: CatalogStore,
         connections: Arc<ConnectionService>,
-        data_directory: PathBuf,
+        mappings: MappingService,
     ) -> Self {
         Self {
             store,
             wake: Arc::default(),
             catalog,
             connections,
-            data_directory,
+            mappings,
         }
     }
 
@@ -97,7 +96,7 @@ impl SyncService {
     }
 
     async fn plan(&self, route: Route) -> Result<Plan, Error> {
-        let mappings = Mappings::load(&self.data_directory)?;
+        let mappings = self.mappings.load().await?;
         let source = self.catalog.source(route.source).await?;
         let destination = self.catalog.source(route.destination).await?;
         let items = self.catalog.items(&source).await?;

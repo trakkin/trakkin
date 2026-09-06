@@ -10,7 +10,8 @@ use utoipa::ToSchema;
 use crate::{
     error::Error,
     storage::{
-        catalog::CatalogError, connections::ConnectionPersistenceError, sync::SyncStoreError,
+        catalog::CatalogError, connections::ConnectionPersistenceError,
+        mappings::MappingStoreError, sync::SyncStoreError,
     },
 };
 
@@ -36,6 +37,7 @@ impl From<&Error> for ErrorResponse {
             message: match error {
                 Error::Connection(ConnectionPersistenceError::Database(_))
                 | Error::Catalog(CatalogError::Database(_))
+                | Error::MappingSource(MappingStoreError::Database(_))
                 | Error::Sync(SyncStoreError::Database(_))
                 | Error::Database(_) => "the database is not available".to_owned(),
                 error => error.to_string(),
@@ -62,11 +64,13 @@ impl IntoResponse for Error {
             Self::ProviderNotFound(_)
             | Self::Connection(ConnectionPersistenceError::ConnectionNotFound)
             | Self::Catalog(CatalogError::SourceNotFound | CatalogError::ItemNotFound)
+            | Self::MappingSource(MappingStoreError::SourceNotFound)
             | Self::Sync(SyncStoreError::RunNotFound | SyncStoreError::WriteNotFound) => {
                 StatusCode::NOT_FOUND
             }
             Self::Connection(_)
             | Self::Catalog(CatalogError::Database(_))
+            | Self::MappingSource(MappingStoreError::Database(_))
             | Self::Sync(SyncStoreError::Database(_))
             | Self::Database(_) => {
                 tracing::error!(error = %self, "request failed");
@@ -78,6 +82,7 @@ impl IntoResponse for Error {
                 StatusCode::UNPROCESSABLE_ENTITY
             }
             Self::Catalog(CatalogError::NotScanned(_))
+            | Self::MappingSource(MappingStoreError::SourceExists)
             | Self::Sync(SyncStoreError::NotAwaitingReview) => StatusCode::CONFLICT,
             Self::InvalidRequest(_)
             | Self::Mappings(_)
