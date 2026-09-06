@@ -15,9 +15,9 @@
     "@fontsource-variable/geist": "5.3.0",
     "@fontsource-variable/geist-mono": "5.3.0",
     "@lucide/svelte": "1.34.0",
-    "@trakkin/brand": "github:trakkin/trakkin-design#8374e43562cdc5bdc3a0608d4a811dc9ee2cb9ea&path:/packages/brand",
-    "@trakkin/svelte": "github:trakkin/trakkin-design#8374e43562cdc5bdc3a0608d4a811dc9ee2cb9ea&path:/packages/svelte",
-    "@trakkin/tokens": "github:trakkin/trakkin-design#8374e43562cdc5bdc3a0608d4a811dc9ee2cb9ea&path:/packages/tokens",
+    "@trakkin/brand": "github:trakkin/trakkin-design#66366ac65f2ef635a664000a9cf00fbb81828cb3&path:/packages/brand",
+    "@trakkin/svelte": "github:trakkin/trakkin-design#66366ac65f2ef635a664000a9cf00fbb81828cb3&path:/packages/svelte",
+    "@trakkin/tokens": "github:trakkin/trakkin-design#66366ac65f2ef635a664000a9cf00fbb81828cb3&path:/packages/tokens",
     "bits-ui": "2.19.0"
   },
   "devDependencies": {
