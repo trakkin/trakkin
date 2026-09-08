@@ -7,11 +7,12 @@ use uuid::Uuid;
 
 use crate::{
     error::Error,
-    models::sync::{Plan, Route, WriteOutcome},
+    models::sync::{Plan, PolicySettings, Route, WriteOutcome},
     services::{connections::ConnectionService, mappings::MappingService},
     storage::{
         catalog::CatalogStore,
-        sync::{Run, SyncStore, Write, WriteStatus},
+        policies::{Policy, PolicyStore},
+        sync::{Run, SyncStore, SyncStoreError, Write, WriteStatus},
     },
 };
 use planner::Watched;
@@ -22,6 +23,7 @@ const FIRST_RETRY: Duration = Duration::from_secs(15);
 
 #[derive(Clone)]
 pub struct SyncService {
+    pub policies: PolicyStore,
     pub store: SyncStore,
     pub(crate) wake: Arc<Notify>,
     catalog: CatalogStore,
@@ -31,12 +33,14 @@ pub struct SyncService {
 
 impl SyncService {
     pub fn new(
+        policies: PolicyStore,
         store: SyncStore,
         catalog: CatalogStore,
         connections: Arc<ConnectionService>,
         mappings: MappingService,
     ) -> Self {
         Self {
+            policies,
             store,
             wake: Arc::default(),
             catalog,
@@ -45,11 +49,19 @@ impl SyncService {
         }
     }
 
-    pub async fn start(&self, route: Route) -> Result<Run, Error> {
-        for source in [route.source, route.destination] {
-            self.catalog.source(source).await?;
-        }
-        let run = self.store.create(route).await?;
+    pub async fn create_policy(&self, settings: PolicySettings) -> Result<Policy, Error> {
+        let settings = self.checked(settings).await?;
+        Ok(self.policies.create(&settings).await?)
+    }
+
+    pub async fn update_policy(&self, id: Uuid, settings: PolicySettings) -> Result<Policy, Error> {
+        let settings = self.checked(settings).await?;
+        Ok(self.policies.update(id, &settings).await?)
+    }
+
+    pub async fn start(&self, policy: Uuid) -> Result<Run, Error> {
+        let policy = self.policies.policy(policy).await?;
+        let run = self.store.create(policy.id).await?;
         self.wake.notify_one();
         Ok(run)
     }
@@ -61,6 +73,12 @@ impl SyncService {
     }
 
     pub async fn work(&self) -> Result<bool, Error> {
+        for policy in self.policies.claim_due().await? {
+            match self.store.create(policy).await {
+                Err(SyncStoreError::RunInProgress) => {}
+                run => drop(run?),
+            }
+        }
         if let Some(run) = self.store.claim_run().await? {
             match self.plan(run.route).await {
                 Ok(plan) => self.store.record_plan(run.id, &plan).await?,
@@ -93,6 +111,29 @@ impl SyncService {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    async fn checked(&self, mut settings: PolicySettings) -> Result<PolicySettings, Error> {
+        settings.display_name = settings.display_name.trim().to_owned();
+        if settings.display_name.is_empty() {
+            return Err(Error::InvalidRequest("the policy needs a name"));
+        }
+        if settings.interval_minutes.is_some_and(|minutes| minutes < 1) {
+            return Err(Error::InvalidRequest("the interval is too short"));
+        }
+        let Route {
+            source,
+            destination,
+        } = settings.route;
+        if source == destination {
+            return Err(Error::InvalidRequest(
+                "a library cannot be synchronized with itself",
+            ));
+        }
+        for source in [source, destination] {
+            self.catalog.source(source).await?;
+        }
+        Ok(settings)
     }
 
     async fn plan(&self, route: Route) -> Result<Plan, Error> {

@@ -5,16 +5,49 @@ use uuid::Uuid;
 
 use crate::{
     http::dto::catalog::ItemResponse,
-    models::{catalog::FieldValue, sync::Contributor},
-    storage::sync::{Run, RunStatus, Write, WriteStatus},
+    models::{
+        catalog::FieldValue,
+        sync::{Contributor, PolicySettings, Route},
+    },
+    storage::{
+        policies::Policy,
+        sync::{Run, RunStatus, Write, WriteStatus},
+    },
 };
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(in crate::http) struct PolicyRequest {
+    display_name: String,
+    source: Uuid,
+    destination: Uuid,
+    #[doc = "Minutes between two runs. Leave it out to run by hand only."]
+    interval_minutes: Option<i32>,
+    #[doc = "Whether a run waits until someone has looked at its changes."]
+    requires_review: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::http) struct PolicyResponse {
+    id: Uuid,
+    display_name: String,
+    source: LibraryResponse,
+    destination: LibraryResponse,
+    interval_minutes: Option<i32>,
+    requires_review: bool,
+    #[serde(with = "rfc3339::option")]
+    next_run_at: Option<OffsetDateTime>,
+}
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::http) struct RunResponse {
     id: Uuid,
-    source: RunLibraryResponse,
-    destination: RunLibraryResponse,
+    policy_id: Uuid,
+    policy_name: String,
+    source: LibraryResponse,
+    destination: LibraryResponse,
     status: RunStatus,
     changes: i64,
     applied: i64,
@@ -27,7 +60,7 @@ pub(in crate::http) struct RunResponse {
 }
 
 #[derive(Serialize, ToSchema)]
-pub(in crate::http) struct RunLibraryResponse {
+pub(in crate::http) struct LibraryResponse {
     id: Uuid,
     #[doc = "Name of the connection and the library."]
     name: String,
@@ -57,15 +90,51 @@ pub(in crate::http) struct ReviewRequest {
     pub(in crate::http) include: bool,
 }
 
+impl From<PolicyRequest> for PolicySettings {
+    fn from(request: PolicyRequest) -> Self {
+        Self {
+            display_name: request.display_name,
+            route: Route {
+                source: request.source,
+                destination: request.destination,
+            },
+            interval_minutes: request.interval_minutes,
+            requires_review: request.requires_review,
+        }
+    }
+}
+
+impl From<Policy> for PolicyResponse {
+    fn from(policy: Policy) -> Self {
+        Self {
+            id: policy.id,
+            display_name: policy.display_name,
+            source: LibraryResponse {
+                id: policy.route.source,
+                name: policy.source_name,
+            },
+            destination: LibraryResponse {
+                id: policy.route.destination,
+                name: policy.destination_name,
+            },
+            interval_minutes: policy.interval_minutes,
+            requires_review: policy.requires_review,
+            next_run_at: policy.next_run_at,
+        }
+    }
+}
+
 impl From<Run> for RunResponse {
     fn from(run: Run) -> Self {
         Self {
             id: run.id,
-            source: RunLibraryResponse {
+            policy_id: run.policy_id,
+            policy_name: run.policy_name,
+            source: LibraryResponse {
                 id: run.route.source,
                 name: run.source_name,
             },
-            destination: RunLibraryResponse {
+            destination: LibraryResponse {
                 id: run.route.destination,
                 name: run.destination_name,
             },

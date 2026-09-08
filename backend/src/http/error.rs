@@ -11,7 +11,7 @@ use crate::{
     error::Error,
     storage::{
         catalog::CatalogError, connections::ConnectionPersistenceError,
-        mappings::MappingStoreError, sync::SyncStoreError,
+        mappings::MappingStoreError, policies::PolicyStoreError, sync::SyncStoreError,
     },
 };
 
@@ -38,6 +38,7 @@ impl From<&Error> for ErrorResponse {
                 Error::Connection(ConnectionPersistenceError::Database(_))
                 | Error::Catalog(CatalogError::Database(_))
                 | Error::MappingSource(MappingStoreError::Database(_))
+                | Error::Policy(PolicyStoreError::Database(_))
                 | Error::Sync(SyncStoreError::Database(_))
                 | Error::Database(_) => "the database is not available".to_owned(),
                 error => error.to_string(),
@@ -65,12 +66,14 @@ impl IntoResponse for Error {
             | Self::Connection(ConnectionPersistenceError::ConnectionNotFound)
             | Self::Catalog(CatalogError::SourceNotFound | CatalogError::ItemNotFound)
             | Self::MappingSource(MappingStoreError::SourceNotFound)
+            | Self::Policy(PolicyStoreError::PolicyNotFound)
             | Self::Sync(SyncStoreError::RunNotFound | SyncStoreError::WriteNotFound) => {
                 StatusCode::NOT_FOUND
             }
             Self::Connection(_)
             | Self::Catalog(CatalogError::Database(_))
             | Self::MappingSource(MappingStoreError::Database(_))
+            | Self::Policy(PolicyStoreError::Database(_))
             | Self::Sync(SyncStoreError::Database(_))
             | Self::Database(_) => {
                 tracing::error!(error = %self, "request failed");
@@ -83,7 +86,9 @@ impl IntoResponse for Error {
             }
             Self::Catalog(CatalogError::NotScanned(_))
             | Self::MappingSource(MappingStoreError::SourceExists)
-            | Self::Sync(SyncStoreError::NotAwaitingReview) => StatusCode::CONFLICT,
+            | Self::Sync(SyncStoreError::RunInProgress | SyncStoreError::NotAwaitingReview) => {
+                StatusCode::CONFLICT
+            }
             Self::InvalidRequest(_)
             | Self::Mappings(_)
             | Self::Catalog(CatalogError::Invalid(_)) => StatusCode::UNPROCESSABLE_ENTITY,

@@ -256,6 +256,50 @@ async fn a_change_can_be_left_out() {
 }
 
 #[tokio::test]
+async fn a_trusted_policy_writes_without_a_review() {
+    let app = App::start().await;
+    let watched =
+        r#"sources.Films = [{ title = "Paprika", references = ["a://1"], completed = true }]"#;
+    let source = app.connect("Source", watched).await;
+    let tracker = app
+        .connect("Tracker", &watched.replace(", completed = true", ""))
+        .await;
+    let source = app.source(&source, "Films").await;
+    let destination = app.source(&tracker, "Films").await;
+
+    let policy = app.policy(&source, &destination, true).await;
+    let run = app.run(&policy).await;
+    assert_eq!(run["status"], "awaiting_review");
+    let path = format!("/api/v1/sync/policies/{policy}");
+    let (status, body) = app.post(&format!("{path}/runs"), &Value::Null).await;
+    assert_eq!((status, &body["code"]), (409, &json!("run_in_progress")));
+    let cancel = format!("/api/v1/sync/runs/{}/cancel", run["id"].as_str().unwrap());
+    app.post(&cancel, &Value::Null).await;
+
+    let mut settings = json!({
+        "displayName": "Films",
+        "source": source,
+        "destination": destination,
+        "intervalMinutes": 60,
+        "requiresReview": false,
+    });
+    let (status, changed) = app.put(&path, &settings).await;
+    assert_eq!((status, &changed["displayName"]), (200, &json!("Films")));
+    assert!(changed["nextRunAt"].is_string());
+    let run = app.run(&policy).await;
+    assert_eq!(
+        (&run["status"], &run["applied"], &run["policyName"]),
+        (&json!("completed"), &json!(1), &json!("Films"))
+    );
+
+    settings["destination"] = settings["source"].clone();
+    assert_eq!(app.put(&path, &settings).await.0, 422);
+    assert_eq!(app.delete(&path).await.0, 204);
+    let (_, runs) = app.get("/api/v1/sync/runs").await;
+    assert_eq!(runs, json!([]));
+}
+
+#[tokio::test]
 async fn progress_never_goes_back() {
     let app = App::start().await;
     let shows = r#"sources.Shows = [{ title = "Mononoke", references = ["a://1"], episodes = 12, progress = 5 }]"#;
@@ -310,9 +354,9 @@ async fn a_library_that_was_never_read_cannot_be_compared() {
 async fn unknown_runs_and_libraries_are_not_found() {
     let app = App::start().await;
     let missing = "00000000-0000-0000-0000-000000000000";
-    let route = json!({ "source": missing, "destination": missing });
-    let (status, body) = app.post("/api/v1/sync/runs", &route).await;
-    assert_eq!((status, &body["code"]), (404, &json!("source_not_found")));
+    let path = format!("/api/v1/sync/policies/{missing}/runs");
+    let (status, body) = app.post(&path, &Value::Null).await;
+    assert_eq!((status, &body["code"]), (404, &json!("policy_not_found")));
     for path in ["", "/writes", "/unmatched"] {
         let (status, body) = app.get(&format!("/api/v1/sync/runs/{missing}{path}")).await;
         assert_eq!((status, &body["code"]), (404, &json!("run_not_found")));

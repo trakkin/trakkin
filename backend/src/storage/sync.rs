@@ -19,6 +19,8 @@ pub enum SyncStoreError {
     Database(#[from] sqlx::Error),
     #[error("synchronization run does not exist")]
     RunNotFound,
+    #[error("the policy already has a run that is not finished")]
+    RunInProgress,
     #[error("the run is not waiting for a review")]
     NotAwaitingReview,
     #[error("the run has no such change")]
@@ -28,6 +30,8 @@ pub enum SyncStoreError {
 #[derive(Debug, FromRow)]
 pub struct Run {
     pub id: Uuid,
+    pub policy_id: Uuid,
+    pub policy_name: String,
     #[sqlx(flatten)]
     pub route: Route,
     pub source_name: String,
@@ -93,19 +97,25 @@ impl SyncStore {
         Self(pool)
     }
 
-    pub async fn create(&self, route: Route) -> Result<Run, SyncStoreError> {
-        let id = sqlx::query_scalar(
+    pub async fn create(&self, policy: Uuid) -> Result<Run, SyncStoreError> {
+        let id: Option<Uuid> = sqlx::query_scalar(
             r#"
-INSERT INTO sync_runs (source_id, destination_id, status)
-VALUES ($1, $2, 'queued')
+INSERT INTO sync_runs (policy_id, source_id, destination_id, status)
+SELECT
+    id AS policy_id,
+    source_id,
+    destination_id,
+    'queued' AS status
+FROM sync_policies
+WHERE id = $1
+ON CONFLICT (policy_id) WHERE finished_at IS NULL DO NOTHING
 RETURNING id
 "#,
         )
-        .bind(route.source)
-        .bind(route.destination)
-        .fetch_one(&self.0)
+        .bind(policy)
+        .fetch_optional(&self.0)
         .await?;
-        self.run(id).await
+        self.run(id.ok_or(SyncStoreError::RunInProgress)?).await
     }
 
     pub async fn run(&self, id: Uuid) -> Result<Run, SyncStoreError> {
@@ -258,31 +268,40 @@ RETURNING id, source_id, destination_id, attempts
 
     pub async fn record_plan(&self, run: Uuid, plan: &Plan) -> Result<(), SyncStoreError> {
         let mut transaction = self.0.begin().await?;
-        let updated = sqlx::query(
+        let status: Option<RunStatus> = sqlx::query_scalar(
             r#"
-UPDATE sync_runs
+UPDATE sync_runs run
 SET
-    status = CASE WHEN $2 THEN 'completed' ELSE 'awaiting_review' END,
+    status = CASE
+        WHEN $2 THEN 'completed'
+        WHEN policy.requires_review THEN 'awaiting_review'
+        ELSE 'applying'
+    END,
     finished_at = CASE WHEN $2 THEN current_timestamp END
-WHERE id = $1 AND status = 'planning'
+FROM sync_policies policy
+WHERE run.id = $1 AND run.status = 'planning' AND policy.id = run.policy_id
+RETURNING run.status
 "#,
         )
         .bind(run)
         .bind(plan.changes.is_empty())
-        .execute(&mut *transaction)
+        .fetch_optional(&mut *transaction)
         .await?;
-        if updated.rows_affected() == 0 {
-            return Ok(());
-        }
+        let write_status = match status {
+            None => return Ok(()),
+            Some(RunStatus::Applying) => WriteStatus::Queued,
+            Some(_) => WriteStatus::Review,
+        };
         sqlx::query(
             r#"
 INSERT INTO sync_writes (run_id, position, document, status)
-SELECT $1 AS run_id, change.position, change.document, 'review' AS status
+SELECT $1 AS run_id, change.position, change.document, $3 AS status
 FROM jsonb_array_elements($2) WITH ORDINALITY AS change (document, position)
 "#,
         )
         .bind(run)
         .bind(Json(&plan.changes))
+        .bind(write_status)
         .execute(&mut *transaction)
         .await?;
         sqlx::query(
@@ -437,6 +456,8 @@ WHERE id = $1 OR (run_id = $2 AND status = 'queued')
             r#"
 SELECT
     run.id,
+    run.policy_id,
+    policy.display_name AS policy_name,
     run.source_id,
     run.destination_id,
     run.status,
@@ -451,6 +472,7 @@ SELECT
     count(*) FILTER (WHERE sync_write.status = 'applied') AS applied,
     count(*) FILTER (WHERE sync_write.status = 'failed') AS failed
 FROM sync_runs run
+INNER JOIN sync_policies policy ON policy.id = run.policy_id
 INNER JOIN sources source ON source.id = run.source_id
 INNER JOIN connections source_connection
     ON source_connection.id = source.connection_id
@@ -461,6 +483,7 @@ LEFT JOIN sync_writes sync_write ON sync_write.run_id = run.id
 WHERE $1::uuid IS NULL OR run.id = $1
 GROUP BY
     run.id,
+    policy.id,
     source.id,
     source_connection.id,
     destination.id,

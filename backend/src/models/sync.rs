@@ -5,13 +5,20 @@ use uuid::Uuid;
 
 use super::catalog::{FieldValue, Item};
 
-#[derive(Clone, Copy, Debug, Deserialize, FromRow, Serialize, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, FromRow)]
 pub struct Route {
     #[sqlx(rename = "source_id")]
     pub source: Uuid,
     #[sqlx(rename = "destination_id")]
     pub destination: Uuid,
+}
+
+#[derive(Debug)]
+pub struct PolicySettings {
+    pub display_name: String,
+    pub route: Route,
+    pub interval_minutes: Option<i32>,
+    pub requires_review: bool,
 }
 
 #[derive(Debug)]

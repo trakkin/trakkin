@@ -54,6 +54,7 @@ impl Application {
             data_directory,
         );
         let sync = services::sync::SyncService::new(
+            storage::policies::PolicyStore::new(database.pool()),
             storage::sync::SyncStore::new(database.pool()),
             catalog.store.clone(),
             connections.clone(),

@@ -4,7 +4,7 @@ use axum::{
     Json, Router,
     extract::{Path, State},
     http::StatusCode,
-    routing::{get, patch, post},
+    routing::{get, patch, post, put},
 };
 use uuid::Uuid;
 
@@ -12,15 +12,24 @@ use crate::{
     Application,
     error::Error,
     http::{
-        dto::sync::{ReviewRequest, RunResponse, WriteResponse},
+        dto::sync::{PolicyRequest, PolicyResponse, ReviewRequest, RunResponse, WriteResponse},
         error::ErrorResponse,
     },
-    models::sync::{Route, Unmatched},
+    models::sync::Unmatched,
 };
 
 pub(super) fn router() -> Router<Arc<Application>> {
     Router::new()
-        .route("/api/v1/sync/runs", get(list_runs).post(start_run))
+        .route(
+            "/api/v1/sync/policies",
+            get(list_policies).post(create_policy),
+        )
+        .route(
+            "/api/v1/sync/policies/{id}",
+            put(update_policy).delete(delete_policy),
+        )
+        .route("/api/v1/sync/policies/{id}/runs", post(start_run))
+        .route("/api/v1/sync/runs", get(list_runs))
         .route("/api/v1/sync/runs/{id}", get(get_run))
         .route("/api/v1/sync/runs/{id}/writes", get(list_writes))
         .route(
@@ -30,6 +39,79 @@ pub(super) fn router() -> Router<Arc<Application>> {
         .route("/api/v1/sync/runs/{id}/unmatched", get(list_unmatched))
         .route("/api/v1/sync/runs/{id}/apply", post(apply_run))
         .route("/api/v1/sync/runs/{id}/cancel", post(cancel_run))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/sync/policies",
+    tag = "synchronization",
+    summary = "List policies",
+    responses(
+        (status = 200, description = "Policies, oldest first.", body = [PolicyResponse])
+    )
+)]
+pub(in crate::http) async fn list_policies(
+    State(application): State<Arc<Application>>,
+) -> Result<Json<Vec<PolicyResponse>>, Error> {
+    let policies = application.sync.policies.list().await?;
+    Ok(Json(policies.into_iter().map(Into::into).collect()))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/sync/policies",
+    tag = "synchronization",
+    summary = "Create a policy",
+    request_body = PolicyRequest,
+    responses(
+        (status = 201, description = "The policy.", body = PolicyResponse),
+        (status = 404, description = "One of the libraries does not exist.", body = ErrorResponse),
+        (status = 422, description = "A setting is not valid.", body = ErrorResponse)
+    )
+)]
+pub(in crate::http) async fn create_policy(
+    State(application): State<Arc<Application>>,
+    Json(request): Json<PolicyRequest>,
+) -> Result<(StatusCode, Json<PolicyResponse>), Error> {
+    let policy = application.sync.create_policy(request.into()).await?;
+    Ok((StatusCode::CREATED, Json(policy.into())))
+}
+
+#[utoipa::path(
+    put, path = "/api/v1/sync/policies/{id}",
+    tag = "synchronization",
+    summary = "Change a policy",
+    params(("id" = Uuid, Path, description = "ID of the policy.")),
+    request_body = PolicyRequest,
+    responses(
+        (status = 200, description = "The policy. A run that has started keeps its libraries.", body = PolicyResponse),
+        (status = 404, description = "The policy or one of the libraries does not exist.", body = ErrorResponse),
+        (status = 422, description = "A setting is not valid.", body = ErrorResponse)
+    )
+)]
+pub(in crate::http) async fn update_policy(
+    State(application): State<Arc<Application>>,
+    Path(id): Path<Uuid>,
+    Json(request): Json<PolicyRequest>,
+) -> Result<Json<PolicyResponse>, Error> {
+    let policy = application.sync.update_policy(id, request.into()).await?;
+    Ok(Json(policy.into()))
+}
+
+#[utoipa::path(
+    delete, path = "/api/v1/sync/policies/{id}",
+    tag = "synchronization",
+    summary = "Delete a policy",
+    params(("id" = Uuid, Path, description = "ID of the policy.")),
+    responses(
+        (status = 204, description = "The policy and its runs are gone. Written changes stay."),
+        (status = 404, description = "The policy does not exist.", body = ErrorResponse)
+    )
+)]
+pub(in crate::http) async fn delete_policy(
+    State(application): State<Arc<Application>>,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, Error> {
+    application.sync.policies.delete(id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[utoipa::path(
@@ -48,20 +130,21 @@ pub(in crate::http) async fn list_runs(
 }
 
 #[utoipa::path(
-    post, path = "/api/v1/sync/runs",
+    post, path = "/api/v1/sync/policies/{id}/runs",
     tag = "synchronization",
-    summary = "Compare two libraries",
-    request_body = Route,
+    summary = "Run a policy",
+    params(("id" = Uuid, Path, description = "ID of the policy.")),
     responses(
-        (status = 202, description = "The queued run. It waits for a review before anything is written.", body = RunResponse),
-        (status = 404, description = "The library does not exist.", body = ErrorResponse)
+        (status = 202, description = "The queued run.", body = RunResponse),
+        (status = 404, description = "The policy does not exist.", body = ErrorResponse),
+        (status = 409, description = "The policy has a run that is not finished.", body = ErrorResponse)
     )
 )]
 pub(in crate::http) async fn start_run(
     State(application): State<Arc<Application>>,
-    Json(route): Json<Route>,
+    Path(id): Path<Uuid>,
 ) -> Result<(StatusCode, Json<RunResponse>), Error> {
-    let run = application.sync.start(route).await?;
+    let run = application.sync.start(id).await?;
     Ok((StatusCode::ACCEPTED, Json(run.into())))
 }
 

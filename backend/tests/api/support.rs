@@ -92,10 +92,32 @@ impl App {
     }
 
     pub async fn compare(&self, source: &str, destination: &str) -> Value {
-        let route = json!({ "source": source, "destination": destination });
-        let (status, run) = self.post("/api/v1/sync/runs", &route).await;
+        let policy = self.policy(source, destination, true).await;
+        self.run(&policy).await
+    }
+
+    pub async fn policy(&self, source: &str, destination: &str, requires_review: bool) -> String {
+        let (status, policy) = self
+            .post(
+                "/api/v1/sync/policies",
+                &json!({
+                    "displayName": "Policy",
+                    "source": source,
+                    "destination": destination,
+                    "requiresReview": requires_review,
+                }),
+            )
+            .await;
+        assert_eq!(status, 201, "{policy}");
+        policy["id"].as_str().unwrap().to_owned()
+    }
+
+    pub async fn run(&self, policy: &str) -> Value {
+        let path = format!("/api/v1/sync/policies/{policy}/runs");
+        let (status, run) = self.post(&path, &Value::Null).await;
         assert_eq!(status, 202, "{run}");
-        self.settled(&run, &["queued", "planning"]).await
+        self.settled(&run, &["queued", "planning", "applying"])
+            .await
     }
 
     pub async fn apply(&self, run: &Value) -> Value {

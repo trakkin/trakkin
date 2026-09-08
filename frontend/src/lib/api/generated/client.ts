@@ -97,6 +97,11 @@ export type ItemDetailResponse = EntryResponse & {
   ancestors: ItemResponse[];
 };
 
+export interface LibraryResponse {
+  id: string;
+  name: string;
+}
+
 export interface MappingSourceResponse {
   branch: string;
   checkedAt?: string | null;
@@ -111,6 +116,24 @@ export interface MappingSourceResponse {
 export interface PageResponse {
   items: EntryResponse[];
   nextCursor?: string | null;
+}
+
+export interface PolicyRequest {
+  destination: string;
+  displayName: string;
+  intervalMinutes?: number | null;
+  requiresReview: boolean;
+  source: string;
+}
+
+export interface PolicyResponse {
+  destination: LibraryResponse;
+  displayName: string;
+  id: string;
+  intervalMinutes?: number | null;
+  nextRunAt?: string | null;
+  requiresReview: boolean;
+  source: LibraryResponse;
 }
 
 export interface ProviderResponse {
@@ -131,16 +154,6 @@ export interface ReviewRequest {
   include: boolean;
 }
 
-export interface Route {
-  destination: string;
-  source: string;
-}
-
-export interface RunLibraryResponse {
-  id: string;
-  name: string;
-}
-
 export type RunStatus = (typeof RunStatus)[keyof typeof RunStatus];
 
 export const RunStatus = {
@@ -157,12 +170,14 @@ export interface RunResponse {
   applied: number;
   changes: number;
   createdAt: string;
-  destination: RunLibraryResponse;
+  destination: LibraryResponse;
   error?: string | null;
   failed: number;
   finishedAt?: string | null;
   id: string;
-  source: RunLibraryResponse;
+  policyId: string;
+  policyName: string;
+  source: LibraryResponse;
   status: RunStatus;
 }
 
@@ -584,6 +599,99 @@ export const latestScan = async (
   });
 };
 
+export const getListPoliciesUrl = () => {
+  return `/api/v1/sync/policies`;
+};
+
+/**
+ * @summary List policies
+ */
+export const listPolicies = async (options?: Parameters<typeof generatedFetch>[1]): Promise<PolicyResponse[]> => {
+  return generatedFetch<PolicyResponse[]>(getListPoliciesUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getCreatePolicyUrl = () => {
+  return `/api/v1/sync/policies`;
+};
+
+/**
+ * @summary Create a policy
+ */
+export const createPolicy = async (
+  policyRequest: PolicyRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<PolicyResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Array.isArray(h)) return Object.fromEntries(h);
+    return h;
+  };
+  return generatedFetch<PolicyResponse>(getCreatePolicyUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(policyRequest),
+  });
+};
+
+export const getUpdatePolicyUrl = (id: string) => {
+  return `/api/v1/sync/policies/${encodeURIComponent(String(id))}`;
+};
+
+/**
+ * @summary Change a policy
+ */
+export const updatePolicy = async (
+  id: string,
+  policyRequest: PolicyRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<PolicyResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Array.isArray(h)) return Object.fromEntries(h);
+    return h;
+  };
+  return generatedFetch<PolicyResponse>(getUpdatePolicyUrl(id), {
+    ...options,
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(policyRequest),
+  });
+};
+
+export const getDeletePolicyUrl = (id: string) => {
+  return `/api/v1/sync/policies/${encodeURIComponent(String(id))}`;
+};
+
+/**
+ * @summary Delete a policy
+ */
+export const deletePolicy = async (id: string, options?: Parameters<typeof generatedFetch>[1]): Promise<void> => {
+  return generatedFetch<void>(getDeletePolicyUrl(id), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
+export const getStartRunUrl = (id: string) => {
+  return `/api/v1/sync/policies/${encodeURIComponent(String(id))}/runs`;
+};
+
+/**
+ * @summary Run a policy
+ */
+export const startRun = async (id: string, options?: Parameters<typeof generatedFetch>[1]): Promise<RunResponse> => {
+  return generatedFetch<RunResponse>(getStartRunUrl(id), {
+    ...options,
+    method: "POST",
+  });
+};
+
 export const getListRunsUrl = () => {
   return `/api/v1/sync/runs`;
 };
@@ -595,28 +703,6 @@ export const listRuns = async (options?: Parameters<typeof generatedFetch>[1]): 
   return generatedFetch<RunResponse[]>(getListRunsUrl(), {
     ...options,
     method: "GET",
-  });
-};
-
-export const getStartRunUrl = () => {
-  return `/api/v1/sync/runs`;
-};
-
-/**
- * @summary Compare two libraries
- */
-export const startRun = async (route: Route, options?: Parameters<typeof generatedFetch>[1]): Promise<RunResponse> => {
-  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Array.isArray(h)) return Object.fromEntries(h);
-    return h;
-  };
-  return generatedFetch<RunResponse>(getStartRunUrl(), {
-    ...options,
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
-    body: JSON.stringify(route),
   });
 };
 

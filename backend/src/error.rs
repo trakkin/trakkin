@@ -6,7 +6,7 @@ use crate::{
     mappings::MappingError,
     storage::{
         catalog::CatalogError, connections::ConnectionPersistenceError, database::DatabaseError,
-        mappings::MappingStoreError, sync::SyncStoreError,
+        mappings::MappingStoreError, policies::PolicyStoreError, sync::SyncStoreError,
     },
 };
 
@@ -18,6 +18,8 @@ pub enum Error {
     Connection(#[from] ConnectionPersistenceError),
     #[error(transparent)]
     Catalog(#[from] CatalogError),
+    #[error(transparent)]
+    Policy(#[from] PolicyStoreError),
     #[error(transparent)]
     Sync(#[from] SyncStoreError),
     #[error(transparent)]
@@ -71,7 +73,9 @@ impl Error {
             Self::Catalog(CatalogError::ItemNotFound) => "item_not_found",
             Self::Catalog(CatalogError::NotScanned(_)) => "source_not_scanned",
             Self::Catalog(CatalogError::Invalid(_)) => "invalid_request",
+            Self::Policy(PolicyStoreError::PolicyNotFound) => "policy_not_found",
             Self::Sync(SyncStoreError::RunNotFound) => "run_not_found",
+            Self::Sync(SyncStoreError::RunInProgress) => "run_in_progress",
             Self::Sync(SyncStoreError::WriteNotFound) => "write_not_found",
             Self::Sync(SyncStoreError::NotAwaitingReview) => "run_not_awaiting_review",
             Self::MappingSource(MappingStoreError::SourceNotFound) => "mapping_source_not_found",
@@ -79,6 +83,7 @@ impl Error {
             Self::Connection(_)
             | Self::Catalog(CatalogError::Database(_))
             | Self::MappingSource(MappingStoreError::Database(_))
+            | Self::Policy(PolicyStoreError::Database(_))
             | Self::Sync(SyncStoreError::Database(_))
             | Self::Database(_) => "internal",
             Self::Mappings(_) => "invalid_mappings",

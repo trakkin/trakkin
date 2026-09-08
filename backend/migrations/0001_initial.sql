@@ -82,8 +82,21 @@ CREATE TABLE mapping_sources (
     UNIQUE (repository, branch)
 );
 
+CREATE TABLE sync_policies (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    display_name TEXT NOT NULL CHECK (display_name <> ''),
+    source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    destination_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    interval_minutes INTEGER CHECK (interval_minutes > 0),
+    requires_review BOOLEAN NOT NULL,
+    next_run_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
+    CHECK (source_id <> destination_id)
+);
+
 CREATE TABLE sync_runs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    policy_id UUID NOT NULL REFERENCES sync_policies (id) ON DELETE CASCADE,
     source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
     destination_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
     status TEXT NOT NULL CHECK (status IN (
@@ -102,6 +115,8 @@ CREATE TABLE sync_runs (
     CHECK ((status = 'failed') = (error IS NOT NULL))
 );
 CREATE INDEX sync_run_history ON sync_runs (created_at DESC);
+CREATE UNIQUE INDEX sync_one_unfinished_run ON sync_runs (policy_id)
+WHERE finished_at IS NULL;
 
 CREATE TABLE sync_writes (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
