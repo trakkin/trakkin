@@ -68,7 +68,7 @@ function origin({ contributors, destination }: WriteResponse) {
 </script>
 
 <PageFrame
-  title={run ? `${run.source.name} \u2192 ${run.destination.name}` : "Run"}
+  title={run?.policyName ?? "Run"}
   documentTitle="Synchronization"
 >
   {#snippet actions()}
@@ -89,6 +89,7 @@ function origin({ contributors, destination }: WriteResponse) {
     {#if run.error}<Notice banner>{run.error}</Notice>{/if}
     <div class="page-gutter grid min-h-0 flex-1 content-start gap-6 overflow-y-auto py-4">
       <p class="text-text-muted">
+        {run.source.name} &rarr; {run.destination.name}<br />
         {runStatus[run.status]}{working ? "\u2026" : ""}, started {new Date(run.createdAt).toLocaleString()}
         {#if run.status === "completed" && !writes.length}<br />Both libraries agree.{/if}
       </p>
