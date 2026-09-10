@@ -21,13 +21,16 @@
       ]
     }
   },
-  "forwardPorts": [5173, 8725],
+  "forwardPorts": [5173, 8725, 8888],
   "portsAttributes": {
     "5173": {
       "label": "Frontend"
     },
     "8725": {
       "label": "Backend"
+    },
+    "8888": {
+      "label": "Mappings"
     }
   },
   "containerEnv": {

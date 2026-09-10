@@ -21,6 +21,10 @@
       "path": "../trakkin-design",
     },
     {
+      "name": "trakkin-mappings",
+      "path": "../trakkin-mappings",
+    },
+    {
       "name": "trakkin-providers",
       "path": "../trakkin-providers",
     },
@@ -92,6 +96,7 @@
     "rust-analyzer.linkedProjects": [
       "${workspaceFolder}/backend/Cargo.toml",
       "${workspaceFolder}/crates/Cargo.toml",
+      "${workspaceFolder}/../trakkin-mappings/crates/Cargo.toml",
       "${workspaceFolder}/../trakkin-providers/providers/anilist/Cargo.toml",
       "${workspaceFolder}/../trakkin-providers/providers/plex/Cargo.toml",
     ],
@@ -164,7 +169,18 @@
         "type": "process",
       },
       {
-        "command": "set -e; for dir in . ../trakkin-design ../trakkin-providers; do [ -f \"$dir/.config/mise.toml\" ] || continue; mise -C \"$dir\" install --locked; mise -C \"$dir\" run setup; done",
+        "command": "set -e; cd \"${workspaceFolder:trakkin}/..\"; for repo in trakkin-design trakkin-mappings trakkin-providers; do [ -d \"$repo\" ] || git clone \"https://github.com/trakkin/$repo.git\" \"$repo\"; done",
+        "label": "Clone: Missing repositories",
+        "options": {
+          "cwd": "${workspaceFolder:trakkin}",
+        },
+        "problemMatcher": [],
+        "type": "shell",
+      },
+      {
+        "command": "set -e; for dir in . ../trakkin-design ../trakkin-mappings ../trakkin-providers; do [ -f \"$dir/.config/mise.toml\" ] || continue; mise -C \"$dir\" install --locked; mise -C \"$dir\" run setup; done",
+        "dependsOn": "Clone: Missing repositories",
+        "dependsOrder": "sequence",
         "label": "Setup: Repositories",
         "options": {
           "cwd": "${workspaceFolder:trakkin}",
