@@ -22,3 +22,7 @@ pub use trakkin_identifiers::{
 pub use validate::{
     Comparison, DuplicateAssertion, check_unique_assertions, compare_meanings, contradicts,
 };
+
+// The app and the catalog tools both keep evaluated mappings between runs. Bump this when the
+// same text starts to mean something different, or they will go on serving the old answer.
+pub const EVALUATION_REVISION: i32 = 1;
