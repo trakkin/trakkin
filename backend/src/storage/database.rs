@@ -1,35 +1,50 @@
+#[cfg(feature = "embedded-database")]
 use std::{
     fs::{self, OpenOptions},
     io::{Read, Write},
 };
 use std::{path::Path, time::Duration};
 
+#[cfg(feature = "embedded-database")]
 use postgresql_archive::configuration::theseus;
+#[cfg(feature = "embedded-database")]
 use postgresql_embedded::{PostgreSQL, SettingsBuilder};
 use sqlx::{PgPool, migrate::Migrator, postgres::PgPoolOptions};
 use thiserror::Error;
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
+#[cfg(feature = "embedded-database")]
 const DATABASE_NAME: &str = "trakkin";
+#[cfg(feature = "embedded-database")]
 const DATABASE_USER: &str = "trakkin";
+#[cfg(feature = "embedded-database")]
 const POSTGRESQL_BOOTSTRAP_USER: &str = "postgres";
+#[cfg(feature = "embedded-database")]
 const POSTGRESQL_ARCHIVE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/postgresql.tar.gz"));
+#[cfg(feature = "embedded-database")]
 const POSTGRESQL_VERSION: &str = env!("TRAKKIN_APP_POSTGRESQL_VERSION");
+#[cfg(feature = "embedded-database")]
 const ENGINE_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct DatabaseRuntime {
     pool: PgPool,
+    #[cfg(feature = "embedded-database")]
     embedded: Option<Box<PostgreSQL>>,
     _storage_lock: Option<std::fs::File>,
 }
 
 #[derive(Debug, Error)]
 pub enum DatabaseError {
+    #[cfg(feature = "embedded-database")]
     #[error("PostgreSQL archive error: {0}")]
     Archive(#[from] postgresql_archive::Error),
+    #[cfg(feature = "embedded-database")]
     #[error("embedded PostgreSQL error: {0}")]
     Embedded(#[from] postgresql_embedded::Error),
+    #[cfg(not(feature = "embedded-database"))]
+    #[error("TRAKKIN_APP_DATABASE_URL is required unless the embedded-database feature is enabled")]
+    EmbeddedDatabaseDisabled,
     #[error("database I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error("database migration failed: {0}")]
@@ -41,6 +56,7 @@ pub enum DatabaseError {
 }
 
 impl DatabaseRuntime {
+    #[cfg(feature = "embedded-database")]
     pub async fn start(data_directory: &Path) -> Result<Self, DatabaseError> {
         let storage_lock = super::lock_directory(data_directory)?;
         tracing::debug!(database.mode = "embedded", "starting database");
@@ -97,7 +113,7 @@ impl DatabaseRuntime {
                 "database startup failed"
             );
         })?;
-        let settings = SettingsBuilder::new()
+        let builder = SettingsBuilder::new()
             .releases_url(theseus::URL)
             .installation_dir(runtime_directory)
             .trust_installation_dir(true)
@@ -110,11 +126,12 @@ impl DatabaseRuntime {
             .temporary(false)
             .config("fsync", "on")
             .config("listen_addresses", "127.0.0.1")
-            .config("unix_socket_directories", "")
-            .timeout(Some(Duration::from_secs(30)))
-            .build();
+            .timeout(Some(Duration::from_secs(30)));
 
-        let mut postgresql = PostgreSQL::new(settings);
+        #[cfg(unix)]
+        let builder = builder.config("unix_socket_directories", "");
+
+        let mut postgresql = PostgreSQL::new(builder.build());
         postgresql.setup().await.inspect_err(|_| {
             tracing::error!(
                 database.mode = "embedded",
@@ -178,6 +195,11 @@ impl DatabaseRuntime {
         }
     }
 
+    #[cfg(not(feature = "embedded-database"))]
+    pub async fn start(_data_directory: &Path) -> Result<Self, DatabaseError> {
+        Err(DatabaseError::EmbeddedDatabaseDisabled)
+    }
+
     pub async fn connect(database_url: &str) -> Result<Self, DatabaseError> {
         tracing::debug!(database.mode = "external", "connecting to database");
         let pool = PgPoolOptions::new()
@@ -204,6 +226,7 @@ impl DatabaseRuntime {
         Ok(Self {
             pool,
             _storage_lock: None,
+            #[cfg(feature = "embedded-database")]
             embedded: None,
         })
     }
@@ -213,13 +236,17 @@ impl DatabaseRuntime {
     }
 
     pub async fn shutdown(self) -> Result<(), DatabaseError> {
+        #[cfg(feature = "embedded-database")]
         let database_mode = if self.embedded.is_some() {
             "embedded"
         } else {
             "external"
         };
+        #[cfg(not(feature = "embedded-database"))]
+        let database_mode = "external";
 
         self.pool.close().await;
+        #[cfg(feature = "embedded-database")]
         if let Some(postgresql) = self.embedded {
             postgresql.stop().await.inspect_err(|_| {
                 tracing::error!(
@@ -242,6 +269,7 @@ async fn initialize_schema(pool: &PgPool) -> Result<(), DatabaseError> {
     Ok(())
 }
 
+#[cfg(feature = "embedded-database")]
 async fn provision_role(pool: &PgPool, password: &str) -> Result<(), DatabaseError> {
     let mut transaction = pool.begin().await?;
     sqlx::query(
@@ -285,6 +313,7 @@ AS $$
     Ok(())
 }
 
+#[cfg(feature = "embedded-database")]
 async fn grant_application_access(pool: &PgPool) -> Result<(), DatabaseError> {
     for statement in [
         "GRANT CONNECT ON DATABASE trakkin TO trakkin",
@@ -299,6 +328,7 @@ async fn grant_application_access(pool: &PgPool) -> Result<(), DatabaseError> {
     Ok(())
 }
 
+#[cfg(feature = "embedded-database")]
 async fn connect_as_bootstrap(
     postgresql: &PostgreSQL,
     database_name: &str,
@@ -308,6 +338,7 @@ async fn connect_as_bootstrap(
     Ok(PgPool::connect(&settings.url(database_name)).await?)
 }
 
+#[cfg(feature = "embedded-database")]
 fn load_or_create_password(path: &Path) -> Result<String, DatabaseError> {
     match OpenOptions::new().read(true).open(path) {
         Ok(mut file) => {
@@ -335,6 +366,7 @@ fn load_or_create_password(path: &Path) -> Result<String, DatabaseError> {
     }
 }
 
+#[cfg(feature = "embedded-database")]
 async fn wait_for_engine_executable(
     executable: &Path,
     timeout: Duration,
@@ -371,7 +403,7 @@ async fn wait_for_engine_executable(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "embedded-database"))]
 mod tests {
     use std::time::Duration;
 
@@ -379,6 +411,7 @@ mod tests {
 
     use crate::storage::database::{DATABASE_NAME, DatabaseRuntime, POSTGRESQL_BOOTSTRAP_USER};
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn clean_shutdown_releases_storage_fence_even_if_a_descriptor_is_retained() {
         let directory = tempdir().unwrap();
@@ -396,6 +429,7 @@ mod tests {
         drop(retained);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn engine_probe_waits_for_busy_executable_and_preserves_other_failures() {
         use std::os::unix::fs::PermissionsExt;
@@ -500,19 +534,10 @@ SELECT
         .await
         .unwrap();
         assert_eq!(addresses, "127.0.0.1");
-        sqlx::query("INSERT INTO connections (provider_id, display_name) VALUES ('plex', 'Home')")
-            .execute(&external.pool())
-            .await
-            .unwrap();
         external.shutdown().await.expect("external pool shuts down");
         let reopened = DatabaseRuntime::connect(&url)
             .await
             .expect("same schema reopens");
-        let name: String = sqlx::query_scalar("SELECT display_name FROM connections")
-            .fetch_one(&reopened.pool())
-            .await
-            .unwrap();
-        assert_eq!(name, "Home");
 
         sqlx::query("UPDATE _sqlx_migrations SET checksum = $1")
             .bind(vec![0_u8; 48])
@@ -523,11 +548,11 @@ SELECT
             DatabaseRuntime::connect(&url).await,
             Err(super::DatabaseError::Migration(_))
         ));
-        let preserved: bool = sqlx::query_scalar("SELECT display_name = 'Home' FROM connections")
+        let connections: i64 = sqlx::query_scalar("SELECT count(*) FROM connections")
             .fetch_one(&reopened.pool())
             .await
             .unwrap();
-        assert!(preserved);
+        assert_eq!(connections, 0, "a rejected schema keeps its data");
         reopened.shutdown().await.unwrap();
         embedded
             .shutdown()

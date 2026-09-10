@@ -37,9 +37,22 @@
       {
         "args": [],
         "cargo": {
-          "args": ["build", "--manifest-path", "${workspaceFolder:trakkin}/backend/Cargo.toml", "--locked"],
+          "args": [
+            "build",
+            "--manifest-path",
+            "${workspaceFolder:trakkin}/backend/Cargo.toml",
+            "--locked",
+            "--features",
+            "embedded-database",
+            "--bin",
+            "trakkin",
+          ],
           "env": {
             "CARGO_PROFILE_DEV_DEBUG": "2",
+          },
+          "filter": {
+            "kind": "bin",
+            "name": "trakkin",
           },
         },
         "cwd": "${workspaceFolder:trakkin}",

@@ -1,6 +1,6 @@
 [tasks.check]
 depends = [":check:format", ":check:sql"]
-run = "cargo clippy --locked --all-targets -- -D warnings -D unsafe-code"
+run = "cargo clippy --locked --all-targets --all-features -- -D warnings -D unsafe-code"
 
 [tasks."check:format"]
 run = "cargo fmt --check"
@@ -10,12 +10,17 @@ description = "Lint PostgreSQL migrations"
 run = "sqruff lint migrations"
 
 [tasks.dev]
-description = "Restart the backend when its sources change"
+description = "Restart the backend when Rust inputs change"
 env = { TRAKKIN_APP_PROVIDER_DIR = "../../trakkin-providers/target/debug" }
-run = "watchexec --restart --stop-signal SIGTERM --watch . --watch ../crates --exts rs,toml,lock,sql,proto --shell=none -- cargo run --locked"
+run = '''
+watchexec --restart --stop-signal SIGTERM \
+  --watch . --watch ../crates \
+  --exts rs,toml,lock,sql,proto,json \
+  --shell=none -- cargo run --locked --features embedded-database --bin trakkin
+'''
 
 [tasks."export:api"]
-description = "Write the OpenAPI document for the frontend"
+description = "Export the OpenAPI document"
 run = "cargo run --locked --quiet --bin export_openapi"
 
 [tasks.format]
@@ -25,7 +30,7 @@ run = "cargo fmt"
 run = "cargo fetch --locked"
 
 [tasks.test]
-run = "cargo test --locked"
+run = "cargo test --locked --all-features"
 
 [tasks.update]
 run = "cargo upgrade --incompatible allow --pinned allow"

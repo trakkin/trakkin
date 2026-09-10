@@ -5,6 +5,7 @@ pub mod mappings;
 pub mod policies;
 pub mod sync;
 
+#[cfg(feature = "embedded-database")]
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
     io,
@@ -12,6 +13,7 @@ use std::{
     path::Path,
 };
 
+#[cfg(feature = "embedded-database")]
 pub(crate) fn lock_directory(directory: &Path) -> io::Result<File> {
     fs::create_dir_all(directory)?;
     let lock = OpenOptions::new()
