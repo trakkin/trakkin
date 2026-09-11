@@ -1,17 +1,19 @@
-use std::{collections::BTreeMap, io, path::Path, process::Stdio, time::Duration};
+use std::{collections::BTreeMap, io, net::SocketAddr, path::Path, process::Stdio, time::Duration};
 
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{Child, Command},
     time::timeout,
 };
 use tonic::transport::Endpoint;
 use trakkin_provider_sdk::{
-    ClientError, ConfigurationField, ConfigurationValue, Failure, Launch, LaunchToken, Source,
-    control,
+    BOOTSTRAP_VERSION, ClientError, ConfigurationField, ConfigurationValue, Failure, LaunchRequest,
+    LaunchToken, MAXIMUM_BOOTSTRAP_MESSAGE_BYTES, Source, control,
     library::{self, content_address::Location, field, value, write_result::Outcome},
+    parse_ready_message,
     wire::trakkin::common::v1 as wire,
 };
+use uuid::Uuid;
 
 use crate::{
     error::Error,
@@ -100,10 +102,13 @@ impl ProviderProcess {
     pub(crate) async fn start(executable: &Path) -> io::Result<Self> {
         let mut secret = [0; 32];
         getrandom::fill(&mut secret)?;
-        let launch = Launch {
-            token: hex::encode(secret),
+        let launch = LaunchRequest {
+            bootstrap_version: BOOTSTRAP_VERSION,
+            process_instance_id: Uuid::new_v4().to_string(),
+            bind_address: "127.0.0.1:0".to_owned(),
+            launch_token: hex::encode(secret),
         };
-        let token = LaunchToken::new(&launch.token).map_err(io::Error::other)?;
+        let token = LaunchToken::new(&launch.launch_token).map_err(io::Error::other)?;
 
         let mut child = Command::new(executable)
             .stdin(Stdio::piped())
@@ -216,7 +221,7 @@ fn field_value(value: library::FieldValue) -> Option<FieldValue> {
     Some(FieldValue { field, value })
 }
 
-async fn exchange(child: &mut Child, launch: &Launch) -> io::Result<String> {
+async fn exchange(child: &mut Child, launch: &LaunchRequest) -> io::Result<SocketAddr> {
     let (Some(input), Some(output)) = (&mut child.stdin, &mut child.stdout) else {
         return Err(io::ErrorKind::BrokenPipe.into());
     };
@@ -224,9 +229,11 @@ async fn exchange(child: &mut Child, launch: &Launch) -> io::Result<String> {
     line.push(b'\n');
     input.write_all(&line).await?;
 
-    let mut address = String::new();
-    if BufReader::new(output).read_line(&mut address).await? == 0 {
+    let mut ready = String::new();
+    let mut output = BufReader::new(output).take(MAXIMUM_BOOTSTRAP_MESSAGE_BYTES + 1);
+    if output.read_line(&mut ready).await? == 0 {
         return Err(io::Error::other("it stopped before it was ready"));
     }
-    Ok(address.trim_end().to_owned())
+    let (_, address) = parse_ready_message(ready.as_bytes(), launch).map_err(io::Error::other)?;
+    Ok(address)
 }

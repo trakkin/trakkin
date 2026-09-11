@@ -7,21 +7,30 @@ rust-version.workspace = true
 description = "Provider SDK for Trakkin"
 repository.workspace = true
 license.workspace = true
-publish.workspace = true
+publish = true
+keywords = ["trakkin", "provider", "sdk"]
+categories = ["network-programming", "api-bindings"]
 
 [dependencies]
-prost = "0.14.4"
+httpdate = { version = "1.0.3", optional = true }
+prost.workspace = true
 prost-types = "0.14.4"
+reqwest = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { version = "1.53.1", features = ["io-std", "io-util", "macros", "net", "rt"] }
+tokio = { workspace = true, features = ["net"] }
 tokio-stream = { version = "0.1.18", features = ["net"] }
-tonic = "0.14.6"
+tonic.workspace = true
 tonic-prost = "0.14.6"
-tracing = "0.1.44"
-tracing-subscriber = "0.3.23"
+tracing.workspace = true
+tracing-subscriber = { version = "0.3.23", optional = true }
 
 [build-dependencies]
 protoc-bin-vendored = "3.2.0"
 tonic-prost-build = "0.14.6"
+
+[features]
+default = []
+http = ["dep:httpdate", "dep:reqwest"]
+process = ["dep:tracing-subscriber"]

@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package trakkin.bootstrap.v1;
+
+message LaunchRequest {
+  uint32 bootstrap_version = 1;
+  string process_instance_id = 2;
+  string bind_address = 3;
+  string launch_token = 4;
+}
+
+message ReadyMessage {
+  uint32 bootstrap_version = 1;
+  string process_instance_id = 2;
+  string address = 3;
+  string launch_token = 4;
+}

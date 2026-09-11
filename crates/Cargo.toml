@@ -14,11 +14,16 @@ publish = false
 [workspace.dependencies]
 hex = "0.4.3"
 num-rational = "0.4.2"
+prost = "0.14.4"
+reqwest = { version = "0.13.4", default-features = false }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = "0.11.0"
 tempfile = "3.27.0"
 thiserror = "2.0.20"
+tokio = { version = "1.53.1", features = ["macros", "rt", "sync"] }
+tonic = "0.14.6"
+tracing = "0.1.44"
 trakkin-identifiers = { version = "0.0.0", path = "trakkin-identifiers" }
 trakkin-mappings-corpus = { path = "trakkin-mappings-corpus" }
 trakkin-mappings-language = { version = "0.0.0", path = "trakkin-mappings-language" }

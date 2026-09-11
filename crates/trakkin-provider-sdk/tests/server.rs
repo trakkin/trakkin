@@ -1,19 +1,33 @@
-use std::{future::pending, net::Ipv4Addr, sync::OnceLock, time::Duration};
+use std::{io, sync::OnceLock, time::Duration};
 
-use tokio::net::TcpListener;
+use tokio::sync::oneshot;
 use tonic::{
     Code,
     transport::{Channel, Endpoint},
 };
 use trakkin_provider_sdk::{
-    ClientError, ConfigurationField, ConfigurationValue, Failure, FailureKind, Item, ItemPage,
-    LaunchToken, LibraryProvider, ProviderControl, Source, Write, control, library, serve_provider,
+    BOOTSTRAP_VERSION, ClientError, ConfigurationField, ConfigurationValue, Failure, FailureKind,
+    Item, ItemPage, LaunchRequest, LaunchToken, LibraryProvider, ProviderControl, Source, Write,
+    control, library, parse_ready_message, serve_provider,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 struct Shelf(OnceLock<String>);
+
+struct ReadyWriter(Option<oneshot::Sender<Vec<u8>>>);
+
+impl io::Write for ReadyWriter {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.take().unwrap().send(bytes.to_vec()).unwrap();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
 
 #[tonic::async_trait]
 impl ProviderControl for Shelf {
@@ -70,13 +84,20 @@ impl LibraryProvider for Shelf {
     }
 }
 
-async fn serve(token: &LaunchToken) -> Channel {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let token = token.clone();
-    tokio::spawn(async move {
-        serve_provider(listener, &token, Shelf::default(), pending::<()>()).await
+async fn serve(token: &str) -> Channel {
+    let launch = LaunchRequest {
+        bootstrap_version: BOOTSTRAP_VERSION,
+        process_instance_id: "shelf".to_owned(),
+        bind_address: "127.0.0.1:0".to_owned(),
+        launch_token: token.to_owned(),
+    };
+    let (ready, receiver) = oneshot::channel();
+    tokio::spawn({
+        let launch = launch.clone();
+        async move { serve_provider(&launch, Shelf::default(), ReadyWriter(Some(ready))).await }
     });
+    let ready = receiver.await.unwrap();
+    let (_, address) = parse_ready_message(&ready, &launch).unwrap();
     let endpoint = Endpoint::from_shared(format!("http://{address}")).unwrap();
     endpoint.connect().await.unwrap()
 }
@@ -90,7 +111,7 @@ fn failure(error: ClientError) -> Failure {
 
 #[tokio::test]
 async fn calls_need_the_launch_token() {
-    let channel = serve(&LaunchToken::new("secret").unwrap()).await;
+    let channel = serve("secret").await;
     let other = LaunchToken::new("other").unwrap();
     let mut control = control::Client::new(channel.clone(), other.clone(), TIMEOUT);
     let mut library = library::Client::new(channel, other, TIMEOUT);
@@ -107,8 +128,8 @@ async fn calls_need_the_launch_token() {
 
 #[tokio::test]
 async fn a_connection_opens_with_the_settings_it_describes() {
+    let channel = serve("secret").await;
     let token = LaunchToken::new("secret").unwrap();
-    let channel = serve(&token).await;
     let mut control = control::Client::new(channel.clone(), token.clone(), TIMEOUT);
     let mut library = library::Client::new(channel, token, TIMEOUT);
 

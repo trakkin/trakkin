@@ -69,7 +69,7 @@ trakkin-mappings-corpus = { path = "../crates/trakkin-mappings-corpus" }
 trakkin-mappings-language = { path = "../crates/trakkin-mappings-language" }
 trakkin-provider-sdk = { path = "../crates/trakkin-provider-sdk" }
 utoipa = { version = "5.5.0", features = ["time", "uuid"] }
-uuid = { version = "1.25.0", features = ["serde"] }
+uuid = { version = "1.25.0", features = ["serde", "v4"] }
 
 [dev-dependencies]
 http-body-util = "0.1.5"
@@ -78,6 +78,7 @@ tokio = { version = "1.53.1", features = ["test-util"] }
 toml = "1.1.2"
 tower = { version = "0.5.3", features = ["util"] }
 trakkin-mappings-corpus = { path = "../crates/trakkin-mappings-corpus", features = ["testing"] }
+trakkin-provider-sdk = { path = "../crates/trakkin-provider-sdk", features = ["process"] }
 
 [build-dependencies]
 flate2 = { version = "1.1.9", optional = true }

@@ -1,16 +1,27 @@
+pub mod bootstrap;
 mod common;
 pub mod control;
-mod launch;
+#[cfg(feature = "http")]
+pub mod http;
 pub mod library;
-mod server;
+pub mod runtime;
 pub mod wire;
 
+pub use bootstrap::{
+    BOOTSTRAP_VERSION, LaunchMessageError, LaunchRequest, MAXIMUM_BOOTSTRAP_MESSAGE_BYTES,
+    ReadyMessage, parse_ready_message, read_launch_request, write_ready_message,
+};
 pub use common::{ClientError, Failure, FailureKind, FailureRetryAdvice, FieldProblem};
 pub use control::{ConfigurationField, ConfigurationValue, ProviderControl, Source};
-pub use launch::{InvalidLaunchToken, Launch, LaunchToken, LaunchTokenInterceptor};
 pub use library::{
     ContentAddress, Extent, Field, FieldValue, Item, ItemPage, LibraryProvider, State, Value,
     Write, WriteResult,
 };
-pub use server::{run_provider, serve_provider};
+#[cfg(feature = "process")]
+pub use runtime::run_provider;
+pub use runtime::{
+    InvalidLaunchToken, LAUNCH_TOKEN_HEADER, LaunchToken, LaunchTokenInterceptor, ServeError,
+    serve_provider,
+};
 pub use tonic::async_trait;
+pub use wire::FILE_DESCRIPTOR_SET;

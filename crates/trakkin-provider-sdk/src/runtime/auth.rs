@@ -1,16 +1,10 @@
-use serde::{Deserialize, Serialize};
 use tonic::{
     Request, Status,
     metadata::{AsciiMetadataValue, MetadataValue},
     service::Interceptor,
 };
 
-const LAUNCH_TOKEN_HEADER: &str = "x-trakkin-launch-token";
-
-#[derive(Deserialize, Serialize)]
-pub struct Launch {
-    pub token: String,
-}
+pub const LAUNCH_TOKEN_HEADER: &str = "x-trakkin-launch-token";
 
 #[derive(Clone, Debug)]
 pub struct LaunchToken(AsciiMetadataValue);
@@ -49,10 +43,36 @@ impl LaunchToken {
 
 impl Interceptor for LaunchTokenInterceptor {
     fn call(&mut self, request: Request<()>) -> Result<Request<()>, Status> {
-        if request.metadata().get(LAUNCH_TOKEN_HEADER) == Some(&self.expected) {
+        if request
+            .metadata()
+            .get(LAUNCH_TOKEN_HEADER)
+            .is_some_and(|actual| actual == self.expected)
+        {
             Ok(request)
         } else {
             Err(Status::unauthenticated("invalid launch token"))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tonic::Code;
+
+    use super::*;
+
+    #[test]
+    fn launch_token_client_and_server_helpers_fail_closed() {
+        let token = LaunchToken::new("secret-token").unwrap();
+        let mut request = Request::new(());
+        token.apply(&mut request);
+        assert!(request.metadata().contains_key(LAUNCH_TOKEN_HEADER));
+        assert!(token.interceptor().call(request).is_ok());
+
+        let mut interceptor = token.interceptor();
+        assert_eq!(
+            interceptor.call(Request::new(())).unwrap_err().code(),
+            Code::Unauthenticated
+        );
     }
 }

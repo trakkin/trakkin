@@ -314,5 +314,5 @@ impl LibraryProvider for Shelf {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    run_provider(Shelf::default()).await
+    run_provider(|_| Ok(Shelf::default())).await
 }
