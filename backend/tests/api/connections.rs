@@ -47,10 +47,10 @@ async fn a_connection_that_does_not_open_is_not_stored() {
         (
             "fixture",
             "sources = {}",
-            502,
+            422,
             "provider_authentication_failed",
         ),
-        ("fixture", "not contents", 422, "provider_rejected_input"),
+        ("fixture", "not contents", 400, "provider_invalid_input"),
         ("other", "", 404, "provider_not_found"),
     ] {
         let (actual, body) = app
@@ -64,7 +64,7 @@ async fn a_connection_that_does_not_open_is_not_stored() {
             )
             .await;
         assert_eq!((actual, &body["code"]), (status, &json!(code)), "{body}");
-        if status == 422 {
+        if status == 400 {
             assert_eq!(body["fieldProblems"][0]["path"], "contents");
         }
     }
@@ -94,7 +94,7 @@ async fn a_connection_keeps_its_secrets_when_other_settings_change() {
     let (status, body) = app.put(&configuration, &settings).await;
     assert_eq!(
         (status, &body["code"]),
-        (502, &json!("provider_authentication_failed"))
+        (422, &json!("provider_authentication_failed"))
     );
     assert_eq!(app.source(&id, "Old Films").await, source);
 }

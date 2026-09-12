@@ -1,0 +1,13 @@
+[package]
+name = "trakkin-fixtures"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Fixtures for Trakkin"
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true

@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::error::Error;
+use crate::error::{ApplicationError, ApplicationErrorCode};
 
 const EXECUTABLE_PREFIX: &str = "trakkin-provider-";
 
@@ -38,9 +38,12 @@ impl Providers {
         Ok(providers)
     }
 
-    pub(crate) fn executable(&self, id: &str) -> Result<PathBuf, Error> {
+    pub(crate) fn executable(&self, id: &str) -> Result<PathBuf, ApplicationError> {
         if !self.list()?.iter().any(|provider| provider == id) {
-            return Err(Error::ProviderNotFound(id.to_owned()));
+            return Err(ApplicationError::new(
+                ApplicationErrorCode::ProviderNotFound,
+                format!("provider `{id}` is not installed"),
+            ));
         }
         Ok(self.directory.join(format!("{EXECUTABLE_PREFIX}{id}")))
     }

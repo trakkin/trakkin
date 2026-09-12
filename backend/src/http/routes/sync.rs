@@ -1,24 +1,21 @@
-use std::sync::Arc;
-
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::State,
     http::StatusCode,
     routing::{get, patch, post, put},
 };
 use uuid::Uuid;
 
 use crate::{
-    Application,
-    error::Error,
     http::{
         dto::sync::{PolicyRequest, PolicyResponse, ReviewRequest, RunResponse, WriteResponse},
-        error::ErrorResponse,
+        error::{ApiPath, ErrorResponse, HttpError, JsonBody},
+        state::HttpState,
     },
     models::sync::Unmatched,
 };
 
-pub(super) fn router() -> Router<Arc<Application>> {
+pub(super) fn router() -> Router<HttpState> {
     Router::new()
         .route(
             "/api/v1/sync/policies",
@@ -49,10 +46,10 @@ pub(super) fn router() -> Router<Arc<Application>> {
         (status = 200, description = "Policies, oldest first.", body = [PolicyResponse])
     )
 )]
-pub(in crate::http) async fn list_policies(
-    State(application): State<Arc<Application>>,
-) -> Result<Json<Vec<PolicyResponse>>, Error> {
-    let policies = application.sync.policies.list().await?;
+pub(super) async fn list_policies(
+    State(state): State<HttpState>,
+) -> Result<Json<Vec<PolicyResponse>>, HttpError> {
+    let policies = state.application.sync.policies.list().await?;
     Ok(Json(policies.into_iter().map(Into::into).collect()))
 }
 
@@ -64,14 +61,14 @@ pub(in crate::http) async fn list_policies(
     responses(
         (status = 201, description = "The policy.", body = PolicyResponse),
         (status = 404, description = "One of the libraries does not exist.", body = ErrorResponse),
-        (status = 422, description = "A setting is not valid.", body = ErrorResponse)
+        (status = 400, description = "A setting is not valid.", body = ErrorResponse)
     )
 )]
-pub(in crate::http) async fn create_policy(
-    State(application): State<Arc<Application>>,
-    Json(request): Json<PolicyRequest>,
-) -> Result<(StatusCode, Json<PolicyResponse>), Error> {
-    let policy = application.sync.create_policy(request.into()).await?;
+pub(super) async fn create_policy(
+    State(state): State<HttpState>,
+    JsonBody(request): JsonBody<PolicyRequest>,
+) -> Result<(StatusCode, Json<PolicyResponse>), HttpError> {
+    let policy = state.application.sync.create_policy(request.into()).await?;
     Ok((StatusCode::CREATED, Json(policy.into())))
 }
 
@@ -84,15 +81,19 @@ pub(in crate::http) async fn create_policy(
     responses(
         (status = 200, description = "The policy. A run that has started keeps its libraries.", body = PolicyResponse),
         (status = 404, description = "The policy or one of the libraries does not exist.", body = ErrorResponse),
-        (status = 422, description = "A setting is not valid.", body = ErrorResponse)
+        (status = 400, description = "A setting is not valid.", body = ErrorResponse)
     )
 )]
-pub(in crate::http) async fn update_policy(
-    State(application): State<Arc<Application>>,
-    Path(id): Path<Uuid>,
-    Json(request): Json<PolicyRequest>,
-) -> Result<Json<PolicyResponse>, Error> {
-    let policy = application.sync.update_policy(id, request.into()).await?;
+pub(super) async fn update_policy(
+    State(state): State<HttpState>,
+    ApiPath(id): ApiPath<Uuid>,
+    JsonBody(request): JsonBody<PolicyRequest>,
+) -> Result<Json<PolicyResponse>, HttpError> {
+    let policy = state
+        .application
+        .sync
+        .update_policy(id, request.into())
+        .await?;
     Ok(Json(policy.into()))
 }
 
@@ -106,11 +107,11 @@ pub(in crate::http) async fn update_policy(
         (status = 404, description = "The policy does not exist.", body = ErrorResponse)
     )
 )]
-pub(in crate::http) async fn delete_policy(
-    State(application): State<Arc<Application>>,
-    Path(id): Path<Uuid>,
-) -> Result<StatusCode, Error> {
-    application.sync.policies.delete(id).await?;
+pub(super) async fn delete_policy(
+    State(state): State<HttpState>,
+    ApiPath(id): ApiPath<Uuid>,
+) -> Result<StatusCode, HttpError> {
+    state.application.sync.policies.delete(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -122,10 +123,10 @@ pub(in crate::http) async fn delete_policy(
         (status = 200, description = "The latest 50 runs, newest first.", body = [RunResponse])
     )
 )]
-pub(in crate::http) async fn list_runs(
-    State(application): State<Arc<Application>>,
-) -> Result<Json<Vec<RunResponse>>, Error> {
-    let runs = application.sync.store.recent().await?;
+pub(super) async fn list_runs(
+    State(state): State<HttpState>,
+) -> Result<Json<Vec<RunResponse>>, HttpError> {
+    let runs = state.application.sync.store.recent().await?;
     Ok(Json(runs.into_iter().map(Into::into).collect()))
 }
 
@@ -140,11 +141,11 @@ pub(in crate::http) async fn list_runs(
         (status = 409, description = "The policy has a run that is not finished.", body = ErrorResponse)
     )
 )]
-pub(in crate::http) async fn start_run(
-    State(application): State<Arc<Application>>,
-    Path(id): Path<Uuid>,
-) -> Result<(StatusCode, Json<RunResponse>), Error> {
-    let run = application.sync.start(id).await?;
+pub(super) async fn start_run(
+    State(state): State<HttpState>,
+    ApiPath(id): ApiPath<Uuid>,
+) -> Result<(StatusCode, Json<RunResponse>), HttpError> {
+    let run = state.application.sync.start(id).await?;
     Ok((StatusCode::ACCEPTED, Json(run.into())))
 }
 
@@ -158,11 +159,11 @@ pub(in crate::http) async fn start_run(
         (status = 404, description = "The run does not exist.", body = ErrorResponse)
     )
 )]
-pub(in crate::http) async fn get_run(
-    State(application): State<Arc<Application>>,
-    Path(id): Path<Uuid>,
-) -> Result<Json<RunResponse>, Error> {
-    Ok(Json(application.sync.store.run(id).await?.into()))
+pub(super) async fn get_run(
+    State(state): State<HttpState>,
+    ApiPath(id): ApiPath<Uuid>,
+) -> Result<Json<RunResponse>, HttpError> {
+    Ok(Json(state.application.sync.store.run(id).await?.into()))
 }
 
 #[utoipa::path(
@@ -175,11 +176,11 @@ pub(in crate::http) async fn get_run(
         (status = 404, description = "The run does not exist.", body = ErrorResponse)
     )
 )]
-pub(in crate::http) async fn list_writes(
-    State(application): State<Arc<Application>>,
-    Path(id): Path<Uuid>,
-) -> Result<Json<Vec<WriteResponse>>, Error> {
-    let writes = application.sync.store.writes(id).await?;
+pub(super) async fn list_writes(
+    State(state): State<HttpState>,
+    ApiPath(id): ApiPath<Uuid>,
+) -> Result<Json<Vec<WriteResponse>>, HttpError> {
+    let writes = state.application.sync.store.writes(id).await?;
     Ok(Json(writes.into_iter().map(Into::into).collect()))
 }
 
@@ -198,12 +199,12 @@ pub(in crate::http) async fn list_writes(
         (status = 409, description = "The run is not waiting for a review.", body = ErrorResponse)
     )
 )]
-pub(in crate::http) async fn review_write(
-    State(application): State<Arc<Application>>,
-    Path((id, write_id)): Path<(Uuid, Uuid)>,
-    Json(request): Json<ReviewRequest>,
-) -> Result<Json<WriteResponse>, Error> {
-    let store = &application.sync.store;
+pub(super) async fn review_write(
+    State(state): State<HttpState>,
+    ApiPath((id, write_id)): ApiPath<(Uuid, Uuid)>,
+    JsonBody(request): JsonBody<ReviewRequest>,
+) -> Result<Json<WriteResponse>, HttpError> {
+    let store = &state.application.sync.store;
     Ok(Json(
         store.include(id, write_id, request.include).await?.into(),
     ))
@@ -219,11 +220,11 @@ pub(in crate::http) async fn review_write(
         (status = 404, description = "The run does not exist.", body = ErrorResponse)
     )
 )]
-pub(in crate::http) async fn list_unmatched(
-    State(application): State<Arc<Application>>,
-    Path(id): Path<Uuid>,
-) -> Result<Json<Vec<Unmatched>>, Error> {
-    Ok(Json(application.sync.store.unmatched(id).await?))
+pub(super) async fn list_unmatched(
+    State(state): State<HttpState>,
+    ApiPath(id): ApiPath<Uuid>,
+) -> Result<Json<Vec<Unmatched>>, HttpError> {
+    Ok(Json(state.application.sync.store.unmatched(id).await?))
 }
 
 #[utoipa::path(
@@ -237,11 +238,11 @@ pub(in crate::http) async fn list_unmatched(
         (status = 409, description = "The run is not waiting for a review.", body = ErrorResponse)
     )
 )]
-pub(in crate::http) async fn apply_run(
-    State(application): State<Arc<Application>>,
-    Path(id): Path<Uuid>,
-) -> Result<Json<RunResponse>, Error> {
-    Ok(Json(application.sync.apply(id).await?.into()))
+pub(super) async fn apply_run(
+    State(state): State<HttpState>,
+    ApiPath(id): ApiPath<Uuid>,
+) -> Result<Json<RunResponse>, HttpError> {
+    Ok(Json(state.application.sync.apply(id).await?.into()))
 }
 
 #[utoipa::path(
@@ -254,9 +255,9 @@ pub(in crate::http) async fn apply_run(
         (status = 404, description = "The run does not exist.", body = ErrorResponse)
     )
 )]
-pub(in crate::http) async fn cancel_run(
-    State(application): State<Arc<Application>>,
-    Path(id): Path<Uuid>,
-) -> Result<Json<RunResponse>, Error> {
-    Ok(Json(application.sync.store.cancel(id).await?.into()))
+pub(super) async fn cancel_run(
+    State(state): State<HttpState>,
+    ApiPath(id): ApiPath<Uuid>,
+) -> Result<Json<RunResponse>, HttpError> {
+    Ok(Json(state.application.sync.store.cancel(id).await?.into()))
 }

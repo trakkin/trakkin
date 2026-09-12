@@ -1,109 +1,164 @@
 use std::{io, time::Duration};
 
-use trakkin_provider_sdk::{ClientError, Failure, FailureKind};
-
-use crate::{
-    mappings::MappingError,
-    storage::{
-        catalog::CatalogError, connections::ConnectionPersistenceError, database::DatabaseError,
-        mappings::MappingStoreError, policies::PolicyStoreError, sync::SyncStoreError,
-    },
-};
-
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    #[error("{0}")]
-    InvalidRequest(&'static str),
-    #[error(transparent)]
-    Connection(#[from] ConnectionPersistenceError),
-    #[error(transparent)]
-    Catalog(#[from] CatalogError),
-    #[error(transparent)]
-    Policy(#[from] PolicyStoreError),
-    #[error(transparent)]
-    Sync(#[from] SyncStoreError),
-    #[error(transparent)]
-    Database(#[from] DatabaseError),
-    #[error(transparent)]
-    MappingSource(#[from] MappingStoreError),
-    #[error(transparent)]
-    Mappings(#[from] MappingError),
-    #[error("provider `{0}` is not installed")]
-    ProviderNotFound(String),
-    #[error("the provider did not start: {0}")]
-    ProviderStart(#[from] io::Error),
-    #[error("{0}")]
-    InvalidProviderData(&'static str),
-    #[error(transparent)]
-    Provider(#[from] ClientError),
-    #[error("nothing confirms the write: {0}")]
-    UncertainWrite(Failure),
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ApplicationErrorCode {
+    InvalidRequest,
+    ConnectionNotFound,
+    ProviderNotFound,
+    SourceNotFound,
+    SourceNotScanned,
+    ItemNotFound,
+    MappingSourceNotFound,
+    MappingSourceExists,
+    InvalidMappings,
+    PolicyNotFound,
+    RunNotFound,
+    RunInProgress,
+    RunNotAwaitingReview,
+    WriteNotFound,
+    ProviderInvalidInput,
+    ProviderAuthenticationFailed,
+    ProviderAuthorizationFailed,
+    ProviderRateLimited,
+    ProviderUnavailable,
+    ProviderConflict,
+    ProviderUnsupported,
+    InvalidProviderData,
+    ProviderInternal,
+    Internal,
 }
 
-impl Error {
-    pub fn is_temporary(&self) -> bool {
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ApplicationFieldProblem {
+    pub path: String,
+    pub code: String,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ApplicationRetryAfter {
+    pub seconds: i64,
+    pub nanoseconds: i32,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ApplicationRetryAdvice {
+    pub retryable: bool,
+    pub after: Option<ApplicationRetryAfter>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("{message}")]
+pub struct ApplicationError {
+    pub code: ApplicationErrorCode,
+    pub message: String,
+    pub field_problems: Vec<ApplicationFieldProblem>,
+    details: Box<ApplicationErrorDetails>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct ApplicationErrorDetails {
+    provider_code: Option<String>,
+    retry: Option<ApplicationRetryAdvice>,
+}
+
+impl ApplicationErrorCode {
+    pub fn as_str(self) -> &'static str {
         match self {
-            Self::ProviderStart(_)
-            | Self::Provider(ClientError::Transport(_))
-            | Self::UncertainWrite(_) => true,
-            Self::Provider(ClientError::Provider(failure)) => matches!(
-                failure.kind,
-                FailureKind::RateLimited | FailureKind::Unavailable
-            ),
-            _ => false,
+            Self::InvalidRequest => "invalid_request",
+            Self::ConnectionNotFound => "connection_not_found",
+            Self::ProviderNotFound => "provider_not_found",
+            Self::SourceNotFound => "source_not_found",
+            Self::SourceNotScanned => "source_not_scanned",
+            Self::ItemNotFound => "item_not_found",
+            Self::MappingSourceNotFound => "mapping_source_not_found",
+            Self::MappingSourceExists => "mapping_source_exists",
+            Self::InvalidMappings => "invalid_mappings",
+            Self::PolicyNotFound => "policy_not_found",
+            Self::RunNotFound => "run_not_found",
+            Self::RunInProgress => "run_in_progress",
+            Self::RunNotAwaitingReview => "run_not_awaiting_review",
+            Self::WriteNotFound => "write_not_found",
+            Self::ProviderInvalidInput => "provider_invalid_input",
+            Self::ProviderAuthenticationFailed => "provider_authentication_failed",
+            Self::ProviderAuthorizationFailed => "provider_authorization_failed",
+            Self::ProviderRateLimited => "provider_rate_limited",
+            Self::ProviderUnavailable => "provider_unavailable",
+            Self::ProviderConflict => "provider_conflict",
+            Self::ProviderUnsupported => "provider_unsupported",
+            Self::InvalidProviderData => "invalid_provider_data",
+            Self::ProviderInternal => "provider_internal_error",
+            Self::Internal => "internal_error",
         }
+    }
+}
+
+impl From<io::Error> for ApplicationError {
+    fn from(error: io::Error) -> Self {
+        Self::new(
+            ApplicationErrorCode::ProviderUnavailable,
+            format!("the provider did not start: {error}"),
+        )
+    }
+}
+
+impl ApplicationError {
+    pub fn new(code: ApplicationErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            field_problems: Vec::new(),
+            details: Box::default(),
+        }
+    }
+
+    pub fn internal(message: impl Into<String>) -> Self {
+        Self {
+            code: ApplicationErrorCode::Internal,
+            message: message.into(),
+            field_problems: Vec::new(),
+            details: Box::default(),
+        }
+    }
+
+    pub fn provider(
+        code: ApplicationErrorCode,
+        message: impl Into<String>,
+        provider_code: impl Into<String>,
+        field_problems: Vec<ApplicationFieldProblem>,
+        retry: ApplicationRetryAdvice,
+    ) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            field_problems,
+            details: Box::new(ApplicationErrorDetails {
+                provider_code: Some(provider_code.into()),
+                retry: Some(retry),
+            }),
+        }
+    }
+
+    pub fn is_temporary(&self) -> bool {
+        self.details.retry.as_ref().map_or(
+            self.code == ApplicationErrorCode::ProviderUnavailable,
+            |advice| advice.retryable,
+        )
     }
 
     pub fn retry_after(&self) -> Option<Duration> {
-        match self {
-            Self::Provider(ClientError::Provider(failure)) | Self::UncertainWrite(failure) => {
-                failure.retry.delay()
-            }
-            _ => None,
-        }
+        let after = self.details.retry.as_ref()?.after.as_ref()?;
+        Some(Duration::new(
+            after.seconds.unsigned_abs(),
+            after.nanoseconds.unsigned_abs(),
+        ))
     }
 
-    pub fn code(&self) -> &'static str {
-        match self {
-            Self::InvalidRequest(_) => "invalid_request",
-            Self::Connection(ConnectionPersistenceError::ConnectionNotFound) => {
-                "connection_not_found"
-            }
-            Self::Catalog(CatalogError::SourceNotFound) => "source_not_found",
-            Self::Catalog(CatalogError::ItemNotFound) => "item_not_found",
-            Self::Catalog(CatalogError::NotScanned(_)) => "source_not_scanned",
-            Self::Catalog(CatalogError::Invalid(_)) => "invalid_request",
-            Self::Policy(PolicyStoreError::PolicyNotFound) => "policy_not_found",
-            Self::Sync(SyncStoreError::RunNotFound) => "run_not_found",
-            Self::Sync(SyncStoreError::RunInProgress) => "run_in_progress",
-            Self::Sync(SyncStoreError::WriteNotFound) => "write_not_found",
-            Self::Sync(SyncStoreError::NotAwaitingReview) => "run_not_awaiting_review",
-            Self::MappingSource(MappingStoreError::SourceNotFound) => "mapping_source_not_found",
-            Self::MappingSource(MappingStoreError::SourceExists) => "mapping_source_exists",
-            Self::Connection(_)
-            | Self::Catalog(CatalogError::Database(_))
-            | Self::MappingSource(MappingStoreError::Database(_))
-            | Self::Policy(PolicyStoreError::Database(_))
-            | Self::Sync(SyncStoreError::Database(_))
-            | Self::Database(_) => "internal",
-            Self::Mappings(_) => "invalid_mappings",
-            Self::ProviderNotFound(_) => "provider_not_found",
-            Self::ProviderStart(_) => "provider_unavailable",
-            Self::InvalidProviderData(_) => "invalid_provider_data",
-            Self::Provider(ClientError::Transport(_)) => "provider_unavailable",
-            Self::Provider(ClientError::Provider(failure)) | Self::UncertainWrite(failure) => {
-                match failure.kind {
-                    FailureKind::InvalidInput => "provider_rejected_input",
-                    FailureKind::Authentication => "provider_authentication_failed",
-                    FailureKind::Permission => "provider_permission_denied",
-                    FailureKind::RateLimited => "provider_rate_limited",
-                    FailureKind::Unavailable => "provider_unavailable",
-                    FailureKind::Unsupported => "provider_unsupported",
-                    FailureKind::Conflict => "provider_conflict",
-                    FailureKind::InvalidData => "invalid_provider_data",
-                    FailureKind::Internal | FailureKind::Unspecified => "provider_error",
-                }
-            }
-        }
+    pub fn take_provider_code(&mut self) -> Option<String> {
+        self.details.provider_code.take()
+    }
+
+    pub fn take_retry(&mut self) -> Option<ApplicationRetryAdvice> {
+        self.details.retry.take()
     }
 }

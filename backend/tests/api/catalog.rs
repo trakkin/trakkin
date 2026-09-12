@@ -51,7 +51,7 @@ async fn a_new_library_is_scanned_and_can_be_searched() {
     assert_eq!(found["items"].as_array().unwrap().len(), 1);
     for query in ["limit=0", "cursor=60"] {
         let (status, body) = app.get(&format!("{items}?{query}")).await;
-        assert_eq!((status, &body["code"]), (422, &json!("invalid_request")));
+        assert_eq!((status, &body["code"]), (400, &json!("invalid_request")));
     }
 }
 

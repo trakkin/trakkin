@@ -1,16 +1,9 @@
 mod dto;
 mod error;
 mod openapi;
+mod router;
 mod routes;
-
-use std::sync::Arc;
-
-use axum::Router;
-
-use crate::Application;
+mod state;
 
 pub use openapi::openapi;
-
-pub fn router(application: Arc<Application>) -> Router {
-    routes::router().with_state(application)
-}
+pub use router::router;

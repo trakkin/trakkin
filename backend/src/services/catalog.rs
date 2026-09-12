@@ -1,11 +1,10 @@
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use tokio::sync::Notify;
-use trakkin_provider_sdk::ClientError;
 use uuid::Uuid;
 
 use crate::{
-    error::Error,
+    error::{ApplicationError, ApplicationErrorCode},
     models::catalog::{Item, Source},
     services::connections::ConnectionService,
     storage::catalog::{CatalogStore, Scan},
@@ -30,13 +29,13 @@ impl CatalogService {
         }
     }
 
-    pub async fn scan(&self, source: Uuid) -> Result<Scan, Error> {
+    pub async fn scan(&self, source: Uuid) -> Result<Scan, ApplicationError> {
         let scan = self.store.queue(source).await?;
         self.wake.notify_one();
         Ok(scan)
     }
 
-    pub async fn scan_next(&self) -> Result<bool, Error> {
+    pub async fn scan_next(&self) -> Result<bool, ApplicationError> {
         self.store.schedule_scans().await?;
         let Some(scan) = self.store.claim().await? else {
             return Ok(false);
@@ -48,7 +47,7 @@ impl CatalogService {
         Ok(true)
     }
 
-    async fn read(&self, scan: &Scan) -> Result<(), Error> {
+    async fn read(&self, scan: &Scan) -> Result<(), ApplicationError> {
         let source = self.store.source(scan.source_id).await?;
         let mut cursors = BTreeSet::new();
         let mut cursor = None;
@@ -59,7 +58,10 @@ impl CatalogService {
             match &cursor {
                 None => return Ok(()),
                 Some(cursor) if !cursors.insert(cursor.clone()) => {
-                    return Err(Error::InvalidProviderData("the provider repeated a page"));
+                    return Err(ApplicationError::new(
+                        ApplicationErrorCode::InvalidProviderData,
+                        "the provider repeated a page",
+                    ));
                 }
                 Some(_) => {}
             }
@@ -70,17 +72,15 @@ impl CatalogService {
         &self,
         source: &Source,
         cursor: Option<String>,
-    ) -> Result<(Vec<Item>, Option<String>), Error> {
+    ) -> Result<(Vec<Item>, Option<String>), ApplicationError> {
         let mut waits = 0;
         loop {
             let result = self
                 .connections
                 .items(source.connection_id, source.key.clone(), cursor.clone())
                 .await;
-            let Err(Error::Provider(ClientError::Provider(failure))) = &result else {
-                return result;
-            };
-            let Some(delay) = failure.retry.delay() else {
+            let error = result.as_ref().err();
+            let Some(delay) = error.and_then(ApplicationError::retry_after) else {
                 return result;
             };
             if waits == MAXIMUM_WAITS || delay > MAXIMUM_WAIT {

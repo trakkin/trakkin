@@ -6,7 +6,7 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::{
-    error::Error,
+    error::{ApplicationError, ApplicationErrorCode},
     models::sync::{Plan, PolicySettings, Route, WriteOutcome},
     services::{connections::ConnectionService, mappings::MappingService},
     storage::{
@@ -49,30 +49,37 @@ impl SyncService {
         }
     }
 
-    pub async fn create_policy(&self, settings: PolicySettings) -> Result<Policy, Error> {
+    pub async fn create_policy(
+        &self,
+        settings: PolicySettings,
+    ) -> Result<Policy, ApplicationError> {
         let settings = self.checked(settings).await?;
         Ok(self.policies.create(&settings).await?)
     }
 
-    pub async fn update_policy(&self, id: Uuid, settings: PolicySettings) -> Result<Policy, Error> {
+    pub async fn update_policy(
+        &self,
+        id: Uuid,
+        settings: PolicySettings,
+    ) -> Result<Policy, ApplicationError> {
         let settings = self.checked(settings).await?;
         Ok(self.policies.update(id, &settings).await?)
     }
 
-    pub async fn start(&self, policy: Uuid) -> Result<Run, Error> {
+    pub async fn start(&self, policy: Uuid) -> Result<Run, ApplicationError> {
         let policy = self.policies.policy(policy).await?;
         let run = self.store.create(policy.id).await?;
         self.wake.notify_one();
         Ok(run)
     }
 
-    pub async fn apply(&self, run: Uuid) -> Result<Run, Error> {
+    pub async fn apply(&self, run: Uuid) -> Result<Run, ApplicationError> {
         let run = self.store.apply(run).await?;
         self.wake.notify_one();
         Ok(run)
     }
 
-    pub async fn work(&self) -> Result<bool, Error> {
+    pub async fn work(&self) -> Result<bool, ApplicationError> {
         for policy in self.policies.claim_due().await? {
             match self.store.create(policy).await {
                 Err(SyncStoreError::RunInProgress) => {}
@@ -113,20 +120,30 @@ impl SyncService {
         Ok(false)
     }
 
-    async fn checked(&self, mut settings: PolicySettings) -> Result<PolicySettings, Error> {
+    async fn checked(
+        &self,
+        mut settings: PolicySettings,
+    ) -> Result<PolicySettings, ApplicationError> {
         settings.display_name = settings.display_name.trim().to_owned();
         if settings.display_name.is_empty() {
-            return Err(Error::InvalidRequest("the policy needs a name"));
+            return Err(ApplicationError::new(
+                ApplicationErrorCode::InvalidRequest,
+                "the policy needs a name",
+            ));
         }
         if settings.interval_minutes.is_some_and(|minutes| minutes < 1) {
-            return Err(Error::InvalidRequest("the interval is too short"));
+            return Err(ApplicationError::new(
+                ApplicationErrorCode::InvalidRequest,
+                "the interval is too short",
+            ));
         }
         let Route {
             source,
             destination,
         } = settings.route;
         if source == destination {
-            return Err(Error::InvalidRequest(
+            return Err(ApplicationError::new(
+                ApplicationErrorCode::InvalidRequest,
                 "a library cannot be synchronized with itself",
             ));
         }
@@ -136,7 +153,7 @@ impl SyncService {
         Ok(settings)
     }
 
-    async fn plan(&self, route: Route) -> Result<Plan, Error> {
+    async fn plan(&self, route: Route) -> Result<Plan, ApplicationError> {
         let mappings = self.mappings.load().await?;
         let source = self.catalog.source(route.source).await?;
         let destination = self.catalog.source(route.destination).await?;
@@ -155,7 +172,7 @@ impl SyncService {
         Ok(watched.plan(&destinations))
     }
 
-    async fn write(&self, write: &Write) -> Result<WriteStatus, Error> {
+    async fn write(&self, write: &Write) -> Result<WriteStatus, ApplicationError> {
         let run = self.store.run(write.run_id).await?;
         let destination = self.catalog.source(run.route.destination).await?;
         let mut change = write.change.clone();
@@ -180,11 +197,14 @@ impl SyncService {
             }
             change.destination = item;
         }
-        Err(Error::InvalidProviderData("the item keeps changing"))
+        Err(ApplicationError::new(
+            ApplicationErrorCode::InvalidProviderData,
+            "the item keeps changing",
+        ))
     }
 }
 
-fn retry_delay(error: &Error, attempts: i32) -> Option<Duration> {
+fn retry_delay(error: &ApplicationError, attempts: i32) -> Option<Duration> {
     if attempts >= MAXIMUM_ATTEMPTS || !error.is_temporary() {
         return None;
     }

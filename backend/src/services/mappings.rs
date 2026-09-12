@@ -10,7 +10,7 @@ use trakkin_mappings_corpus::{Corpus, Location, Snapshot};
 use uuid::Uuid;
 
 use crate::{
-    error::Error,
+    error::{ApplicationError, ApplicationErrorCode},
     files,
     mappings::{MappingError, Mappings},
     storage::mappings::{MappingSource, MappingStore},
@@ -41,10 +41,13 @@ impl MappingService {
         display_name: &str,
         repository: &str,
         branch: &str,
-    ) -> Result<MappingSource, Error> {
+    ) -> Result<MappingSource, ApplicationError> {
         let display_name = display_name.trim();
         if display_name.is_empty() {
-            return Err(Error::InvalidRequest("the mapping source needs a name"));
+            return Err(ApplicationError::new(
+                ApplicationErrorCode::InvalidRequest,
+                "the mapping source needs a name",
+            ));
         }
         let location =
             Location::new(repository.trim(), branch.trim()).map_err(MappingError::Corpus)?;
@@ -53,7 +56,7 @@ impl MappingService {
         Ok(source)
     }
 
-    pub async fn remove_source(&self, id: Uuid) -> Result<(), Error> {
+    pub async fn remove_source(&self, id: Uuid) -> Result<(), ApplicationError> {
         self.store.remove_source(id).await?;
         self.corpora
             .lock()
@@ -68,13 +71,13 @@ impl MappingService {
         Ok(())
     }
 
-    pub async fn check_source(&self, id: Uuid) -> Result<(), Error> {
+    pub async fn check_source(&self, id: Uuid) -> Result<(), ApplicationError> {
         self.store.request_check(id).await?;
         self.wake.notify_one();
         Ok(())
     }
 
-    pub async fn check_next(&self) -> Result<bool, Error> {
+    pub async fn check_next(&self) -> Result<bool, ApplicationError> {
         let Some(source) = self.store.due_source().await? else {
             return Ok(false);
         };
@@ -92,7 +95,7 @@ impl MappingService {
     }
 
     // What the file in the data directory says comes before every source, and older sources come before newer ones.
-    pub async fn load(&self) -> Result<Mappings, Error> {
+    pub async fn load(&self) -> Result<Mappings, ApplicationError> {
         let text = files::read_or_empty(&self.data_directory.join("mappings.trk"))
             .map_err(MappingError::from)?;
         let mut snapshots = Vec::new();

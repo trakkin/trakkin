@@ -81,16 +81,46 @@ export type EntryResponse = ItemResponse & {
   children: number;
 };
 
+/**
+ * A validation problem with one request field.
+ */
 export interface FieldProblemResponse {
   code: string;
   message: string;
   path: string;
 }
 
+/**
+ * Canonical base-10 integer string from -9223372036854775808 to 9223372036854775807.
+ * @pattern ^(0|-?[1-9][0-9]{0,18})$
+ */
+export type Signed64 = string;
+
+/**
+ * A relative delay. Add the nanoseconds to the whole seconds.
+ */
+export interface RetryAfterResponse {
+  nanoseconds: number;
+  seconds: Signed64;
+}
+
+/**
+ * The provider's advice about another attempt. Check the outcome of a write before resending it.
+ */
+export interface RetryAdviceResponse {
+  after?: null | RetryAfterResponse;
+  retryable: boolean;
+}
+
+/**
+ * A failed request. Use `code` to decide how to handle it and `message` to explain it to the user.
+ */
 export interface ErrorResponse {
   code: string;
   fieldProblems: FieldProblemResponse[];
   message: string;
+  providerCode?: string | null;
+  retry?: null | RetryAdviceResponse;
 }
 
 export type ItemDetailResponse = EntryResponse & {
@@ -111,6 +141,13 @@ export interface MappingSourceResponse {
   mappingCount: number;
   repository: string;
   revision?: string | null;
+}
+
+/**
+ * An OpenAPI document with paths and component schemas for this build.
+ */
+export interface OpenApiDocumentResponse {
+  [key: string]: unknown;
 }
 
 export interface PageResponse {
@@ -469,6 +506,21 @@ export const checkMappingSource = async (id: string, options?: Parameters<typeof
   return generatedFetch<void>(getCheckMappingSourceUrl(id), {
     ...options,
     method: "POST",
+  });
+};
+
+export const getGetOpenapiUrl = () => {
+  return `/api/v1/openapi.json`;
+};
+
+/**
+ * Use this endpoint to check the request and response formats supported by the running server.
+ * @summary Download the OpenAPI document
+ */
+export const getOpenapi = async (options?: Parameters<typeof generatedFetch>[1]): Promise<OpenApiDocumentResponse> => {
+  return generatedFetch<OpenApiDocumentResponse>(getGetOpenapiUrl(), {
+    ...options,
+    method: "GET",
   });
 };
 

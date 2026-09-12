@@ -37,6 +37,9 @@ async fn external_host_starts_and_stops_cleanly() {
         request(&address, "GET", "/api/v1/providers", None).await,
         (200, json!([]))
     );
+    let empty = request(&address, "POST", "/api/v1/mappings/sources", None).await;
+    assert_eq!(empty.0, 400);
+    assert_eq!(empty.1["message"], "request body is invalid");
     let unavailable = request(
         &address,
         "POST",

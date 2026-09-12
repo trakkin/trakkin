@@ -293,7 +293,7 @@ async fn a_trusted_policy_writes_without_a_review() {
     );
 
     settings["destination"] = settings["source"].clone();
-    assert_eq!(app.put(&path, &settings).await.0, 422);
+    assert_eq!(app.put(&path, &settings).await.0, 400);
     assert_eq!(app.delete(&path).await.0, 204);
     let (_, runs) = app.get("/api/v1/sync/runs").await;
     assert_eq!(runs, json!([]));

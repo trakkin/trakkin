@@ -6,7 +6,10 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::models::sync::{Change, Plan, Route, Unmatched};
+use crate::{
+    error::{ApplicationError, ApplicationErrorCode},
+    models::sync::{Change, Plan, Route, Unmatched},
+};
 
 const RECENT_RUNS: i64 = 50;
 
@@ -90,6 +93,22 @@ pub enum WriteStatus {
     Skipped,
     Failed,
     Cancelled,
+}
+
+impl From<SyncStoreError> for ApplicationError {
+    fn from(error: SyncStoreError) -> Self {
+        let code = match error {
+            SyncStoreError::Database(error) => {
+                tracing::error!(%error, "synchronization storage failed");
+                return Self::internal("synchronization storage failed");
+            }
+            SyncStoreError::RunNotFound => ApplicationErrorCode::RunNotFound,
+            SyncStoreError::RunInProgress => ApplicationErrorCode::RunInProgress,
+            SyncStoreError::NotAwaitingReview => ApplicationErrorCode::RunNotAwaitingReview,
+            SyncStoreError::WriteNotFound => ApplicationErrorCode::WriteNotFound,
+        };
+        Self::new(code, error.to_string())
+    }
 }
 
 impl SyncStore {
@@ -310,8 +329,8 @@ INSERT INTO sync_unmatched (run_id, position, item_key, title, count)
 SELECT
     $1 AS run_id,
     item.position,
-    item.document ->> 'key',
-    item.document ->> 'title',
+    item.document ->> 'key' AS item_key,
+    item.document ->> 'title' AS title,
     (item.document ->> 'count')::BIGINT
 FROM jsonb_array_elements($2) WITH ORDINALITY AS item (document, position)
 "#,

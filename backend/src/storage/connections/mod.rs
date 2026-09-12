@@ -10,6 +10,8 @@ use sqlx::{FromRow, PgConnection, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::error::{ApplicationError, ApplicationErrorCode};
+
 pub struct ConnectionMasterKey([u8; 32]);
 
 pub struct PostgresConnectionRepository {
@@ -57,6 +59,16 @@ struct SecretRow {
     setting_key: String,
     nonce: Vec<u8>,
     ciphertext: Vec<u8>,
+}
+
+impl From<ConnectionPersistenceError> for ApplicationError {
+    fn from(error: ConnectionPersistenceError) -> Self {
+        if let ConnectionPersistenceError::ConnectionNotFound = error {
+            return Self::new(ApplicationErrorCode::ConnectionNotFound, error.to_string());
+        }
+        tracing::error!(%error, "connection storage failed");
+        Self::internal("connection storage failed")
+    }
 }
 
 impl ConnectionMasterKey {
@@ -248,7 +260,12 @@ ORDER BY created_at, id",
         .into_iter()
         .collect();
         let rows: Vec<SecretRow> = sqlx::query_as(
-            "SELECT setting_key, nonce, ciphertext FROM connection_secrets WHERE connection_id = $1",
+            "SELECT
+    setting_key,
+    nonce,
+    ciphertext
+FROM connection_secrets
+WHERE connection_id = $1",
         )
         .bind(id)
         .fetch_all(&mut *transaction)

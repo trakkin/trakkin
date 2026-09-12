@@ -1,29 +1,24 @@
-use std::sync::Arc;
-
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::State,
     http::StatusCode,
     routing::{get, patch, post},
 };
 use uuid::Uuid;
 
-use crate::{
-    Application,
-    error::Error,
-    http::{
-        dto::{
-            catalog::SourceResponse,
-            connections::{
-                ConnectionConfigurationResponse, ConnectionResponse, CreateConnectionRequest,
-                ReconfigureConnectionRequest, RenameConnectionRequest,
-            },
+use crate::http::{
+    dto::{
+        catalog::SourceResponse,
+        connections::{
+            ConnectionConfigurationResponse, ConnectionResponse, CreateConnectionRequest,
+            ReconfigureConnectionRequest, RenameConnectionRequest,
         },
-        error::ErrorResponse,
     },
+    error::{ApiPath, ErrorResponse, HttpError, JsonBody},
+    state::HttpState,
 };
 
-pub(super) fn router() -> Router<Arc<Application>> {
+pub(super) fn router() -> Router<HttpState> {
     Router::new()
         .route(
             "/api/v1/connections",
@@ -49,10 +44,10 @@ pub(super) fn router() -> Router<Arc<Application>> {
         (status = 200, description = "Connections, oldest first.", body = Vec<ConnectionResponse>)
     )
 )]
-pub(in crate::http) async fn list_connections(
-    State(application): State<Arc<Application>>,
-) -> Result<Json<Vec<ConnectionResponse>>, Error> {
-    let connections = application.connections.list().await?;
+pub(super) async fn list_connections(
+    State(state): State<HttpState>,
+) -> Result<Json<Vec<ConnectionResponse>>, HttpError> {
+    let connections = state.application.connections.list().await?;
     Ok(Json(connections.into_iter().map(Into::into).collect()))
 }
 
@@ -64,15 +59,15 @@ pub(in crate::http) async fn list_connections(
     responses(
         (status = 201, description = "The connection opened and was saved.", body = ConnectionResponse),
         (status = 404, description = "The provider is not installed.", body = ErrorResponse),
-        (status = 422, description = "The provider rejected a setting.", body = ErrorResponse),
-        (status = 502, description = "The provider or its service is unavailable.", body = ErrorResponse)
+        (status = 400, description = "The provider rejected a setting.", body = ErrorResponse),
+        (status = 503, description = "The provider or its service is unavailable.", body = ErrorResponse)
     )
 )]
-pub(in crate::http) async fn create_connection(
-    State(application): State<Arc<Application>>,
-    Json(request): Json<CreateConnectionRequest>,
-) -> Result<(StatusCode, Json<ConnectionResponse>), Error> {
-    let connection = application.connections.create(request.into()).await?;
+pub(super) async fn create_connection(
+    State(state): State<HttpState>,
+    JsonBody(request): JsonBody<CreateConnectionRequest>,
+) -> Result<(StatusCode, Json<ConnectionResponse>), HttpError> {
+    let connection = state.application.connections.create(request.into()).await?;
     Ok((StatusCode::CREATED, Json(connection.into())))
 }
 
@@ -85,15 +80,16 @@ pub(in crate::http) async fn create_connection(
     responses(
         (status = 200, description = "The renamed connection.", body = ConnectionResponse),
         (status = 404, description = "The connection does not exist.", body = ErrorResponse),
-        (status = 422, description = "The name is empty.", body = ErrorResponse)
+        (status = 400, description = "The name is empty.", body = ErrorResponse)
     )
 )]
-pub(in crate::http) async fn rename_connection(
-    State(application): State<Arc<Application>>,
-    Path(id): Path<Uuid>,
-    Json(request): Json<RenameConnectionRequest>,
-) -> Result<Json<ConnectionResponse>, Error> {
-    let connection = application
+pub(super) async fn rename_connection(
+    State(state): State<HttpState>,
+    ApiPath(id): ApiPath<Uuid>,
+    JsonBody(request): JsonBody<RenameConnectionRequest>,
+) -> Result<Json<ConnectionResponse>, HttpError> {
+    let connection = state
+        .application
         .connections
         .rename(id, &request.display_name)
         .await?;
@@ -108,14 +104,14 @@ pub(in crate::http) async fn rename_connection(
     responses(
         (status = 200, description = "Fields with their current values. Secrets are left out.", body = ConnectionConfigurationResponse),
         (status = 404, description = "The connection does not exist.", body = ErrorResponse),
-        (status = 502, description = "The provider or its service is unavailable.", body = ErrorResponse)
+        (status = 503, description = "The provider or its service is unavailable.", body = ErrorResponse)
     )
 )]
-pub(in crate::http) async fn get_configuration(
-    State(application): State<Arc<Application>>,
-    Path(id): Path<Uuid>,
-) -> Result<Json<ConnectionConfigurationResponse>, Error> {
-    let configuration = application.connections.configuration(id).await?;
+pub(super) async fn get_configuration(
+    State(state): State<HttpState>,
+    ApiPath(id): ApiPath<Uuid>,
+) -> Result<Json<ConnectionConfigurationResponse>, HttpError> {
+    let configuration = state.application.connections.configuration(id).await?;
     Ok(Json(configuration.into()))
 }
 
@@ -128,16 +124,17 @@ pub(in crate::http) async fn get_configuration(
     responses(
         (status = 204, description = "The connection opened with the new settings."),
         (status = 404, description = "The connection does not exist.", body = ErrorResponse),
-        (status = 422, description = "The provider rejected a setting.", body = ErrorResponse),
-        (status = 502, description = "The provider or its service is unavailable.", body = ErrorResponse)
+        (status = 400, description = "The provider rejected a setting.", body = ErrorResponse),
+        (status = 503, description = "The provider or its service is unavailable.", body = ErrorResponse)
     )
 )]
-pub(in crate::http) async fn reconfigure_connection(
-    State(application): State<Arc<Application>>,
-    Path(id): Path<Uuid>,
-    Json(request): Json<ReconfigureConnectionRequest>,
-) -> Result<StatusCode, Error> {
-    application
+pub(super) async fn reconfigure_connection(
+    State(state): State<HttpState>,
+    ApiPath(id): ApiPath<Uuid>,
+    JsonBody(request): JsonBody<ReconfigureConnectionRequest>,
+) -> Result<StatusCode, HttpError> {
+    state
+        .application
         .connections
         .reconfigure(id, request.settings)
         .await?;
@@ -154,11 +151,11 @@ pub(in crate::http) async fn reconfigure_connection(
         (status = 404, description = "The connection does not exist.", body = ErrorResponse)
     )
 )]
-pub(in crate::http) async fn delete_connection(
-    State(application): State<Arc<Application>>,
-    Path(id): Path<Uuid>,
-) -> Result<StatusCode, Error> {
-    application.connections.delete(id).await?;
+pub(super) async fn delete_connection(
+    State(state): State<HttpState>,
+    ApiPath(id): ApiPath<Uuid>,
+) -> Result<StatusCode, HttpError> {
+    state.application.connections.delete(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -172,11 +169,11 @@ pub(in crate::http) async fn delete_connection(
         (status = 404, description = "The connection does not exist.", body = ErrorResponse)
     )
 )]
-pub(in crate::http) async fn list_sources(
-    State(application): State<Arc<Application>>,
-    Path(id): Path<Uuid>,
-) -> Result<Json<Vec<SourceResponse>>, Error> {
-    let sources = application.connections.sources(id).await?;
+pub(super) async fn list_sources(
+    State(state): State<HttpState>,
+    ApiPath(id): ApiPath<Uuid>,
+) -> Result<Json<Vec<SourceResponse>>, HttpError> {
+    let sources = state.application.connections.sources(id).await?;
     Ok(Json(sources.into_iter().map(Into::into).collect()))
 }
 
@@ -188,13 +185,13 @@ pub(in crate::http) async fn list_sources(
     responses(
         (status = 200, description = "Libraries the service offers now.", body = Vec<SourceResponse>),
         (status = 404, description = "The connection does not exist.", body = ErrorResponse),
-        (status = 502, description = "The provider or its service is unavailable.", body = ErrorResponse)
+        (status = 503, description = "The provider or its service is unavailable.", body = ErrorResponse)
     )
 )]
-pub(in crate::http) async fn discover_sources(
-    State(application): State<Arc<Application>>,
-    Path(id): Path<Uuid>,
-) -> Result<Json<Vec<SourceResponse>>, Error> {
-    let sources = application.connections.discover(id).await?;
+pub(super) async fn discover_sources(
+    State(state): State<HttpState>,
+    ApiPath(id): ApiPath<Uuid>,
+) -> Result<Json<Vec<SourceResponse>>, HttpError> {
+    let sources = state.application.connections.discover(id).await?;
     Ok(Json(sources.into_iter().map(Into::into).collect()))
 }

@@ -3,6 +3,8 @@ use time::OffsetDateTime;
 use trakkin_mappings_corpus::{Commit, Location};
 use uuid::Uuid;
 
+use crate::error::{ApplicationError, ApplicationErrorCode};
+
 const CHECK_INTERVAL_MINUTES: i32 = 60;
 
 #[derive(Clone)]
@@ -28,6 +30,20 @@ pub struct MappingSource {
     pub mapping_count: i64,
     pub checked_at: Option<OffsetDateTime>,
     pub error: Option<String>,
+}
+
+impl From<MappingStoreError> for ApplicationError {
+    fn from(error: MappingStoreError) -> Self {
+        let code = match error {
+            MappingStoreError::Database(error) => {
+                tracing::error!(%error, "mapping storage failed");
+                return Self::internal("mapping storage failed");
+            }
+            MappingStoreError::SourceNotFound => ApplicationErrorCode::MappingSourceNotFound,
+            MappingStoreError::SourceExists => ApplicationErrorCode::MappingSourceExists,
+        };
+        Self::new(code, error.to_string())
+    }
 }
 
 impl MappingSource {

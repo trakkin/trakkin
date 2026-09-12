@@ -7,6 +7,8 @@ use trakkin_mappings_language::{
     ResolutionLimit, evaluate, exact_coordinate, parse, parse_selection, resolve,
 };
 
+use crate::error::{ApplicationError, ApplicationErrorCode};
+
 const RESOLUTION_WORK: usize = 1_000_000;
 
 #[derive(Debug, Default)]
@@ -29,6 +31,12 @@ pub enum MappingError {
     Corpus(#[from] CorpusError),
     #[error("the mappings are too complex: {0}")]
     Limit(#[from] ResolutionLimit),
+}
+
+impl From<MappingError> for ApplicationError {
+    fn from(error: MappingError) -> Self {
+        Self::new(ApplicationErrorCode::InvalidMappings, error.to_string())
+    }
 }
 
 impl Mappings {

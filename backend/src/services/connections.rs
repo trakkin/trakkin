@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::{
     adapters::provider::{ProviderClient, ProviderProcess},
-    error::Error,
+    error::{ApplicationError, ApplicationErrorCode},
     models::{
         catalog::{Item, Source},
         sync::{Change, WriteOutcome},
@@ -44,20 +44,26 @@ impl ConnectionService {
         }
     }
 
-    pub fn providers(&self) -> Result<Vec<String>, Error> {
+    pub fn providers(&self) -> Result<Vec<String>, ApplicationError> {
         Ok(self.providers.list()?)
     }
 
-    pub async fn describe(&self, provider_id: &str) -> Result<Vec<ConfigurationField>, Error> {
+    pub async fn describe(
+        &self,
+        provider_id: &str,
+    ) -> Result<Vec<ConfigurationField>, ApplicationError> {
         let process = self.start(provider_id).await?;
         Ok(process.client().describe().await?)
     }
 
-    pub async fn list(&self) -> Result<Vec<ConnectionSummary>, Error> {
+    pub async fn list(&self) -> Result<Vec<ConnectionSummary>, ApplicationError> {
         Ok(self.repository.list_connections().await?)
     }
 
-    pub async fn create(&self, connection: NewConnection) -> Result<ConnectionSummary, Error> {
+    pub async fn create(
+        &self,
+        connection: NewConnection,
+    ) -> Result<ConnectionSummary, ApplicationError> {
         let display_name = valid_name(&connection.display_name)?;
         let process = self.start(&connection.provider_id).await?;
         let fields = process.client().describe().await?;
@@ -82,12 +88,19 @@ impl ConnectionService {
         Ok(summary)
     }
 
-    pub async fn rename(&self, id: Uuid, display_name: &str) -> Result<ConnectionSummary, Error> {
+    pub async fn rename(
+        &self,
+        id: Uuid,
+        display_name: &str,
+    ) -> Result<ConnectionSummary, ApplicationError> {
         let display_name = valid_name(display_name)?;
         Ok(self.repository.rename_connection(id, display_name).await?)
     }
 
-    pub async fn configuration(&self, id: Uuid) -> Result<ConnectionConfiguration, Error> {
+    pub async fn configuration(
+        &self,
+        id: Uuid,
+    ) -> Result<ConnectionConfiguration, ApplicationError> {
         let stored = self.repository.load_connection(id).await?;
         Ok(ConnectionConfiguration {
             fields: self.describe(&stored.provider_id).await?,
@@ -100,7 +113,7 @@ impl ConnectionService {
         &self,
         id: Uuid,
         mut settings: BTreeMap<String, String>,
-    ) -> Result<(), Error> {
+    ) -> Result<(), ApplicationError> {
         let stored = self.repository.load_connection(id).await?;
         for (key, value) in stored.secrets {
             settings.entry(key).or_insert(value);
@@ -122,17 +135,17 @@ impl ConnectionService {
         Ok(())
     }
 
-    pub async fn delete(&self, id: Uuid) -> Result<(), Error> {
+    pub async fn delete(&self, id: Uuid) -> Result<(), ApplicationError> {
         self.repository.delete_connection(id).await?;
         self.processes.lock().await.remove(&id);
         Ok(())
     }
 
-    pub async fn sources(&self, id: Uuid) -> Result<Vec<Source>, Error> {
+    pub async fn sources(&self, id: Uuid) -> Result<Vec<Source>, ApplicationError> {
         Ok(self.repository.list_sources(id).await?)
     }
 
-    pub async fn discover(&self, id: Uuid) -> Result<Vec<Source>, Error> {
+    pub async fn discover(&self, id: Uuid) -> Result<Vec<Source>, ApplicationError> {
         let sources = sources(self.client(id).await?).await?;
         self.repository.record_sources(id, &sources).await?;
         self.sources(id).await
@@ -143,7 +156,7 @@ impl ConnectionService {
         id: Uuid,
         source: String,
         cursor: Option<String>,
-    ) -> Result<(Vec<Item>, Option<String>), Error> {
+    ) -> Result<(Vec<Item>, Option<String>), ApplicationError> {
         Ok(self.client(id).await?.items(source, cursor).await?)
     }
 
@@ -152,7 +165,7 @@ impl ConnectionService {
         id: Uuid,
         source: String,
         references: Vec<String>,
-    ) -> Result<Vec<Item>, Error> {
+    ) -> Result<Vec<Item>, ApplicationError> {
         Ok(self.client(id).await?.lookup(source, references).await?)
     }
 
@@ -161,11 +174,11 @@ impl ConnectionService {
         id: Uuid,
         source: String,
         change: &Change,
-    ) -> Result<WriteOutcome, Error> {
+    ) -> Result<WriteOutcome, ApplicationError> {
         self.client(id).await?.write(source, change).await
     }
 
-    async fn client(&self, id: Uuid) -> Result<ProviderClient, Error> {
+    async fn client(&self, id: Uuid) -> Result<ProviderClient, ApplicationError> {
         let stored = self.repository.load_connection(id).await?;
         let process = Arc::clone(self.processes.lock().await.entry(id).or_default());
         let mut process = process.lock().await;
@@ -180,16 +193,19 @@ impl ConnectionService {
         Ok(process.insert(started).client())
     }
 
-    async fn start(&self, provider_id: &str) -> Result<ProviderProcess, Error> {
+    async fn start(&self, provider_id: &str) -> Result<ProviderProcess, ApplicationError> {
         let executable = self.providers.executable(provider_id)?;
         Ok(ProviderProcess::start(&executable).await?)
     }
 }
 
-fn valid_name(name: &str) -> Result<&str, Error> {
+fn valid_name(name: &str) -> Result<&str, ApplicationError> {
     let name = name.trim();
     if name.is_empty() {
-        return Err(Error::InvalidRequest("the connection needs a name"));
+        return Err(ApplicationError::new(
+            ApplicationErrorCode::InvalidRequest,
+            "the connection needs a name",
+        ));
     }
     Ok(name)
 }
@@ -203,7 +219,7 @@ fn split_secrets(
         .partition(|(key, _)| fields.iter().any(|field| field.secret && field.key == *key))
 }
 
-async fn sources(mut client: ProviderClient) -> Result<Vec<(String, String)>, Error> {
+async fn sources(mut client: ProviderClient) -> Result<Vec<(String, String)>, ApplicationError> {
     let sources = client.sources().await?;
     Ok(sources
         .into_iter()

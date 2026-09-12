@@ -7,8 +7,8 @@ use tokio::{
 };
 use tonic::transport::Endpoint;
 use trakkin_provider_sdk::{
-    BOOTSTRAP_VERSION, ClientError, ConfigurationField, ConfigurationValue, Failure, LaunchRequest,
-    LaunchToken, MAXIMUM_BOOTSTRAP_MESSAGE_BYTES, Source, control,
+    BOOTSTRAP_VERSION, ClientError, ConfigurationField, ConfigurationValue, Failure, FailureKind,
+    LaunchRequest, LaunchToken, MAXIMUM_BOOTSTRAP_MESSAGE_BYTES, Source, control,
     library::{self, content_address::Location, field, value, write_result::Outcome},
     parse_ready_message,
     wire::trakkin::common::v1 as wire,
@@ -16,7 +16,10 @@ use trakkin_provider_sdk::{
 use uuid::Uuid;
 
 use crate::{
-    error::Error,
+    error::{
+        ApplicationError, ApplicationErrorCode, ApplicationFieldProblem, ApplicationRetryAdvice,
+        ApplicationRetryAfter,
+    },
     models::{
         catalog::{
             ContentAddress, Extent, Field, FieldValue, Item, ItemValue, ProgressCounter, State,
@@ -37,6 +40,56 @@ pub(crate) struct ProviderProcess {
 pub(crate) struct ProviderClient {
     control: control::Client,
     library: library::Client,
+}
+
+impl From<ClientError> for ApplicationError {
+    fn from(error: ClientError) -> Self {
+        let failure = match error {
+            ClientError::Provider(failure) => failure,
+            ClientError::Transport(status) => {
+                tracing::warn!(%status, "provider call failed");
+                return Self::new(
+                    ApplicationErrorCode::ProviderUnavailable,
+                    "The provider did not respond. Try again.",
+                );
+            }
+        };
+        let code = match failure.kind {
+            FailureKind::InvalidInput => ApplicationErrorCode::ProviderInvalidInput,
+            FailureKind::Authentication => ApplicationErrorCode::ProviderAuthenticationFailed,
+            FailureKind::Permission => ApplicationErrorCode::ProviderAuthorizationFailed,
+            FailureKind::RateLimited => ApplicationErrorCode::ProviderRateLimited,
+            FailureKind::Unavailable => ApplicationErrorCode::ProviderUnavailable,
+            FailureKind::Conflict => ApplicationErrorCode::ProviderConflict,
+            FailureKind::Unsupported => ApplicationErrorCode::ProviderUnsupported,
+            FailureKind::InvalidData => ApplicationErrorCode::InvalidProviderData,
+            FailureKind::Internal | FailureKind::Unspecified => {
+                ApplicationErrorCode::ProviderInternal
+            }
+        };
+        let after = failure.retry.delay().map(|delay| ApplicationRetryAfter {
+            seconds: delay.as_secs() as i64,
+            nanoseconds: delay.subsec_nanos() as i32,
+        });
+        Self::provider(
+            code,
+            failure.message,
+            failure.code,
+            failure
+                .field_problems
+                .into_iter()
+                .map(|problem| ApplicationFieldProblem {
+                    path: problem.path,
+                    code: problem.code,
+                    message: problem.message,
+                })
+                .collect(),
+            ApplicationRetryAdvice {
+                retryable: failure.retry.is_retryable(),
+                after,
+            },
+        )
+    }
 }
 
 impl From<Location> for ContentAddress {
@@ -184,7 +237,7 @@ impl ProviderClient {
         &mut self,
         source: String,
         change: &Change,
-    ) -> Result<WriteOutcome, Error> {
+    ) -> Result<WriteOutcome, ApplicationError> {
         let write = library::Write {
             item: change.destination.key.clone(),
             fields: change.fields.iter().cloned().map(Into::into).collect(),
@@ -198,8 +251,14 @@ impl ProviderClient {
             Some(Outcome::Rejected(failure)) => {
                 Err(ClientError::Provider(received(failure)?).into())
             }
-            Some(Outcome::Uncertain(failure)) => Err(Error::UncertainWrite(received(failure)?)),
-            None => Err(Error::InvalidProviderData("the write has no result")),
+            Some(Outcome::Uncertain(failure)) => Err(ApplicationError::new(
+                ApplicationErrorCode::ProviderUnavailable,
+                format!("nothing confirms the write: {}", received(failure)?),
+            )),
+            None => Err(ApplicationError::new(
+                ApplicationErrorCode::InvalidProviderData,
+                "the write has no result",
+            )),
         }
     }
 }

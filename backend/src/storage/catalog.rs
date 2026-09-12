@@ -6,7 +6,10 @@ use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::models::catalog::{Item, Source};
+use crate::{
+    error::{ApplicationError, ApplicationErrorCode},
+    models::catalog::{Item, Source},
+};
 
 const MAX_PAGE_SIZE: u32 = 100;
 
@@ -80,6 +83,22 @@ pub struct ItemDetail {
     pub ancestors: Vec<Item>,
 }
 
+impl From<CatalogError> for ApplicationError {
+    fn from(error: CatalogError) -> Self {
+        let code = match error {
+            CatalogError::Database(error) => {
+                tracing::error!(%error, "catalog storage failed");
+                return Self::internal("catalog storage failed");
+            }
+            CatalogError::SourceNotFound => ApplicationErrorCode::SourceNotFound,
+            CatalogError::ItemNotFound => ApplicationErrorCode::ItemNotFound,
+            CatalogError::NotScanned(_) => ApplicationErrorCode::SourceNotScanned,
+            CatalogError::Invalid(_) => ApplicationErrorCode::InvalidRequest,
+        };
+        Self::new(code, error.to_string())
+    }
+}
+
 impl CatalogStore {
     pub fn new(pool: PgPool) -> Self {
         Self(pool)
@@ -116,7 +135,9 @@ SELECT
     (
         SELECT count(*)
         FROM catalog_items child
-        WHERE child.source_id = item.source_id AND child.parent_key = item.item_key
+        WHERE
+            child.source_id = item.source_id
+            AND child.parent_key = item.item_key
     ) AS children
 FROM catalog_items item
 WHERE
@@ -125,7 +146,10 @@ WHERE
         WHEN $3::text IS NULL THEN item.parent_key IS NOT DISTINCT FROM $2::text
         ELSE strpos(lower(item.title), lower($3)) > 0
     END
-    AND ($4::bigint[] IS NULL OR (item.sort_order, item.title, item.item_key) > ($4, $5, $6))
+    AND (
+        $4::bigint[] IS NULL
+        OR (item.sort_order, item.title, item.item_key) > ($4, $5, $6)
+    )
 ORDER BY item.sort_order, item.title, item.item_key
 LIMIT $7
 "#,
@@ -157,12 +181,15 @@ WITH RECURSIVE path AS (
     FROM catalog_items
     WHERE source_id = $1 AND item_key = $2
     UNION ALL
-    SELECT parent.item_key, parent.parent_key, parent.document, path.depth + 1
+    SELECT
+        parent.item_key,
+        parent.parent_key,
+        parent.document,
+        path.depth + 1 AS depth
     FROM path
     INNER JOIN catalog_items parent
         ON parent.source_id = $1 AND parent.item_key = path.parent_key
-)
-CYCLE item_key SET repeated USING visited
+) CYCLE item_key SET repeated USING visited
 SELECT
     path.document,
     (
@@ -428,9 +455,10 @@ SELECT DISTINCT ON (item.key)
     item.title,
     document.value
 FROM jsonb_array_elements($2) document
-CROSS JOIN LATERAL jsonb_to_record(document.value) AS item (
-    key TEXT, parent TEXT, "order" BIGINT [], title TEXT
-)
+CROSS JOIN
+    LATERAL jsonb_to_record(document.value) AS item (
+        key TEXT, parent TEXT, "order" BIGINT[], title TEXT
+    )
 ON CONFLICT (source_id, item_key) DO UPDATE SET
     parent_key = excluded.parent_key,
     sort_order = excluded.sort_order,

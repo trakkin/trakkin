@@ -2974,11 +2974,19 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+ "trakkin-fixtures",
  "trakkin-mappings-corpus",
  "trakkin-mappings-language",
  "trakkin-provider-sdk",
  "utoipa",
  "uuid",
+]
+
+[[package]]
+name = "trakkin-fixtures"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

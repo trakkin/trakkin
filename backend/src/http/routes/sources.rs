@@ -1,24 +1,21 @@
-use std::sync::Arc;
-
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::State,
     http::StatusCode,
     routing::{get, post},
 };
 use uuid::Uuid;
 
 use crate::{
-    Application,
-    error::Error,
     http::{
         dto::catalog::{ItemDetailResponse, PageResponse, ScanResponse, SourceResponse},
-        error::ErrorResponse,
+        error::{ApiPath, ApiQuery, ErrorResponse, HttpError},
+        state::HttpState,
     },
     storage::catalog::Browse,
 };
 
-pub(super) fn router() -> Router<Arc<Application>> {
+pub(super) fn router() -> Router<HttpState> {
     Router::new()
         .route("/api/v1/sources/{id}", get(get_source))
         .route("/api/v1/sources/{id}/items", get(list_items))
@@ -37,11 +34,13 @@ pub(super) fn router() -> Router<Arc<Application>> {
         (status = 404, description = "The library does not exist.", body = ErrorResponse)
     )
 )]
-pub(in crate::http) async fn get_source(
-    State(application): State<Arc<Application>>,
-    Path(id): Path<Uuid>,
-) -> Result<Json<SourceResponse>, Error> {
-    Ok(Json(application.catalog.store.source(id).await?.into()))
+pub(super) async fn get_source(
+    State(state): State<HttpState>,
+    ApiPath(id): ApiPath<Uuid>,
+) -> Result<Json<SourceResponse>, HttpError> {
+    Ok(Json(
+        state.application.catalog.store.source(id).await?.into(),
+    ))
 }
 
 #[utoipa::path(
@@ -53,15 +52,15 @@ pub(in crate::http) async fn get_source(
     responses(
         (status = 200, description = "A page of items in library order.", body = PageResponse),
         (status = 404, description = "The library does not exist.", body = ErrorResponse),
-        (status = 422, description = "The page size or cursor is invalid.", body = ErrorResponse)
+        (status = 400, description = "The page size or cursor is invalid.", body = ErrorResponse)
     )
 )]
-pub(in crate::http) async fn list_items(
-    State(application): State<Arc<Application>>,
-    Path(id): Path<Uuid>,
-    Query(browse): Query<Browse>,
-) -> Result<Json<PageResponse>, Error> {
-    let page = application.catalog.store.browse(id, browse).await?;
+pub(super) async fn list_items(
+    State(state): State<HttpState>,
+    ApiPath(id): ApiPath<Uuid>,
+    ApiQuery(browse): ApiQuery<Browse>,
+) -> Result<Json<PageResponse>, HttpError> {
+    let page = state.application.catalog.store.browse(id, browse).await?;
     Ok(Json(page.into()))
 }
 
@@ -78,11 +77,13 @@ pub(in crate::http) async fn list_items(
         (status = 404, description = "The library or item does not exist.", body = ErrorResponse)
     )
 )]
-pub(in crate::http) async fn get_item(
-    State(application): State<Arc<Application>>,
-    Path((id, key)): Path<(Uuid, String)>,
-) -> Result<Json<ItemDetailResponse>, Error> {
-    Ok(Json(application.catalog.store.item(id, &key).await?.into()))
+pub(super) async fn get_item(
+    State(state): State<HttpState>,
+    ApiPath((id, key)): ApiPath<(Uuid, String)>,
+) -> Result<Json<ItemDetailResponse>, HttpError> {
+    Ok(Json(
+        state.application.catalog.store.item(id, &key).await?.into(),
+    ))
 }
 
 #[utoipa::path(
@@ -95,11 +96,11 @@ pub(in crate::http) async fn get_item(
         (status = 404, description = "The library does not exist.", body = ErrorResponse)
     )
 )]
-pub(in crate::http) async fn start_scan(
-    State(application): State<Arc<Application>>,
-    Path(id): Path<Uuid>,
-) -> Result<(StatusCode, Json<ScanResponse>), Error> {
-    let scan = application.catalog.scan(id).await?;
+pub(super) async fn start_scan(
+    State(state): State<HttpState>,
+    ApiPath(id): ApiPath<Uuid>,
+) -> Result<(StatusCode, Json<ScanResponse>), HttpError> {
+    let scan = state.application.catalog.scan(id).await?;
     Ok((StatusCode::ACCEPTED, Json(scan.into())))
 }
 
@@ -113,10 +114,10 @@ pub(in crate::http) async fn start_scan(
         (status = 404, description = "The library does not exist.", body = ErrorResponse)
     )
 )]
-pub(in crate::http) async fn latest_scan(
-    State(application): State<Arc<Application>>,
-    Path(id): Path<Uuid>,
-) -> Result<Json<Option<ScanResponse>>, Error> {
-    let scan = application.catalog.store.latest(id).await?;
+pub(super) async fn latest_scan(
+    State(state): State<HttpState>,
+    ApiPath(id): ApiPath<Uuid>,
+) -> Result<Json<Option<ScanResponse>>, HttpError> {
+    let scan = state.application.catalog.store.latest(id).await?;
     Ok(Json(scan.map(Into::into)))
 }

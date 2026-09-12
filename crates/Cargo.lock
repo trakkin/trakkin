@@ -1523,6 +1523,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "trakkin-fixtures"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "trakkin-identifiers"
 version = "0.0.0"
 dependencies = [

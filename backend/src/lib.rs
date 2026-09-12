@@ -25,7 +25,7 @@ pub struct Configuration {
 }
 
 impl Application {
-    pub async fn start(configuration: Configuration) -> Result<Self, error::Error> {
+    pub async fn start(configuration: Configuration) -> Result<Self, Box<dyn std::error::Error>> {
         let Configuration {
             data_directory,
             database_url,
@@ -35,8 +35,7 @@ impl Application {
             Some(url) => storage::database::DatabaseRuntime::connect(&url).await?,
             None => storage::database::DatabaseRuntime::start(&data_directory).await?,
         };
-        let master_key = files::load_or_create_secret(&data_directory.join("master.key"))
-            .map_err(storage::database::DatabaseError::from)?;
+        let master_key = files::load_or_create_secret(&data_directory.join("master.key"))?;
         let connections = std::sync::Arc::new(services::connections::ConnectionService::new(
             storage::connections::PostgresConnectionRepository::new(
                 database.pool(),

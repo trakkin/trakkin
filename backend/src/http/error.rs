@@ -4,99 +4,274 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
-use trakkin_provider_sdk::{ClientError, FailureKind};
 use utoipa::ToSchema;
 
-use crate::{
-    error::Error,
-    storage::{
-        catalog::CatalogError, connections::ConnectionPersistenceError,
-        mappings::MappingStoreError, policies::PolicyStoreError, sync::SyncStoreError,
-    },
+use super::dto::scalars::Signed64;
+use crate::error::{
+    ApplicationError, ApplicationErrorCode, ApplicationFieldProblem, ApplicationRetryAdvice,
+    ApplicationRetryAfter,
 };
 
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub(in crate::http) struct ErrorResponse {
-    code: &'static str,
-    message: String,
-    field_problems: Vec<FieldProblemResponse>,
+#[schema(
+    description = "A failed request. Use `code` to decide how to handle it and `message` to explain it to the user."
+)]
+pub struct ErrorResponse {
+    pub code: String,
+    pub message: String,
+    #[doc = "Validation errors tied to individual inputs. Empty for errors that affect the whole request."]
+    pub field_problems: Vec<FieldProblemResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[doc = "The provider's own error code, when available."]
+    pub provider_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry: Option<RetryAdviceResponse>,
 }
 
-#[derive(Serialize, ToSchema)]
-pub(in crate::http) struct FieldProblemResponse {
-    path: String,
-    code: String,
-    message: String,
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[schema(description = "A validation problem with one request field.")]
+pub struct FieldProblemResponse {
+    #[doc = "Field path in the request, for example `schedule.expression`."]
+    pub path: String,
+    #[doc = "Machine-readable reason for rejecting the field."]
+    pub code: String,
+    pub message: String,
 }
 
-impl From<&Error> for ErrorResponse {
-    fn from(error: &Error) -> Self {
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(
+    description = "The provider's advice about another attempt. Check the outcome of a write before resending it."
+)]
+pub struct RetryAdviceResponse {
+    pub retryable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[doc = "How long to wait before trying again."]
+    pub after: Option<RetryAfterResponse>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[schema(description = "A relative delay. Add the nanoseconds to the whole seconds.")]
+pub struct RetryAfterResponse {
+    pub seconds: Signed64,
+    pub nanoseconds: i32,
+}
+
+pub struct HttpError(pub ApplicationError);
+
+pub struct JsonBody<T>(pub T);
+
+pub struct ApiPath<T>(pub T);
+
+pub struct ApiQuery<T>(pub T);
+
+impl<S, T> axum::extract::FromRequest<S> for JsonBody<T>
+where
+    S: Send + Sync,
+    T: serde::de::DeserializeOwned + Send,
+{
+    type Rejection = HttpError;
+
+    async fn from_request(
+        request: axum::extract::Request,
+        state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let Json(value) = Json::<T>::from_request(request, state)
+            .await
+            .map_err(|_| HttpError::invalid_request("request body is invalid"))?;
+        Ok(Self(value))
+    }
+}
+
+impl<S, T> axum::extract::FromRequestParts<S> for ApiPath<T>
+where
+    S: Send + Sync,
+    T: serde::de::DeserializeOwned + Send,
+{
+    type Rejection = HttpError;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let axum::extract::Path(value) = axum::extract::Path::<T>::from_request_parts(parts, state)
+            .await
+            .map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
+        Ok(Self(value))
+    }
+}
+
+impl<S, T> axum::extract::FromRequestParts<S> for ApiQuery<T>
+where
+    S: Send + Sync,
+    T: serde::de::DeserializeOwned + Send,
+{
+    type Rejection = HttpError;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let axum::extract::Query(value) =
+            axum::extract::Query::<T>::from_request_parts(parts, state)
+                .await
+                .map_err(|_| HttpError::invalid_request("query parameters are invalid"))?;
+        Ok(Self(value))
+    }
+}
+
+impl HttpError {
+    pub fn invalid_request(message: impl Into<String>) -> Self {
+        Self(ApplicationError::new(
+            ApplicationErrorCode::InvalidRequest,
+            message,
+        ))
+    }
+
+    pub fn not_found() -> Self {
+        Self(ApplicationError::new(
+            ApplicationErrorCode::InvalidRequest,
+            "route was not found",
+        ))
+    }
+
+    pub fn method_not_allowed() -> Self {
+        Self(ApplicationError::new(
+            ApplicationErrorCode::InvalidRequest,
+            "method is not allowed for this route",
+        ))
+    }
+}
+
+impl From<crate::storage::catalog::CatalogError> for HttpError {
+    fn from(error: crate::storage::catalog::CatalogError) -> Self {
+        Self(error.into())
+    }
+}
+
+impl From<crate::storage::mappings::MappingStoreError> for HttpError {
+    fn from(error: crate::storage::mappings::MappingStoreError) -> Self {
+        Self(error.into())
+    }
+}
+
+impl From<crate::storage::policies::PolicyStoreError> for HttpError {
+    fn from(error: crate::storage::policies::PolicyStoreError) -> Self {
+        Self(error.into())
+    }
+}
+
+impl From<crate::storage::sync::SyncStoreError> for HttpError {
+    fn from(error: crate::storage::sync::SyncStoreError) -> Self {
+        Self(error.into())
+    }
+}
+
+impl From<ApplicationError> for HttpError {
+    fn from(error: ApplicationError) -> Self {
+        Self(error)
+    }
+}
+
+impl IntoResponse for HttpError {
+    fn into_response(self) -> Response {
+        let mut error = self.0;
+        let code = error.code;
+        let status = status(code);
+        let provider_code = error.take_provider_code();
+        let retry = error.take_retry();
+        let response = ErrorResponse {
+            code: code.as_str().to_owned(),
+            message: error.message,
+            field_problems: error
+                .field_problems
+                .into_iter()
+                .map(FieldProblemResponse::from)
+                .collect(),
+            provider_code,
+            retry: retry.map(RetryAdviceResponse::from),
+        };
+        (status, Json(response)).into_response()
+    }
+}
+
+impl From<ApplicationRetryAdvice> for RetryAdviceResponse {
+    fn from(advice: ApplicationRetryAdvice) -> Self {
         Self {
-            code: error.code(),
-            message: match error {
-                Error::Connection(ConnectionPersistenceError::Database(_))
-                | Error::Catalog(CatalogError::Database(_))
-                | Error::MappingSource(MappingStoreError::Database(_))
-                | Error::Policy(PolicyStoreError::Database(_))
-                | Error::Sync(SyncStoreError::Database(_))
-                | Error::Database(_) => "the database is not available".to_owned(),
-                error => error.to_string(),
-            },
-            field_problems: match error {
-                Error::Provider(ClientError::Provider(failure)) => failure
-                    .field_problems
-                    .iter()
-                    .map(|problem| FieldProblemResponse {
-                        path: problem.path.clone(),
-                        code: problem.code.clone(),
-                        message: problem.message.clone(),
-                    })
-                    .collect(),
-                _ => Vec::new(),
-            },
+            retryable: advice.retryable,
+            after: advice.after.map(RetryAfterResponse::from),
         }
     }
 }
 
-impl IntoResponse for Error {
-    fn into_response(self) -> Response {
-        let status = match &self {
-            Self::ProviderNotFound(_)
-            | Self::Connection(ConnectionPersistenceError::ConnectionNotFound)
-            | Self::Catalog(CatalogError::SourceNotFound | CatalogError::ItemNotFound)
-            | Self::MappingSource(MappingStoreError::SourceNotFound)
-            | Self::Policy(PolicyStoreError::PolicyNotFound)
-            | Self::Sync(SyncStoreError::RunNotFound | SyncStoreError::WriteNotFound) => {
-                StatusCode::NOT_FOUND
-            }
-            Self::Connection(_)
-            | Self::Catalog(CatalogError::Database(_))
-            | Self::MappingSource(MappingStoreError::Database(_))
-            | Self::Policy(PolicyStoreError::Database(_))
-            | Self::Sync(SyncStoreError::Database(_))
-            | Self::Database(_) => {
-                tracing::error!(error = %self, "request failed");
-                StatusCode::INTERNAL_SERVER_ERROR
-            }
-            Self::Provider(ClientError::Provider(failure))
-                if failure.kind == FailureKind::InvalidInput =>
-            {
-                StatusCode::UNPROCESSABLE_ENTITY
-            }
-            Self::Catalog(CatalogError::NotScanned(_))
-            | Self::MappingSource(MappingStoreError::SourceExists)
-            | Self::Sync(SyncStoreError::RunInProgress | SyncStoreError::NotAwaitingReview) => {
-                StatusCode::CONFLICT
-            }
-            Self::InvalidRequest(_)
-            | Self::Mappings(_)
-            | Self::Catalog(CatalogError::Invalid(_)) => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::ProviderStart(_)
-            | Self::InvalidProviderData(_)
-            | Self::Provider(_)
-            | Self::UncertainWrite(_) => StatusCode::BAD_GATEWAY,
-        };
-        (status, Json(ErrorResponse::from(&self))).into_response()
+impl From<ApplicationRetryAfter> for RetryAfterResponse {
+    fn from(after: ApplicationRetryAfter) -> Self {
+        Self {
+            seconds: Signed64(after.seconds),
+            nanoseconds: after.nanoseconds,
+        }
+    }
+}
+
+impl From<ApplicationFieldProblem> for FieldProblemResponse {
+    fn from(problem: ApplicationFieldProblem) -> Self {
+        Self {
+            path: problem.path,
+            code: problem.code,
+            message: problem.message,
+        }
+    }
+}
+
+fn status(code: ApplicationErrorCode) -> StatusCode {
+    match code {
+        ApplicationErrorCode::InvalidRequest | ApplicationErrorCode::ProviderInvalidInput => {
+            StatusCode::BAD_REQUEST
+        }
+        ApplicationErrorCode::ConnectionNotFound
+        | ApplicationErrorCode::ProviderNotFound
+        | ApplicationErrorCode::SourceNotFound
+        | ApplicationErrorCode::ItemNotFound
+        | ApplicationErrorCode::MappingSourceNotFound
+        | ApplicationErrorCode::PolicyNotFound
+        | ApplicationErrorCode::RunNotFound
+        | ApplicationErrorCode::WriteNotFound => StatusCode::NOT_FOUND,
+        ApplicationErrorCode::SourceNotScanned
+        | ApplicationErrorCode::MappingSourceExists
+        | ApplicationErrorCode::RunInProgress
+        | ApplicationErrorCode::RunNotAwaitingReview
+        | ApplicationErrorCode::ProviderConflict => StatusCode::CONFLICT,
+        ApplicationErrorCode::InvalidMappings
+        | ApplicationErrorCode::ProviderAuthenticationFailed
+        | ApplicationErrorCode::ProviderAuthorizationFailed
+        | ApplicationErrorCode::ProviderUnsupported => StatusCode::UNPROCESSABLE_ENTITY,
+        ApplicationErrorCode::ProviderRateLimited => StatusCode::TOO_MANY_REQUESTS,
+        ApplicationErrorCode::ProviderUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+        ApplicationErrorCode::InvalidProviderData | ApplicationErrorCode::ProviderInternal => {
+            StatusCode::BAD_GATEWAY
+        }
+        ApplicationErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::to_bytes;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn internal_error_uses_safe_message() {
+        let response =
+            HttpError(ApplicationError::internal("request could not be completed")).into_response();
+
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let body_text = String::from_utf8(body.to_vec()).unwrap();
+        let body: serde_json::Value = serde_json::from_str(&body_text).unwrap();
+
+        assert_eq!(body["code"], "internal_error");
+        assert_eq!(body["message"], "request could not be completed");
     }
 }

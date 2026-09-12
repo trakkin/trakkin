@@ -2,7 +2,10 @@ use sqlx::{FromRow, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::models::sync::{PolicySettings, Route};
+use crate::{
+    error::{ApplicationError, ApplicationErrorCode},
+    models::sync::{PolicySettings, Route},
+};
 
 #[derive(Clone)]
 pub struct PolicyStore(PgPool);
@@ -26,6 +29,19 @@ pub struct Policy {
     pub interval_minutes: Option<i32>,
     pub requires_review: bool,
     pub next_run_at: Option<OffsetDateTime>,
+}
+
+impl From<PolicyStoreError> for ApplicationError {
+    fn from(error: PolicyStoreError) -> Self {
+        let code = match error {
+            PolicyStoreError::Database(error) => {
+                tracing::error!(%error, "policy storage failed");
+                return Self::internal("policy storage failed");
+            }
+            PolicyStoreError::PolicyNotFound => ApplicationErrorCode::PolicyNotFound,
+        };
+        Self::new(code, error.to_string())
+    }
 }
 
 impl PolicyStore {

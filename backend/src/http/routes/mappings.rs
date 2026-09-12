@@ -1,23 +1,18 @@
-use std::sync::Arc;
-
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::State,
     http::StatusCode,
     routing::{delete, get, post},
 };
 use uuid::Uuid;
 
-use crate::{
-    Application,
-    error::Error,
-    http::{
-        dto::mappings::{AddMappingSourceRequest, MappingSourceResponse},
-        error::ErrorResponse,
-    },
+use crate::http::{
+    dto::mappings::{AddMappingSourceRequest, MappingSourceResponse},
+    error::{ApiPath, ErrorResponse, HttpError, JsonBody},
+    state::HttpState,
 };
 
-pub(super) fn router() -> Router<Arc<Application>> {
+pub(super) fn router() -> Router<HttpState> {
     Router::new()
         .route(
             "/api/v1/mappings/sources",
@@ -41,10 +36,10 @@ pub(super) fn router() -> Router<Arc<Application>> {
         (status = 200, description = "Mapping sources, oldest first.", body = Vec<MappingSourceResponse>)
     )
 )]
-pub(in crate::http) async fn list_mapping_sources(
-    State(application): State<Arc<Application>>,
-) -> Result<Json<Vec<MappingSourceResponse>>, Error> {
-    let sources = application.mappings.store.sources().await?;
+pub(super) async fn list_mapping_sources(
+    State(state): State<HttpState>,
+) -> Result<Json<Vec<MappingSourceResponse>>, HttpError> {
+    let sources = state.application.mappings.store.sources().await?;
     Ok(Json(sources.into_iter().map(Into::into).collect()))
 }
 
@@ -59,11 +54,12 @@ pub(in crate::http) async fn list_mapping_sources(
         (status = 422, description = "The name, repository or branch is not valid.", body = ErrorResponse)
     )
 )]
-pub(in crate::http) async fn add_mapping_source(
-    State(application): State<Arc<Application>>,
-    Json(request): Json<AddMappingSourceRequest>,
-) -> Result<(StatusCode, Json<MappingSourceResponse>), Error> {
-    let source = application
+pub(super) async fn add_mapping_source(
+    State(state): State<HttpState>,
+    JsonBody(request): JsonBody<AddMappingSourceRequest>,
+) -> Result<(StatusCode, Json<MappingSourceResponse>), HttpError> {
+    let source = state
+        .application
         .mappings
         .add_source(&request.display_name, &request.repository, &request.branch)
         .await?;
@@ -80,11 +76,11 @@ pub(in crate::http) async fn add_mapping_source(
         (status = 404, description = "The mapping source does not exist.", body = ErrorResponse)
     )
 )]
-pub(in crate::http) async fn remove_mapping_source(
-    State(application): State<Arc<Application>>,
-    Path(id): Path<Uuid>,
-) -> Result<StatusCode, Error> {
-    application.mappings.remove_source(id).await?;
+pub(super) async fn remove_mapping_source(
+    State(state): State<HttpState>,
+    ApiPath(id): ApiPath<Uuid>,
+) -> Result<StatusCode, HttpError> {
+    state.application.mappings.remove_source(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -98,10 +94,10 @@ pub(in crate::http) async fn remove_mapping_source(
         (status = 404, description = "The mapping source does not exist.", body = ErrorResponse)
     )
 )]
-pub(in crate::http) async fn check_mapping_source(
-    State(application): State<Arc<Application>>,
-    Path(id): Path<Uuid>,
-) -> Result<StatusCode, Error> {
-    application.mappings.check_source(id).await?;
+pub(super) async fn check_mapping_source(
+    State(state): State<HttpState>,
+    ApiPath(id): ApiPath<Uuid>,
+) -> Result<StatusCode, HttpError> {
+    state.application.mappings.check_source(id).await?;
     Ok(StatusCode::ACCEPTED)
 }
