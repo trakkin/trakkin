@@ -4,6 +4,7 @@ pub(super) mod mappings;
 pub(super) mod providers;
 pub(super) mod scalars;
 pub(super) mod sync;
+pub(super) mod value;
 
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 

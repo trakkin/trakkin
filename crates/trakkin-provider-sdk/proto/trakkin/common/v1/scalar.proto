@@ -1,0 +1,14 @@
+syntax = "proto3";
+
+package trakkin.common.v1;
+
+message Scalar {
+  oneof value {
+    bool boolean = 1;
+    sint64 integer = 2;
+    string decimal = 3;
+    string text = 4;
+    bytes bytes = 5;
+    sint64 timestamp_milliseconds = 6;
+  }
+}

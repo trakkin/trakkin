@@ -30,7 +30,7 @@ async function refresh() {
 
 async function add(providerId: string) {
   try {
-    const { id } = await createConnection({ providerId, displayName: providerId, settings: {}, secrets: {} });
+    const { id } = await createConnection({ providerId, displayName: providerId, settings: [], secrets: [] });
     await refresh();
     editing = id;
   } catch (cause) {

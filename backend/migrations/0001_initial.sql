@@ -13,7 +13,7 @@ CREATE TABLE connections (
 CREATE TABLE connection_settings (
     connection_id UUID NOT NULL REFERENCES connections (id) ON DELETE CASCADE,
     setting_key TEXT NOT NULL CHECK (setting_key <> ''),
-    value TEXT NOT NULL,
+    value JSONB NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (connection_id, setting_key)
 );
@@ -44,10 +44,13 @@ ON connection_secret_bindings (secret_id);
 CREATE TABLE sources (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     connection_id UUID NOT NULL REFERENCES connections (id) ON DELETE CASCADE,
-    source_key TEXT NOT NULL CHECK (source_key <> ''),
+    provider_key_namespace TEXT NOT NULL CHECK (provider_key_namespace <> ''),
+    provider_key_value TEXT NOT NULL CHECK (
+        provider_key_value <> ''
+    ),
     display_name TEXT NOT NULL CHECK (display_name <> ''),
     removed_at TIMESTAMPTZ,
-    UNIQUE (connection_id, source_key)
+    UNIQUE (connection_id, provider_key_namespace, provider_key_value)
 );
 
 CREATE TABLE connection_discoveries (

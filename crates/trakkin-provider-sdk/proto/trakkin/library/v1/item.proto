@@ -3,6 +3,7 @@ syntax = "proto3";
 package trakkin.library.v1;
 
 import "trakkin/common/v1/error.proto";
+import "trakkin/common/v1/identity.proto";
 import "trakkin/library/v1/state.proto";
 
 message Extent {
@@ -43,7 +44,7 @@ message Items {
 }
 
 message ListItemsRequest {
-  string source = 1;
+  trakkin.common.v1.Key source = 1;
   optional string cursor = 2;
 }
 
@@ -55,7 +56,7 @@ message ListItemsResponse {
 }
 
 message LookupRequest {
-  string source = 1;
+  trakkin.common.v1.Key source = 1;
   repeated string references = 2;
 }
 

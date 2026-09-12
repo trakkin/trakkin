@@ -3,9 +3,13 @@ use std::{io, process::ExitCode};
 use tracing::{error, info};
 
 use super::serve_provider;
-use crate::{Failure, LibraryProvider, ProviderControl, bootstrap::read_launch_request};
+use crate::{
+    bootstrap::read_launch_request,
+    control::{ControlResult, ProviderControl},
+    library::LibraryProvider,
+};
 
-pub async fn run_provider<T>(create: impl FnOnce(&str) -> Result<T, Failure>) -> ExitCode
+pub async fn run_provider<T>(create: impl FnOnce(&str) -> ControlResult<T>) -> ExitCode
 where
     T: ProviderControl + LibraryProvider,
 {

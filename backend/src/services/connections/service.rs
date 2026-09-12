@@ -97,6 +97,9 @@ impl ConnectionService {
         let connection_id = command.connection_id;
         let setting_count = command.settings.len();
         let secret_patch_count = command.secret_patches.len();
+        command
+            .validate()
+            .map_err(IntoApplicationError::into_application_error)?;
         let transition = self
             .sessions
             .transition(connection_id)
@@ -154,8 +157,6 @@ impl ConnectionService {
 
 #[cfg(all(test, feature = "embedded-database"))]
 mod tests {
-    use std::collections::BTreeMap;
-
     use time::OffsetDateTime;
 
     use super::{super::ConnectionStatus, *};
@@ -175,8 +176,8 @@ mod tests {
                 connection_id: connection,
                 provider_id: "fixture".into(),
                 display_name: "Fixture".into(),
-                settings: BTreeMap::new(),
-                secrets: BTreeMap::new(),
+                settings: vec![],
+                secrets: vec![],
                 created_at: at,
             })
             .await
@@ -195,8 +196,8 @@ mod tests {
         let work = sessions.read(connection).await.unwrap();
         let reconfigure = service.reconfigure_connection(ReconfigureConnection {
             connection_id: connection,
-            settings: BTreeMap::new(),
-            secret_patches: BTreeMap::new(),
+            settings: vec![],
+            secret_patches: vec![],
             reconfigured_at: at,
         });
         tokio::pin!(reconfigure);

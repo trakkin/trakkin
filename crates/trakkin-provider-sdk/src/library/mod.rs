@@ -1,39 +1,62 @@
 mod client;
+mod service;
 
-use std::sync::Arc;
+pub use crate::common::{Failure, FailureKind, Key};
+pub use crate::wire::trakkin::library::v1::*;
+pub use client::{Client, ClientError};
+pub use service::Service;
 
-use tonic::{Request, Response, Status};
+use crate::codec::Wire;
 
-pub use crate::wire::trakkin::library::v1::{
-    ContentAddress, CounterAddress, Extent, Field, FieldValue, Item, ItemPage, State, Value, Write,
-    WriteResult, content_address, field, library_service_server::LibraryServiceServer, value,
-    write_result,
-};
-use crate::{
-    common::Failure,
-    wire::{
-        respond,
-        trakkin::library::v1::{
-            Items, ListItemsRequest, ListItemsResponse, LookupRequest, LookupResponse,
-            WriteRequest, WriteResponse, library_service_server::LibraryService,
-            list_items_response, lookup_response, write_response,
-        },
-    },
-};
-pub use client::Client;
+pub type Result<T> = std::result::Result<T, Failure>;
 
 #[tonic::async_trait]
 pub trait LibraryProvider: Send + Sync + 'static {
-    async fn list_items(&self, source: &str, cursor: Option<String>) -> Result<ItemPage, Failure>;
+    async fn list_items(&self, _: Key, _: Option<String>) -> Result<ItemPage> {
+        Err(Failure::unsupported())
+    }
 
     // Finds titles that could be added to the library. References the provider doesn't know are ignored.
-    async fn lookup(&self, _source: &str, _references: &[String]) -> Result<Vec<Item>, Failure> {
+    async fn lookup(&self, _: Key, _: Vec<String>) -> Result<Vec<Item>> {
         Ok(Vec::new())
     }
 
     // Changes nothing when the item no longer has the expected revision.
-    async fn write(&self, _source: &str, _write: Write) -> Result<WriteResult, Failure> {
+    async fn write(&self, _: Key, _: Write) -> Result<WriteResult> {
         Err(Failure::unsupported())
+    }
+}
+
+impl WriteResult {
+    pub fn applied(item: Item) -> Self {
+        Self {
+            outcome: Some(write_result::Outcome::Applied(item)),
+        }
+    }
+
+    pub fn unchanged(item: Item) -> Self {
+        Self {
+            outcome: Some(write_result::Outcome::Unchanged(item)),
+        }
+    }
+
+    pub fn conflicted(item: Item) -> Self {
+        Self {
+            outcome: Some(write_result::Outcome::Conflicted(item)),
+        }
+    }
+
+    pub fn rejected(failure: Failure) -> Self {
+        Self {
+            outcome: Some(write_result::Outcome::Rejected(failure.into_wire())),
+        }
+    }
+
+    // The request was sent, but nothing says whether it arrived.
+    pub fn uncertain(failure: Failure) -> Self {
+        Self {
+            outcome: Some(write_result::Outcome::Uncertain(failure.into_wire())),
+        }
     }
 }
 
@@ -78,71 +101,5 @@ impl FieldValue {
             field: Some(Field { kind: Some(field) }),
             value: Some(Value { kind: Some(value) }),
         }
-    }
-}
-
-impl WriteResult {
-    pub fn applied(item: Item) -> Self {
-        Self {
-            outcome: Some(write_result::Outcome::Applied(item)),
-        }
-    }
-
-    pub fn unchanged(item: Item) -> Self {
-        Self {
-            outcome: Some(write_result::Outcome::Unchanged(item)),
-        }
-    }
-
-    pub fn conflicted(item: Item) -> Self {
-        Self {
-            outcome: Some(write_result::Outcome::Conflicted(item)),
-        }
-    }
-
-    pub fn rejected(failure: Failure) -> Self {
-        Self {
-            outcome: Some(write_result::Outcome::Rejected(failure.into())),
-        }
-    }
-
-    // The request was sent, but nothing says whether it arrived.
-    pub fn uncertain(failure: Failure) -> Self {
-        Self {
-            outcome: Some(write_result::Outcome::Uncertain(failure.into())),
-        }
-    }
-}
-
-pub(crate) struct Service<T>(pub(crate) Arc<T>);
-
-#[tonic::async_trait]
-impl<T: LibraryProvider> LibraryService for Service<T> {
-    async fn list_items(
-        &self,
-        request: Request<ListItemsRequest>,
-    ) -> Result<Response<ListItemsResponse>, Status> {
-        let ListItemsRequest { source, cursor } = request.into_inner();
-        let page = self.0.list_items(&source, cursor).await;
-        respond!(ListItemsResponse, list_items_response, page)
-    }
-
-    async fn lookup(
-        &self,
-        request: Request<LookupRequest>,
-    ) -> Result<Response<LookupResponse>, Status> {
-        let LookupRequest { source, references } = request.into_inner();
-        let items = self.0.lookup(&source, &references).await;
-        let items = items.map(|items| Items { items });
-        respond!(LookupResponse, lookup_response, items)
-    }
-
-    async fn write(
-        &self,
-        request: Request<WriteRequest>,
-    ) -> Result<Response<WriteResponse>, Status> {
-        let WriteRequest { source, write } = request.into_inner();
-        let result = self.0.write(&source, write.unwrap_or_default()).await;
-        respond!(WriteResponse, write_response, result)
     }
 }

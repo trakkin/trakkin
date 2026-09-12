@@ -1,37 +1,66 @@
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
-use trakkin_provider_sdk::ConfigurationField;
+use trakkin_provider_sdk::control::model::{
+    ConfigurationField, ConfigurationOption, ConfigurationValueKind, FieldProblem,
+};
 use utoipa::ToSchema;
 
 use crate::{
     error::ApplicationError,
-    http::dto::{catalog::SourceResponse, timestamp},
+    http::{
+        dto::{catalog::SourceResponse, scalars::HexBytes, timestamp, value::ScalarValueDto},
+        error::FieldProblemResponse,
+    },
     services::connections::{ConnectionInspection, ConnectionStatus, ConnectionSummary},
 };
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schema(description = "The provider and initial configuration for a connection.")]
 pub struct CreateConnectionRequest {
     pub provider_id: String,
     pub display_name: String,
-    #[doc = "Non-secret configuration values by field key."]
-    pub settings: BTreeMap<String, String>,
-    #[doc = "Initial credentials by field key."]
-    #[schema(write_only)]
-    pub secrets: BTreeMap<String, String>,
+    #[doc = "Non-secret configuration values."]
+    pub settings: Vec<AdapterSettingRequest>,
+    #[doc = "Initial credentials, encoded as hexadecimal bytes."]
+    pub secrets: Vec<AdapterSecretRequest>,
 }
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(description = "A field key and a typed value matching the provider's field definition.")]
+pub struct AdapterSettingRequest {
+    pub key: String,
+    pub value: ScalarValueDto,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(description = "A secret field and its raw bytes, encoded as lowercase hex.")]
+pub struct AdapterSecretRequest {
+    pub key: String,
+    #[schema(write_only)]
+    pub value: HexBytes,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schema(description = "Replaces the non-secret settings and patches named secrets.")]
 pub struct ReconfigureConnectionRequest {
     #[doc = "Include every non-secret setting you want to keep."]
-    pub settings: BTreeMap<String, String>,
-    #[doc = "Send `null` to remove a secret. Omit its key to leave the stored secret unchanged."]
+    pub settings: Vec<AdapterSettingRequest>,
+    #[doc = "Omit a key from this list to leave the stored secret unchanged."]
+    pub secret_patches: Vec<AdapterSecretPatchRequest>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(
+    description = "Set one secret by supplying `value`. Omit `value` or send `null` to remove the secret."
+)]
+pub struct AdapterSecretPatchRequest {
+    pub key: String,
     #[schema(write_only)]
-    pub secret_patches: BTreeMap<String, Option<String>>,
+    pub value: Option<HexBytes>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -46,9 +75,18 @@ pub struct RenameConnectionRequest {
 #[schema(description = "The configuration reported by the installed provider.")]
 pub struct ConnectionInspectionResponse {
     pub fields: Vec<AdapterConfigurationFieldResponse>,
-    pub settings: BTreeMap<String, String>,
+    #[doc = "Problems with the currently saved settings."]
+    pub field_problems: Vec<FieldProblemResponse>,
+    pub settings: Vec<AdapterSettingResponse>,
     #[doc = "Names of secrets already stored. The values are not exposed."]
     pub configured_secret_keys: Vec<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[schema(description = "A saved, non-secret configuration value.")]
+pub struct AdapterSettingResponse {
+    pub key: String,
+    pub value: ScalarValueDto,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
@@ -58,10 +96,38 @@ pub struct AdapterConfigurationFieldResponse {
     #[doc = "Use this key when submitting a value."]
     pub key: String,
     pub display_name: String,
+    pub value_kind: AdapterValueKindResponse,
     pub required: bool,
     #[doc = "Mask the input and keep it out of logs."]
     pub secret: bool,
+    pub options: Vec<AdapterConfigurationOptionResponse>,
+    #[doc = "When true, the provider accepts only the listed values."]
+    pub options_only: bool,
+    pub default_value: Option<ScalarValueDto>,
+    #[doc = "An input hint, not a default value."]
     pub placeholder: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(
+    description = "The input type expected by the provider. For `timestamp`, use the `timestampMilliseconds` scalar variant."
+)]
+pub enum AdapterValueKindResponse {
+    Text,
+    Integer,
+    Decimal,
+    Boolean,
+    Timestamp,
+    Bytes,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "A suggested value. Display the label but submit the typed value.")]
+pub struct AdapterConfigurationOptionResponse {
+    pub value: ScalarValueDto,
+    pub display_name: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
@@ -106,7 +172,19 @@ impl ConnectionInspectionResponse {
                 .into_iter()
                 .map(AdapterConfigurationFieldResponse::from)
                 .collect(),
-            settings: inspection.settings,
+            field_problems: inspection
+                .validation
+                .into_iter()
+                .map(FieldProblemResponse::from)
+                .collect(),
+            settings: inspection
+                .settings
+                .into_iter()
+                .map(|setting| AdapterSettingResponse {
+                    key: setting.key,
+                    value: ScalarValueDto::from(setting.value),
+                })
+                .collect(),
             configured_secret_keys: inspection.configured_secret_keys,
         }
     }
@@ -114,12 +192,60 @@ impl ConnectionInspectionResponse {
 
 impl From<ConfigurationField> for AdapterConfigurationFieldResponse {
     fn from(field: ConfigurationField) -> Self {
+        let (options, default_value) = if field.secret {
+            (Vec::new(), None)
+        } else {
+            (
+                field
+                    .options
+                    .into_iter()
+                    .map(AdapterConfigurationOptionResponse::from)
+                    .collect(),
+                field.default_value.map(Into::into),
+            )
+        };
         Self {
             key: field.key,
             display_name: field.display_name,
+            value_kind: AdapterValueKindResponse::from(field.value_kind),
             required: field.required,
             secret: field.secret,
+            options,
+            options_only: field.options_only,
+            default_value,
             placeholder: field.placeholder,
+        }
+    }
+}
+
+impl From<ConfigurationOption> for AdapterConfigurationOptionResponse {
+    fn from(option: ConfigurationOption) -> Self {
+        Self {
+            value: option.value.into(),
+            display_name: option.display_name,
+        }
+    }
+}
+
+impl From<FieldProblem> for FieldProblemResponse {
+    fn from(problem: FieldProblem) -> Self {
+        Self {
+            path: problem.path,
+            code: problem.code,
+            message: problem.message,
+        }
+    }
+}
+
+impl From<ConfigurationValueKind> for AdapterValueKindResponse {
+    fn from(kind: ConfigurationValueKind) -> Self {
+        match kind {
+            ConfigurationValueKind::Text => Self::Text,
+            ConfigurationValueKind::Integer => Self::Integer,
+            ConfigurationValueKind::Decimal => Self::Decimal,
+            ConfigurationValueKind::Boolean => Self::Boolean,
+            ConfigurationValueKind::Timestamp => Self::Timestamp,
+            ConfigurationValueKind::Bytes => Self::Bytes,
         }
     }
 }

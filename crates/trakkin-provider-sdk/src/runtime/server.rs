@@ -9,10 +9,10 @@ use tonic::{service::interceptor::InterceptedService, transport::Server};
 
 use super::{InvalidLaunchToken, LaunchToken};
 use crate::{
-    LibraryProvider, ProviderControl,
     bootstrap::*,
-    control::{self, ControlServiceServer},
-    library::{self, LibraryServiceServer},
+    control::{ProviderControl, Service},
+    library::{self, LibraryProvider, library_service_server::LibraryServiceServer},
+    wire::trakkin::control::v1::control_service_server::ControlServiceServer,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -53,11 +53,11 @@ where
 
     Server::builder()
         .add_service(InterceptedService::new(
-            ControlServiceServer::new(control::Service(provider.clone())),
+            ControlServiceServer::new(Service::new(Arc::clone(&provider))),
             authenticate.clone(),
         ))
         .add_service(InterceptedService::new(
-            LibraryServiceServer::new(library::Service(provider)),
+            LibraryServiceServer::new(library::Service::new(provider)),
             authenticate,
         ))
         .serve_with_incoming(TcpListenerStream::new(listener))

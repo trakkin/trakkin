@@ -126,7 +126,8 @@ WHERE id = $1 AND removed_at IS NULL
             r#"
 SELECT
     s.id, c.id AS connection, c.provider_id AS provider,
-    s.source_key AS key, c.execution_revision AS revision
+    s.provider_key_namespace AS namespace,
+    s.provider_key_value AS key, c.execution_revision AS revision
 FROM sources s
 JOIN connections c ON c.id = s.connection_id
 WHERE

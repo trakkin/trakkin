@@ -81,25 +81,37 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
         } else {
             None
         };
-        let configured_secret_keys = stored.secrets.into_keys().collect();
-        let description = if let Some((description, retirement)) = ready {
-            tokio::select! {
+        let configured_secret_keys = stored
+            .secrets
+            .iter()
+            .map(|secret| secret.key.clone())
+            .collect();
+        let (description, validation) = if let Some((description, retirement)) = ready {
+            let description = tokio::select! {
                 biased;
                 () = retirement.cancelled() => return Err(ConnectionCoordinatorError::Admission(SessionAdmissionError::Unavailable)),
                 result = description => adapter_response(result)?,
-            }
+            };
+            (description, Vec::new())
         } else {
-            let session = self
+            let mut session = self
                 .launch(&stored.provider_id, command.process_instance_id)
                 .await?;
-            let description = adapter_response(session.describe_connection().await);
+            let inspection = async {
+                let validation =
+                    adapter_response(session.validate_connection(stored.configuration()).await)?;
+                let description = adapter_response(session.describe_connection().await)?;
+                Ok((description, validation))
+            }
+            .await;
             let retirement = session.retire().await;
-            let description = description?;
+            let inspection = inspection?;
             retirement.map_err(ConnectionCoordinatorError::Adapter)?;
-            description
+            inspection
         };
         Ok(ConnectionInspection {
             description,
+            validation,
             settings: stored.settings,
             configured_secret_keys,
         })
@@ -122,14 +134,14 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
                 .await?;
             let prepared = async {
                 adapter_response(session.open_connection(stored.configuration()).await)?;
-                let sources = adapter_response(session.discover_sources().await)?;
+                let discovered = adapter_response(session.discover_sources().await)?;
                 let result = OpenedConnection {
                     connection_id,
-                    source_count: sources.len(),
+                    source_count: discovered.sources.len(),
                     replaced_session,
                 };
                 self.repository
-                    .record_sources(connection_id, &sources)
+                    .record_sources(connection_id, &discovered.sources)
                     .await
                     .map_err(ConnectionCoordinatorError::Repository)?;
                 Ok(result)
@@ -273,10 +285,10 @@ where
 
 #[cfg(test)]
 mod tests {
-    use trakkin_provider_sdk::{FailureRetryAdvice, FieldProblem};
+    use trakkin_provider_sdk::common::FailureRetryAdvice;
 
     use super::*;
-    use crate::adapters::contract::AdapterFailureCategory;
+    use crate::adapters::contract::{AdapterFailureCategory, AdapterFieldProblem};
 
     #[test]
     fn provider_rejection_preserves_public_details() {
@@ -284,8 +296,8 @@ mod tests {
             kind: AdapterFailureCategory::RateLimited,
             code: "remote_rate_limit".to_owned(),
             message: "provider request limit reached".to_owned(),
-            retry: FailureRetryAdvice::RetryAfter(std::time::Duration::from_secs(30)),
-            field_problems: vec![FieldProblem {
+            retry: FailureRetryAdvice::retry_after(std::time::Duration::from_secs(30)),
+            field_problems: vec![AdapterFieldProblem {
                 path: "account".to_owned(),
                 code: "temporarily_limited".to_owned(),
                 message: "account is temporarily limited".to_owned(),

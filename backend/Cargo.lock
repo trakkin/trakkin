@@ -3041,18 +3041,21 @@ dependencies = [
 name = "trakkin-provider-sdk"
 version = "0.0.0"
 dependencies = [
+ "hex",
  "prost",
  "prost-types",
  "protoc-bin-vendored",
  "serde",
  "serde_json",
  "thiserror",
+ "time",
  "tokio",
  "tokio-stream",
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
  "tracing",
+ "utoipa",
 ]
 
 [[package]]

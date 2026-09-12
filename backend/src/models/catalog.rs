@@ -74,6 +74,7 @@ pub struct SourceTarget {
     pub id: Uuid,
     pub connection: Uuid,
     pub provider: String,
+    pub namespace: String,
     pub key: String,
     pub revision: i64,
 }

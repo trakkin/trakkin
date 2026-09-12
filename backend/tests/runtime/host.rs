@@ -47,8 +47,8 @@ async fn external_host_starts_and_stops_cleanly() {
         Some(json!({
             "providerId": "dev.trakkin.fixture",
             "displayName": "Unavailable fixture",
-            "settings": {},
-            "secrets": {},
+            "settings": [],
+            "secrets": [],
         })),
     )
     .await;

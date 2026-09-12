@@ -121,7 +121,8 @@ async fn initialize_child(
     .map_err(|_| AdapterProcessError::RpcTimeout("connect"))??;
     let token = LaunchToken::new(&launch.launch_token)
         .map_err(|_| AdapterProcessError::InvalidLaunchToken)?;
-    let control = ControlClient::new(channel.clone(), token.clone(), RPC_TIMEOUT);
+    let control = ControlClient::new(channel.clone(), token.clone(), RPC_TIMEOUT)
+        .map_err(|_| AdapterProcessError::InvalidControlConfiguration)?;
     let library = LibraryClient::new(channel, token, LIBRARY_TIMEOUT);
     Ok((control, library))
 }
@@ -190,7 +191,8 @@ mod tests {
             channel,
             LaunchToken::new("identity").unwrap(),
             Duration::from_millis(100),
-        );
+        )
+        .unwrap();
         let error = AdapterProcessError::control(
             "DescribeConnection",
             control.describe_connection().await.unwrap_err(),

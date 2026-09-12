@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use chacha20poly1305::{
     XChaCha20Poly1305, XNonce,
     aead::{Aead, KeyInit, Payload},
@@ -9,6 +7,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{ConnectionMasterKey, ConnectionPersistenceError, PostgresConnectionRepository};
+use crate::adapters::contract::{AdapterSecret, AdapterSecretPatch};
 
 const ENCRYPTION_VERSION: i32 = 1;
 
@@ -25,7 +24,7 @@ impl PostgresConnectionRepository {
         &self,
         transaction: &mut Transaction<'_, Postgres>,
         connection_id: Uuid,
-    ) -> Result<BTreeMap<String, String>, ConnectionPersistenceError> {
+    ) -> Result<Vec<AdapterSecret>, ConnectionPersistenceError> {
         sqlx::query_as::<_, SecretRow>(
             "SELECT
     bindings.setting_key, secrets.nonce, secrets.ciphertext,
@@ -33,6 +32,7 @@ impl PostgresConnectionRepository {
 FROM connection_secret_bindings AS bindings
 INNER JOIN encrypted_secrets AS secrets ON secrets.id = bindings.secret_id
 WHERE bindings.connection_id = $1
+ORDER BY bindings.setting_key
 ",
         )
         .bind(connection_id)
@@ -45,14 +45,16 @@ WHERE bindings.connection_id = $1
                     row.encryption_version,
                 ));
             }
-            let value = decrypt_secret(
-                &self.master_key,
-                connection_id,
-                &row.setting_key,
-                &row.nonce,
-                &row.ciphertext,
-            )?;
-            Ok((row.setting_key, value))
+            Ok(AdapterSecret {
+                value: decrypt_secret(
+                    &self.master_key,
+                    connection_id,
+                    &row.setting_key,
+                    &row.nonce,
+                    &row.ciphertext,
+                )?,
+                key: row.setting_key,
+            })
         })
         .collect::<Result<_, ConnectionPersistenceError>>()
     }
@@ -87,12 +89,12 @@ pub(super) async fn apply_secret_patches(
     transaction: &mut Transaction<'_, Postgres>,
     master_key: &ConnectionMasterKey,
     connection_id: Uuid,
-    patches: BTreeMap<String, Option<String>>,
+    patches: Vec<AdapterSecretPatch>,
     updated_at: OffsetDateTime,
 ) -> Result<(), ConnectionPersistenceError> {
-    for (key, value) in patches {
-        match value {
-            Some(value) => {
+    for patch in patches {
+        match patch {
+            AdapterSecretPatch::Set { key, value } => {
                 set_secret(
                     transaction,
                     master_key,
@@ -103,7 +105,7 @@ pub(super) async fn apply_secret_patches(
                 )
                 .await?;
             }
-            None => {
+            AdapterSecretPatch::Remove { key } => {
                 let secret_id = sqlx::query_scalar::<_, Uuid>(
                     "DELETE FROM connection_secret_bindings
 WHERE connection_id = $1 AND setting_key = $2
@@ -134,7 +136,7 @@ pub(super) async fn set_secret(
     master_key: &ConnectionMasterKey,
     connection_id: Uuid,
     key: String,
-    value: String,
+    value: Vec<u8>,
     updated_at: OffsetDateTime,
 ) -> Result<(), ConnectionPersistenceError> {
     let previous_secret_id = sqlx::query_scalar::<_, Uuid>(
@@ -194,7 +196,7 @@ fn encrypt_secret(
     master_key: &ConnectionMasterKey,
     connection_id: Uuid,
     setting_key: &str,
-    value: &str,
+    plaintext: &[u8],
 ) -> Result<(Vec<u8>, Vec<u8>), ConnectionPersistenceError> {
     let mut nonce = [0_u8; 24];
     getrandom::fill(&mut nonce)?;
@@ -204,7 +206,7 @@ fn encrypt_secret(
         .encrypt(
             &nonce,
             Payload {
-                msg: value.as_bytes(),
+                msg: plaintext,
                 aad: &secret_associated_data(connection_id, setting_key),
             },
         )
@@ -218,11 +220,11 @@ fn decrypt_secret(
     setting_key: &str,
     nonce: &[u8],
     ciphertext: &[u8],
-) -> Result<String, ConnectionPersistenceError> {
+) -> Result<Vec<u8>, ConnectionPersistenceError> {
     let nonce =
         <&XNonce>::try_from(nonce).map_err(|_| ConnectionPersistenceError::InvalidNonceLength)?;
     let cipher = XChaCha20Poly1305::new((&master_key.0).into());
-    let value = cipher
+    cipher
         .decrypt(
             nonce,
             Payload {
@@ -230,8 +232,7 @@ fn decrypt_secret(
                 aad: &secret_associated_data(connection_id, setting_key),
             },
         )
-        .map_err(|_| ConnectionPersistenceError::Decryption)?;
-    String::from_utf8(value).map_err(|_| ConnectionPersistenceError::Decryption)
+        .map_err(|_| ConnectionPersistenceError::Decryption)
 }
 
 fn secret_associated_data(connection_id: Uuid, setting_key: &str) -> Vec<u8> {

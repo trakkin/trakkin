@@ -1,66 +1,162 @@
-use std::time::Duration;
+use std::{future::Future, time::Duration};
 
-use tonic::transport::Channel;
-
-use super::{ConfigurationField, ConfigurationValue, Source};
-use crate::{
-    LaunchToken,
-    common::ClientError,
-    wire::{
-        call,
-        trakkin::control::v1::{
-            DescribeConnectionRequest, DiscoverSourcesRequest, OpenConnectionRequest,
-            control_service_client::ControlServiceClient, describe_connection_response,
-            discover_sources_response, open_connection_response,
-        },
-    },
+use prost::Message;
+use tonic::{
+    Request, Response, Status,
+    codegen::{Body, Bytes, StdError},
+    transport::Channel,
 };
 
+use super::{
+    ControlResult, Failure, codec::*, model::*, validation, validation::ValidationError, wire,
+};
+use crate::LaunchToken;
+use wire::control_service_client::ControlServiceClient;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ClientError {
+    #[error("invalid control request: {0}")]
+    Request(ValidationError),
+    #[error("invalid control response: {0}")]
+    Response(ValidationError),
+    #[error(transparent)]
+    Provider(#[from] Failure),
+    #[error(transparent)]
+    Transport(#[from] Status),
+}
+
 #[derive(Clone)]
-pub struct Client {
-    client: ControlServiceClient<Channel>,
+pub struct Client<T = Channel> {
+    client: ControlServiceClient<T>,
     token: LaunchToken,
     timeout: Duration,
 }
 
-impl Client {
-    pub fn new(channel: Channel, token: LaunchToken, timeout: Duration) -> Self {
-        Self {
-            client: ControlServiceClient::new(channel),
+async fn await_response<T>(
+    timeout: Duration,
+    rpc: impl Future<Output = Result<Response<T>, Status>>,
+) -> Result<T, Status> {
+    let response = tokio::time::timeout(timeout, rpc)
+        .await
+        .map_err(|_| Status::deadline_exceeded("provider control deadline elapsed"))??;
+    Ok(response.into_inner())
+}
+
+macro_rules! call {
+    ($self:ident, $method:ident, $message:expr) => {{
+        let request = $self.request($message)?;
+        let response = await_response($self.timeout, $self.client.$method(request)).await?;
+        check_message_size(&response, MAXIMUM_MESSAGE_BYTES).map_err(ClientError::Response)?;
+        response
+    }};
+}
+
+fn encode_configuration(
+    configuration: ConnectionConfiguration,
+) -> Result<(Vec<wire::ConfigurationValue>, Vec<wire::SecretValue>), ClientError> {
+    let settings = encode_many(configuration.settings);
+    validation::configuration_values(&settings).map_err(ClientError::Request)?;
+    let secrets = encode_many(configuration.secrets);
+    validation::secrets(&secrets).map_err(ClientError::Request)?;
+    Ok((settings, secrets))
+}
+
+fn finish<T>(result: Result<ControlResult<T>, ValidationError>) -> Result<T, ClientError> {
+    Ok(result.map_err(ClientError::Response)??)
+}
+
+impl<T> Client<T>
+where
+    T: tonic::client::GrpcService<tonic::body::Body>,
+    T::Error: Into<StdError>,
+    T::ResponseBody: Body<Data = Bytes> + Send + 'static,
+    <T::ResponseBody as Body>::Error: Into<StdError> + Send,
+{
+    pub fn new(channel: T, token: LaunchToken, timeout: Duration) -> Result<Self, ValidationError> {
+        if timeout.is_zero() || timeout.as_secs() > crate::common::time::MAX_DURATION_SECONDS {
+            return Err(ValidationError::Invalid("control RPC timeout"));
+        }
+        Ok(Self {
+            client: ControlServiceClient::new(channel)
+                .max_decoding_message_size(MAXIMUM_MESSAGE_BYTES)
+                .max_encoding_message_size(MAXIMUM_MESSAGE_BYTES),
             token,
             timeout,
-        }
+        })
+    }
+
+    fn request<M: Message>(&self, message: M) -> Result<Request<M>, ClientError> {
+        check_message_size(&message, MAXIMUM_MESSAGE_BYTES).map_err(ClientError::Request)?;
+        let mut request = Request::new(message);
+        self.token.apply(&mut request);
+        request.set_timeout(self.timeout);
+        Ok(request)
     }
 
     pub async fn describe_connection(&mut self) -> Result<Vec<ConfigurationField>, ClientError> {
-        let description = call!(
+        let response = call!(
             self,
             describe_connection,
-            describe_connection_response,
-            DescribeConnectionRequest {}
-        )?;
-        Ok(description.fields)
+            wire::DescribeConnectionRequest {}
+        );
+        finish(decode_outcome(response, |mut value| {
+            value
+                .fields
+                .retain(|field| wire::ConfigurationValueKind::try_from(field.value_kind).is_ok());
+            validation::configuration_fields(&value.fields)?;
+            decode_many(value.fields)
+        }))
+    }
+
+    pub async fn validate_connection(
+        &mut self,
+        configuration: ConnectionConfiguration,
+    ) -> Result<Vec<FieldProblem>, ClientError> {
+        let (settings, secrets) = encode_configuration(configuration)?;
+        let response = call!(
+            self,
+            validate_connection,
+            wire::ValidateConnectionRequest { settings, secrets }
+        );
+        finish(decode_outcome(response, |value| {
+            validation::field_problems(&value.field_problems)?;
+            decode_many(value.field_problems)
+        }))
     }
 
     pub async fn open_connection(
         &mut self,
-        settings: Vec<ConfigurationValue>,
+        configuration: ConnectionConfiguration,
     ) -> Result<(), ClientError> {
-        call!(
+        let (settings, secrets) = encode_configuration(configuration)?;
+        let response = call!(
             self,
             open_connection,
-            open_connection_response,
-            OpenConnectionRequest { settings }
-        )
+            wire::OpenConnectionRequest { settings, secrets }
+        );
+        finish(decode_outcome(response, Ok))
     }
 
-    pub async fn discover_sources(&mut self) -> Result<Vec<Source>, ClientError> {
-        let sources = call!(
-            self,
-            discover_sources,
-            discover_sources_response,
-            DiscoverSourcesRequest {}
-        )?;
-        Ok(sources.sources)
+    pub async fn discover_sources(&mut self) -> Result<DiscoverSourcesResult, ClientError> {
+        let response = call!(self, discover_sources, wire::DiscoverSourcesRequest {});
+        finish(decode_outcome(response, |value| {
+            validation::discover_sources_result(&value)?;
+            decode(value)
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_pending_control_rpc_expires_as_a_transport_failure() {
+        let result = await_response(
+            Duration::from_millis(1),
+            std::future::pending::<Result<Response<()>, Status>>(),
+        )
+        .await;
+        assert_eq!(result.unwrap_err().code(), tonic::Code::DeadlineExceeded);
     }
 }

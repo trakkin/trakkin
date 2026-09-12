@@ -1,0 +1,138 @@
+use std::collections::HashSet;
+
+use super::{common_wire, wire::*};
+use crate::wire::trakkin::common::v1::{Key, Scalar, scalar};
+
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum ValidationError {
+    #[error("{0} is missing")]
+    Missing(&'static str),
+    #[error("{0} must not be empty")]
+    Empty(&'static str),
+    #[error("{0} is invalid")]
+    Invalid(&'static str),
+    #[error("duplicate {0}")]
+    Duplicate(&'static str),
+}
+
+pub(super) fn key(key: &Key, field: &'static str) -> Result<(), ValidationError> {
+    key.validate().map_err(|_| ValidationError::Invalid(field))
+}
+
+pub(super) fn configuration_values(values: &[ConfigurationValue]) -> Result<(), ValidationError> {
+    let mut keys = HashSet::new();
+    for value in values {
+        non_empty_text(&value.key, "configuration key")?;
+        if !keys.insert(&value.key) {
+            return Err(ValidationError::Duplicate("configuration key"));
+        }
+        if value
+            .value
+            .as_ref()
+            .and_then(|value| value.value.as_ref())
+            .is_none()
+        {
+            return Err(ValidationError::Missing("configuration value"));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn secrets(secrets: &[SecretValue]) -> Result<(), ValidationError> {
+    let mut keys = HashSet::new();
+    for secret in secrets {
+        non_empty_text(&secret.key, "secret key")?;
+        if !keys.insert(&secret.key) {
+            return Err(ValidationError::Duplicate("secret key"));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn configuration_fields(fields: &[ConfigurationField]) -> Result<(), ValidationError> {
+    let mut keys = HashSet::new();
+    for field in fields {
+        non_empty_text(&field.key, "configuration field key")?;
+        if !keys.insert(&field.key) {
+            return Err(ValidationError::Duplicate("configuration field key"));
+        }
+        non_empty_text(&field.display_name, "configuration field display name")?;
+        use ConfigurationValueKind as Kind;
+        use scalar::Value;
+        let kind = Kind::try_from(field.value_kind)
+            .ok()
+            .filter(|kind| *kind != Kind::Unspecified)
+            .ok_or(ValidationError::Invalid("configuration field value kind"))?;
+        let matches_kind = |value: &Scalar| {
+            matches!(
+                (kind, &value.value),
+                (Kind::Text, Some(Value::Text(_)))
+                    | (Kind::Integer, Some(Value::Integer(_)))
+                    | (Kind::Decimal, Some(Value::Decimal(_)))
+                    | (Kind::Boolean, Some(Value::Boolean(_)))
+                    | (Kind::Timestamp, Some(Value::TimestampMilliseconds(_)))
+                    | (Kind::Bytes, Some(Value::Bytes(_)))
+            )
+        };
+        if field
+            .default_value
+            .as_ref()
+            .is_some_and(|value| !matches_kind(value))
+        {
+            return Err(ValidationError::Invalid(
+                "configuration field default value",
+            ));
+        }
+        for option in &field.options {
+            non_empty_text(&option.display_name, "configuration option display name")?;
+            if !option.value.as_ref().is_some_and(matches_kind) {
+                return Err(ValidationError::Invalid("configuration option value"));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn field_problems(
+    problems: &[common_wire::FieldProblem],
+) -> Result<(), ValidationError> {
+    for problem in problems {
+        crate::common::validate_field_problem(&problem.path, &problem.code, &problem.message)
+            .map_err(|_| ValidationError::Invalid("field problem"))?;
+    }
+    Ok(())
+}
+
+pub(super) fn discover_sources_result(
+    result: &DiscoverSourcesResult,
+) -> Result<(), ValidationError> {
+    let mut source_keys = HashSet::new();
+    for source in &result.sources {
+        source_snapshot(source)?;
+        if !source_keys.insert(source.key.as_ref().expect("validated source key")) {
+            return Err(ValidationError::Duplicate("source key"));
+        }
+    }
+    Ok(())
+}
+
+fn source_snapshot(source: &SourceSnapshot) -> Result<(), ValidationError> {
+    key(
+        source
+            .key
+            .as_ref()
+            .ok_or(ValidationError::Missing("source key"))?,
+        "source key",
+    )?;
+    non_empty_text(&source.display_name, "source display name")
+}
+
+pub(super) fn non_empty_text(value: &str, field: &'static str) -> Result<(), ValidationError> {
+    if value.is_empty() {
+        Err(ValidationError::Empty(field))
+    } else if value.chars().any(char::is_control) {
+        Err(ValidationError::Invalid(field))
+    } else {
+        Ok(())
+    }
+}

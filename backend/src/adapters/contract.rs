@@ -1,11 +1,14 @@
 pub use trakkin_provider_sdk::{
-    Failure as AdapterCallError, FailureKind as AdapterFailureCategory,
+    common::Failure as AdapterCallError,
+    control::model::{
+        ConfigurationValue as AdapterSetting, DiscoverSourcesResult as DiscoveredAdapterSources,
+        FailureKind as AdapterFailureCategory, FieldProblem as AdapterFieldProblem,
+        SecretValue as AdapterSecret,
+    },
 };
 
-use std::collections::BTreeMap;
-
 use futures_util::future::BoxFuture;
-use trakkin_provider_sdk::{ConfigurationField, Source};
+use trakkin_provider_sdk::control::model;
 
 use crate::error::{
     ApplicationError, ApplicationErrorCode, ApplicationFieldProblem, ApplicationRetryAdvice,
@@ -14,7 +17,15 @@ use crate::error::{
 
 pub type AdapterOperationResult<T> = Result<T, AdapterCallError>;
 
-pub type AdapterConnectionDescription = Vec<ConfigurationField>;
+pub type AdapterConfiguration = model::ConnectionConfiguration;
+pub type AdapterConnectionDescription = Vec<model::ConfigurationField>;
+pub type AdapterConnectionValidation = Vec<AdapterFieldProblem>;
+
+#[derive(Clone, Eq, PartialEq)]
+pub enum AdapterSecretPatch {
+    Set { key: String, value: Vec<u8> },
+    Remove { key: String },
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LaunchAdapter {
@@ -38,18 +49,43 @@ pub trait AdapterSession {
         &self,
     ) -> BoxFuture<'static, Result<AdapterOperationResult<AdapterConnectionDescription>, Self::Error>>;
 
+    async fn validate_connection(
+        &mut self,
+        configuration: AdapterConfiguration,
+    ) -> Result<AdapterOperationResult<AdapterConnectionValidation>, Self::Error>;
+
     async fn open_connection(
         &mut self,
-        settings: BTreeMap<String, String>,
+        configuration: AdapterConfiguration,
     ) -> Result<AdapterOperationResult<()>, Self::Error>;
 
     async fn discover_sources(
         &mut self,
-    ) -> Result<AdapterOperationResult<Vec<Source>>, Self::Error>;
+    ) -> Result<AdapterOperationResult<DiscoveredAdapterSources>, Self::Error>;
 
     async fn retire(self) -> Result<(), Self::Error>
     where
         Self: Sized;
+}
+
+impl AdapterSecretPatch {
+    pub fn key(&self) -> &str {
+        match self {
+            Self::Set { key, .. } | Self::Remove { key } => key,
+        }
+    }
+}
+
+impl std::fmt::Debug for AdapterSecretPatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Set { key, .. } => f
+                .debug_struct("Set")
+                .field("key", key)
+                .finish_non_exhaustive(),
+            Self::Remove { key } => f.debug_struct("Remove").field("key", key).finish(),
+        }
+    }
 }
 
 impl IntoApplicationError for AdapterCallError {
@@ -65,9 +101,7 @@ impl IntoApplicationError for AdapterCallError {
             AdapterFailureCategory::Conflict => ApplicationErrorCode::ProviderConflict,
             AdapterFailureCategory::Unsupported => ApplicationErrorCode::ProviderUnsupported,
             AdapterFailureCategory::InvalidData => ApplicationErrorCode::InvalidProviderData,
-            AdapterFailureCategory::Internal | AdapterFailureCategory::Unspecified => {
-                ApplicationErrorCode::ProviderInternal
-            }
+            AdapterFailureCategory::Internal => ApplicationErrorCode::ProviderInternal,
         };
         let retry_after = self.retry.delay().map(|delay| ApplicationRetryAfter {
             seconds: delay.as_secs() as i64,

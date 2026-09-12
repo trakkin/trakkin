@@ -1,17 +1,57 @@
 use std::time::Duration;
 
-use crate::wire::trakkin::common::v1::{self as wire, failure::Retry};
+use serde::{Deserialize, Serialize};
 
-pub use wire::{FailureKind, FieldProblem};
+use super::time;
+use crate::{
+    codec::Wire,
+    wire::trakkin::common::v1::{self as wire, failure::Retry},
+};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+crate::codec::protocol_enum! {
+    wire::FailureKind;
+
+    #[derive(serde::Deserialize, serde::Serialize)]
+    #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+    #[serde(rename_all = "snake_case")]
+    pub enum FailureKind {
+        Unsupported,
+        InvalidInput,
+        Authentication,
+        Permission,
+        RateLimited,
+        Unavailable,
+        Conflict,
+        InvalidData,
+        Internal,
+    }
+}
+
+crate::codec::model! {
+    wire::FieldProblem;
+
+    #[derive(serde::Deserialize, serde::Serialize)]
+    #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    pub struct FieldProblem {
+        pub path: String => same,
+        pub code: String => same,
+        pub message: String => same,
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum FailureRetryAdvice {
     NotRetryable,
     Retryable,
-    RetryAfter(Duration),
+    RetryAfter { seconds: u64, nanoseconds: u32 },
 }
 
-#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, thiserror::Error)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[error("{message}")]
 pub struct Failure {
     pub kind: FailureKind,
@@ -21,18 +61,9 @@ pub struct Failure {
     pub field_problems: Vec<FieldProblem>,
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum ClientError {
-    #[error(transparent)]
-    Provider(#[from] Failure),
-    #[error("{}", .0.message())]
-    Transport(#[from] tonic::Status),
-}
-
 impl FailureKind {
     fn code(self) -> &'static str {
         match self {
-            Self::Unspecified | Self::Internal => "internal",
             Self::Unsupported => "unsupported",
             Self::InvalidInput => "invalid_input",
             Self::Authentication => "authentication",
@@ -41,24 +72,60 @@ impl FailureKind {
             Self::Unavailable => "unavailable",
             Self::Conflict => "conflict",
             Self::InvalidData => "invalid_data",
+            Self::Internal => "internal",
         }
     }
 }
 
 impl FailureRetryAdvice {
+    pub fn retry_after(delay: Duration) -> Self {
+        if delay.is_zero() {
+            Self::Retryable
+        } else {
+            Self::RetryAfter {
+                seconds: delay.as_secs(),
+                nanoseconds: delay.subsec_nanos(),
+            }
+        }
+    }
+
     pub fn is_retryable(self) -> bool {
         !matches!(self, Self::NotRetryable)
     }
 
     pub fn delay(self) -> Option<Duration> {
         match self {
-            Self::RetryAfter(delay) => Some(delay),
-            Self::NotRetryable | Self::Retryable => None,
+            Self::RetryAfter {
+                seconds,
+                nanoseconds,
+            } if seconds <= time::MAX_DURATION_SECONDS && nanoseconds < 1_000_000_000 => {
+                let delay = Duration::new(seconds, nanoseconds);
+                (!delay.is_zero()).then_some(delay)
+            }
+            _ => None,
         }
     }
 }
 
 impl Failure {
+    pub fn validate(&self) -> Result<(), Failure> {
+        if !valid_text(&self.code) || !valid_text(&self.message) || self.message.len() > 2048 {
+            return Err(Self::invalid("invalid provider failure code or message"));
+        }
+        if matches!(self.retry, FailureRetryAdvice::RetryAfter { .. })
+            && self.retry.delay().is_none()
+        {
+            return Err(Self::invalid("invalid provider retry delay"));
+        }
+        if self.field_problems.len() > 64 {
+            return Err(Self::invalid("too many provider field problems"));
+        }
+        for problem in &self.field_problems {
+            validate_field_problem(&problem.path, &problem.code, &problem.message)?;
+        }
+        Ok(())
+    }
+
     pub fn new(kind: FailureKind, message: impl Into<String>) -> Self {
         Self::coded(kind, kind.code(), message)
     }
@@ -77,6 +144,17 @@ impl Failure {
         }
     }
 
+    pub fn with_retry_after(mut self, delay: Duration) -> Self {
+        self.retry = FailureRetryAdvice::retry_after(delay);
+        self
+    }
+
+    pub fn retry_after_milliseconds(&self) -> Option<u64> {
+        self.retry
+            .delay()
+            .map(|delay| delay.as_nanos().div_ceil(1_000_000) as u64)
+    }
+
     pub fn unsupported() -> Self {
         Self::new(FailureKind::Unsupported, "operation is not supported")
     }
@@ -84,132 +162,178 @@ impl Failure {
     pub fn invalid(message: impl Into<String>) -> Self {
         Self::new(FailureKind::InvalidInput, message)
     }
-
-    pub fn with_retry_after(mut self, delay: Duration) -> Self {
-        self.retry = FailureRetryAdvice::RetryAfter(delay);
-        self
-    }
-
-    pub fn with_field_problem(
-        mut self,
-        path: impl Into<String>,
-        code: impl Into<String>,
-        message: impl Into<String>,
-    ) -> Self {
-        self.field_problems.push(FieldProblem {
-            path: path.into(),
-            code: code.into(),
-            message: message.into(),
-        });
-        self
-    }
-}
-
-impl From<Failure> for wire::Failure {
-    fn from(failure: Failure) -> Self {
-        let retry = match failure.retry {
-            FailureRetryAdvice::NotRetryable => Retry::NotRetryable(()),
-            FailureRetryAdvice::Retryable => Retry::Retryable(()),
-            FailureRetryAdvice::RetryAfter(delay) => Retry::RetryAfter(
-                prost_types::Duration::try_from(delay).unwrap_or(prost_types::Duration {
-                    seconds: i64::MAX,
-                    nanos: 0,
-                }),
-            ),
-        };
-        Self {
-            kind: failure.kind.into(),
-            code: failure.code,
-            message: failure.message,
-            retry: Some(retry),
-            field_problems: failure.field_problems,
-        }
-    }
 }
 
 impl TryFrom<wire::Failure> for Failure {
     type Error = Failure;
-
-    fn try_from(failure: wire::Failure) -> Result<Self, Failure> {
-        // A newer provider may know kinds that this version does not.
-        let kind = FailureKind::try_from(failure.kind).unwrap_or(FailureKind::Unsupported);
-        let retry = match failure.retry {
-            Some(Retry::NotRetryable(())) => FailureRetryAdvice::NotRetryable,
-            Some(Retry::Retryable(())) => FailureRetryAdvice::Retryable,
-            Some(Retry::RetryAfter(delay)) => Duration::try_from(delay)
-                .map(FailureRetryAdvice::RetryAfter)
-                .map_err(|_| malformed("the retry delay is negative"))?,
-            None => return Err(malformed("there is no retry advice")),
-        };
-        if kind == FailureKind::Unspecified || failure.message.is_empty() {
-            return Err(malformed("the kind and the message are required"));
-        }
-        Ok(Self {
-            kind,
-            code: failure.code,
-            message: failure.message,
-            retry,
-            field_problems: failure.field_problems,
-        })
+    fn try_from(value: wire::Failure) -> Result<Self, Failure> {
+        Self::from_wire(value)
     }
 }
 
-fn malformed(reason: &str) -> Failure {
-    Failure::new(
-        FailureKind::InvalidData,
-        format!("the provider returned an invalid failure: {reason}"),
-    )
+impl Wire for Failure {
+    type Proto = wire::Failure;
+
+    fn into_wire(self) -> Self::Proto {
+        let retry = match self.retry {
+            FailureRetryAdvice::NotRetryable => Retry::NotRetryable(()),
+            FailureRetryAdvice::Retryable => Retry::Retryable(()),
+            FailureRetryAdvice::RetryAfter {
+                seconds,
+                nanoseconds,
+            } => Retry::RetryAfter(prost_types::Duration {
+                seconds: seconds.try_into().unwrap_or(i64::MAX),
+                nanos: nanoseconds.try_into().unwrap_or(i32::MAX),
+            }),
+        };
+        Self::Proto {
+            kind: self.kind.into_wire(),
+            code: self.code,
+            message: self.message,
+            retry: Some(retry),
+            field_problems: self
+                .field_problems
+                .into_iter()
+                .map(Wire::into_wire)
+                .collect(),
+        }
+    }
+
+    fn from_wire(value: Self::Proto) -> Result<Self, Failure> {
+        let retry = match value.retry.ok_or_else(crate::codec::missing)? {
+            Retry::NotRetryable(()) => FailureRetryAdvice::NotRetryable,
+            Retry::Retryable(()) => FailureRetryAdvice::Retryable,
+            Retry::RetryAfter(delay) => {
+                let delay = time::nonnegative_duration(&delay)
+                    .filter(|delay| !delay.is_zero())
+                    .ok_or_else(|| Self::invalid("invalid provider retry delay"))?;
+                FailureRetryAdvice::retry_after(delay)
+            }
+        };
+        let failure = Self {
+            kind: if wire::FailureKind::try_from(value.kind).is_err() {
+                FailureKind::Unsupported
+            } else {
+                FailureKind::from_wire(value.kind)?
+            },
+            code: value.code,
+            message: value.message,
+            retry,
+            field_problems: crate::codec::collect(value.field_problems)?,
+        };
+        failure.validate()?;
+        Ok(failure)
+    }
+}
+
+fn valid_text(value: &str) -> bool {
+    !value.is_empty() && !value.chars().any(char::is_control)
+}
+
+pub(crate) fn validate_field_problem(path: &str, code: &str, message: &str) -> Result<(), Failure> {
+    if !valid_text(path) || !valid_text(code) || !valid_text(message) {
+        return Err(Failure::invalid("invalid provider field problem"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use prost::Message;
+
     use super::*;
 
+    fn failure() -> Failure {
+        let mut failure =
+            Failure::coded(FailureKind::RateLimited, "native_limit", "Try again later");
+        failure.field_problems.push(FieldProblem {
+            path: "account".into(),
+            code: "account_limit".into(),
+            message: "This account is rate limited".into(),
+        });
+        failure
+    }
+
     #[test]
-    fn a_failure_survives_the_wire_with_its_retry_advice() {
+    fn shared_failure_roundtrips_metadata_and_exact_retry_advice() {
         for retry in [
             FailureRetryAdvice::NotRetryable,
             FailureRetryAdvice::Retryable,
-            FailureRetryAdvice::RetryAfter(Duration::from_millis(1250)),
+            FailureRetryAdvice::retry_after(Duration::new(1, 234)),
         ] {
-            let failure = Failure {
-                retry,
-                ..Failure::new(FailureKind::RateLimited, "try again later").with_field_problem(
-                    "access_token",
-                    "limited",
-                    "this token is rate limited",
-                )
-            };
-            let wire = wire::Failure::from(failure.clone());
-            assert_eq!(Failure::try_from(wire).unwrap(), failure);
+            let expected = Failure { retry, ..failure() };
+            let encoded = expected.clone().into_wire().encode_to_vec();
+            let decoded =
+                Failure::from_wire(wire::Failure::decode(encoded.as_slice()).unwrap()).unwrap();
+            assert_eq!(decoded, expected);
+            if retry.delay().is_some() {
+                assert_eq!(decoded.retry_after_milliseconds(), Some(1001));
+            }
         }
     }
 
     #[test]
-    fn a_malformed_failure_is_still_a_failure() {
-        let valid = wire::Failure::from(Failure::new(FailureKind::Internal, "broken"));
-        for failure in [
-            wire::Failure {
-                retry: None,
-                ..valid.clone()
-            },
-            wire::Failure {
+    fn shared_failure_rejects_malformed_metadata_and_retry_advice() {
+        let valid = failure().into_wire();
+        for retry in [
+            None,
+            Some(Retry::RetryAfter(prost_types::Duration::default())),
+            Some(Retry::RetryAfter(prost_types::Duration {
+                seconds: -1,
+                nanos: 0,
+            })),
+            Some(Retry::RetryAfter(prost_types::Duration {
+                seconds: 1,
+                nanos: 1_000_000_000,
+            })),
+            Some(Retry::RetryAfter(prost_types::Duration {
+                seconds: time::MAX_DURATION_SECONDS as i64 + 1,
+                nanos: 0,
+            })),
+        ] {
+            assert!(
+                Failure::from_wire(wire::Failure {
+                    retry,
+                    ..valid.clone()
+                })
+                .is_err()
+            );
+        }
+        assert!(
+            Failure::from_wire(wire::Failure {
                 kind: 0,
                 ..valid.clone()
-            },
-            wire::Failure {
-                retry: Some(Retry::RetryAfter(prost_types::Duration {
-                    seconds: -1,
-                    nanos: 0,
-                })),
+            })
+            .is_err()
+        );
+        assert_eq!(
+            Failure::from_wire(wire::Failure {
+                kind: i32::MAX,
                 ..valid.clone()
-            },
-        ] {
-            let error = Failure::try_from(failure).unwrap_err();
-            assert_eq!(error.kind, FailureKind::InvalidData);
-        }
-        let newer = wire::Failure { kind: 99, ..valid };
-        let failure = Failure::try_from(newer).unwrap();
-        assert_eq!(failure.kind, FailureKind::Unsupported);
+            })
+            .unwrap()
+            .kind,
+            FailureKind::Unsupported
+        );
+        assert!(
+            Failure::from_wire(wire::Failure {
+                code: String::new(),
+                ..valid.clone()
+            })
+            .is_err()
+        );
+        assert!(
+            Failure::from_wire(wire::Failure {
+                field_problems: vec![wire::FieldProblem::default()],
+                ..valid
+            })
+            .is_err()
+        );
+        assert!(
+            failure()
+                .with_retry_after(Duration::MAX)
+                .validate()
+                .is_err()
+        );
     }
 }

@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use trakkin_provider_sdk::ClientError;
+use trakkin_provider_sdk::control::ClientError;
 
 use crate::{
     adapters::contract::AdapterCallError,
@@ -38,8 +38,14 @@ pub enum AdapterProcessError {
     Transport(#[from] tonic::transport::Error),
     #[error("adapter RPC failed: {0}")]
     Rpc(#[source] tonic::Status),
+    #[error("adapter control client configuration is invalid")]
+    InvalidControlConfiguration,
+    #[error("adapter control request {0} failed validation")]
+    InvalidControlRequest(&'static str),
     #[error("adapter could not be killed and reaped before the deadline")]
     ShutdownTimeout,
+    #[error("adapter response failed validation: {0}")]
+    InvalidResponse(&'static str),
     #[error("adapter rejected the request: {0}")]
     Adapter(#[source] Box<AdapterCallError>),
 }
@@ -47,6 +53,8 @@ pub enum AdapterProcessError {
 impl AdapterProcessError {
     pub(super) fn control(operation: &'static str, error: ClientError) -> Self {
         match error {
+            ClientError::Request(_) => Self::InvalidControlRequest(operation),
+            ClientError::Response(_) => Self::InvalidResponse(operation),
             ClientError::Provider(failure) => Self::Adapter(Box::new(failure)),
             ClientError::Transport(status) if timed_out(&status) => Self::RpcTimeout(operation),
             ClientError::Transport(status) => Self::Rpc(status),
@@ -92,11 +100,11 @@ mod tests {
 
     #[test]
     fn timeout_has_retryable_public_details() {
-        let error = AdapterProcessError::RpcTimeout("DescribeConnection").into_application_error();
+        let error = AdapterProcessError::RpcTimeout("ValidateConnection").into_application_error();
         assert_eq!(error.code, ApplicationErrorCode::ProviderUnavailable);
         assert_eq!(error.provider_code(), Some("provider_timeout"));
         assert!(error.retry().is_some_and(|retry| retry.retryable));
-        assert!(!error.message.contains("DescribeConnection"));
+        assert!(!error.message.contains("ValidateConnection"));
     }
 
     #[test]

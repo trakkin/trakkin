@@ -7,6 +7,7 @@ import "trakkin/control/v1/sources.proto";
 
 service ControlService {
   rpc DescribeConnection(DescribeConnectionRequest) returns (DescribeConnectionResponse);
+  rpc ValidateConnection(ValidateConnectionRequest) returns (ValidateConnectionResponse);
   rpc OpenConnection(OpenConnectionRequest) returns (OpenConnectionResponse);
   rpc DiscoverSources(DiscoverSourcesRequest) returns (DiscoverSourcesResponse);
 }

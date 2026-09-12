@@ -37,11 +37,13 @@ pub async fn seed_source(pool: &PgPool, source: Uuid) {
         "INSERT INTO sources (
     id,
     connection_id,
-    source_key,
+    provider_key_namespace,
+    provider_key_value,
     display_name
 ) VALUES (
     $1,
     $2,
+    'fixture',
     $3,
     'Source'
 )

@@ -1,4 +1,4 @@
-use trakkin_provider_sdk::Source as DiscoveredSource;
+use trakkin_provider_sdk::control::model::SourceSnapshot;
 use uuid::Uuid;
 
 use super::{ConnectionPersistenceError, PostgresConnectionRepository, lock_connection};
@@ -26,7 +26,7 @@ ORDER BY display_name, id
     pub async fn record_sources(
         &self,
         connection_id: Uuid,
-        sources: &[DiscoveredSource],
+        sources: &[SourceSnapshot],
     ) -> Result<(), ConnectionPersistenceError> {
         let mut transaction = self.pool.begin().await?;
         lock_connection(&mut transaction, connection_id).await?;
@@ -42,28 +42,42 @@ WHERE id = $1
         .bind(connection_id)
         .execute(&mut *transaction)
         .await?;
-        let keys: Vec<_> = sources.iter().map(|source| source.key.as_str()).collect();
+        let (namespaces, values): (Vec<_>, Vec<_>) = sources
+            .iter()
+            .map(|source| (source.key.namespace.as_str(), source.key.value.as_str()))
+            .unzip();
         sqlx::query(
             "UPDATE sources
 SET removed_at = current_timestamp
-WHERE connection_id = $1 AND source_key <> all($2) AND removed_at IS NULL
+WHERE
+    connection_id = $1
+    AND (provider_key_namespace, provider_key_value) NOT IN (
+        SELECT namespace, value
+        FROM unnest($2::text[], $3::text[]) AS found (namespace, value)
+    )
+    AND removed_at IS NULL
 ",
         )
         .bind(connection_id)
-        .bind(&keys)
+        .bind(&namespaces)
+        .bind(&values)
         .execute(&mut *transaction)
         .await?;
         for source in sources {
             sqlx::query(
-                "INSERT INTO sources (connection_id, source_key, display_name)
-VALUES ($1, $2, $3)
-ON CONFLICT (connection_id, source_key) DO UPDATE SET
+                "INSERT INTO sources (
+    connection_id, provider_key_namespace, provider_key_value, display_name
+)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (connection_id, provider_key_namespace, provider_key_value)
+DO UPDATE SET
     display_name = excluded.display_name,
     removed_at = NULL
 ",
             )
             .bind(connection_id)
-            .bind(&source.key)
+            .bind(&source.key.namespace)
+            .bind(&source.key.value)
             .bind(&source.display_name)
             .execute(&mut *transaction)
             .await?;

@@ -1,7 +1,7 @@
 pub use crate::models::catalog::SourceTarget;
 
 use trakkin_provider_sdk::{
-    ClientError, Failure,
+    common::Failure,
     library::{self as wire, content_address::Location, field, value, write_result::Outcome},
 };
 
@@ -24,7 +24,7 @@ pub struct ItemPage {
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("provider call failed: {0}")]
-    Call(#[from] ClientError),
+    Call(#[from] wire::ClientError),
     #[error("provider session unavailable: {0}")]
     Admission(String),
     #[error("nothing confirms the write: {0}")]
@@ -146,7 +146,7 @@ impl Gateway for ProcessGateway {
         cursor: Option<String>,
     ) -> Result<ItemPage, Error> {
         let (_access, mut client) = self.admit(target).await?;
-        let page = client.list_items(target.key.clone(), cursor).await?;
+        let page = client.list_items(key(target), cursor).await?;
         Ok(ItemPage {
             items: page.items.into_iter().map(Item::from).collect(),
             cursor: page.cursor,
@@ -159,7 +159,7 @@ impl Gateway for ProcessGateway {
         references: Vec<String>,
     ) -> Result<Vec<Item>, Error> {
         let (_access, mut client) = self.admit(target).await?;
-        let items = client.lookup(target.key.clone(), references).await?;
+        let items = client.lookup(key(target), references).await?;
         Ok(items.into_iter().map(Item::from).collect())
     }
 
@@ -170,20 +170,25 @@ impl Gateway for ProcessGateway {
             expected_revision: change.destination.revision().map(str::to_owned),
         };
         let (_access, mut client) = self.admit(target).await?;
-        let result = client.write(target.key.clone(), write).await?;
+        let result = client.write(key(target), write).await?;
         match result.outcome {
             Some(Outcome::Applied(item)) => Ok(WriteOutcome::Applied(item.into())),
             Some(Outcome::Unchanged(item)) => Ok(WriteOutcome::Unchanged(item.into())),
             Some(Outcome::Conflicted(item)) => Ok(WriteOutcome::Conflicted(item.into())),
-            Some(Outcome::Rejected(failure)) => {
-                Err(ClientError::Provider(Failure::try_from(failure).map_err(invalid)?).into())
-            }
+            Some(Outcome::Rejected(failure)) => Err(wire::ClientError::Provider(
+                Failure::try_from(failure).map_err(invalid)?,
+            )
+            .into()),
             Some(Outcome::Uncertain(failure)) => Err(Error::Uncertain(
                 Failure::try_from(failure).map_err(invalid)?,
             )),
             None => Err(Error::Invalid("the write has no result")),
         }
     }
+}
+
+fn key(target: &SourceTarget) -> wire::Key {
+    wire::Key::new(&target.namespace, &target.key)
 }
 
 fn invalid(_: Failure) -> Error {

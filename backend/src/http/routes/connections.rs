@@ -12,6 +12,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
+    adapters::contract::{AdapterSecret, AdapterSecretPatch, AdapterSetting},
     http::{
         dto::{
             catalog::SourceResponse,
@@ -123,8 +124,22 @@ pub(super) async fn create_connection(
             connection_id: crate::random_uuid()?,
             provider_id: payload.provider_id,
             display_name: payload.display_name,
-            settings: payload.settings,
-            secrets: payload.secrets,
+            settings: payload
+                .settings
+                .into_iter()
+                .map(|setting| AdapterSetting {
+                    key: setting.key,
+                    value: setting.value.into(),
+                })
+                .collect(),
+            secrets: payload
+                .secrets
+                .into_iter()
+                .map(|secret| AdapterSecret {
+                    key: secret.key,
+                    value: secret.value.0,
+                })
+                .collect(),
             created_at: OffsetDateTime::now_utc(),
         })
         .await?;
@@ -199,8 +214,8 @@ pub(super) async fn delete_connection(
     put, path = "/api/v1/connections/{connection_id}/configuration",
     tag = "connections",
     summary = "Replace connection settings",
-    description = "Send all settings and only the secrets you want to change. A secret patch with no \
-        value removes that secret.",
+    description = "Send the complete settings list and only the secrets you want to change. A secret \
+        patch with no value removes that secret.",
     params(ConnectionPath),
     request_body = ReconfigureConnectionRequest,
     responses(
@@ -224,8 +239,25 @@ pub(super) async fn reconfigure_connection(
         .connections
         .reconfigure_connection(ReconfigureConnection {
             connection_id: path.connection_id,
-            settings: payload.settings,
-            secret_patches: payload.secret_patches,
+            settings: payload
+                .settings
+                .into_iter()
+                .map(|setting| AdapterSetting {
+                    key: setting.key,
+                    value: setting.value.into(),
+                })
+                .collect(),
+            secret_patches: payload
+                .secret_patches
+                .into_iter()
+                .map(|patch| match patch.value {
+                    Some(value) => AdapterSecretPatch::Set {
+                        key: patch.key,
+                        value: value.0,
+                    },
+                    None => AdapterSecretPatch::Remove { key: patch.key },
+                })
+                .collect(),
             reconfigured_at: OffsetDateTime::now_utc(),
         })
         .await?;
@@ -266,11 +298,12 @@ pub(super) async fn list_connection_sources(
     get, path = "/api/v1/connections/{connection_id}/inspection",
     tag = "connections",
     summary = "Inspect connection settings",
-    description = "Asks the provider which fields it accepts. Configured secrets appear by key only.",
+    description = "Asks the provider which fields it accepts and checks the saved settings. Configured \
+        secrets appear by key only.",
     params(ConnectionPath),
     responses(
-        (status = 200, description = "Configuration fields with their saved values.", body = ConnectionInspectionResponse),
-        (status = 400, description = "The connection ID is invalid.", body = ErrorResponse),
+        (status = 200, description = "Configuration fields and validation problems.", body = ConnectionInspectionResponse),
+        (status = 400, description = "The connection ID or saved configuration is invalid.", body = ErrorResponse),
         (status = 404, description = "The connection was not found.", body = ErrorResponse),
         (
             status = 409,

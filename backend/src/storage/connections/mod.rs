@@ -1,22 +1,27 @@
+mod codec;
 mod error;
 mod secrets;
 mod sources;
 
 pub use error::ConnectionPersistenceError;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
+use serde_json::Value;
 use sqlx::{FromRow, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
+    adapters::contract::AdapterSetting,
     models::catalog::Source,
     services::connections::{
         ConnectionDirectoryEntry, ConnectionStatus, ConnectionSummary, CreateConnection,
         MarkConnectionUnavailable, ReconfigureConnection, RenameConnection, StoredConnection,
+        validate_named_values,
     },
 };
+use codec::{decode_value, encode_value};
 use secrets::{apply_secret_patches, clear_connection_secrets, set_secret};
 
 #[derive(Clone)]
@@ -32,6 +37,12 @@ pub struct PostgresConnectionRepository {
 struct StoredConnectionRow {
     provider_id: String,
     status: String,
+}
+
+#[derive(FromRow)]
+struct SettingRow {
+    setting_key: String,
+    value: Value,
 }
 
 #[derive(FromRow)]
@@ -79,9 +90,7 @@ impl PostgresConnectionRepository {
         &self,
         command: CreateConnection,
     ) -> Result<(), ConnectionPersistenceError> {
-        if command.provider_id.is_empty() || command.display_name.is_empty() {
-            return Err(ConnectionPersistenceError::InvalidConnection);
-        }
+        validate_connection_input(&command)?;
         let mut transaction = self.pool.begin().await?;
         sqlx::query(
             "INSERT INTO connections (
@@ -107,7 +116,7 @@ ON CONFLICT (id) DO UPDATE SET
         .bind(command.connection_id)
         .execute(&mut *transaction)
         .await?;
-        for (key, value) in command.settings {
+        for setting in command.settings {
             sqlx::query(
                 "INSERT INTO connection_settings (
     connection_id, setting_key, value, updated_at
@@ -115,20 +124,20 @@ ON CONFLICT (id) DO UPDATE SET
 ",
             )
             .bind(command.connection_id)
-            .bind(key)
-            .bind(value)
+            .bind(setting.key)
+            .bind(encode_value(setting.value))
             .bind(command.created_at)
             .execute(&mut *transaction)
             .await?;
         }
         clear_connection_secrets(&mut transaction, command.connection_id).await?;
-        for (key, value) in command.secrets {
+        for secret in command.secrets {
             set_secret(
                 &mut transaction,
                 &self.master_key,
                 command.connection_id,
-                key,
-                value,
+                secret.key,
+                secret.value,
                 command.created_at,
             )
             .await?;
@@ -156,14 +165,24 @@ FOR SHARE
             transaction.commit().await?;
             return Ok(None);
         };
-        let settings: BTreeMap<String, String> = sqlx::query_as::<_, (String, String)>(
-            "SELECT setting_key, value FROM connection_settings WHERE connection_id = $1",
+        let settings = sqlx::query_as::<_, SettingRow>(
+            "SELECT setting_key, value
+FROM connection_settings
+WHERE connection_id = $1
+ORDER BY setting_key
+",
         )
         .bind(connection_id)
         .fetch_all(&mut *transaction)
         .await?
         .into_iter()
-        .collect();
+        .map(|row| {
+            Ok(AdapterSetting {
+                key: row.setting_key,
+                value: decode_value(row.value)?,
+            })
+        })
+        .collect::<Result<_, ConnectionPersistenceError>>()?;
         let secrets = self.read_secrets(&mut transaction, connection_id).await?;
         let stored = StoredConnection {
             connection_id,
@@ -310,6 +329,7 @@ RETURNING
         &self,
         command: ReconfigureConnection,
     ) -> Result<ConnectionSummary, ConnectionPersistenceError> {
+        command.validate()?;
         let mut transaction = self.pool.begin().await?;
         lock_connection(&mut transaction, command.connection_id).await?;
         sqlx::query(
@@ -319,7 +339,7 @@ RETURNING
         .bind(command.connection_id)
         .execute(&mut *transaction)
         .await?;
-        for (key, value) in command.settings {
+        for setting in command.settings {
             sqlx::query(
                 "INSERT INTO connection_settings (
     connection_id, setting_key, value, updated_at
@@ -327,8 +347,8 @@ RETURNING
 ",
             )
             .bind(command.connection_id)
-            .bind(key)
-            .bind(value)
+            .bind(setting.key)
+            .bind(encode_value(setting.value))
             .bind(command.reconfigured_at)
             .execute(&mut *transaction)
             .await?;
@@ -360,6 +380,21 @@ RETURNING
         transaction.commit().await?;
         Ok(summary)
     }
+}
+
+fn validate_connection_input(command: &CreateConnection) -> Result<(), ConnectionPersistenceError> {
+    if command.provider_id.is_empty() || command.display_name.is_empty() {
+        return Err(ConnectionPersistenceError::InvalidConnection);
+    }
+    validate_named_values(
+        command.settings.iter().map(|setting| setting.key.as_str()),
+        "setting",
+    )?;
+    validate_named_values(
+        command.secrets.iter().map(|secret| secret.key.as_str()),
+        "secret",
+    )?;
+    Ok(())
 }
 
 impl ConnectionSummaryRow {

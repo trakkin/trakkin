@@ -3,6 +3,7 @@ syntax = "proto3";
 package trakkin.library.v1;
 
 import "trakkin/common/v1/error.proto";
+import "trakkin/common/v1/identity.proto";
 import "trakkin/library/v1/item.proto";
 import "trakkin/library/v1/state.proto";
 
@@ -23,7 +24,7 @@ message WriteResult {
 }
 
 message WriteRequest {
-  string source = 1;
+  trakkin.common.v1.Key source = 1;
   Write write = 2;
 }
 

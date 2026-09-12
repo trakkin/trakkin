@@ -1,6 +1,6 @@
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
-use trakkin_provider_sdk::ClientError;
+use trakkin_provider_sdk::library::ClientError;
 
 use crate::{
     adapters::provider::{

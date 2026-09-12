@@ -3,21 +3,22 @@ syntax = "proto3";
 package trakkin.control.v1;
 
 import "trakkin/common/v1/error.proto";
+import "trakkin/common/v1/identity.proto";
 
-message Source {
-  string key = 1;
+message SourceSnapshot {
+  trakkin.common.v1.Key key = 1;
   string display_name = 2;
-}
-
-message Sources {
-  repeated Source sources = 1;
 }
 
 message DiscoverSourcesRequest {}
 
+message DiscoverSourcesResult {
+  repeated SourceSnapshot sources = 1;
+}
+
 message DiscoverSourcesResponse {
   oneof outcome {
-    Sources result = 1;
+    DiscoverSourcesResult result = 1;
     trakkin.common.v1.Failure failure = 2;
   }
 }

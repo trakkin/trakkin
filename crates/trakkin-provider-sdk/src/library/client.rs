@@ -1,26 +1,38 @@
 use std::time::Duration;
 
-use tonic::transport::Channel;
+use tonic::{Request, transport::Channel};
 
-use super::{Item, ItemPage, Write, WriteResult};
-use crate::{
-    LaunchToken,
-    common::ClientError,
-    wire::{
-        call,
-        trakkin::library::v1::{
-            ListItemsRequest, LookupRequest, WriteRequest,
-            library_service_client::LibraryServiceClient, list_items_response, lookup_response,
-            write_response,
-        },
-    },
-};
+use super::{library_service_client::LibraryServiceClient, *};
+use crate::{LaunchToken, codec::Wire};
+
+#[derive(Debug, thiserror::Error)]
+pub enum ClientError {
+    #[error(transparent)]
+    Provider(#[from] Failure),
+    #[error(transparent)]
+    Transport(#[from] tonic::Status),
+}
 
 #[derive(Clone)]
 pub struct Client {
     client: LibraryServiceClient<Channel>,
     token: LaunchToken,
     timeout: Duration,
+}
+
+macro_rules! call {
+    ($client:ident, $method:ident, $module:ident, $message:expr) => {{
+        use $module::Outcome;
+        let mut request = Request::new($message);
+        $client.token.apply(&mut request);
+        request.set_timeout($client.timeout);
+        let response = $client.client.$method(request).await?.into_inner();
+        match response.outcome {
+            Some(Outcome::Result(value)) => Ok(value),
+            Some(Outcome::Failure(failure)) => Err(Failure::from_wire(failure)?.into()),
+            None => Err(tonic::Status::data_loss("missing library outcome").into()),
+        }
+    }};
 }
 
 impl Client {
@@ -34,9 +46,10 @@ impl Client {
 
     pub async fn list_items(
         &mut self,
-        source: String,
+        source: Key,
         cursor: Option<String>,
-    ) -> Result<ItemPage, ClientError> {
+    ) -> std::result::Result<ItemPage, ClientError> {
+        let source = Some(source);
         call!(
             self,
             list_items,
@@ -47,29 +60,30 @@ impl Client {
 
     pub async fn lookup(
         &mut self,
-        source: String,
+        source: Key,
         references: Vec<String>,
-    ) -> Result<Vec<Item>, ClientError> {
-        let items = call!(
+    ) -> std::result::Result<Vec<Item>, ClientError> {
+        let source = Some(source);
+        let items: std::result::Result<Items, ClientError> = call!(
             self,
             lookup,
             lookup_response,
             LookupRequest { source, references }
-        )?;
-        Ok(items.items)
+        );
+        Ok(items?.items)
     }
 
     pub async fn write(
         &mut self,
-        source: String,
+        source: Key,
         write: Write,
-    ) -> Result<WriteResult, ClientError> {
+    ) -> std::result::Result<WriteResult, ClientError> {
         call!(
             self,
             write,
             write_response,
             WriteRequest {
-                source,
+                source: Some(source),
                 write: Some(write),
             }
         )

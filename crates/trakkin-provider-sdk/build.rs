@@ -5,6 +5,10 @@ use std::{
 
 const BOOTSTRAP_JSON: &str =
     "#[derive(serde::Deserialize, serde::Serialize)]\n#[serde(rename_all = \"camelCase\")]";
+const OWNED_JSON: &str = "#[derive(serde::Deserialize, serde::Serialize)]\n#[serde(rename_all = \"camelCase\", deny_unknown_fields)]";
+const JSON_SCHEMA: &str = "#[cfg_attr(feature = \"schema\", derive(utoipa::ToSchema))]";
+const SCALAR_JSON: &str = r#"#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]"#;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let proto_root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("proto");
@@ -17,10 +21,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut prost_config = tonic_prost_build::Config::new();
     prost_config.protoc_executable(protoc);
 
-    let mut builder = tonic_prost_build::configure().file_descriptor_set_path(descriptor_path);
+    let mut builder = tonic_prost_build::configure()
+        .file_descriptor_set_path(descriptor_path)
+        .type_attribute("trakkin.common.v1.Scalar.value", SCALAR_JSON)
+        .type_attribute("trakkin.common.v1.Scalar.value", JSON_SCHEMA)
+        .type_attribute(
+            "trakkin.common.v1.Scalar.value",
+            r#"#[cfg_attr(feature = "schema", schema(as = ScalarValue, description = "A typed value. Decimals are strings, bytes are hexadecimal and timestamps are Unix milliseconds."))]"#,
+        )
+        .field_attribute(
+            "trakkin.common.v1.Scalar.value.bytes",
+            r#"#[serde(with = "crate::common::hex_bytes")]
+#[cfg_attr(feature = "schema", schema(value_type = String))]"#,
+        );
     for message in ["LaunchRequest", "ReadyMessage"] {
         builder = builder.type_attribute(format!("trakkin.bootstrap.v1.{message}"), BOOTSTRAP_JSON);
     }
+    builder = builder
+        .type_attribute("trakkin.common.v1.Key", OWNED_JSON)
+        .type_attribute("trakkin.common.v1.Key", JSON_SCHEMA)
+        .type_attribute(
+            "trakkin.common.v1.Key",
+            r#"#[derive(Ord, PartialOrd)]
+#[cfg_attr(feature = "schema", schema(description = "A provider key. Compare both the namespace and the value when matching keys."))]"#,
+        );
     builder.compile_with_config(prost_config, &protos, &[proto_root])?;
 
     println!("cargo:rerun-if-changed=proto/trakkin");

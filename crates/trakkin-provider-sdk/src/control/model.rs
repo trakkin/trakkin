@@ -1,0 +1,115 @@
+pub use crate::common::{FailureKind, FieldProblem, Key, ScalarValue};
+
+use super::wire;
+
+macro_rules! record {
+    ($(#[$attr:meta])* $name:ident { $($field:ident: $ty:ty => $codec:ident,)* }) => {
+        #[derive(Clone, Eq, PartialEq)]
+        $(#[$attr])*
+        pub struct $name { $(pub $field: $ty,)* }
+
+        crate::codec::record!($name, wire::$name { $($field: $codec,)* });
+    };
+}
+
+crate::codec::protocol_enum! {
+    wire::ConfigurationValueKind;
+    #[derive(serde::Deserialize, serde::Serialize)]
+    #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+    #[serde(rename_all = "snake_case")]
+    pub enum ConfigurationValueKind { Text, Integer, Decimal, Boolean, Timestamp, Bytes }
+}
+
+record! {
+    #[derive(Debug)]
+    ConfigurationOption {
+        value: ScalarValue => message,
+        display_name: String => same,
+    }
+}
+
+record! {
+    #[derive(Debug)]
+    ConfigurationField {
+        key: String => same,
+        display_name: String => same,
+        value_kind: ConfigurationValueKind => scalar,
+        required: bool => same,
+        secret: bool => same,
+        options: Vec<ConfigurationOption> => many,
+        default_value: Option<ScalarValue> => optional,
+        placeholder: String => same,
+        options_only: bool => same,
+    }
+}
+
+record! {
+    ConfigurationValue {
+        key: String => same,
+        value: ScalarValue => message,
+    }
+}
+
+record! {
+    SecretValue {
+        key: String => same,
+        value: Vec<u8> => same,
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ConnectionConfiguration {
+    pub settings: Vec<ConfigurationValue>,
+    pub secrets: Vec<SecretValue>,
+}
+
+record! {
+    #[derive(Debug)]
+    SourceSnapshot {
+        key: Key => message,
+        display_name: String => same,
+    }
+}
+
+record! {
+    #[derive(Debug)]
+    DiscoverSourcesResult {
+        sources: Vec<SourceSnapshot> => many,
+    }
+}
+
+impl ConfigurationField {
+    pub fn new(
+        key: impl Into<String>,
+        display_name: impl Into<String>,
+        value_kind: ConfigurationValueKind,
+    ) -> Self {
+        Self {
+            key: key.into(),
+            display_name: display_name.into(),
+            value_kind,
+            required: false,
+            secret: false,
+            options: Vec::new(),
+            default_value: None,
+            placeholder: String::new(),
+            options_only: false,
+        }
+    }
+}
+
+impl std::fmt::Debug for ConfigurationValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConfigurationValue")
+            .field("key", &self.key)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for SecretValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SecretValue")
+            .field("key", &self.key)
+            .finish_non_exhaustive()
+    }
+}

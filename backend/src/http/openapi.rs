@@ -5,11 +5,13 @@ use crate::{
     http::{
         dto::{
             connections::{
-                AdapterConfigurationFieldResponse, ConnectionInspectionResponse,
-                ConnectionResponse, CreateConnectionRequest, ReconfigureConnectionRequest,
-                RenameConnectionRequest,
+                AdapterConfigurationFieldResponse, AdapterConfigurationOptionResponse,
+                AdapterSecretPatchRequest, AdapterSecretRequest, AdapterSettingRequest,
+                AdapterSettingResponse, ConnectionInspectionResponse, ConnectionResponse,
+                CreateConnectionRequest, ReconfigureConnectionRequest, RenameConnectionRequest,
             },
             providers::ProviderResponse,
+            value::ScalarValueDto,
         },
         error::{ErrorResponse, FieldProblemResponse, RetryAfterResponse},
         routes::{connections, mappings, providers, sources, sync},
@@ -59,10 +61,16 @@ use crate::{
         FieldProblemResponse,
         CreateConnectionRequest,
         RenameConnectionRequest,
+        AdapterSettingRequest,
+        AdapterSettingResponse,
+        AdapterSecretRequest,
         ReconfigureConnectionRequest,
+        AdapterSecretPatchRequest,
+        ScalarValueDto,
         ConnectionResponse,
         ConnectionInspectionResponse,
         AdapterConfigurationFieldResponse,
+        AdapterConfigurationOptionResponse,
         RetryAfterResponse,
         ProviderResponse,
         ConnectionDiscovery
@@ -126,7 +134,13 @@ mod tests {
     fn documents_exact_scalar_encodings() {
         let document = serde_json::to_value(super::openapi()).unwrap();
         let schemas = &document["components"]["schemas"];
-        assert_eq!(schemas["Signed64"]["type"], "string");
-        assert!(schemas["Signed64"]["pattern"].is_string());
+        for name in ["Signed64", "HexBytes"] {
+            assert_eq!(schemas[name]["type"], "string");
+            assert!(schemas[name]["pattern"].is_string());
+        }
+        assert_eq!(
+            schemas["AdapterSecretRequest"]["properties"]["value"]["$ref"],
+            "#/components/schemas/HexBytes"
+        );
     }
 }

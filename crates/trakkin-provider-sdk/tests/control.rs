@@ -1,0 +1,351 @@
+use std::{
+    future::pending,
+    io::{self, Write},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+
+use tokio::{
+    sync::{Notify, oneshot},
+    task::JoinHandle,
+};
+use tonic::{Code, Request, transport::Channel};
+use trakkin_provider_sdk::{
+    BOOTSTRAP_VERSION, LaunchRequest, LaunchToken, ServeError,
+    control::{
+        self, Client, ClientError, ControlResult, Failure, FailureRetryAdvice, ProviderControl,
+        ValidationError, model::*,
+    },
+    library, parse_ready_message, serve_provider,
+    wire::trakkin::control::v1 as control_wire,
+};
+
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Default)]
+struct State {
+    validate_calls: AtomicUsize,
+    started: Notify,
+    cancelled: Notify,
+}
+
+struct NotifyOnDrop<'a>(&'a Notify);
+
+struct Fixture(Arc<State>);
+
+struct ReadyWriter {
+    ready: Option<oneshot::Sender<Vec<u8>>>,
+    bytes: Vec<u8>,
+}
+
+struct Running {
+    channel: Channel,
+    token: LaunchToken,
+    state: Arc<State>,
+    task: JoinHandle<Result<(), ServeError>>,
+}
+
+impl Drop for NotifyOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.notify_one();
+    }
+}
+
+#[control::async_trait]
+impl library::LibraryProvider for Fixture {
+    async fn list_items(
+        &self,
+        source: Key,
+        cursor: Option<String>,
+    ) -> ControlResult<library::ItemPage> {
+        assert_eq!(source, Key::new("fixture", "source"));
+        assert!(cursor.is_none());
+        Ok(library::ItemPage {
+            items: vec![episode()],
+            cursor: None,
+        })
+    }
+
+    async fn write(
+        &self,
+        source: Key,
+        write: library::Write,
+    ) -> ControlResult<library::WriteResult> {
+        assert_eq!(source, Key::new("fixture", "source"));
+        assert_eq!(write.item, episode().key);
+        Ok(library::WriteResult::unchanged(episode()))
+    }
+}
+
+fn episode() -> library::Item {
+    library::Item {
+        key: "episode/1".into(),
+        title: "First episode".into(),
+        addresses: vec![library::ContentAddress::reference("fixture://episode/1")],
+        state: Some(library::State {
+            fields: vec![library::FieldValue::completed(true)],
+            revision: None,
+        }),
+        ..Default::default()
+    }
+}
+
+fn configuration(server: &str) -> ConnectionConfiguration {
+    ConnectionConfiguration {
+        settings: vec![ConfigurationValue {
+            key: "server".into(),
+            value: ScalarValue::Text(server.into()),
+        }],
+        ..Default::default()
+    }
+}
+
+fn failure() -> Failure {
+    Failure {
+        kind: FailureKind::RateLimited,
+        code: "native_rate_limit".into(),
+        message: "Try again later".into(),
+        retry: FailureRetryAdvice::retry_after(Duration::new(2, 3)),
+        field_problems: vec![FieldProblem {
+            path: "method".into(),
+            code: "busy".into(),
+            message: "This method is busy".into(),
+        }],
+    }
+}
+
+#[control::async_trait]
+impl ProviderControl for Fixture {
+    async fn validate_connection(
+        &self,
+        configuration: ConnectionConfiguration,
+    ) -> ControlResult<Vec<FieldProblem>> {
+        self.0.validate_calls.fetch_add(1, Ordering::SeqCst);
+        match configuration.settings.first().map(|setting| &setting.value) {
+            Some(ScalarValue::Text(mode)) if mode == "blocked" => {
+                let _cancelled = NotifyOnDrop(&self.0.cancelled);
+                self.0.started.notify_one();
+                pending().await
+            }
+            Some(ScalarValue::Text(mode)) if mode == "limited" => Err(failure()),
+            _ => {
+                assert_eq!(configuration.secrets[0].value, vec![0, 128, 255]);
+                Ok(failure().field_problems)
+            }
+        }
+    }
+
+    async fn open_connection(&self, _: ConnectionConfiguration) -> ControlResult<()> {
+        Ok(())
+    }
+
+    async fn discover_sources(&self) -> ControlResult<DiscoverSourcesResult> {
+        Ok(DiscoverSourcesResult {
+            sources: vec![SourceSnapshot {
+                key: Key::new("fixture", "source"),
+                display_name: "Fixture source".into(),
+            }],
+        })
+    }
+}
+
+impl Write for ReadyWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.bytes.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.ready
+            .take()
+            .unwrap()
+            .send(std::mem::take(&mut self.bytes))
+            .unwrap();
+        Ok(())
+    }
+}
+
+impl Running {
+    async fn start() -> Self {
+        let launch = LaunchRequest {
+            bootstrap_version: BOOTSTRAP_VERSION,
+            process_instance_id: "control-fixture".into(),
+            bind_address: "127.0.0.1:0".into(),
+            launch_token: "fixture-token".into(),
+        };
+        let (ready_tx, ready_rx) = oneshot::channel();
+        let state = Arc::new(State::default());
+        let task = tokio::spawn({
+            let launch = launch.clone();
+            let state = state.clone();
+            async move {
+                serve_provider(
+                    &launch,
+                    Fixture(state),
+                    ReadyWriter {
+                        ready: Some(ready_tx),
+                        bytes: Vec::new(),
+                    },
+                )
+                .await
+            }
+        });
+        let ready = tokio::time::timeout(TIMEOUT, ready_rx)
+            .await
+            .unwrap()
+            .unwrap();
+        let (_, address) = parse_ready_message(&ready, &launch).unwrap();
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect_timeout(TIMEOUT)
+            .connect()
+            .await
+            .unwrap();
+        Self {
+            channel,
+            token: LaunchToken::new(&launch.launch_token).unwrap(),
+            state,
+            task,
+        }
+    }
+
+    fn client(&self) -> Client {
+        Client::new(self.channel.clone(), self.token.clone(), TIMEOUT).unwrap()
+    }
+
+    fn request<T>(&self, value: T) -> Request<T> {
+        let mut request = Request::new(value);
+        self.token.apply(&mut request);
+        request.set_timeout(TIMEOUT);
+        request
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+#[tokio::test]
+async fn provider_control_shares_bootstrap_and_typed_boundaries() {
+    let running = Running::start().await;
+    let mut client = running.client();
+    let mut unauthorized = Client::new(
+        running.channel.clone(),
+        LaunchToken::new("wrong-token").unwrap(),
+        TIMEOUT,
+    )
+    .unwrap();
+    assert!(
+        matches!(unauthorized.describe_connection().await, Err(ClientError::Transport(error)) if error.code() == Code::Unauthenticated)
+    );
+
+    let rejected = client.validate_connection(configuration("limited")).await;
+    assert!(matches!(rejected, Err(ClientError::Provider(found)) if found == failure()));
+    assert_eq!(
+        client
+            .validate_connection(ConnectionConfiguration {
+                settings: Vec::new(),
+                secrets: vec![SecretValue {
+                    key: "token".into(),
+                    value: vec![0, 128, 255]
+                }]
+            })
+            .await
+            .unwrap(),
+        failure().field_problems
+    );
+}
+
+#[tokio::test]
+async fn control_rejects_bad_requests_and_results() {
+    let running = Running::start().await;
+    let mut raw =
+        control_wire::control_service_client::ControlServiceClient::new(running.channel.clone());
+    let malformed = raw
+        .validate_connection(running.request(control_wire::ValidateConnectionRequest {
+            settings: vec![control_wire::ConfigurationValue {
+                key: "value".into(),
+                value: Some(trakkin_provider_sdk::wire::trakkin::common::v1::Scalar::default()),
+            }],
+            ..Default::default()
+        }))
+        .await
+        .unwrap_err();
+    assert_eq!(malformed.code(), Code::InvalidArgument);
+    assert_eq!(running.state.validate_calls.load(Ordering::SeqCst), 0);
+    let mut client = running.client();
+    let setting = ConfigurationValue {
+        key: "server".into(),
+        value: ScalarValue::Text("example".into()),
+    };
+    assert!(matches!(
+        client
+            .open_connection(ConnectionConfiguration {
+                settings: vec![setting.clone(), setting],
+                secrets: Vec::new(),
+            })
+            .await,
+        Err(ClientError::Request(ValidationError::Duplicate(
+            "configuration key"
+        )))
+    ));
+    let malformed = raw
+        .open_connection(running.request(control_wire::OpenConnectionRequest {
+            settings: vec![control_wire::ConfigurationValue::default()],
+            ..Default::default()
+        }))
+        .await
+        .unwrap_err();
+    assert_eq!(malformed.code(), Code::InvalidArgument);
+    let oversized = client
+        .validate_connection(configuration(&"x".repeat(4 * 1024 * 1024)))
+        .await;
+    assert!(matches!(oversized, Err(ClientError::Request(_))));
+    assert_eq!(running.state.validate_calls.load(Ordering::SeqCst), 0);
+
+    client
+        .open_connection(ConnectionConfiguration::default())
+        .await
+        .unwrap();
+    let discovered = client.discover_sources().await.unwrap();
+    assert_eq!(discovered.sources[0].key, Key::new("fixture", "source"));
+}
+
+#[tokio::test]
+async fn dropping_control_client_call_cancels_dispatched_provider_future() {
+    let running = Running::start().await;
+    let mut client = running.client();
+    let call =
+        tokio::spawn(async move { client.validate_connection(configuration("blocked")).await });
+    tokio::time::timeout(TIMEOUT, running.state.started.notified())
+        .await
+        .unwrap();
+    call.abort();
+    assert!(call.await.unwrap_err().is_cancelled());
+    tokio::time::timeout(TIMEOUT, running.state.cancelled.notified())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn library_calls_share_the_provider_connection() {
+    let running = Running::start().await;
+    let mut client = library::Client::new(running.channel.clone(), running.token.clone(), TIMEOUT);
+    let source = Key::new("fixture", "source");
+    let page = client.list_items(source.clone(), None).await.unwrap();
+    assert!(page.cursor.is_none());
+    assert_eq!(page.items, [episode()]);
+    let write = library::Write {
+        item: episode().key,
+        fields: vec![library::FieldValue::completed(true)],
+        expected_revision: None,
+    };
+    assert_eq!(
+        client.write(source, write).await.unwrap(),
+        library::WriteResult::unchanged(episode())
+    );
+}

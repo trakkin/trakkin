@@ -1,10 +1,9 @@
-use std::collections::BTreeMap;
-
-use trakkin_provider_sdk::{ClientError, ConfigurationValue, Source};
+use trakkin_provider_sdk::control::ClientError;
 
 use super::{AdapterProcessError, process::ProviderProcess};
 use crate::adapters::contract::{
-    AdapterConnectionDescription, AdapterOperationResult, AdapterSession,
+    AdapterConfiguration, AdapterConnectionDescription, AdapterConnectionValidation,
+    AdapterOperationResult, AdapterSession, DiscoveredAdapterSources,
 };
 
 pub struct AdapterProcess {
@@ -47,23 +46,32 @@ impl AdapterSession for AdapterProcess {
         Box::pin(async move { outcome("DescribeConnection", client.describe_connection().await) })
     }
 
+    async fn validate_connection(
+        &mut self,
+        configuration: AdapterConfiguration,
+    ) -> Result<AdapterOperationResult<AdapterConnectionValidation>, Self::Error> {
+        outcome(
+            "ValidateConnection",
+            self.process
+                .client()
+                .validate_connection(configuration)
+                .await,
+        )
+    }
+
     async fn open_connection(
         &mut self,
-        settings: BTreeMap<String, String>,
+        configuration: AdapterConfiguration,
     ) -> Result<AdapterOperationResult<()>, Self::Error> {
-        let settings = settings
-            .into_iter()
-            .map(|(key, value)| ConfigurationValue { key, value })
-            .collect();
         outcome(
             "OpenConnection",
-            self.process.client().open_connection(settings).await,
+            self.process.client().open_connection(configuration).await,
         )
     }
 
     async fn discover_sources(
         &mut self,
-    ) -> Result<AdapterOperationResult<Vec<Source>>, Self::Error> {
+    ) -> Result<AdapterOperationResult<DiscoveredAdapterSources>, Self::Error> {
         outcome(
             "DiscoverSources",
             self.process.client().discover_sources().await,

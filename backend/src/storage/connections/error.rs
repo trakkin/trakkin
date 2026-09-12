@@ -1,6 +1,9 @@
 use thiserror::Error;
 
-use crate::error::{ApplicationError, ApplicationErrorCode, IntoApplicationError};
+use crate::{
+    error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
+    services::connections::ConnectionConfigurationError,
+};
 
 #[derive(Debug, Error)]
 pub enum ConnectionPersistenceError {
@@ -8,6 +11,12 @@ pub enum ConnectionPersistenceError {
     ConnectionNotFound,
     #[error("connection configuration is invalid")]
     InvalidConnection,
+    #[error("connection {0} key is empty")]
+    EmptyKey(&'static str),
+    #[error("connection {0} key is duplicated")]
+    DuplicateKey(&'static str),
+    #[error("stored connection setting is invalid")]
+    InvalidSettingValue,
     #[error("secret encryption failed")]
     Encryption,
     #[error("secret decryption failed")]
@@ -22,6 +31,15 @@ pub enum ConnectionPersistenceError {
     Database(#[from] sqlx::Error),
 }
 
+impl From<ConnectionConfigurationError> for ConnectionPersistenceError {
+    fn from(error: ConnectionConfigurationError) -> Self {
+        match error {
+            ConnectionConfigurationError::EmptyKey(resource) => Self::EmptyKey(resource),
+            ConnectionConfigurationError::DuplicateKey(resource) => Self::DuplicateKey(resource),
+        }
+    }
+}
+
 impl IntoApplicationError for ConnectionPersistenceError {
     fn into_application_error(self) -> ApplicationError {
         match self {
@@ -29,11 +47,14 @@ impl IntoApplicationError for ConnectionPersistenceError {
                 ApplicationErrorCode::ConnectionNotFound,
                 "connection was not found",
             ),
-            Self::InvalidConnection => ApplicationError::new(
-                ApplicationErrorCode::InvalidRequest,
-                "connection configuration is invalid",
-            ),
-            Self::Encryption
+            Self::InvalidConnection | Self::EmptyKey(_) | Self::DuplicateKey(_) => {
+                ApplicationError::new(
+                    ApplicationErrorCode::InvalidRequest,
+                    "connection configuration is invalid",
+                )
+            }
+            Self::InvalidSettingValue
+            | Self::Encryption
             | Self::Decryption
             | Self::InvalidNonceLength
             | Self::UnsupportedEncryptionVersion(_)

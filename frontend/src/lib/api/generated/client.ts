@@ -1,13 +1,112 @@
 import { generatedFetch } from "../client.ts";
 /**
+ * Canonical base-10 integer string from -9223372036854775808 to 9223372036854775807.
+ * @pattern ^(0|-?[1-9][0-9]{0,18})$
+ */
+export type Signed64 = string;
+
+/**
+ * Bytes encoded as lowercase hexadecimal, two digits per byte.
+ * @pattern ^([0-9a-f]{2})*$
+ */
+export type HexBytes = string;
+
+/**
+ * A typed configuration value. Send integers and Unix millisecond timestamps as decimal strings. Send bytes as lowercase hex.
+ */
+export type ScalarValueDto =
+  | {
+      kind: "boolean";
+      value: boolean;
+    }
+  | {
+      kind: "integer";
+      value: Signed64;
+    }
+  | {
+      kind: "decimal";
+      value: string;
+    }
+  | {
+      kind: "text";
+      value: string;
+    }
+  | {
+      kind: "bytes";
+      value: HexBytes;
+    }
+  | {
+      kind: "timestampMilliseconds";
+      value: Signed64;
+    };
+
+/**
+ * A suggested value. Display the label but submit the typed value.
+ */
+export interface AdapterConfigurationOptionResponse {
+  displayName: string;
+  value: ScalarValueDto;
+}
+
+/**
+ * The input type expected by the provider. For `timestamp`, use the `timestampMilliseconds` scalar variant.
+ */
+export type AdapterValueKindResponse = (typeof AdapterValueKindResponse)[keyof typeof AdapterValueKindResponse];
+
+export const AdapterValueKindResponse = {
+  text: "text",
+  integer: "integer",
+  decimal: "decimal",
+  boolean: "boolean",
+  timestamp: "timestamp",
+  bytes: "bytes",
+} as const;
+
+/**
  * A provider-defined configuration field.
  */
 export interface AdapterConfigurationFieldResponse {
+  defaultValue?: null | ScalarValueDto;
   displayName: string;
   key: string;
+  options: AdapterConfigurationOptionResponse[];
+  optionsOnly: boolean;
   placeholder: string;
   required: boolean;
   secret: boolean;
+  valueKind: AdapterValueKindResponse;
+}
+
+/**
+ * Set one secret by supplying `value`. Omit `value` or send `null` to remove the secret.
+ */
+export interface AdapterSecretPatchRequest {
+  key: string;
+  value?: null | HexBytes;
+}
+
+/**
+ * A secret field and its raw bytes, encoded as lowercase hex.
+ */
+export interface AdapterSecretRequest {
+  key: string;
+  value: HexBytes;
+}
+
+/**
+ * A field key and a typed value matching the provider's field definition.
+ */
+export interface AdapterSettingRequest {
+  key: string;
+  value: ScalarValueDto;
+}
+
+/**
+ * A saved, non-secret configuration value.
+ */
+export interface AdapterSettingResponse {
+  key: string;
+  value: ScalarValueDto;
 }
 
 export interface AddMappingSourceRequest {
@@ -66,15 +165,23 @@ export interface ConnectionDiscovery {
   terminal: boolean;
 }
 
-export type ConnectionInspectionResponseSettings = { [key: string]: string };
+/**
+ * A validation problem with one request field.
+ */
+export interface FieldProblemResponse {
+  code: string;
+  message: string;
+  path: string;
+}
 
 /**
  * The configuration reported by the installed provider.
  */
 export interface ConnectionInspectionResponse {
   configuredSecretKeys: string[];
+  fieldProblems: FieldProblemResponse[];
   fields: AdapterConfigurationFieldResponse[];
-  settings: ConnectionInspectionResponseSettings;
+  settings: AdapterSettingResponse[];
 }
 
 export interface Contributor {
@@ -83,23 +190,13 @@ export interface Contributor {
 }
 
 /**
- * Initial credentials by field key.
- */
-export type CreateConnectionRequestSecrets = { [key: string]: string };
-
-/**
- * Non-secret configuration values by field key.
- */
-export type CreateConnectionRequestSettings = { [key: string]: string };
-
-/**
  * The provider and initial configuration for a connection.
  */
 export interface CreateConnectionRequest {
   displayName: string;
   providerId: string;
-  secrets: CreateConnectionRequestSecrets;
-  settings: CreateConnectionRequestSettings;
+  secrets: AdapterSecretRequest[];
+  settings: AdapterSettingRequest[];
 }
 
 export interface Extent {
@@ -142,21 +239,6 @@ export interface ItemResponse {
 export type EntryResponse = ItemResponse & {
   children: number;
 };
-
-/**
- * A validation problem with one request field.
- */
-export interface FieldProblemResponse {
-  code: string;
-  message: string;
-  path: string;
-}
-
-/**
- * Canonical base-10 integer string from -9223372036854775808 to 9223372036854775807.
- * @pattern ^(0|-?[1-9][0-9]{0,18})$
- */
-export type Signed64 = string;
 
 /**
  * A relative delay. Add the nanoseconds to the whole seconds.
@@ -243,21 +325,11 @@ export interface ProviderResponse {
 }
 
 /**
- * Send `null` to remove a secret. Omit its key to leave the stored secret unchanged.
- */
-export type ReconfigureConnectionRequestSecretPatches = { [key: string]: string | null };
-
-/**
- * Include every non-secret setting you want to keep.
- */
-export type ReconfigureConnectionRequestSettings = { [key: string]: string };
-
-/**
  * Replaces the non-secret settings and patches named secrets.
  */
 export interface ReconfigureConnectionRequest {
-  secretPatches: ReconfigureConnectionRequestSecretPatches;
-  settings: ReconfigureConnectionRequestSettings;
+  secretPatches: AdapterSecretPatchRequest[];
+  settings: AdapterSettingRequest[];
 }
 
 /**
@@ -446,7 +518,7 @@ export const getReconfigureConnectionUrl = (connectionId: string) => {
 };
 
 /**
- * Send all settings and only the secrets you want to change. A secret patch with no value removes that secret.
+ * Send the complete settings list and only the secrets you want to change. A secret patch with no value removes that secret.
  * @summary Replace connection settings
  */
 export const reconfigureConnection = async (
@@ -509,7 +581,7 @@ export const getInspectConnectionUrl = (connectionId: string) => {
 };
 
 /**
- * Asks the provider which fields it accepts. Configured secrets appear by key only.
+ * Asks the provider which fields it accepts and checks the saved settings. Configured secrets appear by key only.
  * @summary Inspect connection settings
  */
 export const inspectConnection = async (

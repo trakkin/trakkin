@@ -5,28 +5,37 @@ mod service;
 pub use coordinator::ConnectionCoordinator;
 pub use service::ConnectionService;
 
-use std::collections::BTreeMap;
+use std::collections::HashSet;
 
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::{adapters::contract::AdapterConnectionDescription, models::catalog::Source};
+use crate::{
+    adapters::contract::{
+        AdapterConfiguration, AdapterConnectionDescription, AdapterConnectionValidation,
+        AdapterSecret, AdapterSecretPatch, AdapterSetting,
+    },
+    error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
+    models::catalog::Source,
+};
 
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CreateConnection {
     pub connection_id: Uuid,
     pub provider_id: String,
     pub display_name: String,
-    pub settings: BTreeMap<String, String>,
-    pub secrets: BTreeMap<String, String>,
+    pub settings: Vec<AdapterSetting>,
+    pub secrets: Vec<AdapterSecret>,
     pub created_at: OffsetDateTime,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StoredConnection {
     pub connection_id: Uuid,
     pub provider_id: String,
     pub status: ConnectionStatus,
-    pub settings: BTreeMap<String, String>,
-    pub secrets: BTreeMap<String, String>,
+    pub settings: Vec<AdapterSetting>,
+    pub secrets: Vec<AdapterSecret>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -53,11 +62,20 @@ pub struct RenameConnection {
     pub renamed_at: OffsetDateTime,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReconfigureConnection {
     pub connection_id: Uuid,
-    pub settings: BTreeMap<String, String>,
-    pub secret_patches: BTreeMap<String, Option<String>>,
+    pub settings: Vec<AdapterSetting>,
+    pub secret_patches: Vec<AdapterSecretPatch>,
     pub reconfigured_at: OffsetDateTime,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum ConnectionConfigurationError {
+    #[error("connection {0} key is empty")]
+    EmptyKey(&'static str),
+    #[error("connection {0} key is duplicated")]
+    DuplicateKey(&'static str),
 }
 
 pub struct ConnectionDirectoryEntry {
@@ -86,7 +104,8 @@ pub struct InspectConnection {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConnectionInspection {
     pub description: AdapterConnectionDescription,
-    pub settings: BTreeMap<String, String>,
+    pub validation: AdapterConnectionValidation,
+    pub settings: Vec<AdapterSetting>,
     pub configured_secret_keys: Vec<String>,
 }
 
@@ -98,10 +117,48 @@ pub struct OpenedConnection {
 }
 
 impl StoredConnection {
-    pub(crate) fn configuration(&self) -> BTreeMap<String, String> {
-        let settings = self.settings.iter().chain(&self.secrets);
-        settings
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect()
+    pub(crate) fn configuration(&self) -> AdapterConfiguration {
+        AdapterConfiguration {
+            settings: self.settings.clone(),
+            secrets: self.secrets.clone(),
+        }
+    }
+}
+
+impl IntoApplicationError for ConnectionConfigurationError {
+    fn into_application_error(self) -> ApplicationError {
+        ApplicationError::new(
+            ApplicationErrorCode::InvalidRequest,
+            "connection configuration is invalid",
+        )
+    }
+}
+
+pub fn validate_named_values<'a>(
+    values: impl IntoIterator<Item = &'a str>,
+    resource: &'static str,
+) -> Result<(), ConnectionConfigurationError> {
+    let mut seen = HashSet::new();
+    for value in values {
+        if value.is_empty() {
+            return Err(ConnectionConfigurationError::EmptyKey(resource));
+        }
+        if !seen.insert(value) {
+            return Err(ConnectionConfigurationError::DuplicateKey(resource));
+        }
+    }
+    Ok(())
+}
+
+impl ReconfigureConnection {
+    pub fn validate(&self) -> Result<(), ConnectionConfigurationError> {
+        validate_named_values(
+            self.settings.iter().map(|setting| setting.key.as_str()),
+            "setting",
+        )?;
+        validate_named_values(
+            self.secret_patches.iter().map(|patch| patch.key()),
+            "secret patch",
+        )
     }
 }
