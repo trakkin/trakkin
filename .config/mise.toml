@@ -31,7 +31,11 @@ CARGO_TARGET_DIR = "{{config_root}}/target"
 
 [tasks.check]
 description = "Run all project checks"
-depends = [":check:config", "//...:check"]
+depends = [":check:config", "//backend:check", "//crates:check", "//frontend:check"]
+
+[tasks."check:api"]
+description = "Verify the generated client and policy against Rust"
+run = { task = "//frontend:check:api" }
 
 [tasks."check:config"]
 description = "Check configuration formatting"
@@ -41,9 +45,17 @@ run = { task = ":format:config", args = ["--check"] }
 description = "Check formatting across all projects"
 depends = [":check:config", "//...:check:format"]
 
+[tasks.clean]
+description = "Remove build output and generated files"
+depends = ["//...:clean"]
+
 [tasks.dev]
 description = "Run the backend and frontend development servers"
 depends = ["//backend:dev", "//frontend:dev"]
+
+[tasks.fix]
+description = "Apply lint fixes across the project"
+run = [{ task = "//backend:fix" }, { task = "//crates:fix" }, { task = "//frontend:fix" }]
 
 [tasks.format]
 description = "Format the project"
@@ -58,6 +70,14 @@ run = [
 description = "Format configuration files"
 run = 'oxfmt "**/*.{toml,yaml,yml,json,jsonc,code-workspace}"'
 
+[tasks.generate]
+description = "Regenerate the frontend API client and sync policy"
+run = { task = ":generate:api" }
+
+[tasks."generate:api"]
+description = "Generate the Rust-derived client and policy"
+run = { task = "//frontend:generate:api" }
+
 [tasks.setup]
 description = "Install dependencies and Git hooks"
 depends = [":setup:hooks", "//...:setup"]
@@ -68,7 +88,7 @@ run = "lefthook install"
 
 [tasks.test]
 description = "Run the full test suite"
-depends = ["//...:test"]
+run = [{ task = "//backend:test" }, { task = "//crates:test" }, { task = "//frontend:test" }]
 
 [tasks.update]
 description = "Update project tools and dependencies"

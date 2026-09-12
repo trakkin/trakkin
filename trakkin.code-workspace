@@ -86,12 +86,16 @@
       "editor.defaultFormatter": "rust-lang.rust-analyzer",
       "editor.tabSize": 4,
     },
+    "editor.codeActionsOnSave": {
+      "source.fixAll.oxc": "explicit",
+    },
     "editor.formatOnSave": true,
     "editor.insertSpaces": true,
     "editor.tabSize": 2,
     "files.associations": {
       "*.css": "tailwindcss",
     },
+    "git.detectWorktrees": true,
     "rust-analyzer.check.command": "clippy",
     "rust-analyzer.linkedProjects": [
       "${workspaceFolder}/backend/Cargo.toml",
@@ -101,6 +105,10 @@
       "${workspaceFolder}/../trakkin-providers/providers/plex/Cargo.toml",
     ],
     "svelte.enable-ts-plugin": true,
+    "tailwindCSS.lint.cssConflict": "error",
+    "tailwindCSS.lint.deprecatedAtRule": "warning",
+    "tailwindCSS.lint.suggestCanonicalClasses": "warning",
+    "tailwindCSS.validate": true,
     "typescript.preferences.importModuleSpecifier": "non-relative",
   },
   "tasks": {
@@ -155,6 +163,17 @@
             "regexp": "^(.+):(\\d+):(\\d+): (.+)$",
           },
         },
+        "type": "process",
+      },
+      {
+        "args": ["run", "//frontend:build"],
+        "command": "mise",
+        "group": "build",
+        "label": "Build: Frontend",
+        "options": {
+          "cwd": "${workspaceFolder:trakkin}",
+        },
+        "problemMatcher": [],
         "type": "process",
       },
       {

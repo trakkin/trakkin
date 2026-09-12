@@ -9,6 +9,9 @@ run = "cargo fmt --check"
 description = "Lint PostgreSQL migrations"
 run = "sqruff lint migrations"
 
+[tasks.clean]
+run = "cargo clean"
+
 [tasks.dev]
 description = "Restart the backend when Rust inputs change"
 env = { TRAKKIN_APP_PROVIDER_DIR = "../../trakkin-providers/target/debug" }
@@ -22,6 +25,12 @@ watchexec --restart --stop-signal SIGTERM \
 [tasks."export:api"]
 description = "Export the OpenAPI document"
 run = "cargo run --locked --quiet --bin export_openapi"
+
+[tasks.fix]
+run = ["cargo clippy --fix --locked --all-targets --all-features --allow-dirty", { task = ":fix:sql" }]
+
+[tasks."fix:sql"]
+run = "sqruff fix migrations"
 
 [tasks.format]
 run = "cargo fmt"
