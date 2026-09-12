@@ -4,10 +4,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::error::{ApplicationError, ApplicationErrorCode};
+use crate::models::providers::ProviderLaunchError;
 
 const EXECUTABLE_PREFIX: &str = "trakkin-provider-";
 
+#[derive(Clone)]
 pub struct Providers {
     directory: PathBuf,
 }
@@ -38,12 +39,9 @@ impl Providers {
         Ok(providers)
     }
 
-    pub(crate) fn executable(&self, id: &str) -> Result<PathBuf, ApplicationError> {
+    pub(crate) fn executable(&self, id: &str) -> Result<PathBuf, ProviderLaunchError> {
         if !self.list()?.iter().any(|provider| provider == id) {
-            return Err(ApplicationError::new(
-                ApplicationErrorCode::ProviderNotFound,
-                format!("provider `{id}` is not installed"),
-            ));
+            return Err(ProviderLaunchError::NotInstalled(id.to_owned()));
         }
         Ok(self.directory.join(format!("{EXECUTABLE_PREFIX}{id}")))
     }
@@ -52,4 +50,36 @@ impl Providers {
 fn is_executable(path: &Path) -> bool {
     fs::metadata(path)
         .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn executables_with_the_provider_prefix_are_installed() {
+        let directory = tempfile::tempdir().unwrap();
+        let providers = Providers::new(directory.path().join("missing"));
+        assert!(providers.list().unwrap().is_empty());
+        for (name, mode) in [
+            ("trakkin-provider-shelf", 0o755),
+            ("trakkin-provider-catalog", 0o755),
+            ("trakkin-provider-catalog.d", 0o644),
+            ("another-program", 0o755),
+        ] {
+            let path = directory.path().join(name);
+            fs::write(&path, "").unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let providers = Providers::new(directory.path().to_owned());
+        assert_eq!(providers.list().unwrap(), ["catalog", "shelf"]);
+        assert_eq!(
+            providers.executable("shelf").unwrap(),
+            directory.path().join("trakkin-provider-shelf")
+        );
+        assert!(matches!(
+            providers.executable("../shelf"),
+            Err(ProviderLaunchError::NotInstalled(_))
+        ));
+    }
 }

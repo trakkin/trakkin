@@ -1,0 +1,222 @@
+use uuid::Uuid;
+
+use super::{
+    ConnectionDirectoryEntry, ConnectionSummary, CreateConnection, ReconfigureConnection,
+    RenameConnection,
+};
+use crate::{
+    adapters::{provider::AdapterProcess, sessions::ProcessSessionRegistry},
+    error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
+    models::catalog::Source,
+    services::providers::Providers,
+    storage::connections::PostgresConnectionRepository,
+};
+
+pub struct ConnectionService {
+    connections: PostgresConnectionRepository,
+    sessions: ProcessSessionRegistry<AdapterProcess>,
+    providers: Providers,
+}
+
+impl ConnectionService {
+    pub fn new(
+        connections: PostgresConnectionRepository,
+        sessions: ProcessSessionRegistry<AdapterProcess>,
+        providers: Providers,
+    ) -> Self {
+        Self {
+            connections,
+            sessions,
+            providers,
+        }
+    }
+
+    pub async fn create_connection(
+        &self,
+        command: CreateConnection,
+    ) -> Result<ConnectionSummary, ApplicationError> {
+        let connection_id = command.connection_id;
+        let provider_id = command.provider_id.clone();
+        let setting_count = command.settings.len();
+        let secret_count = command.secrets.len();
+        self.providers
+            .executable(&command.provider_id)
+            .map_err(IntoApplicationError::into_application_error)?;
+        self.connections
+            .store_connection(command)
+            .await
+            .map_err(IntoApplicationError::into_application_error)?;
+        let connection = self
+            .connections
+            .get_connection_summary(connection_id)
+            .await
+            .map_err(IntoApplicationError::into_application_error)?
+            .ok_or_else(|| {
+                ApplicationError::new(
+                    ApplicationErrorCode::Internal,
+                    "stored connection could not be loaded",
+                )
+            })?;
+        tracing::info!(
+            event.name = "connection.created",
+            connection.id = %connection_id,
+            provider.id = %provider_id,
+            setting_count,
+            secret_count,
+            status = ?connection.status,
+            "connection created"
+        );
+        Ok(connection)
+    }
+
+    pub async fn directory(&self) -> Result<Vec<ConnectionDirectoryEntry>, ApplicationError> {
+        self.connections
+            .directory()
+            .await
+            .map_err(IntoApplicationError::into_application_error)
+    }
+
+    pub async fn rename_connection(
+        &self,
+        command: RenameConnection,
+    ) -> Result<ConnectionSummary, ApplicationError> {
+        let connection_id = command.connection_id;
+        let connection = self
+            .connections
+            .rename_connection(command)
+            .await
+            .map_err(IntoApplicationError::into_application_error)?;
+        tracing::info!(event.name = "connection.renamed", connection.id = %connection_id, "Connection renamed");
+        Ok(connection)
+    }
+
+    pub async fn reconfigure_connection(
+        &self,
+        command: ReconfigureConnection,
+    ) -> Result<ConnectionSummary, ApplicationError> {
+        let connection_id = command.connection_id;
+        let setting_count = command.settings.len();
+        let secret_patch_count = command.secret_patches.len();
+        let transition = self
+            .sessions
+            .transition(connection_id)
+            .await
+            .map_err(IntoApplicationError::into_application_error)?;
+        transition
+            .retire()
+            .await
+            .map_err(IntoApplicationError::into_application_error)?;
+        let connection = self
+            .connections
+            .reconfigure_connection(command)
+            .await
+            .map_err(IntoApplicationError::into_application_error)?;
+        tracing::info!(
+            event.name = "connection.reconfigured",
+            connection.id = %connection_id,
+            setting_count,
+            secret_patch_count,
+            status = ?connection.status,
+            "connection reconfigured"
+        );
+        Ok(connection)
+    }
+
+    pub async fn sources(&self, connection_id: Uuid) -> Result<Vec<Source>, ApplicationError> {
+        self.connections
+            .list_sources(connection_id)
+            .await
+            .map_err(IntoApplicationError::into_application_error)
+    }
+
+    pub async fn delete_connection(&self, connection_id: Uuid) -> Result<(), ApplicationError> {
+        let transition = self
+            .sessions
+            .transition(connection_id)
+            .await
+            .map_err(IntoApplicationError::into_application_error)?;
+        self.connections
+            .require_connection(connection_id)
+            .await
+            .map_err(IntoApplicationError::into_application_error)?;
+        transition
+            .retire()
+            .await
+            .map_err(IntoApplicationError::into_application_error)?;
+        self.connections
+            .delete_connection(connection_id)
+            .await
+            .map_err(IntoApplicationError::into_application_error)?;
+        tracing::info!(event.name = "connection.deleted", connection.id = %connection_id, "connection deleted");
+        Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "embedded-database"))]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use time::OffsetDateTime;
+
+    use super::{super::ConnectionStatus, *};
+    use crate::storage::{connections::ConnectionMasterKey, database::DatabaseRuntime};
+
+    #[tokio::test]
+    async fn reconfiguration_waits_for_admitted_connection_reads() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = DatabaseRuntime::start(directory.path()).await.unwrap();
+        let pool = database.pool();
+        let connection = Uuid::new_v4();
+        let at = OffsetDateTime::now_utc();
+        let repository =
+            PostgresConnectionRepository::new(pool.clone(), ConnectionMasterKey::new([7; 32]));
+        repository
+            .store_connection(CreateConnection {
+                connection_id: connection,
+                provider_id: "fixture".into(),
+                display_name: "Fixture".into(),
+                settings: BTreeMap::new(),
+                secrets: BTreeMap::new(),
+                created_at: at,
+            })
+            .await
+            .unwrap();
+        sqlx::query("UPDATE connections SET status = 'ready' WHERE id = $1\n")
+            .bind(connection)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let sessions = ProcessSessionRegistry::for_scope(pool.clone());
+        let service = ConnectionService::new(
+            repository.clone(),
+            sessions.clone(),
+            Providers::new(directory.path().join("providers")),
+        );
+        let work = sessions.read(connection).await.unwrap();
+        let reconfigure = service.reconfigure_connection(ReconfigureConnection {
+            connection_id: connection,
+            settings: BTreeMap::new(),
+            secret_patches: BTreeMap::new(),
+            reconfigured_at: at,
+        });
+        tokio::pin!(reconfigure);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(50), &mut reconfigure)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            repository
+                .get_connection_summary(connection)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            ConnectionStatus::Ready
+        );
+        assert!(sessions.read(Uuid::new_v4()).await.is_ok());
+        drop(work);
+        assert_eq!(reconfigure.await.unwrap().status, ConnectionStatus::Pending);
+        database.shutdown().await.unwrap();
+    }
+}

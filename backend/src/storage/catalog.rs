@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
-    models::catalog::{Item, Source},
+    models::catalog::{Item, Source, SourceTarget},
 };
 
 const MAX_PAGE_SIZE: u32 = 100;
@@ -24,6 +24,8 @@ pub enum CatalogError {
     SourceNotFound,
     #[error("item does not exist")]
     ItemNotFound,
+    #[error("library is unavailable")]
+    Unavailable,
     #[error("{0} has not been read yet")]
     NotScanned(String),
     #[error("{0}")]
@@ -92,6 +94,7 @@ impl From<CatalogError> for ApplicationError {
             }
             CatalogError::SourceNotFound => ApplicationErrorCode::SourceNotFound,
             CatalogError::ItemNotFound => ApplicationErrorCode::ItemNotFound,
+            CatalogError::Unavailable => ApplicationErrorCode::ConnectionUnavailable,
             CatalogError::NotScanned(_) => ApplicationErrorCode::SourceNotScanned,
             CatalogError::Invalid(_) => ApplicationErrorCode::InvalidRequest,
         };
@@ -107,7 +110,7 @@ impl CatalogStore {
     pub async fn source(&self, id: Uuid) -> Result<Source, CatalogError> {
         sqlx::query_as(
             r#"
-SELECT id, connection_id, source_key, display_name
+SELECT id, connection_id, display_name
 FROM sources
 WHERE id = $1 AND removed_at IS NULL
 "#,
@@ -116,6 +119,26 @@ WHERE id = $1 AND removed_at IS NULL
         .fetch_optional(&self.0)
         .await?
         .ok_or(CatalogError::SourceNotFound)
+    }
+
+    pub async fn target(&self, source: Uuid) -> Result<SourceTarget, CatalogError> {
+        sqlx::query_as(
+            r#"
+SELECT
+    s.id, c.id AS connection, c.provider_id AS provider,
+    s.source_key AS key, c.execution_revision AS revision
+FROM sources s
+JOIN connections c ON c.id = s.connection_id
+WHERE
+    s.id = $1
+    AND s.removed_at IS NULL
+    AND c.status = 'ready'
+"#,
+        )
+        .bind(source)
+        .fetch_optional(&self.0)
+        .await?
+        .ok_or(CatalogError::Unavailable)
     }
 
     pub async fn browse(&self, source: Uuid, browse: Browse) -> Result<Page, CatalogError> {
@@ -246,14 +269,16 @@ ORDER BY sort_order, title, item_key
         Ok(items.into_iter().map(|Json(item)| item).collect())
     }
 
-    pub async fn schedule_scans(&self) -> Result<(), CatalogError> {
-        sqlx::query(
+    pub async fn schedule_scans(&self) -> Result<bool, CatalogError> {
+        let queued = sqlx::query(
             r#"
 INSERT INTO catalog_scans (source_id, status)
 SELECT source.id, 'queued' AS status
 FROM sources source
+JOIN connections connection ON connection.id = source.connection_id
 WHERE
     source.removed_at IS NULL
+    AND connection.status = 'ready'
     AND NOT EXISTS (
         SELECT 1
         FROM catalog_scans scan
@@ -266,7 +291,7 @@ ON CONFLICT DO NOTHING
         )
         .execute(&self.0)
         .await?;
-        Ok(())
+        Ok(queued.rows_affected() > 0)
     }
 
     pub async fn queue(&self, source: Uuid) -> Result<Scan, CatalogError> {

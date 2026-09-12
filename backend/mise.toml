@@ -39,7 +39,7 @@ run = "cargo fmt"
 run = "cargo fetch --locked"
 
 [tasks.test]
-run = "cargo test --locked --all-features"
+run = "cargo test --locked --all-targets --all-features"
 
 [tasks.update]
 run = "cargo upgrade --incompatible allow --pinned allow"

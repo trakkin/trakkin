@@ -1,30 +1,10 @@
 use serde::Serialize;
-use trakkin_provider_sdk::ConfigurationField;
 use utoipa::ToSchema;
 
-#[derive(Serialize, ToSchema)]
-pub(in crate::http) struct ProviderResponse {
-    pub(in crate::http) id: String,
-}
-
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub(in crate::http) struct ConfigurationFieldResponse {
-    key: String,
-    display_name: String,
-    required: bool,
-    secret: bool,
-    placeholder: String,
-}
-
-impl From<ConfigurationField> for ConfigurationFieldResponse {
-    fn from(field: ConfigurationField) -> Self {
-        Self {
-            key: field.key,
-            display_name: field.display_name,
-            required: field.required,
-            secret: field.secret,
-            placeholder: field.placeholder,
-        }
-    }
+#[schema(description = "A provider found in the provider folder.")]
+pub struct ProviderResponse {
+    #[doc = "Name of the executable without its `trakkin-provider-` prefix."]
+    pub provider_id: String,
 }

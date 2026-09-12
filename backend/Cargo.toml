@@ -10,22 +10,26 @@ license = "Apache-2.0"
 publish = false
 autotests = false
 
-[[example]]
-name = "trakkin-provider-fixture"
-path = "tests/fixtures/provider.rs"
+[[test]]
+name = "connection_acquisition_http"
+path = "tests/http/connections.rs"
 
 [[test]]
-name = "api"
-path = "tests/api/main.rs"
-required-features = ["embedded-database"]
+name = "connection_discovery"
+path = "tests/workers/discovery.rs"
 
 [[test]]
 name = "host_runtime"
 path = "tests/runtime/host.rs"
 
+[[test]]
+name = "host_startup"
+path = "tests/runtime/startup.rs"
+
 [dependencies]
 axum = "0.8.9"
 chacha20poly1305 = "0.11.0"
+futures-util = { version = "0.3.34", default-features = false, features = ["async-await", "async-await-macro", "std"] }
 getrandom = { version = "0.4.3", features = ["std"] }
 hex = "0.4.3"
 num-rational = { version = "0.4.2", features = ["num-bigint"] }
@@ -51,7 +55,7 @@ sqlx = { version = "0.9.0", default-features = false, features = [
 ] }
 tempfile = "3.27.0"
 thiserror = "2.0.20"
-time = { version = "0.3.55", default-features = false, features = ["formatting", "serde", "std"] }
+time = { version = "0.3.55", default-features = false, features = ["formatting", "parsing", "serde", "std"] }
 tokio = { version = "1.53.1", features = [
   "io-util",
   "macros",
@@ -62,9 +66,11 @@ tokio = { version = "1.53.1", features = [
   "sync",
   "time",
 ] }
+tokio-util = "0.7.19"
 tonic = "0.14.6"
 tracing = "0.1.44"
 tracing-subscriber = "0.3.23"
+trait-variant = "0.1.3"
 trakkin-mappings-corpus = { path = "../crates/trakkin-mappings-corpus" }
 trakkin-mappings-language = { path = "../crates/trakkin-mappings-language" }
 trakkin-provider-sdk = { path = "../crates/trakkin-provider-sdk" }
@@ -72,14 +78,9 @@ utoipa = { version = "5.5.0", features = ["time", "uuid"] }
 uuid = { version = "1.25.0", features = ["serde", "v4"] }
 
 [dev-dependencies]
-http-body-util = "0.1.5"
 reqwest = { version = "0.13.4", default-features = false, features = ["rustls"] }
-tokio = { version = "1.53.1", features = ["test-util"] }
-toml = "1.1.2"
-tower = { version = "0.5.3", features = ["util"] }
 trakkin-fixtures = { path = "../crates/trakkin-fixtures" }
 trakkin-mappings-corpus = { path = "../crates/trakkin-mappings-corpus", features = ["testing"] }
-trakkin-provider-sdk = { path = "../crates/trakkin-provider-sdk", features = ["process"] }
 
 [build-dependencies]
 flate2 = { version = "1.1.9", optional = true }

@@ -1,6 +1,7 @@
 <script lang="ts">
 import { getErrorMessage } from "$/lib/api/client";
 import {
+  createConnection,
   deleteConnection,
   listConnections,
   listProviders,
@@ -13,7 +14,6 @@ import { onMount } from "svelte";
 
 let connections = $state.raw<ConnectionResponse[]>();
 let providers = $state.raw<ProviderResponse[]>([]);
-let adding = $state("");
 let editing = $state("");
 let error = $state("");
 
@@ -28,6 +28,16 @@ async function refresh() {
   }
 }
 
+async function add(providerId: string) {
+  try {
+    const { id } = await createConnection({ providerId, displayName: providerId, settings: {}, secrets: {} });
+    await refresh();
+    editing = id;
+  } catch (cause) {
+    error = getErrorMessage(cause, "The connection could not be added");
+  }
+}
+
 async function remove({ id, displayName }: ConnectionResponse) {
   if (!confirm(`Remove ${displayName}? Its settings are deleted too.`)) return;
   try {
@@ -39,7 +49,6 @@ async function remove({ id, displayName }: ConnectionResponse) {
 }
 
 async function saved() {
-  adding = "";
   editing = "";
   await refresh();
 }
@@ -73,7 +82,6 @@ async function saved() {
               {#if editing === connection.id}
                 <div class="mt-3">
                   <ConnectionForm
-                    provider={connection.providerId}
                     {connection}
                     onsaved={saved}
                   />
@@ -90,22 +98,13 @@ async function saved() {
         <SectionHeading>Add a connection</SectionHeading>
         {#if providers.length}
           <div class="flex flex-wrap gap-2">
-            {#each providers as { id } (id)}
-              <Button
-                aria-pressed={adding === id}
-                onclick={() => (adding = id)}>{id}</Button
-              >
+            {#each providers as { providerId } (providerId)}
+              <Button onclick={() => add(providerId)}>{providerId}</Button>
             {/each}
           </div>
         {:else}
           <p class="text-text-muted">No providers are installed.</p>
         {/if}
-        {#key adding}
-          {#if adding}<ConnectionForm
-              provider={adding}
-              onsaved={saved}
-            />{/if}
-        {/key}
       </section>
     </div>
   {:else if !error}

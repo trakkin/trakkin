@@ -1,16 +1,17 @@
 mod planner;
 
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
-use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::sync::{Plan, PolicySettings, Route, WriteOutcome},
-    services::{connections::ConnectionService, mappings::MappingService},
+    services::{
+        catalog::{CatalogService, provider_error},
+        mappings::MappingService,
+    },
     storage::{
-        catalog::CatalogStore,
         policies::{Policy, PolicyStore},
         sync::{Run, SyncStore, SyncStoreError, Write, WriteStatus},
     },
@@ -25,9 +26,7 @@ const FIRST_RETRY: Duration = Duration::from_secs(15);
 pub struct SyncService {
     pub policies: PolicyStore,
     pub store: SyncStore,
-    pub(crate) wake: Arc<Notify>,
-    catalog: CatalogStore,
-    connections: Arc<ConnectionService>,
+    catalog: CatalogService,
     mappings: MappingService,
 }
 
@@ -35,16 +34,13 @@ impl SyncService {
     pub fn new(
         policies: PolicyStore,
         store: SyncStore,
-        catalog: CatalogStore,
-        connections: Arc<ConnectionService>,
+        catalog: CatalogService,
         mappings: MappingService,
     ) -> Self {
         Self {
             policies,
             store,
-            wake: Arc::default(),
             catalog,
-            connections,
             mappings,
         }
     }
@@ -68,15 +64,7 @@ impl SyncService {
 
     pub async fn start(&self, policy: Uuid) -> Result<Run, ApplicationError> {
         let policy = self.policies.policy(policy).await?;
-        let run = self.store.create(policy.id).await?;
-        self.wake.notify_one();
-        Ok(run)
-    }
-
-    pub async fn apply(&self, run: Uuid) -> Result<Run, ApplicationError> {
-        let run = self.store.apply(run).await?;
-        self.wake.notify_one();
-        Ok(run)
+        Ok(self.store.create(policy.id).await?)
     }
 
     pub async fn work(&self) -> Result<bool, ApplicationError> {
@@ -124,49 +112,45 @@ impl SyncService {
         &self,
         mut settings: PolicySettings,
     ) -> Result<PolicySettings, ApplicationError> {
+        let invalid =
+            |message| ApplicationError::new(ApplicationErrorCode::InvalidRequest, message);
         settings.display_name = settings.display_name.trim().to_owned();
         if settings.display_name.is_empty() {
-            return Err(ApplicationError::new(
-                ApplicationErrorCode::InvalidRequest,
-                "the policy needs a name",
-            ));
+            return Err(invalid("the policy needs a name"));
         }
         if settings.interval_minutes.is_some_and(|minutes| minutes < 1) {
-            return Err(ApplicationError::new(
-                ApplicationErrorCode::InvalidRequest,
-                "the interval is too short",
-            ));
+            return Err(invalid("the interval is too short"));
         }
         let Route {
             source,
             destination,
         } = settings.route;
         if source == destination {
-            return Err(ApplicationError::new(
-                ApplicationErrorCode::InvalidRequest,
-                "a library cannot be synchronized with itself",
-            ));
+            return Err(invalid("a library cannot be synchronized with itself"));
         }
         for source in [source, destination] {
-            self.catalog.source(source).await?;
+            self.catalog.store.source(source).await?;
         }
         Ok(settings)
     }
 
     async fn plan(&self, route: Route) -> Result<Plan, ApplicationError> {
         let mappings = self.mappings.load().await?;
-        let source = self.catalog.source(route.source).await?;
-        let destination = self.catalog.source(route.destination).await?;
-        let items = self.catalog.items(&source).await?;
-        let mut destinations = self.catalog.items(&destination).await?;
+        let source = self.catalog.store.source(route.source).await?;
+        let destination = self.catalog.store.source(route.destination).await?;
+        let items = self.catalog.store.items(&source).await?;
+        let mut destinations = self.catalog.store.items(&destination).await?;
 
         let watched = Watched::new(&items, &mappings);
         let references = watched.missing_references(&destinations);
         if !references.is_empty() {
+            let target = self.catalog.store.target(destination.id).await?;
             let found = self
-                .connections
-                .lookup(destination.connection_id, destination.key, references)
-                .await?;
+                .catalog
+                .gateway
+                .lookup(&target, references)
+                .await
+                .map_err(provider_error)?;
             destinations.extend(found);
         }
         Ok(watched.plan(&destinations))
@@ -174,19 +158,21 @@ impl SyncService {
 
     async fn write(&self, write: &Write) -> Result<WriteStatus, ApplicationError> {
         let run = self.store.run(write.run_id).await?;
-        let destination = self.catalog.source(run.route.destination).await?;
+        let target = self.catalog.store.target(run.route.destination).await?;
         let mut change = write.change.clone();
         for _ in 0..MAXIMUM_CONFLICTS {
             let outcome = self
-                .connections
-                .write(destination.connection_id, destination.key.clone(), &change)
-                .await?;
+                .catalog
+                .gateway
+                .write(&target, &change)
+                .await
+                .map_err(provider_error)?;
             let (item, status) = match outcome {
                 WriteOutcome::Applied(item) => (item, Some(WriteStatus::Applied)),
                 WriteOutcome::Unchanged(item) => (item, Some(WriteStatus::Unchanged)),
                 WriteOutcome::Conflicted(item) => (item, None),
             };
-            self.catalog.record(destination.id, &item).await?;
+            self.catalog.store.record(target.id, &item).await?;
             if let Some(status) = status {
                 return Ok(status);
             }
@@ -205,13 +191,22 @@ impl SyncService {
 }
 
 fn retry_delay(error: &ApplicationError, attempts: i32) -> Option<Duration> {
-    if attempts >= MAXIMUM_ATTEMPTS || !error.is_temporary() {
+    let advice = error.retry();
+    let temporary = advice.map_or(
+        error.code == ApplicationErrorCode::ProviderUnavailable,
+        |advice| advice.retryable,
+    );
+    if attempts >= MAXIMUM_ATTEMPTS || !temporary {
         return None;
     }
     let exponent = attempts.saturating_sub(1).unsigned_abs();
-    Some(
-        error
-            .retry_after()
-            .unwrap_or(FIRST_RETRY * 2_u32.pow(exponent)),
-    )
+    Some(advice.and_then(|advice| advice.after.as_ref()).map_or(
+        FIRST_RETRY * 2_u32.pow(exponent),
+        |after| {
+            Duration::new(
+                after.seconds.unsigned_abs(),
+                after.nanoseconds.unsigned_abs(),
+            )
+        },
+    ))
 }

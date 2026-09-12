@@ -1,11 +1,8 @@
 import { generatedFetch } from "../client.ts";
-export interface AddMappingSourceRequest {
-  branch: string;
-  displayName: string;
-  repository: string;
-}
-
-export interface ConfigurationFieldResponse {
+/**
+ * A provider-defined configuration field.
+ */
+export interface AdapterConfigurationFieldResponse {
   displayName: string;
   key: string;
   placeholder: string;
@@ -13,18 +10,71 @@ export interface ConfigurationFieldResponse {
   secret: boolean;
 }
 
-export type ConnectionConfigurationResponseSettings = { [key: string]: string };
-
-export interface ConnectionConfigurationResponse {
-  fields: ConfigurationFieldResponse[];
-  settings: ConnectionConfigurationResponseSettings;
+export interface AddMappingSourceRequest {
+  branch: string;
+  displayName: string;
+  repository: string;
 }
 
+/**
+ * `pending` means setup is incomplete. A `ready` connection can be used to discover libraries.
+ */
+export type ConnectionStatusResponse = (typeof ConnectionStatusResponse)[keyof typeof ConnectionStatusResponse];
+
+export const ConnectionStatusResponse = {
+  pending: "pending",
+  ready: "ready",
+  unavailable: "unavailable",
+} as const;
+
+/**
+ * A provider configuration. Secret values are never returned.
+ */
 export interface ConnectionResponse {
   createdAt: string;
   displayName: string;
   id: string;
   providerId: string;
+  status: ConnectionStatusResponse;
+  updatedAt: string;
+}
+
+export interface SourceResponse {
+  connectionId: string;
+  displayName: string;
+  id: string;
+}
+
+/**
+ * A connection and the libraries found during discovery.
+ */
+export type ConnectionDirectoryResponse = ConnectionResponse & {
+  sources: SourceResponse[];
+};
+
+/**
+ * The latest background discovery job for a connection. Its timestamps are Unix milliseconds.
+ */
+export interface ConnectionDiscovery {
+  connectionId: string;
+  createdAt: number;
+  error?: string | null;
+  finishedAt?: number | null;
+  id: string;
+  startedAt?: number | null;
+  status: string;
+  terminal: boolean;
+}
+
+export type ConnectionInspectionResponseSettings = { [key: string]: string };
+
+/**
+ * The configuration reported by the installed provider.
+ */
+export interface ConnectionInspectionResponse {
+  configuredSecretKeys: string[];
+  fields: AdapterConfigurationFieldResponse[];
+  settings: ConnectionInspectionResponseSettings;
 }
 
 export interface Contributor {
@@ -32,11 +82,23 @@ export interface Contributor {
   title: string;
 }
 
+/**
+ * Initial credentials by field key.
+ */
+export type CreateConnectionRequestSecrets = { [key: string]: string };
+
+/**
+ * Non-secret configuration values by field key.
+ */
 export type CreateConnectionRequestSettings = { [key: string]: string };
 
+/**
+ * The provider and initial configuration for a connection.
+ */
 export interface CreateConnectionRequest {
   displayName: string;
   providerId: string;
+  secrets: CreateConnectionRequestSecrets;
   settings: CreateConnectionRequestSettings;
 }
 
@@ -173,16 +235,34 @@ export interface PolicyResponse {
   source: LibraryResponse;
 }
 
+/**
+ * A provider found in the provider folder.
+ */
 export interface ProviderResponse {
-  id: string;
+  providerId: string;
 }
 
+/**
+ * Send `null` to remove a secret. Omit its key to leave the stored secret unchanged.
+ */
+export type ReconfigureConnectionRequestSecretPatches = { [key: string]: string | null };
+
+/**
+ * Include every non-secret setting you want to keep.
+ */
 export type ReconfigureConnectionRequestSettings = { [key: string]: string };
 
+/**
+ * Replaces the non-secret settings and patches named secrets.
+ */
 export interface ReconfigureConnectionRequest {
+  secretPatches: ReconfigureConnectionRequestSecretPatches;
   settings: ReconfigureConnectionRequestSettings;
 }
 
+/**
+ * The new display name.
+ */
 export interface RenameConnectionRequest {
   displayName: string;
 }
@@ -235,12 +315,6 @@ export interface ScanResponse {
   status: ScanStatus;
 }
 
-export interface SourceResponse {
-  connectionId: string;
-  displayName: string;
-  id: string;
-}
-
 export interface Unmatched {
   count: number;
   key: string;
@@ -284,12 +358,13 @@ export const getListConnectionsUrl = () => {
 };
 
 /**
- * @summary List connections
+ * Reads the last discovery results. To check for new libraries, start source discovery on the connection.
+ * @summary List connections and their libraries
  */
 export const listConnections = async (
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<ConnectionResponse[]> => {
-  return generatedFetch<ConnectionResponse[]>(getListConnectionsUrl(), {
+): Promise<ConnectionDirectoryResponse[]> => {
+  return generatedFetch<ConnectionDirectoryResponse[]>(getListConnectionsUrl(), {
     ...options,
     method: "GET",
   });
@@ -300,7 +375,8 @@ export const getCreateConnectionUrl = () => {
 };
 
 /**
- * @summary Add a connection
+ * Use the ID of an installed provider. Creating the connection stores its configuration. To find out which settings it accepts, inspect the new connection.
+ * @summary Create a connection
  */
 export const createConnection = async (
   createConnectionRequest: CreateConnectionRequest,
@@ -320,29 +396,34 @@ export const createConnection = async (
   });
 };
 
-export const getDeleteConnectionUrl = (id: string) => {
-  return `/api/v1/connections/${encodeURIComponent(String(id))}`;
+export const getDeleteConnectionUrl = (connectionId: string) => {
+  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}`;
 };
 
 /**
+ * Deletes the connection with its credentials, its libraries and the policies that use them. The provider account keeps its data.
  * @summary Remove a connection
  */
-export const deleteConnection = async (id: string, options?: Parameters<typeof generatedFetch>[1]): Promise<void> => {
-  return generatedFetch<void>(getDeleteConnectionUrl(id), {
+export const deleteConnection = async (
+  connectionId: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<void> => {
+  return generatedFetch<void>(getDeleteConnectionUrl(connectionId), {
     ...options,
     method: "DELETE",
   });
 };
 
-export const getRenameConnectionUrl = (id: string) => {
-  return `/api/v1/connections/${encodeURIComponent(String(id))}`;
+export const getRenameConnectionUrl = (connectionId: string) => {
+  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}`;
 };
 
 /**
+ * Changes the display name in Trakkin. The provider account and its libraries keep their names.
  * @summary Rename a connection
  */
 export const renameConnection = async (
-  id: string,
+  connectionId: string,
   renameConnectionRequest: RenameConnectionRequest,
   options?: Parameters<typeof generatedFetch>[1],
 ): Promise<ConnectionResponse> => {
@@ -352,7 +433,7 @@ export const renameConnection = async (
     if (Array.isArray(h)) return Object.fromEntries(h);
     return h;
   };
-  return generatedFetch<ConnectionResponse>(getRenameConnectionUrl(id), {
+  return generatedFetch<ConnectionResponse>(getRenameConnectionUrl(connectionId), {
     ...options,
     method: "PATCH",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
@@ -360,42 +441,26 @@ export const renameConnection = async (
   });
 };
 
-export const getGetConfigurationUrl = (id: string) => {
-  return `/api/v1/connections/${encodeURIComponent(String(id))}/configuration`;
+export const getReconfigureConnectionUrl = (connectionId: string) => {
+  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/configuration`;
 };
 
 /**
- * @summary Read the settings of a connection
- */
-export const getConfiguration = async (
-  id: string,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<ConnectionConfigurationResponse> => {
-  return generatedFetch<ConnectionConfigurationResponse>(getGetConfigurationUrl(id), {
-    ...options,
-    method: "GET",
-  });
-};
-
-export const getReconfigureConnectionUrl = (id: string) => {
-  return `/api/v1/connections/${encodeURIComponent(String(id))}/configuration`;
-};
-
-/**
- * @summary Change the settings of a connection
+ * Send all settings and only the secrets you want to change. A secret patch with no value removes that secret.
+ * @summary Replace connection settings
  */
 export const reconfigureConnection = async (
-  id: string,
+  connectionId: string,
   reconfigureConnectionRequest: ReconfigureConnectionRequest,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<void> => {
+): Promise<ConnectionResponse> => {
   const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
     if (!h) return {};
     if (h instanceof Headers) return Object.fromEntries(h.entries());
     if (Array.isArray(h)) return Object.fromEntries(h);
     return h;
   };
-  return generatedFetch<void>(getReconfigureConnectionUrl(id), {
+  return generatedFetch<ConnectionResponse>(getReconfigureConnectionUrl(connectionId), {
     ...options,
     method: "PUT",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
@@ -403,35 +468,73 @@ export const reconfigureConnection = async (
   });
 };
 
-export const getDiscoverSourcesUrl = (id: string) => {
-  return `/api/v1/connections/${encodeURIComponent(String(id))}/discovery`;
+export const getGetSourceDiscoveryUrl = (connectionId: string) => {
+  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/discovery`;
 };
 
 /**
- * @summary Look for new libraries
+ * Poll until `terminal` is true, then fetch the connection's sources to see the results.
+ * @summary Check source discovery
  */
-export const discoverSources = async (
-  id: string,
+export const getSourceDiscovery = async (
+  connectionId: string,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<SourceResponse[]> => {
-  return generatedFetch<SourceResponse[]>(getDiscoverSourcesUrl(id), {
+): Promise<null | ConnectionDiscovery> => {
+  return generatedFetch<null | ConnectionDiscovery>(getGetSourceDiscoveryUrl(connectionId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getStartSourceDiscoveryUrl = (connectionId: string) => {
+  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/discovery`;
+};
+
+/**
+ * Queues a check for libraries. If a check is already in progress, Trakkin returns that job instead of starting another.
+ * @summary Discover libraries on a connection
+ */
+export const startSourceDiscovery = async (
+  connectionId: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ConnectionDiscovery> => {
+  return generatedFetch<ConnectionDiscovery>(getStartSourceDiscoveryUrl(connectionId), {
     ...options,
     method: "POST",
   });
 };
 
-export const getListSourcesUrl = (id: string) => {
-  return `/api/v1/connections/${encodeURIComponent(String(id))}/sources`;
+export const getInspectConnectionUrl = (connectionId: string) => {
+  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/inspection`;
 };
 
 /**
- * @summary List the libraries of a connection
+ * Asks the provider which fields it accepts. Configured secrets appear by key only.
+ * @summary Inspect connection settings
  */
-export const listSources = async (
-  id: string,
+export const inspectConnection = async (
+  connectionId: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ConnectionInspectionResponse> => {
+  return generatedFetch<ConnectionInspectionResponse>(getInspectConnectionUrl(connectionId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListConnectionSourcesUrl = (connectionId: string) => {
+  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/sources`;
+};
+
+/**
+ * Use the source IDs from this list to select libraries for scanning or synchronization. This request does not run discovery.
+ * @summary List discovered libraries
+ */
+export const listConnectionSources = async (
+  connectionId: string,
   options?: Parameters<typeof generatedFetch>[1],
 ): Promise<SourceResponse[]> => {
-  return generatedFetch<SourceResponse[]>(getListSourcesUrl(id), {
+  return generatedFetch<SourceResponse[]>(getListConnectionSourcesUrl(connectionId), {
     ...options,
     method: "GET",
   });
@@ -529,27 +632,11 @@ export const getListProvidersUrl = () => {
 };
 
 /**
+ * Shows the executables in the provider folder.
  * @summary List installed providers
  */
 export const listProviders = async (options?: Parameters<typeof generatedFetch>[1]): Promise<ProviderResponse[]> => {
   return generatedFetch<ProviderResponse[]>(getListProvidersUrl(), {
-    ...options,
-    method: "GET",
-  });
-};
-
-export const getDescribeProviderUrl = (id: string) => {
-  return `/api/v1/providers/${encodeURIComponent(String(id))}/settings`;
-};
-
-/**
- * @summary Describe the settings a provider needs
- */
-export const describeProvider = async (
-  id: string,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<ConfigurationFieldResponse[]> => {
-  return generatedFetch<ConfigurationFieldResponse[]>(getDescribeProviderUrl(id), {
     ...options,
     method: "GET",
   });

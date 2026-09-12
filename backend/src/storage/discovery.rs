@@ -1,0 +1,187 @@
+use serde::Serialize;
+use sqlx::PgPool;
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::error::{ApplicationError, ApplicationErrorCode, IntoApplicationError};
+
+#[derive(Clone, Debug, Serialize, sqlx::FromRow, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(
+    description = "The latest background discovery job for a connection. Its timestamps are Unix milliseconds."
+)]
+pub struct ConnectionDiscovery {
+    pub id: Uuid,
+    pub connection_id: Uuid,
+    pub status: String,
+    #[doc = "When true, no more status updates are expected for this job."]
+    pub terminal: bool,
+    pub error: Option<String>,
+    #[serde(with = "time::serde::timestamp::milliseconds")]
+    #[schema(value_type = i64)]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::timestamp::milliseconds::option")]
+    #[schema(value_type = Option<i64>)]
+    pub started_at: Option<OffsetDateTime>,
+    #[serde(with = "time::serde::timestamp::milliseconds::option")]
+    #[schema(value_type = Option<i64>)]
+    pub finished_at: Option<OffsetDateTime>,
+}
+
+#[derive(Clone)]
+pub struct ConnectionDiscoveryStore {
+    pool: PgPool,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum DiscoveryError {
+    #[error("source discovery database operation failed: {0}")]
+    Database(#[from] sqlx::Error),
+    #[error("connection was not found")]
+    ConnectionNotFound,
+}
+
+impl ConnectionDiscoveryStore {
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
+    pub async fn enqueue(
+        &self,
+        connection: Uuid,
+        id: Uuid,
+    ) -> Result<ConnectionDiscovery, DiscoveryError> {
+        let mut tx = self.pool.begin().await?;
+        let exists = sqlx::query_scalar::<_, Uuid>(
+            "SELECT id
+FROM connections
+WHERE id = $1
+FOR UPDATE
+",
+        )
+        .bind(connection)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if exists.is_none() {
+            return Err(DiscoveryError::ConnectionNotFound);
+        }
+        let job = sqlx::query_as(
+            "INSERT INTO connection_discoveries (
+    connection_id, id, status
+)
+VALUES ($1, $2, 'queued')
+ON CONFLICT (connection_id) DO UPDATE
+    SET
+        id = excluded.id,
+        status = 'queued',
+        error = NULL,
+        created_at = excluded.created_at,
+        started_at = NULL,
+        finished_at = NULL
+    WHERE connection_discoveries.terminal
+RETURNING *
+",
+        )
+        .bind(connection)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let job = match job {
+            Some(job) => job,
+            None => {
+                sqlx::query_as(
+                    "SELECT * FROM connection_discoveries WHERE connection_id = $1
+",
+                )
+                .bind(connection)
+                .fetch_one(&mut *tx)
+                .await?
+            }
+        };
+        tx.commit().await?;
+        Ok(job)
+    }
+
+    pub async fn latest(
+        &self,
+        connection: Uuid,
+    ) -> Result<Option<ConnectionDiscovery>, DiscoveryError> {
+        if !super::connections::connection_exists(&self.pool, connection).await? {
+            return Err(DiscoveryError::ConnectionNotFound);
+        }
+        self.get(connection).await
+    }
+
+    pub(crate) async fn get(
+        &self,
+        connection: Uuid,
+    ) -> Result<Option<ConnectionDiscovery>, DiscoveryError> {
+        Ok(sqlx::query_as(
+            "SELECT * FROM connection_discoveries WHERE connection_id = $1
+",
+        )
+        .bind(connection)
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
+    pub async fn claim(&self) -> Result<Option<ConnectionDiscovery>, DiscoveryError> {
+        Ok(sqlx::query_as(
+            "UPDATE connection_discoveries discovery SET
+    status = 'running', started_at = current_timestamp
+FROM (
+    SELECT connection_id FROM connection_discoveries WHERE status = 'queued'
+    ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT 1
+) next
+WHERE discovery.connection_id = next.connection_id RETURNING discovery.*
+",
+        )
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
+    pub async fn finish(&self, id: Uuid, error: Option<&str>) -> Result<(), DiscoveryError> {
+        sqlx::query(
+            "UPDATE connection_discoveries SET
+    status = CASE WHEN $2::text IS NULL THEN 'succeeded' ELSE 'failed' END,
+    error = $2,
+    finished_at = current_timestamp
+WHERE id = $1 AND NOT terminal
+",
+        )
+        .bind(id)
+        .bind(error)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn fail_interrupted(&self) -> Result<(), DiscoveryError> {
+        sqlx::query(
+            "UPDATE connection_discoveries SET
+    status = 'failed',
+    error = 'Trakkin stopped before the sources were discovered. Try again.',
+    finished_at = current_timestamp
+WHERE NOT terminal
+",
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+}
+
+impl IntoApplicationError for DiscoveryError {
+    fn into_application_error(self) -> ApplicationError {
+        match self {
+            Self::ConnectionNotFound => ApplicationError::new(
+                ApplicationErrorCode::ConnectionNotFound,
+                "connection was not found",
+            ),
+            Self::Database(_) => ApplicationError::new(
+                ApplicationErrorCode::Internal,
+                "source discovery could not be updated",
+            ),
+        }
+    }
+}

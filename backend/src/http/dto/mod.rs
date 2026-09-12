@@ -4,3 +4,16 @@ pub(super) mod mappings;
 pub(super) mod providers;
 pub(super) mod scalars;
 pub(super) mod sync;
+
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+
+use crate::error::{ApplicationError, ApplicationErrorCode};
+
+pub(super) fn timestamp(value: OffsetDateTime) -> Result<String, ApplicationError> {
+    value.format(&Rfc3339).map_err(|_| {
+        ApplicationError::new(
+            ApplicationErrorCode::Internal,
+            "timestamp could not be represented",
+        )
+    })
+}

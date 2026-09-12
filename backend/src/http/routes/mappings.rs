@@ -98,6 +98,6 @@ pub(super) async fn check_mapping_source(
     State(state): State<HttpState>,
     ApiPath(id): ApiPath<Uuid>,
 ) -> Result<StatusCode, HttpError> {
-    state.application.mappings.check_source(id).await?;
+    state.application.mappings.store.request_check(id).await?;
     Ok(StatusCode::ACCEPTED)
 }

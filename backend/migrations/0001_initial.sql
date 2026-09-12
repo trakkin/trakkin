@@ -1,24 +1,45 @@
 CREATE TABLE connections (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    id UUID PRIMARY KEY,
     provider_id TEXT NOT NULL CHECK (provider_id <> ''),
     display_name TEXT NOT NULL CHECK (display_name <> ''),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp
+    status TEXT NOT NULL CHECK (
+        status IN ('pending', 'ready', 'unavailable')
+    ),
+    execution_revision BIGINT NOT NULL DEFAULT 1 CHECK (execution_revision > 0),
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL
 );
 
 CREATE TABLE connection_settings (
     connection_id UUID NOT NULL REFERENCES connections (id) ON DELETE CASCADE,
     setting_key TEXT NOT NULL CHECK (setting_key <> ''),
     value TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (connection_id, setting_key)
 );
 
-CREATE TABLE connection_secrets (
-    connection_id UUID NOT NULL REFERENCES connections (id) ON DELETE CASCADE,
-    setting_key TEXT NOT NULL CHECK (setting_key <> ''),
+CREATE TABLE encrypted_secrets (
+    id UUID PRIMARY KEY,
     nonce BYTEA NOT NULL CHECK (octet_length(nonce) = 24),
     ciphertext BYTEA NOT NULL CHECK (octet_length(ciphertext) > 0),
+    encryption_version INTEGER NOT NULL DEFAULT 1 CHECK (
+        encryption_version > 0
+    ),
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE connection_secret_bindings (
+    connection_id UUID NOT NULL REFERENCES connections (id) ON DELETE CASCADE,
+    setting_key TEXT NOT NULL CHECK (setting_key <> ''),
+    secret_id UUID NOT NULL
+    REFERENCES encrypted_secrets (id) ON DELETE RESTRICT,
+    updated_at TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (connection_id, setting_key)
 );
+
+CREATE INDEX connection_secret_bindings_secret_idx
+ON connection_secret_bindings (secret_id);
 
 CREATE TABLE sources (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -28,6 +49,37 @@ CREATE TABLE sources (
     removed_at TIMESTAMPTZ,
     UNIQUE (connection_id, source_key)
 );
+
+CREATE TABLE connection_discoveries (
+    connection_id UUID PRIMARY KEY REFERENCES connections (
+        id
+    ) ON DELETE CASCADE,
+    id UUID NOT NULL UNIQUE,
+    status TEXT NOT NULL CHECK (
+        status IN (
+            'queued',
+            'running',
+            'succeeded',
+            'failed'
+        )
+    ),
+    terminal BOOLEAN GENERATED ALWAYS AS (
+        status IN ('succeeded', 'failed')
+    ) STORED,
+    error TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
+    started_at TIMESTAMPTZ,
+    finished_at TIMESTAMPTZ,
+    CHECK (
+        (status IN ('succeeded', 'failed')) = (finished_at IS NOT NULL)
+    ),
+    CHECK (status <> 'failed' OR error IS NOT NULL)
+);
+
+CREATE INDEX connection_discoveries_queued ON connection_discoveries (
+    created_at, id
+) WHERE status
+= 'queued';
 
 CREATE TABLE catalog_scans (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

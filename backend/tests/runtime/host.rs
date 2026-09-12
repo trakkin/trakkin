@@ -48,6 +48,7 @@ async fn external_host_starts_and_stops_cleanly() {
             "providerId": "dev.trakkin.fixture",
             "displayName": "Unavailable fixture",
             "settings": {},
+            "secrets": {},
         })),
     )
     .await;

@@ -1,35 +1,32 @@
 <script lang="ts">
 import { ApiRequestError, getErrorMessage } from "$/lib/api/client";
 import {
-  createConnection,
-  describeProvider,
-  getConfiguration,
+  inspectConnection,
   reconfigureConnection,
   renameConnection,
-  type ConnectionConfigurationResponse,
+  startSourceDiscovery,
   type ConnectionResponse,
 } from "$/lib/api/generated/client";
 import { Button, Field, LoadingState, Notice, TextInput } from "@trakkin/svelte";
 import { untrack } from "svelte";
 
 type Props = {
-  provider: string;
-  connection?: ConnectionResponse;
+  connection: ConnectionResponse;
   onsaved: () => void;
 };
 
-let { provider, connection, onsaved }: Props = $props();
+let { connection, onsaved }: Props = $props();
 
 const configuration = untrack(load);
-let displayName = $state(untrack(() => connection?.displayName ?? provider));
+let displayName = $state(untrack(() => connection.displayName));
 let settings = $state<Record<string, string>>({});
+let secrets = $state<Record<string, string>>({});
 let busy = $state(false);
 let error = $state("");
 let problems = $state.raw<Record<string, string>>({});
 
-async function load(): Promise<ConnectionConfigurationResponse> {
-  if (!connection) return { fields: await describeProvider(provider), settings: {} };
-  const configuration = await getConfiguration(connection.id);
+async function load() {
+  const configuration = await inspectConnection(connection.id);
   settings = { ...configuration.settings };
   return configuration;
 }
@@ -40,13 +37,11 @@ async function submit(event: SubmitEvent) {
   error = "";
   problems = {};
   try {
-    const filled = Object.fromEntries(Object.entries(settings).filter(([, value]) => value));
-    if (connection) {
-      await reconfigureConnection(connection.id, { settings: filled });
-      await renameConnection(connection.id, { displayName });
-    } else {
-      await createConnection({ providerId: provider, displayName, settings: filled });
-    }
+    const filled = (values: Record<string, string>) =>
+      Object.fromEntries(Object.entries(values).filter(([, value]) => value));
+    await reconfigureConnection(connection.id, { settings: filled(settings), secretPatches: filled(secrets) });
+    await renameConnection(connection.id, { displayName });
+    await startSourceDiscovery(connection.id);
     onsaved();
   } catch (cause) {
     error = getErrorMessage(cause, "The connection could not be saved");
@@ -61,7 +56,7 @@ async function submit(event: SubmitEvent) {
 
 {#await configuration}
   <LoadingState inline />
-{:then { fields }}
+{:then { fields, configuredSecretKeys }}
   <form
     class="grid max-w-md gap-3"
     onsubmit={submit}
@@ -74,14 +69,25 @@ async function submit(event: SubmitEvent) {
     </Field>
     {#each fields as field (field.key)}
       <Field label={field.displayName}>
-        <TextInput
-          type={field.secret ? "password" : "text"}
-          autocomplete="off"
-          placeholder={connection && field.secret ? "Leave empty to keep the current one" : field.placeholder}
-          required={field.required && !(connection && field.secret)}
-          aria-invalid={problems[field.key] ? true : undefined}
-          bind:value={settings[field.key]}
-        />
+        {#if field.secret}
+          {@const stored = configuredSecretKeys.includes(field.key)}
+          <TextInput
+            type="password"
+            autocomplete="off"
+            placeholder={stored ? "Leave empty to keep the current one" : field.placeholder}
+            required={field.required && !stored}
+            aria-invalid={problems[field.key] ? true : undefined}
+            bind:value={secrets[field.key]}
+          />
+        {:else}
+          <TextInput
+            autocomplete="off"
+            placeholder={field.placeholder}
+            required={field.required}
+            aria-invalid={problems[field.key] ? true : undefined}
+            bind:value={settings[field.key]}
+          />
+        {/if}
         {#if problems[field.key]}<span class="text-danger">{problems[field.key]}</span>{/if}
       </Field>
     {/each}
@@ -90,7 +96,7 @@ async function submit(event: SubmitEvent) {
       <Button
         type="submit"
         variant="primary"
-        loading={busy}>{connection ? "Save" : "Connect"}</Button
+        loading={busy}>Save</Button
       >
     </div>
   </form>

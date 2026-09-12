@@ -100,7 +100,7 @@ pub(super) async fn start_scan(
     State(state): State<HttpState>,
     ApiPath(id): ApiPath<Uuid>,
 ) -> Result<(StatusCode, Json<ScanResponse>), HttpError> {
-    let scan = state.application.catalog.scan(id).await?;
+    let scan = state.application.catalog.store.queue(id).await?;
     Ok((StatusCode::ACCEPTED, Json(scan.into())))
 }
 

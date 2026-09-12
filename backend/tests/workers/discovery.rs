@@ -1,0 +1,52 @@
+#![cfg(feature = "embedded-database")]
+
+use tempfile::tempdir;
+use trakkin::storage::{database::DatabaseRuntime, discovery::ConnectionDiscoveryStore};
+use uuid::Uuid;
+
+#[tokio::test]
+async fn requests_coalesce_and_claims_are_exclusive() {
+    let directory = tempdir().unwrap();
+    let database = DatabaseRuntime::start(directory.path()).await.unwrap();
+    let store = ConnectionDiscoveryStore::new(database.pool());
+    let a = Uuid::from_u128(1);
+    let b = Uuid::from_u128(2);
+    for id in [a, b] {
+        sqlx::query(
+            "INSERT INTO connections (
+    id, provider_id, display_name, status, created_at, updated_at
+) VALUES (
+    $1,
+    'fixture',
+    'Fixture',
+    'pending',
+    CURRENT_TIMESTAMP,
+    CURRENT_TIMESTAMP
+)
+",
+        )
+        .bind(id)
+        .execute(&database.pool())
+        .await
+        .unwrap();
+    }
+    let first = store.enqueue(a, Uuid::new_v4()).await.unwrap();
+    assert_eq!(store.enqueue(a, Uuid::new_v4()).await.unwrap().id, first.id);
+    let second = store.enqueue(b, Uuid::new_v4()).await.unwrap();
+    let (one, two) = tokio::join!(store.claim(), store.claim());
+    assert_ne!(one.unwrap().unwrap().id, two.unwrap().unwrap().id);
+    assert!(store.claim().await.unwrap().is_none());
+    store.finish(first.id, None).await.unwrap();
+    store
+        .finish(second.id, Some("safe provider failure"))
+        .await
+        .unwrap();
+    let latest = async |connection| store.latest(connection).await.unwrap().unwrap();
+    assert_eq!(latest(a).await.status, "succeeded");
+    let failed = latest(b).await;
+    assert_eq!(failed.status, "failed");
+    assert_eq!(failed.error.as_deref(), Some("safe provider failure"));
+    let replacement = store.enqueue(a, Uuid::new_v4()).await.unwrap();
+    assert_ne!(replacement.id, first.id);
+    database.shutdown().await.unwrap();
+}

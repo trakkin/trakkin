@@ -1,0 +1,330 @@
+use std::{
+    collections::{HashMap, hash_map::Entry},
+    sync::{Arc, Mutex, Weak},
+    time::Duration,
+};
+
+use futures_util::{StreamExt, stream};
+use sqlx::PgPool;
+use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
+use tokio_util::sync::{CancellationToken, DropGuard};
+use uuid::Uuid;
+
+use crate::{
+    adapters::contract::AdapterSession,
+    error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
+};
+
+const MAXIMUM_CONCURRENT_RETIREMENTS: usize = 4;
+const RETIREMENT_TIMEOUT: Duration = Duration::from_secs(20);
+const ADMISSION_TIMEOUT: Duration = Duration::from_secs(5);
+
+pub struct ProcessSessionRegistry<S> {
+    state: Arc<Mutex<SessionState<S>>>,
+    shutdown: CancellationToken,
+    pool: Option<PgPool>,
+}
+
+struct SessionState<S> {
+    ready: HashMap<Uuid, ReadySession<S>>,
+    access: HashMap<Uuid, Weak<RwLock<()>>>,
+}
+
+pub(crate) struct ConnectionRead<'a, S> {
+    registry: &'a ProcessSessionRegistry<S>,
+    connection: Uuid,
+    _lifecycle: OwnedRwLockReadGuard<()>,
+}
+
+struct ReadySession<S> {
+    retirement: DropGuard,
+    session: S,
+}
+
+pub(crate) struct ConnectionTransition<'a, S> {
+    registry: &'a ProcessSessionRegistry<S>,
+    pub connection: Uuid,
+    _lifecycle: OwnedRwLockWriteGuard<()>,
+}
+
+#[derive(Clone, Copy, Debug, thiserror::Error)]
+pub(crate) enum SessionAdmissionError {
+    #[error("connection is unavailable")]
+    Unavailable,
+    #[error("connection changed")]
+    Changed,
+}
+
+#[derive(Clone, Copy, Debug, thiserror::Error)]
+#[error("connection process could not be retired")]
+pub struct ConnectionSessionRetirementError;
+
+impl IntoApplicationError for SessionAdmissionError {
+    fn into_application_error(self) -> ApplicationError {
+        ApplicationError::new(
+            match self {
+                Self::Unavailable => ApplicationErrorCode::ConnectionUnavailable,
+                Self::Changed => ApplicationErrorCode::ProviderConflict,
+            },
+            self.to_string(),
+        )
+    }
+}
+
+impl<S> Clone for ProcessSessionRegistry<S> {
+    fn clone(&self) -> Self {
+        Self {
+            state: self.state.clone(),
+            shutdown: self.shutdown.clone(),
+            pool: self.pool.clone(),
+        }
+    }
+}
+
+impl<S> Default for ProcessSessionRegistry<S> {
+    fn default() -> Self {
+        Self {
+            state: Arc::new(Mutex::new(SessionState {
+                ready: HashMap::new(),
+                access: HashMap::new(),
+            })),
+            shutdown: CancellationToken::new(),
+            pool: None,
+        }
+    }
+}
+
+impl<S> ProcessSessionRegistry<S> {
+    pub fn for_scope(pool: PgPool) -> Self {
+        Self {
+            pool: Some(pool),
+            ..Self::default()
+        }
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, SessionState<S>> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn access(&self, connection: Uuid) -> Arc<RwLock<()>> {
+        let mut state = self.state();
+        state.access.retain(|_, access| access.strong_count() > 0);
+        if let Some(access) = state.access.get(&connection).and_then(Weak::upgrade) {
+            return access;
+        }
+        let access = Arc::new(RwLock::new(()));
+        state.access.insert(connection, Arc::downgrade(&access));
+        access
+    }
+
+    pub(crate) async fn read(
+        &self,
+        connection: Uuid,
+    ) -> Result<ConnectionRead<'_, S>, SessionAdmissionError> {
+        let admission = self.access(connection).read_owned();
+        tokio::select! {
+            biased;
+            () = self.shutdown.cancelled() => Err(SessionAdmissionError::Unavailable),
+            result = tokio::time::timeout(ADMISSION_TIMEOUT, admission) =>
+                result
+                    .map(|lifecycle| ConnectionRead {
+                        registry: self,
+                        connection,
+                        _lifecycle: lifecycle,
+                    })
+                    .map_err(|_| SessionAdmissionError::Unavailable),
+        }
+    }
+
+    pub(crate) async fn transition(
+        &self,
+        connection: Uuid,
+    ) -> Result<ConnectionTransition<'_, S>, SessionAdmissionError> {
+        let lifecycle = tokio::select! {
+            biased;
+            () = self.shutdown.cancelled() => return Err(SessionAdmissionError::Unavailable),
+            lifecycle = self.access(connection).write_owned() => lifecycle,
+        };
+        Ok(ConnectionTransition {
+            registry: self,
+            connection,
+            _lifecycle: lifecycle,
+        })
+    }
+
+    fn installed<R>(
+        &self,
+        connection: Uuid,
+        borrow: impl FnOnce(&S) -> R,
+    ) -> Result<(R, CancellationToken), SessionAdmissionError> {
+        let state = self.state();
+        if self.shutdown.is_cancelled() {
+            return Err(SessionAdmissionError::Unavailable);
+        }
+        let session = state
+            .ready
+            .get(&connection)
+            .ok_or(SessionAdmissionError::Unavailable)?;
+        Ok((borrow(&session.session), session.retirement.token().clone()))
+    }
+
+    pub fn stop_dispatch(&self) {
+        let _state = self.state();
+        self.shutdown.cancel();
+    }
+
+    pub fn len(&self) -> usize {
+        self.state().ready.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+impl<S> ConnectionRead<'_, S> {
+    pub(crate) async fn ready_library<R>(
+        &self,
+        target: &super::provider::library::SourceTarget,
+        borrow: impl FnOnce(&S) -> R,
+    ) -> Result<(R, CancellationToken), SessionAdmissionError> {
+        let pool = self
+            .registry
+            .pool
+            .as_ref()
+            .ok_or(SessionAdmissionError::Unavailable)?;
+        let admitted = sqlx::query_scalar::<_, bool>(
+            r#"
+SELECT EXISTS(
+    SELECT 1
+    FROM sources s
+    JOIN connections c ON c.id = s.connection_id
+    WHERE
+        s.id = $1 AND s.connection_id = $2
+        AND s.source_key = $3
+        AND s.removed_at IS NULL
+        AND c.status = 'ready'
+        AND c.provider_id = $4 AND c.execution_revision = $5
+)
+"#,
+        )
+        .bind(target.id)
+        .bind(self.connection)
+        .bind(&target.key)
+        .bind(&target.provider)
+        .bind(target.revision)
+        .fetch_one(pool);
+        match tokio::time::timeout(ADMISSION_TIMEOUT, admitted).await {
+            Ok(Ok(true)) if target.connection == self.connection => {
+                self.registry.installed(self.connection, borrow)
+            }
+            Ok(Ok(_)) => Err(SessionAdmissionError::Changed),
+            _ => Err(SessionAdmissionError::Unavailable),
+        }
+    }
+
+    pub(crate) fn ready<R>(
+        &self,
+        borrow: impl FnOnce(&S) -> R,
+    ) -> Result<(R, CancellationToken), SessionAdmissionError> {
+        self.registry.installed(self.connection, borrow)
+    }
+}
+
+impl<S> ConnectionTransition<'_, S> {
+    pub(crate) fn install_ready(&self, session: S) -> Result<(), S> {
+        let mut state = self.registry.state();
+        if self.registry.shutdown.is_cancelled() {
+            return Err(session);
+        }
+        let Entry::Vacant(slot) = state.ready.entry(self.connection) else {
+            return Err(session);
+        };
+        slot.insert(ReadySession {
+            retirement: self.registry.shutdown.child_token().drop_guard(),
+            session,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn take_ready(&self) -> Option<S> {
+        self.registry
+            .state()
+            .ready
+            .remove(&self.connection)
+            .map(|ready| ready.session)
+    }
+}
+
+impl<S: AdapterSession> ConnectionTransition<'_, S> {
+    pub(crate) async fn retire_ready(&self) -> Result<bool, S::Error> {
+        match self.take_ready() {
+            Some(session) => session.retire().await.map(|()| true),
+            None => Ok(false),
+        }
+    }
+
+    pub(crate) async fn retire(&self) -> Result<(), ConnectionSessionRetirementError> {
+        self.retire_ready()
+            .await
+            .map(|_| ())
+            .map_err(|_| ConnectionSessionRetirementError)
+    }
+}
+
+impl<S: AdapterSession> ProcessSessionRegistry<S> {
+    pub async fn retire_all(&self) -> Result<(), ConnectionSessionRetirementError> {
+        self.stop_dispatch();
+        let ready = std::mem::take(&mut self.state().ready);
+        let retirement = stream::iter(ready.into_values())
+            .map(|ready| ready.session.retire())
+            .buffer_unordered(MAXIMUM_CONCURRENT_RETIREMENTS)
+            .fold(
+                false,
+                |failed, result| async move { failed || result.is_err() },
+            );
+        match tokio::time::timeout(RETIREMENT_TIMEOUT, retirement).await {
+            Ok(false) => Ok(()),
+            _ => Err(ConnectionSessionRetirementError),
+        }
+    }
+}
+
+impl IntoApplicationError for ConnectionSessionRetirementError {
+    fn into_application_error(self) -> ApplicationError {
+        ApplicationError::internal(self.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn ready_session_is_fenced_by_retirement() {
+        let sessions = ProcessSessionRegistry::default();
+        let id = Uuid::from_u128(1);
+        let transition = sessions.transition(id).await.unwrap();
+        assert_eq!(transition.install_ready(1), Ok(()));
+        assert_eq!(transition.install_ready(2), Err(2));
+        let (value, retired) = sessions.installed(id, |ready| *ready).unwrap();
+        assert_eq!(value, 1);
+        assert!(!retired.is_cancelled());
+        drop(sessions.state().ready.remove(&id));
+        assert!(retired.is_cancelled());
+        assert_eq!(transition.install_ready(2), Ok(()));
+        let (replacement, replacement_retired) = sessions.installed(id, |ready| *ready).unwrap();
+        assert_eq!(replacement, 2);
+        assert!(retired.is_cancelled());
+        assert!(!replacement_retired.is_cancelled());
+        sessions.stop_dispatch();
+        assert!(replacement_retired.is_cancelled());
+        assert!(matches!(
+            sessions.installed(id, |_| ()),
+            Err(SessionAdmissionError::Unavailable)
+        ));
+        assert_eq!(transition.install_ready(4), Err(4));
+    }
+}

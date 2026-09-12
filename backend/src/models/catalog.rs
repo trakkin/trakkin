@@ -66,9 +66,16 @@ pub enum ItemValue {
 pub struct Source {
     pub id: Uuid,
     pub connection_id: Uuid,
-    #[sqlx(rename = "source_key")]
-    pub key: String,
     pub display_name: String,
+}
+
+#[derive(Clone, Debug, Eq, FromRow, PartialEq)]
+pub struct SourceTarget {
+    pub id: Uuid,
+    pub connection: Uuid,
+    pub provider: String,
+    pub key: String,
+    pub revision: i64,
 }
 
 impl Item {

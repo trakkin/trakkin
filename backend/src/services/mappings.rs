@@ -5,7 +5,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use tokio::{sync::Notify, task};
+use tokio::task;
 use trakkin_mappings_corpus::{Corpus, Location, Snapshot};
 use uuid::Uuid;
 
@@ -21,7 +21,6 @@ type SharedCorpus = Arc<Mutex<Option<Corpus>>>;
 #[derive(Clone)]
 pub struct MappingService {
     pub store: MappingStore,
-    pub(crate) wake: Arc<Notify>,
     corpora: Arc<Mutex<HashMap<Uuid, SharedCorpus>>>,
     data_directory: PathBuf,
 }
@@ -30,7 +29,6 @@ impl MappingService {
     pub fn new(store: MappingStore, data_directory: PathBuf) -> Self {
         Self {
             store,
-            wake: Arc::default(),
             corpora: Arc::default(),
             data_directory,
         }
@@ -51,9 +49,7 @@ impl MappingService {
         }
         let location =
             Location::new(repository.trim(), branch.trim()).map_err(MappingError::Corpus)?;
-        let source = self.store.add_source(display_name, &location).await?;
-        self.wake.notify_one();
-        Ok(source)
+        Ok(self.store.add_source(display_name, &location).await?)
     }
 
     pub async fn remove_source(&self, id: Uuid) -> Result<(), ApplicationError> {
@@ -68,12 +64,6 @@ impl MappingService {
             }
             _ => {}
         }
-        Ok(())
-    }
-
-    pub async fn check_source(&self, id: Uuid) -> Result<(), ApplicationError> {
-        self.store.request_check(id).await?;
-        self.wake.notify_one();
         Ok(())
     }
 

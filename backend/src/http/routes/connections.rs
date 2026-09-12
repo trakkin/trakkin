@@ -1,22 +1,40 @@
 use axum::{
     Json, Router,
-    extract::State,
+    extract::{
+        Path, State,
+        rejection::{JsonRejection, PathRejection},
+    },
     http::StatusCode,
-    routing::{get, patch, post},
+    routing::{get, patch, post, put},
 };
+use serde::Deserialize;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::http::{
-    dto::{
-        catalog::SourceResponse,
-        connections::{
-            ConnectionConfigurationResponse, ConnectionResponse, CreateConnectionRequest,
-            ReconfigureConnectionRequest, RenameConnectionRequest,
+use crate::{
+    http::{
+        dto::{
+            catalog::SourceResponse,
+            connections::{
+                ConnectionDirectoryResponse, ConnectionInspectionResponse, ConnectionResponse,
+                CreateConnectionRequest, ReconfigureConnectionRequest, RenameConnectionRequest,
+            },
         },
+        error::{ErrorResponse, HttpError},
+        state::HttpState,
     },
-    error::{ApiPath, ErrorResponse, HttpError, JsonBody},
-    state::HttpState,
+    services::connections::{
+        CreateConnection, InspectConnection, ReconfigureConnection, RenameConnection,
+    },
+    storage::discovery::ConnectionDiscovery,
 };
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Path)]
+pub(super) struct ConnectionPath {
+    #[doc = "Connection ID."]
+    connection_id: Uuid,
+}
 
 pub(super) fn router() -> Router<HttpState> {
     Router::new()
@@ -25,173 +43,322 @@ pub(super) fn router() -> Router<HttpState> {
             get(list_connections).post(create_connection),
         )
         .route(
-            "/api/v1/connections/{id}",
+            "/api/v1/connections/{connection_id}",
             patch(rename_connection).delete(delete_connection),
         )
         .route(
-            "/api/v1/connections/{id}/configuration",
-            get(get_configuration).put(reconfigure_connection),
+            "/api/v1/connections/{connection_id}/configuration",
+            put(reconfigure_connection),
         )
-        .route("/api/v1/connections/{id}/sources", get(list_sources))
-        .route("/api/v1/connections/{id}/discovery", post(discover_sources))
+        .route(
+            "/api/v1/connections/{connection_id}/sources",
+            get(list_connection_sources),
+        )
+        .route(
+            "/api/v1/connections/{connection_id}/inspection",
+            get(inspect_connection),
+        )
+        .route(
+            "/api/v1/connections/{connection_id}/discovery",
+            post(start_source_discovery).get(get_source_discovery),
+        )
 }
 
 #[utoipa::path(
     get, path = "/api/v1/connections",
     tag = "connections",
-    summary = "List connections",
+    summary = "List connections and their libraries",
+    description = "Reads the last discovery results. To check for new libraries, start source discovery \
+        on the connection.",
     responses(
-        (status = 200, description = "Connections, oldest first.", body = Vec<ConnectionResponse>)
+        (
+            status = 200,
+            description = "Connections, including their known sources.",
+            body = [ConnectionDirectoryResponse]
+        ),
+        (status = 500, description = "Trakkin could not complete the connection request.", body = ErrorResponse)
     )
 )]
 pub(super) async fn list_connections(
     State(state): State<HttpState>,
-) -> Result<Json<Vec<ConnectionResponse>>, HttpError> {
-    let connections = state.application.connections.list().await?;
-    Ok(Json(connections.into_iter().map(Into::into).collect()))
+) -> Result<Json<Vec<ConnectionDirectoryResponse>>, HttpError> {
+    let directory = state.application.connections.directory().await?;
+    Ok(Json(
+        directory
+            .into_iter()
+            .map(|entry| {
+                Ok(ConnectionDirectoryResponse {
+                    connection: ConnectionResponse::from_summary(entry.connection)?,
+                    sources: entry.sources.into_iter().map(Into::into).collect(),
+                })
+            })
+            .collect::<Result<_, crate::error::ApplicationError>>()?,
+    ))
 }
 
 #[utoipa::path(
     post, path = "/api/v1/connections",
     tag = "connections",
-    summary = "Add a connection",
+    summary = "Create a connection",
+    description = "Use the ID of an installed provider. Creating the connection stores its \
+        configuration. To find out which settings it accepts, inspect the new connection.",
     request_body = CreateConnectionRequest,
     responses(
-        (status = 201, description = "The connection opened and was saved.", body = ConnectionResponse),
+        (status = 201, description = "The saved connection.", body = ConnectionResponse),
+        (status = 400, description = "The connection settings or credentials are invalid.", body = ErrorResponse),
         (status = 404, description = "The provider is not installed.", body = ErrorResponse),
-        (status = 400, description = "The provider rejected a setting.", body = ErrorResponse),
-        (status = 503, description = "The provider or its service is unavailable.", body = ErrorResponse)
+        (status = 500, description = "Trakkin could not complete the connection request.", body = ErrorResponse)
     )
 )]
 pub(super) async fn create_connection(
     State(state): State<HttpState>,
-    JsonBody(request): JsonBody<CreateConnectionRequest>,
+    payload: Result<Json<CreateConnectionRequest>, JsonRejection>,
 ) -> Result<(StatusCode, Json<ConnectionResponse>), HttpError> {
-    let connection = state.application.connections.create(request.into()).await?;
-    Ok((StatusCode::CREATED, Json(connection.into())))
+    let Json(payload) =
+        payload.map_err(|_| HttpError::invalid_request("request body is invalid"))?;
+    let connection = state
+        .application
+        .connections
+        .create_connection(CreateConnection {
+            connection_id: crate::random_uuid()?,
+            provider_id: payload.provider_id,
+            display_name: payload.display_name,
+            settings: payload.settings,
+            secrets: payload.secrets,
+            created_at: OffsetDateTime::now_utc(),
+        })
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(ConnectionResponse::from_summary(connection)?),
+    ))
 }
 
 #[utoipa::path(
-    patch, path = "/api/v1/connections/{id}",
+    patch, path = "/api/v1/connections/{connection_id}",
     tag = "connections",
     summary = "Rename a connection",
-    params(("id" = Uuid, Path, description = "ID of the connection.")),
+    description = "Changes the display name in Trakkin. The provider account and its libraries keep \
+        their names.",
+    params(ConnectionPath),
     request_body = RenameConnectionRequest,
     responses(
         (status = 200, description = "The renamed connection.", body = ConnectionResponse),
-        (status = 404, description = "The connection does not exist.", body = ErrorResponse),
-        (status = 400, description = "The name is empty.", body = ErrorResponse)
+        (status = 400, description = "The display name is invalid.", body = ErrorResponse),
+        (status = 404, description = "The connection was not found.", body = ErrorResponse)
     )
 )]
 pub(super) async fn rename_connection(
     State(state): State<HttpState>,
-    ApiPath(id): ApiPath<Uuid>,
-    JsonBody(request): JsonBody<RenameConnectionRequest>,
+    path: Result<Path<ConnectionPath>, PathRejection>,
+    payload: Result<Json<RenameConnectionRequest>, JsonRejection>,
 ) -> Result<Json<ConnectionResponse>, HttpError> {
+    let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
+    let Json(payload) =
+        payload.map_err(|_| HttpError::invalid_request("request body is invalid"))?;
     let connection = state
         .application
         .connections
-        .rename(id, &request.display_name)
+        .rename_connection(RenameConnection {
+            connection_id: path.connection_id,
+            display_name: payload.display_name,
+            renamed_at: OffsetDateTime::now_utc(),
+        })
         .await?;
-    Ok(Json(connection.into()))
+    Ok(Json(ConnectionResponse::from_summary(connection)?))
 }
 
 #[utoipa::path(
-    get, path = "/api/v1/connections/{id}/configuration",
-    tag = "connections",
-    summary = "Read the settings of a connection",
-    params(("id" = Uuid, Path, description = "ID of the connection.")),
-    responses(
-        (status = 200, description = "Fields with their current values. Secrets are left out.", body = ConnectionConfigurationResponse),
-        (status = 404, description = "The connection does not exist.", body = ErrorResponse),
-        (status = 503, description = "The provider or its service is unavailable.", body = ErrorResponse)
-    )
-)]
-pub(super) async fn get_configuration(
-    State(state): State<HttpState>,
-    ApiPath(id): ApiPath<Uuid>,
-) -> Result<Json<ConnectionConfigurationResponse>, HttpError> {
-    let configuration = state.application.connections.configuration(id).await?;
-    Ok(Json(configuration.into()))
-}
-
-#[utoipa::path(
-    put, path = "/api/v1/connections/{id}/configuration",
-    tag = "connections",
-    summary = "Change the settings of a connection",
-    params(("id" = Uuid, Path, description = "ID of the connection.")),
-    request_body = ReconfigureConnectionRequest,
-    responses(
-        (status = 204, description = "The connection opened with the new settings."),
-        (status = 404, description = "The connection does not exist.", body = ErrorResponse),
-        (status = 400, description = "The provider rejected a setting.", body = ErrorResponse),
-        (status = 503, description = "The provider or its service is unavailable.", body = ErrorResponse)
-    )
-)]
-pub(super) async fn reconfigure_connection(
-    State(state): State<HttpState>,
-    ApiPath(id): ApiPath<Uuid>,
-    JsonBody(request): JsonBody<ReconfigureConnectionRequest>,
-) -> Result<StatusCode, HttpError> {
-    state
-        .application
-        .connections
-        .reconfigure(id, request.settings)
-        .await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-#[utoipa::path(
-    delete, path = "/api/v1/connections/{id}",
+    delete, path = "/api/v1/connections/{connection_id}",
     tag = "connections",
     summary = "Remove a connection",
-    params(("id" = Uuid, Path, description = "ID of the connection.")),
+    description = "Deletes the connection with its credentials, its libraries and the policies that use \
+        them. The provider account keeps its data.",
+    params(ConnectionPath),
     responses(
-        (status = 204, description = "The connection, its settings and its libraries are gone."),
-        (status = 404, description = "The connection does not exist.", body = ErrorResponse)
+        (status = 204, description = "The connection was removed."),
+        (status = 400, description = "The connection ID is invalid.", body = ErrorResponse),
+        (status = 404, description = "The connection was not found in this workspace.", body = ErrorResponse),
+        (status = 500, description = "Trakkin could not complete the connection request.", body = ErrorResponse)
     )
 )]
 pub(super) async fn delete_connection(
     State(state): State<HttpState>,
-    ApiPath(id): ApiPath<Uuid>,
+    path: Result<Path<ConnectionPath>, PathRejection>,
 ) -> Result<StatusCode, HttpError> {
-    state.application.connections.delete(id).await?;
+    let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
+    state
+        .application
+        .connections
+        .delete_connection(path.connection_id)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 #[utoipa::path(
-    get, path = "/api/v1/connections/{id}/sources",
+    put, path = "/api/v1/connections/{connection_id}/configuration",
     tag = "connections",
-    summary = "List the libraries of a connection",
-    params(("id" = Uuid, Path, description = "ID of the connection.")),
+    summary = "Replace connection settings",
+    description = "Send all settings and only the secrets you want to change. A secret patch with no \
+        value removes that secret.",
+    params(ConnectionPath),
+    request_body = ReconfigureConnectionRequest,
     responses(
-        (status = 200, description = "Libraries found the last time the connection opened.", body = Vec<SourceResponse>),
-        (status = 404, description = "The connection does not exist.", body = ErrorResponse)
+        (status = 200, description = "The connection after reconfiguration.", body = ConnectionResponse),
+        (status = 400, description = "The settings or secret patches are invalid.", body = ErrorResponse),
+        (status = 404, description = "The connection was not found.", body = ErrorResponse),
+        (status = 409, description = "The connection is busy or unavailable.", body = ErrorResponse),
+        (status = 500, description = "Trakkin could not complete the connection request.", body = ErrorResponse)
     )
 )]
-pub(super) async fn list_sources(
+pub(super) async fn reconfigure_connection(
     State(state): State<HttpState>,
-    ApiPath(id): ApiPath<Uuid>,
+    path: Result<Path<ConnectionPath>, PathRejection>,
+    payload: Result<Json<ReconfigureConnectionRequest>, JsonRejection>,
+) -> Result<Json<ConnectionResponse>, HttpError> {
+    let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
+    let Json(payload) =
+        payload.map_err(|_| HttpError::invalid_request("request body is invalid"))?;
+    let connection = state
+        .application
+        .connections
+        .reconfigure_connection(ReconfigureConnection {
+            connection_id: path.connection_id,
+            settings: payload.settings,
+            secret_patches: payload.secret_patches,
+            reconfigured_at: OffsetDateTime::now_utc(),
+        })
+        .await?;
+    Ok(Json(ConnectionResponse::from_summary(connection)?))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/connections/{connection_id}/sources",
+    tag = "connections",
+    summary = "List discovered libraries",
+    description = "Use the source IDs from this list to select libraries for scanning or \
+        synchronization. This request does not run discovery.",
+    params(ConnectionPath),
+    responses(
+        (
+            status = 200,
+            description = "Known sources.",
+            body = [SourceResponse]
+        ),
+        (status = 400, description = "The connection ID is invalid.", body = ErrorResponse),
+        (status = 404, description = "The connection was not found.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn list_connection_sources(
+    State(state): State<HttpState>,
+    path: Result<Path<ConnectionPath>, PathRejection>,
 ) -> Result<Json<Vec<SourceResponse>>, HttpError> {
-    let sources = state.application.connections.sources(id).await?;
+    let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
+    let sources = state
+        .application
+        .connections
+        .sources(path.connection_id)
+        .await?;
     Ok(Json(sources.into_iter().map(Into::into).collect()))
 }
 
 #[utoipa::path(
-    post, path = "/api/v1/connections/{id}/discovery",
+    get, path = "/api/v1/connections/{connection_id}/inspection",
     tag = "connections",
-    summary = "Look for new libraries",
-    params(("id" = Uuid, Path, description = "ID of the connection.")),
+    summary = "Inspect connection settings",
+    description = "Asks the provider which fields it accepts. Configured secrets appear by key only.",
+    params(ConnectionPath),
     responses(
-        (status = 200, description = "Libraries the service offers now.", body = Vec<SourceResponse>),
-        (status = 404, description = "The connection does not exist.", body = ErrorResponse),
-        (status = 503, description = "The provider or its service is unavailable.", body = ErrorResponse)
+        (status = 200, description = "Configuration fields with their saved values.", body = ConnectionInspectionResponse),
+        (status = 400, description = "The connection ID is invalid.", body = ErrorResponse),
+        (status = 404, description = "The connection was not found.", body = ErrorResponse),
+        (
+            status = 409,
+            description = "The connection cannot be inspected in its current state.",
+            body = ErrorResponse
+        ),
+        (status = 422, description = "The provider rejected the request.", body = ErrorResponse),
+        (status = 429, description = "The provider is limiting requests. Check `retry` before trying again.", body = ErrorResponse),
+        (status = 500, description = "Trakkin could not complete the connection request.", body = ErrorResponse),
+        (status = 502, description = "The provider returned an invalid response.", body = ErrorResponse),
+        (status = 503, description = "The provider is unavailable.", body = ErrorResponse)
     )
 )]
-pub(super) async fn discover_sources(
+pub(super) async fn inspect_connection(
     State(state): State<HttpState>,
-    ApiPath(id): ApiPath<Uuid>,
-) -> Result<Json<Vec<SourceResponse>>, HttpError> {
-    let sources = state.application.connections.discover(id).await?;
-    Ok(Json(sources.into_iter().map(Into::into).collect()))
+    path: Result<Path<ConnectionPath>, PathRejection>,
+) -> Result<Json<ConnectionInspectionResponse>, HttpError> {
+    let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
+    let inspection = state
+        .application
+        .connection_coordinator
+        .inspect_connection(InspectConnection {
+            connection_id: path.connection_id,
+            process_instance_id: format!("inspection-{}", crate::random_uuid()?),
+        })
+        .await?;
+    Ok(Json(ConnectionInspectionResponse::from_inspection(
+        inspection,
+    )))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/connections/{connection_id}/discovery",
+    tag = "connections",
+    summary = "Discover libraries on a connection",
+    description = "Queues a check for libraries. If a check is already in progress, \
+        Trakkin returns that job instead of starting another.",
+    params(ConnectionPath),
+    responses(
+        (status = 202, description = "The queued or active discovery job.", body = ConnectionDiscovery),
+        (status = 400, description = "A path parameter is invalid.", body = ErrorResponse),
+        (status = 404, description = "The connection was not found.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn start_source_discovery(
+    State(state): State<HttpState>,
+    path: Result<Path<ConnectionPath>, PathRejection>,
+) -> Result<(StatusCode, Json<ConnectionDiscovery>), HttpError> {
+    let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(
+            state
+                .application
+                .discovery
+                .enqueue(path.connection_id, crate::random_uuid()?)
+                .await?,
+        ),
+    ))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/connections/{connection_id}/discovery",
+    tag = "connections",
+    summary = "Check source discovery",
+    description = "Poll until `terminal` is true, then fetch the connection's sources to see the \
+        results.",
+    params(ConnectionPath),
+    responses(
+        (
+            status = 200,
+            description = "The latest discovery job, or `null` if none has run.",
+            body = Option<ConnectionDiscovery>
+        ),
+        (status = 400, description = "A path parameter is invalid.", body = ErrorResponse),
+        (status = 404, description = "The connection was not found.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn get_source_discovery(
+    State(state): State<HttpState>,
+    path: Result<Path<ConnectionPath>, PathRejection>,
+) -> Result<Json<Option<ConnectionDiscovery>>, HttpError> {
+    let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
+    Ok(Json(
+        state
+            .application
+            .discovery
+            .latest(path.connection_id)
+            .await?,
+    ))
 }

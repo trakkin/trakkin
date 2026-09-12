@@ -242,7 +242,7 @@ pub(super) async fn apply_run(
     State(state): State<HttpState>,
     ApiPath(id): ApiPath<Uuid>,
 ) -> Result<Json<RunResponse>, HttpError> {
-    Ok(Json(state.application.sync.apply(id).await?.into()))
+    Ok(Json(state.application.sync.store.apply(id).await?.into()))
 }
 
 #[utoipa::path(

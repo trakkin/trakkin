@@ -1721,7 +1721,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2947,15 +2947,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "trait-variant"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b19a4867a870f6edc4c283f2b455804b1879c0baf0e642f26b03ed8ee262d9d3"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "trakkin"
 version = "0.0.0"
 dependencies = [
  "axum",
  "chacha20poly1305",
  "flate2",
+ "futures-util",
  "getrandom 0.4.3",
  "hex",
- "http-body-util",
  "num-rational",
  "postgresql_archive",
  "postgresql_embedded",
@@ -2969,11 +2980,11 @@ dependencies = [
  "thiserror",
  "time",
  "tokio",
- "toml",
+ "tokio-util",
  "tonic",
- "tower",
  "tracing",
  "tracing-subscriber",
+ "trait-variant",
  "trakkin-fixtures",
  "trakkin-mappings-corpus",
  "trakkin-mappings-language",
@@ -3042,7 +3053,6 @@ dependencies = [
  "tonic-prost",
  "tonic-prost-build",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]

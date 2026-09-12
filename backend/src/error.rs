@@ -1,9 +1,9 @@
-use std::{io, time::Duration};
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ApplicationErrorCode {
     InvalidRequest,
     ConnectionNotFound,
+    ConnectionBusy,
+    ConnectionUnavailable,
     ProviderNotFound,
     SourceNotFound,
     SourceNotScanned,
@@ -62,11 +62,17 @@ struct ApplicationErrorDetails {
     retry: Option<ApplicationRetryAdvice>,
 }
 
+pub trait IntoApplicationError {
+    fn into_application_error(self) -> ApplicationError;
+}
+
 impl ApplicationErrorCode {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::InvalidRequest => "invalid_request",
             Self::ConnectionNotFound => "connection_not_found",
+            Self::ConnectionBusy => "connection_busy",
+            Self::ConnectionUnavailable => "connection_unavailable",
             Self::ProviderNotFound => "provider_not_found",
             Self::SourceNotFound => "source_not_found",
             Self::SourceNotScanned => "source_not_scanned",
@@ -93,12 +99,10 @@ impl ApplicationErrorCode {
     }
 }
 
-impl From<io::Error> for ApplicationError {
-    fn from(error: io::Error) -> Self {
-        Self::new(
-            ApplicationErrorCode::ProviderUnavailable,
-            format!("the provider did not start: {error}"),
-        )
+impl From<getrandom::Error> for ApplicationError {
+    fn from(error: getrandom::Error) -> Self {
+        tracing::error!(%error, "secure random generation failed");
+        Self::internal("Secure random generation failed")
     }
 }
 
@@ -139,19 +143,12 @@ impl ApplicationError {
         }
     }
 
-    pub fn is_temporary(&self) -> bool {
-        self.details.retry.as_ref().map_or(
-            self.code == ApplicationErrorCode::ProviderUnavailable,
-            |advice| advice.retryable,
-        )
+    pub fn provider_code(&self) -> Option<&str> {
+        self.details.provider_code.as_deref()
     }
 
-    pub fn retry_after(&self) -> Option<Duration> {
-        let after = self.details.retry.as_ref()?.after.as_ref()?;
-        Some(Duration::new(
-            after.seconds.unsigned_abs(),
-            after.nanoseconds.unsigned_abs(),
-        ))
+    pub fn retry(&self) -> Option<&ApplicationRetryAdvice> {
+        self.details.retry.as_ref()
     }
 
     pub fn take_provider_code(&mut self) -> Option<String> {
@@ -160,5 +157,11 @@ impl ApplicationError {
 
     pub fn take_retry(&mut self) -> Option<ApplicationRetryAdvice> {
         self.details.retry.take()
+    }
+}
+
+impl IntoApplicationError for ApplicationError {
+    fn into_application_error(self) -> ApplicationError {
+        self
     }
 }

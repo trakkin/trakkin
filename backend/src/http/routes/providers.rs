@@ -1,52 +1,41 @@
 use axum::{Json, Router, extract::State, routing::get};
 
-use crate::http::{
-    dto::providers::{ConfigurationFieldResponse, ProviderResponse},
-    error::{ApiPath, ErrorResponse, HttpError},
-    state::HttpState,
+use crate::{
+    error::IntoApplicationError,
+    http::{
+        dto::providers::ProviderResponse,
+        error::{ErrorResponse, HttpError},
+        state::HttpState,
+    },
+    models::providers::ProviderLaunchError,
 };
 
 pub(super) fn router() -> Router<HttpState> {
-    Router::new()
-        .route("/api/v1/providers", get(list_providers))
-        .route("/api/v1/providers/{id}/settings", get(describe_provider))
+    Router::new().route("/api/v1/providers", get(list_providers))
 }
 
 #[utoipa::path(
     get, path = "/api/v1/providers",
     tag = "providers",
     summary = "List installed providers",
+    description = "Shows the executables in the provider folder.",
     responses(
-        (status = 200, description = "Installed providers.", body = Vec<ProviderResponse>)
+        (status = 200, description = "Installed providers.", body = [ProviderResponse]),
+        (status = 500, description = "The provider folder could not be read.", body = ErrorResponse)
     )
 )]
 pub(super) async fn list_providers(
     State(state): State<HttpState>,
 ) -> Result<Json<Vec<ProviderResponse>>, HttpError> {
-    let providers = state.application.connections.providers()?;
     Ok(Json(
-        providers
+        state
+            .application
+            .providers
+            .list()
+            .map_err(ProviderLaunchError::from)
+            .map_err(IntoApplicationError::into_application_error)?
             .into_iter()
-            .map(|id| ProviderResponse { id })
+            .map(|provider_id| ProviderResponse { provider_id })
             .collect(),
     ))
-}
-
-#[utoipa::path(
-    get, path = "/api/v1/providers/{id}/settings",
-    tag = "providers",
-    summary = "Describe the settings a provider needs",
-    params(("id" = String, Path, description = "ID of the provider.")),
-    responses(
-        (status = 200, description = "Settings of a new connection.", body = Vec<ConfigurationFieldResponse>),
-        (status = 404, description = "The provider is not installed.", body = ErrorResponse),
-        (status = 503, description = "The provider or its service is unavailable.", body = ErrorResponse)
-    )
-)]
-pub(super) async fn describe_provider(
-    State(state): State<HttpState>,
-    ApiPath(id): ApiPath<String>,
-) -> Result<Json<Vec<ConfigurationFieldResponse>>, HttpError> {
-    let fields = state.application.connections.describe(&id).await?;
-    Ok(Json(fields.into_iter().map(Into::into).collect()))
 }

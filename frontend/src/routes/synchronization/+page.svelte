@@ -5,7 +5,6 @@ import {
   listConnections,
   listPolicies,
   listRuns,
-  listSources,
   startRun,
   type PolicyResponse,
   type RunResponse,
@@ -53,9 +52,8 @@ async function refresh() {
 
 async function loadOptions() {
   const connections = await listConnections();
-  const sources = await Promise.all(connections.map(({ id }) => listSources(id).catch(() => [])));
-  return connections.flatMap(({ displayName }, index) =>
-    sources[index].map((source) => ({
+  return connections.flatMap(({ displayName, sources }) =>
+    sources.map((source) => ({
       label: `${displayName} \u00b7 ${source.displayName}`,
       source: source.id,
     })),

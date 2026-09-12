@@ -144,6 +144,13 @@ impl HttpError {
     }
 }
 
+impl From<crate::storage::discovery::DiscoveryError> for HttpError {
+    fn from(error: crate::storage::discovery::DiscoveryError) -> Self {
+        use crate::error::IntoApplicationError;
+        Self::from(error.into_application_error())
+    }
+}
+
 impl From<crate::storage::catalog::CatalogError> for HttpError {
     fn from(error: crate::storage::catalog::CatalogError) -> Self {
         Self(error.into())
@@ -164,6 +171,12 @@ impl From<crate::storage::policies::PolicyStoreError> for HttpError {
 
 impl From<crate::storage::sync::SyncStoreError> for HttpError {
     fn from(error: crate::storage::sync::SyncStoreError) -> Self {
+        Self(error.into())
+    }
+}
+
+impl From<getrandom::Error> for HttpError {
+    fn from(error: getrandom::Error) -> Self {
         Self(error.into())
     }
 }
@@ -237,7 +250,9 @@ fn status(code: ApplicationErrorCode) -> StatusCode {
         | ApplicationErrorCode::PolicyNotFound
         | ApplicationErrorCode::RunNotFound
         | ApplicationErrorCode::WriteNotFound => StatusCode::NOT_FOUND,
-        ApplicationErrorCode::SourceNotScanned
+        ApplicationErrorCode::ConnectionBusy
+        | ApplicationErrorCode::ConnectionUnavailable
+        | ApplicationErrorCode::SourceNotScanned
         | ApplicationErrorCode::MappingSourceExists
         | ApplicationErrorCode::RunInProgress
         | ApplicationErrorCode::RunNotAwaitingReview

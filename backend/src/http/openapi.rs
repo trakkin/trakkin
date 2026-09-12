@@ -1,26 +1,40 @@
 use axum::Json;
 use utoipa::OpenApi;
 
-use crate::http::routes::{connections, mappings, providers, sources, sync};
+use crate::{
+    http::{
+        dto::{
+            connections::{
+                AdapterConfigurationFieldResponse, ConnectionInspectionResponse,
+                ConnectionResponse, CreateConnectionRequest, ReconfigureConnectionRequest,
+                RenameConnectionRequest,
+            },
+            providers::ProviderResponse,
+        },
+        error::{ErrorResponse, FieldProblemResponse, RetryAfterResponse},
+        routes::{connections, mappings, providers, sources, sync},
+    },
+    storage::discovery::ConnectionDiscovery,
+};
 
 #[derive(OpenApi)]
 #[openapi(
     info(title = "Trakkin API"),
     paths(
-        providers::list_providers,
-        providers::describe_provider,
         connections::list_connections,
         connections::create_connection,
         connections::rename_connection,
-        connections::get_configuration,
-        connections::reconfigure_connection,
         connections::delete_connection,
-        connections::list_sources,
-        connections::discover_sources,
+        connections::reconfigure_connection,
+        connections::list_connection_sources,
+        connections::inspect_connection,
+        connections::start_source_discovery,
+        connections::get_source_discovery,
         mappings::list_mapping_sources,
         mappings::add_mapping_source,
         mappings::remove_mapping_source,
         mappings::check_mapping_source,
+        providers::list_providers,
         sources::get_source,
         sources::list_items,
         sources::get_item,
@@ -40,9 +54,22 @@ use crate::http::routes::{connections, mappings, providers, sources, sync};
         sync::cancel_run,
         get_openapi
     ),
+    components(schemas(
+        ErrorResponse,
+        FieldProblemResponse,
+        CreateConnectionRequest,
+        RenameConnectionRequest,
+        ReconfigureConnectionRequest,
+        ConnectionResponse,
+        ConnectionInspectionResponse,
+        AdapterConfigurationFieldResponse,
+        RetryAfterResponse,
+        ProviderResponse,
+        ConnectionDiscovery
+    )),
     tags(
-        (name = "providers", description = "Programs that connect Trakkin to a service."),
-        (name = "connections", description = "Accounts on a service and the libraries they offer."),
+        (name = "providers", description = "The programs Trakkin runs to communicate with external services."),
+        (name = "connections", description = "A connection stores the settings and credentials a provider uses to discover libraries."),
         (name = "catalog", description = "What Trakkin found in a library."),
         (name = "mappings", description = "Mappings tell Trakkin how references from different catalogs relate to the same content."),
         (name = "synchronization", description = "Copying progress from one library to another."),

@@ -1,119 +1,62 @@
+mod error;
+mod secrets;
 mod sources;
 
-use std::collections::BTreeMap;
+pub use error::ConnectionPersistenceError;
 
-use chacha20poly1305::{
-    XChaCha20Poly1305, XNonce,
-    aead::{Aead, KeyInit, Payload},
-};
-use sqlx::{FromRow, PgConnection, PgPool};
+use std::collections::{BTreeMap, HashMap};
+
+use sqlx::{FromRow, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::error::{ApplicationError, ApplicationErrorCode};
+use crate::{
+    models::catalog::Source,
+    services::connections::{
+        ConnectionDirectoryEntry, ConnectionStatus, ConnectionSummary, CreateConnection,
+        MarkConnectionUnavailable, ReconfigureConnection, RenameConnection, StoredConnection,
+    },
+};
+use secrets::{apply_secret_patches, clear_connection_secrets, set_secret};
 
+#[derive(Clone)]
 pub struct ConnectionMasterKey([u8; 32]);
 
+#[derive(Clone)]
 pub struct PostgresConnectionRepository {
     pool: PgPool,
     master_key: ConnectionMasterKey,
 }
 
-pub struct CreateConnection {
-    pub provider_id: String,
-    pub display_name: String,
-    pub settings: BTreeMap<String, String>,
-    pub secrets: BTreeMap<String, String>,
+#[derive(FromRow)]
+struct StoredConnectionRow {
+    provider_id: String,
+    status: String,
 }
 
 #[derive(FromRow)]
-pub struct ConnectionSummary {
-    pub id: Uuid,
-    pub provider_id: String,
-    pub display_name: String,
-    pub created_at: OffsetDateTime,
+struct ConnectionSummaryRow {
+    id: Uuid,
+    provider_id: String,
+    display_name: String,
+    status: String,
+    created_at: OffsetDateTime,
+    updated_at: OffsetDateTime,
 }
 
-pub struct StoredConnection {
-    pub provider_id: String,
-    pub settings: BTreeMap<String, String>,
-    pub secrets: BTreeMap<String, String>,
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum ConnectionPersistenceError {
-    #[error("connection does not exist")]
-    ConnectionNotFound,
-    #[error("secret encryption failed")]
-    Encryption,
-    #[error("a stored secret cannot be decrypted with this master key")]
-    Decryption,
-    #[error("secure random generation failed: {0}")]
-    Random(#[from] getrandom::Error),
-    #[error("connection database operation failed: {0}")]
-    Database(#[from] sqlx::Error),
-}
-
-#[derive(FromRow)]
-struct SecretRow {
-    setting_key: String,
-    nonce: Vec<u8>,
-    ciphertext: Vec<u8>,
-}
-
-impl From<ConnectionPersistenceError> for ApplicationError {
-    fn from(error: ConnectionPersistenceError) -> Self {
-        if let ConnectionPersistenceError::ConnectionNotFound = error {
-            return Self::new(ApplicationErrorCode::ConnectionNotFound, error.to_string());
-        }
-        tracing::error!(%error, "connection storage failed");
-        Self::internal("connection storage failed")
-    }
+pub(crate) async fn connection_exists(
+    pool: &PgPool,
+    connection: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM connections WHERE id = $1)")
+        .bind(connection)
+        .fetch_one(pool)
+        .await
 }
 
 impl ConnectionMasterKey {
     pub fn new(bytes: [u8; 32]) -> Self {
         Self(bytes)
-    }
-
-    fn encrypt(
-        &self,
-        connection_id: Uuid,
-        setting_key: &str,
-        value: &str,
-    ) -> Result<(Vec<u8>, Vec<u8>), ConnectionPersistenceError> {
-        let mut nonce = [0; 24];
-        getrandom::fill(&mut nonce)?;
-        let nonce = XNonce::from(nonce);
-        let ciphertext = XChaCha20Poly1305::new((&self.0).into())
-            .encrypt(
-                &nonce,
-                Payload {
-                    msg: value.as_bytes(),
-                    aad: &associated_data(connection_id, setting_key),
-                },
-            )
-            .map_err(|_| ConnectionPersistenceError::Encryption)?;
-        Ok((nonce.to_vec(), ciphertext))
-    }
-
-    fn decrypt(
-        &self,
-        connection_id: Uuid,
-        secret: &SecretRow,
-    ) -> Result<String, ConnectionPersistenceError> {
-        let nonce = <&XNonce>::try_from(secret.nonce.as_slice())
-            .map_err(|_| ConnectionPersistenceError::Decryption)?;
-        let value = XChaCha20Poly1305::new((&self.0).into())
-            .decrypt(
-                nonce,
-                Payload {
-                    msg: &secret.ciphertext,
-                    aad: &associated_data(connection_id, &secret.setting_key),
-                },
-            )
-            .map_err(|_| ConnectionPersistenceError::Decryption)?;
-        String::from_utf8(value).map_err(|_| ConnectionPersistenceError::Decryption)
     }
 }
 
@@ -122,108 +65,133 @@ impl PostgresConnectionRepository {
         Self { pool, master_key }
     }
 
-    pub async fn create_connection(
+    pub(crate) async fn require_connection(
+        &self,
+        connection: Uuid,
+    ) -> Result<(), ConnectionPersistenceError> {
+        if !connection_exists(&self.pool, connection).await? {
+            return Err(ConnectionPersistenceError::ConnectionNotFound);
+        }
+        Ok(())
+    }
+
+    pub async fn store_connection(
         &self,
         command: CreateConnection,
-    ) -> Result<ConnectionSummary, ConnectionPersistenceError> {
+    ) -> Result<(), ConnectionPersistenceError> {
+        if command.provider_id.is_empty() || command.display_name.is_empty() {
+            return Err(ConnectionPersistenceError::InvalidConnection);
+        }
         let mut transaction = self.pool.begin().await?;
-        let connection: ConnectionSummary = sqlx::query_as(
-            "INSERT INTO connections (provider_id, display_name)
-VALUES ($1, $2)
-RETURNING id, provider_id, display_name, created_at",
-        )
-        .bind(command.provider_id)
-        .bind(command.display_name)
-        .fetch_one(&mut *transaction)
-        .await?;
-        self.insert_settings(
-            &mut transaction,
-            connection.id,
-            command.settings,
-            command.secrets,
-        )
-        .await?;
-        transaction.commit().await?;
-        Ok(connection)
-    }
-
-    pub async fn rename_connection(
-        &self,
-        id: Uuid,
-        display_name: &str,
-    ) -> Result<ConnectionSummary, ConnectionPersistenceError> {
-        sqlx::query_as(
-            "UPDATE connections
-SET display_name = $2
-WHERE id = $1
-RETURNING id, provider_id, display_name, created_at
+        sqlx::query(
+            "INSERT INTO connections (
+    id, provider_id, display_name, status, created_at, updated_at
+) VALUES ($1, $2, $3, 'pending', $4, $4)
+ON CONFLICT (id) DO UPDATE SET
+    provider_id = excluded.provider_id,
+    display_name = excluded.display_name,
+    status = 'pending',
+    updated_at = excluded.updated_at
 ",
         )
-        .bind(id)
-        .bind(display_name)
-        .fetch_optional(&self.pool)
-        .await?
-        .ok_or(ConnectionPersistenceError::ConnectionNotFound)
-    }
-
-    pub async fn replace_settings(
-        &self,
-        id: Uuid,
-        settings: BTreeMap<String, String>,
-        secrets: BTreeMap<String, String>,
-    ) -> Result<(), ConnectionPersistenceError> {
-        let mut transaction = self.pool.begin().await?;
-        sqlx::query("SELECT id FROM connections WHERE id = $1 FOR UPDATE")
-            .bind(id)
-            .fetch_optional(&mut *transaction)
-            .await?
-            .ok_or(ConnectionPersistenceError::ConnectionNotFound)?;
-        sqlx::query("DELETE FROM connection_settings WHERE connection_id = $1")
-            .bind(id)
+        .bind(command.connection_id)
+        .bind(&command.provider_id)
+        .bind(&command.display_name)
+        .bind(command.created_at)
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            "DELETE FROM connection_settings WHERE connection_id = $1
+",
+        )
+        .bind(command.connection_id)
+        .execute(&mut *transaction)
+        .await?;
+        for (key, value) in command.settings {
+            sqlx::query(
+                "INSERT INTO connection_settings (
+    connection_id, setting_key, value, updated_at
+) VALUES ($1, $2, $3, $4)
+",
+            )
+            .bind(command.connection_id)
+            .bind(key)
+            .bind(value)
+            .bind(command.created_at)
             .execute(&mut *transaction)
             .await?;
-        sqlx::query("DELETE FROM connection_secrets WHERE connection_id = $1")
-            .bind(id)
-            .execute(&mut *transaction)
+        }
+        clear_connection_secrets(&mut transaction, command.connection_id).await?;
+        for (key, value) in command.secrets {
+            set_secret(
+                &mut transaction,
+                &self.master_key,
+                command.connection_id,
+                key,
+                value,
+                command.created_at,
+            )
             .await?;
-        self.insert_settings(&mut transaction, id, settings, secrets)
-            .await?;
+        }
         transaction.commit().await?;
         Ok(())
     }
 
-    async fn insert_settings(
+    pub async fn load_connection(
         &self,
-        db: &mut PgConnection,
-        id: Uuid,
-        settings: BTreeMap<String, String>,
-        secrets: BTreeMap<String, String>,
+        connection_id: Uuid,
+    ) -> Result<Option<StoredConnection>, ConnectionPersistenceError> {
+        let mut transaction = self.pool.begin().await?;
+        let Some(connection) = sqlx::query_as::<_, StoredConnectionRow>(
+            "SELECT provider_id, status
+FROM connections
+WHERE id = $1
+FOR SHARE
+",
+        )
+        .bind(connection_id)
+        .fetch_optional(&mut *transaction)
+        .await?
+        else {
+            transaction.commit().await?;
+            return Ok(None);
+        };
+        let settings: BTreeMap<String, String> = sqlx::query_as::<_, (String, String)>(
+            "SELECT setting_key, value FROM connection_settings WHERE connection_id = $1",
+        )
+        .bind(connection_id)
+        .fetch_all(&mut *transaction)
+        .await?
+        .into_iter()
+        .collect();
+        let secrets = self.read_secrets(&mut transaction, connection_id).await?;
+        let stored = StoredConnection {
+            connection_id,
+            provider_id: connection.provider_id,
+            status: parse_connection_status(&connection.status)?,
+            settings,
+            secrets,
+        };
+        transaction.commit().await?;
+        Ok(Some(stored))
+    }
+
+    pub async fn mark_connection_unavailable(
+        &self,
+        command: MarkConnectionUnavailable,
     ) -> Result<(), ConnectionPersistenceError> {
-        for (key, value) in settings {
-            sqlx::query(
-                "INSERT INTO connection_settings (connection_id, setting_key, value)
-VALUES ($1, $2, $3)
+        let result = sqlx::query(
+            "UPDATE connections
+SET status = 'unavailable', updated_at = $1
+WHERE id = $2
 ",
-            )
-            .bind(id)
-            .bind(key)
-            .bind(value)
-            .execute(&mut *db)
-            .await?;
-        }
-        for (key, value) in secrets {
-            let (nonce, ciphertext) = self.master_key.encrypt(id, &key, &value)?;
-            sqlx::query(
-                "INSERT INTO connection_secrets (connection_id, setting_key, nonce, ciphertext)
-VALUES ($1, $2, $3, $4)
-",
-            )
-            .bind(id)
-            .bind(key)
-            .bind(nonce)
-            .bind(ciphertext)
-            .execute(&mut *db)
-            .await?;
+        )
+        .bind(command.updated_at)
+        .bind(command.connection_id)
+        .execute(&self.pool)
+        .await?;
+        if result.rows_affected() != 1 {
+            return Err(ConnectionPersistenceError::ConnectionNotFound);
         }
         Ok(())
     }
@@ -231,96 +199,206 @@ VALUES ($1, $2, $3, $4)
     pub async fn list_connections(
         &self,
     ) -> Result<Vec<ConnectionSummary>, ConnectionPersistenceError> {
-        Ok(sqlx::query_as(
-            "SELECT id, provider_id, display_name, created_at
+        sqlx::query_as::<_, ConnectionSummaryRow>(
+            "SELECT
+    id, provider_id, display_name, status, created_at, updated_at
 FROM connections
-ORDER BY created_at, id",
+ORDER BY created_at, id
+",
         )
         .fetch_all(&self.pool)
-        .await?)
-    }
-
-    pub async fn load_connection(
-        &self,
-        id: Uuid,
-    ) -> Result<StoredConnection, ConnectionPersistenceError> {
-        let mut transaction = self.pool.begin().await?;
-        let provider_id: String =
-            sqlx::query_scalar("SELECT provider_id FROM connections WHERE id = $1 FOR SHARE")
-                .bind(id)
-                .fetch_optional(&mut *transaction)
-                .await?
-                .ok_or(ConnectionPersistenceError::ConnectionNotFound)?;
-        let settings: BTreeMap<String, String> = sqlx::query_as::<_, (String, String)>(
-            "SELECT setting_key, value FROM connection_settings WHERE connection_id = $1",
-        )
-        .bind(id)
-        .fetch_all(&mut *transaction)
         .await?
         .into_iter()
-        .collect();
-        let rows: Vec<SecretRow> = sqlx::query_as(
-            "SELECT
-    setting_key,
-    nonce,
-    ciphertext
-FROM connection_secrets
-WHERE connection_id = $1",
+        .map(ConnectionSummaryRow::into_summary)
+        .collect()
+    }
+
+    pub async fn directory(
+        &self,
+    ) -> Result<Vec<ConnectionDirectoryEntry>, ConnectionPersistenceError> {
+        let mut sources = HashMap::<_, Vec<_>>::new();
+        for source in sqlx::query_as::<_, Source>(
+            "SELECT id, connection_id, display_name
+FROM sources
+WHERE removed_at IS NULL
+ORDER BY display_name, id
+",
         )
-        .bind(id)
-        .fetch_all(&mut *transaction)
+        .fetch_all(&self.pool)
+        .await?
+        {
+            sources
+                .entry(source.connection_id)
+                .or_default()
+                .push(source);
+        }
+        Ok(self
+            .list_connections()
+            .await?
+            .into_iter()
+            .map(|connection| ConnectionDirectoryEntry {
+                sources: sources
+                    .remove(&connection.connection_id)
+                    .unwrap_or_default(),
+                connection,
+            })
+            .collect())
+    }
+
+    pub async fn get_connection_summary(
+        &self,
+        connection_id: Uuid,
+    ) -> Result<Option<ConnectionSummary>, ConnectionPersistenceError> {
+        sqlx::query_as::<_, ConnectionSummaryRow>(
+            "SELECT
+    id, provider_id, display_name, status, created_at, updated_at
+FROM connections
+WHERE id = $1
+",
+        )
+        .bind(connection_id)
+        .fetch_optional(&self.pool)
+        .await?
+        .map(ConnectionSummaryRow::into_summary)
+        .transpose()
+    }
+
+    pub async fn rename_connection(
+        &self,
+        command: RenameConnection,
+    ) -> Result<ConnectionSummary, ConnectionPersistenceError> {
+        let display_name = command.display_name.trim();
+        if display_name.is_empty() {
+            return Err(ConnectionPersistenceError::InvalidConnection);
+        }
+        sqlx::query_as::<_, ConnectionSummaryRow>(
+            "UPDATE connections
+SET display_name = $1, updated_at = $2
+WHERE id = $3
+RETURNING
+    id, provider_id, display_name, status, created_at, updated_at
+",
+        )
+        .bind(display_name)
+        .bind(command.renamed_at)
+        .bind(command.connection_id)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(ConnectionPersistenceError::ConnectionNotFound)?
+        .into_summary()
+    }
+
+    pub async fn delete_connection(
+        &self,
+        connection_id: Uuid,
+    ) -> Result<(), ConnectionPersistenceError> {
+        let mut transaction = self.pool.begin().await?;
+        lock_connection(&mut transaction, connection_id).await?;
+        clear_connection_secrets(&mut transaction, connection_id).await?;
+        sqlx::query(
+            "DELETE FROM connections WHERE id = $1
+",
+        )
+        .bind(connection_id)
+        .execute(&mut *transaction)
         .await?;
         transaction.commit().await?;
-        let mut secrets = BTreeMap::new();
-        for row in rows {
-            let value = self.master_key.decrypt(id, &row)?;
-            secrets.insert(row.setting_key, value);
-        }
-        Ok(StoredConnection {
-            provider_id,
-            settings,
-            secrets,
-        })
-    }
-
-    pub async fn delete_connection(&self, id: Uuid) -> Result<(), ConnectionPersistenceError> {
-        let deleted = sqlx::query("DELETE FROM connections WHERE id = $1")
-            .bind(id)
-            .execute(&self.pool)
-            .await?;
-        if deleted.rows_affected() == 0 {
-            return Err(ConnectionPersistenceError::ConnectionNotFound);
-        }
         Ok(())
     }
-}
 
-fn associated_data(connection_id: Uuid, setting_key: &str) -> Vec<u8> {
-    [connection_id.as_bytes(), setting_key.as_bytes()].concat()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_secret_only_decrypts_for_its_own_connection_and_setting() {
-        let key = ConnectionMasterKey::new([7; 32]);
-        let connection = Uuid::from_u128(1);
-        let (nonce, ciphertext) = key.encrypt(connection, "access_token", "secret").unwrap();
-        let mut row = SecretRow {
-            setting_key: "access_token".to_owned(),
-            nonce,
-            ciphertext,
-        };
-        assert_eq!(key.decrypt(connection, &row).unwrap(), "secret");
-        assert!(key.decrypt(Uuid::from_u128(2), &row).is_err());
-        assert!(
-            ConnectionMasterKey::new([8; 32])
-                .decrypt(connection, &row)
-                .is_err()
-        );
-        row.setting_key = "server_url".to_owned();
-        assert!(key.decrypt(connection, &row).is_err());
+    pub async fn reconfigure_connection(
+        &self,
+        command: ReconfigureConnection,
+    ) -> Result<ConnectionSummary, ConnectionPersistenceError> {
+        let mut transaction = self.pool.begin().await?;
+        lock_connection(&mut transaction, command.connection_id).await?;
+        sqlx::query(
+            "DELETE FROM connection_settings WHERE connection_id = $1
+",
+        )
+        .bind(command.connection_id)
+        .execute(&mut *transaction)
+        .await?;
+        for (key, value) in command.settings {
+            sqlx::query(
+                "INSERT INTO connection_settings (
+    connection_id, setting_key, value, updated_at
+) VALUES ($1, $2, $3, $4)
+",
+            )
+            .bind(command.connection_id)
+            .bind(key)
+            .bind(value)
+            .bind(command.reconfigured_at)
+            .execute(&mut *transaction)
+            .await?;
+        }
+        apply_secret_patches(
+            &mut transaction,
+            &self.master_key,
+            command.connection_id,
+            command.secret_patches,
+            command.reconfigured_at,
+        )
+        .await?;
+        let summary = sqlx::query_as::<_, ConnectionSummaryRow>(
+            "UPDATE connections
+SET
+    status = 'pending',
+    execution_revision = execution_revision + 1,
+    updated_at = $1
+WHERE id = $2
+RETURNING
+    id, provider_id, display_name, status, created_at, updated_at
+",
+        )
+        .bind(command.reconfigured_at)
+        .bind(command.connection_id)
+        .fetch_one(&mut *transaction)
+        .await?
+        .into_summary()?;
+        transaction.commit().await?;
+        Ok(summary)
     }
+}
+
+impl ConnectionSummaryRow {
+    fn into_summary(self) -> Result<ConnectionSummary, ConnectionPersistenceError> {
+        Ok(ConnectionSummary {
+            connection_id: self.id,
+            provider_id: self.provider_id,
+            display_name: self.display_name,
+            status: parse_connection_status(&self.status)?,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        })
+    }
+}
+
+fn parse_connection_status(status: &str) -> Result<ConnectionStatus, ConnectionPersistenceError> {
+    match status {
+        "pending" => Ok(ConnectionStatus::Pending),
+        "ready" => Ok(ConnectionStatus::Ready),
+        "unavailable" => Ok(ConnectionStatus::Unavailable),
+        _ => Err(ConnectionPersistenceError::InvalidConnection),
+    }
+}
+
+async fn lock_connection(
+    transaction: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+) -> Result<(), ConnectionPersistenceError> {
+    sqlx::query_scalar::<_, Uuid>(
+        r#"
+SELECT id
+FROM connections
+WHERE id = $1
+FOR UPDATE
+"#,
+    )
+    .bind(id)
+    .fetch_optional(&mut **transaction)
+    .await?
+    .ok_or(ConnectionPersistenceError::ConnectionNotFound)?;
+    Ok(())
 }
