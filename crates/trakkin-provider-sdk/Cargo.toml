@@ -27,6 +27,7 @@ tonic.workspace = true
 tonic-prost = "0.14.6"
 tracing.workspace = true
 tracing-subscriber = { version = "0.3.23", optional = true }
+trakkin-identifiers.workspace = true
 utoipa = { workspace = true, optional = true }
 
 [build-dependencies]

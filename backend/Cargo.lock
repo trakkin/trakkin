@@ -2967,9 +2967,11 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.3",
  "hex",
+ "http-body-util",
  "num-rational",
  "postgresql_archive",
  "postgresql_embedded",
+ "prost",
  "reqwest",
  "serde",
  "serde_json",
@@ -2982,6 +2984,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tonic",
+ "tower",
  "tracing",
  "tracing-subscriber",
  "trait-variant",
@@ -3055,6 +3058,7 @@ dependencies = [
  "tonic-prost",
  "tonic-prost-build",
  "tracing",
+ "trakkin-identifiers",
  "utoipa",
 ]
 

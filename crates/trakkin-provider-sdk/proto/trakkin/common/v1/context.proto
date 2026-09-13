@@ -1,0 +1,9 @@
+syntax = "proto3";
+
+package trakkin.common.v1;
+
+import "google/protobuf/timestamp.proto";
+
+message Context {
+  google.protobuf.Timestamp deadline = 1;
+}

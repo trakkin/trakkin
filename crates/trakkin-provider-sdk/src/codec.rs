@@ -20,6 +20,18 @@ pub(crate) fn collect<T: Wire>(values: Vec<T::Proto>) -> Result<Vec<T>, Failure>
     values.into_iter().map(T::from_wire).collect()
 }
 
+impl<T: Wire> Wire for Box<T> {
+    type Proto = T::Proto;
+
+    fn into_wire(self) -> Self::Proto {
+        (*self).into_wire()
+    }
+
+    fn from_wire(value: Self::Proto) -> Result<Self, Failure> {
+        T::from_wire(value).map(Box::new)
+    }
+}
+
 macro_rules! encode {
     (same,$v:expr) => {
         $v
@@ -35,6 +47,17 @@ macro_rules! encode {
     };
     (many,$v:expr) => {
         $v.into_iter().map($crate::codec::Wire::into_wire).collect()
+    };
+    (map,$v:expr) => {
+        $v.into_iter()
+            .map(|(key, value)| (key, $crate::codec::Wire::into_wire(value)))
+            .collect()
+    };
+    (timestamp,$v:expr) => {
+        Some($crate::common::time::timestamp($v))
+    };
+    (optional_timestamp,$v:expr) => {
+        $v.map($crate::common::time::timestamp)
     };
 }
 
@@ -54,19 +77,44 @@ macro_rules! decode {
     (many,$v:expr) => {
         $crate::codec::collect($v)?
     };
+    (map,$v:expr) => {
+        $v.into_iter()
+            .map(|(key, value)| $crate::codec::Wire::from_wire(value).map(|value| (key, value)))
+            .collect::<std::result::Result<_, $crate::common::Failure>>()?
+    };
+    (timestamp,$v:expr) => {
+        $crate::common::time::timestamp_milliseconds($v.ok_or_else($crate::codec::missing)?)?
+    };
+    (optional_timestamp,$v:expr) => {
+        $v.map($crate::common::time::timestamp_milliseconds)
+            .transpose()?
+    };
 }
 
 macro_rules! record {
-    ($ty:ident, $proto:path { $($field:ident: $kind:ident,)* }) => {
+    ($ty:ident, $proto:path { $($fields:tt)* }) => {
+        $crate::codec::record!(@fields $ty, $proto, []; $($fields)*);
+    };
+    (@fields $ty:ident, $proto:path, [$($done:tt)*]; $field:ident: $kind:ident, $($rest:tt)*) => {
+        $crate::codec::record!(
+            @fields $ty, $proto, [$($done)* $field => $field: $kind,]; $($rest)*
+        );
+    };
+    (@fields $ty:ident, $proto:path, [$($done:tt)*]; $field:ident => $wire:ident: $kind:ident, $($rest:tt)*) => {
+        $crate::codec::record!(
+            @fields $ty, $proto, [$($done)* $field => $wire: $kind,]; $($rest)*
+        );
+    };
+    (@fields $ty:ident, $proto:path, [$($field:ident => $wire:ident: $kind:ident,)*];) => {
         impl $crate::codec::Wire for $ty {
             type Proto = $proto;
 
             fn into_wire(self) -> Self::Proto {
-                Self::Proto { $($field: $crate::codec::encode!($kind, self.$field)),* }
+                Self::Proto { $($wire: $crate::codec::encode!($kind, self.$field)),* }
             }
 
             fn from_wire(value: Self::Proto) -> std::result::Result<Self, $crate::common::Failure> {
-                Ok(Self { $($field: $crate::codec::decode!($kind, value.$field)),* })
+                Ok(Self { $($field: $crate::codec::decode!($kind, value.$wire)),* })
             }
         }
     };
@@ -76,14 +124,14 @@ macro_rules! model {
     (
         $proto:path;
         $(#[$attr:meta])* pub struct $name:ident {
-            $($(#[$field_attr:meta])* pub $field:ident: $ty:ty => $kind:ident,)*
+            $($(#[$field_attr:meta])* pub $field:ident: $ty:ty => $kind:ident $(as $wire:ident)?,)*
         }
     ) => {
         #[derive(Clone, Debug, Eq, PartialEq)]
         $(#[$attr])*
         pub struct $name { $($(#[$field_attr])* pub $field: $ty,)* }
 
-        $crate::codec::record!($name, $proto { $($field: $kind,)* });
+        $crate::codec::record!($name, $proto { $($field $(=> $wire)?: $kind,)* });
     };
 }
 

@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package trakkin.library.v1;
 
+import "trakkin/common/v1/context.proto";
 import "trakkin/common/v1/error.proto";
 import "trakkin/common/v1/identity.proto";
 import "trakkin/library/v1/state.proto";
@@ -39,13 +40,11 @@ message ItemPage {
   optional string cursor = 2;
 }
 
-message Items {
-  repeated Item items = 1;
-}
-
 message ListItemsRequest {
-  trakkin.common.v1.Key source = 1;
-  optional string cursor = 2;
+  trakkin.common.v1.Context context = 1;
+  trakkin.common.v1.Key source = 2;
+  optional string cursor = 3;
+  uint32 limit = 4;
 }
 
 message ListItemsResponse {
@@ -55,14 +54,25 @@ message ListItemsResponse {
   }
 }
 
+message Match {
+  string reference = 1;
+  repeated Item items = 2;
+  trakkin.common.v1.Failure failure = 3;
+}
+
+message Matches {
+  repeated Match matches = 1;
+}
+
 message LookupRequest {
-  trakkin.common.v1.Key source = 1;
-  repeated string references = 2;
+  trakkin.common.v1.Context context = 1;
+  trakkin.common.v1.Key source = 2;
+  repeated string references = 3;
 }
 
 message LookupResponse {
   oneof outcome {
-    Items result = 1;
+    Matches result = 1;
     trakkin.common.v1.Failure failure = 2;
   }
 }

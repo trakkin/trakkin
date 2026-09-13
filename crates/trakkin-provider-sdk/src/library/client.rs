@@ -1,8 +1,12 @@
 use std::time::Duration;
 
-use tonic::{Request, transport::Channel};
+use tonic::{
+    Request,
+    codegen::{Body, Bytes, StdError},
+    transport::Channel,
+};
 
-use super::{library_service_client::LibraryServiceClient, *};
+use super::*;
 use crate::{LaunchToken, codec::Wire};
 
 #[derive(Debug, thiserror::Error)]
@@ -14,78 +18,71 @@ pub enum ClientError {
 }
 
 #[derive(Clone)]
-pub struct Client {
-    client: LibraryServiceClient<Channel>,
+pub struct Client<T = Channel> {
+    client: library_service_client::LibraryServiceClient<T>,
     token: LaunchToken,
-    timeout: Duration,
+    bulk: Duration,
+    mutation: Duration,
 }
 
-macro_rules! call {
-    ($client:ident, $method:ident, $module:ident, $message:expr) => {{
-        use $module::Outcome;
-        let mut request = Request::new($message);
-        $client.token.apply(&mut request);
-        request.set_timeout($client.timeout);
-        let response = $client.client.$method(request).await?.into_inner();
-        match response.outcome {
-            Some(Outcome::Result(value)) => Ok(value),
-            Some(Outcome::Failure(failure)) => Err(Failure::from_wire(failure)?.into()),
-            None => Err(tonic::Status::data_loss("missing library outcome").into()),
-        }
-    }};
-}
-
-impl Client {
-    pub fn new(channel: Channel, token: LaunchToken, timeout: Duration) -> Self {
-        Self {
-            client: LibraryServiceClient::new(channel),
-            token,
-            timeout,
-        }
-    }
-
-    pub async fn list_items(
-        &mut self,
-        source: Key,
-        cursor: Option<String>,
-    ) -> std::result::Result<ItemPage, ClientError> {
-        let source = Some(source);
-        call!(
-            self,
-            list_items,
-            list_items_response,
-            ListItemsRequest { source, cursor }
-        )
-    }
-
-    pub async fn lookup(
-        &mut self,
-        source: Key,
-        references: Vec<String>,
-    ) -> std::result::Result<Vec<Item>, ClientError> {
-        let source = Some(source);
-        let items: std::result::Result<Items, ClientError> = call!(
-            self,
-            lookup,
-            lookup_response,
-            LookupRequest { source, references }
-        );
-        Ok(items?.items)
-    }
-
-    pub async fn write(
-        &mut self,
-        source: Key,
-        write: Write,
-    ) -> std::result::Result<WriteResult, ClientError> {
-        call!(
-            self,
-            write,
-            write_response,
-            WriteRequest {
-                source: Some(source),
-                write: Some(write),
+macro_rules! method {
+    ($method:ident, $request:ident, $response:ident => $output:ty $(, $field:ident: $ty:ty)*; $timeout:ident, $check:expr) => {
+        pub async fn $method(&mut self, source: Key, $($field: $ty),*) -> std::result::Result<$output, ClientError> {
+            use $response::Outcome;
+            source.validate()?;
+            let check=$check;
+            let context = Context::with_timeout(self.$timeout)?;
+            let mut request = Request::new($request { context: Some(context.into_wire()), source: Some(source), $($field),* });
+            self.token.apply(&mut request);
+            request.set_timeout(self.$timeout);
+            let response = tokio::time::timeout(self.$timeout, self.client.$method(request))
+                .await.map_err(|_| tonic::Status::deadline_exceeded("library deadline elapsed"))??.into_inner();
+            match response.outcome {
+                Some(Outcome::Result(value)) => Ok(check(value)?),
+                Some(Outcome::Failure(failure)) => Err(Failure::from_wire(failure)?.into()),
+                None => Err(tonic::Status::data_loss("missing library outcome").into()),
             }
-        )
+        }
+    };
+}
+
+impl<T> Client<T>
+where
+    T: tonic::client::GrpcService<tonic::body::Body>,
+    T::Error: Into<StdError>,
+    T::ResponseBody: Body<Data = Bytes> + Send + 'static,
+    <T::ResponseBody as Body>::Error: Into<StdError> + Send,
+{
+    pub fn new(channel: T, token: LaunchToken, timeout: Duration) -> Self {
+        let client = library_service_client::LibraryServiceClient::new(channel)
+            .max_decoding_message_size(MAXIMUM_MESSAGE_BYTES)
+            .max_encoding_message_size(MAXIMUM_MESSAGE_BYTES);
+        Self {
+            client,
+            token,
+            bulk: timeout,
+            mutation: timeout,
+        }
     }
+
+    pub fn with_budgets(mut self, bulk: Duration, mutation: Duration) -> Self {
+        self.bulk = bulk;
+        self.mutation = mutation;
+        self
+    }
+
+    method!(list_items, ListItemsRequest, list_items_response => ItemPage, cursor: Option<String>, limit: u32; bulk, {
+        validation::page_request(cursor.as_deref(),limit)?;
+        let previous=cursor.clone();
+        move |page| {validation::item_page(&page,limit,previous.as_deref())?;Ok::<_, Failure>(page)}
+    });
+    method!(lookup, LookupRequest, lookup_response => Matches, references: Vec<String>; bulk, {
+        validation::references(&references)?;
+        let requested=references.clone();
+        move |result| {validation::matches(&requested,&result)?;Ok::<_,Failure>(result)}
+    });
+    method!(write, WriteRequest, write_response => Writes, writes: Vec<Write>; mutation, {
+        let keys=validation::writes(&writes)?;
+        move |mut result| {validation::write_results(&keys,&mut result)?;Ok::<_,Failure>(result)}
+    });
 }

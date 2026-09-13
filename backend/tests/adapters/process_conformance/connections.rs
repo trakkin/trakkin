@@ -109,12 +109,12 @@ pub(super) async fn exercise_connection() {
     };
     let gateway = ProcessGateway::new(sessions.clone());
     gateway
-        .list_items(&library, Some("verify".into()))
+        .list_items(&library, Some("verify".into()), 1)
         .await
         .unwrap();
     discover().await;
     assert!(revision().await.unwrap() > library.revision);
-    assert!(gateway.list_items(&library, None).await.is_err());
+    assert!(gateway.list_items(&library, None, 1).await.is_err());
     sessions.retire_all().await.unwrap();
     database.shutdown().await.unwrap();
 }

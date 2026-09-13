@@ -9,6 +9,7 @@ pub mod runtime;
 pub mod wire;
 
 pub use prost_types::Duration;
+pub use trakkin_identifiers::NativeRef;
 
 pub use bootstrap::{
     BOOTSTRAP_VERSION, LaunchMessageError, LaunchRequest, MAXIMUM_BOOTSTRAP_MESSAGE_BYTES,

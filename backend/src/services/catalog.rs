@@ -1,18 +1,12 @@
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use std::{collections::BTreeSet, sync::Arc};
 
-use trakkin_provider_sdk::library::ClientError;
+use trakkin_provider_sdk::library::MAXIMUM_PAGE_SIZE;
 
 use crate::{
-    adapters::provider::{
-        AdapterProcessError,
-        library::{Error, Gateway, ItemPage, SourceTarget},
-    },
-    error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
+    adapters::provider::library::Gateway,
+    error::{ApplicationError, ApplicationErrorCode},
     storage::catalog::{CatalogStore, Scan},
 };
-
-const MAXIMUM_WAITS: usize = 3;
-const MAXIMUM_WAIT: Duration = Duration::from_secs(120);
 
 #[derive(Clone)]
 pub struct CatalogService {
@@ -38,7 +32,8 @@ impl CatalogService {
         let mut cursor = None;
         loop {
             let page = self
-                .read_page(&target, cursor)
+                .gateway
+                .list_items(&target, cursor, MAXIMUM_PAGE_SIZE)
                 .await
                 .map_err(provider_error)?;
             self.store.record_page(scan, &page.items).await?;
@@ -55,32 +50,15 @@ impl CatalogService {
             }
         }
     }
-
-    async fn read_page(
-        &self,
-        target: &SourceTarget,
-        cursor: Option<String>,
-    ) -> Result<ItemPage, Error> {
-        let mut waits = 0;
-        loop {
-            let result = self.gateway.list_items(target, cursor.clone()).await;
-            let Err(Error::Call(ClientError::Provider(failure))) = &result else {
-                return result;
-            };
-            let Some(delay) = failure.retry.delay() else {
-                return result;
-            };
-            if waits == MAXIMUM_WAITS || delay > MAXIMUM_WAIT {
-                return result;
-            }
-            waits += 1;
-            tracing::info!(source = %target.id, ?delay, "waiting before reading on");
-            tokio::time::sleep(delay).await;
-        }
-    }
 }
 
-pub(crate) fn provider_error(error: Error) -> ApplicationError {
+pub(crate) fn provider_error(error: crate::adapters::provider::library::Error) -> ApplicationError {
+    use trakkin_provider_sdk::library::ClientError;
+
+    use crate::{
+        adapters::provider::{AdapterProcessError, library::Error},
+        error::IntoApplicationError,
+    };
     match error {
         Error::Call(ClientError::Provider(failure)) => failure.into_application_error(),
         Error::Call(ClientError::Transport(status)) => {
@@ -90,9 +68,6 @@ pub(crate) fn provider_error(error: Error) -> ApplicationError {
             ApplicationErrorCode::ProviderUnavailable,
             "Provider session unavailable",
         ),
-        Error::Uncertain(_) => {
-            ApplicationError::new(ApplicationErrorCode::ProviderUnavailable, error.to_string())
-        }
         Error::Invalid(message) => {
             ApplicationError::new(ApplicationErrorCode::InvalidProviderData, message)
         }

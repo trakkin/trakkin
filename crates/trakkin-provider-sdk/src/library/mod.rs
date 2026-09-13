@@ -1,60 +1,84 @@
 mod client;
 mod service;
+mod validation;
 
-pub use crate::common::{Failure, FailureKind, Key};
+pub use crate::common::{Context, Failure, FailureKind, Key};
 pub use crate::wire::trakkin::library::v1::*;
 pub use client::{Client, ClientError};
-pub use service::Service;
+pub use service::{Service, remaining_budget, require_budget};
 
 use crate::codec::Wire;
+
+pub const MAXIMUM_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
+pub const MAXIMUM_PAGE_SIZE: u32 = 500;
 
 pub type Result<T> = std::result::Result<T, Failure>;
 
 #[tonic::async_trait]
 pub trait LibraryProvider: Send + Sync + 'static {
-    async fn list_items(&self, _: Key, _: Option<String>) -> Result<ItemPage> {
+    async fn list_items(&self, _: Key, _: Option<String>, _: u32) -> Result<ItemPage> {
         Err(Failure::unsupported())
     }
 
-    // Finds titles that could be added to the library. References the provider doesn't know are ignored.
-    async fn lookup(&self, _: Key, _: Vec<String>) -> Result<Vec<Item>> {
-        Ok(Vec::new())
+    // Finds titles that could be added to the library.
+    async fn lookup(&self, _: Key, _: Vec<String>) -> Result<Matches> {
+        Err(Failure::unsupported())
     }
 
-    // Changes nothing when the item no longer has the expected revision.
-    async fn write(&self, _: Key, _: Write) -> Result<WriteResult> {
+    async fn write(&self, _: Key, _: Vec<Write>) -> Result<Writes> {
         Err(Failure::unsupported())
+    }
+}
+
+impl Match {
+    pub fn outcome(reference: String, result: Result<Vec<Item>>) -> Self {
+        match result {
+            Ok(items) => Self {
+                reference,
+                items,
+                failure: None,
+            },
+            Err(error) => Self {
+                reference,
+                items: Vec::new(),
+                failure: Some(error.into_wire()),
+            },
+        }
     }
 }
 
 impl WriteResult {
     pub fn applied(item: Item) -> Self {
         Self {
+            item: item.key.clone(),
             outcome: Some(write_result::Outcome::Applied(item)),
         }
     }
 
     pub fn unchanged(item: Item) -> Self {
         Self {
+            item: item.key.clone(),
             outcome: Some(write_result::Outcome::Unchanged(item)),
         }
     }
 
     pub fn conflicted(item: Item) -> Self {
         Self {
+            item: item.key.clone(),
             outcome: Some(write_result::Outcome::Conflicted(item)),
         }
     }
 
-    pub fn rejected(failure: Failure) -> Self {
+    pub fn rejected(item: String, failure: Failure) -> Self {
         Self {
+            item,
             outcome: Some(write_result::Outcome::Rejected(failure.into_wire())),
         }
     }
 
-    // The request was sent, but nothing says whether it arrived.
-    pub fn uncertain(failure: Failure) -> Self {
+    pub fn uncertain(item: String, failure: Failure) -> Self {
         Self {
+            item,
             outcome: Some(write_result::Outcome::Uncertain(failure.into_wire())),
         }
     }
@@ -67,7 +91,6 @@ impl ContentAddress {
         }
     }
 
-    // A selection is written as in a mapping, such as `com.thetvdb://series/1 :: episode(season=1, episode=3)`.
     pub fn selection(selection: impl Into<String>) -> Self {
         Self {
             location: Some(content_address::Location::Selection(selection.into())),

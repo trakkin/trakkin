@@ -1,12 +1,17 @@
 mod planner;
 
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
 
+use trakkin_provider_sdk::library::MAXIMUM_PAGE_SIZE;
 use uuid::Uuid;
 
 use crate::{
-    error::{ApplicationError, ApplicationErrorCode},
-    models::sync::{Plan, PolicySettings, Route, WriteOutcome},
+    adapters::provider::library::{self, SourceTarget, WriteOutcome},
+    error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
+    models::{
+        catalog::Item,
+        sync::{Plan, PolicySettings, Route},
+    },
     services::{
         catalog::{CatalogService, provider_error},
         mappings::MappingService,
@@ -145,15 +150,37 @@ impl SyncService {
         let references = watched.missing_references(&destinations);
         if !references.is_empty() {
             let target = self.catalog.store.target(destination.id).await?;
-            let found = self
-                .catalog
-                .gateway
-                .lookup(&target, references)
-                .await
-                .map_err(provider_error)?;
-            destinations.extend(found);
+            destinations.extend(self.lookup(&target, references).await?);
         }
         Ok(watched.plan(&destinations))
+    }
+
+    async fn lookup(
+        &self,
+        target: &SourceTarget,
+        references: Vec<String>,
+    ) -> Result<Vec<Item>, ApplicationError> {
+        let mut found = Vec::new();
+        let mut keys = BTreeSet::new();
+        for references in references.chunks(MAXIMUM_PAGE_SIZE as usize) {
+            let lookups = self
+                .catalog
+                .gateway
+                .lookup(target, references.to_vec())
+                .await
+                .map_err(provider_error)?;
+            for lookup in lookups {
+                let items = lookup
+                    .outcome
+                    .map_err(IntoApplicationError::into_application_error)?;
+                for item in items {
+                    if keys.insert(item.key.clone()) {
+                        found.push(item);
+                    }
+                }
+            }
+        }
+        Ok(found)
     }
 
     async fn write(&self, write: &Write) -> Result<WriteStatus, ApplicationError> {
@@ -161,16 +188,36 @@ impl SyncService {
         let target = self.catalog.store.target(run.route.destination).await?;
         let mut change = write.change.clone();
         for _ in 0..MAXIMUM_CONFLICTS {
+            let destination = &change.destination;
+            let request = library::Write {
+                item: destination.key.clone(),
+                fields: change.fields.clone(),
+                expected_revision: destination.revision().map(str::to_owned),
+            };
             let outcome = self
                 .catalog
                 .gateway
-                .write(&target, &change)
+                .write_batch(&target, vec![request])
                 .await
-                .map_err(provider_error)?;
+                .map_err(provider_error)?
+                .remove(&destination.key);
             let (item, status) = match outcome {
-                WriteOutcome::Applied(item) => (item, Some(WriteStatus::Applied)),
-                WriteOutcome::Unchanged(item) => (item, Some(WriteStatus::Unchanged)),
-                WriteOutcome::Conflicted(item) => (item, None),
+                Some(WriteOutcome::Applied(item)) => (item, Some(WriteStatus::Applied)),
+                Some(WriteOutcome::Unchanged(item)) => (item, Some(WriteStatus::Unchanged)),
+                Some(WriteOutcome::Conflicted(item)) => (item, None),
+                Some(WriteOutcome::Rejected(message)) => {
+                    return Err(ApplicationError::new(
+                        ApplicationErrorCode::ProviderInvalidInput,
+                        message,
+                    ));
+                }
+                Some(WriteOutcome::Uncertain(message)) => {
+                    return Err(ApplicationError::new(
+                        ApplicationErrorCode::ProviderUnavailable,
+                        format!("nothing confirms the write: {message}"),
+                    ));
+                }
+                None => return Err(invalid_data("the provider did not answer a write")),
             };
             self.catalog.store.record(target.id, &item).await?;
             if let Some(status) = status {
@@ -181,13 +228,14 @@ impl SyncService {
             if change.fields.is_empty() {
                 return Ok(WriteStatus::Unchanged);
             }
-            change.destination = item;
+            change.destination = *item;
         }
-        Err(ApplicationError::new(
-            ApplicationErrorCode::InvalidProviderData,
-            "the item keeps changing",
-        ))
+        Err(invalid_data("the item keeps changing"))
     }
+}
+
+fn invalid_data(message: &str) -> ApplicationError {
+    ApplicationError::new(ApplicationErrorCode::InvalidProviderData, message)
 }
 
 fn retry_delay(error: &ApplicationError, attempts: i32) -> Option<Duration> {

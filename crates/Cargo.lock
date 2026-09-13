@@ -1626,6 +1626,7 @@ dependencies = [
  "tonic-prost-build",
  "tracing",
  "tracing-subscriber",
+ "trakkin-identifiers",
  "utoipa",
 ]
 

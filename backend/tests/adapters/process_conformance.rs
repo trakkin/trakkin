@@ -21,6 +21,7 @@ impl library::LibraryProvider for Fixture {
         &self,
         source: library::Key,
         cursor: Option<String>,
+        _: u32,
     ) -> library::Result<library::ItemPage> {
         if source != library::Key::new("fixture", "library") {
             return Err(library::Failure::invalid("unexpected source"));

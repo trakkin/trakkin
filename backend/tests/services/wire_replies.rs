@@ -1,0 +1,77 @@
+use std::{convert::Infallible, time::Duration};
+
+use axum::{
+    body::Bytes,
+    http::{Request, Response},
+};
+use http_body_util::Full;
+use prost::Message;
+use trakkin_provider_sdk::{LaunchToken, library::*};
+
+fn reply(
+    message: impl Message,
+) -> impl tower::Service<Request<tonic::body::Body>, Response = Response<Full<Bytes>>, Error = Infallible>
+{
+    let mut frame = vec![0];
+    frame.extend((message.encoded_len() as u32).to_be_bytes());
+    message.encode(&mut frame).unwrap();
+    let bytes = Bytes::from(frame);
+    tower::service_fn(move |request: Request<tonic::body::Body>| {
+        assert_eq!(request.headers()["x-trakkin-launch-token"], "fixture");
+        assert!(request.headers().contains_key("grpc-timeout"));
+        let response = Response::builder()
+            .header("content-type", "application/grpc")
+            .header("grpc-status", "0")
+            .body(Full::new(bytes.clone()))
+            .unwrap();
+        std::future::ready(Ok(response))
+    })
+}
+
+fn source() -> Key {
+    Key::new("fixture", "catalog")
+}
+
+fn item(key: &str) -> Item {
+    Item {
+        key: key.into(),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn partial_batch_keeps_only_unique_confirmations() {
+    let response = WriteResponse {
+        outcome: Some(write_response::Outcome::Result(Writes {
+            results: vec![
+                WriteResult::applied(item("a")),
+                WriteResult::applied(item("b")),
+                WriteResult::applied(item("b")),
+                WriteResult::applied(item("unexpected")),
+            ],
+        })),
+    };
+    let mut client = Client::new(
+        reply(response),
+        LaunchToken::new("fixture").unwrap(),
+        Duration::from_secs(1),
+    );
+    let writes = ["a", "b", "c"]
+        .into_iter()
+        .map(|key| Write {
+            item: key.into(),
+            fields: vec![FieldValue::completed(true)],
+            ..Default::default()
+        })
+        .collect();
+    let results = client.write(source(), writes).await.unwrap().results;
+    assert_eq!(results.len(), 3);
+    assert_eq!(results[0], WriteResult::applied(item("a")));
+    for (result, key) in results[1..].iter().zip(["b", "c"]) {
+        assert_eq!(result.item, key);
+        assert!(matches!(
+            result.outcome,
+            Some(write_result::Outcome::Uncertain(_))
+        ));
+    }
+}

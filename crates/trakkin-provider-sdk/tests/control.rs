@@ -55,16 +55,28 @@ impl Drop for NotifyOnDrop<'_> {
 }
 
 #[control::async_trait]
-impl library::LibraryProvider for Fixture {
+impl trakkin_provider_sdk::library::LibraryProvider for Fixture {
     async fn list_items(
         &self,
         source: Key,
         cursor: Option<String>,
-    ) -> ControlResult<library::ItemPage> {
+        limit: u32,
+    ) -> ControlResult<trakkin_provider_sdk::library::ItemPage> {
+        use trakkin_provider_sdk::library::{FieldValue, Item, ItemPage, State};
         assert_eq!(source, Key::new("fixture", "source"));
         assert!(cursor.is_none());
-        Ok(library::ItemPage {
-            items: vec![episode()],
+        assert_eq!(limit, 20);
+        Ok(ItemPage {
+            items: vec![Item {
+                key: "episode/1".into(),
+                title: "First episode".into(),
+                addresses: vec![library::ContentAddress::reference("fixture://episode/1")],
+                state: Some(State {
+                    fields: vec![FieldValue::completed(true)],
+                    revision: None,
+                }),
+                ..Default::default()
+            }],
             cursor: None,
         })
     }
@@ -72,24 +84,17 @@ impl library::LibraryProvider for Fixture {
     async fn write(
         &self,
         source: Key,
-        write: library::Write,
-    ) -> ControlResult<library::WriteResult> {
+        writes: Vec<library::Write>,
+    ) -> ControlResult<library::Writes> {
         assert_eq!(source, Key::new("fixture", "source"));
-        assert_eq!(write.item, episode().key);
-        Ok(library::WriteResult::unchanged(episode()))
-    }
-}
-
-fn episode() -> library::Item {
-    library::Item {
-        key: "episode/1".into(),
-        title: "First episode".into(),
-        addresses: vec![library::ContentAddress::reference("fixture://episode/1")],
-        state: Some(library::State {
-            fields: vec![library::FieldValue::completed(true)],
-            revision: None,
-        }),
-        ..Default::default()
+        assert_eq!(
+            writes[0].fields,
+            [
+                library::FieldValue::progress("chapter", 2),
+                library::FieldValue::progress("volume", 2),
+            ]
+        );
+        Ok(library::Writes::default())
     }
 }
 
@@ -361,20 +366,49 @@ async fn dropping_control_client_call_cancels_dispatched_provider_future() {
 }
 
 #[tokio::test]
-async fn library_calls_share_the_provider_connection() {
+async fn library_reads_share_the_provider_connection() {
+    let running = Running::start().await;
+    let mut client = trakkin_provider_sdk::library::Client::new(
+        running.channel.clone(),
+        running.token.clone(),
+        TIMEOUT,
+    );
+    let source = Key::new("fixture", "source");
+    let page = client.list_items(source.clone(), None, 20).await.unwrap();
+    assert!(page.cursor.is_none());
+    assert_eq!(
+        page.items[0].addresses,
+        [library::ContentAddress::reference("fixture://episode/1")]
+    );
+    assert_eq!(
+        page.items[0].state.as_ref().unwrap().fields,
+        [library::FieldValue::completed(true)]
+    );
+    assert!(matches!(
+        client.list_items(source, None, 0).await,
+        Err(library::ClientError::Provider(error)) if error.kind == FailureKind::InvalidInput
+    ));
+}
+
+#[tokio::test]
+async fn library_rejects_duplicate_write_fields_and_missing_results() {
     let running = Running::start().await;
     let mut client = library::Client::new(running.channel.clone(), running.token.clone(), TIMEOUT);
     let source = Key::new("fixture", "source");
-    let page = client.list_items(source.clone(), None).await.unwrap();
-    assert!(page.cursor.is_none());
-    assert_eq!(page.items, [episode()]);
-    let write = library::Write {
-        item: episode().key,
-        fields: vec![library::FieldValue::completed(true)],
-        expected_revision: None,
+    let write = |second| library::Write {
+        item: "manga/1".into(),
+        fields: vec![
+            library::FieldValue::progress("chapter", 2),
+            library::FieldValue::progress(second, 2),
+        ],
+        ..Default::default()
     };
-    assert_eq!(
-        client.write(source, write).await.unwrap(),
-        library::WriteResult::unchanged(episode())
-    );
+    assert!(matches!(
+        client.write(source.clone(), vec![write("chapter")]).await,
+        Err(library::ClientError::Provider(error)) if error.kind == FailureKind::InvalidInput
+    ));
+    assert!(matches!(
+        client.write(source, vec![write("volume")]).await,
+        Err(library::ClientError::Provider(error)) if error.kind == FailureKind::InvalidData
+    ));
 }

@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package trakkin.library.v1;
 
+import "trakkin/common/v1/context.proto";
 import "trakkin/common/v1/error.proto";
 import "trakkin/common/v1/identity.proto";
 import "trakkin/library/v1/item.proto";
@@ -14,23 +15,29 @@ message Write {
 }
 
 message WriteResult {
+  string item = 1;
   oneof outcome {
-    Item applied = 1;
-    Item unchanged = 2;
-    Item conflicted = 3;
-    trakkin.common.v1.Failure rejected = 4;
-    trakkin.common.v1.Failure uncertain = 5;
+    Item applied = 2;
+    Item unchanged = 3;
+    Item conflicted = 4;
+    trakkin.common.v1.Failure rejected = 5;
+    trakkin.common.v1.Failure uncertain = 6;
   }
 }
 
+message Writes {
+  repeated WriteResult results = 1;
+}
+
 message WriteRequest {
-  trakkin.common.v1.Key source = 1;
-  Write write = 2;
+  trakkin.common.v1.Context context = 1;
+  trakkin.common.v1.Key source = 2;
+  repeated Write writes = 3;
 }
 
 message WriteResponse {
   oneof outcome {
-    WriteResult result = 1;
+    Writes result = 1;
     trakkin.common.v1.Failure failure = 2;
   }
 }

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{future::Future, sync::Arc};
 
 use tonic::{Request, Response, Status as RpcStatus};
 
@@ -13,6 +13,45 @@ impl<T> Service<T> {
     pub fn new(provider: Arc<T>) -> Self {
         Self { provider }
     }
+}
+
+tokio::task_local! {
+    static DEADLINE: tokio::time::Instant;
+}
+
+pub fn remaining_budget() -> Option<std::time::Duration> {
+    DEADLINE
+        .try_with(|end| end.saturating_duration_since(tokio::time::Instant::now()))
+        .ok()
+}
+
+pub fn require_budget(minimum: std::time::Duration) -> Result<()> {
+    if remaining_budget().is_some_and(|left| left < minimum) {
+        return Err(Failure::new(
+            FailureKind::Unavailable,
+            "Insufficient time for another native mutation",
+        ));
+    }
+    Ok(())
+}
+
+async fn with_deadline<T, R>(
+    context: Option<<Context as Wire>::Proto>,
+    source: Option<Key>,
+    call: impl FnOnce(Key) -> R,
+) -> Result<T>
+where
+    R: Future<Output = Result<T>>,
+{
+    let context = crate::codec::required::<Context>(context)?;
+    let source = source.ok_or_else(|| Failure::invalid("missing source key"))?;
+    source.validate()?;
+    let deadline = tokio::time::Instant::now()
+        .checked_add(context.remaining()?)
+        .ok_or_else(|| Failure::invalid("invalid library deadline"))?;
+    tokio::time::timeout_at(deadline, DEADLINE.scope(deadline, call(source)))
+        .await
+        .map_err(|_| Failure::new(FailureKind::Unavailable, "library request timed out"))?
 }
 
 macro_rules! response {
@@ -34,11 +73,22 @@ impl<T: LibraryProvider> library_service_server::LibraryService for Service<T> {
         &self,
         request: Request<ListItemsRequest>,
     ) -> std::result::Result<Response<ListItemsResponse>, RpcStatus> {
-        let ListItemsRequest { source, cursor } = request.into_inner();
-        let result = self
-            .provider
-            .list_items(source.unwrap_or_default(), cursor)
-            .await;
+        let ListItemsRequest {
+            context,
+            source,
+            cursor,
+            limit,
+        } = request.into_inner();
+        let result = with_deadline(context, source, |source| async move {
+            validation::page_request(cursor.as_deref(), limit)?;
+            let page = self
+                .provider
+                .list_items(source, cursor.clone(), limit)
+                .await?;
+            validation::item_page(&page, limit, cursor.as_deref())?;
+            Ok(page)
+        })
+        .await;
         response!(ListItemsResponse, list_items_response, result)
     }
 
@@ -46,12 +96,18 @@ impl<T: LibraryProvider> library_service_server::LibraryService for Service<T> {
         &self,
         request: Request<LookupRequest>,
     ) -> std::result::Result<Response<LookupResponse>, RpcStatus> {
-        let LookupRequest { source, references } = request.into_inner();
-        let result = self
-            .provider
-            .lookup(source.unwrap_or_default(), references)
-            .await
-            .map(|items| Items { items });
+        let LookupRequest {
+            context,
+            source,
+            references,
+        } = request.into_inner();
+        let result = with_deadline(context, source, |source| async move {
+            validation::references(&references)?;
+            let matches = self.provider.lookup(source, references.clone()).await?;
+            validation::matches(&references, &matches)?;
+            Ok(matches)
+        })
+        .await;
         response!(LookupResponse, lookup_response, result)
     }
 
@@ -59,11 +115,18 @@ impl<T: LibraryProvider> library_service_server::LibraryService for Service<T> {
         &self,
         request: Request<WriteRequest>,
     ) -> std::result::Result<Response<WriteResponse>, RpcStatus> {
-        let WriteRequest { source, write } = request.into_inner();
-        let result = self
-            .provider
-            .write(source.unwrap_or_default(), write.unwrap_or_default())
-            .await;
+        let WriteRequest {
+            context,
+            source,
+            writes,
+        } = request.into_inner();
+        let result = with_deadline(context, source, |source| async move {
+            let keys = validation::writes(&writes)?;
+            let mut result = self.provider.write(source, writes).await?;
+            validation::write_results(&keys, &mut result)?;
+            Ok(result)
+        })
+        .await;
         response!(WriteResponse, write_response, result)
     }
 }

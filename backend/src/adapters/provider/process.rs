@@ -16,7 +16,6 @@ use crate::adapters::contract::LaunchAdapter;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(5);
 const RPC_TIMEOUT: Duration = Duration::from_secs(5);
-const LIBRARY_TIMEOUT: Duration = Duration::from_secs(60);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub(super) struct ProviderProcess {
@@ -123,7 +122,8 @@ async fn initialize_child(
         .map_err(|_| AdapterProcessError::InvalidLaunchToken)?;
     let control = ControlClient::new(channel.clone(), token.clone(), RPC_TIMEOUT)
         .map_err(|_| AdapterProcessError::InvalidControlConfiguration)?;
-    let library = LibraryClient::new(channel, token, LIBRARY_TIMEOUT);
+    let library = LibraryClient::new(channel, token, RPC_TIMEOUT)
+        .with_budgets(Duration::from_secs(20), Duration::from_secs(30));
     Ok((control, library))
 }
 
