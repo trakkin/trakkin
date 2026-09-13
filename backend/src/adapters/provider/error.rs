@@ -48,6 +48,8 @@ pub enum AdapterProcessError {
     InvalidResponse(&'static str),
     #[error("adapter rejected the request: {0}")]
     Adapter(#[source] Box<AdapterCallError>),
+    #[error("adapter connection is not open")]
+    ConnectionNotOpen,
 }
 
 impl AdapterProcessError {

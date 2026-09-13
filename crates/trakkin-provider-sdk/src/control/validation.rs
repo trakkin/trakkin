@@ -13,10 +13,17 @@ pub enum ValidationError {
     Invalid(&'static str),
     #[error("duplicate {0}")]
     Duplicate(&'static str),
+    #[error("source refers to an account not returned by the open connection")]
+    UnknownAccount,
 }
 
 pub(super) fn key(key: &Key, field: &'static str) -> Result<(), ValidationError> {
     key.validate().map_err(|_| ValidationError::Invalid(field))
+}
+
+pub(super) fn term(term: &Term, field: &'static str) -> Result<(), ValidationError> {
+    non_empty_text(&term.namespace, field)?;
+    non_empty_text(&term.name, field)
 }
 
 pub(super) fn configuration_values(values: &[ConfigurationValue]) -> Result<(), ValidationError> {
@@ -103,6 +110,17 @@ pub(super) fn field_problems(
     Ok(())
 }
 
+pub(super) fn open_connection_result(result: &OpenConnectionResult) -> Result<(), ValidationError> {
+    let mut account_keys = HashSet::new();
+    for account in &result.accounts {
+        account_snapshot(account)?;
+        if !account_keys.insert(account.key.as_ref().expect("validated key")) {
+            return Err(ValidationError::Duplicate("account key"));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn discover_sources_result(
     result: &DiscoverSourcesResult,
 ) -> Result<(), ValidationError> {
@@ -116,6 +134,30 @@ pub(super) fn discover_sources_result(
     Ok(())
 }
 
+pub(super) fn source_accounts<'a>(
+    account_keys: &[Key],
+    source_accounts: impl IntoIterator<Item = &'a Key>,
+) -> Result<(), ValidationError> {
+    let accounts = account_keys.iter().collect::<HashSet<_>>();
+    for account in source_accounts {
+        if !accounts.contains(account) {
+            return Err(ValidationError::UnknownAccount);
+        }
+    }
+    Ok(())
+}
+
+fn account_snapshot(account: &AccountSnapshot) -> Result<(), ValidationError> {
+    key(
+        account
+            .key
+            .as_ref()
+            .ok_or(ValidationError::Missing("account key"))?,
+        "account key",
+    )?;
+    non_empty_text(&account.display_name, "account display name")
+}
+
 fn source_snapshot(source: &SourceSnapshot) -> Result<(), ValidationError> {
     key(
         source
@@ -124,7 +166,29 @@ fn source_snapshot(source: &SourceSnapshot) -> Result<(), ValidationError> {
             .ok_or(ValidationError::Missing("source key"))?,
         "source key",
     )?;
-    non_empty_text(&source.display_name, "source display name")
+    key(
+        source
+            .account_key
+            .as_ref()
+            .ok_or(ValidationError::Missing("source account key"))?,
+        "source account key",
+    )?;
+    non_empty_text(&source.display_name, "source display name")?;
+    match SourceAvailability::try_from(source.availability) {
+        Ok(
+            SourceAvailability::Available
+            | SourceAvailability::Unavailable
+            | SourceAvailability::Removed,
+        ) => (),
+        _ => return Err(ValidationError::Invalid("source availability")),
+    }
+    term(
+        source
+            .kind
+            .as_ref()
+            .ok_or(ValidationError::Missing("source kind"))?,
+        "source kind",
+    )
 }
 
 pub(super) fn non_empty_text(value: &str, field: &'static str) -> Result<(), ValidationError> {

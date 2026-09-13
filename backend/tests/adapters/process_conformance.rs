@@ -54,16 +54,30 @@ impl ProviderControl for Fixture {
         Ok(Vec::new())
     }
 
-    async fn open_connection(&self, config: model::ConnectionConfiguration) -> ControlResult<()> {
+    async fn open_connection(
+        &self,
+        config: model::ConnectionConfiguration,
+    ) -> ControlResult<model::OpenConnectionResult> {
         self.secrets.set(config.secrets).unwrap();
-        Ok(())
+        Ok(model::OpenConnectionResult {
+            accounts: vec![model::AccountSnapshot {
+                key: model::Key::new("fixture", "account"),
+                display_name: "Account".into(),
+            }],
+        })
     }
 
     async fn discover_sources(&self) -> ControlResult<model::DiscoverSourcesResult> {
         Ok(model::DiscoverSourcesResult {
             sources: vec![model::SourceSnapshot {
                 key: model::Key::new("fixture", "library"),
+                account_key: model::Key::new("fixture", "account"),
                 display_name: "Library".into(),
+                kind: model::Term {
+                    namespace: "fixture".into(),
+                    name: "library".into(),
+                },
+                availability: model::SourceAvailability::Available,
             }],
         })
     }

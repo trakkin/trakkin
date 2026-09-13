@@ -13,10 +13,10 @@ use uuid::Uuid;
 use crate::{
     adapters::contract::{
         AdapterConfiguration, AdapterConnectionDescription, AdapterConnectionValidation,
-        AdapterSecret, AdapterSecretPatch, AdapterSetting,
+        AdapterSecret, AdapterSecretPatch, AdapterSetting, AdapterSourceAvailability, AdapterTerm,
+        DiscoveredAdapterSources, OpenedAdapterConnection,
     },
     error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
-    models::catalog::Source,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -78,9 +78,27 @@ pub enum ConnectionConfigurationError {
     DuplicateKey(&'static str),
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConnectionSourceSummary {
+    pub source_id: Uuid,
+    pub account_id: Uuid,
+    pub account_display_name: String,
+    pub display_name: String,
+    pub kind: AdapterTerm,
+    pub availability: AdapterSourceAvailability,
+}
+
 pub struct ConnectionDirectoryEntry {
     pub connection: ConnectionSummary,
-    pub sources: Vec<Source>,
+    pub sources: Vec<ConnectionSourceSummary>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PublishConnectionSnapshot {
+    pub connection_id: Uuid,
+    pub opened: OpenedAdapterConnection,
+    pub discovered: DiscoveredAdapterSources,
+    pub published_at: OffsetDateTime,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -112,6 +130,7 @@ pub struct ConnectionInspection {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OpenedConnection {
     pub connection_id: Uuid,
+    pub account_count: usize,
     pub source_count: usize,
     pub replaced_session: bool,
 }

@@ -1,11 +1,10 @@
 mod codec;
 mod error;
 mod secrets;
+mod snapshot;
 mod sources;
 
 pub use error::ConnectionPersistenceError;
-
-use std::collections::HashMap;
 
 use serde_json::Value;
 use sqlx::{FromRow, PgPool, Postgres, Transaction};
@@ -14,11 +13,9 @@ use uuid::Uuid;
 
 use crate::{
     adapters::contract::AdapterSetting,
-    models::catalog::Source,
     services::connections::{
-        ConnectionDirectoryEntry, ConnectionStatus, ConnectionSummary, CreateConnection,
-        MarkConnectionUnavailable, ReconfigureConnection, RenameConnection, StoredConnection,
-        validate_named_values,
+        ConnectionStatus, ConnectionSummary, CreateConnection, MarkConnectionUnavailable,
+        ReconfigureConnection, RenameConnection, StoredConnection, validate_named_values,
     },
 };
 use codec::{decode_value, encode_value};
@@ -230,38 +227,6 @@ ORDER BY created_at, id
         .into_iter()
         .map(ConnectionSummaryRow::into_summary)
         .collect()
-    }
-
-    pub async fn directory(
-        &self,
-    ) -> Result<Vec<ConnectionDirectoryEntry>, ConnectionPersistenceError> {
-        let mut sources = HashMap::<_, Vec<_>>::new();
-        for source in sqlx::query_as::<_, Source>(
-            "SELECT id, connection_id, display_name
-FROM sources
-WHERE removed_at IS NULL
-ORDER BY display_name, id
-",
-        )
-        .fetch_all(&self.pool)
-        .await?
-        {
-            sources
-                .entry(source.connection_id)
-                .or_default()
-                .push(source);
-        }
-        Ok(self
-            .list_connections()
-            .await?
-            .into_iter()
-            .map(|connection| ConnectionDirectoryEntry {
-                sources: sources
-                    .remove(&connection.connection_id)
-                    .unwrap_or_default(),
-                connection,
-            })
-            .collect())
     }
 
     pub async fn get_connection_summary(

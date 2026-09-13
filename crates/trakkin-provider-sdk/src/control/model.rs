@@ -1,6 +1,9 @@
 pub use crate::common::{FailureKind, FieldProblem, Key, ScalarValue};
+pub use wire::Term;
 
-use super::wire;
+use super::{validation::ValidationError, wire};
+
+crate::codec::identity!(Term);
 
 macro_rules! record {
     ($(#[$attr:meta])* $name:ident { $($field:ident: $ty:ty => $codec:ident,)* }) => {
@@ -65,9 +68,35 @@ pub struct ConnectionConfiguration {
 
 record! {
     #[derive(Debug)]
-    SourceSnapshot {
+    AccountSnapshot {
         key: Key => message,
         display_name: String => same,
+    }
+}
+
+record! {
+    #[derive(Debug)]
+    OpenConnectionResult {
+        accounts: Vec<AccountSnapshot> => many,
+    }
+}
+
+crate::codec::protocol_enum! {
+    wire::SourceAvailability;
+    #[derive(serde::Deserialize, serde::Serialize)]
+    #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+    #[serde(rename_all = "snake_case")]
+    pub enum SourceAvailability { Available, Unavailable, Removed }
+}
+
+record! {
+    #[derive(Debug)]
+    SourceSnapshot {
+        key: Key => message,
+        account_key: Key => message,
+        display_name: String => same,
+        kind: Term => message,
+        availability: SourceAvailability => scalar,
     }
 }
 
@@ -111,5 +140,14 @@ impl std::fmt::Debug for SecretValue {
         f.debug_struct("SecretValue")
             .field("key", &self.key)
             .finish_non_exhaustive()
+    }
+}
+
+impl DiscoverSourcesResult {
+    pub fn validate_accounts(&self, account_keys: &[Key]) -> Result<(), ValidationError> {
+        super::validation::source_accounts(
+            account_keys,
+            self.sources.iter().map(|source| &source.account_key),
+        )
     }
 }

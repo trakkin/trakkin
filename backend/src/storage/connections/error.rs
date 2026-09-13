@@ -15,6 +15,10 @@ pub enum ConnectionPersistenceError {
     EmptyKey(&'static str),
     #[error("connection {0} key is duplicated")]
     DuplicateKey(&'static str),
+    #[error("provider {0} key is duplicated")]
+    DuplicateProviderKey(&'static str),
+    #[error("source references an account absent from the open snapshot")]
+    UnknownSourceAccount,
     #[error("stored connection setting is invalid")]
     InvalidSettingValue,
     #[error("secret encryption failed")]
@@ -53,7 +57,9 @@ impl IntoApplicationError for ConnectionPersistenceError {
                     "connection configuration is invalid",
                 )
             }
-            Self::InvalidSettingValue
+            Self::DuplicateProviderKey(_)
+            | Self::UnknownSourceAccount
+            | Self::InvalidSettingValue
             | Self::Encryption
             | Self::Decryption
             | Self::InvalidNonceLength

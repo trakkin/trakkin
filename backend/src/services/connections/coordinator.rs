@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 use super::{
     ConnectionInspection, ConnectionStatus, InspectConnection, MarkConnectionUnavailable,
-    OpenConnection, OpenedConnection, StoredConnection,
+    OpenConnection, OpenedConnection, PublishConnectionSnapshot, StoredConnection,
 };
 use crate::{
     adapters::{
@@ -133,15 +133,22 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
                 .launch_stored(connection_id, format!("discovery-{}", command.discovery_id))
                 .await?;
             let prepared = async {
-                adapter_response(session.open_connection(stored.configuration()).await)?;
+                let opened =
+                    adapter_response(session.open_connection(stored.configuration()).await)?;
                 let discovered = adapter_response(session.discover_sources().await)?;
                 let result = OpenedConnection {
                     connection_id,
+                    account_count: opened.accounts.len(),
                     source_count: discovered.sources.len(),
                     replaced_session,
                 };
                 self.repository
-                    .record_sources(connection_id, &discovered.sources)
+                    .publish_connection_snapshot(PublishConnectionSnapshot {
+                        connection_id,
+                        opened,
+                        discovered,
+                        published_at: command.opened_at,
+                    })
                     .await
                     .map_err(ConnectionCoordinatorError::Repository)?;
                 Ok(result)
@@ -155,6 +162,7 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
                     }
                     tracing::info!(
                         event.name = "connection.opened",
+                        account_count = result.account_count,
                         source_count = result.source_count,
                         replaced_session,
                         "connection opened"

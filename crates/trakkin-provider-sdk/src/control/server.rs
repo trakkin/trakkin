@@ -92,7 +92,10 @@ impl<T: ProviderControl> ControlService for Service<T> {
     ) -> Result<Response<wire::OpenConnectionResponse>, Status> {
         let request = request(envelope)?;
         let configuration = configuration(request.settings, request.secrets)?;
-        respond(self.provider.open_connection(configuration).await, Ok)
+        respond(
+            self.provider.open_connection(configuration).await,
+            |value| checked(value.into_wire(), validation::open_connection_result),
+        )
     }
 
     async fn discover_sources(

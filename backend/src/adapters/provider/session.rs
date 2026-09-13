@@ -1,13 +1,14 @@
-use trakkin_provider_sdk::control::ClientError;
+use trakkin_provider_sdk::control::{ClientError, model::Key};
 
 use super::{AdapterProcessError, process::ProviderProcess};
 use crate::adapters::contract::{
     AdapterConfiguration, AdapterConnectionDescription, AdapterConnectionValidation,
-    AdapterOperationResult, AdapterSession, DiscoveredAdapterSources,
+    AdapterOperationResult, AdapterSession, DiscoveredAdapterSources, OpenedAdapterConnection,
 };
 
 pub struct AdapterProcess {
     process: ProviderProcess,
+    account_keys: Vec<Key>,
 }
 
 pub type ProviderLibraryClient = trakkin_provider_sdk::library::Client;
@@ -29,7 +30,10 @@ impl AdapterProcess {
     }
 
     pub(super) fn new(process: ProviderProcess) -> Self {
-        Self { process }
+        Self {
+            process,
+            account_keys: Vec::new(),
+        }
     }
 }
 
@@ -62,19 +66,33 @@ impl AdapterSession for AdapterProcess {
     async fn open_connection(
         &mut self,
         configuration: AdapterConfiguration,
-    ) -> Result<AdapterOperationResult<()>, Self::Error> {
-        outcome(
+    ) -> Result<AdapterOperationResult<OpenedAdapterConnection>, Self::Error> {
+        let result = outcome(
             "OpenConnection",
             self.process.client().open_connection(configuration).await,
-        )
+        )?;
+        if let Ok(value) = &result {
+            self.account_keys = value
+                .accounts
+                .iter()
+                .map(|account| account.key.clone())
+                .collect();
+        }
+        Ok(result)
     }
 
     async fn discover_sources(
         &mut self,
     ) -> Result<AdapterOperationResult<DiscoveredAdapterSources>, Self::Error> {
+        if self.account_keys.is_empty() {
+            return Err(AdapterProcessError::ConnectionNotOpen);
+        }
         outcome(
             "DiscoverSources",
-            self.process.client().discover_sources().await,
+            self.process
+                .client()
+                .discover_sources(&self.account_keys)
+                .await,
         )
     }
 

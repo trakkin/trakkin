@@ -41,17 +41,61 @@ CREATE TABLE connection_secret_bindings (
 CREATE INDEX connection_secret_bindings_secret_idx
 ON connection_secret_bindings (secret_id);
 
-CREATE TABLE sources (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+CREATE TABLE accounts (
+    id UUID PRIMARY KEY,
     connection_id UUID NOT NULL REFERENCES connections (id) ON DELETE CASCADE,
     provider_key_namespace TEXT NOT NULL CHECK (provider_key_namespace <> ''),
     provider_key_value TEXT NOT NULL CHECK (
         provider_key_value <> ''
     ),
     display_name TEXT NOT NULL CHECK (display_name <> ''),
+    first_seen_at TIMESTAMPTZ NOT NULL,
+    last_seen_at TIMESTAMPTZ NOT NULL,
     removed_at TIMESTAMPTZ,
-    UNIQUE (connection_id, provider_key_namespace, provider_key_value)
+    UNIQUE (connection_id, provider_key_namespace, provider_key_value),
+    UNIQUE (id, connection_id)
 );
+
+CREATE TABLE sources (
+    id UUID PRIMARY KEY,
+    connection_id UUID NOT NULL REFERENCES connections (id) ON DELETE CASCADE,
+    account_id UUID NOT NULL,
+    provider_key_namespace TEXT NOT NULL CHECK (provider_key_namespace <> ''),
+    provider_key_value TEXT NOT NULL CHECK (
+        provider_key_value <> ''
+    ),
+    display_name TEXT NOT NULL CHECK (display_name <> ''),
+    kind_namespace TEXT NOT NULL CHECK (kind_namespace <> ''),
+    kind_name TEXT NOT NULL CHECK (kind_name <> ''),
+    availability TEXT NOT NULL CHECK (
+        availability IN ('available', 'unavailable', 'removed')
+    ),
+    first_seen_at TIMESTAMPTZ NOT NULL,
+    last_seen_at TIMESTAMPTZ NOT NULL,
+    removed_at TIMESTAMPTZ,
+    FOREIGN KEY (account_id, connection_id)
+    REFERENCES accounts (id, connection_id) ON DELETE CASCADE,
+    UNIQUE (
+        connection_id, account_id, provider_key_namespace, provider_key_value
+    ),
+    UNIQUE (id, connection_id)
+);
+
+CREATE INDEX sources_account_idx ON sources (account_id, availability);
+
+CREATE FUNCTION guard_source_connection()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.connection_id IS DISTINCT FROM OLD.connection_id THEN
+        RAISE EXCEPTION 'Sources cannot be moved between connections' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER source_connection_immutable
+BEFORE UPDATE OF connection_id ON sources
+FOR EACH ROW EXECUTE FUNCTION guard_source_connection();
 
 CREATE TABLE connection_discoveries (
     connection_id UUID PRIMARY KEY REFERENCES connections (

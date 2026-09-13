@@ -21,6 +21,7 @@ pub async fn seed(pool: &PgPool) {
 
 pub async fn seed_source(pool: &PgPool, source: Uuid) {
     let connection = connection_id(source);
+    let account = account_id(source);
     sqlx::query(
         "INSERT INTO connections (
     id, provider_id, display_name, status, created_at, updated_at
@@ -34,27 +35,70 @@ pub async fn seed_source(pool: &PgPool, source: Uuid) {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO sources (
+        "INSERT INTO accounts (
     id,
     connection_id,
     provider_key_namespace,
     provider_key_value,
-    display_name
+    display_name,
+    first_seen_at,
+    last_seen_at
 ) VALUES (
     $1,
     $2,
     'fixture',
     $3,
-    'Source'
+    'Account',
+    current_timestamp,
+    current_timestamp
+)
+",
+    )
+    .bind(account)
+    .bind(connection)
+    .bind(account.to_string())
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sources (
+    id,
+    connection_id,
+    account_id,
+    provider_key_namespace,
+    provider_key_value,
+    display_name,
+    kind_namespace,
+    kind_name,
+    availability,
+    first_seen_at,
+    last_seen_at
+) VALUES (
+    $1,
+    $2,
+    $3,
+    'fixture',
+    $4,
+    'Source',
+    'fixture',
+    'library',
+    'available',
+    current_timestamp,
+    current_timestamp
 )
 ",
     )
     .bind(source)
     .bind(connection)
+    .bind(account)
     .bind(source.to_string())
     .execute(pool)
     .await
     .unwrap();
+}
+
+pub const fn account_id(source: Uuid) -> Uuid {
+    Uuid::from_u128(source.as_u128() - 1)
 }
 
 pub const fn connection_id(source: Uuid) -> Uuid {

@@ -14,12 +14,10 @@ use uuid::Uuid;
 use crate::{
     adapters::contract::{AdapterSecret, AdapterSecretPatch, AdapterSetting},
     http::{
-        dto::{
-            catalog::SourceResponse,
-            connections::{
-                ConnectionDirectoryResponse, ConnectionInspectionResponse, ConnectionResponse,
-                CreateConnectionRequest, ReconfigureConnectionRequest, RenameConnectionRequest,
-            },
+        dto::connections::{
+            ConnectionDirectoryResponse, ConnectionInspectionResponse, ConnectionResponse,
+            ConnectionSourceResponse, CreateConnectionRequest, ReconfigureConnectionRequest,
+            RenameConnectionRequest,
         },
         error::{ErrorResponse, HttpError},
         state::HttpState,
@@ -90,7 +88,11 @@ pub(super) async fn list_connections(
             .map(|entry| {
                 Ok(ConnectionDirectoryResponse {
                     connection: ConnectionResponse::from_summary(entry.connection)?,
-                    sources: entry.sources.into_iter().map(Into::into).collect(),
+                    sources: entry
+                        .sources
+                        .into_iter()
+                        .map(ConnectionSourceResponse::from_summary)
+                        .collect(),
                 })
             })
             .collect::<Result<_, crate::error::ApplicationError>>()?,
@@ -274,8 +276,8 @@ pub(super) async fn reconfigure_connection(
     responses(
         (
             status = 200,
-            description = "Known sources.",
-            body = [SourceResponse]
+            description = "Known sources and their current selection state.",
+            body = [ConnectionSourceResponse]
         ),
         (status = 400, description = "The connection ID is invalid.", body = ErrorResponse),
         (status = 404, description = "The connection was not found.", body = ErrorResponse)
@@ -284,14 +286,19 @@ pub(super) async fn reconfigure_connection(
 pub(super) async fn list_connection_sources(
     State(state): State<HttpState>,
     path: Result<Path<ConnectionPath>, PathRejection>,
-) -> Result<Json<Vec<SourceResponse>>, HttpError> {
+) -> Result<Json<Vec<ConnectionSourceResponse>>, HttpError> {
     let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
     let sources = state
         .application
         .connections
-        .sources(path.connection_id)
+        .list_connection_sources(path.connection_id)
         .await?;
-    Ok(Json(sources.into_iter().map(Into::into).collect()))
+    Ok(Json(
+        sources
+            .into_iter()
+            .map(ConnectionSourceResponse::from_summary)
+            .collect(),
+    ))
 }
 
 #[utoipa::path(
@@ -339,7 +346,7 @@ pub(super) async fn inspect_connection(
     post, path = "/api/v1/connections/{connection_id}/discovery",
     tag = "connections",
     summary = "Discover libraries on a connection",
-    description = "Queues a check for libraries. If a check is already in progress, \
+    description = "Queues a check for accounts and libraries. If a check is already in progress, \
         Trakkin returns that job instead of starting another.",
     params(ConnectionPath),
     responses(

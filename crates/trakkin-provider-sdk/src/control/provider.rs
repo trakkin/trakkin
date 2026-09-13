@@ -13,7 +13,10 @@ pub trait ProviderControl: Send + Sync + 'static {
         configuration: ConnectionConfiguration,
     ) -> ControlResult<Vec<FieldProblem>>;
 
-    async fn open_connection(&self, configuration: ConnectionConfiguration) -> ControlResult<()>;
+    async fn open_connection(
+        &self,
+        configuration: ConnectionConfiguration,
+    ) -> ControlResult<OpenConnectionResult>;
 
     async fn discover_sources(&self) -> ControlResult<DiscoverSourcesResult>;
 }

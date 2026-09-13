@@ -105,8 +105,11 @@ async fn invalid_configuration_changes_preserve_ready_connections() {
 
 #[tokio::test]
 async fn discovery_keeps_known_sources_and_removes_missing_ones() {
-    use trakkin::services::connections::CreateConnection;
-    use trakkin_provider_sdk::control::model::{Key, SourceSnapshot};
+    use trakkin::services::connections::{CreateConnection, PublishConnectionSnapshot};
+    use trakkin_provider_sdk::control::model::{
+        AccountSnapshot, DiscoverSourcesResult, Key, OpenConnectionResult, SourceAvailability,
+        SourceSnapshot, Term,
+    };
     let directory = tempdir().unwrap();
     let database = DatabaseRuntime::start(directory.path()).await.unwrap();
     let repository =
@@ -122,26 +125,120 @@ async fn discovery_keeps_known_sources_and_removes_missing_ones() {
         })
         .await
         .unwrap();
-    let source = |key: &str, display_name: &str| SourceSnapshot {
-        key: Key::new("fixture", key),
-        display_name: display_name.to_owned(),
+    let account_key = Key {
+        namespace: "fixture".into(),
+        value: "account".into(),
     };
-    let record = async |sources: &[SourceSnapshot]| {
+    let anime = SourceSnapshot {
+        key: Key::new("fixture", "anime"),
+        account_key: account_key.clone(),
+        display_name: "Anime".into(),
+        kind: Term {
+            namespace: "fixture".into(),
+            name: "library".into(),
+        },
+        availability: SourceAvailability::Available,
+    };
+    let mut snapshot = PublishConnectionSnapshot {
+        connection_id: CONNECTION_ID,
+        opened: OpenConnectionResult {
+            accounts: vec![AccountSnapshot {
+                key: account_key,
+                display_name: "Alex".into(),
+            }],
+        },
+        discovered: DiscoverSourcesResult {
+            sources: vec![anime.clone()],
+        },
+        published_at: timestamp(1),
+    };
+    repository
+        .publish_connection_snapshot(snapshot.clone())
+        .await
+        .unwrap();
+    let initial = repository
+        .list_connection_sources(CONNECTION_ID)
+        .await
+        .unwrap();
+    assert_eq!(initial.len(), 1);
+    let anime_id = initial[0].source_id;
+    let mut movies = anime;
+    movies.key.value = "movies".into();
+    movies.display_name = "Movies".into();
+    snapshot.discovered.sources[0].display_name = "Anime renamed".into();
+    snapshot.discovered.sources.push(movies);
+    snapshot.published_at = timestamp(2);
+    repository
+        .publish_connection_snapshot(snapshot.clone())
+        .await
+        .unwrap();
+    let rediscovered = repository
+        .list_connection_sources(CONNECTION_ID)
+        .await
+        .unwrap();
+    assert_eq!(rediscovered.len(), 2);
+    assert!(
+        rediscovered
+            .iter()
+            .any(|source| source.source_id == anime_id && source.display_name == "Anime renamed")
+    );
+    let movies_id = rediscovered
+        .iter()
+        .find(|source| source.display_name == "Movies")
+        .unwrap()
+        .source_id;
+    let mut without_movies = snapshot.clone();
+    without_movies
+        .discovered
+        .sources
+        .retain(|source| source.display_name != "Movies");
+    repository
+        .publish_connection_snapshot(without_movies)
+        .await
+        .unwrap();
+    repository
+        .publish_connection_snapshot(snapshot.clone())
+        .await
+        .unwrap();
+    assert!(
         repository
-            .record_sources(CONNECTION_ID, sources)
+            .list_connection_sources(CONNECTION_ID)
             .await
-            .unwrap();
-        repository.list_sources(CONNECTION_ID).await.unwrap()
-    };
-    let anime = record(&[source("anime", "Anime")]).await.remove(0);
-    let both = [source("anime", "Anime renamed"), source("movies", "Movies")];
-    let sources = record(&both).await;
-    assert_eq!(sources[0].id, anime.id);
-    assert_eq!(sources[0].display_name, "Anime renamed");
-    let movies = &sources[1];
-    let without_movies = record(&both[..1]).await;
-    assert_eq!(without_movies.len(), 1);
-    let returned = record(&both).await;
-    assert_eq!(returned[1].id, movies.id);
+            .unwrap()
+            .iter()
+            .any(|source| source.source_id == movies_id)
+    );
+    let old_ids = rediscovered
+        .iter()
+        .map(|source| source.source_id)
+        .collect::<Vec<_>>();
+    snapshot.opened.accounts[0].key.value = "new-account".into();
+    for source in &mut snapshot.discovered.sources {
+        source.account_key.value = "new-account".into();
+    }
+    snapshot.published_at = timestamp(3);
+    repository
+        .publish_connection_snapshot(snapshot)
+        .await
+        .unwrap();
+    let rebound = repository
+        .list_connection_sources(CONNECTION_ID)
+        .await
+        .unwrap();
+    assert_eq!(rebound.len(), 2);
+    assert!(
+        rebound
+            .iter()
+            .all(|source| !old_ids.contains(&source.source_id))
+    );
+    let removed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sources WHERE id = any($1) AND availability = 'removed'
+",
+    )
+    .bind(&old_ids)
+    .fetch_one(&database.pool())
+    .await
+    .unwrap();
+    assert_eq!(removed, 2);
     database.shutdown().await.unwrap();
 }

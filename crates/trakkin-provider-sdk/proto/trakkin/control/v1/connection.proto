@@ -2,8 +2,8 @@ syntax = "proto3";
 
 package trakkin.control.v1;
 
-import "google/protobuf/empty.proto";
 import "trakkin/common/v1/error.proto";
+import "trakkin/common/v1/identity.proto";
 import "trakkin/common/v1/scalar.proto";
 
 enum ConfigurationValueKind {
@@ -77,9 +77,18 @@ message OpenConnectionRequest {
   repeated SecretValue secrets = 2;
 }
 
+message OpenConnectionResult {
+  repeated AccountSnapshot accounts = 1;
+}
+
 message OpenConnectionResponse {
   oneof outcome {
-    google.protobuf.Empty result = 1;
+    OpenConnectionResult result = 1;
     trakkin.common.v1.Failure failure = 2;
   }
+}
+
+message AccountSnapshot {
+  trakkin.common.v1.Key key = 1;
+  string display_name = 2;
 }

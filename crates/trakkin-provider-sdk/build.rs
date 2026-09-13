@@ -37,6 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for message in ["LaunchRequest", "ReadyMessage"] {
         builder = builder.type_attribute(format!("trakkin.bootstrap.v1.{message}"), BOOTSTRAP_JSON);
     }
+    builder = builder.type_attribute("trakkin.control.v1.Term", OWNED_JSON);
     builder = builder
         .type_attribute("trakkin.common.v1.Key", OWNED_JSON)
         .type_attribute("trakkin.common.v1.Key", JSON_SCHEMA)

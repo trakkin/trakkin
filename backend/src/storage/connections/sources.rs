@@ -1,88 +1,138 @@
-use trakkin_provider_sdk::control::model::SourceSnapshot;
+use std::collections::HashMap;
+
+use sqlx::{FromRow, Postgres, QueryBuilder};
 use uuid::Uuid;
 
-use super::{ConnectionPersistenceError, PostgresConnectionRepository, lock_connection};
-use crate::models::catalog::Source;
+use super::{ConnectionPersistenceError, ConnectionSummaryRow, PostgresConnectionRepository};
+use crate::{
+    adapters::contract::{AdapterSourceAvailability, AdapterTerm},
+    services::connections::{ConnectionDirectoryEntry, ConnectionSourceSummary},
+};
+
+#[derive(FromRow)]
+struct ConnectionSourceSummaryRow {
+    connection_id: Uuid,
+    source_id: Uuid,
+    account_id: Uuid,
+    account_display_name: String,
+    display_name: String,
+    kind_namespace: String,
+    kind_name: String,
+    availability: String,
+}
 
 impl PostgresConnectionRepository {
-    pub async fn list_sources(
+    pub async fn directory(
         &self,
-        connection_id: Uuid,
-    ) -> Result<Vec<Source>, ConnectionPersistenceError> {
-        self.require_connection(connection_id).await?;
-        Ok(sqlx::query_as(
-            "SELECT id, connection_id, display_name
-FROM sources
-WHERE connection_id = $1 AND removed_at IS NULL
-ORDER BY display_name, id
+    ) -> Result<Vec<ConnectionDirectoryEntry>, ConnectionPersistenceError> {
+        let mut transaction = self
+            .pool
+            .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            .await?;
+        let connections = sqlx::query_as::<_, ConnectionSummaryRow>(
+            "SELECT
+    id,
+    provider_id,
+    display_name,
+    status,
+    created_at,
+    updated_at
+FROM connections
+ORDER BY created_at, id
 ",
         )
-        .bind(connection_id)
-        .fetch_all(&self.pool)
-        .await?)
+        .fetch_all(&mut *transaction)
+        .await?;
+        let rows = source_query(None)
+            .build_query_as::<ConnectionSourceSummaryRow>()
+            .fetch_all(&mut *transaction)
+            .await?;
+        transaction.commit().await?;
+        let mut sources = HashMap::<_, Vec<_>>::new();
+        for row in rows {
+            sources
+                .entry(row.connection_id)
+                .or_default()
+                .push(row.into_summary()?);
+        }
+        connections
+            .into_iter()
+            .map(|row| {
+                let connection = row.into_summary()?;
+                Ok(ConnectionDirectoryEntry {
+                    sources: sources
+                        .remove(&connection.connection_id)
+                        .unwrap_or_default(),
+                    connection,
+                })
+            })
+            .collect()
     }
 
-    // A source that disappears keeps its row, because an unmounted drive can bring it back.
-    pub async fn record_sources(
+    pub async fn list_connection_sources(
         &self,
         connection_id: Uuid,
-        sources: &[SourceSnapshot],
-    ) -> Result<(), ConnectionPersistenceError> {
-        let mut transaction = self.pool.begin().await?;
-        lock_connection(&mut transaction, connection_id).await?;
-        sqlx::query(
-            "UPDATE connections
-SET
-    status = 'ready',
-    execution_revision = execution_revision + 1,
-    updated_at = current_timestamp
-WHERE id = $1
-",
-        )
-        .bind(connection_id)
-        .execute(&mut *transaction)
-        .await?;
-        let (namespaces, values): (Vec<_>, Vec<_>) = sources
-            .iter()
-            .map(|source| (source.key.namespace.as_str(), source.key.value.as_str()))
-            .unzip();
-        sqlx::query(
-            "UPDATE sources
-SET removed_at = current_timestamp
-WHERE
-    connection_id = $1
-    AND (provider_key_namespace, provider_key_value) NOT IN (
-        SELECT namespace, value
-        FROM unnest($2::text[], $3::text[]) AS found (namespace, value)
-    )
-    AND removed_at IS NULL
-",
-        )
-        .bind(connection_id)
-        .bind(&namespaces)
-        .bind(&values)
-        .execute(&mut *transaction)
-        .await?;
-        for source in sources {
-            sqlx::query(
-                "INSERT INTO sources (
-    connection_id, provider_key_namespace, provider_key_value, display_name
+    ) -> Result<Vec<ConnectionSourceSummary>, ConnectionPersistenceError> {
+        let exists = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(
+    SELECT 1 FROM connections
+    WHERE id = $1
 )
-VALUES ($1, $2, $3, $4)
-ON CONFLICT (connection_id, provider_key_namespace, provider_key_value)
-DO UPDATE SET
-    display_name = excluded.display_name,
-    removed_at = NULL
 ",
-            )
-            .bind(connection_id)
-            .bind(&source.key.namespace)
-            .bind(&source.key.value)
-            .bind(&source.display_name)
-            .execute(&mut *transaction)
-            .await?;
+        )
+        .bind(connection_id)
+        .fetch_one(&self.pool)
+        .await?;
+        if !exists {
+            return Err(ConnectionPersistenceError::ConnectionNotFound);
         }
-        transaction.commit().await?;
-        Ok(())
+        source_query(Some(connection_id))
+            .build_query_as::<ConnectionSourceSummaryRow>()
+            .fetch_all(&self.pool)
+            .await?
+            .into_iter()
+            .map(ConnectionSourceSummaryRow::into_summary)
+            .collect()
+    }
+}
+fn source_query(connection: Option<Uuid>) -> QueryBuilder<Postgres> {
+    let mut query = QueryBuilder::new(
+        "SELECT s.connection_id, s.id AS source_id, s.account_id, a.display_name AS account_display_name,
+    s.display_name, s.kind_namespace, s.kind_name, s.availability
+FROM sources s
+JOIN accounts a ON a.id = s.account_id
+WHERE s.removed_at IS NULL AND a.removed_at IS NULL",
+    );
+    if let Some(id) = connection {
+        query.push(" AND s.connection_id = ").push_bind(id);
+    }
+    query.push(" ORDER BY s.connection_id, a.display_name, s.display_name, s.id");
+    query
+}
+
+impl ConnectionSourceSummaryRow {
+    fn into_summary(self) -> Result<ConnectionSourceSummary, ConnectionPersistenceError> {
+        Ok(ConnectionSourceSummary {
+            source_id: self.source_id,
+            account_id: self.account_id,
+            account_display_name: self.account_display_name,
+            display_name: self.display_name,
+            kind: AdapterTerm {
+                namespace: self.kind_namespace,
+                name: self.kind_name,
+            },
+            availability: parse_source_availability(&self.availability)?,
+        })
+    }
+}
+
+fn parse_source_availability(
+    availability: &str,
+) -> Result<AdapterSourceAvailability, ConnectionPersistenceError> {
+    match availability {
+        "available" => Ok(AdapterSourceAvailability::Available),
+        "unavailable" => Ok(AdapterSourceAvailability::Unavailable),
+        "removed" => Ok(AdapterSourceAvailability::Removed),
+        _ => Err(ConnectionPersistenceError::InvalidConnection),
     }
 }

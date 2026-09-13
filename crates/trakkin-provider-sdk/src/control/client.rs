@@ -127,21 +127,42 @@ where
     pub async fn open_connection(
         &mut self,
         configuration: ConnectionConfiguration,
-    ) -> Result<(), ClientError> {
+    ) -> Result<OpenConnectionResult, ClientError> {
         let (settings, secrets) = encode_configuration(configuration)?;
         let response = call!(
             self,
             open_connection,
             wire::OpenConnectionRequest { settings, secrets }
         );
-        finish(decode_outcome(response, Ok))
+        finish(decode_outcome(response, |value| {
+            validation::open_connection_result(&value)?;
+            decode(value)
+        }))
     }
 
-    pub async fn discover_sources(&mut self) -> Result<DiscoverSourcesResult, ClientError> {
+    pub async fn discover_sources(
+        &mut self,
+        account_keys: &[Key],
+    ) -> Result<DiscoverSourcesResult, ClientError> {
+        if account_keys.is_empty() {
+            return Err(ClientError::Request(ValidationError::Empty(
+                "open account keys",
+            )));
+        }
+        for key in account_keys {
+            validation::key(key, "open account key").map_err(ClientError::Request)?;
+        }
         let response = call!(self, discover_sources, wire::DiscoverSourcesRequest {});
-        finish(decode_outcome(response, |value| {
+        finish(decode_outcome(response, |mut value| {
+            for source in &mut value.sources {
+                if wire::SourceAvailability::try_from(source.availability).is_err() {
+                    source.availability = wire::SourceAvailability::Unavailable as i32;
+                }
+            }
             validation::discover_sources_result(&value)?;
-            decode(value)
+            let result: DiscoverSourcesResult = decode(value)?;
+            result.validate_accounts(account_keys)?;
+            Ok(result)
         }))
     }
 }

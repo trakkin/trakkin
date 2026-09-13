@@ -64,7 +64,7 @@ macro_rules! outcomes {
 outcomes! {
     DescribeConnectionResponse, describe_connection_response => wire::DescribeConnectionResult;
     ValidateConnectionResponse, validate_connection_response => wire::ValidateConnectionResult;
-    OpenConnectionResponse, open_connection_response => ();
+    OpenConnectionResponse, open_connection_response => wire::OpenConnectionResult;
     DiscoverSourcesResponse, discover_sources_response => wire::DiscoverSourcesResult;
 }
 

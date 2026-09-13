@@ -138,17 +138,42 @@ export interface ConnectionResponse {
   updatedAt: string;
 }
 
-export interface SourceResponse {
-  connectionId: string;
+/**
+ * Whether discovery can reach the library, temporarily cannot reach it, or no longer lists it.
+ */
+export type SourceAvailabilityResponse = (typeof SourceAvailabilityResponse)[keyof typeof SourceAvailabilityResponse];
+
+export const SourceAvailabilityResponse = {
+  available: "available",
+  unavailable: "unavailable",
+  removed: "removed",
+} as const;
+
+/**
+ * A name qualified by the vocabulary that defines it.
+ */
+export interface TermResponse {
+  name: string;
+  namespace: string;
+}
+
+/**
+ * One library found on a provider account.
+ */
+export interface ConnectionSourceResponse {
+  accountDisplayName: string;
+  accountId: string;
+  availability: SourceAvailabilityResponse;
   displayName: string;
   id: string;
+  kind: TermResponse;
 }
 
 /**
  * A connection and the libraries found during discovery.
  */
 export type ConnectionDirectoryResponse = ConnectionResponse & {
-  sources: SourceResponse[];
+  sources: ConnectionSourceResponse[];
 };
 
 /**
@@ -387,6 +412,12 @@ export interface ScanResponse {
   status: ScanStatus;
 }
 
+export interface SourceResponse {
+  connectionId: string;
+  displayName: string;
+  id: string;
+}
+
 export interface Unmatched {
   count: number;
   key: string;
@@ -563,7 +594,7 @@ export const getStartSourceDiscoveryUrl = (connectionId: string) => {
 };
 
 /**
- * Queues a check for libraries. If a check is already in progress, Trakkin returns that job instead of starting another.
+ * Queues a check for accounts and libraries. If a check is already in progress, Trakkin returns that job instead of starting another.
  * @summary Discover libraries on a connection
  */
 export const startSourceDiscovery = async (
@@ -605,8 +636,8 @@ export const getListConnectionSourcesUrl = (connectionId: string) => {
 export const listConnectionSources = async (
   connectionId: string,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<SourceResponse[]> => {
-  return generatedFetch<SourceResponse[]>(getListConnectionSourcesUrl(connectionId), {
+): Promise<ConnectionSourceResponse[]> => {
+  return generatedFetch<ConnectionSourceResponse[]>(getListConnectionSourcesUrl(connectionId), {
     ...options,
     method: "GET",
   });

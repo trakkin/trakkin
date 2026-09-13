@@ -3,7 +3,9 @@ pub use trakkin_provider_sdk::{
     control::model::{
         ConfigurationValue as AdapterSetting, DiscoverSourcesResult as DiscoveredAdapterSources,
         FailureKind as AdapterFailureCategory, FieldProblem as AdapterFieldProblem,
-        SecretValue as AdapterSecret,
+        Key as AdapterKey, OpenConnectionResult as OpenedAdapterConnection,
+        SecretValue as AdapterSecret, SourceAvailability as AdapterSourceAvailability,
+        Term as AdapterTerm,
     },
 };
 
@@ -57,7 +59,7 @@ pub trait AdapterSession {
     async fn open_connection(
         &mut self,
         configuration: AdapterConfiguration,
-    ) -> Result<AdapterOperationResult<()>, Self::Error>;
+    ) -> Result<AdapterOperationResult<OpenedAdapterConnection>, Self::Error>;
 
     async fn discover_sources(
         &mut self,

@@ -1,13 +1,12 @@
 use uuid::Uuid;
 
 use super::{
-    ConnectionDirectoryEntry, ConnectionSummary, CreateConnection, ReconfigureConnection,
-    RenameConnection,
+    ConnectionDirectoryEntry, ConnectionSourceSummary, ConnectionSummary, CreateConnection,
+    ReconfigureConnection, RenameConnection,
 };
 use crate::{
     adapters::{provider::AdapterProcess, sessions::ProcessSessionRegistry},
     error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
-    models::catalog::Source,
     services::providers::Providers,
     storage::connections::PostgresConnectionRepository,
 };
@@ -125,9 +124,12 @@ impl ConnectionService {
         Ok(connection)
     }
 
-    pub async fn sources(&self, connection_id: Uuid) -> Result<Vec<Source>, ApplicationError> {
+    pub async fn list_connection_sources(
+        &self,
+        connection_id: Uuid,
+    ) -> Result<Vec<ConnectionSourceSummary>, ApplicationError> {
         self.connections
-            .list_sources(connection_id)
+            .list_connection_sources(connection_id)
             .await
             .map_err(IntoApplicationError::into_application_error)
     }

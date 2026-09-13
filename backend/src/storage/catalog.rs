@@ -133,6 +133,7 @@ JOIN connections c ON c.id = s.connection_id
 WHERE
     s.id = $1
     AND s.removed_at IS NULL
+    AND s.availability = 'available'
     AND c.status = 'ready'
 "#,
         )
@@ -278,7 +279,7 @@ SELECT source.id, 'queued' AS status
 FROM sources source
 JOIN connections connection ON connection.id = source.connection_id
 WHERE
-    source.removed_at IS NULL
+    source.availability = 'available'
     AND connection.status = 'ready'
     AND NOT EXISTS (
         SELECT 1

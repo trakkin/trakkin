@@ -5,12 +5,15 @@ use trakkin_provider_sdk::control::model::{
 use utoipa::ToSchema;
 
 use crate::{
+    adapters::contract::AdapterSourceAvailability,
     error::ApplicationError,
     http::{
-        dto::{catalog::SourceResponse, scalars::HexBytes, timestamp, value::ScalarValueDto},
+        dto::{scalars::HexBytes, sources::TermResponse, timestamp, value::ScalarValueDto},
         error::FieldProblemResponse,
     },
-    services::connections::{ConnectionInspection, ConnectionStatus, ConnectionSummary},
+    services::connections::{
+        ConnectionInspection, ConnectionSourceSummary, ConnectionStatus, ConnectionSummary,
+    },
 };
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -144,13 +147,13 @@ pub struct ConnectionResponse {
     pub updated_at: String,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 #[schema(description = "A connection and the libraries found during discovery.")]
 pub struct ConnectionDirectoryResponse {
     #[serde(flatten)]
     pub connection: ConnectionResponse,
-    pub(in crate::http) sources: Vec<SourceResponse>,
+    pub sources: Vec<ConnectionSourceResponse>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
@@ -162,6 +165,31 @@ pub enum ConnectionStatusResponse {
     Pending,
     Ready,
     Unavailable,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "One library found on a provider account.")]
+pub struct ConnectionSourceResponse {
+    #[doc = "The source UUID used in catalog paths and synchronization policies."]
+    pub id: String,
+    #[doc = "Trakkin's ID for the account that owns the library."]
+    pub account_id: String,
+    pub account_display_name: String,
+    pub display_name: String,
+    pub kind: TermResponse,
+    pub availability: SourceAvailabilityResponse,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(
+    description = "Whether discovery can reach the library, temporarily cannot reach it, or no longer lists it."
+)]
+pub enum SourceAvailabilityResponse {
+    Available,
+    Unavailable,
+    Removed,
 }
 
 impl ConnectionInspectionResponse {
@@ -263,12 +291,38 @@ impl ConnectionResponse {
     }
 }
 
+impl ConnectionSourceResponse {
+    pub(in crate::http) fn from_summary(summary: ConnectionSourceSummary) -> Self {
+        Self {
+            id: summary.source_id.to_string(),
+            account_id: summary.account_id.to_string(),
+            account_display_name: summary.account_display_name,
+            display_name: summary.display_name,
+            kind: TermResponse {
+                namespace: summary.kind.namespace,
+                name: summary.kind.name,
+            },
+            availability: SourceAvailabilityResponse::from(summary.availability),
+        }
+    }
+}
+
 impl From<ConnectionStatus> for ConnectionStatusResponse {
     fn from(status: ConnectionStatus) -> Self {
         match status {
             ConnectionStatus::Pending => Self::Pending,
             ConnectionStatus::Ready => Self::Ready,
             ConnectionStatus::Unavailable => Self::Unavailable,
+        }
+    }
+}
+
+impl From<AdapterSourceAvailability> for SourceAvailabilityResponse {
+    fn from(availability: AdapterSourceAvailability) -> Self {
+        match availability {
+            AdapterSourceAvailability::Available => Self::Available,
+            AdapterSourceAvailability::Unavailable => Self::Unavailable,
+            AdapterSourceAvailability::Removed => Self::Removed,
         }
     }
 }

@@ -4,10 +4,21 @@ package trakkin.control.v1;
 
 import "trakkin/common/v1/error.proto";
 import "trakkin/common/v1/identity.proto";
+import "trakkin/control/v1/term.proto";
+
+enum SourceAvailability {
+  SOURCE_AVAILABILITY_UNSPECIFIED = 0;
+  SOURCE_AVAILABILITY_AVAILABLE = 1;
+  SOURCE_AVAILABILITY_UNAVAILABLE = 2;
+  SOURCE_AVAILABILITY_REMOVED = 3;
+}
 
 message SourceSnapshot {
   trakkin.common.v1.Key key = 1;
-  string display_name = 2;
+  trakkin.common.v1.Key account_key = 2;
+  string display_name = 3;
+  Term kind = 4;
+  SourceAvailability availability = 5;
 }
 
 message DiscoverSourcesRequest {}

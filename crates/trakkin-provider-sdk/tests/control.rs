@@ -93,6 +93,10 @@ fn episode() -> library::Item {
     }
 }
 
+fn account_key() -> Key {
+    Key::new("fixture", "account")
+}
+
 fn configuration(server: &str) -> ConnectionConfiguration {
     ConnectionConfiguration {
         settings: vec![ConfigurationValue {
@@ -138,15 +142,29 @@ impl ProviderControl for Fixture {
         }
     }
 
-    async fn open_connection(&self, _: ConnectionConfiguration) -> ControlResult<()> {
-        Ok(())
+    async fn open_connection(
+        &self,
+        _: ConnectionConfiguration,
+    ) -> ControlResult<OpenConnectionResult> {
+        Ok(OpenConnectionResult {
+            accounts: vec![AccountSnapshot {
+                key: account_key(),
+                display_name: "Fixture account".into(),
+            }],
+        })
     }
 
     async fn discover_sources(&self) -> ControlResult<DiscoverSourcesResult> {
         Ok(DiscoverSourcesResult {
             sources: vec![SourceSnapshot {
                 key: Key::new("fixture", "source"),
+                account_key: account_key(),
                 display_name: "Fixture source".into(),
+                kind: Term {
+                    namespace: "fixture".into(),
+                    name: "library".into(),
+                },
+                availability: SourceAvailability::Unavailable,
             }],
         })
     }
@@ -307,12 +325,23 @@ async fn control_rejects_bad_requests_and_results() {
     assert!(matches!(oversized, Err(ClientError::Request(_))));
     assert_eq!(running.state.validate_calls.load(Ordering::SeqCst), 0);
 
-    client
+    let account = client
         .open_connection(ConnectionConfiguration::default())
         .await
-        .unwrap();
-    let discovered = client.discover_sources().await.unwrap();
-    assert_eq!(discovered.sources[0].key, Key::new("fixture", "source"));
+        .unwrap()
+        .accounts
+        .remove(0);
+    let discovered = client.discover_sources(&[account.key]).await.unwrap();
+    assert_eq!(
+        discovered.sources[0].availability,
+        SourceAvailability::Unavailable
+    );
+    assert!(matches!(
+        client
+            .discover_sources(&[Key::new("fixture", "other")])
+            .await,
+        Err(ClientError::Response(ValidationError::UnknownAccount))
+    ));
 }
 
 #[tokio::test]
