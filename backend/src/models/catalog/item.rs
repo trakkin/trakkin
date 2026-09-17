@@ -1,0 +1,282 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    num::NonZeroU32,
+};
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{mappings::Position, models::value::ScalarValue};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SourceTarget {
+    pub id: Uuid,
+    pub connection: Uuid,
+    pub provider: String,
+    pub namespace: String,
+    pub key: String,
+    pub revision: i64,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Item {
+    pub key: String,
+    pub parent: Option<String>,
+    pub capability_profile: String,
+    pub title: String,
+    pub order: Vec<i64>,
+    pub metadata: BTreeMap<String, MetadataField>,
+    pub addresses: Vec<ContentAddress>,
+    pub alternates: Vec<ContentAddress>,
+    pub extents: Vec<Extent>,
+    pub state: Option<State>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ContentAddress {
+    Reference { reference: String },
+    Selection { selection: String },
+    Counter(ProgressCounter),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProgressCounter {
+    pub reference: String,
+    pub axis: String,
+    pub field: String,
+    pub ticks_per_unit: NonZeroU32,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+pub struct MetadataField {
+    pub label: String,
+    pub values: Vec<ScalarValue>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+pub struct Extent {
+    pub axis: String,
+    pub count: u32,
+    pub complete: bool,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct State {
+    pub tracked: bool,
+    pub fields: Vec<FieldValue>,
+    pub revision: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FieldValue {
+    pub field: Field,
+    pub value: ItemValue,
+    pub changed_at: Option<i64>,
+}
+
+#[derive(
+    Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize, utoipa::ToSchema,
+)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[schema(description = "Identifies a tracking field. `progress` includes its axis.")]
+pub enum Field {
+    Completed,
+    Progress { axis: String },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum ItemValue {
+    Flag(bool),
+    Count(u32),
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Profile {
+    pub capability_profiles: Vec<CapabilityProfile>,
+    pub lookup_namespaces: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub identity_namespaces: BTreeSet<String>,
+    pub maximum_writes: u32,
+    pub mutation: Option<MutationContract>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MutationContract {
+    pub checks_revision: bool,
+    pub atomic: bool,
+    pub deduplicates_operations: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CapabilityProfile {
+    pub id: String,
+    pub fields: Vec<FieldProfile>,
+    pub creatable: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FieldProfile {
+    pub field: Field,
+    pub writable: bool,
+}
+
+impl Item {
+    pub fn completed(&self) -> bool {
+        self.value(&Field::Completed) == Some(&ItemValue::Flag(true))
+    }
+
+    pub fn progress(&self, axis: &str) -> u32 {
+        let field = Field::Progress {
+            axis: axis.to_owned(),
+        };
+        match self.value(&field) {
+            Some(ItemValue::Count(count)) => *count,
+            _ => 0,
+        }
+    }
+
+    pub fn has_reached(&self, value: &FieldValue) -> bool {
+        self.completed()
+            || match (&value.field, &value.value) {
+                (Field::Progress { axis }, ItemValue::Count(count)) => {
+                    self.progress(axis) >= *count
+                }
+                (field, value) => self.value(field) == Some(value),
+            }
+    }
+
+    pub fn revision(&self) -> Option<&str> {
+        self.state.as_ref()?.revision.as_deref()
+    }
+
+    pub fn extent(&self, axis: &str) -> Option<u32> {
+        self.extents
+            .iter()
+            .find(|extent| extent.axis == axis)
+            .map(|extent| extent.count)
+    }
+
+    fn value(&self, field: &Field) -> Option<&ItemValue> {
+        self.state.as_ref()?.value(field)
+    }
+
+    pub fn counters(&self) -> impl Iterator<Item = &ProgressCounter> {
+        self.addresses.iter().filter_map(|address| match address {
+            ContentAddress::Counter(counter) => Some(counter),
+            _ => None,
+        })
+    }
+}
+
+impl ContentAddress {
+    pub fn root(&self) -> Option<std::borrow::Cow<'_, str>> {
+        match self {
+            Self::Reference { reference } => Some(reference.as_str().into()),
+            Self::Counter(counter) => Some(counter.reference.as_str().into()),
+            Self::Selection { selection } => trakkin_mappings_language::parse_selection(selection)
+                .ok()
+                .map(|s| std::borrow::Cow::Owned(s.root.into())),
+        }
+    }
+
+    pub fn position(&self) -> Option<Position> {
+        match self {
+            Self::Reference { reference } => Position::reference(reference),
+            Self::Selection { selection } => Position::selection(selection),
+            Self::Counter(_) => None,
+        }
+    }
+
+    pub fn reference(reference: impl Into<String>) -> Self {
+        Self::Reference {
+            reference: reference.into(),
+        }
+    }
+
+    pub fn counter(
+        reference: impl Into<String>,
+        axis: impl Into<String>,
+        field: impl Into<String>,
+    ) -> Self {
+        Self::Counter(ProgressCounter {
+            reference: reference.into(),
+            axis: axis.into(),
+            field: field.into(),
+            ticks_per_unit: NonZeroU32::MIN,
+        })
+    }
+}
+
+impl State {
+    pub fn value(&self, field: &Field) -> Option<&ItemValue> {
+        self.fields
+            .iter()
+            .find(|value| value.field == *field)
+            .map(|value| &value.value)
+    }
+}
+
+impl Profile {
+    pub(crate) fn acquires(&self, namespace: &str) -> bool {
+        self.lookup_namespaces.contains(namespace) && self.identity_namespaces.contains(namespace)
+    }
+
+    pub(crate) fn declares(&self, reference: &str) -> bool {
+        reference
+            .split_once("://")
+            .is_some_and(|(namespace, _)| self.identity_namespaces.contains(namespace))
+    }
+
+    pub(crate) fn apply_to(&self, item: &mut Item) {
+        let (addresses, undeclared): (Vec<_>, Vec<_>) = std::mem::take(&mut item.addresses)
+            .into_iter()
+            .partition(|address| address.root().is_none_or(|root| self.declares(&root)));
+        item.addresses = addresses;
+        item.alternates
+            .extend(undeclared.into_iter().map(|address| match address {
+                ContentAddress::Counter(counter) => ContentAddress::reference(counter.reference),
+                address => address,
+            }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lookup_support_does_not_turn_an_external_identifier_into_an_alias() {
+        let profile = Profile {
+            lookup_namespaces: ["external".into()].into(),
+            identity_namespaces: ["local".into()].into(),
+            ..Default::default()
+        };
+        let mut item = Item {
+            addresses: vec![
+                ContentAddress::reference("local://1"),
+                ContentAddress::counter("external://2", "episode", "episode"),
+            ],
+            alternates: vec![ContentAddress::reference("other://3")],
+            ..Default::default()
+        };
+        profile.apply_to(&mut item);
+        assert_eq!(item.addresses, [ContentAddress::reference("local://1")]);
+        assert_eq!(
+            item.alternates,
+            [
+                ContentAddress::reference("other://3"),
+                ContentAddress::reference("external://2"),
+            ]
+        );
+    }
+}

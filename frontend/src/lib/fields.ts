@@ -1,7 +1,7 @@
-import type { FieldValue, ItemResponse } from "$/lib/api/generated/client";
+import type { FieldValue, Item } from "$/lib/api/generated/client";
 
-export function isCompleted(item: ItemResponse) {
-  return item.fields.some(({ field, value }) => field.kind === "completed" && value.value === true);
+export function isCompleted(item: Item) {
+  return !!item.state?.fields.some(({ field, value }) => field.kind === "completed" && value.value === true);
 }
 
 export function describe({ field, value }: FieldValue) {

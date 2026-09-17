@@ -10,7 +10,7 @@ use crate::{
     error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
     models::{
         catalog::Item,
-        sync::{Plan, PolicySettings, Route},
+        sync::{Operation, Plan, PolicySettings, Route},
     },
     services::{
         catalog::{CatalogService, provider_error},
@@ -134,22 +134,20 @@ impl SyncService {
             return Err(invalid("a library cannot be synchronized with itself"));
         }
         for source in [source, destination] {
-            self.catalog.store.source(source).await?;
+            self.catalog.store.require(source).await?;
         }
         Ok(settings)
     }
 
     async fn plan(&self, route: Route) -> Result<Plan, ApplicationError> {
         let mappings = self.mappings.load().await?;
-        let source = self.catalog.store.source(route.source).await?;
-        let destination = self.catalog.store.source(route.destination).await?;
-        let items = self.catalog.store.items(&source).await?;
-        let mut destinations = self.catalog.store.items(&destination).await?;
+        let items = self.catalog.store.items(route.source).await?;
+        let mut destinations = self.catalog.store.items(route.destination).await?;
 
         let watched = Watched::new(&items, &mappings);
         let references = watched.missing_references(&destinations);
         if !references.is_empty() {
-            let target = self.catalog.store.target(destination.id).await?;
+            let target = self.catalog.target(route.destination).await?;
             destinations.extend(self.lookup(&target, references).await?);
         }
         Ok(watched.plan(&destinations))
@@ -158,8 +156,14 @@ impl SyncService {
     async fn lookup(
         &self,
         target: &SourceTarget,
-        references: Vec<String>,
+        mut references: Vec<String>,
     ) -> Result<Vec<Item>, ApplicationError> {
+        let profile = self.catalog.profile(target).await?;
+        references.retain(|reference| {
+            reference
+                .split_once("://")
+                .is_some_and(|(namespace, _)| profile.acquires(namespace))
+        });
         let mut found = Vec::new();
         let mut keys = BTreeSet::new();
         for references in references.chunks(MAXIMUM_PAGE_SIZE as usize) {
@@ -173,8 +177,9 @@ impl SyncService {
                 let items = lookup
                     .outcome
                     .map_err(IntoApplicationError::into_application_error)?;
-                for item in items {
+                for mut item in items {
                     if keys.insert(item.key.clone()) {
+                        profile.apply_to(&mut item);
                         found.push(item);
                     }
                 }
@@ -185,13 +190,23 @@ impl SyncService {
 
     async fn write(&self, write: &Write) -> Result<WriteStatus, ApplicationError> {
         let run = self.store.run(write.run_id).await?;
-        let target = self.catalog.store.target(run.route.destination).await?;
+        let target = self.catalog.target(run.route.destination).await?;
         let mut change = write.change.clone();
         for _ in 0..MAXIMUM_CONFLICTS {
             let destination = &change.destination;
+            let tracked = destination
+                .state
+                .as_ref()
+                .is_some_and(|state| state.tracked);
             let request = library::Write {
+                operation_id: write.id,
                 item: destination.key.clone(),
                 fields: change.fields.clone(),
+                operation: if tracked {
+                    Operation::Update
+                } else {
+                    Operation::Create
+                },
                 expected_revision: destination.revision().map(str::to_owned),
             };
             let outcome = self

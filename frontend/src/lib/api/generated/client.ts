@@ -116,6 +116,35 @@ export interface AddMappingSourceRequest {
 }
 
 /**
+ * Identifies a tracking field. `progress` includes its axis.
+ */
+export type Field =
+  | {
+      kind: "completed";
+    }
+  | {
+      axis: string;
+      kind: "progress";
+    };
+
+/**
+ * Permissions for one field on an item.
+ */
+export interface FieldProfile {
+  field: Field;
+  writable: boolean;
+}
+
+/**
+ * Capabilities shared by items with the same `capabilityProfile` ID.
+ */
+export interface CapabilityProfile {
+  creatable: boolean;
+  fields: FieldProfile[];
+  id: string;
+}
+
+/**
  * `pending` means setup is incomplete. A `ready` connection can be used to discover libraries.
  */
 export type ConnectionStatusResponse = (typeof ConnectionStatusResponse)[keyof typeof ConnectionStatusResponse];
@@ -209,6 +238,32 @@ export interface ConnectionInspectionResponse {
   settings: AdapterSettingResponse[];
 }
 
+/**
+ * A progress field measured in native ticks. The counter and its extent use ticksPerUnit ticks per unit of the named mapping axis.
+ */
+export interface ProgressCounter {
+  axis: string;
+  field: string;
+  reference: string;
+  ticksPerUnit: number;
+}
+
+/**
+ * A reference identifies a work. A selection identifies part of one. A counter ties progress to an axis.
+ */
+export type ContentAddress =
+  | {
+      kind: "reference";
+      reference: string;
+    }
+  | {
+      kind: "selection";
+      selection: string;
+    }
+  | (ProgressCounter & {
+      kind: "counter";
+    });
+
 export interface Contributor {
   key: string;
   title: string;
@@ -224,20 +279,55 @@ export interface CreateConnectionRequest {
   settings: AdapterSettingRequest[];
 }
 
+/**
+ * The known size of a sequence, measured along one axis.
+ */
 export interface Extent {
   axis: string;
+  complete: boolean;
   count: number;
 }
 
-export type Field =
+/**
+ * A provider metadata value. Decimals are strings, bytes are hexadecimal and timestamps are Unix milliseconds.
+ */
+export type ScalarValue =
   | {
-      kind: "completed";
+      kind: "boolean";
+      value: boolean;
     }
   | {
-      axis: string;
-      kind: "progress";
+      kind: "integer";
+      value: number;
+    }
+  | {
+      kind: "decimal";
+      value: string;
+    }
+  | {
+      kind: "text";
+      value: string;
+    }
+  | {
+      kind: "bytes";
+      value: string;
+    }
+  | {
+      kind: "timestamp_milliseconds";
+      value: number;
     };
 
+/**
+ * A named provider attribute. A field can have several values, such as the genres of a film.
+ */
+export interface MetadataField {
+  label: string;
+  values: ScalarValue[];
+}
+
+/**
+ * The value kind depends on the field.
+ */
 export type ItemValue =
   | {
       kind: "flag";
@@ -248,22 +338,52 @@ export type ItemValue =
       value: number;
     };
 
+/**
+ * A single observation or requested change.
+ */
 export interface FieldValue {
+  changedAt?: number | null;
   field: Field;
   value: ItemValue;
 }
 
-export interface ItemResponse {
-  addresses: string[];
-  extents: Extent[];
+/**
+ * What the provider last reported for this item.
+ */
+export interface State {
   fields: FieldValue[];
+  revision?: string | null;
+  tracked: boolean;
+}
+
+/**
+ * Provider attributes keyed by field name.
+ */
+export type ItemMetadata = { [key: string]: MetadataField };
+
+/**
+ * The last catalog observation of a provider item. A matching title alone does not identify the same content in another library.
+ */
+export interface Item {
+  addresses: ContentAddress[];
+  alternates: ContentAddress[];
+  capabilityProfile: string;
+  extents: Extent[];
   key: string;
+  metadata: ItemMetadata;
+  order: number[];
+  parent?: string | null;
+  state?: null | State;
   title: string;
 }
 
-export type EntryResponse = ItemResponse & {
-  children: number;
-};
+/**
+ * An item with enough information to navigate its position in the library.
+ */
+export interface Entry {
+  hasChildren: boolean;
+  item: Item;
+}
 
 /**
  * A relative delay. Add the nanoseconds to the whole seconds.
@@ -292,10 +412,6 @@ export interface ErrorResponse {
   retry?: null | RetryAdviceResponse;
 }
 
-export type ItemDetailResponse = EntryResponse & {
-  ancestors: ItemResponse[];
-};
-
 export interface LibraryResponse {
   id: string;
   name: string;
@@ -313,14 +429,26 @@ export interface MappingSourceResponse {
 }
 
 /**
+ * Guarantees the provider makes when accepting a write.
+ */
+export interface MutationContract {
+  atomic: boolean;
+  checksRevision: boolean;
+  deduplicatesOperations: boolean;
+}
+
+/**
  * An OpenAPI document with paths and component schemas for this build.
  */
 export interface OpenApiDocumentResponse {
   [key: string]: unknown;
 }
 
-export interface PageResponse {
-  items: EntryResponse[];
+/**
+ * One page of tracked items in a library.
+ */
+export interface Page {
+  entries: Entry[];
   nextCursor?: string | null;
 }
 
@@ -340,6 +468,17 @@ export interface PolicyResponse {
   nextRunAt?: string | null;
   requiresReview: boolean;
   source: LibraryResponse;
+}
+
+/**
+ * The operations the provider supports for a library. Check the item's capability profile for field-level permissions.
+ */
+export interface Profile {
+  capabilityProfiles: CapabilityProfile[];
+  identityNamespaces?: string[];
+  lookupNamespaces: string[];
+  maximumWrites: number;
+  mutation?: null | MutationContract;
 }
 
 /**
@@ -404,18 +543,17 @@ export const ScanStatus = {
   failed: "failed",
 } as const;
 
-export interface ScanResponse {
+/**
+ * One pass over a library.
+ */
+export interface Scan {
   error?: string | null;
   finishedAt?: string | null;
   id: string;
   itemCount: number;
+  sourceId: string;
+  startedAt?: string | null;
   status: ScanStatus;
-}
-
-export interface SourceResponse {
-  connectionId: string;
-  displayName: string;
-  id: string;
 }
 
 export interface Unmatched {
@@ -441,7 +579,7 @@ export interface WriteResponse {
   ancestors: string[];
   attempts: number;
   contributors: Contributor[];
-  destination: ItemResponse;
+  destination: Item;
   error?: string | null;
   fields: FieldValue[];
   id: string;
@@ -449,7 +587,7 @@ export interface WriteResponse {
   status: WriteStatus;
 }
 
-export type ListItemsParams = {
+export type GetCatalogParams = {
   parent?: string;
   search?: string;
   limit?: number;
@@ -745,24 +883,7 @@ export const listProviders = async (options?: Parameters<typeof generatedFetch>[
   });
 };
 
-export const getGetSourceUrl = (id: string) => {
-  return `/api/v1/sources/${encodeURIComponent(String(id))}`;
-};
-
-/**
- * @summary Read a library
- */
-export const getSource = async (
-  id: string,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<SourceResponse> => {
-  return generatedFetch<SourceResponse>(getGetSourceUrl(id), {
-    ...options,
-    method: "GET",
-  });
-};
-
-export const getListItemsUrl = (id: string, params?: ListItemsParams) => {
+export const getGetCatalogUrl = (sourceId: string, params?: GetCatalogParams) => {
   const normalizedParams = new URLSearchParams();
 
   Object.entries(params || {}).forEach(([key, value]) => {
@@ -774,68 +895,86 @@ export const getListItemsUrl = (id: string, params?: ListItemsParams) => {
   const stringifiedParams = normalizedParams.toString();
 
   return stringifiedParams.length > 0
-    ? `/api/v1/sources/${encodeURIComponent(String(id))}/items?${stringifiedParams}`
-    : `/api/v1/sources/${encodeURIComponent(String(id))}/items`;
+    ? `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items?${stringifiedParams}`
+    : `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items`;
 };
 
 /**
+ * Reads tracked items from the local catalog. By default you get top-level items. Use `parent` to open a branch or `search` to find titles at any level.
  * @summary Browse a library
  */
-export const listItems = async (
-  id: string,
-  params?: ListItemsParams,
+export const getCatalog = async (
+  sourceId: string,
+  params?: GetCatalogParams,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<PageResponse> => {
-  return generatedFetch<PageResponse>(getListItemsUrl(id, params), {
+): Promise<Page> => {
+  return generatedFetch<Page>(getGetCatalogUrl(sourceId, params), {
     ...options,
     method: "GET",
   });
 };
 
-export const getGetItemUrl = (id: string, key: string) => {
-  return `/api/v1/sources/${encodeURIComponent(String(id))}/items/${encodeURIComponent(String(key))}`;
+export const getGetItemUrl = (sourceId: string, key: string) => {
+  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items/${encodeURIComponent(String(key))}`;
 };
 
 /**
- * @summary Read an item
+ * Reads the last stored observation without contacting the provider.
+ * @summary Get a catalog item
  */
 export const getItem = async (
-  id: string,
+  sourceId: string,
   key: string,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<ItemDetailResponse> => {
-  return generatedFetch<ItemDetailResponse>(getGetItemUrl(id, key), {
+): Promise<Item> => {
+  return generatedFetch<Item>(getGetItemUrl(sourceId, key), {
     ...options,
     method: "GET",
   });
 };
 
-export const getStartScanUrl = (id: string) => {
-  return `/api/v1/sources/${encodeURIComponent(String(id))}/scans`;
+export const getProfileUrl = (sourceId: string) => {
+  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/profile`;
 };
 
 /**
- * @summary Read a library again
+ * Asks the provider for its current capabilities and records the result. Match an item's `capabilityProfile` to an entry in `capabilityProfiles` before editing it.
+ * @summary Get current library capabilities
  */
-export const startScan = async (id: string, options?: Parameters<typeof generatedFetch>[1]): Promise<ScanResponse> => {
-  return generatedFetch<ScanResponse>(getStartScanUrl(id), {
+export const profile = async (sourceId: string, options?: Parameters<typeof generatedFetch>[1]): Promise<Profile> => {
+  return generatedFetch<Profile>(getProfileUrl(sourceId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getStartScanUrl = (sourceId: string) => {
+  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/scans`;
+};
+
+/**
+ * If a scan is already queued or running, Trakkin returns it instead of starting a second one. Poll the latest scan for progress.
+ * @summary Queue a library scan
+ */
+export const startScan = async (sourceId: string, options?: Parameters<typeof generatedFetch>[1]): Promise<Scan> => {
+  return generatedFetch<Scan>(getStartScanUrl(sourceId), {
     ...options,
     method: "POST",
   });
 };
 
-export const getLatestScanUrl = (id: string) => {
-  return `/api/v1/sources/${encodeURIComponent(String(id))}/scans/latest`;
+export const getLatestScanUrl = (sourceId: string) => {
+  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/scans/latest`;
 };
 
 /**
- * @summary Read the latest scan of a library
+ * @summary Check the latest library scan
  */
 export const latestScan = async (
-  id: string,
+  sourceId: string,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<null | ScanResponse> => {
-  return generatedFetch<null | ScanResponse>(getLatestScanUrl(id), {
+): Promise<null | Scan> => {
+  return generatedFetch<null | Scan>(getLatestScanUrl(sourceId), {
     ...options,
     method: "GET",
   });

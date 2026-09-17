@@ -1,0 +1,45 @@
+syntax = "proto3";
+
+package trakkin.library.v1;
+
+import "trakkin/common/v1/context.proto";
+import "trakkin/common/v1/error.proto";
+import "trakkin/common/v1/identity.proto";
+import "trakkin/library/v1/state.proto";
+
+message FieldProfile {
+  Field field = 1;
+  bool writable = 2;
+}
+
+message CapabilityProfile {
+  string id = 1;
+  repeated FieldProfile fields = 2;
+  bool creatable = 3;
+}
+
+message MutationContract {
+  bool checks_revision = 1;
+  bool atomic = 2;
+  bool deduplicates_operations = 3;
+}
+
+message Profile {
+  repeated CapabilityProfile capability_profiles = 1;
+  repeated string lookup_namespaces = 2;
+  uint32 maximum_writes = 3;
+  MutationContract mutation = 4;
+  repeated string identity_namespaces = 5;
+}
+
+message DescribeRequest {
+  trakkin.common.v1.Context context = 1;
+  trakkin.common.v1.Key source = 2;
+}
+
+message DescribeResponse {
+  oneof outcome {
+    Profile result = 1;
+    trakkin.common.v1.Failure failure = 2;
+  }
+}

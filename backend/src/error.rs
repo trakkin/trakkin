@@ -1,13 +1,13 @@
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ApplicationErrorCode {
     InvalidRequest,
+    InvalidField,
     ConnectionNotFound,
     ConnectionBusy,
     ConnectionUnavailable,
     ProviderNotFound,
     SourceNotFound,
     SourceNotScanned,
-    ItemNotFound,
     MappingSourceNotFound,
     MappingSourceExists,
     InvalidMappings,
@@ -70,13 +70,13 @@ impl ApplicationErrorCode {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::InvalidRequest => "invalid_request",
+            Self::InvalidField => "invalid_field",
             Self::ConnectionNotFound => "connection_not_found",
             Self::ConnectionBusy => "connection_busy",
             Self::ConnectionUnavailable => "connection_unavailable",
             Self::ProviderNotFound => "provider_not_found",
             Self::SourceNotFound => "source_not_found",
             Self::SourceNotScanned => "source_not_scanned",
-            Self::ItemNotFound => "item_not_found",
             Self::MappingSourceNotFound => "mapping_source_not_found",
             Self::MappingSourceExists => "mapping_source_exists",
             Self::InvalidMappings => "invalid_mappings",
@@ -112,6 +112,25 @@ impl ApplicationError {
             code,
             message: message.into(),
             field_problems: Vec::new(),
+            details: Box::default(),
+        }
+    }
+
+    pub fn field(
+        code: ApplicationErrorCode,
+        message: impl Into<String>,
+        path: impl Into<String>,
+        field_code: impl Into<String>,
+        field_message: impl Into<String>,
+    ) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            field_problems: vec![ApplicationFieldProblem {
+                path: path.into(),
+                code: field_code.into(),
+                message: field_message.into(),
+            }],
             details: Box::default(),
         }
     }

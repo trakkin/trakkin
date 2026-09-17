@@ -129,6 +129,20 @@ impl HttpError {
         ))
     }
 
+    pub fn invalid_field(
+        path: impl Into<String>,
+        code: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self(ApplicationError::field(
+            ApplicationErrorCode::InvalidField,
+            "request contains invalid fields",
+            path,
+            code,
+            message,
+        ))
+    }
+
     pub fn not_found() -> Self {
         Self(ApplicationError::new(
             ApplicationErrorCode::InvalidRequest,
@@ -148,12 +162,6 @@ impl From<crate::storage::discovery::DiscoveryError> for HttpError {
     fn from(error: crate::storage::discovery::DiscoveryError) -> Self {
         use crate::error::IntoApplicationError;
         Self::from(error.into_application_error())
-    }
-}
-
-impl From<crate::storage::catalog::CatalogError> for HttpError {
-    fn from(error: crate::storage::catalog::CatalogError) -> Self {
-        Self(error.into())
     }
 }
 
@@ -239,13 +247,12 @@ impl From<ApplicationFieldProblem> for FieldProblemResponse {
 
 fn status(code: ApplicationErrorCode) -> StatusCode {
     match code {
-        ApplicationErrorCode::InvalidRequest | ApplicationErrorCode::ProviderInvalidInput => {
-            StatusCode::BAD_REQUEST
-        }
+        ApplicationErrorCode::InvalidRequest
+        | ApplicationErrorCode::InvalidField
+        | ApplicationErrorCode::ProviderInvalidInput => StatusCode::BAD_REQUEST,
         ApplicationErrorCode::ConnectionNotFound
         | ApplicationErrorCode::ProviderNotFound
         | ApplicationErrorCode::SourceNotFound
-        | ApplicationErrorCode::ItemNotFound
         | ApplicationErrorCode::MappingSourceNotFound
         | ApplicationErrorCode::PolicyNotFound
         | ApplicationErrorCode::RunNotFound

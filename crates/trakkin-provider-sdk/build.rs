@@ -27,7 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .type_attribute("trakkin.common.v1.Scalar.value", JSON_SCHEMA)
         .type_attribute(
             "trakkin.common.v1.Scalar.value",
-            r#"#[cfg_attr(feature = "schema", schema(as = ScalarValue, description = "A typed value. Decimals are strings, bytes are hexadecimal and timestamps are Unix milliseconds."))]"#,
+            r#"#[cfg_attr(feature = "schema", schema(as = ScalarValue, description = "A provider metadata value. Decimals are strings, bytes are hexadecimal and timestamps are Unix milliseconds."))]"#,
         )
         .field_attribute(
             "trakkin.common.v1.Scalar.value.bytes",
@@ -45,7 +45,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "trakkin.common.v1.Key",
             r#"#[derive(Ord, PartialOrd)]
 #[cfg_attr(feature = "schema", schema(description = "A provider key. Compare both the namespace and the value when matching keys."))]"#,
-        );
+        )
+        .btree_map(".trakkin.library.v1");
     builder.compile_with_config(prost_config, &protos, &[proto_root])?;
 
     println!("cargo:rerun-if-changed=proto/trakkin");

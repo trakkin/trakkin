@@ -5,16 +5,25 @@ package trakkin.library.v1;
 import "trakkin/common/v1/context.proto";
 import "trakkin/common/v1/error.proto";
 import "trakkin/common/v1/identity.proto";
+import "trakkin/common/v1/scalar.proto";
 import "trakkin/library/v1/state.proto";
+
+message MetadataField {
+  string label = 1;
+  repeated trakkin.common.v1.Scalar values = 2;
+}
 
 message Extent {
   string axis = 1;
   uint32 count = 2;
+  bool complete = 3;
 }
 
 message CounterAddress {
   string reference = 1;
   string axis = 2;
+  string field = 3;
+  uint32 ticks_per_unit = 4;
 }
 
 message ContentAddress {
@@ -28,11 +37,14 @@ message ContentAddress {
 message Item {
   string key = 1;
   optional string parent = 2;
-  string title = 3;
-  repeated int64 order = 4;
-  repeated ContentAddress addresses = 5;
-  repeated Extent extents = 6;
-  State state = 7;
+  string capability_profile = 3;
+  string title = 4;
+  repeated int64 order = 5;
+  map<string, MetadataField> metadata = 6;
+  repeated ContentAddress addresses = 7;
+  repeated ContentAddress alternates = 8;
+  repeated Extent extents = 9;
+  State state = 10;
 }
 
 message ItemPage {

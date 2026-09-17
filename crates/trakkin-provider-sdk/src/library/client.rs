@@ -21,6 +21,7 @@ pub enum ClientError {
 pub struct Client<T = Channel> {
     client: library_service_client::LibraryServiceClient<T>,
     token: LaunchToken,
+    timeout: Duration,
     bulk: Duration,
     mutation: Duration,
 }
@@ -60,6 +61,7 @@ where
         Self {
             client,
             token,
+            timeout,
             bulk: timeout,
             mutation: timeout,
         }
@@ -71,6 +73,7 @@ where
         self
     }
 
+    method!(describe, DescribeRequest, describe_response => Profile; timeout, |profile| {validation::profile(&profile)?;Ok::<_, Failure>(profile)});
     method!(list_items, ListItemsRequest, list_items_response => ItemPage, cursor: Option<String>, limit: u32; bulk, {
         validation::page_request(cursor.as_deref(),limit)?;
         let previous=cursor.clone();

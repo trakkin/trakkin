@@ -4,11 +4,8 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::{
-    http::dto::catalog::ItemResponse,
-    models::{
-        catalog::FieldValue,
-        sync::{Contributor, PolicySettings, Route},
-    },
+    http::dto::catalog::{FieldValue, Item},
+    models::sync::{Contributor, PolicySettings, Route},
     storage::{
         policies::Policy,
         sync::{Run, RunStatus, Write, WriteStatus},
@@ -70,7 +67,7 @@ pub(in crate::http) struct LibraryResponse {
 #[serde(rename_all = "camelCase")]
 pub(in crate::http) struct WriteResponse {
     id: Uuid,
-    destination: ItemResponse,
+    destination: Item,
     #[doc = "Titles that contain the item, outermost first."]
     ancestors: Vec<String>,
     fields: Vec<FieldValue>,
@@ -155,7 +152,7 @@ impl From<Write> for WriteResponse {
             id: write.id,
             destination: write.change.destination.into(),
             ancestors: write.change.ancestors,
-            fields: write.change.fields,
+            fields: write.change.fields.into_iter().map(Into::into).collect(),
             contributors: write.change.contributors,
             status: write.status,
             attempts: write.attempts,

@@ -1,123 +1,196 @@
 use axum::{
     Json, Router,
     extract::State,
-    http::StatusCode,
     routing::{get, post},
 };
+use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::{
     http::{
-        dto::catalog::{ItemDetailResponse, PageResponse, ScanResponse, SourceResponse},
+        dto::catalog::{Item, Page, Profile},
         error::{ApiPath, ApiQuery, ErrorResponse, HttpError},
         state::HttpState,
     },
-    storage::catalog::Browse,
+    storage::catalog::{Browse, Scan},
 };
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Path)]
+pub(super) struct ItemPath {
+    #[doc = "Library that contains the item."]
+    source_id: Uuid,
+    #[doc = "Hex-encoded UTF-8 item key. For example, `42` becomes `3432`."]
+    key: String,
+}
 
 pub(super) fn router() -> Router<HttpState> {
     Router::new()
-        .route("/api/v1/sources/{id}", get(get_source))
-        .route("/api/v1/sources/{id}/items", get(list_items))
-        .route("/api/v1/sources/{id}/items/{key}", get(get_item))
-        .route("/api/v1/sources/{id}/scans", post(start_scan))
-        .route("/api/v1/sources/{id}/scans/latest", get(latest_scan))
+        .route("/api/v1/sources/{source_id}/items", get(get_catalog))
+        .route("/api/v1/sources/{source_id}/items/{key}", get(get_item))
+        .route("/api/v1/sources/{source_id}/scans", post(start_scan))
+        .route("/api/v1/sources/{source_id}/scans/latest", get(latest_scan))
+        .route("/api/v1/sources/{source_id}/profile", get(profile))
 }
 
 #[utoipa::path(
-    get, path = "/api/v1/sources/{id}",
-    tag = "catalog",
-    summary = "Read a library",
-    params(("id" = Uuid, Path, description = "ID of the library.")),
-    responses(
-        (status = 200, description = "The library.", body = SourceResponse),
-        (status = 404, description = "The library does not exist.", body = ErrorResponse)
-    )
-)]
-pub(super) async fn get_source(
-    State(state): State<HttpState>,
-    ApiPath(id): ApiPath<Uuid>,
-) -> Result<Json<SourceResponse>, HttpError> {
-    Ok(Json(
-        state.application.catalog.store.source(id).await?.into(),
-    ))
-}
-
-#[utoipa::path(
-    get, path = "/api/v1/sources/{id}/items",
+    get, path = "/api/v1/sources/{source_id}/items",
     tag = "catalog",
     summary = "Browse a library",
-    params(("id" = Uuid, Path, description = "ID of the library."),
-        Browse),
+    description = "Reads tracked items from the local catalog. By default you get top-level items. Use \
+        `parent` to open a branch or `search` to find titles at any level.",
+    params(
+        ("source_id" = Uuid, Path, description = "ID of the library returned by the connection's sources endpoint."),
+        Browse
+    ),
     responses(
-        (status = 200, description = "A page of items in library order.", body = PageResponse),
-        (status = 404, description = "The library does not exist.", body = ErrorResponse),
-        (status = 400, description = "The page size or cursor is invalid.", body = ErrorResponse)
+        (status = 200, description = "A page of items in catalog order.", body = Page),
+        (
+            status = 400,
+            description = "The page size or cursor is invalid for this query.",
+            body = ErrorResponse
+        ),
+        (status = 404, description = "The library is unavailable.", body = ErrorResponse)
     )
 )]
-pub(super) async fn list_items(
+pub(super) async fn get_catalog(
     State(state): State<HttpState>,
-    ApiPath(id): ApiPath<Uuid>,
+    ApiPath(source): ApiPath<Uuid>,
     ApiQuery(browse): ApiQuery<Browse>,
-) -> Result<Json<PageResponse>, HttpError> {
-    let page = state.application.catalog.store.browse(id, browse).await?;
+) -> Result<Json<Page>, HttpError> {
+    let page = state
+        .application
+        .catalog
+        .store
+        .browse(source, browse)
+        .await
+        .map_err(crate::error::ApplicationError::from)?;
     Ok(Json(page.into()))
 }
 
 #[utoipa::path(
-    get, path = "/api/v1/sources/{id}/items/{key}",
+    get, path = "/api/v1/sources/{source_id}/items/{key}",
     tag = "catalog",
-    summary = "Read an item",
-    params(
-        ("id" = Uuid, Path, description = "ID of the library."),
-        ("key" = String, Path, description = "Key of the item.")
-    ),
+    summary = "Get a catalog item",
+    description = "Reads the last stored observation without contacting the provider.",
+    params(ItemPath),
     responses(
-        (status = 200, description = "The item and the items that contain it.", body = ItemDetailResponse),
-        (status = 404, description = "The library or item does not exist.", body = ErrorResponse)
+        (status = 200, description = "The item and its observed tracking state.", body = Item),
+        (status = 400, description = "The source ID or item key is invalid.", body = ErrorResponse),
+        (status = 404, description = "The library or item is unavailable.", body = ErrorResponse)
     )
 )]
 pub(super) async fn get_item(
     State(state): State<HttpState>,
-    ApiPath((id, key)): ApiPath<(Uuid, String)>,
-) -> Result<Json<ItemDetailResponse>, HttpError> {
-    Ok(Json(
-        state.application.catalog.store.item(id, &key).await?.into(),
-    ))
+    ApiPath(path): ApiPath<ItemPath>,
+) -> Result<Json<Item>, HttpError> {
+    let key = decode_hex_namespace(&path.key, "itemKey")?;
+    let item = state
+        .application
+        .catalog
+        .store
+        .item(path.source_id, &key)
+        .await
+        .map_err(crate::error::ApplicationError::from)?;
+    Ok(Json(item.into()))
 }
 
 #[utoipa::path(
-    post, path = "/api/v1/sources/{id}/scans",
+    post, path = "/api/v1/sources/{source_id}/scans",
     tag = "catalog",
-    summary = "Read a library again",
-    params(("id" = Uuid, Path, description = "ID of the library.")),
+    summary = "Queue a library scan",
+    description = "If a scan is already queued or running, Trakkin returns it instead of starting a \
+        second one. Poll the latest scan for progress.",
+    params(
+        ("source_id" = Uuid, Path, description = "ID of the library returned by the connection's sources endpoint.")
+    ),
     responses(
-        (status = 202, description = "The queued scan, or the one already in progress.", body = ScanResponse),
-        (status = 404, description = "The library does not exist.", body = ErrorResponse)
+        (status = 200, description = "The latest scan for this library.", body = Scan),
+        (status = 400, description = "The library ID is invalid.", body = ErrorResponse),
+        (status = 404, description = "The library is unavailable.", body = ErrorResponse)
     )
 )]
 pub(super) async fn start_scan(
     State(state): State<HttpState>,
-    ApiPath(id): ApiPath<Uuid>,
-) -> Result<(StatusCode, Json<ScanResponse>), HttpError> {
-    let scan = state.application.catalog.store.queue(id).await?;
-    Ok((StatusCode::ACCEPTED, Json(scan.into())))
+    ApiPath(source): ApiPath<Uuid>,
+) -> Result<Json<Scan>, HttpError> {
+    Ok(Json(
+        state
+            .application
+            .catalog
+            .store
+            .queue(source)
+            .await
+            .map_err(crate::error::ApplicationError::from)?,
+    ))
 }
 
 #[utoipa::path(
-    get, path = "/api/v1/sources/{id}/scans/latest",
+    get, path = "/api/v1/sources/{source_id}/scans/latest",
     tag = "catalog",
-    summary = "Read the latest scan of a library",
-    params(("id" = Uuid, Path, description = "ID of the library.")),
+    summary = "Check the latest library scan",
+    params(
+        ("source_id" = Uuid, Path, description = "ID of the library returned by the connection's sources endpoint.")
+    ),
     responses(
-        (status = 200, description = "The latest scan, or null if there is none.", body = Option<ScanResponse>),
-        (status = 404, description = "The library does not exist.", body = ErrorResponse)
+        (
+            status = 200,
+            description = "The latest scan, or `null` if the library has never been scanned.",
+            body = Option<Scan>
+        ),
+        (status = 400, description = "The library ID is invalid.", body = ErrorResponse),
+        (status = 404, description = "The library is unavailable.", body = ErrorResponse)
     )
 )]
 pub(super) async fn latest_scan(
     State(state): State<HttpState>,
-    ApiPath(id): ApiPath<Uuid>,
-) -> Result<Json<Option<ScanResponse>>, HttpError> {
-    let scan = state.application.catalog.store.latest(id).await?;
-    Ok(Json(scan.map(Into::into)))
+    ApiPath(source): ApiPath<Uuid>,
+) -> Result<Json<Option<Scan>>, HttpError> {
+    Ok(Json(
+        state
+            .application
+            .catalog
+            .store
+            .latest(source)
+            .await
+            .map_err(crate::error::ApplicationError::from)?,
+    ))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/sources/{source_id}/profile",
+    tag = "catalog",
+    summary = "Get current library capabilities",
+    description = "Asks the provider for its current capabilities and records the result. Match an \
+        item's `capabilityProfile` to an entry in `capabilityProfiles` before editing it.",
+    params(
+        ("source_id" = Uuid, Path, description = "ID of the library returned by the connection's sources endpoint.")
+    ),
+    responses(
+        (status = 200, description = "The capabilities reported by the provider.", body = Profile),
+        (status = 400, description = "The library ID is invalid.", body = ErrorResponse),
+        (status = 404, description = "The library is unavailable.", body = ErrorResponse),
+        (status = 503, description = "The provider is unavailable.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn profile(
+    State(state): State<HttpState>,
+    ApiPath(source): ApiPath<Uuid>,
+) -> Result<Json<Profile>, HttpError> {
+    let catalog = &state.application.catalog;
+    let target = catalog.target(source).await?;
+    Ok(Json(catalog.profile(&target).await?.into()))
+}
+
+fn decode_hex_namespace(value: &str, path: &str) -> Result<String, HttpError> {
+    let bytes = hex::decode(value).map_err(|_| {
+        HttpError::invalid_field(path, "invalid_hex", "key part must be hexadecimal")
+    })?;
+    String::from_utf8(bytes).map_err(|_| {
+        HttpError::invalid_field(
+            path,
+            "invalid_namespace",
+            "key namespace must be hexadecimal UTF-8",
+        )
+    })
 }

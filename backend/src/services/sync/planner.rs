@@ -32,13 +32,13 @@ impl<'a> Watched<'a> {
         let known: BTreeSet<_> = destinations
             .iter()
             .flat_map(|item| &item.addresses)
-            .map(ContentAddress::root)
+            .filter_map(ContentAddress::root)
             .collect();
         let references: BTreeSet<_> = self
             .addresses
             .keys()
             .map(|address| address.domain.root().as_str())
-            .filter(|reference| !known.contains(reference))
+            .filter(|reference| !known.contains(*reference))
             .collect();
         references.into_iter().map(str::to_owned).collect()
     }
@@ -74,7 +74,11 @@ impl<'a> Watched<'a> {
                         axis: counter.axis.clone(),
                     };
                     let value = ItemValue::Count(count);
-                    fields.push(FieldValue { field, value });
+                    fields.push(FieldValue {
+                        field,
+                        value,
+                        changed_at: None,
+                    });
                 }
             }
             matched.extend(&contributors);
@@ -85,6 +89,7 @@ impl<'a> Watched<'a> {
                 fields.push(FieldValue {
                     field: Field::Completed,
                     value: ItemValue::Flag(true),
+                    changed_at: None,
                 });
             }
             if !fields.is_empty() {
@@ -185,6 +190,7 @@ mod tests {
         FieldValue {
             field: Field::Completed,
             value: ItemValue::Flag(completed),
+            changed_at: None,
         }
     }
 
@@ -194,6 +200,7 @@ mod tests {
                 axis: "episode".to_owned(),
             },
             value: ItemValue::Count(count),
+            changed_at: None,
         }
     }
 
@@ -224,13 +231,11 @@ mod tests {
     fn counter(key: &str, reference: &str, count: u32, extent: u32) -> Item {
         Item {
             key: key.to_owned(),
-            addresses: vec![ContentAddress::Counter(ProgressCounter {
-                reference: reference.to_owned(),
-                axis: "episode".to_owned(),
-            })],
+            addresses: vec![ContentAddress::counter(reference, "episode", "episode")],
             extents: vec![Extent {
                 axis: "episode".to_owned(),
                 count: extent,
+                complete: true,
             }],
             state: Some(State {
                 fields: vec![progress(count), completed(false)],

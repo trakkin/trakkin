@@ -39,11 +39,11 @@ use crate::{
         mappings::remove_mapping_source,
         mappings::check_mapping_source,
         providers::list_providers,
-        sources::get_source,
-        sources::list_items,
+        sources::get_catalog,
         sources::get_item,
         sources::start_scan,
         sources::latest_scan,
+        sources::profile,
         sync::list_policies,
         sync::create_policy,
         sync::update_policy,
@@ -82,7 +82,7 @@ use crate::{
     tags(
         (name = "providers", description = "The programs Trakkin runs to communicate with external services."),
         (name = "connections", description = "A connection stores the settings and credentials a provider uses to discover libraries."),
-        (name = "catalog", description = "What Trakkin found in a library."),
+        (name = "catalog", description = "Browse stored library items or request changes to a provider's tracking data."),
         (name = "mappings", description = "Mappings tell Trakkin how references from different catalogs relate to the same content."),
         (name = "synchronization", description = "Copying progress from one library to another."),
         (name = "contract", description = "The machine-readable API definition for this instance.")
@@ -145,6 +145,16 @@ mod tests {
         assert_eq!(
             schemas["AdapterSecretRequest"]["properties"]["value"]["$ref"],
             "#/components/schemas/HexBytes"
+        );
+    }
+
+    #[test]
+    fn documents_item_encodings() {
+        let document = serde_json::to_value(super::openapi()).unwrap();
+        let schemas = &document["components"]["schemas"];
+        assert_eq!(
+            schemas["Entry"]["properties"]["item"]["$ref"],
+            "#/components/schemas/Item"
         );
     }
 }

@@ -69,6 +69,20 @@ macro_rules! response {
 
 #[tonic::async_trait]
 impl<T: LibraryProvider> library_service_server::LibraryService for Service<T> {
+    async fn describe(
+        &self,
+        request: Request<DescribeRequest>,
+    ) -> std::result::Result<Response<DescribeResponse>, RpcStatus> {
+        let request = request.into_inner();
+        let result = with_deadline(request.context, request.source, |source| async move {
+            let profile = self.provider.describe(source).await?;
+            validation::profile(&profile)?;
+            Ok(profile)
+        })
+        .await;
+        response!(DescribeResponse, describe_response, result)
+    }
+
     async fn list_items(
         &self,
         request: Request<ListItemsRequest>,

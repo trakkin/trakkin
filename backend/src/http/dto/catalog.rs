@@ -1,124 +1,330 @@
-use serde::Serialize;
-use time::{OffsetDateTime, serde::rfc3339};
-use utoipa::ToSchema;
-use uuid::Uuid;
-
-use crate::{
-    models::catalog::{ContentAddress, Extent, FieldValue, Item, Source},
-    storage::catalog::{Entry, ItemDetail, Page, Scan, ScanStatus},
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    num::NonZeroU32,
 };
 
+use serde::Serialize;
+use utoipa::ToSchema;
+
+use crate::{
+    models::{
+        catalog::{self, Field},
+        value::ScalarValue,
+    },
+    storage::catalog as browse,
+};
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(
+    description = "The last catalog observation of a provider item. A matching title alone does not identify the same content in another library."
+)]
+pub(crate) struct Item {
+    #[doc = "Provider key within this source. Use the raw key as `parent` and hex-encode it in paths."]
+    pub key: String,
+    #[doc = "Key of the parent in the same library. Null for a root item."]
+    pub parent: Option<String>,
+    #[doc = "ID of the matching entry in the library profile's `capabilityProfiles`."]
+    pub capability_profile: String,
+    pub title: String,
+    #[doc = "Numeric sort key within the hierarchy."]
+    pub order: Vec<i64>,
+    #[doc = "Provider attributes keyed by field name."]
+    pub metadata: BTreeMap<String, MetadataField>,
+    #[doc = "References that identify the content or its position in a sequence."]
+    pub addresses: Vec<ContentAddress>,
+    #[doc = "Equivalent references or selections in other namespaces, most preferred first. Synchronization matches through the first that connects to the other libraries when the item's own addresses do not."]
+    pub alternates: Vec<ContentAddress>,
+    pub extents: Vec<Extent>,
+    #[doc = "The provider's tracking state, if known."]
+    pub state: Option<State>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[schema(
+    description = "A reference identifies a work. A selection identifies part of one. A counter ties progress to an axis."
+)]
+pub(crate) enum ContentAddress {
+    Reference { reference: String },
+    Selection { selection: String },
+    Counter(ProgressCounter),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(
+    description = "A progress field measured in native ticks. The counter and its extent use ticksPerUnit ticks per unit of the named mapping axis."
+)]
+pub(crate) struct ProgressCounter {
+    pub reference: String,
+    pub axis: String,
+    pub field: String,
+    #[schema(value_type = u32, minimum = 1)]
+    pub ticks_per_unit: NonZeroU32,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[schema(
+    description = "A named provider attribute. A field can have several values, such as the genres of a film."
+)]
+pub(crate) struct MetadataField {
+    pub label: String,
+    pub values: Vec<ScalarValue>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[schema(description = "The known size of a sequence, measured along one axis.")]
+pub(crate) struct Extent {
+    #[doc = "The unit being counted, such as episodes or chapters."]
+    pub axis: String,
+    pub count: u32,
+    #[doc = "Whether the count represents the entire sequence."]
+    pub complete: bool,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "What the provider last reported for this item.")]
+pub(crate) struct State {
+    #[doc = "Whether the item belongs to the user's library."]
+    pub tracked: bool,
+    #[doc = "An absent field is unknown."]
+    pub fields: Vec<FieldValue>,
+    #[doc = "Opaque provider revision used to detect concurrent changes when supported."]
+    pub revision: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "A single observation or requested change.")]
+pub(crate) struct FieldValue {
+    pub field: Field,
+    pub value: ItemValue,
+    #[doc = "When the provider says this value changed, in Unix milliseconds."]
+    pub changed_at: Option<i64>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, ToSchema)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+#[schema(description = "The value kind depends on the field.")]
+pub(crate) enum ItemValue {
+    Flag(bool),
+    Count(u32),
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(
+    description = "The operations the provider supports for a library. Check the item's capability profile for field-level permissions."
+)]
+pub(crate) struct Profile {
+    pub capability_profiles: Vec<CapabilityProfile>,
+    pub lookup_namespaces: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub identity_namespaces: BTreeSet<String>,
+    #[doc = "Maximum writes per provider request. Zero means the library is read-only."]
+    pub maximum_writes: u32,
+    pub mutation: Option<MutationContract>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "Guarantees the provider makes when accepting a write.")]
+pub(crate) struct MutationContract {
+    #[doc = "The provider checks the expected revision before writing."]
+    pub checks_revision: bool,
+    #[doc = "The requested changes to one item succeed or fail together."]
+    pub atomic: bool,
+    #[doc = "Resubmitting the same operation ID does not apply the change twice."]
+    pub deduplicates_operations: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "Capabilities shared by items with the same `capabilityProfile` ID.")]
+pub(crate) struct CapabilityProfile {
+    pub id: String,
+    pub fields: Vec<FieldProfile>,
+    #[doc = "Whether the provider can add an untracked item to the library."]
+    pub creatable: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "Permissions for one field on an item.")]
+pub(crate) struct FieldProfile {
+    pub field: Field,
+    pub writable: bool,
+}
+
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub(in crate::http) struct SourceResponse {
-    id: Uuid,
-    connection_id: Uuid,
-    display_name: String,
-}
-
-#[derive(Serialize, ToSchema)]
-pub(in crate::http) struct ItemResponse {
-    key: String,
-    title: String,
-    addresses: Vec<String>,
-    extents: Vec<Extent>,
-    fields: Vec<FieldValue>,
-}
-
-#[derive(Serialize, ToSchema)]
-pub(in crate::http) struct EntryResponse {
-    #[serde(flatten)]
-    item: ItemResponse,
-    #[doc = "Number of items directly inside this one."]
-    children: i64,
-}
-
-#[derive(Serialize, ToSchema)]
-pub(in crate::http) struct ItemDetailResponse {
-    #[serde(flatten)]
-    entry: EntryResponse,
-    #[doc = "Items that contain this one, outermost first."]
-    ancestors: Vec<ItemResponse>,
+#[schema(description = "One page of tracked items in a library.")]
+pub(crate) struct Page {
+    pub entries: Vec<Entry>,
+    #[doc = "Pass as `cursor` to continue browsing. Null on the last page."]
+    pub next_cursor: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub(in crate::http) struct PageResponse {
-    items: Vec<EntryResponse>,
-    next_cursor: Option<String>,
+#[schema(description = "An item with enough information to navigate its position in the library.")]
+pub(crate) struct Entry {
+    pub item: Item,
+    #[doc = "Whether the item has tracked children."]
+    pub has_children: bool,
 }
 
-#[derive(Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub(in crate::http) struct ScanResponse {
-    id: Uuid,
-    status: ScanStatus,
-    item_count: i32,
-    #[serde(with = "rfc3339::option")]
-    finished_at: Option<OffsetDateTime>,
-    error: Option<String>,
+impl From<catalog::Item> for Item {
+    fn from(source: catalog::Item) -> Self {
+        Self {
+            key: source.key,
+            parent: source.parent,
+            capability_profile: source.capability_profile,
+            title: source.title,
+            order: source.order,
+            metadata: source
+                .metadata
+                .into_iter()
+                .map(|(key, value)| (key, value.into()))
+                .collect(),
+            addresses: source.addresses.into_iter().map(Into::into).collect(),
+            alternates: source.alternates.into_iter().map(Into::into).collect(),
+            extents: source.extents.into_iter().map(Into::into).collect(),
+            state: source.state.map(Into::into),
+        }
+    }
 }
 
-impl From<Source> for SourceResponse {
-    fn from(source: Source) -> Self {
+impl From<catalog::ContentAddress> for ContentAddress {
+    fn from(source: catalog::ContentAddress) -> Self {
+        match source {
+            catalog::ContentAddress::Reference { reference } => Self::Reference { reference },
+            catalog::ContentAddress::Selection { selection } => Self::Selection { selection },
+            catalog::ContentAddress::Counter(value) => Self::Counter(value.into()),
+        }
+    }
+}
+
+impl From<catalog::ProgressCounter> for ProgressCounter {
+    fn from(source: catalog::ProgressCounter) -> Self {
+        Self {
+            reference: source.reference,
+            axis: source.axis,
+            field: source.field,
+            ticks_per_unit: source.ticks_per_unit,
+        }
+    }
+}
+
+impl From<catalog::MetadataField> for MetadataField {
+    fn from(source: catalog::MetadataField) -> Self {
+        Self {
+            label: source.label,
+            values: source.values,
+        }
+    }
+}
+
+impl From<catalog::Extent> for Extent {
+    fn from(source: catalog::Extent) -> Self {
+        Self {
+            axis: source.axis,
+            count: source.count,
+            complete: source.complete,
+        }
+    }
+}
+
+impl From<catalog::State> for State {
+    fn from(source: catalog::State) -> Self {
+        Self {
+            tracked: source.tracked,
+            fields: source.fields.into_iter().map(Into::into).collect(),
+            revision: source.revision,
+        }
+    }
+}
+
+impl From<catalog::FieldValue> for FieldValue {
+    fn from(source: catalog::FieldValue) -> Self {
+        Self {
+            field: source.field,
+            value: source.value.into(),
+            changed_at: source.changed_at,
+        }
+    }
+}
+
+impl From<catalog::ItemValue> for ItemValue {
+    fn from(source: catalog::ItemValue) -> Self {
+        match source {
+            catalog::ItemValue::Flag(value) => Self::Flag(value),
+            catalog::ItemValue::Count(value) => Self::Count(value),
+        }
+    }
+}
+
+impl From<catalog::Profile> for Profile {
+    fn from(source: catalog::Profile) -> Self {
+        Self {
+            capability_profiles: source
+                .capability_profiles
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            lookup_namespaces: source.lookup_namespaces,
+            identity_namespaces: source.identity_namespaces,
+            maximum_writes: source.maximum_writes,
+            mutation: source.mutation.map(Into::into),
+        }
+    }
+}
+
+impl From<catalog::MutationContract> for MutationContract {
+    fn from(source: catalog::MutationContract) -> Self {
+        Self {
+            checks_revision: source.checks_revision,
+            atomic: source.atomic,
+            deduplicates_operations: source.deduplicates_operations,
+        }
+    }
+}
+
+impl From<catalog::CapabilityProfile> for CapabilityProfile {
+    fn from(source: catalog::CapabilityProfile) -> Self {
         Self {
             id: source.id,
-            connection_id: source.connection_id,
-            display_name: source.display_name,
+            fields: source.fields.into_iter().map(Into::into).collect(),
+            creatable: source.creatable,
         }
     }
 }
 
-impl From<Item> for ItemResponse {
-    fn from(item: Item) -> Self {
-        let locations = item.addresses.iter().map(ContentAddress::location);
-        let mut addresses: Vec<_> = locations.map(str::to_owned).collect();
-        addresses.dedup();
+impl From<catalog::FieldProfile> for FieldProfile {
+    fn from(source: catalog::FieldProfile) -> Self {
         Self {
-            key: item.key,
-            title: item.title,
-            addresses,
-            extents: item.extents,
-            fields: item.state.unwrap_or_default().fields,
+            field: source.field,
+            writable: source.writable,
         }
     }
 }
 
-impl From<Entry> for EntryResponse {
-    fn from(entry: Entry) -> Self {
+impl From<browse::Page> for Page {
+    fn from(source: browse::Page) -> Self {
         Self {
-            item: entry.item.into(),
-            children: entry.children,
+            entries: source.entries.into_iter().map(Into::into).collect(),
+            next_cursor: source.next_cursor,
         }
     }
 }
 
-impl From<ItemDetail> for ItemDetailResponse {
-    fn from(detail: ItemDetail) -> Self {
+impl From<browse::Entry> for Entry {
+    fn from(source: browse::Entry) -> Self {
         Self {
-            entry: detail.entry.into(),
-            ancestors: detail.ancestors.into_iter().map(Into::into).collect(),
-        }
-    }
-}
-
-impl From<Page> for PageResponse {
-    fn from(page: Page) -> Self {
-        Self {
-            items: page.items.into_iter().map(Into::into).collect(),
-            next_cursor: page.next_cursor,
-        }
-    }
-}
-
-impl From<Scan> for ScanResponse {
-    fn from(scan: Scan) -> Self {
-        Self {
-            id: scan.id,
-            status: scan.status,
-            item_count: scan.item_count,
-            finished_at: scan.finished_at,
-            error: scan.error,
+            item: source.item.into(),
+            has_children: source.has_children,
         }
     }
 }

@@ -35,6 +35,7 @@ fn source() -> Key {
 fn item(key: &str) -> Item {
     Item {
         key: key.into(),
+        capability_profile: "book".into(),
         ..Default::default()
     }
 }
@@ -59,8 +60,13 @@ async fn partial_batch_keeps_only_unique_confirmations() {
     let writes = ["a", "b", "c"]
         .into_iter()
         .map(|key| Write {
+            operation: trakkin_provider_sdk::library::Operation::Update as i32,
+            operation_id: format!("fixture-{key}").into_bytes(),
             item: key.into(),
-            fields: vec![FieldValue::completed(true)],
+            fields: vec![FieldValue::new(
+                field::Kind::Completed(()),
+                value::Kind::Flag(true),
+            )],
             ..Default::default()
         })
         .collect();

@@ -16,11 +16,14 @@ pub type Result<T> = std::result::Result<T, Failure>;
 
 #[tonic::async_trait]
 pub trait LibraryProvider: Send + Sync + 'static {
+    async fn describe(&self, _: Key) -> Result<Profile> {
+        Err(Failure::unsupported())
+    }
+
     async fn list_items(&self, _: Key, _: Option<String>, _: u32) -> Result<ItemPage> {
         Err(Failure::unsupported())
     }
 
-    // Finds titles that could be added to the library.
     async fn lookup(&self, _: Key, _: Vec<String>) -> Result<Matches> {
         Err(Failure::unsupported())
     }
@@ -97,31 +100,55 @@ impl ContentAddress {
         }
     }
 
-    pub fn counter(reference: impl Into<String>, axis: impl Into<String>) -> Self {
+    pub fn counter(
+        reference: impl Into<String>,
+        axis: impl Into<String>,
+        field: impl Into<String>,
+    ) -> Self {
+        Self::scaled_counter(reference, axis, field, std::num::NonZeroU32::MIN)
+    }
+
+    pub fn scaled_counter(
+        reference: impl Into<String>,
+        axis: impl Into<String>,
+        field: impl Into<String>,
+        ticks_per_unit: std::num::NonZeroU32,
+    ) -> Self {
         Self {
             location: Some(content_address::Location::Counter(CounterAddress {
                 reference: reference.into(),
                 axis: axis.into(),
+                field: field.into(),
+                ticks_per_unit: ticks_per_unit.get(),
             })),
         }
     }
 }
 
-impl FieldValue {
-    pub fn completed(completed: bool) -> Self {
-        Self::new(field::Kind::Completed(()), value::Kind::Flag(completed))
+impl Field {
+    pub fn new(kind: field::Kind) -> Self {
+        Self { kind: Some(kind) }
     }
+}
 
-    pub fn progress(axis: impl Into<String>, count: u32) -> Self {
-        Self::new(
-            field::Kind::Progress(axis.into()),
-            value::Kind::Count(count),
-        )
-    }
-
-    fn new(field: field::Kind, value: value::Kind) -> Self {
+impl Observation {
+    pub fn new(field: field::Kind, value: value::Kind) -> Self {
         Self {
-            field: Some(Field { kind: Some(field) }),
+            field: Some(Field::new(field)),
+            value: Some(Value { kind: Some(value) }),
+            ..Default::default()
+        }
+    }
+
+    pub fn confirms(&self, command: &FieldValue) -> bool {
+        self.field == command.field && self.value == command.value
+    }
+}
+
+impl FieldValue {
+    pub fn new(field: field::Kind, value: value::Kind) -> Self {
+        Self {
+            field: Some(Field::new(field)),
             value: Some(Value { kind: Some(value) }),
         }
     }

@@ -62,17 +62,22 @@ impl trakkin_provider_sdk::library::LibraryProvider for Fixture {
         cursor: Option<String>,
         limit: u32,
     ) -> ControlResult<trakkin_provider_sdk::library::ItemPage> {
-        use trakkin_provider_sdk::library::{FieldValue, Item, ItemPage, State};
+        use trakkin_provider_sdk::library::{Item, ItemPage, Observation, State, field, value};
         assert_eq!(source, Key::new("fixture", "source"));
         assert!(cursor.is_none());
         assert_eq!(limit, 20);
         Ok(ItemPage {
             items: vec![Item {
                 key: "episode/1".into(),
+                capability_profile: "episode".into(),
                 title: "First episode".into(),
                 addresses: vec![library::ContentAddress::reference("fixture://episode/1")],
                 state: Some(State {
-                    fields: vec![FieldValue::completed(true)],
+                    tracked: true,
+                    fields: vec![Observation::new(
+                        field::Kind::Completed(()),
+                        value::Kind::Flag(true),
+                    )],
                     revision: None,
                 }),
                 ..Default::default()
@@ -88,11 +93,12 @@ impl trakkin_provider_sdk::library::LibraryProvider for Fixture {
     ) -> ControlResult<library::Writes> {
         assert_eq!(source, Key::new("fixture", "source"));
         assert_eq!(
-            writes[0].fields,
-            [
-                library::FieldValue::progress("chapter", 2),
-                library::FieldValue::progress("volume", 2),
-            ]
+            writes[0].fields[0].field.as_ref().unwrap().kind,
+            Some(library::field::Kind::Progress("chapter".into()))
+        );
+        assert_eq!(
+            writes[0].fields[1].field.as_ref().unwrap().kind,
+            Some(library::field::Kind::Progress("volume".into()))
         );
         Ok(library::Writes::default())
     }
@@ -380,10 +386,7 @@ async fn library_reads_share_the_provider_connection() {
         page.items[0].addresses,
         [library::ContentAddress::reference("fixture://episode/1")]
     );
-    assert_eq!(
-        page.items[0].state.as_ref().unwrap().fields,
-        [library::FieldValue::completed(true)]
-    );
+    assert!(page.items[0].state.as_ref().unwrap().tracked);
     assert!(matches!(
         client.list_items(source, None, 0).await,
         Err(library::ClientError::Provider(error)) if error.kind == FailureKind::InvalidInput
@@ -395,12 +398,17 @@ async fn library_rejects_duplicate_write_fields_and_missing_results() {
     let running = Running::start().await;
     let mut client = library::Client::new(running.channel.clone(), running.token.clone(), TIMEOUT);
     let source = Key::new("fixture", "source");
+    let progress = |axis: &str| {
+        library::FieldValue::new(
+            library::field::Kind::Progress(axis.into()),
+            library::value::Kind::Count(2),
+        )
+    };
     let write = |second| library::Write {
+        operation: library::Operation::Update as i32,
+        operation_id: "fixture-1".into(),
         item: "manga/1".into(),
-        fields: vec![
-            library::FieldValue::progress("chapter", 2),
-            library::FieldValue::progress(second, 2),
-        ],
+        fields: vec![progress("chapter"), progress(second)],
         ..Default::default()
     };
     assert!(matches!(

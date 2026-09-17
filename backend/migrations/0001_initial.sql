@@ -154,12 +154,13 @@ CREATE TABLE catalog_items (
     sort_order BIGINT [] NOT NULL,
     title TEXT NOT NULL,
     document JSONB NOT NULL,
+    tracked BOOLEAN NOT NULL,
     observed_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (source_id, item_key)
 );
 CREATE INDEX catalog_items_browse ON catalog_items (
-    source_id, parent_key, sort_order, title, item_key
-);
+    source_id, parent_key, sort_order, item_key
+) WHERE tracked;
 
 CREATE TABLE catalog_sightings (
     scan_id UUID NOT NULL REFERENCES catalog_scans (id) ON DELETE CASCADE,

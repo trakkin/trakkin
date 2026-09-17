@@ -8,10 +8,23 @@ import "trakkin/common/v1/identity.proto";
 import "trakkin/library/v1/item.proto";
 import "trakkin/library/v1/state.proto";
 
+message FieldValue {
+  Field field = 1;
+  Value value = 2;
+}
+
+enum Operation {
+  OPERATION_UNSPECIFIED = 0;
+  OPERATION_UPDATE = 1;
+  OPERATION_CREATE = 2;
+}
+
 message Write {
   string item = 1;
   repeated FieldValue fields = 2;
-  optional string expected_revision = 3;
+  Operation operation = 3;
+  optional string expected_revision = 4;
+  bytes operation_id = 5;
 }
 
 message WriteResult {

@@ -32,6 +32,7 @@ impl library::LibraryProvider for Fixture {
         Ok(library::ItemPage {
             items: vec![library::Item {
                 key: "book/1".into(),
+                capability_profile: "book".into(),
                 title: "Fixture book".into(),
                 addresses: vec![trakkin_provider_sdk::library::ContentAddress::reference(
                     "bindery.example://Shelf / Opaque edition",

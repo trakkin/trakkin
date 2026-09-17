@@ -1,44 +1,46 @@
+mod browse;
+
+pub use browse::{Browse, Entry, Page};
+
 use std::slice;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sqlx::{FromRow, PgConnection, PgPool, types::Json};
 use time::OffsetDateTime;
-use utoipa::{IntoParams, ToSchema};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
-    models::catalog::{Item, Source, SourceTarget},
+    models::catalog::{Item, SourceTarget},
 };
-
-const MAX_PAGE_SIZE: u32 = 100;
 
 #[derive(Clone)]
 pub struct CatalogStore(PgPool);
 
 #[derive(Debug, thiserror::Error)]
-pub enum CatalogError {
-    #[error("catalog storage failed: {0}")]
+pub enum Error {
+    #[error(transparent)]
     Database(#[from] sqlx::Error),
-    #[error("library does not exist")]
-    SourceNotFound,
-    #[error("item does not exist")]
-    ItemNotFound,
-    #[error("library is unavailable")]
+    #[error("catalog source is unavailable")]
     Unavailable,
     #[error("{0} has not been read yet")]
     NotScanned(String),
-    #[error("{0}")]
-    Invalid(&'static str),
+    #[error("invalid catalog query: {0}")]
+    Invalid(String),
 }
 
-#[derive(Debug, FromRow)]
+#[derive(Debug, Serialize, FromRow, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "One pass over a library.")]
 pub struct Scan {
     pub id: Uuid,
     pub source_id: Uuid,
     pub status: ScanStatus,
     pub item_count: i32,
+    #[serde(with = "time::serde::rfc3339::option")]
     pub started_at: Option<OffsetDateTime>,
+    #[serde(with = "time::serde::rfc3339::option")]
     pub finished_at: Option<OffsetDateTime>,
     pub error: Option<String>,
 }
@@ -53,52 +55,41 @@ pub enum ScanStatus {
     Failed,
 }
 
-#[derive(Deserialize, IntoParams)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[into_params(parameter_in = Query)]
-pub struct Browse {
-    #[doc = "Key of the item to look inside. Leave it out for the top level."]
-    pub parent: Option<String>,
-    #[doc = "Case-insensitive substring of the item title, at any level."]
-    pub search: Option<String>,
-    #[doc = "Maximum items per page. Defaults to 100."]
-    #[param(minimum = 1, maximum = 100)]
-    pub limit: Option<u32>,
-    #[doc = "Continue with `nextCursor` from the same library, parent and search."]
-    pub cursor: Option<String>,
-}
-
-pub struct Page {
-    pub items: Vec<Entry>,
-    pub next_cursor: Option<String>,
-}
-
 #[derive(FromRow)]
-pub struct Entry {
-    #[sqlx(json, rename = "document")]
-    pub item: Item,
-    pub children: i64,
+struct TargetRow {
+    id: Uuid,
+    connection: Uuid,
+    provider: String,
+    namespace: String,
+    key: String,
+    revision: i64,
 }
 
-pub struct ItemDetail {
-    pub entry: Entry,
-    pub ancestors: Vec<Item>,
-}
-
-impl From<CatalogError> for ApplicationError {
-    fn from(error: CatalogError) -> Self {
+impl From<Error> for ApplicationError {
+    fn from(error: Error) -> Self {
         let code = match error {
-            CatalogError::Database(error) => {
+            Error::Unavailable => ApplicationErrorCode::SourceNotFound,
+            Error::NotScanned(_) => ApplicationErrorCode::SourceNotScanned,
+            Error::Invalid(_) => ApplicationErrorCode::InvalidRequest,
+            Error::Database(error) => {
                 tracing::error!(%error, "catalog storage failed");
                 return Self::internal("catalog storage failed");
             }
-            CatalogError::SourceNotFound => ApplicationErrorCode::SourceNotFound,
-            CatalogError::ItemNotFound => ApplicationErrorCode::ItemNotFound,
-            CatalogError::Unavailable => ApplicationErrorCode::ConnectionUnavailable,
-            CatalogError::NotScanned(_) => ApplicationErrorCode::SourceNotScanned,
-            CatalogError::Invalid(_) => ApplicationErrorCode::InvalidRequest,
         };
         Self::new(code, error.to_string())
+    }
+}
+
+impl From<TargetRow> for SourceTarget {
+    fn from(row: TargetRow) -> Self {
+        Self {
+            id: row.id,
+            connection: row.connection,
+            provider: row.provider,
+            namespace: row.namespace,
+            key: row.key,
+            revision: row.revision,
+        }
     }
 }
 
@@ -107,22 +98,24 @@ impl CatalogStore {
         Self(pool)
     }
 
-    pub async fn source(&self, id: Uuid) -> Result<Source, CatalogError> {
-        sqlx::query_as(
+    pub async fn require(&self, source: Uuid) -> Result<(), Error> {
+        let exists: bool = sqlx::query_scalar(
             r#"
-SELECT id, connection_id, display_name
-FROM sources
-WHERE id = $1 AND removed_at IS NULL
+SELECT EXISTS(
+    SELECT 1
+    FROM sources
+    WHERE id = $1 AND removed_at IS NULL
+)
 "#,
         )
-        .bind(id)
-        .fetch_optional(&self.0)
-        .await?
-        .ok_or(CatalogError::SourceNotFound)
+        .bind(source)
+        .fetch_one(&self.0)
+        .await?;
+        exists.then_some(()).ok_or(Error::Unavailable)
     }
 
-    pub async fn target(&self, source: Uuid) -> Result<SourceTarget, CatalogError> {
-        sqlx::query_as(
+    pub async fn target(&self, source: Uuid) -> Result<SourceTarget, Error> {
+        let row: TargetRow = sqlx::query_as(
             r#"
 SELECT
     s.id, c.id AS connection, c.provider_id AS provider,
@@ -140,121 +133,34 @@ WHERE
         .bind(source)
         .fetch_optional(&self.0)
         .await?
-        .ok_or(CatalogError::Unavailable)
+        .ok_or(Error::Unavailable)?;
+        Ok(row.into())
     }
 
-    pub async fn browse(&self, source: Uuid, browse: Browse) -> Result<Page, CatalogError> {
-        self.source(source).await?;
-        let limit = browse.limit.unwrap_or(MAX_PAGE_SIZE);
-        if !(1..=MAX_PAGE_SIZE).contains(&limit) {
-            return Err(CatalogError::Invalid("limit must be between 1 and 100"));
-        }
-        let (order, title, key) = match browse.cursor.as_deref().map(decode_cursor).transpose()? {
-            Some((order, title, key)) => (Some(order), Some(title), Some(key)),
-            None => (None, None, None),
-        };
-        let mut items: Vec<Entry> = sqlx::query_as(
-            r#"
-SELECT
-    item.document,
-    (
-        SELECT count(*)
-        FROM catalog_items child
-        WHERE
-            child.source_id = item.source_id
-            AND child.parent_key = item.item_key
-    ) AS children
-FROM catalog_items item
-WHERE
-    item.source_id = $1
-    AND CASE
-        WHEN $3::text IS NULL THEN item.parent_key IS NOT DISTINCT FROM $2::text
-        ELSE strpos(lower(item.title), lower($3)) > 0
-    END
-    AND (
-        $4::bigint[] IS NULL
-        OR (item.sort_order, item.title, item.item_key) > ($4, $5, $6)
-    )
-ORDER BY item.sort_order, item.title, item.item_key
-LIMIT $7
-"#,
-        )
-        .bind(source)
-        .bind(browse.parent)
-        .bind(browse.search.filter(|search| !search.is_empty()))
-        .bind(order)
-        .bind(title)
-        .bind(key)
-        .bind(i64::from(limit) + 1)
-        .fetch_all(&self.0)
-        .await?;
-        let next_cursor = if items.len() > limit as usize {
-            items.truncate(limit as usize);
-            items.last().map(|entry| encode_cursor(&entry.item))
-        } else {
-            None
-        };
-        Ok(Page { items, next_cursor })
-    }
-
-    pub async fn item(&self, source: Uuid, key: &str) -> Result<ItemDetail, CatalogError> {
-        self.source(source).await?;
-        let mut path: Vec<Entry> = sqlx::query_as(
-            r#"
-WITH RECURSIVE path AS (
-    SELECT item_key, parent_key, document, 0 AS depth
-    FROM catalog_items
-    WHERE source_id = $1 AND item_key = $2
-    UNION ALL
-    SELECT
-        parent.item_key,
-        parent.parent_key,
-        parent.document,
-        path.depth + 1 AS depth
-    FROM path
-    INNER JOIN catalog_items parent
-        ON parent.source_id = $1 AND parent.item_key = path.parent_key
-) CYCLE item_key SET repeated USING visited
-SELECT
-    path.document,
-    (
-        SELECT count(*)
-        FROM catalog_items child
-        WHERE child.source_id = $1 AND child.parent_key = path.item_key
-    ) AS children
-FROM path
-WHERE NOT path.repeated
-ORDER BY path.depth DESC
-"#,
-        )
-        .bind(source)
-        .bind(key)
-        .fetch_all(&self.0)
-        .await?;
-        let entry = path.pop().ok_or(CatalogError::ItemNotFound)?;
-        let ancestors = path.into_iter().map(|entry| entry.item).collect();
-        Ok(ItemDetail { entry, ancestors })
-    }
-
-    pub async fn items(&self, source: &Source) -> Result<Vec<Item>, CatalogError> {
+    pub async fn items(&self, source: Uuid) -> Result<Vec<Item>, Error> {
         let mut transaction = self.0.begin().await?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             .execute(&mut *transaction)
             .await?;
-        let scanned: bool = sqlx::query_scalar(
+        let (display_name, scanned): (String, bool) = sqlx::query_as(
             r#"
-SELECT EXISTS(
-    SELECT 1
-    FROM catalog_scans
-    WHERE source_id = $1 AND status = 'complete'
-)
+SELECT
+    display_name,
+    EXISTS(
+        SELECT 1
+        FROM catalog_scans
+        WHERE source_id = $1 AND status = 'complete'
+    ) AS scanned
+FROM sources
+WHERE id = $1 AND removed_at IS NULL
 "#,
         )
-        .bind(source.id)
-        .fetch_one(&mut *transaction)
-        .await?;
+        .bind(source)
+        .fetch_optional(&mut *transaction)
+        .await?
+        .ok_or(Error::Unavailable)?;
         if !scanned {
-            return Err(CatalogError::NotScanned(source.display_name.clone()));
+            return Err(Error::NotScanned(display_name));
         }
         let items: Vec<Json<Item>> = sqlx::query_scalar(
             r#"
@@ -264,14 +170,14 @@ WHERE source_id = $1
 ORDER BY sort_order, title, item_key
 "#,
         )
-        .bind(source.id)
+        .bind(source)
         .fetch_all(&mut *transaction)
         .await?;
         transaction.commit().await?;
         Ok(items.into_iter().map(|Json(item)| item).collect())
     }
 
-    pub async fn schedule_scans(&self) -> Result<bool, CatalogError> {
+    pub async fn schedule_scans(&self) -> Result<bool, Error> {
         let queued = sqlx::query(
             r#"
 INSERT INTO catalog_scans (source_id, status)
@@ -296,8 +202,8 @@ ON CONFLICT DO NOTHING
         Ok(queued.rows_affected() > 0)
     }
 
-    pub async fn queue(&self, source: Uuid) -> Result<Scan, CatalogError> {
-        self.source(source).await?;
+    pub async fn queue(&self, source: Uuid) -> Result<Scan, Error> {
+        self.require(source).await?;
         sqlx::query(
             r#"
 INSERT INTO catalog_scans (source_id, status)
@@ -308,13 +214,11 @@ ON CONFLICT DO NOTHING
         .bind(source)
         .execute(&self.0)
         .await?;
-        self.latest(source)
-            .await?
-            .ok_or(CatalogError::SourceNotFound)
+        self.latest(source).await?.ok_or(Error::Unavailable)
     }
 
-    pub async fn latest(&self, source: Uuid) -> Result<Option<Scan>, CatalogError> {
-        self.source(source).await?;
+    pub async fn latest(&self, source: Uuid) -> Result<Option<Scan>, Error> {
+        self.require(source).await?;
         Ok(sqlx::query_as(
             r#"
 SELECT id, source_id, status, item_count, started_at, finished_at, error
@@ -329,7 +233,7 @@ LIMIT 1
         .await?)
     }
 
-    pub async fn claim(&self) -> Result<Option<Scan>, CatalogError> {
+    pub async fn claim(&self) -> Result<Option<Scan>, Error> {
         Ok(sqlx::query_as(
             r#"
 UPDATE catalog_scans
@@ -350,7 +254,7 @@ RETURNING id, source_id, status, item_count, started_at, finished_at, error
         .await?)
     }
 
-    pub async fn recover(&self) -> Result<(), CatalogError> {
+    pub async fn recover(&self) -> Result<(), Error> {
         sqlx::query(
             r#"
 UPDATE catalog_scans
@@ -363,7 +267,7 @@ WHERE status = 'running'
         Ok(())
     }
 
-    pub async fn record_page(&self, scan: &Scan, items: &[Item]) -> Result<(), CatalogError> {
+    pub async fn record_page(&self, scan: &Scan, items: &[Item]) -> Result<(), Error> {
         let mut transaction = self.0.begin().await?;
         put_items(&mut transaction, scan.source_id, items, scan.started_at).await?;
         let keys: Vec<_> = items.iter().map(|item| item.key.as_str()).collect();
@@ -394,7 +298,7 @@ WHERE id = $1
     }
 
     // Only a scan that saw the whole library knows what was removed from it.
-    pub async fn complete(&self, scan: &Scan) -> Result<(), CatalogError> {
+    pub async fn complete(&self, scan: &Scan) -> Result<(), Error> {
         let mut transaction = self.0.begin().await?;
         sqlx::query(
             r#"
@@ -429,13 +333,13 @@ WHERE id = $1
         Ok(())
     }
 
-    pub async fn record(&self, source: Uuid, item: &Item) -> Result<(), CatalogError> {
+    pub async fn record(&self, source: Uuid, item: &Item) -> Result<(), Error> {
         let mut connection = self.0.acquire().await?;
         put_items(&mut connection, source, slice::from_ref(item), None).await?;
         Ok(())
     }
 
-    pub async fn fail(&self, scan: &Scan, error: &str) -> Result<(), CatalogError> {
+    pub async fn fail(&self, scan: &Scan, error: &str) -> Result<(), Error> {
         let mut transaction = self.0.begin().await?;
         sqlx::query(
             r#"
@@ -472,7 +376,7 @@ async fn put_items(
     sqlx::query(
         r#"
 INSERT INTO catalog_items (
-    source_id, item_key, parent_key, sort_order, title, document
+    source_id, item_key, parent_key, sort_order, title, document, tracked
 )
 SELECT DISTINCT ON (item.key)
     $1 AS source_id,
@@ -480,7 +384,8 @@ SELECT DISTINCT ON (item.key)
     item.parent,
     item."order",
     item.title,
-    document.value
+    document.value,
+    coalesce((document.value #>> '{state,tracked}')::BOOLEAN, TRUE) AS tracked
 FROM jsonb_array_elements($2) document
 CROSS JOIN
     LATERAL jsonb_to_record(document.value) AS item (
@@ -491,6 +396,7 @@ ON CONFLICT (source_id, item_key) DO UPDATE SET
     sort_order = excluded.sort_order,
     title = excluded.title,
     document = excluded.document,
+    tracked = excluded.tracked,
     observed_at = excluded.observed_at
 WHERE $3::TIMESTAMPTZ IS NULL OR catalog_items.observed_at < $3
 "#,
@@ -501,16 +407,4 @@ WHERE $3::TIMESTAMPTZ IS NULL OR catalog_items.observed_at < $3
     .execute(db)
     .await?;
     Ok(())
-}
-
-fn encode_cursor(item: &Item) -> String {
-    let position = (&item.order, &item.title, &item.key);
-    hex::encode(serde_json::to_vec(&position).expect("a cursor serializes"))
-}
-
-fn decode_cursor(text: &str) -> Result<(Vec<i64>, String, String), CatalogError> {
-    hex::decode(text)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .ok_or(CatalogError::Invalid("invalid cursor"))
 }

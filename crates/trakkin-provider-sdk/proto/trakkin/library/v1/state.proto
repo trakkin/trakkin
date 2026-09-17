@@ -3,6 +3,7 @@ syntax = "proto3";
 package trakkin.library.v1;
 
 import "google/protobuf/empty.proto";
+import "google/protobuf/timestamp.proto";
 
 message Field {
   oneof kind {
@@ -18,12 +19,14 @@ message Value {
   }
 }
 
-message FieldValue {
+message Observation {
   Field field = 1;
   Value value = 2;
+  google.protobuf.Timestamp changed_at = 3;
 }
 
 message State {
-  repeated FieldValue fields = 1;
-  optional string revision = 2;
+  bool tracked = 1;
+  repeated Observation fields = 2;
+  optional string revision = 3;
 }

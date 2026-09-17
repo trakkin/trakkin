@@ -7,7 +7,10 @@ use trakkin_provider_sdk::library as wire;
 use super::AdapterProcess;
 use crate::{
     adapters::sessions::{ConnectionRead, ProcessSessionRegistry, SessionAdmissionError},
-    models::catalog::{ItemValue as Value, *},
+    models::{
+        catalog::{ItemValue as Value, *},
+        sync::Operation,
+    },
 };
 
 pub struct ItemPage {
@@ -21,8 +24,10 @@ pub struct Lookup {
 }
 
 pub struct Write {
+    pub operation_id: uuid::Uuid,
     pub item: String,
     pub fields: Vec<FieldValue>,
+    pub operation: Operation,
     pub expected_revision: Option<String>,
 }
 
@@ -52,6 +57,7 @@ pub trait Gateway: Send + Sync {
         cursor: Option<String>,
         limit: u32,
     ) -> Result<ItemPage, Error>;
+    async fn describe(&self, target: &SourceTarget) -> Result<Profile, Error>;
     async fn lookup(
         &self,
         target: &SourceTarget,
@@ -111,6 +117,43 @@ impl Gateway for ProcessGateway {
         })
     }
 
+    async fn describe(&self, target: &SourceTarget) -> Result<Profile, Error> {
+        let (_access, mut client) = self.admit(target).await?;
+        let profile = client.describe(key(target)).await?;
+        Ok(Profile {
+            capability_profiles: profile
+                .capability_profiles
+                .into_iter()
+                .map(|capabilities| {
+                    Ok(CapabilityProfile {
+                        id: capabilities.id,
+                        creatable: capabilities.creatable,
+                        fields: capabilities
+                            .fields
+                            .into_iter()
+                            .map(|value| {
+                                Ok(FieldProfile {
+                                    field: field(value.field)?,
+                                    writable: value.writable,
+                                })
+                            })
+                            .collect::<Result<_, Error>>()?,
+                    })
+                })
+                .collect::<Result<_, Error>>()?,
+            lookup_namespaces: profile.lookup_namespaces.into_iter().collect(),
+            identity_namespaces: profile.identity_namespaces.into_iter().collect(),
+            maximum_writes: profile.maximum_writes,
+            mutation: profile
+                .mutation
+                .map(|contract| crate::models::catalog::MutationContract {
+                    checks_revision: contract.checks_revision,
+                    atomic: contract.atomic,
+                    deduplicates_operations: contract.deduplicates_operations,
+                }),
+        })
+    }
+
     async fn lookup(
         &self,
         target: &SourceTarget,
@@ -146,8 +189,13 @@ impl Gateway for ProcessGateway {
         let writes = writes
             .into_iter()
             .map(|write| wire::Write {
+                operation_id: write.operation_id.as_bytes().to_vec(),
                 item: write.item,
                 fields: write.fields.into_iter().map(encode_field_value).collect(),
+                operation: match write.operation {
+                    Operation::Create => wire::Operation::Create,
+                    Operation::Update => wire::Operation::Update,
+                } as i32,
                 expected_revision: write.expected_revision,
             })
             .collect();
@@ -186,15 +234,35 @@ fn item(value: wire::Item) -> Result<Item, Error> {
     Ok(Item {
         key: value.key,
         parent: value.parent,
+        capability_profile: value.capability_profile,
         title: value.title,
         order: value.order,
         addresses: addresses(value.addresses)?,
+        alternates: addresses(value.alternates)?,
         extents: value
             .extents
             .into_iter()
             .map(|extent| Extent {
                 axis: extent.axis,
                 count: extent.count,
+                complete: extent.complete,
+            })
+            .collect(),
+        metadata: value
+            .metadata
+            .into_iter()
+            .map(|(name, field)| {
+                (
+                    name,
+                    MetadataField {
+                        label: field.label,
+                        values: field
+                            .values
+                            .into_iter()
+                            .filter_map(|scalar| scalar.value)
+                            .collect(),
+                    },
+                )
             })
             .collect(),
         state: value.state.map(state).transpose()?,
@@ -216,6 +284,11 @@ fn addresses(values: Vec<wire::ContentAddress>) -> Result<Vec<ContentAddress>, E
                     Location::Counter(counter) => ContentAddress::Counter(ProgressCounter {
                         reference: counter.reference,
                         axis: counter.axis,
+                        field: counter.field,
+                        ticks_per_unit: counter
+                            .ticks_per_unit
+                            .try_into()
+                            .map_err(|_| Error::Invalid("invalid counter scale"))?,
                     }),
                 },
             )
@@ -225,6 +298,7 @@ fn addresses(values: Vec<wire::ContentAddress>) -> Result<Vec<ContentAddress>, E
 
 fn state(state: wire::State) -> Result<State, Error> {
     Ok(State {
+        tracked: state.tracked,
         revision: state.revision,
         fields: state
             .fields
@@ -233,6 +307,7 @@ fn state(state: wire::State) -> Result<State, Error> {
                 Ok(FieldValue {
                     field: field(value.field)?,
                     value: decode_value(value.value)?,
+                    changed_at: value.changed_at.map(milliseconds).transpose()?,
                 })
             })
             .collect::<Result<_, Error>>()?,
@@ -257,6 +332,17 @@ fn decode_value(value: Option<wire::Value>) -> Result<Value, Error> {
     }
 }
 
+fn milliseconds(timestamp: trakkin_provider_sdk::Timestamp) -> Result<i64, Error> {
+    if !(0..1_000_000_000).contains(&timestamp.nanos) {
+        return Err(Error::Invalid("invalid timestamp"));
+    }
+    timestamp
+        .seconds
+        .checked_mul(1000)
+        .and_then(|ms| ms.checked_add(i64::from(timestamp.nanos / 1_000_000)))
+        .ok_or(Error::Invalid("timestamp out of bounds"))
+}
+
 fn encode_field_value(value: FieldValue) -> wire::FieldValue {
     use wire::field::Kind;
     let field = match value.field {
@@ -264,7 +350,7 @@ fn encode_field_value(value: FieldValue) -> wire::FieldValue {
         Field::Progress { axis } => Kind::Progress(axis),
     };
     wire::FieldValue {
-        field: Some(wire::Field { kind: Some(field) }),
+        field: Some(wire::Field::new(field)),
         value: Some(wire::Value {
             kind: Some(encode_value(value.value)),
         }),

@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 use super::*;
-use crate::{NativeRef, codec::Wire};
+use crate::{Namespace, NativeRef, codec::Wire, common::time};
 
 pub(super) fn page_request(cursor: Option<&str>, limit: u32) -> Result<()> {
     if !(1..=MAXIMUM_PAGE_SIZE).contains(&limit) {
@@ -27,6 +27,45 @@ pub(super) fn keys(keys: &[String]) -> Result<()> {
 pub(super) fn references(references: &[String]) -> Result<()> {
     if !valid_batch(references) || references.iter().any(|value| !NativeRef::is_valid(value)) {
         return Err(Failure::invalid("invalid reference batch"));
+    }
+    Ok(())
+}
+
+pub(super) fn profile(profile: &Profile) -> Result<()> {
+    let mut ids = HashSet::new();
+    if profile.maximum_writes > 0 && profile.mutation.is_none() {
+        return Err(data("writable profiles require a mutation contract"));
+    }
+    if profile.maximum_writes > MAXIMUM_PAGE_SIZE
+        || profile.capability_profiles.len() > MAXIMUM_PAGE_SIZE as usize
+    {
+        return Err(data("invalid provider limits"));
+    }
+    for namespaces in [&profile.lookup_namespaces, &profile.identity_namespaces] {
+        let mut seen = HashSet::new();
+        if namespaces
+            .iter()
+            .any(|name| !Namespace::is_valid(name) || !seen.insert(name))
+        {
+            return Err(data("invalid or duplicate profile namespace"));
+        }
+    }
+    for capabilities in &profile.capability_profiles {
+        if !valid_key(&capabilities.id) || !ids.insert(&capabilities.id) {
+            return Err(data("invalid or duplicate capability profile ID"));
+        }
+        let mut fields = HashSet::new();
+        for field in &capabilities.fields {
+            let Some(key) = field.field.as_ref().and_then(|f| f.kind.as_ref()) else {
+                return Err(data("missing field kind"));
+            };
+            if !fields.insert(key)
+                || field.writable && profile.maximum_writes == 0
+                || matches!(key,field::Kind::Progress(axis) if !valid_key(axis))
+            {
+                return Err(data("invalid field capability"));
+            }
+        }
     }
     Ok(())
 }
@@ -64,8 +103,15 @@ pub(super) fn matches(references: &[String], result: &Matches) -> Result<()> {
 pub(super) fn writes(writes: &[Write]) -> Result<Vec<String>> {
     let item_keys: Vec<_> = writes.iter().map(|write| write.item.clone()).collect();
     keys(&item_keys)?;
+    let mut operations = HashSet::new();
     for write in writes {
-        if write.fields.is_empty() || write.fields.len() > 50 {
+        if write.operation_id.is_empty()
+            || write.operation_id.len() > 128
+            || !operations.insert(&write.operation_id)
+            || write.operation() == Operation::Unspecified
+            || write.fields.is_empty()
+            || write.fields.len() > 50
+        {
             return Err(Failure::invalid("invalid write size"));
         }
         let mut fields = HashSet::new();
@@ -131,19 +177,48 @@ fn items(items: &[Item]) -> Result<()> {
 }
 
 fn item(item: &Item) -> Result<()> {
+    let mut counters = HashSet::new();
+    let mut alternates = HashSet::new();
     if !valid_key(&item.key)
         || item
             .parent
             .as_ref()
             .is_some_and(|key| !valid_key(key) || key == &item.key)
+        || !valid_key(&item.capability_profile)
         || item.addresses.len() > 64
-        || !item.addresses.iter().all(valid_address)
+        || item
+            .addresses
+            .iter()
+            .any(|address| match &address.location {
+                Some(content_address::Location::Counter(counter)) => {
+                    !valid_counter(counter) || !counters.insert(&counter.field)
+                }
+                _ => !equivalent(address),
+            })
+        || item.alternates.len() > 64
+        || item
+            .alternates
+            .iter()
+            .any(|address| match &address.location {
+                Some(content_address::Location::Counter(counter)) => {
+                    !valid_counter(counter)
+                        || !counters.contains(&counter.field)
+                        || !alternates.insert((&counter.reference, &counter.field))
+                }
+                _ => !equivalent(address),
+            })
     {
         return Err(data("invalid item identity"));
     }
     if let Some(state) = &item.state {
         let mut fields = HashSet::new();
         for value in &state.fields {
+            if value
+                .changed_at
+                .is_some_and(|time| time::timestamp_milliseconds(time).is_err())
+            {
+                return Err(data("invalid observation timestamp"));
+            }
             if !fields.insert(field_value(&value.field, &value.value)?) {
                 return Err(data("duplicate item field"));
             }
@@ -152,17 +227,21 @@ fn item(item: &Item) -> Result<()> {
     Ok(())
 }
 
-fn valid_address(address: &ContentAddress) -> bool {
+fn equivalent(address: &ContentAddress) -> bool {
     match &address.location {
         Some(content_address::Location::Reference(reference)) => NativeRef::is_valid(reference),
         Some(content_address::Location::Selection(selection)) => {
             !selection.trim().is_empty() && selection.len() <= 4096
         }
-        Some(content_address::Location::Counter(counter)) => {
-            NativeRef::is_valid(&counter.reference) && valid_key(&counter.axis)
-        }
-        None => false,
+        _ => false,
     }
+}
+
+fn valid_counter(counter: &CounterAddress) -> bool {
+    NativeRef::is_valid(&counter.reference)
+        && valid_key(&counter.axis)
+        && valid_key(&counter.field)
+        && counter.ticks_per_unit > 0
 }
 
 fn field_value<'a>(field: &'a Option<Field>, value: &Option<Value>) -> Result<&'a field::Kind> {
@@ -207,6 +286,7 @@ mod tests {
 
     fn book(key: &str) -> Item {
         Item {
+            capability_profile: "book".into(),
             key: key.into(),
             title: "Book".into(),
             ..Default::default()
@@ -214,15 +294,101 @@ mod tests {
     }
 
     #[test]
-    fn addresses_are_independent_of_identifier_schemas() {
+    fn namespace_capabilities_are_independent_of_identifier_schemas() {
+        let mut caps = Profile {
+            lookup_namespaces: vec!["local.archive".into(), "partner".into()],
+            identity_namespaces: vec!["local.archive".into()],
+            ..Default::default()
+        };
+        profile(&caps).unwrap();
         let mut entry = book("1");
         entry.addresses = vec![
             ContentAddress::reference("local.archive://Ω:004a/10.5"),
-            ContentAddress::counter("local.archive://Ω:004a/10.5", "leaf"),
+            ContentAddress::counter("local.archive://Ω:004a/10.5", "leaf", "position"),
+        ];
+        entry.alternates = vec![
+            ContentAddress::reference("partner://opaque ID"),
             ContentAddress::selection("partner://series :: episode(episode=1)"),
         ];
         item(&entry).unwrap();
-        entry.addresses.push(ContentAddress::reference("invalid"));
+        entry.alternates.push(ContentAddress::reference("invalid"));
+        assert!(item(&entry).is_err());
+        caps.identity_namespaces.push("local.archive".into());
+        assert!(profile(&caps).is_err());
+        caps.identity_namespaces.clear();
+        caps.lookup_namespaces.push("not a namespace".into());
+        assert!(profile(&caps).is_err());
+    }
+
+    #[test]
+    fn counter_alternates_count_an_own_field_once_per_entry() {
+        let mut entry = book("1");
+        entry.addresses = vec![
+            ContentAddress::reference("example://1"),
+            ContentAddress::counter("example://1", "unit", "progress"),
+        ];
+        entry.alternates = vec![
+            ContentAddress::reference("partner://1"),
+            ContentAddress::scaled_counter(
+                "partner://1",
+                "page",
+                "progress",
+                10.try_into().unwrap(),
+            ),
+        ];
+        item(&entry).unwrap();
+        entry
+            .alternates
+            .push(ContentAddress::counter("partner://1", "leaf", "progress"));
+        assert!(item(&entry).is_err());
+        entry.alternates.pop();
+        entry
+            .alternates
+            .push(ContentAddress::counter("partner://1", "page", "volume"));
+        assert!(item(&entry).is_err());
+    }
+
+    #[test]
+    fn counters_require_one_positive_scale_per_field() {
+        let mut entry = book("1");
+        let address = ContentAddress::scaled_counter(
+            "example://1",
+            "unit",
+            "progress",
+            1000.try_into().unwrap(),
+        );
+        entry.addresses.push(address);
+        item(&entry).unwrap();
+        entry
+            .addresses
+            .push(ContentAddress::counter("example://1", "unit", "progress"));
+        assert!(item(&entry).is_err());
+        entry.addresses.pop();
+        let Some(content_address::Location::Counter(counter)) = &mut entry.addresses[0].location
+        else {
+            panic!()
+        };
+        counter.ticks_per_unit = 0;
+        assert!(item(&entry).is_err());
+    }
+
+    #[test]
+    fn capability_profile_ids_are_opaque_nonempty_and_unique() {
+        let capabilities = CapabilityProfile {
+            id: "provider/local:1".into(),
+            ..Default::default()
+        };
+        let mut declared = Profile {
+            capability_profiles: vec![capabilities.clone()],
+            ..Default::default()
+        };
+        assert!(profile(&declared).is_ok());
+        declared.capability_profiles.push(capabilities);
+        assert!(profile(&declared).is_err());
+        declared.capability_profiles = vec![CapabilityProfile::default()];
+        assert!(profile(&declared).is_err());
+        let mut entry = book("1");
+        entry.capability_profile.clear();
         assert!(item(&entry).is_err());
     }
 
