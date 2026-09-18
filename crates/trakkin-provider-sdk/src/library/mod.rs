@@ -24,6 +24,10 @@ pub trait LibraryProvider: Send + Sync + 'static {
         Err(Failure::unsupported())
     }
 
+    async fn get_items(&self, _: Key, _: Vec<String>) -> Result<Items> {
+        Err(Failure::unsupported())
+    }
+
     async fn lookup(&self, _: Key, _: Vec<String>) -> Result<Matches> {
         Err(Failure::unsupported())
     }
@@ -150,6 +154,29 @@ impl FieldValue {
         Self {
             field: Some(Field::new(field)),
             value: Some(Value { kind: Some(value) }),
+        }
+    }
+}
+
+impl ItemResult {
+    pub fn found(item: Item) -> Self {
+        Self {
+            key: item.key.clone(),
+            outcome: Some(item_result::Outcome::Found(item)),
+        }
+    }
+
+    pub fn absent(key: String) -> Self {
+        Self {
+            key,
+            outcome: Some(item_result::Outcome::Absent(())),
+        }
+    }
+
+    pub fn unavailable(key: String, failure: Failure) -> Self {
+        Self {
+            key,
+            outcome: Some(item_result::Outcome::Unavailable(failure.into_wire())),
         }
     }
 }

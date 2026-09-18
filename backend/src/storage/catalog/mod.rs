@@ -1,12 +1,11 @@
 mod browse;
+mod observations;
+mod snapshot;
 
 pub use browse::{Browse, Entry, Page};
 
-use std::slice;
-
 use serde::Serialize;
-use sqlx::{FromRow, PgConnection, PgPool, types::Json};
-use time::OffsetDateTime;
+use sqlx::{FromRow, PgPool};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -14,6 +13,7 @@ use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::catalog::{Item, SourceTarget},
 };
+use observations::{ScanStamp, record_items};
 
 #[derive(Clone)]
 pub struct CatalogStore(PgPool);
@@ -24,8 +24,8 @@ pub enum Error {
     Database(#[from] sqlx::Error),
     #[error("catalog source is unavailable")]
     Unavailable,
-    #[error("{0} has not been read yet")]
-    NotScanned(String),
+    #[error("catalog scan scope changed")]
+    Changed,
     #[error("invalid catalog query: {0}")]
     Invalid(String),
 }
@@ -38,20 +38,26 @@ pub struct Scan {
     pub source_id: Uuid,
     pub status: ScanStatus,
     pub item_count: i32,
-    #[serde(with = "time::serde::rfc3339::option")]
-    pub started_at: Option<OffsetDateTime>,
-    #[serde(with = "time::serde::rfc3339::option")]
-    pub finished_at: Option<OffsetDateTime>,
     pub error: Option<String>,
+    #[sqlx(default)]
+    #[doc = "Completion time of the last successful full scan, in Unix milliseconds."]
+    pub last_complete_at: Option<i64>,
+    #[sqlx(default)]
+    #[doc = "Trakkin is checking whether previously seen items missing from the listing still exist."]
+    pub confirmations_pending: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
+#[schema(
+    description = "`partial` means the scan could not confirm the whole library. Do not treat missing items as deletions."
+)]
 pub enum ScanStatus {
     Queued,
     Running,
     Complete,
+    Partial,
     Failed,
 }
 
@@ -67,16 +73,18 @@ struct TargetRow {
 
 impl From<Error> for ApplicationError {
     fn from(error: Error) -> Self {
-        let code = match error {
-            Error::Unavailable => ApplicationErrorCode::SourceNotFound,
-            Error::NotScanned(_) => ApplicationErrorCode::SourceNotScanned,
-            Error::Invalid(_) => ApplicationErrorCode::InvalidRequest,
+        match error {
+            Error::Unavailable => {
+                Self::new(ApplicationErrorCode::SourceNotFound, error.to_string())
+            }
+            Error::Invalid(_) | Error::Changed => {
+                Self::new(ApplicationErrorCode::InvalidRequest, error.to_string())
+            }
             Error::Database(error) => {
                 tracing::error!(%error, "catalog storage failed");
-                return Self::internal("catalog storage failed");
+                Self::internal("catalog storage failed")
             }
-        };
-        Self::new(code, error.to_string())
+        }
     }
 }
 
@@ -137,78 +145,15 @@ WHERE
         Ok(row.into())
     }
 
-    pub async fn items(&self, source: Uuid) -> Result<Vec<Item>, Error> {
-        let mut transaction = self.0.begin().await?;
-        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-            .execute(&mut *transaction)
-            .await?;
-        let (display_name, scanned): (String, bool) = sqlx::query_as(
-            r#"
-SELECT
-    display_name,
-    EXISTS(
-        SELECT 1
-        FROM catalog_scans
-        WHERE source_id = $1 AND status = 'complete'
-    ) AS scanned
-FROM sources
-WHERE id = $1 AND removed_at IS NULL
-"#,
-        )
-        .bind(source)
-        .fetch_optional(&mut *transaction)
-        .await?
-        .ok_or(Error::Unavailable)?;
-        if !scanned {
-            return Err(Error::NotScanned(display_name));
-        }
-        let items: Vec<Json<Item>> = sqlx::query_scalar(
-            r#"
-SELECT document
-FROM catalog_items
-WHERE source_id = $1
-ORDER BY sort_order, title, item_key
-"#,
-        )
-        .bind(source)
-        .fetch_all(&mut *transaction)
-        .await?;
-        transaction.commit().await?;
-        Ok(items.into_iter().map(|Json(item)| item).collect())
-    }
-
-    pub async fn schedule_scans(&self) -> Result<bool, Error> {
-        let queued = sqlx::query(
-            r#"
-INSERT INTO catalog_scans (source_id, status)
-SELECT source.id, 'queued' AS status
-FROM sources source
-JOIN connections connection ON connection.id = source.connection_id
-WHERE
-    source.availability = 'available'
-    AND connection.status = 'ready'
-    AND NOT EXISTS (
-        SELECT 1
-        FROM catalog_scans scan
-        WHERE
-            scan.source_id = source.id
-            AND scan.requested_at > current_timestamp - interval '1 day'
-    )
-ON CONFLICT DO NOTHING
-"#,
-        )
-        .execute(&self.0)
-        .await?;
-        Ok(queued.rows_affected() > 0)
-    }
-
     pub async fn queue(&self, source: Uuid) -> Result<Scan, Error> {
         self.require(source).await?;
         sqlx::query(
             r#"
-INSERT INTO catalog_scans (source_id, status)
-VALUES ($1, 'queued')
-ON CONFLICT DO NOTHING
+INSERT INTO catalog_scans (
+    id,
+    source_id, status
+)
+VALUES (gen_random_uuid(), $1, 'queued') ON CONFLICT DO NOTHING
 "#,
         )
         .bind(source)
@@ -221,10 +166,16 @@ ON CONFLICT DO NOTHING
         self.require(source).await?;
         Ok(sqlx::query_as(
             r#"
-SELECT id, source_id, status, item_count, started_at, finished_at, error
-FROM catalog_scans
-WHERE source_id = $1
-ORDER BY revision DESC
+SELECT
+    scan.id, scan.source_id, scan.status, scan.item_count, scan.error,
+    (
+        SELECT (extract(EPOCH FROM max(finished_at)) * 1000)::bigint
+        FROM catalog_scans WHERE source_id = $1 AND status = 'complete'
+    ) AS last_complete_at,
+    scan.confirmations_pending
+FROM catalog_scans AS scan
+WHERE scan.source_id = $1
+ORDER BY scan.revision DESC
 LIMIT 1
 "#,
         )
@@ -233,23 +184,62 @@ LIMIT 1
         .await?)
     }
 
-    pub async fn claim(&self) -> Result<Option<Scan>, Error> {
-        Ok(sqlx::query_as(
+    pub async fn schedule_scans(&self) -> Result<bool, Error> {
+        let queued = sqlx::query(
             r#"
-UPDATE catalog_scans
-SET status = 'running', started_at = current_timestamp
+INSERT INTO catalog_scans (
+    id,
+    source_id, status
+)
+SELECT gen_random_uuid() AS scan_id, s.id, 'queued' AS status
+FROM sources s
+JOIN connections c ON c.id = s.connection_id
 WHERE
-    id = (
-        SELECT id
-        FROM catalog_scans
-        WHERE status = 'queued'
-        ORDER BY revision
-        LIMIT 1
-        FOR UPDATE SKIP LOCKED
+    s.availability = 'available'
+    AND c.status = 'ready'
+    AND NOT EXISTS
+    (
+        SELECT 1
+        FROM catalog_scans scan
+        WHERE
+            scan.source_id = s.id
+            AND scan.requested_at > current_timestamp - interval '1 day'
     )
-RETURNING id, source_id, status, item_count, started_at, finished_at, error
+ORDER BY s.id
+LIMIT 32 ON CONFLICT DO NOTHING
 "#,
         )
+        .execute(&self.0)
+        .await?;
+        Ok(queued.rows_affected() > 0)
+    }
+
+    pub async fn claim(&self) -> Result<Option<Scan>, Error> {
+        self.claim_scan(None).await
+    }
+
+    pub(crate) async fn claim_scan(&self, id: Option<Uuid>) -> Result<Option<Scan>, Error> {
+        Ok(sqlx::query_as(
+            r#"
+WITH NEXT AS (
+    SELECT SCAN.ID
+    FROM CATALOG_SCANS SCAN
+    JOIN SOURCES S ON S.ID = SCAN.SOURCE_ID
+    WHERE SCAN.STATUS = 'queued' AND ($1::uuid IS NULL OR SCAN.ID = $1)
+    ORDER BY SCAN.REVISION
+    FOR NO KEY UPDATE OF S, SCAN SKIP LOCKED
+    LIMIT 1
+)
+
+UPDATE CATALOG_SCANS
+SET STATUS = 'running', STARTED_AT = CURRENT_TIMESTAMP
+FROM NEXT
+WHERE
+    CATALOG_SCANS.ID = NEXT.ID RETURNING CATALOG_SCANS.ID, SOURCE_ID, STATUS,
+ITEM_COUNT, ERROR
+"#,
+        )
+        .bind(id)
         .fetch_optional(&self.0)
         .await?)
     }
@@ -258,7 +248,10 @@ RETURNING id, source_id, status, item_count, started_at, finished_at, error
         sqlx::query(
             r#"
 UPDATE catalog_scans
-SET status = 'queued', started_at = NULL
+SET
+    status = 'failed',
+    error = 'scan interrupted',
+    finished_at = CURRENT_TIMESTAMP
 WHERE status = 'running'
 "#,
         )
@@ -267,144 +260,257 @@ WHERE status = 'running'
         Ok(())
     }
 
-    pub async fn record_page(&self, scan: &Scan, items: &[Item]) -> Result<(), Error> {
-        let mut transaction = self.0.begin().await?;
-        put_items(&mut transaction, scan.source_id, items, scan.started_at).await?;
-        let keys: Vec<_> = items.iter().map(|item| item.key.as_str()).collect();
-        sqlx::query(
+    pub(crate) async fn confirming(&self, scan: Uuid) -> Result<(), Error> {
+        if sqlx::query(
             r#"
-INSERT INTO catalog_sightings (scan_id, item_key)
-SELECT $1 AS scan_id, item_key
-FROM unnest($2::text[]) AS item_key
-ON CONFLICT DO NOTHING
+UPDATE catalog_scans SET confirmations_pending = TRUE
+WHERE id = $1 AND status = 'running'
 "#,
         )
-        .bind(scan.id)
-        .bind(&keys)
-        .execute(&mut *transaction)
-        .await?;
-        sqlx::query(
-            r#"
-UPDATE catalog_scans
-SET item_count = (SELECT count(*) FROM catalog_sightings WHERE scan_id = $1)
-WHERE id = $1
-"#,
-        )
-        .bind(scan.id)
-        .execute(&mut *transaction)
-        .await?;
-        transaction.commit().await?;
+        .bind(scan)
+        .execute(&self.0)
+        .await?
+        .rows_affected()
+            != 1
+        {
+            return Err(Error::Changed);
+        }
         Ok(())
     }
 
-    // Only a scan that saw the whole library knows what was removed from it.
-    pub async fn complete(&self, scan: &Scan) -> Result<(), Error> {
-        let mut transaction = self.0.begin().await?;
-        sqlx::query(
+    pub(crate) async fn unseen_items(
+        &self,
+        source: Uuid,
+        scan: Uuid,
+        after: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<String>, Error> {
+        Ok(sqlx::query_scalar(
             r#"
-DELETE FROM catalog_items item
+SELECT item.item_key
+FROM catalog_items item
+JOIN catalog_sightings seen USING (source_id, item_key)
+JOIN catalog_scans scan ON scan.source_id = item.source_id
 WHERE
     item.source_id = $1
-    AND item.observed_at < $3
-    AND NOT EXISTS (
-        SELECT 1
-        FROM catalog_sightings sighting
-        WHERE sighting.scan_id = $2 AND sighting.item_key = item.item_key
-    )
+    AND scan.id = $2
+    AND scan.status = 'running'
+    AND item.tracked
+    AND item.removed_at IS NULL
+    AND seen.scan_id IS DISTINCT FROM scan.id
+    AND seen.observed_at <= scan.started_at
+    AND ($3::text IS NULL OR item.item_key > $3)
+ORDER BY item.item_key
+LIMIT $4
 "#,
         )
-        .bind(scan.source_id)
-        .bind(scan.id)
-        .bind(scan.started_at)
-        .execute(&mut *transaction)
+        .bind(source)
+        .bind(scan)
+        .bind(after)
+        .bind(i64::from(limit))
+        .fetch_all(&self.0)
+        .await?)
+    }
+
+    pub async fn put_page(
+        &self,
+        target: &SourceTarget,
+        scan: Uuid,
+        items: &[Item],
+        absent: &[String],
+        terminal: Option<ScanStatus>,
+    ) -> Result<(), Error> {
+        let mut tx = self.0.begin().await?;
+        check_target(&mut tx, target).await?;
+        let started_at: time::OffsetDateTime = sqlx::query_scalar(
+            r#"
+SELECT started_at
+FROM catalog_scans
+WHERE id = $1 AND source_id = $2 AND status = 'running'
+"#,
+        )
+        .bind(scan)
+        .bind(target.id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(Error::Changed)?;
+        let initialized: bool = sqlx::query_scalar(
+            r#"
+SELECT EXISTS(
+    SELECT 1
+    FROM catalog_scans
+    WHERE
+        source_id = $1
+        AND status IN ('complete', 'partial')
+)
+"#,
+        )
+        .bind(target.id)
+        .fetch_one(&mut *tx)
         .await?;
-        sqlx::query(
+        let changes = record_items(
+            &mut tx,
+            target.id,
+            items,
+            Some(ScanStamp {
+                id: scan,
+                started_at,
+            }),
+        )
+        .await?;
+        let mut removed = false;
+        let changed = sqlx::query(
             r#"
 UPDATE catalog_scans
-SET status = 'complete', finished_at = current_timestamp
-WHERE id = $1
+SET
+    confirmations_pending
+    = CASE WHEN $3 = 'complete' THEN FALSE ELSE confirmations_pending END,
+    item_count = item_count + $2, status = COALESCE(
+        $3,
+        status), finished_at = CASE
+        WHEN $3 IS NULL THEN NULL
+        ELSE CURRENT_TIMESTAMP
+    END
+WHERE
+    id = $1
+    AND status = 'running'
 "#,
         )
-        .bind(scan.id)
-        .execute(&mut *transaction)
+        .bind(scan)
+        .bind(i32::try_from(items.len()).map_err(|_| Error::Invalid("too many items".into()))?)
+        .bind(terminal)
+        .execute(&mut *tx)
         .await?;
-        forget_sightings(&mut transaction, scan.id).await?;
-        transaction.commit().await?;
+        if changed.rows_affected() != 1 {
+            return Err(Error::Changed);
+        }
+        if !absent.is_empty() {
+            removed = sqlx::query(
+                r#"
+UPDATE catalog_items item
+SET
+    removed_at = clock_timestamp(),
+    revision
+    = (SELECT revision + 1 FROM catalog_source_updates WHERE source_id = $1)
+FROM catalog_sightings seen
+WHERE
+    item.source_id = $1 AND item.item_key = any($4)
+    AND item.tracked AND item.removed_at IS NULL
+    AND seen.source_id = item.source_id AND seen.item_key = item.item_key
+    AND seen.scan_id IS DISTINCT FROM $2 AND seen.observed_at <= $3
+"#,
+            )
+            .bind(target.id)
+            .bind(scan)
+            .bind(started_at)
+            .bind(absent)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected()
+                > 0;
+        }
+        if removed {
+            advance(&mut tx, target.id, true).await?;
+        } else if !changes.any() && !initialized && terminal.is_some() {
+            advance(&mut tx, target.id, false).await?;
+        }
+        tx.commit().await?;
         Ok(())
     }
 
-    pub async fn record(&self, source: Uuid, item: &Item) -> Result<(), Error> {
-        let mut connection = self.0.acquire().await?;
-        put_items(&mut connection, source, slice::from_ref(item), None).await?;
+    pub async fn retire(&self, target: &SourceTarget, key: &str) -> Result<(), Error> {
+        let mut tx = self.0.begin().await?;
+        check_target(&mut tx, target).await?;
+        let retired = sqlx::query(
+            r#"
+UPDATE catalog_items
+SET
+    removed_at = clock_timestamp(),
+    revision
+    = (SELECT revision + 1 FROM catalog_source_updates WHERE source_id = $1)
+WHERE
+    source_id = $1
+    AND item_key = $2
+    AND removed_at IS NULL
+"#,
+        )
+        .bind(target.id)
+        .bind(key)
+        .execute(&mut *tx)
+        .await?;
+        if retired.rows_affected() > 0 {
+            advance(&mut tx, target.id, true).await?;
+        }
+        tx.commit().await?;
         Ok(())
     }
 
-    pub async fn fail(&self, scan: &Scan, error: &str) -> Result<(), Error> {
-        let mut transaction = self.0.begin().await?;
+    pub async fn fail(&self, scan: Uuid, message: &str) -> Result<(), Error> {
         sqlx::query(
             r#"
 UPDATE catalog_scans
-SET status = 'failed', error = $2, finished_at = current_timestamp
-WHERE id = $1
+SET status = 'failed', error = $2, finished_at = CURRENT_TIMESTAMP
+WHERE id = $1 AND status = 'running'
 "#,
         )
-        .bind(scan.id)
-        .bind(error)
-        .execute(&mut *transaction)
+        .bind(scan)
+        .bind(message)
+        .execute(&self.0)
         .await?;
-        forget_sightings(&mut transaction, scan.id).await?;
-        transaction.commit().await?;
         Ok(())
+    }
+
+    pub async fn items(&self, sources: &[Uuid]) -> Result<Vec<(Uuid, Item)>, Error> {
+        for &source in sources {
+            self.require(source).await?;
+        }
+        snapshot::items(&mut *self.0.acquire().await?, sources).await
     }
 }
 
-async fn forget_sightings(db: &mut PgConnection, scan: Uuid) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM catalog_sightings WHERE scan_id = $1")
-        .bind(scan)
-        .execute(db)
-        .await?;
+pub(crate) async fn check_target(
+    tx: &mut sqlx::PgConnection,
+    target: &SourceTarget,
+) -> Result<(), Error> {
+    sqlx::query(
+        r#"
+SELECT s.id
+FROM sources s
+JOIN connections c ON c.id = s.connection_id
+WHERE
+    s.id = $1
+    AND s.provider_key_namespace = $2
+    AND s.provider_key_value = $3
+    AND c.execution_revision = $4
+    AND s.removed_at IS NULL
+    AND s.availability = 'available'
+    AND c.status = 'ready'
+FOR NO KEY
+UPDATE OF s
+FOR SHARE OF c
+"#,
+    )
+    .bind(target.id)
+    .bind(&target.namespace)
+    .bind(&target.key)
+    .bind(target.revision)
+    .fetch_optional(tx)
+    .await?
+    .ok_or(Error::Changed)?;
     Ok(())
 }
 
-// A scan can take minutes. Items written since it started are newer than what it read.
-async fn put_items(
-    db: &mut PgConnection,
-    source: Uuid,
-    items: &[Item],
-    scan_started_at: Option<OffsetDateTime>,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
+async fn advance(tx: &mut sqlx::PgConnection, source: Uuid, addresses: bool) -> Result<i64, Error> {
+    Ok(sqlx::query_scalar(
         r#"
-INSERT INTO catalog_items (
-    source_id, item_key, parent_key, sort_order, title, document, tracked
-)
-SELECT DISTINCT ON (item.key)
-    $1 AS source_id,
-    item.key,
-    item.parent,
-    item."order",
-    item.title,
-    document.value,
-    coalesce((document.value #>> '{state,tracked}')::BOOLEAN, TRUE) AS tracked
-FROM jsonb_array_elements($2) document
-CROSS JOIN
-    LATERAL jsonb_to_record(document.value) AS item (
-        key TEXT, parent TEXT, "order" BIGINT[], title TEXT
-    )
-ON CONFLICT (source_id, item_key) DO UPDATE SET
-    parent_key = excluded.parent_key,
-    sort_order = excluded.sort_order,
-    title = excluded.title,
-    document = excluded.document,
-    tracked = excluded.tracked,
-    observed_at = excluded.observed_at
-WHERE $3::TIMESTAMPTZ IS NULL OR catalog_items.observed_at < $3
+UPDATE catalog_source_updates
+SET revision = revision + 1, addresses = addresses + $2
+WHERE source_id = $1
+RETURNING revision
 "#,
     )
     .bind(source)
-    .bind(Json(items))
-    .bind(scan_started_at)
-    .execute(db)
-    .await?;
-    Ok(())
+    .bind(i64::from(addresses))
+    .fetch_one(tx)
+    .await?)
 }

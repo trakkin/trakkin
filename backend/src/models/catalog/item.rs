@@ -4,6 +4,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{mappings::Position, models::value::ScalarValue};
@@ -170,6 +171,51 @@ impl Item {
         self.state.as_ref()?.value(field)
     }
 
+    pub fn same_interpretation(&self, other: &Self) -> bool {
+        self.capability_profile == other.capability_profile
+            && self.same_content(other)
+            && self.extents.len() == other.extents.len()
+            && self
+                .extents
+                .iter()
+                .all(|extent| other.extents.contains(extent))
+    }
+
+    fn identity_addresses(&self) -> BTreeSet<&ContentAddress> {
+        self.addresses.iter().collect()
+    }
+
+    pub fn same_content(&self, other: &Self) -> bool {
+        self.identity_addresses() == other.identity_addresses()
+            && self.alternates == other.alternates
+            && self
+                .extents
+                .iter()
+                .filter(|extent| extent.complete)
+                .all(|extent| other.extents.contains(extent))
+            && other
+                .extents
+                .iter()
+                .filter(|extent| extent.complete)
+                .all(|extent| self.extents.contains(extent))
+    }
+
+    pub fn address_roots(&self) -> BTreeSet<String> {
+        self.addresses
+            .iter()
+            .chain(&self.alternates)
+            .filter_map(ContentAddress::root)
+            .map(std::borrow::Cow::into_owned)
+            .collect()
+    }
+
+    pub fn references(&self) -> impl Iterator<Item = &str> {
+        self.addresses.iter().filter_map(|address| match address {
+            ContentAddress::Reference { reference } => Some(reference.as_str()),
+            _ => None,
+        })
+    }
+
     pub fn counters(&self) -> impl Iterator<Item = &ProgressCounter> {
         self.addresses.iter().filter_map(|address| match address {
             ContentAddress::Counter(counter) => Some(counter),
@@ -248,6 +294,19 @@ impl Profile {
                 address => address,
             }));
     }
+
+    pub(crate) fn semantic_profile(&self) -> String {
+        let mut profile = self.clone();
+        profile.capability_profiles.sort_by(|a, b| a.id.cmp(&b.id));
+        for capabilities in &mut profile.capability_profiles {
+            capabilities.fields.sort_by(|a, b| a.field.cmp(&b.field));
+        }
+        serde_json::to_string(&profile).expect("profile serializes")
+    }
+
+    pub(crate) fn fingerprint(&self) -> String {
+        hex::encode(Sha256::digest(self.semantic_profile()))
+    }
 }
 
 #[cfg(test)]
@@ -270,7 +329,7 @@ mod tests {
             ..Default::default()
         };
         profile.apply_to(&mut item);
-        assert_eq!(item.addresses, [ContentAddress::reference("local://1")]);
+        assert_eq!(item.references().collect::<Vec<_>>(), ["local://1"]);
         assert_eq!(
             item.alternates,
             [
@@ -278,5 +337,24 @@ mod tests {
                 ContentAddress::reference("external://2"),
             ]
         );
+        let mut reordered = item.clone();
+        reordered.alternates.reverse();
+        assert!(!item.same_content(&reordered));
+    }
+
+    #[test]
+    fn a_capability_profile_is_not_a_content_identifier() {
+        let entry = Item {
+            key: "a".into(),
+            capability_profile: "provider-a/read-only".into(),
+            addresses: vec![ContentAddress::reference("example.org://42")],
+            ..Item::default()
+        };
+        let changed = Item {
+            capability_profile: "writable".into(),
+            ..entry.clone()
+        };
+        assert!(entry.same_content(&changed));
+        assert!(!entry.same_interpretation(&changed));
     }
 }

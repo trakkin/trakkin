@@ -534,12 +534,16 @@ export interface RunResponse {
   status: RunStatus;
 }
 
+/**
+ * `partial` means the scan could not confirm the whole library. Do not treat missing items as deletions.
+ */
 export type ScanStatus = (typeof ScanStatus)[keyof typeof ScanStatus];
 
 export const ScanStatus = {
   queued: "queued",
   running: "running",
   complete: "complete",
+  partial: "partial",
   failed: "failed",
 } as const;
 
@@ -547,12 +551,12 @@ export const ScanStatus = {
  * One pass over a library.
  */
 export interface Scan {
+  confirmationsPending?: boolean | null;
   error?: string | null;
-  finishedAt?: string | null;
   id: string;
   itemCount: number;
+  lastCompleteAt?: number | null;
   sourceId: string;
-  startedAt?: string | null;
   status: ScanStatus;
 }
 
@@ -968,6 +972,7 @@ export const getLatestScanUrl = (sourceId: string) => {
 };
 
 /**
+ * A partial scan may leave items unconfirmed.
  * @summary Check the latest library scan
  */
 export const latestScan = async (

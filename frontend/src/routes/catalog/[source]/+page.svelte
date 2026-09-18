@@ -33,7 +33,7 @@ let scan = $state.raw<Scan | null>(null);
 let error = $state("");
 
 const parent = $derived(page.url.searchParams.get("item") ?? undefined);
-const scanning = $derived(scan !== null && !scan.finishedAt);
+const scanning = $derived(scan?.status === "queued" || scan?.status === "running");
 
 $effect(() => {
   const { source } = params;
@@ -75,7 +75,7 @@ $effect(() => {
     () =>
       run(async () => {
         scan = await latestScan(source);
-        if (scan?.finishedAt) show(await getCatalog(source, { parent, search }), []);
+        if (!scanning) show(await getCatalog(source, { parent, search }), []);
       }),
     POLL_INTERVAL,
   );
@@ -155,14 +155,17 @@ const refresh = () => run(async () => void (scan = await startScan(params.source
       <span class="text-meta text-text-muted">
         {#if scanning}
           Reading the library, {scan?.itemCount} items so far&hellip;
-        {:else if scan?.finishedAt && !scan.error}
-          {path.length ? "Read" : `${scan.itemCount} items, read`} {new Date(scan.finishedAt).toLocaleString()}
+        {:else if scan?.lastCompleteAt}
+          {path.length ? "Read" : `${scan.itemCount} items, read`} {new Date(scan.lastCompleteAt).toLocaleString()}
         {/if}
       </span>
     {/snippet}
   </SearchToolbar>
 
   {#if error}<Notice banner>{error}</Notice>{/if}
+  {#if scan?.status === "partial"}
+    <Notice banner>The last read could not confirm every item. Items that seem to be missing are kept.</Notice>
+  {/if}
   {#if scan?.error}<Notice banner>The last read failed: {scan.error}</Notice>{/if}
   {#if entries?.length}
     <div class="page-gutter min-h-0 flex-1 overflow-y-auto py-2">

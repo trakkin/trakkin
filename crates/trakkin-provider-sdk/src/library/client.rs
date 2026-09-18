@@ -79,6 +79,11 @@ where
         let previous=cursor.clone();
         move |page| {validation::item_page(&page,limit,previous.as_deref())?;Ok::<_, Failure>(page)}
     });
+    method!(get_items, GetItemsRequest, get_items_response => Items, keys: Vec<String>; bulk, {
+        validation::keys(&keys)?;
+        let requested=keys.clone();
+        move |result| {validation::item_results(&requested,&result)?;Ok::<_,Failure>(result)}
+    });
     method!(lookup, LookupRequest, lookup_response => Matches, references: Vec<String>; bulk, {
         validation::references(&references)?;
         let requested=references.clone();

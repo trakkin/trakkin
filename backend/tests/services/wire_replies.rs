@@ -41,6 +41,46 @@ fn item(key: &str) -> Item {
 }
 
 #[tokio::test]
+async fn malicious_get_replies_cannot_become_absences() {
+    let absent = || ItemResult::absent("a".into());
+    let mut wrong = ItemResult::found(item("other"));
+    wrong.key = "b".into();
+    let mut bad = item("b");
+    bad.state = Some(State {
+        fields: vec![Observation::new(
+            field::Kind::Completed(()),
+            value::Kind::Count(5),
+        )],
+        ..Default::default()
+    });
+    for items in [
+        vec![absent()],
+        vec![absent(), absent()],
+        vec![absent(), ItemResult::absent("z".into())],
+        vec![absent(), wrong],
+        vec![absent(), ItemResult::found(bad)],
+    ] {
+        let response = GetItemsResponse {
+            outcome: Some(get_items_response::Outcome::Result(Items { items })),
+        };
+        let mut client = Client::new(
+            reply(response),
+            LaunchToken::new("fixture").unwrap(),
+            Duration::from_secs(1),
+        );
+        assert!(matches!(
+            client
+                .get_items(source(), vec!["a".into(), "b".into()])
+                .await,
+            Err(ClientError::Provider(Failure {
+                kind: FailureKind::InvalidData,
+                ..
+            }))
+        ));
+    }
+}
+
+#[tokio::test]
 async fn partial_batch_keeps_only_unique_confirmations() {
     let response = WriteResponse {
         outcome: Some(write_response::Outcome::Result(Writes {

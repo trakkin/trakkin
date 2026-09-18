@@ -74,6 +74,7 @@ FROM catalog_items
 WHERE
     source_id = $1
     AND item_key = $2
+    AND removed_at IS NULL
 "#,
         )
         .bind(source)
@@ -105,6 +106,7 @@ SELECT
             child.source_id = item.source_id
             AND child.parent_key = item.item_key
             AND child.tracked
+            AND child.removed_at IS NULL
     ) AS has_children
 FROM catalog_items item
 WHERE
@@ -114,6 +116,7 @@ WHERE
         ELSE STRPOS(LOWER(item.title), LOWER($3)) > 0
     END
     AND item.tracked
+    AND item.removed_at IS NULL
     AND ($4::bigint[] IS NULL OR (item.sort_order, item.item_key) > ($4, $5))
 ORDER BY item.sort_order, item.item_key
 LIMIT $6

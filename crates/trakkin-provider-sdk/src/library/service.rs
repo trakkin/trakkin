@@ -106,6 +106,25 @@ impl<T: LibraryProvider> library_service_server::LibraryService for Service<T> {
         response!(ListItemsResponse, list_items_response, result)
     }
 
+    async fn get_items(
+        &self,
+        request: Request<GetItemsRequest>,
+    ) -> std::result::Result<Response<GetItemsResponse>, RpcStatus> {
+        let GetItemsRequest {
+            context,
+            source,
+            keys,
+        } = request.into_inner();
+        let result = with_deadline(context, source, |source| async move {
+            validation::keys(&keys)?;
+            let items = self.provider.get_items(source, keys.clone()).await?;
+            validation::item_results(&keys, &items)?;
+            Ok(items)
+        })
+        .await;
+        response!(GetItemsResponse, get_items_response, result)
+    }
+
     async fn lookup(
         &self,
         request: Request<LookupRequest>,

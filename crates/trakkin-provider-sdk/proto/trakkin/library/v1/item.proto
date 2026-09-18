@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package trakkin.library.v1;
 
+import "google/protobuf/empty.proto";
 import "trakkin/common/v1/context.proto";
 import "trakkin/common/v1/error.proto";
 import "trakkin/common/v1/identity.proto";
@@ -50,6 +51,7 @@ message Item {
 message ItemPage {
   repeated Item items = 1;
   optional string cursor = 2;
+  bool complete = 3;
 }
 
 message ListItemsRequest {
@@ -62,6 +64,32 @@ message ListItemsRequest {
 message ListItemsResponse {
   oneof outcome {
     ItemPage result = 1;
+    trakkin.common.v1.Failure failure = 2;
+  }
+}
+
+message GetItemsRequest {
+  trakkin.common.v1.Context context = 1;
+  trakkin.common.v1.Key source = 2;
+  repeated string keys = 3;
+}
+
+message ItemResult {
+  string key = 1;
+  oneof outcome {
+    Item found = 2;
+    google.protobuf.Empty absent = 3;
+    trakkin.common.v1.Failure unavailable = 4;
+  }
+}
+
+message Items {
+  repeated ItemResult items = 1;
+}
+
+message GetItemsResponse {
+  oneof outcome {
+    Items result = 1;
     trakkin.common.v1.Failure failure = 2;
   }
 }

@@ -72,12 +72,33 @@ pub(super) fn profile(profile: &Profile) -> Result<()> {
 
 pub(super) fn item_page(page: &ItemPage, limit: u32, previous: Option<&str>) -> Result<()> {
     if page.items.len() > limit as usize
-        || page.cursor.is_some() && page.cursor.as_deref() == previous
+        || page.cursor.is_some() && (page.complete || page.cursor.as_deref() == previous)
     {
         return Err(data("invalid library page"));
     }
     validate_cursor(page.cursor.as_deref()).map_err(|_| data("invalid response cursor"))?;
     items(&page.items)
+}
+
+pub(super) fn item_results(keys: &[String], result: &Items) -> Result<()> {
+    let mut keys: BTreeSet<_> = keys.iter().collect();
+    for result in &result.items {
+        if !keys.remove(&result.key) {
+            return Err(data("unexpected item key"));
+        }
+        match &result.outcome {
+            Some(item_result::Outcome::Found(value)) if value.key == result.key => item(value)?,
+            Some(item_result::Outcome::Absent(())) => (),
+            Some(item_result::Outcome::Unavailable(failure)) => {
+                Failure::from_wire(failure.clone()).map_err(|_| data("invalid item failure"))?;
+            }
+            _ => return Err(data("invalid item outcome")),
+        }
+    }
+    if !keys.is_empty() {
+        return Err(data("missing item result"));
+    }
+    Ok(())
 }
 
 pub(super) fn matches(references: &[String], result: &Matches) -> Result<()> {
@@ -392,6 +413,30 @@ mod tests {
         assert!(item(&entry).is_err());
     }
 
+    #[test]
+    fn reads_require_one_result_per_requested_key() {
+        let keys = vec!["a".to_string(), "b".to_string()];
+        let a = ItemResult::found(book("a"));
+        let mut wrong = ItemResult::found(book("c"));
+        wrong.key = "b".into();
+        for items in [
+            vec![a.clone()],
+            vec![a.clone(), a.clone()],
+            vec![a.clone(), ItemResult::absent("c".into())],
+            vec![a.clone(), wrong],
+        ] {
+            assert!(item_results(&keys, &Items { items }).is_err());
+        }
+        assert!(
+            item_results(
+                &keys,
+                &Items {
+                    items: vec![a, ItemResult::absent("b".into())]
+                }
+            )
+            .is_ok()
+        );
+    }
     #[test]
     fn ambiguous_writes_do_not_discard_other_confirmations() {
         let keys = vec!["a".into(), "b".into(), "c".into(), "d".into()];

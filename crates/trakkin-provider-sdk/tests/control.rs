@@ -83,6 +83,7 @@ impl trakkin_provider_sdk::library::LibraryProvider for Fixture {
                 ..Default::default()
             }],
             cursor: None,
+            complete: true,
         })
     }
 
@@ -381,7 +382,7 @@ async fn library_reads_share_the_provider_connection() {
     );
     let source = Key::new("fixture", "source");
     let page = client.list_items(source.clone(), None, 20).await.unwrap();
-    assert!(page.cursor.is_none());
+    assert!(page.complete);
     assert_eq!(
         page.items[0].addresses,
         [library::ContentAddress::reference("fixture://episode/1")]

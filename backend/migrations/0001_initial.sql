@@ -129,19 +129,18 @@ CREATE INDEX connection_discoveries_queued ON connection_discoveries (
 = 'queued';
 
 CREATE TABLE catalog_scans (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    id UUID PRIMARY KEY,
     source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
     revision BIGINT GENERATED ALWAYS AS IDENTITY,
     status TEXT NOT NULL CHECK (
-        status IN ('queued', 'running', 'complete', 'failed')
+        status IN ('queued', 'running', 'complete', 'partial', 'failed')
     ),
     item_count INTEGER NOT NULL DEFAULT 0,
+    confirmations_pending BOOLEAN NOT NULL DEFAULT FALSE,
     requested_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
     started_at TIMESTAMPTZ,
     finished_at TIMESTAMPTZ,
-    error TEXT,
-    CHECK ((status IN ('complete', 'failed')) = (finished_at IS NOT NULL)),
-    CHECK ((status = 'failed') = (error IS NOT NULL))
+    error TEXT
 );
 CREATE UNIQUE INDEX catalog_one_active_scan ON catalog_scans (source_id)
 WHERE status IN ('queued', 'running');
@@ -153,20 +152,62 @@ CREATE TABLE catalog_items (
     parent_key TEXT,
     sort_order BIGINT [] NOT NULL,
     title TEXT NOT NULL,
+    item_references TEXT [] NOT NULL,
+    address_roots TEXT [] NOT NULL,
+    revision BIGINT NOT NULL DEFAULT 0,
     document JSONB NOT NULL,
     tracked BOOLEAN NOT NULL,
-    observed_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
-    PRIMARY KEY (source_id, item_key)
+    removed_at TIMESTAMPTZ,
+    PRIMARY KEY (source_id, item_key),
+    CHECK (parent_key IS DISTINCT FROM item_key)
 );
 CREATE INDEX catalog_items_browse ON catalog_items (
     source_id, parent_key, sort_order, item_key
-) WHERE tracked;
+) WHERE tracked AND removed_at IS NULL;
+CREATE INDEX catalog_items_roots ON catalog_items USING gin (
+    address_roots
+) WHERE removed_at IS NULL;
 
 CREATE TABLE catalog_sightings (
-    scan_id UUID NOT NULL REFERENCES catalog_scans (id) ON DELETE CASCADE,
+    source_id UUID NOT NULL,
     item_key TEXT NOT NULL,
-    PRIMARY KEY (scan_id, item_key)
+    scan_id UUID REFERENCES catalog_scans (id) ON DELETE SET NULL,
+    observed_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (source_id, item_key),
+    FOREIGN KEY (source_id, item_key)
+    REFERENCES catalog_items (source_id, item_key) ON DELETE CASCADE
+) WITH (fillfactor = 80);
+
+CREATE TABLE catalog_source_updates (
+    source_id UUID PRIMARY KEY REFERENCES sources (id) ON DELETE CASCADE,
+    revision BIGINT NOT NULL DEFAULT 0,
+    addresses BIGINT NOT NULL DEFAULT 0,
+    profile JSONB,
+    profile_fingerprint TEXT
 );
+
+CREATE FUNCTION initialize_catalog_revision() RETURNS TRIGGER
+LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO catalog_source_updates (source_id) VALUES (NEW.id);
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER catalog_revision_created AFTER INSERT ON sources
+FOR EACH ROW EXECUTE FUNCTION initialize_catalog_revision();
+
+CREATE FUNCTION clear_removed_item() RETURNS TRIGGER
+LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.document := jsonb_set(NEW.document, '{state}', 'null');
+    RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER clear_removed_item BEFORE UPDATE OF removed_at ON catalog_items
+FOR EACH ROW WHEN (new.removed_at IS NOT NULL)
+EXECUTE FUNCTION clear_removed_item();
 
 CREATE TABLE mapping_sources (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

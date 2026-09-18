@@ -9,6 +9,7 @@ import "trakkin/library/v1/write.proto";
 service LibraryService {
   rpc Describe(DescribeRequest) returns (DescribeResponse);
   rpc ListItems(ListItemsRequest) returns (ListItemsResponse);
+  rpc GetItems(GetItemsRequest) returns (GetItemsResponse);
   rpc Lookup(LookupRequest) returns (LookupResponse);
   rpc Write(WriteRequest) returns (WriteResponse);
 }

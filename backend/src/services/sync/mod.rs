@@ -141,8 +141,8 @@ impl SyncService {
 
     async fn plan(&self, route: Route) -> Result<Plan, ApplicationError> {
         let mappings = self.mappings.load().await?;
-        let items = self.catalog.store.items(route.source).await?;
-        let mut destinations = self.catalog.store.items(route.destination).await?;
+        let items = self.items(route.source).await?;
+        let mut destinations = self.items(route.destination).await?;
 
         let watched = Watched::new(&items, &mappings);
         let references = watched.missing_references(&destinations);
@@ -151,6 +151,18 @@ impl SyncService {
             destinations.extend(self.lookup(&target, references).await?);
         }
         Ok(watched.plan(&destinations))
+    }
+
+    async fn items(&self, source: Uuid) -> Result<Vec<Item>, ApplicationError> {
+        let scan = self.catalog.store.latest(source).await?;
+        if scan.and_then(|scan| scan.last_complete_at).is_none() {
+            return Err(ApplicationError::new(
+                ApplicationErrorCode::SourceNotScanned,
+                "one of the libraries has not been read yet",
+            ));
+        }
+        let items = self.catalog.store.items(&[source]).await?;
+        Ok(items.into_iter().map(|(_, item)| item).collect())
     }
 
     async fn lookup(
@@ -234,7 +246,7 @@ impl SyncService {
                 }
                 None => return Err(invalid_data("the provider did not answer a write")),
             };
-            self.catalog.store.record(target.id, &item).await?;
+            self.catalog.store.record(&target, &item).await?;
             if let Some(status) = status {
                 return Ok(status);
             }

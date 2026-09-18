@@ -40,6 +40,7 @@ impl library::LibraryProvider for Fixture {
                 ..Default::default()
             }],
             cursor: None,
+            complete: true,
         })
     }
 }

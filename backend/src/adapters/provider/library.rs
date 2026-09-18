@@ -16,6 +16,14 @@ use crate::{
 pub struct ItemPage {
     pub items: Vec<Item>,
     pub cursor: Option<String>,
+    pub complete: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ItemResult {
+    Found(Box<Item>),
+    Absent,
+    Unavailable(wire::Failure),
 }
 
 pub struct Lookup {
@@ -57,6 +65,11 @@ pub trait Gateway: Send + Sync {
         cursor: Option<String>,
         limit: u32,
     ) -> Result<ItemPage, Error>;
+    async fn get_items(
+        &self,
+        target: &SourceTarget,
+        keys: Vec<String>,
+    ) -> Result<BTreeMap<String, ItemResult>, Error>;
     async fn describe(&self, target: &SourceTarget) -> Result<Profile, Error>;
     async fn lookup(
         &self,
@@ -114,7 +127,39 @@ impl Gateway for ProcessGateway {
         Ok(ItemPage {
             items: page.items.into_iter().map(item).collect::<Result<_, _>>()?,
             cursor: page.cursor,
+            complete: page.complete,
         })
+    }
+
+    async fn get_items(
+        &self,
+        target: &SourceTarget,
+        keys: Vec<String>,
+    ) -> Result<BTreeMap<String, ItemResult>, Error> {
+        let (_access, mut client) = self.admit(target).await?;
+        let mut results = Vec::new();
+        for batch in keys.chunks(4) {
+            results.extend(client.get_items(key(target), batch.to_vec()).await?.items);
+        }
+        results
+            .into_iter()
+            .map(|result| {
+                let value = match result.outcome {
+                    Some(wire::item_result::Outcome::Found(value)) if value.key == result.key => {
+                        ItemResult::Found(Box::new(item(value)?))
+                    }
+                    Some(wire::item_result::Outcome::Absent(())) => ItemResult::Absent,
+                    Some(wire::item_result::Outcome::Unavailable(error)) => {
+                        ItemResult::Unavailable(
+                            wire::Failure::try_from(error)
+                                .map_err(|_| Error::Invalid("invalid failure"))?,
+                        )
+                    }
+                    _ => return Err(Error::Invalid("invalid item outcome")),
+                };
+                Ok((result.key, value))
+            })
+            .collect()
     }
 
     async fn describe(&self, target: &SourceTarget) -> Result<Profile, Error> {

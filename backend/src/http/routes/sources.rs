@@ -129,6 +129,7 @@ pub(super) async fn start_scan(
     get, path = "/api/v1/sources/{source_id}/scans/latest",
     tag = "catalog",
     summary = "Check the latest library scan",
+    description = "A partial scan may leave items unconfirmed.",
     params(
         ("source_id" = Uuid, Path, description = "ID of the library returned by the connection's sources endpoint.")
     ),
