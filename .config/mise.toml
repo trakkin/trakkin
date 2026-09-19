@@ -16,17 +16,17 @@ CARGO_TARGET_DIR = "{{config_root}}/target"
 
 [tools]
 "aqua:bufbuild/buf" = "1.72.0"
-"aqua:cargo-bins/cargo-binstall" = "1.22.0"
-"aqua:evilmartians/lefthook" = "2.1.11"
-"aqua:pnpm/pnpm" = "11.24.0"
+"aqua:cargo-bins/cargo-binstall" = "1.23.0"
+"aqua:evilmartians/lefthook" = "2.1.14"
+"aqua:pnpm/pnpm" = "12.4.2"
 "aqua:quarylabs/sqruff" = "0.38.0"
-"aqua:watchexec/watchexec" = "2.7.0"
+"aqua:watchexec/watchexec" = "2.7.3"
 "cargo:cargo-edit" = "0.13.13"
-"core:node" = "26.8.0"
+"core:node" = "26.9.0"
 "core:rust" = { version = "1.97.1", components = "rust-analyzer,rust-src,rustfmt,clippy" }
-"npm:@devcontainers/cli" = "0.88.0"
-"npm:oxfmt" = "0.65.0"
-"npm:oxlint" = "1.80.0"
+"npm:@devcontainers/cli" = "0.89.0"
+"npm:oxfmt" = "0.68.0"
+"npm:oxlint" = "1.83.0"
 "npm:oxlint-tsgolint" = "7.0.2001"
 
 [tasks.check]

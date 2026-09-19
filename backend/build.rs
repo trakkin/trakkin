@@ -1,6 +1,6 @@
 use std::error::Error;
 
-const POSTGRESQL_VERSION: &str = "18.4.0";
+const POSTGRESQL_VERSION: &str = "18.6.0";
 
 fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rustc-env=TRAKKIN_APP_POSTGRESQL_VERSION={POSTGRESQL_VERSION}");

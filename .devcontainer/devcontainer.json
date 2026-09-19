@@ -1,10 +1,10 @@
 {
   "$schema": "https://raw.githubusercontent.com/devcontainers/spec/main/schemas/devContainer.schema.json",
   "name": "trakkin",
-  "image": "mcr.microsoft.com/devcontainers/base:2.1.11-debian13@sha256:1a00517e89d3075f8c9dc8d9911404de0ff8991a4d71c62068573e9b016a89da",
+  "image": "mcr.microsoft.com/devcontainers/base:2.2.1-debian13@sha256:1f851004adcd3dff3776b4a1da86727cf52280b0fdc9d5b0568c9c7d74274286",
   "features": {
     "ghcr.io/devcontainers-extra/features/mise:1.0.0": {
-      "version": "2026.8.14"
+      "version": "2026.9.10"
     }
   },
   "customizations": {

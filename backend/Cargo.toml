@@ -86,18 +86,18 @@ trakkin-mappings-corpus = { path = "../crates/trakkin-mappings-corpus" }
 trakkin-mappings-language = { path = "../crates/trakkin-mappings-language" }
 trakkin-provider-sdk = { path = "../crates/trakkin-provider-sdk", features = ["schema"] }
 utoipa = { version = "5.5.0", features = ["time", "uuid"] }
-uuid = { version = "1.25.0", features = ["serde", "v4"] }
+uuid = { version = "1.26.1", features = ["serde", "v4"] }
 
 [dev-dependencies]
 http-body-util = "0.1.5"
 prost = "0.14.4"
-reqwest = { version = "0.13.4", default-features = false, features = ["rustls"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
 tower = { version = "0.5.3", features = ["util"] }
 trakkin-fixtures = { path = "../crates/trakkin-fixtures" }
 trakkin-mappings-corpus = { path = "../crates/trakkin-mappings-corpus", features = ["testing"] }
 
 [build-dependencies]
-flate2 = { version = "1.1.9", optional = true }
+flate2 = { version = "1.1.10", optional = true }
 postgresql_archive = { version = "0.21.0", default-features = false, optional = true, features = [
   "blocking",
   "theseus",
