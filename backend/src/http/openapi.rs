@@ -1,4 +1,4 @@
-use axum::Json;
+use axum::{Json, extract::State};
 use utoipa::OpenApi;
 
 use crate::{
@@ -17,6 +17,7 @@ use crate::{
         },
         error::{ErrorResponse, FieldProblemResponse, RetryAfterResponse},
         routes::{connections, mappings, providers, sources, sync},
+        state::HttpState,
     },
     storage::discovery::ConnectionDiscovery,
 };
@@ -106,8 +107,12 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         (status = 200, description = "The OpenAPI document as JSON.", body = OpenApiDocumentResponse)
     )
 )]
-pub(super) async fn get_openapi() -> Json<utoipa::openapi::OpenApi> {
-    Json(openapi())
+pub(super) async fn get_openapi(State(state): State<HttpState>) -> Json<utoipa::openapi::OpenApi> {
+    let mut api = openapi();
+    if let Some(base) = state.public_url().base() {
+        api.servers = Some(vec![utoipa::openapi::Server::new(base)]);
+    }
+    Json(api)
 }
 
 impl utoipa::PartialSchema for OpenApiDocumentResponse {

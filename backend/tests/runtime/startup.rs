@@ -2,7 +2,7 @@
 
 use tempfile::tempdir;
 use trakkin::{
-    Application, Configuration,
+    runtime::host::Host,
     storage::{database::DatabaseRuntime, discovery::ConnectionDiscoveryStore},
 };
 use uuid::Uuid;
@@ -35,23 +35,12 @@ async fn startup_fails_interrupted_discovery() {
     }
     store.claim().await.unwrap().unwrap();
     database.shutdown().await.unwrap();
-    let application = Application::start(Configuration {
-        data_directory: directory.path().to_owned(),
-        database_url: None,
-        provider_directory: directory.path().join("providers"),
-    })
-    .await
-    .unwrap();
+    let host = Host::start(directory.path()).await.unwrap();
     for connection in connections {
-        let interrupted = application
-            .discovery
-            .latest(connection)
-            .await
-            .unwrap()
-            .unwrap();
+        let interrupted = host.discovery().latest(connection).await.unwrap().unwrap();
         assert_eq!(interrupted.status, "failed");
         assert!(interrupted.error.is_some());
     }
-    assert!(application.discovery.claim().await.unwrap().is_none());
-    application.shutdown().await.unwrap();
+    assert!(host.discovery().claim().await.unwrap().is_none());
+    host.shutdown().await.unwrap();
 }

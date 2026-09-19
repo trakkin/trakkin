@@ -1,0 +1,408 @@
+#[cfg(feature = "embedded-database")]
+use std::path::Path;
+use std::{path::PathBuf, sync::Arc, time::Duration};
+
+use thiserror::Error;
+use tokio::sync::watch;
+use trakkin_web::PublicUrl;
+
+use super::workers::RuntimeWorkers;
+use crate::{
+    Application,
+    adapters::{
+        provider::{AdapterProcess, AdapterProcessLauncher},
+        sessions::{ConnectionSessionRetirementError, ProcessSessionRegistry},
+    },
+    services::{
+        connections::{
+            ConnectionCoordinator, ConnectionService, ConnectionStatus, discovery::DiscoveryWorker,
+        },
+        mappings::MappingService,
+        providers::Providers,
+    },
+    storage::{
+        catalog::CatalogStore,
+        connections::{
+            ConnectionMasterKey, ConnectionPersistenceError, PostgresConnectionRepository,
+        },
+        database::{DatabaseError, DatabaseRuntime},
+        discovery::{ConnectionDiscoveryStore, DiscoveryError},
+        mappings::MappingStore,
+    },
+};
+
+const DISCOVERY_WORKERS: usize = 2;
+const WORKER_SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(5);
+
+pub struct Host {
+    database: DatabaseRuntime,
+    discovery: ConnectionDiscoveryStore,
+}
+
+pub struct RunningHost {
+    host: Host,
+    runtime: HostRuntime,
+}
+
+struct HostRuntime {
+    application: Arc<Application>,
+    sessions: ProcessSessionRegistry<AdapterProcess>,
+    shutdown_sender: watch::Sender<bool>,
+    workers: RuntimeWorkers,
+}
+
+#[derive(Debug, Error)]
+pub enum HostError {
+    #[error(transparent)]
+    Catalog(#[from] crate::storage::catalog::Error),
+    #[error(transparent)]
+    Database(#[from] DatabaseError),
+    #[error(transparent)]
+    Discovery(#[from] DiscoveryError),
+    #[error(transparent)]
+    Synchronization(#[from] crate::storage::sync::SyncStoreError),
+    #[error("could not allocate a recovery job ID: {0}")]
+    Random(#[from] getrandom::Error),
+    #[error("connection session recovery failed: {0}")]
+    ConnectionRecovery(#[source] ConnectionPersistenceError),
+    #[error("one or more adapter processes could not be retired")]
+    ConnectionRetirement(#[from] ConnectionSessionRetirementError),
+}
+
+impl Host {
+    #[cfg(feature = "embedded-database")]
+    pub async fn start(data_directory: &Path) -> Result<Self, HostError> {
+        let database = DatabaseRuntime::start(data_directory).await?;
+        Self::from_database(database).await
+    }
+
+    pub async fn connect(database_url: &str) -> Result<Self, HostError> {
+        let database = DatabaseRuntime::connect(database_url).await?;
+        Self::from_database(database).await
+    }
+
+    pub fn discovery(&self) -> &ConnectionDiscoveryStore {
+        &self.discovery
+    }
+
+    pub async fn into_runtime(
+        self,
+        data_directory: impl Into<PathBuf>,
+        provider_directory: impl Into<PathBuf>,
+        connection_master_key: ConnectionMasterKey,
+        public_url: PublicUrl,
+    ) -> Result<RunningHost, HostError> {
+        match self
+            .start_runtime(
+                data_directory.into(),
+                provider_directory.into(),
+                connection_master_key,
+                public_url,
+            )
+            .await
+        {
+            Ok(runtime) => Ok(RunningHost {
+                host: self,
+                runtime,
+            }),
+            Err(error) => {
+                let _ = self.shutdown().await.inspect_err(|error| {
+                    tracing::error!(%error, "database cleanup after startup failure failed");
+                });
+                Err(error)
+            }
+        }
+    }
+
+    async fn start_runtime(
+        &self,
+        data_directory: PathBuf,
+        provider_directory: PathBuf,
+        connection_master_key: ConnectionMasterKey,
+        public_url: PublicUrl,
+    ) -> Result<HostRuntime, HostError> {
+        let pool = self.database.pool();
+        let mappings = MappingService::new(MappingStore::new(pool.clone()), data_directory);
+        let providers = Providers::new(provider_directory);
+        let connection_repository =
+            PostgresConnectionRepository::new(pool.clone(), connection_master_key);
+        let sessions = ProcessSessionRegistry::<AdapterProcess>::for_scope(pool.clone());
+        let launcher = AdapterProcessLauncher::new(providers.clone());
+        self.queue_connection_recovery(&connection_repository)
+            .await?;
+        let catalog_store = CatalogStore::new(pool.clone());
+        catalog_store.recover().await?;
+        let catalog = crate::services::catalog::CatalogService {
+            store: catalog_store.clone(),
+            gateway: Arc::new(crate::adapters::provider::library::ProcessGateway::new(
+                sessions.clone(),
+            )),
+        };
+        let sync = crate::services::sync::SyncService::new(
+            crate::storage::policies::PolicyStore::new(pool.clone()),
+            crate::storage::sync::SyncStore::new(pool.clone()),
+            catalog.clone(),
+            mappings.clone(),
+        );
+        sync.store.recover().await?;
+        let application = Application {
+            public_url,
+            sync: sync.clone(),
+            catalog: catalog.clone(),
+            discovery: Arc::new(self.discovery.clone()),
+            connections: Arc::new(ConnectionService::new(
+                connection_repository.clone(),
+                sessions.clone(),
+                providers.clone(),
+            )),
+            connection_coordinator: Arc::new(ConnectionCoordinator::new(
+                connection_repository.clone(),
+                launcher.clone(),
+                sessions.clone(),
+            )),
+            providers,
+            mappings: mappings.clone(),
+        };
+        let (shutdown_sender, shutdown_receiver) = watch::channel(false);
+        let mut workers = RuntimeWorkers::default();
+        for _ in 0..DISCOVERY_WORKERS {
+            let discovery = DiscoveryWorker::new(
+                self.discovery.clone(),
+                ConnectionCoordinator::new(
+                    connection_repository.clone(),
+                    launcher.clone(),
+                    sessions.clone(),
+                ),
+            );
+            let shutdown = shutdown_receiver.clone();
+            workers.spawn(async move {
+                crate::workers::runner::run_worker("discovery", shutdown, || discovery.cycle())
+                    .await;
+            });
+        }
+        workers.spawn({
+            let shutdown = shutdown_receiver.clone();
+            async move {
+                crate::workers::runner::run_worker("mappings", shutdown, || mappings.check_next())
+                    .await;
+            }
+        });
+        workers.spawn({
+            let shutdown = shutdown_receiver.clone();
+            async move {
+                crate::workers::runner::run_worker("synchronization", shutdown, || sync.work())
+                    .await;
+            }
+        });
+        let scans = catalog.store.clone();
+        let shutdown = shutdown_receiver.clone();
+        workers.spawn(async move {
+            crate::workers::runner::run_worker("catalog schedule", shutdown, || {
+                scans.schedule_scans()
+            })
+            .await;
+        });
+        workers.spawn(async move {
+            crate::workers::runner::run_worker("catalog scans", shutdown_receiver, || {
+                catalog.scan_next()
+            })
+            .await;
+        });
+        Ok(HostRuntime {
+            application: Arc::new(application),
+            sessions,
+            shutdown_sender,
+            workers,
+        })
+    }
+
+    async fn queue_connection_recovery(
+        &self,
+        repository: &PostgresConnectionRepository,
+    ) -> Result<(), HostError> {
+        let connections = repository
+            .list_connections()
+            .await
+            .map_err(HostError::ConnectionRecovery)?;
+        for connection in connections
+            .into_iter()
+            .filter(|c| c.status == ConnectionStatus::Ready)
+        {
+            let connection_id = connection.connection_id;
+            if let Err(error) = self
+                .discovery
+                .enqueue(connection_id, crate::random_uuid()?)
+                .await
+            {
+                tracing::warn!(%connection_id, %error, "could not queue connection recovery");
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn shutdown(self) -> Result<(), HostError> {
+        self.database.shutdown().await?;
+        Ok(())
+    }
+
+    async fn from_database(database: DatabaseRuntime) -> Result<Self, HostError> {
+        let discovery = ConnectionDiscoveryStore::new(database.pool());
+        if let Err(error) = discovery.fail_interrupted().await {
+            let _ = database.shutdown().await.inspect_err(|error| {
+                tracing::error!(%error, "database cleanup after startup failure failed");
+            });
+            return Err(error.into());
+        }
+        Ok(Self {
+            database,
+            discovery,
+        })
+    }
+}
+
+impl RunningHost {
+    pub fn application(&self) -> Arc<Application> {
+        Arc::clone(&self.runtime.application)
+    }
+
+    pub(super) fn begin_shutdown(&self) {
+        self.runtime.sessions.stop_dispatch();
+        let _ = self.runtime.shutdown_sender.send(true);
+    }
+
+    pub async fn shutdown(self) -> Result<(), HostError> {
+        let worker_count = self.runtime.workers.len();
+        let session_count = self.runtime.sessions.len();
+        tracing::info!(worker_count, session_count, "shutting down host runtime");
+        self.begin_shutdown();
+        self.runtime
+            .workers
+            .finish(WORKER_SHUTDOWN_GRACE_PERIOD)
+            .await;
+        let retirement = self
+            .runtime
+            .sessions
+            .retire_all()
+            .await
+            .inspect_err(|error| {
+                tracing::error!(%error, "provider sessions could not be retired");
+            });
+        let database = self.host.shutdown().await.inspect_err(|error| {
+            tracing::error!(%error, "database shutdown failed");
+        });
+        retirement?;
+        database?;
+        tracing::info!(worker_count, session_count, "host runtime stopped");
+        Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "embedded-database"))]
+mod tests {
+    use super::{ConnectionMasterKey, Host, PublicUrl};
+
+    async fn remove_remote_sources(pool: &sqlx::PgPool) {
+        sqlx::query("DELETE FROM mapping_sources WHERE kind = 'git'")
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    #[cfg(target_os = "linux")]
+    async fn startup_recovery_is_bounded_and_does_not_wait_for_slow_provider_processes() {
+        use std::{os::unix::fs::PermissionsExt, time::Duration};
+
+        use tokio::time::{sleep, timeout};
+        use uuid::Uuid;
+
+        let directory = tempfile::tempdir().unwrap();
+        let host = Host::start(directory.path()).await.unwrap();
+        let pool = host.database.pool();
+        remove_remote_sources(&pool).await;
+        let providers = directory.path().join("providers");
+        std::fs::create_dir(&providers).unwrap();
+        let executable = providers.join("trakkin-provider-slow");
+        let starts = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = starts.local_addr().unwrap().port();
+        let script = format!("#!/bin/bash\nexec 3<>/dev/tcp/127.0.0.1/{port}\nread -r <&3\n");
+        std::fs::write(&executable, &script).unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let [first, unavailable, second, queued, pending] = [1, 2, 3, 4, 5].map(Uuid::from_u128);
+        for (id, provider, status) in [
+            (first, "slow", "ready"),
+            (unavailable, "missing", "ready"),
+            (second, "slow", "ready"),
+            (queued, "slow", "ready"),
+            (pending, "slow", "pending"),
+        ] {
+            sqlx::query(
+                "INSERT INTO connections (
+    id, provider_id, display_name, status, created_at, updated_at
+) VALUES ($1, $2, 'Fixture', $3, to_timestamp(0), to_timestamp(0))
+",
+            )
+            .bind(id)
+            .bind(provider)
+            .bind(status)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let discovery = host.discovery().clone();
+        let existing = discovery.enqueue(first, Uuid::new_v4()).await.unwrap();
+        for (connection, order) in [(first, 0.0), (unavailable, 1.0), (second, 2.0)] {
+            discovery.enqueue(connection, Uuid::new_v4()).await.unwrap();
+            sqlx::query(
+                "UPDATE connection_discoveries SET created_at = to_timestamp($2)
+WHERE connection_id = $1
+",
+            )
+            .bind(connection)
+            .bind(order)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let runtime = timeout(
+            Duration::from_secs(4),
+            host.into_runtime(
+                directory.path(),
+                providers,
+                ConnectionMasterKey::new([0; 32]),
+                PublicUrl::default(),
+            ),
+        )
+        .await
+        .expect("host is available before the stalled provider's bootstrap deadline")
+        .unwrap();
+        timeout(Duration::from_secs(4), async {
+            let _providers = [
+                starts.accept().await.unwrap(),
+                starts.accept().await.unwrap(),
+            ];
+            loop {
+                let first = discovery.get(first).await.unwrap().unwrap();
+                let unavailable = discovery.get(unavailable).await.unwrap().unwrap();
+                let second = discovery.get(second).await.unwrap().unwrap();
+                if first.status == "running"
+                    && unavailable.status == "failed"
+                    && second.status == "running"
+                {
+                    assert_eq!(first.id, existing.id);
+                    assert!(unavailable.error.is_some());
+                    assert_eq!(
+                        discovery.get(queued).await.unwrap().unwrap().status,
+                        "queued"
+                    );
+                    break;
+                }
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("one stalled connection must not prevent another worker from handling a failure");
+        assert!(discovery.get(pending).await.unwrap().is_none());
+        runtime.shutdown().await.unwrap();
+    }
+}

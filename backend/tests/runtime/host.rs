@@ -2,6 +2,7 @@
 
 use std::{process::Stdio, time::Duration};
 
+use reqwest::{RequestBuilder, StatusCode};
 use serde_json::{Value, json};
 use tempfile::tempdir;
 use tokio::{
@@ -11,18 +12,47 @@ use tokio::{
 
 use trakkin_mappings_corpus::testing::Repository;
 
+mod administration;
+
 fn host_command(directory: &std::path::Path, address: &str) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_trakkin"));
     command
         .env("TRAKKIN_APP_BIND", address)
+        .env("TRAKKIN_APP_PUBLIC_URL", format!("http://{address}"))
         .env("TRAKKIN_APP_DATA_DIR", directory)
         .env_remove("TRAKKIN_APP_PROVIDER_DIR")
         .env_remove("TRAKKIN_APP_DATABASE_URL")
+        .env_remove("TRAKKIN_APP_MASTER_KEY")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true);
     command
+}
+
+async fn status_code(request: RequestBuilder) -> StatusCode {
+    request.send().await.unwrap().status()
+}
+
+async fn json_response(request: RequestBuilder) -> Value {
+    let response = request.send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.unwrap()
+}
+
+#[tokio::test]
+async fn invalid_settings_never_initialize_storage() {
+    let directory = tempdir().unwrap();
+    let address = available_address();
+    for name in ["TRAKKIN_APP_DATABASE_URL", "TRAKKIN_APP_MASTER_KEY"] {
+        let status = host_command(directory.path(), &address)
+            .env(name, " ")
+            .status()
+            .await
+            .unwrap();
+        assert!(!status.success());
+    }
+    assert_eq!(directory.path().read_dir().unwrap().count(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -54,6 +84,12 @@ async fn external_host_starts_and_stops_cleanly() {
     .await;
     assert_eq!(unavailable.0, 404);
     stop_host(child).await;
+    assert_eq!(
+        std::fs::read(directory.path().join("master.key"))
+            .expect("connection master key is persisted")
+            .len(),
+        32
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -75,6 +111,8 @@ async fn independent_instances_keep_keys_and_mapping_sources_separate_across_res
 
     let first_key = std::fs::read(first_directory.path().join("master.key")).unwrap();
     let second_key = std::fs::read(second_directory.path().join("master.key")).unwrap();
+    assert_eq!(first_key.len(), 32);
+    assert_eq!(second_key.len(), 32);
     assert_ne!(first_key, second_key);
     for directory in [&first_directory, &second_directory] {
         assert_eq!(

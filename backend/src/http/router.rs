@@ -14,8 +14,11 @@ use crate::{
 };
 
 pub fn router(application: Arc<Application>) -> Router {
-    routes::router()
-        .fallback(async || (StatusCode::NOT_FOUND, HttpError::not_found()))
+    let http_state = state::HttpState { application };
+    let public_url = http_state.public_url();
+    let app = routes::router().fallback(async || (StatusCode::NOT_FOUND, HttpError::not_found()));
+    public_url
+        .mount(app)
         .method_not_allowed_fallback(async || {
             (
                 StatusCode::METHOD_NOT_ALLOWED,
@@ -23,7 +26,7 @@ pub fn router(application: Arc<Application>) -> Router {
             )
         })
         .layer(middleware::from_fn(no_store))
-        .with_state(state::HttpState { application })
+        .with_state(http_state)
 }
 
 async fn no_store(request: Request, next: Next) -> Response {

@@ -1,0 +1,176 @@
+mod configuration;
+
+use std::{future::IntoFuture, io, path::Path, pin::pin, process::ExitCode, time::Duration};
+
+use thiserror::Error;
+use tokio::{net::TcpListener, sync::oneshot, time::timeout};
+use tracing::{debug, error, info, warn};
+
+use super::host::{Host, HostError};
+use crate::http;
+#[cfg(not(feature = "embedded-database"))]
+use crate::storage::database::DatabaseError;
+use configuration::{Configuration, ConfigurationError};
+
+const HTTP_SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Error)]
+enum MainError {
+    #[error(transparent)]
+    Configuration(#[from] ConfigurationError),
+    #[error(transparent)]
+    Host(#[from] HostError),
+    #[error("HTTP server failed: {0}")]
+    Server(#[from] io::Error),
+}
+
+pub async fn run_from_environment() -> ExitCode {
+    match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            if !matches!(&error, MainError::Host(_) | MainError::Server(_)) {
+                eprintln!("trakkin failed during {}: {error}", error.stage());
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run() -> Result<(), MainError> {
+    let configuration = Configuration::load()?;
+    tracing_subscriber::fmt().with_writer(io::stderr).init();
+    let database_mode = if configuration.database_url.is_some() {
+        "external"
+    } else {
+        "embedded"
+    };
+    debug!(
+        database.mode = database_mode,
+        "loaded runtime configuration"
+    );
+    info!(
+        version = env!("CARGO_PKG_VERSION"),
+        database.mode = database_mode,
+        "starting Trakkin"
+    );
+    let result = run_configured(configuration).await;
+    match &result {
+        Ok(()) => info!("Trakkin stopped"),
+        Err(error) => error!(
+            error.stage = error.stage(),
+            error.message = %error,
+            "Trakkin stopped with an error"
+        ),
+    }
+    result
+}
+
+async fn run_configured(configuration: Configuration) -> Result<(), MainError> {
+    let host = match configuration.database_url.as_deref() {
+        Some(database_url) => Host::connect(database_url).await?,
+        None => start_embedded_host(&configuration.data_directory).await?,
+    };
+    let listener = match TcpListener::bind(configuration.bind_address).await {
+        Ok(listener) => listener,
+        Err(error) => {
+            error!(startup.stage = "listener_bind", "Trakkin startup failed");
+            let _ = host.shutdown().await.inspect_err(|error| {
+                tracing::error!(%error, "database cleanup after startup failure failed");
+            });
+            return Err(error.into());
+        }
+    };
+    info!(bind.address = %configuration.bind_address, startup.stage = "listener_bound", "HTTP listener bound");
+    let runtime = host
+        .into_runtime(
+            &configuration.data_directory,
+            configuration.provider_directory,
+            configuration.connection_master_key,
+            configuration.public_url,
+        )
+        .await
+        .inspect_err(|_| {
+            error!(
+                startup.stage = "runtime_initialize",
+                "Trakkin startup failed"
+            );
+        })?;
+    let router = http::router(runtime.application());
+    info!(startup.stage = "server_started", "HTTP server started");
+    let server = {
+        let (stop_server, server_shutdown) = oneshot::channel();
+        let mut server = pin!(
+            axum::serve(listener, router)
+                .with_graceful_shutdown(async {
+                    let _ = server_shutdown.await;
+                })
+                .into_future()
+        );
+        tokio::select! {
+            result = &mut server => result,
+            () = shutdown_signal() => {
+                runtime.begin_shutdown();
+                let _ = stop_server.send(());
+                timeout(HTTP_SHUTDOWN_GRACE_PERIOD, server).await.unwrap_or_else(|_| {
+                    warn!(shutdown.stage = "http_server", "HTTP drain deadline exceeded");
+                    Ok(())
+                })
+            }
+        }
+    };
+    let shutdown = runtime.shutdown().await;
+    if server.is_err() {
+        error!(
+            shutdown.stage = "http_server",
+            "HTTP server stopped with an error"
+        );
+    }
+    if shutdown.is_err() {
+        error!(shutdown.stage = "host_runtime", "host shutdown failed");
+    }
+    server?;
+    shutdown?;
+    Ok(())
+}
+
+#[cfg(feature = "embedded-database")]
+async fn start_embedded_host(data_directory: &Path) -> Result<Host, HostError> {
+    Host::start(data_directory).await
+}
+
+#[cfg(not(feature = "embedded-database"))]
+async fn start_embedded_host(_data_directory: &Path) -> Result<Host, HostError> {
+    Err(DatabaseError::EmbeddedDatabaseDisabled.into())
+}
+
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        let terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate());
+        match terminate {
+            Ok(mut terminate) => {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = terminate.recv() => {}
+                }
+            }
+            Err(_) => {
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+impl MainError {
+    fn stage(&self) -> &'static str {
+        match self {
+            Self::Configuration(_) => "configuration",
+            Self::Host(_) => "host_runtime",
+            Self::Server(_) => "http_server",
+        }
+    }
+}

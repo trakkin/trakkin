@@ -24,7 +24,7 @@ watchexec --restart --stop-signal SIGTERM \
 
 [tasks."export:api"]
 description = "Export the OpenAPI document"
-run = "cargo run --locked --quiet --bin export_openapi"
+run = "cargo run --locked --quiet --bin export_openapi -- ../target/openapi/trakkin.openapi.json"
 
 [tasks.fix]
 run = ["cargo clippy --fix --locked --all-targets --all-features --allow-dirty", { task = ":fix:sql" }]
