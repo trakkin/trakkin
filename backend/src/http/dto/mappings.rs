@@ -1,33 +1,46 @@
 use serde::{Deserialize, Serialize};
 use time::{OffsetDateTime, serde::rfc3339};
 use utoipa::ToSchema;
-use uuid::Uuid;
 
-use crate::storage::mappings::MappingSource;
+use crate::models::mappings::{AddMappingSource, MappingSource};
 
-#[derive(Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(in crate::http) struct AddMappingSourceRequest {
-    pub(in crate::http) display_name: String,
-    #[doc = "HTTPS URL of a Git repository, or its folder on the server."]
-    pub(in crate::http) repository: String,
-    pub(in crate::http) branch: String,
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "A Git branch that Trakkin follows.")]
+pub struct MappingSourceResponse {
+    pub id: String,
+    pub display_name: String,
+    pub repository: String,
+    pub branch: String,
+    #[doc = "Commit that the mappings come from."]
+    pub revision: Option<String>,
+    pub mapping_count: i64,
+    #[serde(with = "rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub checked_at: Option<OffsetDateTime>,
+    #[doc = "Why the last check failed."]
+    pub error: Option<String>,
 }
 
-#[derive(Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub(in crate::http) struct MappingSourceResponse {
-    id: Uuid,
-    display_name: String,
-    repository: String,
-    branch: String,
-    #[doc = "Commit that the mappings come from."]
-    revision: Option<String>,
-    mapping_count: i64,
-    #[serde(with = "rfc3339::option")]
-    checked_at: Option<OffsetDateTime>,
-    #[doc = "Why the last check failed."]
-    error: Option<String>,
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(description = "Trakkin follows one branch per source.")]
+pub struct AddMappingSourceRequest {
+    pub display_name: String,
+    #[doc = "HTTPS URL of a Git repository."]
+    pub repository: String,
+    #[doc = "Short branch name, for example `main`."]
+    pub branch: String,
+}
+
+impl From<AddMappingSourceRequest> for AddMappingSource {
+    fn from(source: AddMappingSourceRequest) -> Self {
+        Self {
+            display_name: source.display_name,
+            repository: source.repository,
+            branch: source.branch,
+        }
+    }
 }
 
 impl From<MappingSource> for MappingSourceResponse {

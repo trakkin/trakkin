@@ -8,9 +8,9 @@ pub enum ApplicationErrorCode {
     ProviderNotFound,
     SourceNotFound,
     SourceNotScanned,
-    MappingSourceNotFound,
-    MappingSourceExists,
-    InvalidMappings,
+    CatalogCursorInvalid,
+    CatalogCursorExpired,
+    StreamNotFound,
     PolicyNotFound,
     RunNotFound,
     RunInProgress,
@@ -25,6 +25,7 @@ pub enum ApplicationErrorCode {
     ProviderUnsupported,
     InvalidProviderData,
     ProviderInternal,
+    InvalidMappingData,
     Internal,
 }
 
@@ -77,9 +78,9 @@ impl ApplicationErrorCode {
             Self::ProviderNotFound => "provider_not_found",
             Self::SourceNotFound => "source_not_found",
             Self::SourceNotScanned => "source_not_scanned",
-            Self::MappingSourceNotFound => "mapping_source_not_found",
-            Self::MappingSourceExists => "mapping_source_exists",
-            Self::InvalidMappings => "invalid_mappings",
+            Self::CatalogCursorInvalid => "catalog_cursor_invalid",
+            Self::CatalogCursorExpired => "catalog_cursor_expired",
+            Self::StreamNotFound => "stream_not_found",
             Self::PolicyNotFound => "policy_not_found",
             Self::RunNotFound => "run_not_found",
             Self::RunInProgress => "run_in_progress",
@@ -94,6 +95,7 @@ impl ApplicationErrorCode {
             Self::ProviderUnsupported => "provider_unsupported",
             Self::InvalidProviderData => "invalid_provider_data",
             Self::ProviderInternal => "provider_internal_error",
+            Self::InvalidMappingData => "invalid_mapping_data",
             Self::Internal => "internal_error",
         }
     }

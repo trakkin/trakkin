@@ -181,12 +181,6 @@ impl From<crate::storage::discovery::DiscoveryError> for HttpError {
     }
 }
 
-impl From<crate::storage::mappings::MappingStoreError> for HttpError {
-    fn from(error: crate::storage::mappings::MappingStoreError) -> Self {
-        Self(error.into())
-    }
-}
-
 impl From<crate::storage::policies::PolicyStoreError> for HttpError {
     fn from(error: crate::storage::policies::PolicyStoreError) -> Self {
         Self(error.into())
@@ -271,22 +265,23 @@ fn status(code: ApplicationErrorCode) -> StatusCode {
     match code {
         ApplicationErrorCode::InvalidRequest
         | ApplicationErrorCode::InvalidField
+        | ApplicationErrorCode::CatalogCursorInvalid
         | ApplicationErrorCode::ProviderInvalidInput => StatusCode::BAD_REQUEST,
         ApplicationErrorCode::ConnectionNotFound
         | ApplicationErrorCode::ProviderNotFound
         | ApplicationErrorCode::SourceNotFound
-        | ApplicationErrorCode::MappingSourceNotFound
+        | ApplicationErrorCode::StreamNotFound
         | ApplicationErrorCode::PolicyNotFound
         | ApplicationErrorCode::RunNotFound
         | ApplicationErrorCode::WriteNotFound => StatusCode::NOT_FOUND,
         ApplicationErrorCode::ConnectionBusy
         | ApplicationErrorCode::ConnectionUnavailable
+        | ApplicationErrorCode::CatalogCursorExpired
         | ApplicationErrorCode::SourceNotScanned
-        | ApplicationErrorCode::MappingSourceExists
         | ApplicationErrorCode::RunInProgress
         | ApplicationErrorCode::RunNotAwaitingReview
         | ApplicationErrorCode::ProviderConflict => StatusCode::CONFLICT,
-        ApplicationErrorCode::InvalidMappings
+        ApplicationErrorCode::InvalidMappingData
         | ApplicationErrorCode::ProviderAuthenticationFailed
         | ApplicationErrorCode::ProviderAuthorizationFailed
         | ApplicationErrorCode::ProviderUnsupported => StatusCode::UNPROCESSABLE_ENTITY,

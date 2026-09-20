@@ -1,6 +1,5 @@
 pub mod adapters;
 pub mod error;
-mod files;
 pub mod http;
 pub mod mappings;
 pub mod models;
@@ -22,7 +21,7 @@ pub struct Application {
         services::connections::ConnectionCoordinator<adapters::provider::AdapterProcessLauncher>,
     >,
     pub providers: services::providers::Providers,
-    pub mappings: services::mappings::MappingService,
+    pub mappings: std::sync::Arc<storage::mappings::MappingStore>,
 }
 
 pub(crate) fn random_uuid() -> Result<uuid::Uuid, getrandom::Error> {

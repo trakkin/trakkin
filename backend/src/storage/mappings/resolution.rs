@@ -1,0 +1,152 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+use sqlx::PgConnection;
+use trakkin_mappings_language::{Meaning, Polarity, resolve};
+
+use super::{
+    ApplicationError, MAXIMUM_BATCH, database_error,
+    neighborhood::{self, Group},
+    records,
+};
+
+const MAX_COMPARISONS: usize = 200_000;
+const MAX_DIAGNOSTICS: usize = 100;
+
+#[derive(Default)]
+pub(super) struct Component {
+    meanings: BTreeMap<String, Arc<Meaning>>,
+    denials: Vec<Meaning>,
+    diagnostics: Vec<String>,
+    unavailable: BTreeSet<String>,
+}
+
+pub struct ContentMappings {
+    pub revision: String,
+    pub meanings: Vec<Arc<Meaning>>,
+    pub denials: Vec<Meaning>,
+    pub diagnostics: Vec<String>,
+    pub unavailable: BTreeSet<String>,
+}
+
+impl Component {
+    pub(super) async fn load(
+        connection: &mut PgConnection,
+        references: &[String],
+    ) -> Result<Self, ApplicationError> {
+        let groups = neighborhood::discover(connection, references).await?;
+        let mut output = Self::default();
+        output.load_documents(connection, &groups).await?;
+        Ok(output)
+    }
+
+    async fn load_documents(
+        &mut self,
+        connection: &mut PgConnection,
+        groups: &[Group],
+    ) -> Result<(), ApplicationError> {
+        let ids = groups
+            .iter()
+            .flat_map(|g| g.claims.iter().map(|c| c.id.as_str()))
+            .collect::<Vec<_>>();
+        let mut documents = BTreeMap::new();
+        for batch in ids.chunks(MAXIMUM_BATCH) {
+            let rows = sqlx::query_as::<_, (String, String)>(
+                r#"
+SELECT c.claim_id, o.canonical_record
+FROM mapping_claims c JOIN mapping_origins o USING (source_id, claim_id)
+WHERE c.claim_id = any($1)
+"#,
+            )
+            .bind(batch)
+            .fetch_all(&mut *connection)
+            .await
+            .map_err(database_error)?;
+            documents.extend(rows);
+        }
+        for group in groups {
+            let Some(resolved) = Self::resolve(group, &documents) else {
+                self.isolate(group.roots.iter().cloned());
+                continue;
+            };
+            self.append(resolved);
+        }
+        Ok(())
+    }
+
+    fn resolve(group: &Group, documents: &BTreeMap<String, String>) -> Option<Self> {
+        let mut candidates = Vec::with_capacity(group.claims.len());
+        for claim in &group.claims {
+            let (record, meaning) = records::evaluate_stored(documents.get(&claim.id)?).ok()?;
+            if records::claim_id(&record.assertion_id()) != claim.id
+                || records::endpoints(&record, &meaning) != claim.endpoints
+            {
+                return None;
+            }
+            candidates.push((claim.priority, meaning));
+        }
+        let result = resolve(candidates, MAX_COMPARISONS).ok()?;
+        let mut component = Self::default();
+        for index in result.disputed.into_iter().take(MAX_DIAGNOSTICS) {
+            component.diagnostics.push(format!(
+                "Conflicting mappings at the same source priority: {}",
+                group.claims[index].id
+            ));
+        }
+        for (claim, meaning) in group.claims.iter().zip(result.effective) {
+            let Some(meaning) = meaning else { continue };
+            if meaning.operator.polarity == Polarity::Reject {
+                component.denials.push(meaning);
+                continue;
+            }
+            component
+                .meanings
+                .insert(claim.id.clone(), Arc::new(meaning));
+        }
+        Some(component)
+    }
+
+    fn isolate(&mut self, roots: impl IntoIterator<Item = String>) {
+        let mut roots = roots.into_iter();
+        if let Some(root) = roots.next() {
+            if self.diagnostics.len() < MAX_DIAGNOSTICS {
+                self.diagnostics.push(format!(
+                    "Mapping component at {root} exceeds its budget or could not be verified; no decisions allowed."
+                ));
+            }
+            self.unavailable.insert(root);
+            self.unavailable.extend(roots);
+        }
+    }
+
+    fn append(&mut self, component: Self) {
+        self.diagnostics.extend(
+            component
+                .diagnostics
+                .into_iter()
+                .take(MAX_DIAGNOSTICS.saturating_sub(self.diagnostics.len())),
+        );
+        self.denials.extend(component.denials);
+        self.meanings.extend(component.meanings);
+    }
+
+    pub(super) async fn content(
+        connection: &mut PgConnection,
+        roots: &[String],
+    ) -> Result<ContentMappings, ApplicationError> {
+        let revision = sqlx::query_scalar("SELECT revision FROM mapping_evaluation")
+            .fetch_one(&mut *connection)
+            .await
+            .map_err(database_error)?;
+        let component = Self::load(connection, roots).await?;
+        Ok(ContentMappings {
+            revision,
+            meanings: component.meanings.into_values().collect(),
+            denials: component.denials,
+            diagnostics: component.diagnostics,
+            unavailable: component.unavailable,
+        })
+    }
+}

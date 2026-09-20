@@ -67,11 +67,11 @@ impl<'a> Watched<'a> {
                 if count == 0 {
                     continue;
                 }
-                let extent = destination.extent(&counter.axis);
+                let extent = destination.extent(&counter.field);
                 completed |= extent.is_some_and(|extent| count >= extent);
-                if count > destination.progress(&counter.axis) {
+                if count > destination.progress(&counter.field) {
                     let field = Field::Progress {
-                        axis: counter.axis.clone(),
+                        axis: counter.field.clone(),
                     };
                     let value = ItemValue::Count(count);
                     fields.push(FieldValue {
@@ -132,7 +132,7 @@ impl<'a> Watched<'a> {
         let by_key: BTreeMap<_, _> = keys.zip(0..).collect();
         let mut counts: BTreeMap<usize, i64> = BTreeMap::new();
         for (mut index, item) in self.items.iter().enumerate() {
-            let counted = |counter: &ProgressCounter| item.progress(&counter.axis) > 0;
+            let counted = |counter: &ProgressCounter| item.progress(&counter.field) > 0;
             let watched = item.completed() || item.counters().any(counted);
             if !watched || matched.contains(&index) {
                 continue;
@@ -171,7 +171,7 @@ fn ancestors<'a>(by_key: &BTreeMap<&'a str, &'a Item>, mut item: &'a Item) -> Ve
 
 fn completed_positions(item: &Item) -> Vec<Position> {
     let counted = item.counters().flat_map(|counter| {
-        (1..=item.progress(&counter.axis))
+        (1..=item.progress(&counter.field))
             .filter_map(|count| Position::count(&counter.reference, &counter.axis, count))
     });
     let whole = item.addresses.iter().filter(|_| item.completed());
@@ -183,8 +183,21 @@ fn completed_positions(item: &Item) -> Vec<Position> {
 
 #[cfg(test)]
 mod tests {
+    use trakkin_mappings_language::{EvaluationBudget, evaluate, parse};
+
     use super::*;
     use crate::models::catalog::{Extent, State};
+
+    fn mappings(text: &str) -> Mappings {
+        let document = parse(text).unwrap();
+        let mut budget = EvaluationBudget::default();
+        let meanings: Vec<_> = document
+            .records()
+            .iter()
+            .map(|record| evaluate(record, &mut budget).unwrap())
+            .collect();
+        Mappings::new(&meanings)
+    }
 
     fn completed(completed: bool) -> FieldValue {
         FieldValue {
@@ -247,15 +260,13 @@ mod tests {
 
     #[test]
     fn completed_items_reach_their_counterparts_once() {
-        let mappings = Mappings::resolve(
+        let mappings = mappings(
             "a://1 <=> b://1\n\
              a://1 <=> b://2\n\
              c://1 <=> b://1\n\
              a://3 <=> b://3\n\
              a://4 <=> b://4\n",
-            &[],
-        )
-        .unwrap();
+        );
         let items = [
             item("both", &["a://1", "c://1"], true),
             item("done", &["a://3"], true),
@@ -293,13 +304,11 @@ mod tests {
 
     #[test]
     fn episodes_without_a_gap_become_progress() {
-        let mappings = Mappings::resolve(
+        let mappings = mappings(
             "a://1 :: episode(season=1, episode=1..3) <=> b://1 :: episode(episode=1..3)\n\
              a://1 :: episode(season=2, episode=1..12) <=> b://2 :: episode(episode=1..12)\n\
              a://1 :: episode(season=3, episode=1..12) <=> b://3 :: episode(episode=1..12)\n",
-            &[],
-        )
-        .unwrap();
+        );
         let mut items = vec![Item {
             key: "show".to_owned(),
             ..Default::default()
@@ -335,11 +344,8 @@ mod tests {
 
     #[test]
     fn progress_becomes_completed_episodes() {
-        let mappings = Mappings::resolve(
-            "a://1 :: episode(season=1, episode=1..3) <=> b://1 :: episode(episode=1..3)",
-            &[],
-        )
-        .unwrap();
+        let mappings =
+            mappings("a://1 :: episode(season=1, episode=1..3) <=> b://1 :: episode(episode=1..3)");
         let mut destinations = vec![Item {
             key: "show".to_owned(),
             title: "Show".to_owned(),

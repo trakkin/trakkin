@@ -10,7 +10,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-use trakkin_mappings_corpus::testing::Repository;
+use trakkin_fixtures::git::GitServer;
 
 mod administration;
 
@@ -67,9 +67,13 @@ async fn external_host_starts_and_stops_cleanly() {
         request(&address, "GET", "/api/v1/providers", None).await,
         (200, json!([]))
     );
-    let empty = request(&address, "POST", "/api/v1/mappings/sources", None).await;
-    assert_eq!(empty.0, 400);
-    assert_eq!(empty.1["message"], "request body is invalid");
+    assert_eq!(
+        request(&address, "GET", "/api/v1/mappings/sources", None).await,
+        (200, json!([]))
+    );
+    let mutation = request(&address, "POST", "/api/v1/mappings/sources", None).await;
+    assert_eq!(mutation.0, 400);
+    assert_eq!(mutation.1["message"], "mapping request body is invalid");
     let unavailable = request(
         &address,
         "POST",
@@ -93,7 +97,7 @@ async fn external_host_starts_and_stops_cleanly() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn independent_instances_keep_keys_and_mapping_sources_separate_across_restart() {
+async fn independent_instances_keep_keys_separate_across_restart() {
     use std::os::unix::fs::PermissionsExt;
 
     let first_directory = tempdir().unwrap();
@@ -125,21 +129,11 @@ async fn independent_instances_keep_keys_and_mapping_sources_separate_across_res
         );
     }
 
-    let added = add_source(&first_address, "https://example.invalid/films").await;
-    assert_eq!(added.0, 201);
-    let first_sources = sources(&first_address).await;
-    assert_eq!(first_sources[0]["displayName"], "Fixture repository");
-    assert_eq!(sources(&second_address).await, json!([]));
-
     stop_host(first).await;
     let restarted = host_command(first_directory.path(), &first_address)
         .spawn()
         .unwrap();
     wait_until_listening(&first_address).await;
-    assert_eq!(
-        sources(&first_address).await[0]["id"],
-        first_sources[0]["id"]
-    );
     assert_eq!(
         std::fs::read(first_directory.path().join("master.key")).unwrap(),
         first_key
@@ -176,8 +170,18 @@ async fn external_database_survives_host_process_kill_and_recovery() {
         status = child.wait() => panic!("external host exited before readiness: {status:?}"),
     }
 
-    let added = add_source(&address, "https://example.invalid/films").await;
-    assert_eq!(added.0, 201);
+    let created = request(
+        &address,
+        "POST",
+        "/api/v1/mappings/sources",
+        Some(json!({
+            "displayName": "Fixture repository",
+            "repository": "https://127.0.0.1:1/mappings",
+            "branch": "main",
+        })),
+    )
+    .await;
+    assert_eq!(created.0, 201);
     let key = std::fs::read(directory.path().join("master.key")).unwrap();
 
     child.start_kill().unwrap();
@@ -202,7 +206,8 @@ async fn external_database_survives_host_process_kill_and_recovery() {
         .spawn()
         .unwrap();
     wait_until_listening(&address).await;
-    assert_eq!(sources(&address).await[0]["id"], added.1["id"]);
+    let sources = request(&address, "GET", "/api/v1/mappings/sources", None).await;
+    assert_eq!(sources.1[0]["id"], created.1["id"]);
     assert_eq!(
         std::fs::read(directory.path().join("master.key")).unwrap(),
         key
@@ -224,53 +229,58 @@ async fn external_database_survives_host_process_kill_and_recovery() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn mapping_sources_are_checked_in_the_background() {
+async fn user_managed_git_sources_fetch_without_a_browser() {
     let directory = tempdir().unwrap();
-    let repository = Repository::example();
-    repository.write("mappings/a+b/12/3.trk", "a://title/1 <=> b://media/1\n");
-    let revision = repository.commit();
+    let remote_directory = tempdir().unwrap();
+    let server = GitServer::open(remote_directory.path()).await;
+    let record = "example.identities://title/tt0133093 <=> example.registry://movie/603";
+    let revision = server.commit(record).await;
     let address = available_address();
     let child = host_command(directory.path(), &address).spawn().unwrap();
     wait_until_listening(&address).await;
-    let created = add_source(&address, repository.root().to_str().unwrap()).await;
+    let created = request(
+        &address,
+        "POST",
+        "/api/v1/mappings/sources",
+        Some(json!({
+            "displayName": "Fixture repository",
+            "repository": server.remote,
+            "branch": "main",
+        })),
+    )
+    .await;
     assert_eq!(created.0, 201);
     assert_eq!(created.1["mappingCount"], 0);
-    timeout(Duration::from_secs(30), async {
+    let source = timeout(Duration::from_secs(30), async {
         loop {
-            let source = sources(&address).await[0].clone();
-            if source["revision"] == revision.as_str() {
-                assert_eq!(source["mappingCount"], 1);
-                return;
+            let (code, sources) = request(&address, "GET", "/api/v1/mappings/sources", None).await;
+            assert_eq!(code, 200);
+            if sources[0]["revision"] == revision {
+                break sources[0].clone();
             }
             sleep(Duration::from_millis(50)).await;
         }
     })
     .await
-    .expect("the background check finds the commit");
-    let path = format!(
+    .expect("the background import publishes the commit");
+    assert_eq!(source["displayName"], "Fixture repository");
+    assert_eq!(source["branch"], "main");
+    assert_eq!(source["error"], json!(null));
+    assert!(source["checkedAt"].is_string());
+    assert_eq!(source["mappingCount"], 1);
+    let source_path = format!(
         "/api/v1/mappings/sources/{}",
-        created.1["id"].as_str().unwrap()
+        source["id"].as_str().unwrap()
     );
-    let check = format!("{path}/check");
-    assert_eq!(request(&address, "POST", &check, None).await.0, 202);
-    assert_eq!(request(&address, "DELETE", &path, None).await.0, 204);
-    assert_eq!(request(&address, "POST", &check, None).await.0, 404);
+    let check_path = format!("{source_path}/check");
+    assert_eq!(request(&address, "POST", &check_path, None).await.0, 202);
+    assert_eq!(request(&address, "DELETE", &source_path, None).await.0, 204);
+    assert_eq!(request(&address, "POST", &check_path, None).await.0, 400);
+    assert_eq!(
+        request(&address, "GET", "/api/v1/mappings/sources", None).await,
+        (200, json!([]))
+    );
     stop_host(child).await;
-}
-
-async fn add_source(address: &str, repository: &str) -> (u16, Value) {
-    let source = json!({
-        "displayName": "Fixture repository",
-        "repository": repository,
-        "branch": "main",
-    });
-    request(address, "POST", "/api/v1/mappings/sources", Some(source)).await
-}
-
-async fn sources(address: &str) -> Value {
-    let (status, sources) = request(address, "GET", "/api/v1/mappings/sources", None).await;
-    assert_eq!(status, 200);
-    sources
 }
 
 async fn stop_host(child: tokio::process::Child) {

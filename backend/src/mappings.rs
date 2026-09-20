@@ -1,15 +1,10 @@
-use std::{collections::BTreeMap, io, sync::Arc};
+use std::collections::BTreeMap;
 
 use num_rational::BigRational;
-use trakkin_mappings_corpus::{Error as CorpusError, Snapshot};
 use trakkin_mappings_language::{
-    Alignment, Diagnostic, Domain, EvaluationBudget, Fragment, Interval, Polarity, Relation,
-    ResolutionLimit, evaluate, exact_coordinate, parse, parse_selection, resolve,
+    Alignment, Domain, Fragment, Interval, Meaning, Polarity, Relation, exact_coordinate,
+    parse_selection,
 };
-
-use crate::error::{ApplicationError, ApplicationErrorCode};
-
-const RESOLUTION_WORK: usize = 1_000_000;
 
 #[derive(Debug, Default)]
 pub struct Mappings(BTreeMap<Domain, Vec<Fragment>>);
@@ -21,44 +16,11 @@ pub struct Position {
     pub start: BigRational,
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum MappingError {
-    #[error("mappings.trk could not be read: {0}")]
-    Read(#[from] io::Error),
-    #[error("mappings.trk is invalid on line {line}: {message}")]
-    Invalid { line: usize, message: String },
-    #[error("the mapping source could not be read: {0}")]
-    Corpus(#[from] CorpusError),
-    #[error("the mappings are too complex: {0}")]
-    Limit(#[from] ResolutionLimit),
-}
-
-impl From<MappingError> for ApplicationError {
-    fn from(error: MappingError) -> Self {
-        Self::new(ApplicationErrorCode::InvalidMappings, error.to_string())
-    }
-}
-
 impl Mappings {
-    pub fn resolve(text: &str, sources: &[Arc<Snapshot>]) -> Result<Self, MappingError> {
-        let invalid = |error: Diagnostic| MappingError::Invalid {
-            line: text[..error.span.start].matches('\n').count() + 1,
-            message: error.message,
-        };
-        let mut budget = EvaluationBudget::default();
-        let mut claims = Vec::new();
-        for record in parse(text).map_err(invalid)?.records() {
-            claims.push((0, evaluate(record, &mut budget).map_err(invalid)?));
-        }
-        for (snapshot, priority) in sources.iter().zip(1..) {
-            for (_, assertion) in snapshot.assertions(None, snapshot.len()) {
-                claims.push((priority, assertion.evaluated()));
-            }
-        }
+    pub fn new<'a>(meanings: impl IntoIterator<Item = &'a Meaning>) -> Self {
         let mut mappings = Self::default();
-        for meaning in resolve(claims, RESOLUTION_WORK)?.effective {
-            let Some(meaning) = meaning else { continue };
-            let Alignment::Positional(fragments) = meaning.alignment else {
+        for meaning in meanings {
+            let Alignment::Positional(fragments) = &meaning.alignment else {
                 continue;
             };
             if meaning.operator.polarity == Polarity::Reject {
@@ -68,10 +30,10 @@ impl Mappings {
                 if meaning.operator.relation == Relation::Eq {
                     mappings.insert(fragment.reversed());
                 }
-                mappings.insert(fragment);
+                mappings.insert(fragment.clone());
             }
         }
-        Ok(mappings)
+        mappings
     }
 
     pub fn counterparts(&self, position: &Position) -> impl Iterator<Item = Position> {
@@ -142,11 +104,19 @@ impl Position {
 
 #[cfg(test)]
 mod tests {
+    use trakkin_mappings_language::{EvaluationBudget, evaluate, parse};
+
     use super::*;
 
     fn counterparts(mappings: &str, address: &str) -> Vec<Position> {
-        Mappings::resolve(mappings, &[])
-            .unwrap()
+        let document = parse(mappings).unwrap();
+        let mut budget = EvaluationBudget::default();
+        let meanings: Vec<_> = document
+            .records()
+            .iter()
+            .map(|record| evaluate(record, &mut budget).unwrap())
+            .collect();
+        Mappings::new(&meanings)
             .counterparts(&Position::selection(address).unwrap())
             .collect()
     }
@@ -215,38 +185,15 @@ mod tests {
     #[test]
     fn denials_and_collections_have_no_counterpart() {
         let mappings = "\
-            a://1 :: episode(episode=1..12) <=> b://1 :: episode(episode=1..12)\n\
             # A recap\n\
             a://1 :: episode(episode=6) !<=> b://1 :: episode(episode=6)\n\
             a://2 :: episode(episode=1) <=> {c://1, c://2}\n";
-        for (address, expected) in [
-            (
-                "a://1 :: episode(episode=5)",
-                vec!["b://1 :: episode(episode=5)"],
-            ),
-            ("a://1 :: episode(episode=6)", vec![]),
-            ("a://2 :: episode(episode=1)", vec![]),
+        for address in [
+            "a://1 :: episode(episode=6)",
+            "a://2 :: episode(episode=1)",
+            "c://1",
         ] {
-            assert_eq!(
-                counterparts(mappings, address),
-                positions(&expected),
-                "{address}"
-            );
-        }
-    }
-
-    #[test]
-    fn errors_name_the_line() {
-        for text in [
-            "a://b",
-            "a://b <=> c",
-            "a://b :: episode(episode=2..1) <=> c://d",
-        ] {
-            let result = Mappings::resolve(&format!("a://1 <=> b://1\n{text}"), &[]);
-            assert!(
-                matches!(result, Err(MappingError::Invalid { line: 2, .. })),
-                "{text}"
-            );
+            assert_eq!(counterparts(mappings, address), [], "{address}");
         }
     }
 }

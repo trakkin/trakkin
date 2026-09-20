@@ -1,6 +1,6 @@
 mod planner;
 
-use std::{collections::BTreeSet, time::Duration};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use trakkin_provider_sdk::library::MAXIMUM_PAGE_SIZE;
 use uuid::Uuid;
@@ -8,15 +8,14 @@ use uuid::Uuid;
 use crate::{
     adapters::provider::library::{self, SourceTarget, WriteOutcome},
     error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
+    mappings::Mappings,
     models::{
         catalog::Item,
         sync::{Operation, Plan, PolicySettings, Route},
     },
-    services::{
-        catalog::{CatalogService, provider_error},
-        mappings::MappingService,
-    },
+    services::catalog::{CatalogService, provider_error},
     storage::{
+        mappings::MappingStore,
         policies::{Policy, PolicyStore},
         sync::{Run, SyncStore, SyncStoreError, Write, WriteStatus},
     },
@@ -31,8 +30,8 @@ const FIRST_RETRY: Duration = Duration::from_secs(15);
 pub struct SyncService {
     pub policies: PolicyStore,
     pub store: SyncStore,
-    catalog: CatalogService,
-    mappings: MappingService,
+    pub catalog: CatalogService,
+    pub mappings: Arc<MappingStore>,
 }
 
 impl SyncService {
@@ -40,7 +39,7 @@ impl SyncService {
         policies: PolicyStore,
         store: SyncStore,
         catalog: CatalogService,
-        mappings: MappingService,
+        mappings: Arc<MappingStore>,
     ) -> Self {
         Self {
             policies,
@@ -140,8 +139,8 @@ impl SyncService {
     }
 
     async fn plan(&self, route: Route) -> Result<Plan, ApplicationError> {
-        let mappings = self.mappings.load().await?;
         let items = self.items(route.source).await?;
+        let mappings = self.mappings(&items).await?;
         let mut destinations = self.items(route.destination).await?;
 
         let watched = Watched::new(&items, &mappings);
@@ -163,6 +162,18 @@ impl SyncService {
         }
         let items = self.catalog.store.items(&[source]).await?;
         Ok(items.into_iter().map(|(_, item)| item).collect())
+    }
+
+    async fn mappings(&self, items: &[Item]) -> Result<Mappings, ApplicationError> {
+        let roots: BTreeSet<_> = items.iter().flat_map(Item::address_roots).collect();
+        let content = self
+            .mappings
+            .resolve_content(&Vec::from_iter(roots))
+            .await?;
+        for message in content.diagnostics {
+            tracing::warn!(%message, "a mapping was left out");
+        }
+        Ok(Mappings::new(content.meanings.iter().map(Arc::as_ref)))
     }
 
     async fn lookup(

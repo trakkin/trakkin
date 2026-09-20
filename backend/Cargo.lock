@@ -3088,7 +3088,13 @@ dependencies = [
 name = "trakkin-fixtures"
 version = "0.0.0"
 dependencies = [
+ "anyhow",
+ "axum",
  "serde_json",
+ "tempfile",
+ "tokio",
+ "trakkin-mappings-corpus",
+ "trakkin-mappings-language",
 ]
 
 [[package]]

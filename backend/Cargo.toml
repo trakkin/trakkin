@@ -19,12 +19,20 @@ name = "connection_discovery"
 path = "tests/workers/discovery.rs"
 
 [[test]]
+name = "database_schema"
+path = "tests/storage/database.rs"
+
+[[test]]
 name = "host_runtime"
 path = "tests/runtime/host.rs"
 
 [[test]]
 name = "host_startup"
 path = "tests/runtime/startup.rs"
+
+[[test]]
+name = "mapping_sources"
+path = "tests/storage/mapping_sources.rs"
 
 [[test]]
 name = "provider_process_conformance"
@@ -41,7 +49,7 @@ axum = "0.8.9"
 chacha20poly1305 = "0.11.0"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["async-await", "async-await-macro", "std"] }
-getrandom = { version = "0.4.3", features = ["std"] }
+getrandom = "0.4.3"
 hex = "0.4.3"
 num-rational = { version = "0.4.2", features = ["num-bigint"] }
 postgresql_archive = { version = "0.21.0", default-features = false, optional = true, features = [
@@ -70,6 +78,7 @@ tempfile = "3.27.0"
 thiserror = "2.0.20"
 time = { version = "0.3.55", default-features = false, features = ["formatting", "parsing", "serde", "std"] }
 tokio = { version = "1.53.1", features = [
+  "fs",
   "io-util",
   "macros",
   "net",
@@ -98,8 +107,7 @@ uuid = { version = "1.26.1", features = ["serde", "v4"] }
 http-body-util = "0.1.5"
 prost = "0.14.4"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
-trakkin-fixtures = { path = "../crates/trakkin-fixtures" }
-trakkin-mappings-corpus = { path = "../crates/trakkin-mappings-corpus", features = ["testing"] }
+trakkin-fixtures = { path = "../crates/trakkin-fixtures", features = ["services"] }
 
 [build-dependencies]
 flate2 = { version = "1.1.10", optional = true }

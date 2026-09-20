@@ -13,11 +13,11 @@ use crate::{
         provider::{AdapterProcess, AdapterProcessLauncher},
         sessions::{ConnectionSessionRetirementError, ProcessSessionRegistry},
     },
+    error::ApplicationError,
     services::{
         connections::{
             ConnectionCoordinator, ConnectionService, ConnectionStatus, discovery::DiscoveryWorker,
         },
-        mappings::MappingService,
         providers::Providers,
     },
     storage::{
@@ -65,6 +65,8 @@ pub enum HostError {
     Random(#[from] getrandom::Error),
     #[error("connection session recovery failed: {0}")]
     ConnectionRecovery(#[source] ConnectionPersistenceError),
+    #[error("mapping startup recovery failed: {0}")]
+    Mappings(#[source] ApplicationError),
     #[error("one or more adapter processes could not be retired")]
     ConnectionRetirement(#[from] ConnectionSessionRetirementError),
 }
@@ -122,7 +124,11 @@ impl Host {
         public_url: PublicUrl,
     ) -> Result<HostRuntime, HostError> {
         let pool = self.database.pool();
-        let mappings = MappingService::new(MappingStore::new(pool.clone()), data_directory);
+        let mappings = Arc::new(
+            MappingStore::open(pool.clone(), &data_directory)
+                .await
+                .map_err(HostError::Mappings)?,
+        );
         let providers = Providers::new(provider_directory);
         let connection_repository =
             PostgresConnectionRepository::new(pool.clone(), connection_master_key);
@@ -301,13 +307,6 @@ impl RunningHost {
 mod tests {
     use super::{ConnectionMasterKey, Host, PublicUrl};
 
-    async fn remove_remote_sources(pool: &sqlx::PgPool) {
-        sqlx::query("DELETE FROM mapping_sources WHERE kind = 'git'")
-            .execute(pool)
-            .await
-            .unwrap();
-    }
-
     #[tokio::test]
     #[cfg(target_os = "linux")]
     async fn startup_recovery_is_bounded_and_does_not_wait_for_slow_provider_processes() {
@@ -319,7 +318,6 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let host = Host::start(directory.path()).await.unwrap();
         let pool = host.database.pool();
-        remove_remote_sources(&pool).await;
         let providers = directory.path().join("providers");
         std::fs::create_dir(&providers).unwrap();
         let executable = providers.join("trakkin-provider-slow");

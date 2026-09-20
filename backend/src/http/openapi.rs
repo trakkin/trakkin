@@ -11,6 +11,7 @@ use crate::{
                 ConnectionSourceResponse, CreateConnectionRequest, ReconfigureConnectionRequest,
                 RenameConnectionRequest,
             },
+            mappings::{AddMappingSourceRequest, MappingSourceResponse},
             providers::ProviderResponse,
             sources::TermResponse,
             value::ScalarValueDto,
@@ -79,6 +80,8 @@ use crate::{
         AdapterConfigurationFieldResponse,
         AdapterConfigurationOptionResponse,
         RetryAfterResponse,
+        MappingSourceResponse,
+        AddMappingSourceRequest,
         ProviderResponse,
         TermResponse,
         ConnectionDiscovery
@@ -88,7 +91,7 @@ use crate::{
         (name = "connections", description = "A connection stores the settings and credentials a provider uses to discover libraries."),
         (name = "catalog", description = "Browse stored library items or request changes to a provider's tracking data."),
         (name = "mappings", description = "Mappings tell Trakkin how references from different catalogs relate to the same content."),
-        (name = "synchronization", description = "Copying progress from one library to another."),
+        (name = "synchronization", description = "Run saved policies and review writes before delivery."),
         (name = "contract", description = "The machine-readable API definition for this instance.")
     )
 )]

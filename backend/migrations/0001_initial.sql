@@ -129,6 +129,78 @@ CREATE INDEX connection_discoveries_queued ON connection_discoveries (
 ) WHERE status
 = 'queued';
 
+CREATE TABLE mapping_sources (
+    id TEXT PRIMARY KEY CHECK (id <> ''),
+    kind TEXT NOT NULL CHECK (kind IN ('local', 'git')),
+    priority BIGINT GENERATED ALWAYS AS IDENTITY,
+    display_name TEXT NOT NULL CHECK (display_name <> ''),
+    repository TEXT CHECK (repository <> ''),
+    branch TEXT CHECK (branch <> ''),
+    instance TEXT,
+    revision TEXT,
+    checked_at TIMESTAMPTZ,
+    next_check_at TIMESTAMPTZ,
+    error TEXT,
+    CHECK ((id = 'local') = (kind = 'local')),
+    CHECK (
+        (kind = 'local') = (repository IS NULL)
+        AND (kind = 'local') = (branch IS NULL)
+        AND (kind = 'local') = (next_check_at IS NULL)
+        AND (kind = 'git' OR instance IS NULL)
+    )
+);
+
+INSERT INTO mapping_sources (id, display_name, kind)
+VALUES ('local', 'Local', 'local');
+
+CREATE TABLE mapping_origins (
+    source_id TEXT NOT NULL REFERENCES mapping_sources (id) ON DELETE CASCADE,
+    claim_id TEXT NOT NULL,
+    record_revision TEXT NOT NULL,
+    canonical_record TEXT NOT NULL,
+    semantic_revision TEXT NOT NULL,
+    PRIMARY KEY (source_id, claim_id)
+);
+
+CREATE INDEX mapping_origins_claim_idx ON mapping_origins (claim_id, source_id);
+
+CREATE TABLE mapping_invalidations (
+    claim_id TEXT PRIMARY KEY
+);
+
+CREATE TABLE mapping_evaluation (
+    singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+    revision TEXT NOT NULL CHECK (revision ~ '^[0-9a-f]{64}$'),
+    evaluator INTEGER NOT NULL
+);
+
+CREATE FUNCTION mapping_reference_hash(reference TEXT) RETURNS BYTEA
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+SELECT sha256(convert_to(reference, 'UTF8'))
+$$;
+
+CREATE TABLE mapping_endpoints (
+    source_id TEXT NOT NULL,
+    claim_id TEXT NOT NULL,
+    reference TEXT NOT NULL,
+    reference_hash BYTEA GENERATED ALWAYS AS (
+        mapping_reference_hash(reference)
+    ) STORED,
+    PRIMARY KEY (reference_hash, source_id, claim_id),
+    FOREIGN KEY (source_id, claim_id) REFERENCES mapping_origins (
+        source_id, claim_id
+    ) ON DELETE CASCADE
+);
+
+CREATE TABLE mapping_claims (
+    claim_id TEXT PRIMARY KEY,
+    source_id TEXT NOT NULL
+);
+CREATE INDEX mapping_claims_source_idx ON mapping_claims (source_id, claim_id);
+CREATE INDEX mapping_endpoints_claim_idx ON mapping_endpoints (
+    claim_id, source_id, reference_hash
+);
+
 CREATE TABLE catalog_scans (
     id UUID PRIMARY KEY,
     source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
@@ -153,7 +225,6 @@ CREATE TABLE catalog_items (
     parent_key TEXT,
     sort_order BIGINT [] NOT NULL,
     title TEXT NOT NULL,
-    item_references TEXT [] NOT NULL,
     address_roots TEXT [] NOT NULL,
     revision BIGINT NOT NULL DEFAULT 0,
     document JSONB NOT NULL,
@@ -197,32 +268,6 @@ $$;
 
 CREATE TRIGGER catalog_revision_created AFTER INSERT ON sources
 FOR EACH ROW EXECUTE FUNCTION initialize_catalog_revision();
-
-CREATE FUNCTION clear_removed_item() RETURNS TRIGGER
-LANGUAGE plpgsql AS $$
-BEGIN
-    NEW.document := jsonb_set(NEW.document, '{state}', 'null');
-    RETURN NEW;
-END
-$$;
-
-CREATE TRIGGER clear_removed_item BEFORE UPDATE OF removed_at ON catalog_items
-FOR EACH ROW WHEN (new.removed_at IS NOT NULL)
-EXECUTE FUNCTION clear_removed_item();
-
-CREATE TABLE mapping_sources (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    display_name TEXT NOT NULL CHECK (display_name <> ''),
-    repository TEXT NOT NULL CHECK (repository <> ''),
-    branch TEXT NOT NULL CHECK (branch <> ''),
-    revision TEXT,
-    mapping_count BIGINT NOT NULL DEFAULT 0,
-    checked_at TIMESTAMPTZ,
-    next_check_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
-    error TEXT,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
-    UNIQUE (repository, branch)
-);
 
 CREATE TABLE sync_policies (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -285,3 +330,15 @@ CREATE TABLE sync_unmatched (
     count BIGINT NOT NULL CHECK (count > 0),
     PRIMARY KEY (run_id, position)
 );
+
+CREATE FUNCTION clear_removed_item() RETURNS TRIGGER
+LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.document := jsonb_set(NEW.document, '{state}', 'null');
+    RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER clear_removed_item BEFORE UPDATE OF removed_at ON catalog_items
+FOR EACH ROW WHEN (new.removed_at IS NOT NULL)
+EXECUTE FUNCTION clear_removed_item();

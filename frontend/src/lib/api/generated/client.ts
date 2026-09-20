@@ -109,6 +109,9 @@ export interface AdapterSettingResponse {
   value: ScalarValueDto;
 }
 
+/**
+ * Trakkin follows one branch per source.
+ */
 export interface AddMappingSourceRequest {
   branch: string;
   displayName: string;
@@ -417,6 +420,9 @@ export interface LibraryResponse {
   name: string;
 }
 
+/**
+ * A Git branch that Trakkin follows.
+ */
 export interface MappingSourceResponse {
   branch: string;
   checkedAt?: string | null;
@@ -814,6 +820,7 @@ export const getListMappingSourcesUrl = () => {
 };
 
 /**
+ * Older sources take precedence over newer ones. The file `mappings.trk` in the data directory comes before all of them. A source keeps the mappings of its last valid revision when a check fails.
  * @summary List mapping sources
  */
 export const listMappingSources = async (
@@ -830,7 +837,8 @@ export const getAddMappingSourceUrl = () => {
 };
 
 /**
- * @summary Add a mapping source
+ * Trakkin checks the branch at once and then every hour.
+ * @summary Add a Git mapping source
  */
 export const addMappingSource = async (
   addMappingSourceRequest: AddMappingSourceRequest,
@@ -858,32 +866,36 @@ export const addMappingSource = async (
   });
 };
 
-export const getRemoveMappingSourceUrl = (id: string) => {
-  return `/api/v1/mappings/sources/${encodeURIComponent(String(id))}`;
+export const getRemoveMappingSourceUrl = (sourceId: string) => {
+  return `/api/v1/mappings/sources/${encodeURIComponent(String(sourceId))}`;
 };
 
 /**
- * @summary Remove a mapping source
+ * Drops the imported records for this source. The remote repository is untouched.
+ * @summary Remove a Git mapping source
  */
 export const removeMappingSource = async (
-  id: string,
+  sourceId: string,
   options?: Parameters<typeof generatedFetch>[1],
 ): Promise<void> => {
-  return generatedFetch<void>(getRemoveMappingSourceUrl(id), {
+  return generatedFetch<void>(getRemoveMappingSourceUrl(sourceId), {
     ...options,
     method: "DELETE",
   });
 };
 
-export const getCheckMappingSourceUrl = (id: string) => {
-  return `/api/v1/mappings/sources/${encodeURIComponent(String(id))}/check`;
+export const getCheckMappingSourceUrl = (sourceId: string) => {
+  return `/api/v1/mappings/sources/${encodeURIComponent(String(sourceId))}/check`;
 };
 
 /**
  * @summary Look for new mappings
  */
-export const checkMappingSource = async (id: string, options?: Parameters<typeof generatedFetch>[1]): Promise<void> => {
-  return generatedFetch<void>(getCheckMappingSourceUrl(id), {
+export const checkMappingSource = async (
+  sourceId: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<void> => {
+  return generatedFetch<void>(getCheckMappingSourceUrl(sourceId), {
     ...options,
     method: "POST",
   });
