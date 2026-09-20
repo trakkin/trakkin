@@ -1,3 +1,4 @@
+pub mod diagnostics;
 mod entrypoint;
 pub mod host;
 mod workers;

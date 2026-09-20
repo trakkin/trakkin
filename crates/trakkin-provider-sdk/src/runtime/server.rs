@@ -11,9 +11,17 @@ use super::{InvalidLaunchToken, LaunchToken};
 use crate::{
     bootstrap::*,
     control::{ProviderControl, Service},
-    library::{self, LibraryProvider, library_service_server::LibraryServiceServer},
-    wire::trakkin::control::v1::control_service_server::ControlServiceServer,
+    library::{
+        self, LibraryProvider,
+        library_service_server::{self, LibraryServiceServer},
+    },
+    wire::trakkin::control::v1::control_service_server::{self, ControlServiceServer},
 };
+
+const SERVICES: [&str; 2] = [
+    control_service_server::SERVICE_NAME,
+    library_service_server::SERVICE_NAME,
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServeError {
@@ -25,6 +33,19 @@ pub enum ServeError {
     Io(#[from] io::Error),
     #[error("provider gRPC server failed: {0}")]
     Transport(#[from] tonic::transport::Error),
+}
+
+fn rpc_route(path: &str) -> (&'static str, &str) {
+    SERVICES
+        .into_iter()
+        .find_map(|service| {
+            let method = path
+                .strip_prefix('/')?
+                .strip_prefix(service)?
+                .strip_prefix('/')?;
+            (!method.is_empty() && !method.contains('/')).then_some((service, method))
+        })
+        .unwrap_or(("Unknown", "Unknown"))
 }
 
 pub async fn serve_provider<T, W>(
@@ -52,6 +73,15 @@ where
     let authenticate = token.interceptor();
 
     Server::builder()
+        .trace_fn(|request| {
+            let (service, method) = rpc_route(request.uri().path());
+            tracing::info_span!(
+                "provider.rpc",
+                rpc.system = "grpc",
+                rpc.service = service,
+                rpc.method = method
+            )
+        })
         .add_service(InterceptedService::new(
             ControlServiceServer::new(Service::new(Arc::clone(&provider))),
             authenticate.clone(),
@@ -66,4 +96,38 @@ where
         .await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rpc_routes_are_scoped_to_provider_services() {
+        for (path, route) in [
+            (
+                "/trakkin.control.v1.ControlService/OpenConnection",
+                ("trakkin.control.v1.ControlService", "OpenConnection"),
+            ),
+            (
+                "/trakkin.control.v1.ControlService/FutureMethod",
+                ("trakkin.control.v1.ControlService", "FutureMethod"),
+            ),
+            ("/arbitrary/service/secret-value", ("Unknown", "Unknown")),
+            (
+                "/trakkin.control.v1.ControlService/Nested/Method",
+                ("Unknown", "Unknown"),
+            ),
+            (
+                "/trakkin.control.v1.ControlService/",
+                ("Unknown", "Unknown"),
+            ),
+            (
+                "/trakkin.control.v1.ControlServiceX/OpenConnection",
+                ("Unknown", "Unknown"),
+            ),
+        ] {
+            assert_eq!(rpc_route(path), route, "{path}");
+        }
+    }
 }

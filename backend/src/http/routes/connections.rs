@@ -366,7 +366,11 @@ pub(super) async fn start_source_discovery(
             state
                 .application
                 .discovery
-                .enqueue(path.connection_id, crate::random_uuid()?)
+                .enqueue(
+                    path.connection_id,
+                    crate::random_uuid()?,
+                    crate::runtime::diagnostics::request_id(),
+                )
                 .await?,
         ),
     ))

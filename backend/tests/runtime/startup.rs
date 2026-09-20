@@ -31,7 +31,10 @@ async fn startup_fails_interrupted_discovery() {
         .execute(&database.pool())
         .await
         .unwrap();
-        store.enqueue(connection, Uuid::new_v4()).await.unwrap();
+        store
+            .enqueue(connection, Uuid::new_v4(), None)
+            .await
+            .unwrap();
     }
     store.claim().await.unwrap().unwrap();
     database.shutdown().await.unwrap();

@@ -179,6 +179,7 @@ pub(crate) fn provider_error(error: crate::adapters::provider::library::Error) -
         error::IntoApplicationError,
     };
     match error {
+        Error::Random(error) => error.into(),
         Error::Call(ClientError::Provider(failure)) => failure.into_application_error(),
         Error::Call(ClientError::Transport(status)) => {
             AdapterProcessError::Rpc(status).into_application_error()

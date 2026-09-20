@@ -30,9 +30,12 @@ async fn requests_coalesce_and_claims_are_exclusive() {
         .await
         .unwrap();
     }
-    let first = store.enqueue(a, Uuid::new_v4()).await.unwrap();
-    assert_eq!(store.enqueue(a, Uuid::new_v4()).await.unwrap().id, first.id);
-    let second = store.enqueue(b, Uuid::new_v4()).await.unwrap();
+    let first = store.enqueue(a, Uuid::new_v4(), None).await.unwrap();
+    assert_eq!(
+        store.enqueue(a, Uuid::new_v4(), None).await.unwrap().id,
+        first.id
+    );
+    let second = store.enqueue(b, Uuid::new_v4(), None).await.unwrap();
     let (one, two) = tokio::join!(store.claim(), store.claim());
     assert_ne!(one.unwrap().unwrap().id, two.unwrap().unwrap().id);
     assert!(store.claim().await.unwrap().is_none());
@@ -46,7 +49,42 @@ async fn requests_coalesce_and_claims_are_exclusive() {
     let failed = latest(b).await;
     assert_eq!(failed.status, "failed");
     assert_eq!(failed.error.as_deref(), Some("safe provider failure"));
-    let replacement = store.enqueue(a, Uuid::new_v4()).await.unwrap();
+    let replacement = store.enqueue(a, Uuid::new_v4(), None).await.unwrap();
     assert_ne!(replacement.id, first.id);
+    database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn discovery_preserves_request_provenance() {
+    let directory = tempdir().unwrap();
+    let database = DatabaseRuntime::start(directory.path()).await.unwrap();
+    let connection = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO connections (
+    id, provider_id, display_name, status, created_at, updated_at
+) VALUES (
+    $1,
+    'fixture',
+    'Fixture',
+    'pending',
+    CURRENT_TIMESTAMP,
+    CURRENT_TIMESTAMP
+)
+",
+    )
+    .bind(connection)
+    .execute(&database.pool())
+    .await
+    .unwrap();
+    let store = ConnectionDiscoveryStore::new(database.pool());
+    let request = Uuid::new_v4();
+    store
+        .enqueue(connection, Uuid::new_v4(), Some(request))
+        .await
+        .unwrap();
+    assert_eq!(
+        store.claim().await.unwrap().unwrap().request_id,
+        Some(request)
+    );
     database.shutdown().await.unwrap();
 }

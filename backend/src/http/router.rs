@@ -26,6 +26,8 @@ pub fn router(application: Arc<Application>) -> Router {
             )
         })
         .layer(middleware::from_fn(no_store))
+        .layer(super::diagnostics::layer())
+        .layer(middleware::from_fn(super::diagnostics::correlate))
         .with_state(http_state)
 }
 

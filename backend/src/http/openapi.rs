@@ -24,7 +24,10 @@ use crate::{
 
 #[derive(OpenApi)]
 #[openapi(
-    info(title = "Trakkin API"),
+    info(
+        title = "Trakkin API",
+        description = "Use the `X-Request-ID` response header to find a failed request in the server log."
+    ),
     paths(
         connections::list_connections,
         connections::create_connection,

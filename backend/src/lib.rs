@@ -7,6 +7,8 @@ pub mod models;
 pub mod runtime;
 pub mod services;
 pub mod storage;
+#[cfg(test)]
+pub(crate) mod testing;
 pub mod workers;
 
 #[derive(Clone)]

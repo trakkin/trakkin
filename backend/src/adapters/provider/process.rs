@@ -1,50 +1,107 @@
 use std::{path::Path, process::Stdio, time::Duration};
 
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{Child, Command},
+    task::JoinHandle,
     time::timeout,
 };
-use tonic::transport::Endpoint;
 use trakkin_provider_sdk::{
     BOOTSTRAP_VERSION, LaunchRequest, LaunchToken, MAXIMUM_BOOTSTRAP_MESSAGE_BYTES,
     control::Client as ControlClient, library::Client as LibraryClient, parse_ready_message,
 };
 
-use super::AdapterProcessError;
+use super::{
+    AdapterProcessError,
+    transport::{self, ProviderChannel},
+};
 use crate::adapters::contract::LaunchAdapter;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(5);
 const RPC_TIMEOUT: Duration = Duration::from_secs(5);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+const MAXIMUM_PROVIDER_LOG_LINE_BYTES: usize = 64 * 1024;
 
 pub(super) struct ProviderProcess {
     child: Child,
-    control: ControlClient,
-    library: LibraryClient,
+    control: ControlClient<ProviderChannel>,
+    library: LibraryClient<ProviderChannel>,
+    provider_id: String,
+    process_instance_id: String,
+    stderr_task: ProviderStderrTask,
 }
 
+struct ProviderStderrTask(JoinHandle<()>);
+
 impl ProviderProcess {
+    #[tracing::instrument(
+        name = "provider.launch",
+        skip_all,
+        fields(
+            provider.id = %command.provider_id,
+            process.instance.id = %command.process_instance_id
+        )
+    )]
     pub(super) async fn launch(
         command: LaunchAdapter,
         executable: &Path,
     ) -> Result<Self, AdapterProcessError> {
-        validate_process_instance_id(&command.process_instance_id)?;
+        if let Err(error) = validate_process_instance_id(&command.process_instance_id) {
+            tracing::warn!(
+                launch.stage = "validate",
+                error.message = %error,
+                "provider launch failed"
+            );
+            return Err(error);
+        }
+        let launch_token = generate_launch_token().inspect_err(|error| {
+            tracing::warn!(
+                launch.stage = "launch_token",
+                error.message = %error,
+                "provider launch failed"
+            );
+        })?;
         let launch = LaunchRequest {
             bootstrap_version: BOOTSTRAP_VERSION,
             process_instance_id: command.process_instance_id,
             bind_address: "127.0.0.1:0".to_owned(),
-            launch_token: generate_launch_token()?,
+            launch_token,
         };
-        let mut child = spawn_child(executable)?;
-        let (control, library) = match initialize_child(&mut child, &launch).await {
+        let mut child = match spawn_child(executable) {
+            Ok(child) => child,
+            Err(error) => {
+                tracing::warn!(
+                    launch.stage = "spawn",
+                    error.message = %error,
+                    "provider launch failed"
+                );
+                return Err(error);
+            }
+        };
+        let Some(stderr) = child.stderr.take() else {
+            tracing::warn!(launch.stage = "stderr_pipe", "provider launch failed");
+            return Err(AdapterProcessError::MissingChildPipe("stderr"));
+        };
+        let stderr_task = ProviderStderrTask(tokio::spawn(forward_provider_stderr(
+            stderr,
+            command.provider_id.clone(),
+            launch.process_instance_id.clone(),
+        )));
+        let initialized = initialize_child(&mut child, &launch, &command.provider_id).await;
+        let (control, library) = match initialized {
             Ok(initialized) => initialized,
             Err(error) => {
+                tracing::warn!(
+                    launch.stage = "initialize",
+                    error.message = %error,
+                    "provider launch failed"
+                );
                 let _ = force_stop(&mut child, SHUTDOWN_TIMEOUT)
                     .await
                     .inspect_err(|error| {
                         tracing::warn!(%error, "provider cleanup after launch failure failed");
                     });
+                stderr_task.finish(SHUTDOWN_TIMEOUT).await;
                 return Err(error);
             }
         };
@@ -52,23 +109,38 @@ impl ProviderProcess {
             child,
             control,
             library,
+            provider_id: command.provider_id,
+            process_instance_id: launch.process_instance_id,
+            stderr_task,
         })
     }
 
-    pub(super) fn client(&mut self) -> &mut ControlClient {
+    pub(super) fn client(&mut self) -> &mut ControlClient<ProviderChannel> {
         &mut self.control
     }
 
-    pub(super) fn control_client(&self) -> ControlClient {
+    pub(super) fn control_client(&self) -> ControlClient<ProviderChannel> {
         self.control.clone()
     }
 
-    pub(super) fn library_client(&self) -> LibraryClient {
+    pub(super) fn library_client(&self) -> LibraryClient<ProviderChannel> {
         self.library.clone()
     }
 
+    #[tracing::instrument(
+        name = "provider.retire",
+        skip_all,
+        fields(
+            provider.id = %self.provider_id,
+            process.instance.id = %self.process_instance_id
+        )
+    )]
     pub(super) async fn retire(mut self) -> Result<(), AdapterProcessError> {
-        force_stop(&mut self.child, SHUTDOWN_TIMEOUT).await
+        let stopped = force_stop(&mut self.child, SHUTDOWN_TIMEOUT).await;
+        self.stderr_task.finish(SHUTDOWN_TIMEOUT).await;
+        stopped?;
+        tracing::info!("provider retired");
+        Ok(())
     }
 }
 
@@ -84,7 +156,14 @@ pub(super) fn validate_process_instance_id(
 async fn initialize_child(
     child: &mut Child,
     launch: &LaunchRequest,
-) -> Result<(ControlClient, LibraryClient), AdapterProcessError> {
+    provider_id: &str,
+) -> Result<
+    (
+        ControlClient<ProviderChannel>,
+        LibraryClient<ProviderChannel>,
+    ),
+    AdapterProcessError,
+> {
     let mut stdin = child
         .stdin
         .take()
@@ -112,12 +191,13 @@ async fn initialize_child(
     }
     let (_, address) = parse_ready_message(line.as_bytes(), launch)
         .map_err(|_| AdapterProcessError::InvalidReadyMessage)?;
-    let channel = timeout(
+    let channel = transport::connect(
+        address,
         RPC_TIMEOUT,
-        Endpoint::new(format!("http://{address}"))?.connect(),
+        provider_id,
+        &launch.process_instance_id,
     )
-    .await
-    .map_err(|_| AdapterProcessError::RpcTimeout("connect"))??;
+    .await?;
     let token = LaunchToken::new(&launch.launch_token)
         .map_err(|_| AdapterProcessError::InvalidLaunchToken)?;
     let control = ControlClient::new(channel.clone(), token.clone(), RPC_TIMEOUT)
@@ -131,8 +211,82 @@ fn spawn_child(executable: &Path) -> Result<Child, AdapterProcessError> {
     Ok(Command::new(executable)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()?)
+}
+
+async fn forward_provider_stderr(
+    stderr: impl AsyncRead + Unpin,
+    provider_id: String,
+    process_instance_id: String,
+) {
+    let mut diagnostics =
+        super::diagnostics::ProviderDiagnostics::new(&provider_id, &process_instance_id);
+    let mut stderr = BufReader::new(stderr);
+    let mut line = Vec::new();
+    let mut oversized = false;
+    loop {
+        let available = match stderr.fill_buf().await {
+            Ok(available) => available,
+            Err(error) => {
+                tracing::event!(
+                    target: "trakkin::provider",
+                    tracing::Level::WARN,
+                    provider.id = %provider_id,
+                    process.instance.id = %process_instance_id,
+                    error.message = %error,
+                    "could not read provider stderr"
+                );
+                break;
+            }
+        };
+        if available.is_empty() {
+            if oversized {
+                diagnostics.omit_oversized(MAXIMUM_PROVIDER_LOG_LINE_BYTES + 1);
+            } else if !line.is_empty() {
+                diagnostics.record(&line);
+            }
+            break;
+        }
+        let newline = available.iter().position(|byte| *byte == b'\n');
+        let segment_length = newline.unwrap_or(available.len());
+        if !oversized {
+            if line.len().saturating_add(segment_length) > MAXIMUM_PROVIDER_LOG_LINE_BYTES {
+                oversized = true;
+                line.clear();
+            } else {
+                line.extend_from_slice(&available[..segment_length]);
+            }
+        }
+        let consumed = newline.map_or(segment_length, |position| position + 1);
+        stderr.consume(consumed);
+        if newline.is_some() {
+            if oversized {
+                diagnostics.omit_oversized(MAXIMUM_PROVIDER_LOG_LINE_BYTES + 1);
+            } else {
+                diagnostics.record(&line);
+            }
+            line.clear();
+            oversized = false;
+        }
+    }
+    diagnostics.finish();
+}
+
+impl ProviderStderrTask {
+    async fn finish(mut self, deadline: Duration) {
+        if timeout(deadline, &mut self.0).await.is_err() {
+            self.0.abort();
+            let _ = (&mut self.0).await;
+        }
+    }
+}
+
+impl Drop for ProviderStderrTask {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 fn generate_launch_token() -> Result<String, AdapterProcessError> {
@@ -150,9 +304,35 @@ async fn force_stop(child: &mut Child, deadline: Duration) -> Result<(), Adapter
 
 #[cfg(test)]
 mod tests {
-    use tonic::transport::Channel;
+    use std::{
+        io::{self, Write},
+        sync::{Arc, Mutex},
+    };
 
-    use super::*;
+    use tonic::transport::Channel;
+    use tracing_subscriber::fmt::MakeWriter;
+    use trakkin_provider_sdk::control::ClientError;
+
+    use super::{super::transport::instrument_channel, *};
+
+    #[derive(Clone, Default)]
+    struct CapturedOutput(Arc<Mutex<Vec<u8>>>);
+
+    #[tokio::test]
+    async fn dropping_stderr_forwarder_aborts_its_task() {
+        let (owned, released) = tokio::sync::oneshot::channel::<()>();
+        let forwarding = ProviderStderrTask(tokio::spawn(async move {
+            std::future::pending::<()>().await;
+            drop(owned);
+        }));
+        drop(forwarding);
+        assert!(
+            timeout(Duration::from_secs(1), released)
+                .await
+                .unwrap()
+                .is_err()
+        );
+    }
 
     #[tokio::test]
     #[cfg(unix)]
@@ -169,6 +349,99 @@ mod tests {
             .unwrap();
         assert!(child.id().is_none());
         assert!(!child.wait().await.unwrap().success());
+    }
+
+    #[tokio::test]
+    async fn grpc_transport_logs_failures_reported_in_stream_trailers() {
+        use axum::{Router, body::Body, routing::post};
+        use http_body_util::{BodyExt, Full};
+        use tonic::codegen::Bytes;
+        use tracing::instrument::WithSubscriber;
+
+        let output = CapturedOutput::default();
+        let subscriber = tracing_subscriber::fmt()
+            .json()
+            .with_writer(output.clone())
+            .finish();
+        let router = Router::new().route(
+            "/trakkin.control.v1.ControlService/DescribeConnection",
+            post(|| async {
+                let mut trailers = axum::http::HeaderMap::new();
+                trailers.insert("grpc-status", "14".parse().unwrap());
+                trailers.insert("grpc-message", "upstream unavailable".parse().unwrap());
+                let body = Full::new(Bytes::new()).with_trailers(async move { Some(Ok(trailers)) });
+                axum::http::Response::builder()
+                    .header("content-type", "application/grpc")
+                    .body(Body::new(body))
+                    .unwrap()
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        async {
+            let channel = Channel::from_shared(format!("http://{address}"))
+                .unwrap()
+                .connect()
+                .await
+                .unwrap();
+            let mut client = ControlClient::new(
+                instrument_channel(channel, "fixture", "trailer-test"),
+                LaunchToken::new("identity").unwrap(),
+                Duration::from_secs(2),
+            ).unwrap();
+            assert!(matches!(
+                client.describe_connection().await,
+                Err(ClientError::Transport(status))
+                    if status.code() == tonic::Code::Unavailable && status.message() == "upstream unavailable"
+            ));
+        }
+        .with_subscriber(crate::testing::capture(subscriber))
+        .await;
+        let records = output.records();
+        let failure = records
+            .iter()
+            .find(|record| record["fields"]["event.name"] == "provider.rpc_failed")
+            .unwrap();
+        assert_eq!(failure["span"]["provider.id"], "fixture");
+        assert_eq!(failure["span"]["process.instance.id"], "trailer-test");
+        server.abort();
+    }
+
+    impl CapturedOutput {
+        fn records(&self) -> Vec<serde_json::Value> {
+            let output = self.0.lock().expect("captured output lock is available");
+            String::from_utf8(output.clone())
+                .expect("captured tracing output is UTF-8")
+                .lines()
+                .map(|line| serde_json::from_str(line).expect("captured tracing record is JSON"))
+                .collect()
+        }
+    }
+
+    struct CapturedWriter(CapturedOutput);
+
+    impl Write for CapturedWriter {
+        fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+            self.0
+                .0
+                .lock()
+                .expect("captured output lock is available")
+                .extend_from_slice(buffer);
+            Ok(buffer.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'writer> MakeWriter<'writer> for CapturedOutput {
+        type Writer = CapturedWriter;
+
+        fn make_writer(&'writer self) -> Self::Writer {
+            CapturedWriter(self.clone())
+        }
     }
 
     #[tokio::test]
@@ -202,5 +475,119 @@ mod tests {
             "{error:?}"
         );
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn provider_stderr_preserves_structured_and_text_errors_and_bounds_lines() {
+        let output = CapturedOutput::default();
+        let subscriber = tracing_subscriber::fmt()
+            .json()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::DEBUG)
+            .with_writer(output.clone())
+            .finish();
+        let _subscriber = tracing::dispatcher::set_default(&crate::testing::capture(subscriber));
+        let (mut writer, reader) = tokio::io::duplex(64);
+        let forwarder = forward_provider_stderr(
+            reader,
+            "dev.trakkin.fixture".to_owned(),
+            "process-1".to_owned(),
+        );
+        let writer = async move {
+            for _ in 0..3 {
+                writer
+                    .write_all(&vec![b'x'; MAXIMUM_PROVIDER_LOG_LINE_BYTES + 1])
+                    .await?;
+                writer.write_all(b"\n").await?;
+            }
+            writer.write_all(&[0xff, b'\n']).await?;
+            writer.write_all(b"\r\n   \n").await?;
+            writer
+                .write_all(b"private unstructured traceback\r\n")
+                .await?;
+            writer.write_all(b"{\"level\":\"INFO\",\"fields\":{\"message\":\"Found libraries\",\"source_count\":3}}\n").await?;
+            writer.write_all(b"{\"level\":\"ERROR\",\"target\":\"provider::library\",\"fields\":{\"message\":\"Read failed\",\"event.name\":\"request_failed\",\"provider.operation\":\"Library\",\"request.id\":\"9be1619b-3c19-4941-b338-02326a266856\",\"failure.code\":\"rate_limited\",\"error.message\":\"upstream response details\"}}\n").await?;
+            writer.write_all(b"{\"level\":\"WARNING\",\"msg\":\"Go-style warning\",\"request.id\":\"worker-17\",\"provider.id\":\"not-the-host-identity\",\"attempt\":2}\n").await?;
+            writer
+                .write_all(b"{\"level\":30,\"message\":\"Numeric level\",\"fields\":\"opaque\"}\n")
+                .await?;
+            writer.write_all(b"{not valid JSON}\n").await?;
+            writer.shutdown().await
+        };
+
+        let (writer, ()) = timeout(Duration::from_secs(1), async {
+            tokio::join!(writer, forwarder)
+        })
+        .await
+        .expect("provider stderr writer and forwarder do not block");
+        writer.expect("provider stderr remains writable after malformed lines");
+
+        let records = output.records();
+        assert_eq!(
+            records
+                .iter()
+                .filter(|record| record["level"] == "WARN")
+                .count(),
+            7
+        );
+        let summary = records
+            .iter()
+            .find(|record| record["fields"]["event.name"] == "provider.diagnostics_omitted")
+            .unwrap();
+        assert_eq!(summary["fields"]["diagnostic.oversized"], 3);
+        let diagnostics = records
+            .iter()
+            .filter(|record| record["fields"]["event.name"] == "provider.stderr")
+            .collect::<Vec<_>>();
+        assert_eq!(diagnostics.len(), 7);
+        assert_eq!(
+            diagnostics[1]["fields"]["message"],
+            "private unstructured traceback"
+        );
+        assert_eq!(diagnostics[2]["level"], "INFO");
+        assert_eq!(diagnostics[2]["fields"]["message"], "Found libraries");
+        let structured: serde_json::Value = serde_json::from_str(
+            diagnostics[2]["fields"]["provider.context"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(structured["fields"]["source_count"], 3);
+        assert_eq!(diagnostics[3]["level"], "ERROR");
+        let fields = &diagnostics[3]["fields"];
+        assert_eq!(fields["provider.target"], "provider::library");
+        assert_eq!(fields["provider.event"], "request_failed");
+        assert_eq!(fields["provider.operation"], "Library");
+        assert_eq!(fields["failure.code"], "rate_limited");
+        assert_eq!(
+            fields["provider.request.id"],
+            "9be1619b-3c19-4941-b338-02326a266856"
+        );
+        assert!(
+            diagnostics[3]["fields"]["provider.context"]
+                .as_str()
+                .unwrap()
+                .contains("upstream response details")
+        );
+        let warning = &diagnostics[4]["fields"];
+        assert_eq!(warning["message"], "Go-style warning");
+        assert_eq!(warning["provider.request.id"], "worker-17");
+        let extra: serde_json::Value =
+            serde_json::from_str(warning["provider.context"].as_str().unwrap()).unwrap();
+        assert_eq!(extra["attempt"], 2);
+        assert_eq!(extra["provider.id"], "not-the-host-identity");
+        assert!(extra.get("msg").is_none());
+        let numeric = &diagnostics[5];
+        assert_eq!(numeric["level"], "WARN");
+        let extra: serde_json::Value =
+            serde_json::from_str(numeric["fields"]["provider.context"].as_str().unwrap()).unwrap();
+        assert_eq!(extra["level"], 30);
+        assert_eq!(extra["fields"], "opaque");
+        assert_eq!(diagnostics[6]["fields"]["message"], "{not valid JSON}");
+        assert!(diagnostics[6]["fields"].get("provider.context").is_none());
+        for record in diagnostics {
+            assert_eq!(record["fields"]["provider.id"], "dev.trakkin.fixture");
+            assert_eq!(record["fields"]["process.instance.id"], "process-1");
+        }
     }
 }

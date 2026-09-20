@@ -26,7 +26,11 @@ where
         let Some(job) = self.store.claim().await? else {
             return Ok(false);
         };
-        async {
+        let span = tracing::info_span!("connection.discovery", discovery.id=%job.id, connection.id=%job.connection_id, request.id=tracing::field::Empty);
+        if let Some(id) = job.request_id {
+            span.record("request.id", id.to_string());
+        }
+        crate::runtime::diagnostics::with_request_id(job.request_id, async {
             let Ok(transition) = self.coordinator.transition(job.connection_id).await else {
                 return Ok(false);
             };
@@ -46,8 +50,8 @@ where
             }
             tracing::info!(succeeded = error.is_none(), "source discovery completed");
             Ok(true)
-        }
-        .instrument(tracing::info_span!("connection.discovery", discovery.id=%job.id, connection.id=%job.connection_id))
+        })
+        .instrument(span)
         .await
     }
 }

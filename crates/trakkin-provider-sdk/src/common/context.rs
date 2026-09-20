@@ -5,12 +5,16 @@ crate::codec::model! {
 
     #[derive(Default)]
     pub struct Context {
+        pub request_id: String => same,
         pub deadline_milliseconds: i64 => timestamp as deadline,
     }
 }
 
 impl Context {
-    pub fn with_timeout(timeout: std::time::Duration) -> Result<Self, Failure> {
+    pub fn with_timeout(
+        request_id: impl Into<String>,
+        timeout: std::time::Duration,
+    ) -> Result<Self, Failure> {
         if timeout.is_zero() || !timeout.subsec_nanos().is_multiple_of(1_000_000) {
             return Err(Failure::invalid(
                 "timeout must be a positive whole number of milliseconds",
@@ -22,6 +26,7 @@ impl Context {
             .checked_add(milliseconds)
             .ok_or_else(|| Failure::invalid("deadline is out of range"))?;
         let context = Self {
+            request_id: request_id.into(),
             deadline_milliseconds,
         };
         context.validate()?;
@@ -37,8 +42,10 @@ impl Context {
         let milliseconds = self
             .deadline_milliseconds
             .saturating_sub(now_milliseconds());
-        if milliseconds <= 0 {
-            return Err(Failure::invalid("expired deadline"));
+        if self.request_id.is_empty() || self.request_id.len() > 128 || milliseconds <= 0 {
+            return Err(Failure::invalid(
+                "missing request identity or expired deadline",
+            ));
         }
         Ok(std::time::Duration::from_millis(milliseconds as u64))
     }
@@ -53,7 +60,7 @@ mod tests {
     #[test]
     fn timeout_contexts_validate_units_limits_and_expiry() {
         let timeout = Duration::from_secs(60);
-        let context = Context::with_timeout(timeout).unwrap();
+        let context = Context::with_timeout("request", timeout).unwrap();
         let remaining = context.remaining().unwrap();
         assert!(remaining > Duration::ZERO && remaining <= timeout);
         for timeout in [
@@ -62,14 +69,19 @@ mod tests {
             Duration::from_nanos(1_000_001),
             Duration::MAX,
         ] {
-            assert!(Context::with_timeout(timeout).is_err());
+            assert!(Context::with_timeout("request", timeout).is_err());
+        }
+        for id in [String::new(), "é".repeat(65)] {
+            assert!(Context::with_timeout(id, Duration::from_secs(60)).is_err());
         }
         let expired = Context {
+            request_id: "request".into(),
             deadline_milliseconds: 0,
         };
         assert!(expired.remaining().is_err());
         let out_of_range = Context {
             deadline_milliseconds: i64::MAX,
+            ..context
         };
         assert!(out_of_range.remaining().is_err());
     }

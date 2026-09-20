@@ -26,6 +26,9 @@ pub struct ConnectionDiscovery {
     #[serde(with = "time::serde::timestamp::milliseconds::option")]
     #[schema(value_type = Option<i64>)]
     pub finished_at: Option<OffsetDateTime>,
+    #[serde(skip)]
+    #[schema(ignore)]
+    pub request_id: Option<Uuid>,
 }
 
 #[derive(Clone)]
@@ -50,6 +53,7 @@ impl ConnectionDiscoveryStore {
         &self,
         connection: Uuid,
         id: Uuid,
+        request_id: Option<Uuid>,
     ) -> Result<ConnectionDiscovery, DiscoveryError> {
         let mut tx = self.pool.begin().await?;
         let exists = sqlx::query_scalar::<_, Uuid>(
@@ -67,9 +71,9 @@ FOR UPDATE
         }
         let job = sqlx::query_as(
             "INSERT INTO connection_discoveries (
-    connection_id, id, status
+    connection_id, id, request_id, status
 )
-VALUES ($1, $2, 'queued')
+VALUES ($1, $2, $3, 'queued')
 ON CONFLICT (connection_id) DO UPDATE
     SET
         id = excluded.id,
@@ -77,13 +81,15 @@ ON CONFLICT (connection_id) DO UPDATE
         error = NULL,
         created_at = excluded.created_at,
         started_at = NULL,
-        finished_at = NULL
+        finished_at = NULL,
+        request_id = excluded.request_id
     WHERE connection_discoveries.terminal
 RETURNING *
 ",
         )
         .bind(connection)
         .bind(id)
+        .bind(request_id)
         .fetch_optional(&mut *tx)
         .await?;
         let job = match job {

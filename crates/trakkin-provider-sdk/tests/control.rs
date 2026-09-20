@@ -381,7 +381,10 @@ async fn library_reads_share_the_provider_connection() {
         TIMEOUT,
     );
     let source = Key::new("fixture", "source");
-    let page = client.list_items(source.clone(), None, 20).await.unwrap();
+    let page = client
+        .list_items(source.clone(), "list", None, 20)
+        .await
+        .unwrap();
     assert!(page.complete);
     assert_eq!(
         page.items[0].addresses,
@@ -389,7 +392,7 @@ async fn library_reads_share_the_provider_connection() {
     );
     assert!(page.items[0].state.as_ref().unwrap().tracked);
     assert!(matches!(
-        client.list_items(source, None, 0).await,
+        client.list_items(source, "invalid", None, 0).await,
         Err(library::ClientError::Provider(error)) if error.kind == FailureKind::InvalidInput
     ));
 }
@@ -413,11 +416,11 @@ async fn library_rejects_duplicate_write_fields_and_missing_results() {
         ..Default::default()
     };
     assert!(matches!(
-        client.write(source.clone(), vec![write("chapter")]).await,
+        client.write(source.clone(), "duplicate", vec![write("chapter")]).await,
         Err(library::ClientError::Provider(error)) if error.kind == FailureKind::InvalidInput
     ));
     assert!(matches!(
-        client.write(source, vec![write("volume")]).await,
+        client.write(source, "distinct", vec![write("volume")]).await,
         Err(library::ClientError::Provider(error)) if error.kind == FailureKind::InvalidData
     ));
 }

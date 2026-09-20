@@ -70,7 +70,7 @@ async fn malicious_get_replies_cannot_become_absences() {
         );
         assert!(matches!(
             client
-                .get_items(source(), vec!["a".into(), "b".into()])
+                .get_items(source(), "probe", vec!["a".into(), "b".into()])
                 .await,
             Err(ClientError::Provider(Failure {
                 kind: FailureKind::InvalidData,
@@ -110,7 +110,11 @@ async fn partial_batch_keeps_only_unique_confirmations() {
             ..Default::default()
         })
         .collect();
-    let results = client.write(source(), writes).await.unwrap().results;
+    let results = client
+        .write(source(), "dispatch", writes)
+        .await
+        .unwrap()
+        .results;
     assert_eq!(results.len(), 3);
     assert_eq!(results[0], WriteResult::applied(item("a")));
     for (result, key) in results[1..].iter().zip(["b", "c"]) {

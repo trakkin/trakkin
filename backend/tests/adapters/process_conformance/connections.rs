@@ -72,7 +72,10 @@ pub(super) async fn exercise_connection() {
         ConnectionCoordinator::new(repository.clone(), launcher, sessions.clone()),
     );
     let discover = || async {
-        discovery.enqueue(connection, Uuid::new_v4()).await.unwrap();
+        discovery
+            .enqueue(connection, Uuid::new_v4(), None)
+            .await
+            .unwrap();
         assert!(worker.cycle().await.unwrap());
         assert_eq!(sessions.len(), 1);
         assert_eq!(

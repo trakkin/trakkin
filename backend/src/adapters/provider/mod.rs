@@ -1,7 +1,9 @@
+mod diagnostics;
 mod error;
 pub mod library;
 mod process;
 mod session;
+mod transport;
 
 pub use error::AdapterProcessError;
 pub use session::{AdapterProcess, ProviderLibraryClient};

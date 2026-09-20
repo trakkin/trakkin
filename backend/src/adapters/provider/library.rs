@@ -49,6 +49,8 @@ pub enum WriteOutcome {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error(transparent)]
+    Random(#[from] getrandom::Error),
     #[error("provider call failed: {0}")]
     Call(#[from] wire::ClientError),
     #[error("provider session unavailable: {0}")]
@@ -123,7 +125,9 @@ impl Gateway for ProcessGateway {
         limit: u32,
     ) -> Result<ItemPage, Error> {
         let (_access, mut client) = self.admit(target).await?;
-        let page = client.list_items(key(target), cursor, limit).await?;
+        let page = client
+            .list_items(key(target), request_id()?, cursor, limit)
+            .await?;
         Ok(ItemPage {
             items: page.items.into_iter().map(item).collect::<Result<_, _>>()?,
             cursor: page.cursor,
@@ -139,7 +143,12 @@ impl Gateway for ProcessGateway {
         let (_access, mut client) = self.admit(target).await?;
         let mut results = Vec::new();
         for batch in keys.chunks(4) {
-            results.extend(client.get_items(key(target), batch.to_vec()).await?.items);
+            results.extend(
+                client
+                    .get_items(key(target), request_id()?, batch.to_vec())
+                    .await?
+                    .items,
+            );
         }
         results
             .into_iter()
@@ -164,7 +173,7 @@ impl Gateway for ProcessGateway {
 
     async fn describe(&self, target: &SourceTarget) -> Result<Profile, Error> {
         let (_access, mut client) = self.admit(target).await?;
-        let profile = client.describe(key(target)).await?;
+        let profile = client.describe(key(target), request_id()?).await?;
         Ok(Profile {
             capability_profiles: profile
                 .capability_profiles
@@ -205,7 +214,9 @@ impl Gateway for ProcessGateway {
         references: Vec<String>,
     ) -> Result<Vec<Lookup>, Error> {
         let (_access, mut client) = self.admit(target).await?;
-        let matches = client.lookup(key(target), references).await?;
+        let matches = client
+            .lookup(key(target), request_id()?, references)
+            .await?;
         matches
             .matches
             .into_iter()
@@ -245,7 +256,7 @@ impl Gateway for ProcessGateway {
             })
             .collect();
         let (_access, mut client) = self.admit(target).await?;
-        let batch = client.write(key(target), writes).await?;
+        let batch = client.write(key(target), request_id()?, writes).await?;
         batch
             .results
             .into_iter()
@@ -273,6 +284,10 @@ impl Gateway for ProcessGateway {
 
 fn key(target: &SourceTarget) -> wire::Key {
     wire::Key::new(&target.namespace, &target.key)
+}
+
+fn request_id() -> Result<String, Error> {
+    Ok(crate::random_uuid()?.to_string())
 }
 
 fn item(value: wire::Item) -> Result<Item, Error> {

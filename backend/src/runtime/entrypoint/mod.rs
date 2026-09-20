@@ -6,7 +6,10 @@ use thiserror::Error;
 use tokio::{net::TcpListener, sync::oneshot, time::timeout};
 use tracing::{debug, error, info, warn};
 
-use super::host::{Host, HostError};
+use super::{
+    diagnostics,
+    host::{Host, HostError},
+};
 use crate::http;
 #[cfg(not(feature = "embedded-database"))]
 use crate::storage::database::DatabaseError;
@@ -20,6 +23,8 @@ enum MainError {
     Configuration(#[from] ConfigurationError),
     #[error(transparent)]
     Host(#[from] HostError),
+    #[error("logging initialization failed: {0}")]
+    Logging(#[source] io::Error),
     #[error("HTTP server failed: {0}")]
     Server(#[from] io::Error),
 }
@@ -38,7 +43,7 @@ pub async fn run_from_environment() -> ExitCode {
 
 async fn run() -> Result<(), MainError> {
     let configuration = Configuration::load()?;
-    tracing_subscriber::fmt().with_writer(io::stderr).init();
+    diagnostics::initialize().map_err(MainError::Logging)?;
     let database_mode = if configuration.database_url.is_some() {
         "external"
     } else {
@@ -170,6 +175,7 @@ impl MainError {
         match self {
             Self::Configuration(_) => "configuration",
             Self::Host(_) => "host_runtime",
+            Self::Logging(_) => "logging",
             Self::Server(_) => "http_server",
         }
     }

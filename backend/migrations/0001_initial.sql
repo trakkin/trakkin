@@ -114,6 +114,7 @@ CREATE TABLE connection_discoveries (
         status IN ('succeeded', 'failed')
     ) STORED,
     error TEXT,
+    request_id UUID,
     created_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
     started_at TIMESTAMPTZ,
     finished_at TIMESTAMPTZ,

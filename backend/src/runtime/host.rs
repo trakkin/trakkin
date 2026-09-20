@@ -231,7 +231,7 @@ impl Host {
             let connection_id = connection.connection_id;
             if let Err(error) = self
                 .discovery
-                .enqueue(connection_id, crate::random_uuid()?)
+                .enqueue(connection_id, crate::random_uuid()?, None)
                 .await
             {
                 tracing::warn!(%connection_id, %error, "could not queue connection recovery");
@@ -350,9 +350,15 @@ mod tests {
             .unwrap();
         }
         let discovery = host.discovery().clone();
-        let existing = discovery.enqueue(first, Uuid::new_v4()).await.unwrap();
+        let existing = discovery
+            .enqueue(first, Uuid::new_v4(), None)
+            .await
+            .unwrap();
         for (connection, order) in [(first, 0.0), (unavailable, 1.0), (second, 2.0)] {
-            discovery.enqueue(connection, Uuid::new_v4()).await.unwrap();
+            discovery
+                .enqueue(connection, Uuid::new_v4(), None)
+                .await
+                .unwrap();
             sqlx::query(
                 "UPDATE connection_discoveries SET created_at = to_timestamp($2)
 WHERE connection_id = $1

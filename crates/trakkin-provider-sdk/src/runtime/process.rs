@@ -1,6 +1,6 @@
 use std::{io, process::ExitCode};
 
-use tracing::{error, info};
+use tracing::{Level, error, info};
 
 use super::serve_provider;
 use crate::{
@@ -14,27 +14,31 @@ where
     T: ProviderControl + LibraryProvider,
 {
     tracing_subscriber::fmt()
+        .json()
         .with_ansi(false)
+        .with_max_level(Level::INFO)
         .with_writer(io::stderr)
         .init();
 
     let result = async {
         let launch = read_launch_request(io::stdin().lock()).map_err(|_| "bootstrap")?;
         let provider = create(&launch.process_instance_id).map_err(|_| "client")?;
-        info!("Provider started");
-        serve_provider(&launch, provider, io::stdout())
-            .await
-            .map_err(|_| "serve")
+        info!(event.name = "started", process_instance_id = %launch.process_instance_id, "Provider started");
+        serve_provider(&launch, provider, io::stdout()).await.map_err(|_| "serve")
     }
     .await;
 
     match result {
         Ok(()) => {
-            info!("Provider stopped");
+            info!(event.name = "stopped", "Provider stopped");
             ExitCode::SUCCESS
         }
         Err(stage) => {
-            error!(stage, "Provider stopped with an error");
+            error!(
+                event.name = "failed",
+                provider.stage = stage,
+                "Provider stopped with an error"
+            );
             ExitCode::FAILURE
         }
     }

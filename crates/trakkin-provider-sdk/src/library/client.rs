@@ -28,11 +28,11 @@ pub struct Client<T = Channel> {
 
 macro_rules! method {
     ($method:ident, $request:ident, $response:ident => $output:ty $(, $field:ident: $ty:ty)*; $timeout:ident, $check:expr) => {
-        pub async fn $method(&mut self, source: Key, $($field: $ty),*) -> std::result::Result<$output, ClientError> {
+        pub async fn $method(&mut self, source: Key, request_id: impl Into<String>, $($field: $ty),*) -> std::result::Result<$output, ClientError> {
             use $response::Outcome;
             source.validate()?;
             let check=$check;
-            let context = Context::with_timeout(self.$timeout)?;
+            let context = Context::with_timeout(request_id, self.$timeout)?;
             let mut request = Request::new($request { context: Some(context.into_wire()), source: Some(source), $($field),* });
             self.token.apply(&mut request);
             request.set_timeout(self.$timeout);

@@ -58,7 +58,14 @@ impl AdapterProcessError {
             ClientError::Request(_) => Self::InvalidControlRequest(operation),
             ClientError::Response(_) => Self::InvalidResponse(operation),
             ClientError::Provider(failure) => Self::Adapter(Box::new(failure)),
-            ClientError::Transport(status) if timed_out(&status) => Self::RpcTimeout(operation),
+            ClientError::Transport(status) if timed_out(&status) => {
+                tracing::warn!(
+                    event.name = "provider.rpc_timed_out",
+                    rpc.method = operation,
+                    "Provider RPC timed out"
+                );
+                Self::RpcTimeout(operation)
+            }
             ClientError::Transport(status) => Self::Rpc(status),
         }
     }

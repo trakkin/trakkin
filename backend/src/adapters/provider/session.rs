@@ -11,7 +11,8 @@ pub struct AdapterProcess {
     account_keys: Vec<Key>,
 }
 
-pub type ProviderLibraryClient = trakkin_provider_sdk::library::Client;
+pub type ProviderLibraryClient =
+    trakkin_provider_sdk::library::Client<super::transport::ProviderChannel>;
 
 fn outcome<T>(
     operation: &'static str,
