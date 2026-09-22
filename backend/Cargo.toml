@@ -31,6 +31,10 @@ name = "host_startup"
 path = "tests/runtime/startup.rs"
 
 [[test]]
+name = "library_sync"
+path = "tests/services/library_sync.rs"
+
+[[test]]
 name = "mapping_sources"
 path = "tests/storage/mapping_sources.rs"
 
@@ -41,8 +45,8 @@ harness = false
 required-features = ["embedded-database"]
 
 [[test]]
-name = "wire_replies"
-path = "tests/services/wire_replies.rs"
+name = "sync_queues"
+path = "tests/services/sync_queues.rs"
 
 [dependencies]
 axum = "0.8.9"

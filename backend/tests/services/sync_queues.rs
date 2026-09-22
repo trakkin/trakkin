@@ -1,0 +1,513 @@
+#![cfg(feature = "embedded-database")]
+
+mod episodes;
+#[path = "../support/catalog.rs"]
+mod support;
+#[path = "../support/sync.rs"]
+mod sync;
+mod wire_replies;
+
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
+
+use trakkin::{
+    adapters::provider::library::{
+        Error, Gateway, ItemPage, ItemResult, Lookup, SourceTarget, Write, WriteOutcome,
+    },
+    error::ApplicationErrorCode,
+    models::{
+        catalog::{
+            CapabilityProfile, ContentAddress, Field, FieldProfile, FieldValue, Item, ItemValue,
+            Profile, State,
+        },
+        sync::{PolicySettings, Route},
+    },
+    services::sync::SyncService,
+    storage::{
+        catalog::ScanStatus,
+        database::DatabaseRuntime,
+        policies::Policy,
+        sync::{RunStatus, SyncStoreError, WriteStatus},
+    },
+};
+use trakkin_fixtures::git::GitServer;
+use uuid::Uuid;
+
+const SOURCE: Uuid = support::SOURCE;
+const DESTINATION: Uuid = support::DESTINATION;
+
+#[derive(Default)]
+struct Fixture {
+    progress: Mutex<BTreeMap<String, u32>>,
+    sent: Mutex<Vec<String>>,
+    reads: Mutex<Vec<Vec<String>>>,
+    scan_gap: Mutex<bool>,
+    omit: Mutex<bool>,
+}
+
+struct Harness {
+    _directory: tempfile::TempDir,
+    database: DatabaseRuntime,
+    gateway: Arc<Fixture>,
+    service: SyncService,
+}
+
+#[tonic::async_trait]
+impl Gateway for Fixture {
+    async fn list_items(
+        &self,
+        target: &SourceTarget,
+        _: Option<String>,
+        _: u32,
+    ) -> Result<ItemPage, Error> {
+        let progress = self.progress.lock().unwrap();
+        let gap = target.id == DESTINATION && *self.scan_gap.lock().unwrap();
+        let items = ["10", "20", "30", "40"]
+            .into_iter()
+            .filter(|key| !gap || *key == "10")
+            .map(|key| {
+                item(
+                    key,
+                    if target.id == SOURCE {
+                        5
+                    } else {
+                        progress.get(key).copied().unwrap_or(0)
+                    },
+                )
+            })
+            .collect();
+        Ok(ItemPage {
+            items,
+            cursor: None,
+            complete: true,
+        })
+    }
+
+    async fn get_items(
+        &self,
+        target: &SourceTarget,
+        mut keys: Vec<String>,
+    ) -> Result<BTreeMap<String, ItemResult>, Error> {
+        assert_eq!(target.id, DESTINATION);
+        keys.sort();
+        self.reads.lock().unwrap().push(keys.clone());
+        let progress = self.progress.lock().unwrap();
+        let gap = *self.scan_gap.lock().unwrap();
+        Ok(keys
+            .into_iter()
+            .filter(|key| !*self.omit.lock().unwrap() || key != "20")
+            .map(|key| {
+                let result = match (gap, key.as_str()) {
+                    (true, "20") => ItemResult::Absent,
+                    (true, "30") => ItemResult::Unavailable(
+                        trakkin_provider_sdk::library::Failure::unsupported(),
+                    ),
+                    _ => {
+                        let current = item(&key, progress.get(&key).copied().unwrap_or(0));
+                        ItemResult::Found(Box::new(current))
+                    }
+                };
+                (key, result)
+            })
+            .collect())
+    }
+
+    async fn describe(&self, _: &SourceTarget) -> Result<Profile, Error> {
+        Ok(Profile {
+            identity_namespaces: ["example.tracker".into()].into(),
+            maximum_writes: 1,
+            capability_profiles: vec![CapabilityProfile {
+                id: "anime".into(),
+                creatable: false,
+                fields: vec![FieldProfile {
+                    field: progress(),
+                    writable: true,
+                }],
+            }],
+            ..Default::default()
+        })
+    }
+
+    async fn lookup(&self, _: &SourceTarget, _: Vec<String>) -> Result<Vec<Lookup>, Error> {
+        Ok(Vec::new())
+    }
+
+    async fn write_batch(
+        &self,
+        target: &SourceTarget,
+        writes: Vec<Write>,
+    ) -> Result<BTreeMap<String, WriteOutcome>, Error> {
+        assert_eq!(target.id, DESTINATION);
+        let [write] = writes
+            .try_into()
+            .unwrap_or_else(|_: Vec<_>| panic!("expected one write"));
+        let mut progress = self.progress.lock().unwrap();
+        let count = progress.get(&write.item).copied().unwrap_or_default();
+        if write.expected_revision != Some(format!("rev-{count}")) {
+            let current = item(&write.item, count);
+            return Ok(BTreeMap::from([(
+                write.item,
+                WriteOutcome::Conflicted(Box::new(current)),
+            )]));
+        }
+        let [
+            FieldValue {
+                value: ItemValue::Count(count),
+                ..
+            },
+        ] = write.fields.as_slice()
+        else {
+            panic!("unexpected write")
+        };
+        progress.insert(write.item.clone(), *count);
+        let mut sent = self.sent.lock().unwrap();
+        sent.push(write.item.clone());
+        if sent.len() == 1 {
+            return Err(Error::Admission("Fixture lost the first response".into()));
+        }
+        let observed = item(&write.item, *count);
+        Ok(BTreeMap::from([(
+            write.item,
+            WriteOutcome::Applied(Box::new(observed)),
+        )]))
+    }
+}
+
+impl Harness {
+    async fn start() -> Self {
+        let (directory, database) = support::seeded_database().await;
+        let gateway = Arc::new(Fixture::default());
+        let service = sync::open(&database, directory.path(), gateway.clone()).await;
+        Self {
+            _directory: directory,
+            database,
+            gateway,
+            service,
+        }
+    }
+
+    async fn scanned() -> Self {
+        let harness = Self::start().await;
+        harness.scan().await;
+        harness
+    }
+
+    async fn scan(&self) {
+        sync::scan(&self.service.catalog, [SOURCE, DESTINATION]).await;
+    }
+
+    async fn save(&self, settings: PolicySettings) -> Policy {
+        self.service.create_policy(settings).await.unwrap()
+    }
+}
+
+#[tokio::test]
+async fn an_interrupted_run_starts_again_and_a_cancelled_run_makes_room() {
+    let harness = Harness::scanned().await;
+    let service = &harness.service;
+    let store = &service.store;
+    let policy = harness.save(policy()).await;
+    let run = service.start(policy.id).await.unwrap();
+    assert_eq!(run.status, RunStatus::Queued);
+    let error = service.start(policy.id).await.unwrap_err();
+    assert_eq!(error.code, ApplicationErrorCode::RunInProgress);
+    for attempts in 1..=2 {
+        let claimed = store.claim_run().await.unwrap().unwrap();
+        assert_eq!((claimed.id, claimed.attempts), (run.id, attempts));
+        assert!(store.claim_run().await.unwrap().is_none());
+        store.recover().await.unwrap();
+    }
+    let cancelled = store.cancel(run.id).await.unwrap();
+    assert_eq!(cancelled.status, RunStatus::Cancelled);
+    assert!(store.claim_run().await.unwrap().is_none());
+    assert!(matches!(
+        store.apply(run.id).await,
+        Err(SyncStoreError::NotAwaitingReview)
+    ));
+    assert!(service.start(policy.id).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_due_policy_starts_one_run_which_needs_both_libraries() {
+    let harness = Harness::start().await;
+    let policy = harness.save(policy()).await;
+    sqlx::query(
+        r#"
+UPDATE sync_policies
+SET next_run_at = CURRENT_TIMESTAMP - INTERVAL '1 second'
+WHERE id = $1
+"#,
+    )
+    .bind(policy.id)
+    .execute(&harness.database.pool())
+    .await
+    .unwrap();
+    let service = &harness.service;
+    assert!(service.work().await.unwrap());
+    assert!(!service.work().await.unwrap());
+    let runs = service.store.recent().await.unwrap();
+    let [run] = runs.as_slice() else {
+        panic!("expected one run")
+    };
+    assert_eq!(run.status, RunStatus::Failed);
+    let error = run.error.as_deref().unwrap();
+    assert!(error.ends_with("has not been read yet"), "{error}");
+    let next = service.policies.policy(policy.id).await.unwrap();
+    assert!(next.next_run_at.unwrap() > time::OffsetDateTime::now_utc());
+}
+
+#[tokio::test]
+async fn a_lost_response_postpones_the_run_and_the_write_is_not_applied_twice() {
+    let harness = Harness::scanned().await;
+    let service = &harness.service;
+    let policy = harness.save(policy()).await;
+    let run = service.start(policy.id).await.unwrap().id;
+    while service.work().await.unwrap() {}
+    let waiting = service.store.run(run).await.unwrap();
+    assert_eq!((waiting.status, waiting.applied), (RunStatus::Applying, 0));
+    let writes = service.store.writes(run).await.unwrap();
+    assert!(writes[0].error.is_some());
+    assert_eq!(writes[0].attempts, 1);
+    assert!(
+        writes
+            .iter()
+            .all(|write| write.status == WriteStatus::Queued)
+    );
+    sqlx::query("UPDATE sync_writes SET next_attempt_at = CURRENT_TIMESTAMP")
+        .execute(&harness.database.pool())
+        .await
+        .unwrap();
+    while service.work().await.unwrap() {}
+    let result = service.store.run(run).await.unwrap();
+    assert_eq!((result.status, result.applied), (RunStatus::Completed, 3));
+    let writes = service.store.writes(run).await.unwrap();
+    assert_eq!(writes[0].status, WriteStatus::Unchanged);
+    assert_eq!(
+        *harness.gateway.sent.lock().unwrap(),
+        ["10", "20", "30", "40"]
+    );
+}
+
+#[tokio::test]
+async fn complete_scan_does_not_replace_observations_made_after_it_started() {
+    let harness = Harness::scanned().await;
+    let store = &harness.service.catalog.store;
+    let target = store.target(DESTINATION).await.unwrap();
+    let queued = store.queue(DESTINATION).await.unwrap();
+    assert_eq!(store.claim().await.unwrap().unwrap().id, queued.id);
+    store.record(&target, &item("10", 9)).await.unwrap();
+    store.record(&target, &item("99", 3)).await.unwrap();
+    store.retire(&target, "20").await.unwrap();
+    store
+        .put_page(
+            &target,
+            queued.id,
+            &[item("10", 0), item("20", 0)],
+            &["99".into()],
+            Some(ScanStatus::Complete),
+        )
+        .await
+        .unwrap();
+    let current = store.items(&[DESTINATION]).await.unwrap();
+    let keys = current
+        .iter()
+        .map(|(_, item)| item.key.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(keys, ["10", "30", "40", "99"]);
+    assert_eq!(
+        current[0].1.state.as_ref().unwrap().value(&progress()),
+        Some(&ItemValue::Count(9))
+    );
+}
+
+#[tokio::test]
+async fn unchanged_scans_refresh_only_sightings_and_reject_replayed_pages() {
+    let harness = Harness::scanned().await;
+    let store = &harness.service.catalog.store;
+    let target = store.target(DESTINATION).await.unwrap();
+    let pool = harness.database.pool();
+    let sighting = async || {
+        sqlx::query_as::<_, (i64, Option<Uuid>, time::OffsetDateTime)>(
+            r#"
+SELECT item.revision, seen.scan_id, seen.observed_at
+FROM catalog_items item
+JOIN catalog_sightings seen USING (source_id, item_key)
+WHERE
+    source_id = $1 AND item_key = '10'
+"#,
+        )
+        .bind(DESTINATION)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let (revision, previous_scan, observed_at) = sighting().await;
+    store.queue(DESTINATION).await.unwrap();
+    let scan = store.claim().await.unwrap().unwrap();
+    let item = store
+        .items(&[DESTINATION])
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|(_, item)| item.key == "10")
+        .unwrap()
+        .1;
+    let page = std::slice::from_ref(&item);
+    store
+        .put_page(&target, scan.id, page, &[], None)
+        .await
+        .unwrap();
+    let current = sighting().await;
+    assert_eq!(current.0, revision);
+    assert_ne!(current.1, previous_scan);
+    assert_eq!(current.1, Some(scan.id));
+    assert!(current.2 > observed_at);
+    assert!(
+        store
+            .put_page(&target, scan.id, page, &[], Some(ScanStatus::Complete))
+            .await
+            .is_err()
+    );
+    assert_eq!(sighting().await, current);
+    store
+        .put_page(
+            &target,
+            scan.id,
+            &[],
+            &["10".into()],
+            Some(ScanStatus::Complete),
+        )
+        .await
+        .unwrap();
+    assert_eq!(store.items(&[DESTINATION]).await.unwrap().len(), 4);
+    harness.database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn duplicate_scan_keys_rollback_the_whole_page() {
+    let harness = Harness::scanned().await;
+    let store = &harness.service.catalog.store;
+    let target = store.target(DESTINATION).await.unwrap();
+    let before = store.items(&[DESTINATION]).await.unwrap();
+    store.queue(DESTINATION).await.unwrap();
+    let scan = store.claim().await.unwrap().unwrap();
+    assert!(
+        store
+            .put_page(
+                &target,
+                scan.id,
+                &[item("10", 8), item("20", 3), item("10", 4)],
+                &[],
+                Some(ScanStatus::Complete)
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(before, store.items(&[DESTINATION]).await.unwrap());
+    let status = store.latest(DESTINATION).await.unwrap().unwrap();
+    assert_eq!(status.item_count, 0);
+    assert!(status.last_complete_at.is_some());
+}
+
+#[tokio::test]
+async fn omitted_confirmation_is_not_absence() {
+    let harness = Harness::scanned().await;
+    *harness.gateway.scan_gap.lock().unwrap() = true;
+    *harness.gateway.omit.lock().unwrap() = true;
+    harness.scan().await;
+    let scan = harness
+        .service
+        .catalog
+        .store
+        .latest(DESTINATION)
+        .await
+        .unwrap()
+        .unwrap();
+    let report = serde_json::to_value(scan).unwrap();
+    assert_eq!(report["confirmationsPending"], true, "{report}");
+    assert_eq!(
+        harness
+            .service
+            .catalog
+            .store
+            .items(&[DESTINATION])
+            .await
+            .unwrap()
+            .len(),
+        4
+    );
+}
+
+#[tokio::test]
+async fn a_finished_scan_retires_only_confirmed_absences() {
+    let harness = Harness::scanned().await;
+    *harness.gateway.scan_gap.lock().unwrap() = true;
+    harness
+        .gateway
+        .progress
+        .lock()
+        .unwrap()
+        .insert("40".into(), 3);
+    let catalog = &harness.service.catalog;
+    catalog.store.queue(DESTINATION).await.unwrap();
+    assert!(catalog.scan_next().await.unwrap());
+    let items = catalog.store.items(&[DESTINATION]).await.unwrap();
+    assert_eq!(
+        items
+            .iter()
+            .map(|(_, item)| item.key.as_str())
+            .collect::<Vec<_>>(),
+        ["10", "30", "40"]
+    );
+    assert_eq!(
+        items[2].1.state.as_ref().unwrap().value(&progress()),
+        Some(&ItemValue::Count(3))
+    );
+    assert_eq!(
+        *harness.gateway.reads.lock().unwrap(),
+        [vec!["20", "30", "40"]]
+    );
+}
+
+fn policy() -> PolicySettings {
+    PolicySettings {
+        display_name: "Queue fixture".into(),
+        route: Route {
+            source: SOURCE,
+            destination: DESTINATION,
+        },
+        interval_minutes: Some(60),
+        requires_review: false,
+    }
+}
+
+fn item(key: &str, count: u32) -> Item {
+    let reference = format!("example.tracker://media/{key}");
+    Item {
+        key: key.into(),
+        capability_profile: "anime".into(),
+        title: format!("Anime {key}"),
+        addresses: vec![
+            ContentAddress::reference(&reference),
+            ContentAddress::counter(&reference, "episode", "episode"),
+        ],
+        state: Some(State {
+            tracked: true,
+            revision: Some(format!("rev-{count}")),
+            fields: vec![FieldValue {
+                field: progress(),
+                value: ItemValue::Count(count),
+                changed_at: None,
+            }],
+        }),
+        ..Default::default()
+    }
+}
+
+fn progress() -> Field {
+    Field::Progress {
+        axis: "episode".into(),
+    }
+}

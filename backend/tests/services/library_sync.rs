@@ -1,0 +1,347 @@
+#![cfg(feature = "embedded-database")]
+
+#[path = "../support/catalog.rs"]
+mod support;
+#[path = "../support/sync.rs"]
+mod sync;
+
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+};
+
+use trakkin::{
+    adapters::provider::library::{
+        Error, Gateway, ItemPage, ItemResult, Lookup, SourceTarget, Write, WriteOutcome,
+    },
+    models::{
+        catalog::{
+            CapabilityProfile, ContentAddress, Extent, Field, FieldProfile, FieldValue, Item,
+            ItemValue, Profile, State,
+        },
+        sync::{PolicySettings, Route},
+    },
+    storage::{
+        catalog::{Browse, CatalogStore},
+        sync::RunStatus,
+    },
+};
+use uuid::Uuid;
+
+const LIBRARY: Uuid = support::SOURCE;
+const TRACKER: Uuid = support::DESTINATION;
+const BOOK: &str = "reader.private://instance-a/collection/57";
+const COUNTER: &str = "tracker.private://instance-b/counter/42";
+
+#[derive(Default)]
+struct Fixture {
+    partial: AtomicBool,
+    extra_sheet: AtomicBool,
+    tracker_progress: Mutex<u32>,
+    writes: AtomicUsize,
+}
+
+#[tonic::async_trait]
+impl Gateway for Fixture {
+    async fn list_items(
+        &self,
+        target: &SourceTarget,
+        _: Option<String>,
+        _: u32,
+    ) -> Result<ItemPage, Error> {
+        let partial = target.id == LIBRARY && self.partial.load(Ordering::SeqCst);
+        let items = match target.id {
+            LIBRARY if partial => vec![sheet(1)],
+            LIBRARY => {
+                let mut sheets: Vec<_> = [1, 2, 4, 5, 6, 8].into_iter().map(sheet).collect();
+                if self.extra_sheet.load(Ordering::SeqCst) {
+                    sheets.push(sheet(3));
+                }
+                sheets
+            }
+            TRACKER => vec![counter(*self.tracker_progress.lock().unwrap())],
+            _ => Vec::new(),
+        };
+        Ok(ItemPage {
+            items,
+            cursor: None,
+            complete: !partial,
+        })
+    }
+
+    async fn get_items(
+        &self,
+        target: &SourceTarget,
+        _: Vec<String>,
+    ) -> Result<BTreeMap<String, ItemResult>, Error> {
+        assert_eq!(target.id, TRACKER);
+        let item = counter(*self.tracker_progress.lock().unwrap());
+        Ok(BTreeMap::from([(
+            item.key.clone(),
+            ItemResult::Found(Box::new(item)),
+        )]))
+    }
+
+    async fn describe(&self, target: &SourceTarget) -> Result<Profile, Error> {
+        if target.id != TRACKER {
+            return Ok(Profile {
+                capability_profiles: vec![CapabilityProfile {
+                    id: "sheet".into(),
+                    fields: vec![FieldProfile {
+                        field: Field::Completed,
+                        writable: false,
+                    }],
+                    creatable: false,
+                }],
+                identity_namespaces: ["reader.private".into()].into(),
+                ..Default::default()
+            });
+        }
+        Ok(Profile {
+            capability_profiles: vec![CapabilityProfile {
+                id: "collection".into(),
+                fields: vec![FieldProfile {
+                    field: axis(),
+                    writable: true,
+                }],
+                creatable: true,
+            }],
+            identity_namespaces: ["tracker.private".into()].into(),
+            maximum_writes: 1,
+            ..Default::default()
+        })
+    }
+
+    async fn lookup(&self, _: &SourceTarget, _: Vec<String>) -> Result<Vec<Lookup>, Error> {
+        Ok(Vec::new())
+    }
+
+    async fn write_batch(
+        &self,
+        target: &SourceTarget,
+        writes: Vec<Write>,
+    ) -> Result<BTreeMap<String, WriteOutcome>, Error> {
+        let [write] = writes
+            .try_into()
+            .unwrap_or_else(|_: Vec<_>| panic!("expected one write"));
+        assert_eq!(target.id, TRACKER);
+        assert_eq!(write.item, "42");
+        let current = *self.tracker_progress.lock().unwrap();
+        if write.expected_revision != Some(current.to_string()) {
+            return Ok(BTreeMap::from([(
+                write.item,
+                WriteOutcome::Conflicted(Box::new(counter(current))),
+            )]));
+        }
+        self.writes.fetch_add(1, Ordering::SeqCst);
+        let [
+            FieldValue {
+                field,
+                value: ItemValue::Count(progress),
+                ..
+            },
+        ] = write.fields.as_slice()
+        else {
+            panic!("unexpected write")
+        };
+        assert_eq!(*field, axis());
+        *self.tracker_progress.lock().unwrap() = *progress;
+        Ok(BTreeMap::from([(
+            write.item,
+            WriteOutcome::Applied(Box::new(counter(*progress))),
+        )]))
+    }
+}
+
+#[tokio::test]
+async fn browsing_a_branch_stays_in_its_library_across_pages() {
+    let (_dir, database) = support::seeded_database().await;
+    let store = CatalogStore::new(database.pool());
+    let target = store.target(LIBRARY).await.unwrap();
+    let other = store.target(TRACKER).await.unwrap();
+    let mut unrelated = sheet(1);
+    unrelated.parent = Some("2".into());
+    store.record(&other, &unrelated).await.unwrap();
+
+    store.queue(LIBRARY).await.unwrap();
+    let scan = store.claim().await.unwrap().unwrap();
+    let items: Vec<_> = (1..=103)
+        .map(|number| {
+            let mut item = sheet(number);
+            item.order = vec![i64::from(number)];
+            item.parent = match number {
+                1 => None,
+                2 => Some("1".into()),
+                _ => Some("2".into()),
+            };
+            item
+        })
+        .collect();
+    store
+        .put_page(
+            &target,
+            scan.id,
+            &items,
+            &[],
+            Some(trakkin::storage::catalog::ScanStatus::Complete),
+        )
+        .await
+        .unwrap();
+    let query = |cursor| Browse {
+        parent: Some("2".into()),
+        search: None,
+        limit: Some(100),
+        cursor,
+    };
+    let first = store.browse(LIBRARY, query(None)).await.unwrap();
+    assert_eq!(first.entries.len(), 100);
+    let mut changed = query(first.next_cursor.clone());
+    changed.parent = None;
+    assert!(matches!(
+        store.browse(LIBRARY, changed).await,
+        Err(trakkin::storage::catalog::Error::Invalid(_))
+    ));
+    let last = store
+        .browse(LIBRARY, query(first.next_cursor))
+        .await
+        .unwrap();
+    assert_eq!(last.entries.len(), 1);
+    assert!(last.next_cursor.is_none());
+    for (index, entry) in first.entries.iter().chain(&last.entries).enumerate() {
+        assert_eq!(entry.item.key, (index + 3).to_string());
+    }
+    let mut titled = query(None);
+    titled.search = Some("sheet 2".into());
+    let found = store.browse(LIBRARY, titled).await.unwrap();
+    assert_eq!(found.entries.len(), 11);
+    assert_eq!(found.entries[0].item.key, "2");
+    database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn resolves_private_structural_addresses_and_writes_the_reviewed_change_once() {
+    let (directory, database) = support::seeded_database().await;
+    let gateway = Arc::new(Fixture::default());
+    let service = sync::open(&database, directory.path(), gateway.clone()).await;
+    let catalog = &service.catalog;
+    sync::scan(catalog, [LIBRARY, TRACKER]).await;
+    gateway.partial.store(true, Ordering::SeqCst);
+    catalog.store.queue(LIBRARY).await.unwrap();
+    assert!(catalog.scan_next().await.unwrap());
+    assert_eq!(catalog.store.items(&[LIBRARY]).await.unwrap().len(), 6);
+
+    let mappings = &service.mappings;
+    std::fs::write(
+        directory.path().join("mappings.trk"),
+        format!("{BOOK} :: sheet(order=published, sheet=1..10) <=> {COUNTER} :: step(step=1..10)"),
+    )
+    .unwrap();
+    mappings.refresh_local().await.unwrap();
+    let saved = mappings.resolve_content(&[]).await.unwrap().revision;
+
+    let policy = service
+        .create_policy(PolicySettings {
+            display_name: "Reviewed fixture".into(),
+            route: Route {
+                source: LIBRARY,
+                destination: TRACKER,
+            },
+            interval_minutes: None,
+            requires_review: true,
+        })
+        .await
+        .unwrap();
+    let queued = service.start(policy.id).await.unwrap();
+    assert_eq!(queued.status, RunStatus::Queued);
+    assert!(service.work().await.unwrap());
+    let run = service.store.run(queued.id).await.unwrap();
+    assert_eq!((run.status, run.changes), (RunStatus::AwaitingReview, 1));
+    assert!(!service.work().await.unwrap());
+    *gateway.tracker_progress.lock().unwrap() = 1;
+    service.store.apply(run.id).await.unwrap();
+    assert!(service.work().await.unwrap());
+    let confirmed = service.store.run(run.id).await.unwrap();
+    assert_eq!(
+        (confirmed.status, confirmed.applied),
+        (RunStatus::Completed, 1)
+    );
+    assert_eq!(*gateway.tracker_progress.lock().unwrap(), 2);
+    assert_eq!(gateway.writes.load(Ordering::SeqCst), 1);
+    assert!(!service.work().await.unwrap());
+    let plan = async || {
+        let run = service.start(policy.id).await.unwrap().id;
+        assert!(service.work().await.unwrap());
+        run
+    };
+    let repeated = service.store.run(plan().await).await.unwrap();
+    assert_eq!(
+        (repeated.status, repeated.changes),
+        (RunStatus::Completed, 0)
+    );
+    gateway.partial.store(false, Ordering::SeqCst);
+    gateway.extra_sheet.store(true, Ordering::SeqCst);
+    service.catalog.store.queue(LIBRARY).await.unwrap();
+    assert!(service.catalog.scan_next().await.unwrap());
+    let extended = service.store.writes(plan().await).await.unwrap();
+    assert_eq!(extended[0].change.fields[0].value, ItemValue::Count(6));
+    assert_eq!(mappings.resolve_content(&[]).await.unwrap().revision, saved);
+
+    database.shutdown().await.unwrap();
+}
+
+fn axis() -> Field {
+    Field::Progress {
+        axis: "position".into(),
+    }
+}
+
+fn sheet(number: u32) -> Item {
+    Item {
+        key: number.to_string(),
+        title: format!("Sheet {number}"),
+        capability_profile: "sheet".into(),
+        addresses: vec![ContentAddress::Selection {
+            selection: format!("{BOOK} :: sheet(order=published, sheet={number})"),
+        }],
+        state: Some(State {
+            tracked: true,
+            fields: vec![FieldValue {
+                field: Field::Completed,
+                value: ItemValue::Flag(true),
+                changed_at: None,
+            }],
+            revision: None,
+        }),
+        ..Default::default()
+    }
+}
+
+fn counter(progress: u32) -> Item {
+    Item {
+        key: "42".into(),
+        title: "Private study collection".into(),
+        capability_profile: "collection".into(),
+        addresses: vec![
+            ContentAddress::reference(COUNTER),
+            ContentAddress::counter(COUNTER, "step", "position"),
+        ],
+        extents: vec![Extent {
+            axis: "position".into(),
+            count: 10,
+            complete: true,
+        }],
+        state: Some(State {
+            tracked: true,
+            fields: vec![FieldValue {
+                field: axis(),
+                value: ItemValue::Count(progress),
+                changed_at: None,
+            }],
+            revision: Some(progress.to_string()),
+        }),
+        ..Default::default()
+    }
+}

@@ -1,0 +1,172 @@
+use trakkin::models::mappings::AddMappingSource;
+
+use super::*;
+
+const RULES: &str = "
+a://show :: episode(order=aired, episode=2) <=> b://2
+
+a://show :: episode(order=aired, episode=7) <=> b://7
+
+a://show :: episode(order=aired, episode=8) <=> b://8
+";
+
+#[derive(Default)]
+struct Episodes(Mutex<Vec<String>>);
+
+fn episode(key: &str, source: bool, tracked: bool) -> Item {
+    Item {
+        key: key.into(),
+        title: format!("Episode {key}"),
+        capability_profile: "episode".into(),
+        addresses: vec![if source {
+            ContentAddress::Selection {
+                selection: format!("a://show :: episode(order=aired, episode={key})"),
+            }
+        } else {
+            ContentAddress::reference(format!("b://{key}"))
+        }],
+        state: Some(State {
+            tracked,
+            fields: vec![FieldValue {
+                field: Field::Completed,
+                value: ItemValue::Flag(tracked),
+                changed_at: None,
+            }],
+            revision: None,
+        }),
+        ..Default::default()
+    }
+}
+
+#[tonic::async_trait]
+impl Gateway for Episodes {
+    async fn list_items(
+        &self,
+        target: &SourceTarget,
+        _: Option<String>,
+        _: u32,
+    ) -> Result<ItemPage, Error> {
+        Ok(ItemPage {
+            items: if target.id == SOURCE {
+                ["2", "7", "8"].map(|key| episode(key, true, true)).into()
+            } else {
+                vec![]
+            },
+            cursor: None,
+            complete: true,
+        })
+    }
+
+    async fn describe(&self, target: &SourceTarget) -> Result<Profile, Error> {
+        Ok(Profile {
+            lookup_namespaces: ["b".into()].into(),
+            identity_namespaces: ["a".into(), "b".into()].into(),
+            maximum_writes: 1,
+            capability_profiles: vec![CapabilityProfile {
+                id: "episode".into(),
+                creatable: target.id == DESTINATION,
+                fields: vec![FieldProfile {
+                    field: Field::Completed,
+                    writable: target.id == DESTINATION,
+                }],
+            }],
+            ..Default::default()
+        })
+    }
+
+    async fn lookup(&self, _: &SourceTarget, refs: Vec<String>) -> Result<Vec<Lookup>, Error> {
+        Ok(refs
+            .into_iter()
+            .map(|reference| {
+                let key = reference.strip_prefix("b://").unwrap();
+                let outcome = Ok(vec![episode(key, false, false)]);
+                Lookup { reference, outcome }
+            })
+            .collect())
+    }
+
+    async fn get_items(
+        &self,
+        _: &SourceTarget,
+        keys: Vec<String>,
+    ) -> Result<BTreeMap<String, ItemResult>, Error> {
+        let created = self.0.lock().unwrap();
+        Ok(keys
+            .into_iter()
+            .map(|key| {
+                let current = episode(&key, false, created.contains(&key));
+                (key, ItemResult::Found(Box::new(current)))
+            })
+            .collect())
+    }
+
+    async fn write_batch(
+        &self,
+        target: &SourceTarget,
+        mut writes: Vec<Write>,
+    ) -> Result<BTreeMap<String, WriteOutcome>, Error> {
+        assert_eq!(target.id, DESTINATION);
+        assert_eq!(writes.len(), 1);
+        let write = writes.pop().unwrap();
+        assert!(matches!(
+            write.operation,
+            trakkin::models::sync::Operation::Create
+        ));
+        let created = episode(&write.item, false, true);
+        assert_eq!(write.fields, created.state.as_ref().unwrap().fields);
+        self.0.lock().unwrap().push(write.item.clone());
+        Ok(BTreeMap::from([(
+            write.item,
+            WriteOutcome::Applied(Box::new(created)),
+        )]))
+    }
+}
+
+#[tokio::test]
+async fn episode_creates_survive_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = DatabaseRuntime::start(dir.path()).await.unwrap();
+    support::seed(&db.pool()).await;
+    let remote = tempfile::tempdir().unwrap();
+    let git = GitServer::open(remote.path()).await;
+    git.commit(RULES).await;
+    let gateway = Arc::new(Episodes::default());
+    let service = sync::open(&db, dir.path(), gateway.clone()).await;
+    let mappings = &service.mappings;
+    mappings
+        .add_source(AddMappingSource {
+            display_name: "Reviewed corpus".into(),
+            repository: git.remote.clone(),
+            branch: "main".into(),
+        })
+        .await
+        .unwrap();
+    mappings.check_next().await.unwrap();
+    sync::scan(&service.catalog, [SOURCE, DESTINATION]).await;
+    let settings = PolicySettings {
+        requires_review: true,
+        ..policy()
+    };
+    let policy = service.create_policy(settings).await.unwrap();
+    let run = service.start(policy.id).await.unwrap().id;
+    assert!(service.work().await.unwrap());
+    assert_eq!(service.store.writes(run).await.unwrap().len(), 3);
+    service.store.apply(run).await.unwrap();
+    assert!(service.work().await.unwrap());
+    assert_eq!(gateway.0.lock().unwrap().len(), 1);
+    drop(service);
+    db.shutdown().await.unwrap();
+    let db = DatabaseRuntime::start(dir.path()).await.unwrap();
+    let service = sync::open(&db, dir.path(), gateway.clone()).await;
+    while service.work().await.unwrap() {}
+    let mut created = gateway.0.lock().unwrap().clone();
+    created.sort();
+    assert_eq!(created, ["2", "7", "8"]);
+    let writes = service.store.writes(run).await.unwrap();
+    assert!(
+        writes
+            .iter()
+            .all(|w| w.status == WriteStatus::Applied && w.attempts == 1)
+    );
+    db.shutdown().await.unwrap();
+}
