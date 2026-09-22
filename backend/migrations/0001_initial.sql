@@ -282,45 +282,34 @@ CREATE TABLE sync_policies (
 );
 
 CREATE TABLE sync_runs (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    policy_id UUID NOT NULL REFERENCES sync_policies (id) ON DELETE CASCADE,
-    source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
-    destination_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    id UUID PRIMARY KEY,
+    policy_id UUID REFERENCES sync_policies (id) ON DELETE SET NULL,
+    name TEXT NOT NULL,
     status TEXT NOT NULL CHECK (status IN (
         'queued', 'planning', 'awaiting_review', 'applying',
         'completed', 'failed', 'cancelled'
     )),
-    attempts INTEGER NOT NULL DEFAULT 0,
-    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
-    finished_at TIMESTAMPTZ,
-    error TEXT,
-    CHECK (
-        (status IN ('completed', 'failed', 'cancelled'))
-        = (finished_at IS NOT NULL)
+    trigger TEXT NOT NULL DEFAULT 'manual' CHECK (
+        trigger IN ('manual', 'schedule')
     ),
-    CHECK ((status = 'failed') = (error IS NOT NULL))
-);
-CREATE INDEX sync_run_history ON sync_runs (created_at DESC);
-CREATE UNIQUE INDEX sync_one_unfinished_run ON sync_runs (policy_id)
-WHERE finished_at IS NULL;
-
-CREATE TABLE sync_writes (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    run_id UUID NOT NULL REFERENCES sync_runs (id) ON DELETE CASCADE,
-    position BIGINT NOT NULL,
-    document JSONB NOT NULL,
-    status TEXT NOT NULL CHECK (status IN (
-        'review', 'queued', 'writing',
-        'applied', 'unchanged', 'skipped', 'failed', 'cancelled'
-    )),
-    attempts INTEGER NOT NULL DEFAULT 0,
-    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
+    planning_lease UUID,
+    planning_until TIMESTAMPTZ,
+    review_token UUID NOT NULL DEFAULT gen_random_uuid(),
     error TEXT,
-    UNIQUE (run_id, position)
+    created_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
+    CHECK (
+        ((planning_lease IS NULL) = (planning_until IS NULL))
+        AND ((status = 'planning') = (planning_lease IS NOT NULL))
+    )
 );
-CREATE INDEX sync_write_queue ON sync_writes (next_attempt_at)
-WHERE status = 'queued';
+CREATE INDEX sync_run_history ON sync_runs (created_at DESC, id DESC);
+CREATE INDEX sync_runs_by_policy ON sync_runs (
+    policy_id, created_at DESC, id DESC
+);
+CREATE UNIQUE INDEX sync_one_active_run ON sync_runs (policy_id)
+WHERE status IN ('queued', 'planning', 'applying', 'awaiting_review');
+CREATE INDEX sync_planning_queue ON sync_runs (created_at, id)
+WHERE status IN ('queued', 'planning');
 
 CREATE TABLE sync_unmatched (
     run_id UUID NOT NULL REFERENCES sync_runs (id) ON DELETE CASCADE,
@@ -330,6 +319,33 @@ CREATE TABLE sync_unmatched (
     count BIGINT NOT NULL CHECK (count > 0),
     PRIMARY KEY (run_id, position)
 );
+
+CREATE TABLE sync_writes (
+    id UUID PRIMARY KEY,
+    run_id UUID NOT NULL REFERENCES sync_runs (id) ON DELETE CASCADE,
+    source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    item_key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    document JSONB NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
+    outcome TEXT CHECK (outcome IN ('changed', 'unchanged')),
+    status TEXT NOT NULL CHECK (status IN (
+        'review',
+        'queued',
+        'dispatching',
+        'applied',
+        'failed',
+        'skipped',
+        'blocked',
+        'cancelled'
+    )),
+    error TEXT,
+    UNIQUE (run_id, source_id, id)
+);
+CREATE INDEX sync_writes_queue ON sync_writes (next_attempt_at)
+WHERE status IN ('queued', 'dispatching');
+CREATE INDEX sync_writes_by_run ON sync_writes (run_id, id);
 
 CREATE FUNCTION clear_removed_item() RETURNS TRIGGER
 LANGUAGE plpgsql AS $$

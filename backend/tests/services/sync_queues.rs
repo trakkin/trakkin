@@ -16,20 +16,19 @@ use trakkin::{
     adapters::provider::library::{
         Error, Gateway, ItemPage, ItemResult, Lookup, SourceTarget, Write, WriteOutcome,
     },
-    error::ApplicationErrorCode,
     models::{
         catalog::{
             CapabilityProfile, ContentAddress, Field, FieldProfile, FieldValue, Item, ItemValue,
             Profile, State,
         },
-        sync::{PolicySettings, Route},
+        sync::{PolicySettings, ReviewDecision, Route},
     },
     services::sync::SyncService,
     storage::{
         catalog::ScanStatus,
         database::DatabaseRuntime,
         policies::Policy,
-        sync::{RunStatus, SyncStoreError, WriteStatus},
+        sync::{RunStatus, RunTrigger, WriteStatus},
     },
 };
 use trakkin_fixtures::git::GitServer;
@@ -145,13 +144,7 @@ impl Gateway for Fixture {
             .unwrap_or_else(|_: Vec<_>| panic!("expected one write"));
         let mut progress = self.progress.lock().unwrap();
         let count = progress.get(&write.item).copied().unwrap_or_default();
-        if write.expected_revision != Some(format!("rev-{count}")) {
-            let current = item(&write.item, count);
-            return Ok(BTreeMap::from([(
-                write.item,
-                WriteOutcome::Conflicted(Box::new(current)),
-            )]));
-        }
+        assert_eq!(write.expected_revision, Some(format!("rev-{count}")));
         let [
             FieldValue {
                 value: ItemValue::Count(count),
@@ -204,33 +197,49 @@ impl Harness {
 }
 
 #[tokio::test]
-async fn an_interrupted_run_starts_again_and_a_cancelled_run_makes_room() {
-    let harness = Harness::scanned().await;
-    let service = &harness.service;
-    let store = &service.store;
+async fn reclaims_planning_but_fences_a_stale_lease_and_a_cancelled_plan() {
+    let harness = Harness::start().await;
+    let store = &harness.service.store;
     let policy = harness.save(policy()).await;
-    let run = service.start(policy.id).await.unwrap();
-    assert_eq!(run.status, RunStatus::Queued);
-    let error = service.start(policy.id).await.unwrap_err();
-    assert_eq!(error.code, ApplicationErrorCode::RunInProgress);
-    for attempts in 1..=2 {
-        let claimed = store.claim_run().await.unwrap().unwrap();
-        assert_eq!((claimed.id, claimed.attempts), (run.id, attempts));
-        assert!(store.claim_run().await.unwrap().is_none());
-        store.recover().await.unwrap();
-    }
-    let cancelled = store.cancel(run.id).await.unwrap();
-    assert_eq!(cancelled.status, RunStatus::Cancelled);
-    assert!(store.claim_run().await.unwrap().is_none());
-    assert!(matches!(
-        store.apply(run.id).await,
-        Err(SyncStoreError::NotAwaitingReview)
-    ));
-    assert!(service.start(policy.id).await.is_ok());
+    let queued = harness.service.start(policy.id).await.unwrap();
+    assert_eq!(queued.run.status, RunStatus::Queued);
+    assert!(harness.service.start(policy.id).await.is_err());
+    let first = store.claim_plan().await.unwrap().unwrap();
+    assert_eq!(first.id, queued.run.id);
+    assert!(store.claim_plan().await.unwrap().is_none());
+    sqlx::query(
+        r#"
+UPDATE sync_runs
+SET planning_until = CURRENT_TIMESTAMP - INTERVAL '1 second'
+WHERE id = $1
+"#,
+    )
+    .bind(first.id)
+    .execute(&harness.database.pool())
+    .await
+    .unwrap();
+    let successor = store.claim_plan().await.unwrap().unwrap();
+    assert_eq!(successor.id, first.id);
+    store
+        .finish_plan(&first, Err("Stale plan".into()))
+        .await
+        .unwrap();
+    let current = store.run(first.id).await.unwrap();
+    assert_eq!(current.run.status, RunStatus::Planning);
+    assert_eq!(current.run.error, None);
+    store.cancel(first.id).await.unwrap();
+    store
+        .finish_plan(&successor, Err("Cancelled plan".into()))
+        .await
+        .unwrap();
+    let cancelled = store.run(successor.id).await.unwrap();
+    assert_eq!(cancelled.run.status, RunStatus::Cancelled);
+    assert_eq!(cancelled.run.error, None);
+    assert!(harness.service.start(policy.id).await.is_ok());
 }
 
 #[tokio::test]
-async fn a_due_policy_starts_one_run_which_needs_both_libraries() {
+async fn a_due_policy_queues_one_run_before_a_planner_starts() {
     let harness = Harness::start().await;
     let policy = harness.save(policy()).await;
     sqlx::query(
@@ -244,50 +253,53 @@ WHERE id = $1
     .execute(&harness.database.pool())
     .await
     .unwrap();
-    let service = &harness.service;
-    assert!(service.work().await.unwrap());
-    assert!(!service.work().await.unwrap());
-    let runs = service.store.recent().await.unwrap();
-    let [run] = runs.as_slice() else {
-        panic!("expected one run")
+    let store = &harness.service.store;
+    let (one, two) = tokio::join!(store.queue_due(), store.queue_due());
+    assert_ne!(one.unwrap(), two.unwrap());
+    let page = store.runs(None, None, None).await.unwrap();
+    let [run] = page.runs.as_slice() else {
+        panic!("expected one durable scheduled run")
     };
-    assert_eq!(run.status, RunStatus::Failed);
-    let error = run.error.as_deref().unwrap();
-    assert!(error.ends_with("has not been read yet"), "{error}");
-    let next = service.policies.policy(policy.id).await.unwrap();
-    assert!(next.next_run_at.unwrap() > time::OffsetDateTime::now_utc());
+    assert_eq!(run.status, RunStatus::Queued);
+    assert_eq!(run.trigger, RunTrigger::Schedule);
+    let next = harness
+        .service
+        .policies
+        .policy(policy.id)
+        .await
+        .unwrap()
+        .next_run_at;
+    assert!(next.unwrap() > time::OffsetDateTime::now_utc());
 }
 
 #[tokio::test]
-async fn a_lost_response_postpones_the_run_and_the_write_is_not_applied_twice() {
+async fn a_lost_response_postpones_the_run_and_the_write_is_not_sent_twice() {
     let harness = Harness::scanned().await;
     let service = &harness.service;
     let policy = harness.save(policy()).await;
-    let run = service.start(policy.id).await.unwrap().id;
-    while service.work().await.unwrap() {}
+    let run = service.start(policy.id).await.unwrap().run.id;
+    assert!(service.plan_next().await.unwrap());
+    assert!(service.execute_next().await.unwrap());
+    assert!(!service.execute_next().await.unwrap());
     let waiting = service.store.run(run).await.unwrap();
-    assert_eq!((waiting.status, waiting.applied), (RunStatus::Applying, 0));
-    let writes = service.store.writes(run).await.unwrap();
-    assert!(writes[0].error.is_some());
-    assert_eq!(writes[0].attempts, 1);
-    assert!(
-        writes
-            .iter()
-            .all(|write| write.status == WriteStatus::Queued)
-    );
+    assert_eq!(waiting.run.status, RunStatus::Applying);
+    let lost = waiting
+        .writes
+        .iter()
+        .find(|write| write.error.is_some())
+        .unwrap();
+    assert_eq!((lost.status, lost.attempts), (WriteStatus::Queued, 1));
     sqlx::query("UPDATE sync_writes SET next_attempt_at = CURRENT_TIMESTAMP")
         .execute(&harness.database.pool())
         .await
         .unwrap();
-    while service.work().await.unwrap() {}
+    while service.execute_next().await.unwrap() {}
     let result = service.store.run(run).await.unwrap();
-    assert_eq!((result.status, result.applied), (RunStatus::Completed, 3));
-    let writes = service.store.writes(run).await.unwrap();
-    assert_eq!(writes[0].status, WriteStatus::Unchanged);
-    assert_eq!(
-        *harness.gateway.sent.lock().unwrap(),
-        ["10", "20", "30", "40"]
-    );
+    assert_eq!(result.run.status, RunStatus::Completed);
+    let mut sent = harness.gateway.sent.lock().unwrap().clone();
+    assert_eq!(sent[0], lost.document.item_key);
+    sent.sort();
+    assert_eq!(sent, ["10", "20", "30", "40"]);
 }
 
 #[tokio::test]

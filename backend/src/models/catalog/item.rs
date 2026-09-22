@@ -146,20 +146,6 @@ impl Item {
         }
     }
 
-    pub fn has_reached(&self, value: &FieldValue) -> bool {
-        self.completed()
-            || match (&value.field, &value.value) {
-                (Field::Progress { axis }, ItemValue::Count(count)) => {
-                    self.progress(axis) >= *count
-                }
-                (field, value) => self.value(field) == Some(value),
-            }
-    }
-
-    pub fn revision(&self) -> Option<&str> {
-        self.state.as_ref()?.revision.as_deref()
-    }
-
     pub fn extent(&self, axis: &str) -> Option<u32> {
         self.extents
             .iter()
@@ -169,6 +155,20 @@ impl Item {
 
     fn value(&self, field: &Field) -> Option<&ItemValue> {
         self.state.as_ref()?.value(field)
+    }
+
+    pub fn interpretation(&self) -> String {
+        let addresses = self.identity_addresses();
+        let mut extents = self
+            .extents
+            .iter()
+            .map(|e| (&e.axis, e.complete, e.count))
+            .collect::<Vec<_>>();
+        extents.sort_unstable();
+        let identity = (&self.key, &self.capability_profile, addresses, extents);
+        hex::encode(Sha256::digest(
+            serde_json::to_vec(&identity).expect("item identity serializes"),
+        ))
     }
 
     pub fn same_interpretation(&self, other: &Self) -> bool {
@@ -214,6 +214,15 @@ impl Item {
             ContentAddress::Reference { reference } => Some(reference.as_str()),
             _ => None,
         })
+    }
+
+    pub(crate) fn observed(&self, fields: &[FieldValue]) -> Vec<FieldValue> {
+        self.state
+            .iter()
+            .flat_map(|state| &state.fields)
+            .filter(|value| fields.iter().any(|other| other.field == value.field))
+            .cloned()
+            .collect()
     }
 
     pub fn counters(&self) -> impl Iterator<Item = &ProgressCounter> {
@@ -272,6 +281,18 @@ impl State {
     }
 }
 
+impl CapabilityProfile {
+    pub(crate) fn field(&self, field: &Field) -> Option<&FieldProfile> {
+        self.fields
+            .iter()
+            .find(|capability| capability.field == *field)
+    }
+
+    pub(crate) fn can_write(&self, value: &FieldValue) -> bool {
+        self.field(&value.field).is_some_and(|field| field.writable)
+    }
+}
+
 impl Profile {
     pub(crate) fn acquires(&self, namespace: &str) -> bool {
         self.lookup_namespaces.contains(namespace) && self.identity_namespaces.contains(namespace)
@@ -293,6 +314,12 @@ impl Profile {
                 ContentAddress::Counter(counter) => ContentAddress::reference(counter.reference),
                 address => address,
             }));
+    }
+
+    pub(crate) fn capabilities_for(&self, item: &Item) -> Option<&CapabilityProfile> {
+        self.capability_profiles
+            .iter()
+            .find(|profile| profile.id == item.capability_profile)
     }
 
     pub(crate) fn semantic_profile(&self) -> String {
@@ -356,5 +383,6 @@ mod tests {
         };
         assert!(entry.same_content(&changed));
         assert!(!entry.same_interpretation(&changed));
+        assert_ne!(entry.interpretation(), changed.interpretation());
     }
 }

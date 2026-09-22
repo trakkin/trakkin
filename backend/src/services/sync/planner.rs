@@ -1,21 +1,25 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use uuid::Uuid;
+
+use super::{Contributor, Plan, ProposedWrite, Unmatched};
 use crate::{
     mappings::{Mappings, Position},
     models::{
-        catalog::{ContentAddress, Field, FieldValue, Item, ItemValue, ProgressCounter},
-        sync::{Change, Contributor, Plan, Unmatched},
+        catalog::{ContentAddress, Field, FieldValue, Item, ItemValue, Profile, ProgressCounter},
+        sync::Operation,
     },
 };
 
 // What the source has completed, by every address that is known for it.
-pub struct Watched<'a> {
+pub(super) struct Watched<'a> {
+    source: Uuid,
     items: &'a [Item],
     addresses: BTreeMap<Position, BTreeSet<usize>>,
 }
 
 impl<'a> Watched<'a> {
-    pub fn new(items: &'a [Item], mappings: &Mappings) -> Self {
+    pub fn new(source: Uuid, items: &'a [Item], mappings: &Mappings) -> Self {
         let mut addresses: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
         for (index, item) in items.iter().enumerate() {
             for address in completed_positions(item) {
@@ -25,7 +29,11 @@ impl<'a> Watched<'a> {
                 addresses.entry(address).or_default().insert(index);
             }
         }
-        Self { items, addresses }
+        Self {
+            source,
+            items,
+            addresses,
+        }
     }
 
     pub fn missing_references(&self, destinations: &[Item]) -> Vec<String> {
@@ -43,11 +51,9 @@ impl<'a> Watched<'a> {
         references.into_iter().map(str::to_owned).collect()
     }
 
-    pub fn plan(&self, destinations: &[Item]) -> Plan {
-        let keys = destinations.iter().map(|item| item.key.as_str());
-        let by_key: BTreeMap<_, _> = keys.zip(destinations).collect();
+    pub fn plan(&self, library: Uuid, destinations: &[Item], profile: &Profile) -> Plan {
         let mut matched = BTreeSet::new();
-        let mut changes = Vec::new();
+        let mut writes = Vec::new();
         for destination in destinations {
             let mut fields = Vec::new();
             let mut contributors = BTreeSet::new();
@@ -70,13 +76,11 @@ impl<'a> Watched<'a> {
                 let extent = destination.extent(&counter.field);
                 completed |= extent.is_some_and(|extent| count >= extent);
                 if count > destination.progress(&counter.field) {
-                    let field = Field::Progress {
-                        axis: counter.field.clone(),
-                    };
-                    let value = ItemValue::Count(count);
                     fields.push(FieldValue {
-                        field,
-                        value,
+                        field: Field::Progress {
+                            axis: counter.field.clone(),
+                        },
+                        value: ItemValue::Count(count),
                         changed_at: None,
                     });
                 }
@@ -92,23 +96,40 @@ impl<'a> Watched<'a> {
                     changed_at: None,
                 });
             }
-            if !fields.is_empty() {
-                changes.push(Change {
-                    destination: destination.clone(),
-                    ancestors: ancestors(&by_key, destination),
-                    fields,
-                    contributors: contributors
-                        .into_iter()
-                        .map(|index: usize| Contributor {
-                            key: self.items[index].key.clone(),
-                            title: self.items[index].title.clone(),
-                        })
-                        .collect(),
-                });
+            let create = destination
+                .state
+                .as_ref()
+                .is_some_and(|state| !state.tracked);
+            let capabilities = profile
+                .capabilities_for(destination)
+                .filter(|capabilities| !create || capabilities.creatable);
+            fields.retain(|value| capabilities.is_some_and(|caps| caps.can_write(value)));
+            if fields.is_empty() {
+                continue;
             }
+            writes.push(ProposedWrite {
+                interpretation: destination.interpretation(),
+                destination: library,
+                item_key: destination.key.clone(),
+                title: destination.title.clone(),
+                before: destination.observed(&fields),
+                fields,
+                contributors: contributors
+                    .into_iter()
+                    .map(|index: usize| Contributor {
+                        source: self.source,
+                        item_key: self.items[index].key.clone(),
+                    })
+                    .collect(),
+                operation: if create {
+                    Operation::Create
+                } else {
+                    Operation::Update
+                },
+            });
         }
         Plan {
-            changes,
+            writes,
             unmatched: self.unmatched(&matched),
         }
     }
@@ -155,20 +176,6 @@ impl<'a> Watched<'a> {
     }
 }
 
-// The titles that contain an item, outermost first.
-fn ancestors<'a>(by_key: &BTreeMap<&'a str, &'a Item>, mut item: &'a Item) -> Vec<String> {
-    let mut titles = Vec::new();
-    let mut seen = BTreeSet::from([item.key.as_str()]);
-    while let Some(parent) = item.parent.as_deref().and_then(|key| by_key.get(key))
-        && seen.insert(&parent.key)
-    {
-        titles.push(parent.title.clone());
-        item = parent;
-    }
-    titles.reverse();
-    titles
-}
-
 fn completed_positions(item: &Item) -> Vec<Position> {
     let counted = item.counters().flat_map(|counter| {
         (1..=item.progress(&counter.field))
@@ -186,7 +193,10 @@ mod tests {
     use trakkin_mappings_language::{EvaluationBudget, evaluate, parse};
 
     use super::*;
-    use crate::models::catalog::{Extent, State};
+    use crate::models::catalog::{CapabilityProfile, Extent, FieldProfile, State};
+
+    const SOURCE: Uuid = Uuid::from_u128(1);
+    const DESTINATION: Uuid = Uuid::from_u128(2);
 
     fn mappings(text: &str) -> Mappings {
         let document = parse(text).unwrap();
@@ -197,6 +207,21 @@ mod tests {
             .map(|record| evaluate(record, &mut budget).unwrap())
             .collect();
         Mappings::new(&meanings)
+    }
+
+    fn profile() -> Profile {
+        let fields = [completed(true), progress(1)].map(|value| FieldProfile {
+            field: value.field,
+            writable: true,
+        });
+        Profile {
+            capability_profiles: vec![CapabilityProfile {
+                id: String::new(),
+                fields: fields.into(),
+                creatable: true,
+            }],
+            ..Default::default()
+        }
     }
 
     fn completed(completed: bool) -> FieldValue {
@@ -281,23 +306,23 @@ mod tests {
             item("6", &["b://6", "d://6"], false),
         ];
 
-        let watched = Watched::new(&items, &mappings);
+        let watched = Watched::new(SOURCE, &items, &mappings);
         assert_eq!(
             watched.missing_references(&destinations),
             ["a://1", "a://3", "a://5", "b://2", "c://1"]
         );
-        let plan = watched.plan(&destinations);
-        let changes: Vec<_> = plan
-            .changes
+        let plan = watched.plan(DESTINATION, &destinations, &profile());
+        let writes: Vec<_> = plan
+            .writes
             .iter()
-            .map(|change| {
+            .map(|write| {
                 (
-                    change.contributors[0].key.as_str(),
-                    change.destination.key.as_str(),
+                    write.contributors.first().unwrap().item_key.as_str(),
+                    write.item_key.as_str(),
                 )
             })
             .collect();
-        assert_eq!(changes, [("both", "1"), ("shared", "6")]);
+        assert_eq!(writes, [("both", "1"), ("shared", "6")]);
         assert_eq!(plan.unmatched.len(), 1);
         assert_eq!(plan.unmatched[0].key, "unmapped");
     }
@@ -322,14 +347,15 @@ mod tests {
             counter("third", "b://3", 0, 12),
         ];
 
-        let plan = Watched::new(&items, &mappings).plan(&destinations);
-        let changes: Vec<_> = plan
-            .changes
+        let plan =
+            Watched::new(SOURCE, &items, &mappings).plan(DESTINATION, &destinations, &profile());
+        let writes: Vec<_> = plan
+            .writes
             .iter()
-            .map(|change| (change.destination.key.as_str(), change.fields.clone()))
+            .map(|write| (write.item_key.as_str(), write.fields.clone()))
             .collect();
         assert_eq!(
-            changes,
+            writes,
             [
                 ("first", vec![progress(3), completed(true)]),
                 ("second", vec![progress(2)])
@@ -346,24 +372,20 @@ mod tests {
     fn progress_becomes_completed_episodes() {
         let mappings =
             mappings("a://1 :: episode(season=1, episode=1..3) <=> b://1 :: episode(episode=1..3)");
-        let mut destinations = vec![Item {
-            key: "show".to_owned(),
-            title: "Show".to_owned(),
-            ..Default::default()
-        }];
-        destinations.extend([1, 2, 3].map(|number| Item {
+        let destinations = [1, 2, 3].map(|number| Item {
             state: None,
             ..episode(1, number)
-        }));
-        let plan = Watched::new(&[counter("first", "b://1", 2, 3)], &mappings).plan(&destinations);
-        let changes: Vec<_> = plan
-            .changes
-            .iter()
-            .map(|change| (change.destination.key.as_str(), change.ancestors.join(" ")))
-            .collect();
-        assert_eq!(
-            changes,
-            [("1-1", "Show".to_owned()), ("1-2", "Show".to_owned())]
+        });
+        let plan = Watched::new(SOURCE, &[counter("first", "b://1", 2, 3)], &mappings).plan(
+            DESTINATION,
+            &destinations,
+            &profile(),
         );
+        let writes: Vec<_> = plan
+            .writes
+            .iter()
+            .map(|write| write.item_key.as_str())
+            .collect();
+        assert_eq!(writes, ["1-1", "1-2"]);
     }
 }

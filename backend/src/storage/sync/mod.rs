@@ -1,0 +1,147 @@
+mod delivery;
+mod planning;
+mod review;
+mod runs;
+
+pub use delivery::ClaimedWrite;
+pub use planning::RunTrigger;
+pub use runs::{RunsPage, WritesPage};
+
+use serde::{Deserialize, Serialize};
+use sqlx::{FromRow, PgPool};
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use super::catalog;
+use crate::{
+    error::{ApplicationError, ApplicationErrorCode},
+    models::sync::ProposedWrite,
+};
+
+#[derive(Clone)]
+pub struct SyncStore(PgPool);
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+    #[error(transparent)]
+    Random(#[from] getrandom::Error),
+    #[error("{0}")]
+    Invalid(String),
+    #[error("the policy or run changed")]
+    Changed,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, ToSchema, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+#[schema(
+    description = "`awaiting_review` indicates a saved plan. While `applying`, individual writes may still need review."
+)]
+pub enum RunStatus {
+    Queued,
+    Planning,
+    AwaitingReview,
+    Applying,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+#[schema(
+    description = "A `queued` write may wait for the provider. A `blocked` write no longer fits the destination."
+)]
+pub enum WriteStatus {
+    Review,
+    Queued,
+    Dispatching,
+    Applied,
+    Failed,
+    Skipped,
+    Blocked,
+    Cancelled,
+}
+
+#[derive(Debug, Serialize, FromRow, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "One execution of a policy.")]
+pub struct Run {
+    pub id: Uuid,
+    #[doc = "Absent for removed policies."]
+    pub policy_id: Option<Uuid>,
+    pub trigger: RunTrigger,
+    pub review_token: Uuid,
+    pub name: String,
+    pub status: RunStatus,
+    #[doc = "Number of proposals across all pages, regardless of delivery status."]
+    pub write_count: i64,
+    #[doc = "Unix time in milliseconds."]
+    pub created_at: i64,
+    #[doc = "Why the run could not be planned."]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunDetail {
+    pub run: Run,
+    pub writes: Vec<WriteDetail>,
+    pub next_write_cursor: Option<Uuid>,
+}
+
+#[derive(Debug, Serialize, FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteDetail {
+    pub id: Uuid,
+    pub attempts: i32,
+    #[sqlx(json)]
+    pub document: ProposedWrite,
+    pub status: WriteStatus,
+    pub outcome: Option<String>,
+    pub error: Option<String>,
+}
+
+impl From<catalog::Error> for Error {
+    fn from(error: catalog::Error) -> Self {
+        match error {
+            catalog::Error::Database(e) => Self::Database(e),
+            catalog::Error::Invalid(message) => Self::Invalid(message),
+            catalog::Error::Unavailable | catalog::Error::Changed => Self::Changed,
+        }
+    }
+}
+
+impl From<Error> for ApplicationError {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::Random(error) => error.into(),
+            Error::Invalid(message) => Self::new(ApplicationErrorCode::InvalidRequest, message),
+            Error::Changed => Self::new(
+                ApplicationErrorCode::SynchronizationChanged,
+                error.to_string(),
+            ),
+            Error::Database(sqlx::Error::Database(error))
+                if error.constraint() == Some("sync_one_active_run") =>
+            {
+                Self::new(
+                    ApplicationErrorCode::SynchronizationChanged,
+                    "this policy already has an active run",
+                )
+            }
+            Error::Database(error) => {
+                tracing::error!(%error, "sync storage failed");
+                Self::internal("sync storage failed")
+            }
+        }
+    }
+}
+
+impl SyncStore {
+    pub fn new(pool: PgPool) -> Self {
+        Self(pool)
+    }
+}

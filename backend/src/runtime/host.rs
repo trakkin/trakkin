@@ -59,8 +59,6 @@ pub enum HostError {
     Database(#[from] DatabaseError),
     #[error(transparent)]
     Discovery(#[from] DiscoveryError),
-    #[error(transparent)]
-    Synchronization(#[from] crate::storage::sync::SyncStoreError),
     #[error("could not allocate a recovery job ID: {0}")]
     Random(#[from] getrandom::Error),
     #[error("connection session recovery failed: {0}")]
@@ -150,7 +148,6 @@ impl Host {
             catalog.clone(),
             mappings.clone(),
         );
-        sync.store.recover().await?;
         let application = Application {
             public_url,
             sync: sync.clone(),
@@ -194,10 +191,30 @@ impl Host {
             }
         });
         workers.spawn({
+            let sync = sync.clone();
             let shutdown = shutdown_receiver.clone();
             async move {
-                crate::workers::runner::run_worker("synchronization", shutdown, || sync.work())
+                crate::workers::runner::run_worker("sync schedule", shutdown, || {
+                    sync.schedule_next()
+                })
+                .await;
+            }
+        });
+        workers.spawn({
+            let sync = sync.clone();
+            let shutdown = shutdown_receiver.clone();
+            async move {
+                crate::workers::runner::run_worker("sync planning", shutdown, || sync.plan_next())
                     .await;
+            }
+        });
+        workers.spawn({
+            let shutdown = shutdown_receiver.clone();
+            async move {
+                crate::workers::runner::run_worker("sync delivery", shutdown, || {
+                    sync.execute_next()
+                })
+                .await;
             }
         });
         let scans = catalog.store.clone();

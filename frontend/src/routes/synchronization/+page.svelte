@@ -1,201 +1,187 @@
 <script lang="ts">
 import { getErrorMessage } from "$/lib/api/client";
-import {
-  deletePolicy,
-  listConnections,
-  listPolicies,
-  listRuns,
-  startRun,
-  type PolicyResponse,
-  type RunResponse,
-} from "$/lib/api/generated/client";
-import { runStatus } from "$/lib/runs";
-import type { Option } from "$/routes/synchronization/LibrarySelect.svelte";
+import * as Api from "$/lib/api/generated/client";
+import { latestRequest } from "$/lib/api/latest-request";
+import { loadSourceDirectory, type SourceDirectoryEntry } from "$/lib/api/source-directory";
 import PolicyForm from "$/routes/synchronization/PolicyForm.svelte";
+import PolicyOverview from "$/routes/synchronization/PolicyOverview.svelte";
+import RunDrawer from "$/routes/synchronization/RunDrawer.svelte";
+import RunHistory from "$/routes/synchronization/RunHistory.svelte";
 import { goto } from "$app/navigation";
-import { resolve } from "$app/paths";
-import { Pencil, Play, Plus, RefreshCw, Trash2 } from "@lucide/svelte";
-import {
-  AlertDialog,
-  Button,
-  EmptyState,
-  IconButton,
-  LoadingState,
-  Notice,
-  PageFrame,
-  Panel,
-  SectionHeading,
-} from "@trakkin/svelte";
-import { onMount } from "svelte";
+import { page } from "$app/state";
+import { AlertDialog, Notice, PageFrame, UnavailableState } from "@trakkin/svelte";
+import { onDestroy, untrack } from "svelte";
 
-let options = $state.raw<Option[]>([]);
-let policies = $state.raw<PolicyResponse[]>();
-let runs = $state.raw<RunResponse[]>([]);
-let selected = $state.raw<PolicyResponse>();
+let directory = $state<SourceDirectoryEntry[]>([]);
+let policies = $state<Api.PolicyResponse[]>([]);
+let selected = $state<Api.PolicyResponse>();
 let editing = $state(false);
-let confirming = $state(false);
-let starting = $state("");
-let busy = $state(false);
+let detail = $state<Api.RunDetail>();
+let loading = $state(true);
+let setupError = $state("");
+let loadingRun = $state(false);
 let error = $state("");
-let deletionError = $state("");
+let revision = $state(0);
+let starting = $state<string>();
+let removal = $state<Api.PolicyResponse>();
+let deleting = $state(false);
+let deleteError = $state("");
+let deleteTrigger: HTMLElement | undefined;
+const runParam = $derived(page.url.searchParams.get("run"));
+const options = $derived(
+  directory.map(({ connection, source }) => ({
+    label: `${connection.displayName} \u00b7 ${source.displayName}`,
+    source: source.id,
+  })),
+);
+const detailsRequest = latestRequest();
+const lifecycle = new AbortController();
 
-onMount(refresh);
-
-async function refresh() {
-  try {
-    [options, policies, runs] = await Promise.all([loadOptions(), listPolicies(), listRuns()]);
-    error = "";
-  } catch (cause) {
-    error = getErrorMessage(cause, "The policies could not be loaded");
-  }
+function refresh() {
+  error = "";
+  revision++;
 }
 
-async function loadOptions() {
-  const connections = await listConnections();
-  return connections.flatMap(({ displayName, sources }) =>
-    sources.map((source) => ({
-      label: `${displayName} \u00b7 ${source.displayName}`,
-      source: source.id,
-    })),
-  );
-}
+$effect(() => {
+  void revision;
+  const request = new AbortController();
+  const signal = request.signal;
+  loading = true;
+  setupError = "";
+  void Promise.all([loadSourceDirectory(signal), Api.listPolicies({ signal })])
+    .then(([sources, available]) => {
+      if (!signal.aborted) {
+        directory = sources;
+        policies = available;
+      }
+    })
+    .catch((cause) => {
+      if (!signal.aborted) setupError = getErrorMessage(cause, "Synchronization could not be loaded.");
+    })
+    .finally(() => {
+      if (!signal.aborted) loading = false;
+    });
+  return () => request.abort();
+});
 
-function edit(policy?: PolicyResponse) {
+$effect(() => {
+  const run = runParam;
+  if (run) untrack(() => void open(run));
+});
+onDestroy(detailsRequest.cancel);
+onDestroy(() => lifecycle.abort());
+
+function edit(policy?: Api.PolicyResponse) {
   selected = policy;
   editing = true;
 }
 
-async function saved() {
+function saved() {
   editing = false;
-  await refresh();
+  refresh();
 }
 
-function askToDelete(policy: PolicyResponse) {
-  selected = policy;
-  deletionError = "";
-  confirming = true;
+function confirmRemove(policy: Api.PolicyResponse, trigger: HTMLElement) {
+  deleteTrigger = trigger;
+  deleteError = "";
+  removal = policy;
 }
 
 async function remove() {
-  if (!selected) return;
-  busy = true;
+  if (!removal || deleting) return;
+  const { id } = removal;
+  const { signal } = lifecycle;
+  deleting = true;
+  deleteError = "";
   try {
-    await deletePolicy(selected.id);
-    confirming = false;
-    await refresh();
+    await Api.deletePolicy(id, { signal });
+    if (signal.aborted) return;
+    policies = policies.filter((policy) => policy.id !== id);
+    removal = undefined;
+    refresh();
   } catch (cause) {
-    deletionError = getErrorMessage(cause, "The policy could not be deleted");
+    if (!signal.aborted) deleteError = getErrorMessage(cause, "Could not delete the policy.");
   } finally {
-    busy = false;
+    if (!signal.aborted) deleting = false;
   }
 }
 
-async function start(policy: PolicyResponse) {
+async function start(policy: Api.PolicyResponse) {
+  const { signal } = lifecycle;
   starting = policy.id;
+  error = "";
   try {
-    const run = await startRun(policy.id);
-    await goto(resolve("/synchronization/[run]", { run: run.id }));
+    const result = await Api.start(policy.id, { signal });
+    if (signal.aborted) return;
+    detailsRequest.cancel();
+    loadingRun = false;
+    detail = result;
+    revision++;
   } catch (cause) {
-    error = getErrorMessage(cause, "The policy could not be run");
+    if (!signal.aborted) error = getErrorMessage(cause, "Could not start the run.");
   } finally {
-    starting = "";
+    if (!signal.aborted) starting = undefined;
   }
 }
 
-function schedule({ intervalMinutes, nextRunAt, requiresReview }: PolicyResponse) {
-  const next = nextRunAt && new Date(nextRunAt).toLocaleString();
-  const when = next ? `Every ${intervalMinutes} minutes, next at ${next}` : "Runs by hand";
-  return requiresReview ? `${when}. Changes wait for a review` : when;
+async function open(id: string) {
+  const signal = detailsRequest.start();
+  error = "";
+  loadingRun = true;
+  detail = undefined;
+  try {
+    const result = await Api.run(id, { signal });
+    if (!signal.aborted) detail = result;
+  } catch (cause) {
+    if (!signal.aborted) error = getErrorMessage(cause, "Could not open the run.");
+  } finally {
+    if (!signal.aborted) loadingRun = false;
+  }
 }
 
-function summary({ changes, applied, failed }: RunResponse) {
-  if (!changes) return "No changes";
-  return [`${applied} of ${changes} written`, failed && `${failed} failed`].filter(Boolean).join(", ");
+function closeRun() {
+  detailsRequest.cancel();
+  loadingRun = false;
+  detail = undefined;
+  if (page.url.searchParams.has("run")) {
+    const url = new URL(page.url);
+    url.searchParams.delete("run");
+    void goto(url, { replaceState: true, keepFocus: true, noScroll: true });
+  }
 }
 </script>
 
-<PageFrame title="Synchronization">
-  {#snippet actions()}
-    <Button
-      variant="primary"
-      icon={Plus}
-      onclick={() => edit()}>Create policy</Button
-    >
-  {/snippet}
-  {#if error}<Notice banner>{error}</Notice>{/if}
-  {#if policies?.length}
-    <div class="page-gutter grid min-h-0 flex-1 content-start gap-6 overflow-y-auto py-4">
-      <Panel>
-        <ul class="divide-y divide-border-subtle">
-          {#each policies as policy (policy.id)}
-            <li class="flex items-start gap-3 px-4 py-3">
-              <div class="min-w-0 flex-1">
-                <p>{policy.displayName}</p>
-                <p class="text-label wrap-anywhere text-text-secondary">
-                  {policy.source.name} &rarr; {policy.destination.name}
-                </p>
-                <p class="text-meta text-text-muted">{schedule(policy)}</p>
-              </div>
-              <IconButton
-                label={`Run ${policy.displayName}`}
-                size="sm"
-                icon={Play}
-                loading={starting === policy.id}
-                onclick={() => start(policy)}
-              />
-              <IconButton
-                label={`Edit ${policy.displayName}`}
-                size="sm"
-                icon={Pencil}
-                onclick={() => edit(policy)}
-              />
-              <IconButton
-                label={`Delete ${policy.displayName}`}
-                size="sm"
-                variant="danger"
-                icon={Trash2}
-                onclick={() => askToDelete(policy)}
-              />
-            </li>
-          {/each}
-        </ul>
-      </Panel>
-
-      {#if runs.length}
-        <section>
-          <SectionHeading class="mb-2">Runs</SectionHeading>
-          <Panel>
-            <ul class="divide-y divide-border-subtle">
-              {#each runs as run (run.id)}
-                <li class="flex flex-wrap items-baseline justify-between gap-3 px-4 py-3">
-                  <a
-                    href={resolve("/synchronization/[run]", { run: run.id })}
-                    class="hover:text-accent">{run.policyName}</a
-                  >
-                  <span class="text-text-muted">
-                    {runStatus[run.status]}{run.status === "completed" ? `. ${summary(run)}` : ""}
-                    <time
-                      datetime={run.createdAt}
-                      class="ml-3">{new Date(run.createdAt).toLocaleString()}</time
-                    >
-                  </span>
-                </li>
-              {/each}
-            </ul>
-          </Panel>
-        </section>
-      {/if}
-    </div>
-  {:else if policies}
-    <EmptyState
-      fill
-      icon={RefreshCw}
-      title="No policies"
-      description="A policy copies what you have watched from one library to another."
-    />
-  {:else if !error}
-    <LoadingState />
-  {/if}
+<PageFrame
+  title="Synchronization"
+  refresh={{ label: "Refresh synchronization", busy: loading, onclick: refresh }}
+>
+  <div class="page-gutter min-h-0 flex-1 space-y-5 overflow-y-auto py-4 sm:py-5">
+    {#if error}<Notice>{error}</Notice>{/if}
+    {#if setupError && !policies.length}
+      <UnavailableState
+        title="Synchronization unavailable"
+        message={setupError}
+        retry={refresh}
+      />
+    {:else}
+      {#if setupError}<Notice>{setupError}</Notice>{/if}
+      <PolicyOverview
+        {policies}
+        {directory}
+        {loading}
+        {starting}
+        oncreate={() => edit()}
+        onstart={start}
+        onedit={edit}
+        onremove={confirmRemove}
+      />
+      <RunHistory
+        {policies}
+        {revision}
+        onopen={(id) => void open(id)}
+      />
+    {/if}
+  </div>
 </PageFrame>
 
 <PolicyForm
@@ -205,14 +191,35 @@ function summary({ changes, applied, failed }: RunResponse) {
   onsaved={saved}
 />
 
-<AlertDialog.Root bind:open={confirming}>
+<AlertDialog.Root
+  open={!!removal}
+  onOpenChange={(open) => {
+    if (!open && !deleting) removal = undefined;
+  }}
+>
   <AlertDialog.Confirm
-    title={`Delete ${selected?.displayName}?`}
-    confirmLabel="Delete"
-    error={deletionError}
-    {busy}
+    title="Delete policy?"
+    confirmLabel="Delete policy"
+    busy={deleting}
+    error={deleteError}
     onconfirm={remove}
+    onCloseAutoFocus={(event) => {
+      event.preventDefault();
+      (deleteTrigger?.isConnected ? deleteTrigger : document.getElementById("create-policy"))?.focus();
+    }}
   >
-    <p>Its runs are deleted too. Changes that were already written stay.</p>
+    <strong>{removal?.displayName}</strong> will no longer run. This can't be undone.
   </AlertDialog.Confirm>
 </AlertDialog.Root>
+
+<RunDrawer
+  {detail}
+  loading={loadingRun}
+  {directory}
+  onclose={closeRun}
+  onupdate={(value) => {
+    if (detail?.run.id !== value.run.id) return;
+    if (detail.run.status !== value.run.status) revision++;
+    detail = value;
+  }}
+/>

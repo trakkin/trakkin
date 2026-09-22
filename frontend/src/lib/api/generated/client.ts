@@ -267,9 +267,12 @@ export type ContentAddress =
       kind: "counter";
     });
 
+/**
+ * An item that the change was decided from.
+ */
 export interface Contributor {
-  key: string;
-  title: string;
+  itemKey: string;
+  source: string;
 }
 
 /**
@@ -451,6 +454,16 @@ export interface OpenApiDocumentResponse {
 }
 
 /**
+ * The provider operation.
+ */
+export type Operation = (typeof Operation)[keyof typeof Operation];
+
+export const Operation = {
+  update: "update",
+  create: "create",
+} as const;
+
+/**
  * One page of tracked items in a library.
  */
 export interface Page {
@@ -488,6 +501,20 @@ export interface Profile {
 }
 
 /**
+ * The changes planned for one destination item. A proposal is not proof that the provider applied it.
+ */
+export interface ProposedWrite {
+  before: FieldValue[];
+  contributors: Contributor[];
+  destination: string;
+  fields: FieldValue[];
+  interpretation: string;
+  itemKey: string;
+  operation: Operation;
+  title: string;
+}
+
+/**
  * A provider found in the provider folder.
  */
 export interface ProviderResponse {
@@ -509,10 +536,29 @@ export interface RenameConnectionRequest {
   displayName: string;
 }
 
-export interface ReviewRequest {
-  include: boolean;
+/**
+ * `approve` queues changes. `skip` rejects proposals.
+ */
+export type ReviewDecision =
+  | {
+      action: "approve";
+    }
+  | {
+      action: "skip";
+    };
+
+/**
+ * A single decision applied to the selected writes in one run.
+ */
+export interface Review {
+  decision: ReviewDecision;
+  reviewToken: string;
+  writes?: string[] | null;
 }
 
+/**
+ * `awaiting_review` indicates a saved plan. While `applying`, individual writes may still need review.
+ */
 export type RunStatus = (typeof RunStatus)[keyof typeof RunStatus];
 
 export const RunStatus = {
@@ -525,19 +571,74 @@ export const RunStatus = {
   cancelled: "cancelled",
 } as const;
 
-export interface RunResponse {
-  applied: number;
-  changes: number;
-  createdAt: string;
-  destination: LibraryResponse;
+/**
+ * Why Trakkin queued the run.
+ */
+export type RunTrigger = (typeof RunTrigger)[keyof typeof RunTrigger];
+
+export const RunTrigger = {
+  manual: "manual",
+  schedule: "schedule",
+} as const;
+
+/**
+ * One execution of a policy.
+ */
+export interface Run {
+  createdAt: number;
   error?: string | null;
-  failed: number;
-  finishedAt?: string | null;
   id: string;
-  policyId: string;
-  policyName: string;
-  source: LibraryResponse;
+  name: string;
+  policyId?: string | null;
+  reviewToken: string;
   status: RunStatus;
+  trigger: RunTrigger;
+  writeCount: number;
+}
+
+/**
+ * A `queued` write may wait for the provider. A `blocked` write no longer fits the destination.
+ */
+export type WriteStatus = (typeof WriteStatus)[keyof typeof WriteStatus];
+
+export const WriteStatus = {
+  review: "review",
+  queued: "queued",
+  dispatching: "dispatching",
+  applied: "applied",
+  failed: "failed",
+  skipped: "skipped",
+  blocked: "blocked",
+  cancelled: "cancelled",
+} as const;
+
+/**
+ * Delivery status for one proposed write.
+ */
+export interface WriteDetail {
+  attempts: number;
+  document: ProposedWrite;
+  error?: string | null;
+  id: string;
+  outcome?: string | null;
+  status: WriteStatus;
+}
+
+/**
+ * A run with the first page of writes.
+ */
+export interface RunDetail {
+  nextWriteCursor?: string | null;
+  run: Run;
+  writes: WriteDetail[];
+}
+
+/**
+ * Runs matching the filters, newest first.
+ */
+export interface RunsPage {
+  nextCursor?: string | null;
+  runs: Run[];
 }
 
 /**
@@ -572,35 +673,28 @@ export interface Unmatched {
   title: string;
 }
 
-export type WriteStatus = (typeof WriteStatus)[keyof typeof WriteStatus];
-
-export const WriteStatus = {
-  review: "review",
-  queued: "queued",
-  writing: "writing",
-  applied: "applied",
-  unchanged: "unchanged",
-  skipped: "skipped",
-  failed: "failed",
-  cancelled: "cancelled",
-} as const;
-
-export interface WriteResponse {
-  ancestors: string[];
-  attempts: number;
-  contributors: Contributor[];
-  destination: Item;
-  error?: string | null;
-  fields: FieldValue[];
-  id: string;
-  nextAttemptAt: string;
-  status: WriteStatus;
+/**
+ * One page of a run's writes. Keep the same run ID when following `nextCursor`.
+ */
+export interface WritesPage {
+  nextCursor?: string | null;
+  writes: WriteDetail[];
 }
 
 export type GetCatalogParams = {
   parent?: string;
   search?: string;
   limit?: number;
+  cursor?: string;
+};
+
+export type RunsParams = {
+  policyId?: string;
+  status?: RunStatus;
+  cursor?: string;
+};
+
+export type RunWritesParams = {
   cursor?: string;
 };
 
@@ -1124,73 +1218,108 @@ export const deletePolicy = async (id: string, options?: Parameters<typeof gener
   });
 };
 
-export const getStartRunUrl = (id: string) => {
+export const getStartUrl = (id: string) => {
   return `/api/v1/sync/policies/${encodeURIComponent(String(id))}/runs`;
 };
 
 /**
- * @summary Run a policy
+ * Queues planning, which may look up missing items through providers.
+ * @summary Start a policy run
  */
-export const startRun = async (id: string, options?: Parameters<typeof generatedFetch>[1]): Promise<RunResponse> => {
-  return generatedFetch<RunResponse>(getStartRunUrl(id), {
+export const start = async (id: string, options?: Parameters<typeof generatedFetch>[1]): Promise<RunDetail> => {
+  return generatedFetch<RunDetail>(getStartUrl(id), {
     ...options,
     method: "POST",
   });
 };
 
-export const getListRunsUrl = () => {
-  return `/api/v1/sync/runs`;
+export const getRunsUrl = (params?: RunsParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/sync/runs?${stringifiedParams}` : `/api/v1/sync/runs`;
 };
 
 /**
- * @summary List recent runs
+ * Runs appear newest first. Keep the same filters when following a cursor.
+ * @summary List synchronization runs
  */
-export const listRuns = async (options?: Parameters<typeof generatedFetch>[1]): Promise<RunResponse[]> => {
-  return generatedFetch<RunResponse[]>(getListRunsUrl(), {
+export const runs = async (params?: RunsParams, options?: Parameters<typeof generatedFetch>[1]): Promise<RunsPage> => {
+  return generatedFetch<RunsPage>(getRunsUrl(params), {
     ...options,
     method: "GET",
   });
 };
 
-export const getGetRunUrl = (id: string) => {
+export const getRunUrl = (id: string) => {
   return `/api/v1/sync/runs/${encodeURIComponent(String(id))}`;
 };
 
 /**
- * @summary Read a run
+ * Review counts cover the whole run. Only the first page of writes is included. Pass `nextWriteCursor` to the writes endpoint for the rest.
+ * @summary Get a synchronization run
  */
-export const getRun = async (id: string, options?: Parameters<typeof generatedFetch>[1]): Promise<RunResponse> => {
-  return generatedFetch<RunResponse>(getGetRunUrl(id), {
+export const run = async (id: string, options?: Parameters<typeof generatedFetch>[1]): Promise<RunDetail> => {
+  return generatedFetch<RunDetail>(getRunUrl(id), {
     ...options,
     method: "GET",
   });
 };
 
-export const getApplyRunUrl = (id: string) => {
-  return `/api/v1/sync/runs/${encodeURIComponent(String(id))}/apply`;
+export const getCancelUrl = (id: string) => {
+  return `/api/v1/sync/runs/${encodeURIComponent(String(id))}/cancel`;
 };
 
 /**
- * @summary Write the changes of a reviewed run
+ * Stops planning and cancels unsent writes. A request already sent to a provider may still take effect.
+ * @summary Cancel a run
  */
-export const applyRun = async (id: string, options?: Parameters<typeof generatedFetch>[1]): Promise<RunResponse> => {
-  return generatedFetch<RunResponse>(getApplyRunUrl(id), {
+export const cancel = async (id: string, options?: Parameters<typeof generatedFetch>[1]): Promise<void> => {
+  return generatedFetch<void>(getCancelUrl(id), {
     ...options,
     method: "POST",
   });
 };
 
-export const getCancelRunUrl = (id: string) => {
-  return `/api/v1/sync/runs/${encodeURIComponent(String(id))}/cancel`;
+export const getReviewUrl = (id: string) => {
+  return `/api/v1/sync/runs/${encodeURIComponent(String(id))}/review`;
 };
 
 /**
- * @summary Cancel a run
+ * Review up to 1,000 writes together.
+ * @summary Review selected writes
  */
-export const cancelRun = async (id: string, options?: Parameters<typeof generatedFetch>[1]): Promise<RunResponse> => {
-  return generatedFetch<RunResponse>(getCancelRunUrl(id), {
+export const review = async (
+  id: string,
+  reviewBody: Review,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<RunDetail> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<RunDetail>(getReviewUrl(id), {
     ...options,
     method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(reviewBody),
   });
 };
 
@@ -1211,54 +1340,33 @@ export const listUnmatched = async (
   });
 };
 
-export const getListWritesUrl = (id: string) => {
-  return `/api/v1/sync/runs/${encodeURIComponent(String(id))}/writes`;
+export const getRunWritesUrl = (id: string, params?: RunWritesParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/sync/runs/${encodeURIComponent(String(id))}/writes?${stringifiedParams}`
+    : `/api/v1/sync/runs/${encodeURIComponent(String(id))}/writes`;
 };
 
 /**
- * @summary List the writes of a run
+ * Start with `nextWriteCursor` from the run detail, then use `nextCursor` from each page.
+ * @summary Page through a run's writes
  */
-export const listWrites = async (
+export const runWrites = async (
   id: string,
+  params?: RunWritesParams,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<WriteResponse[]> => {
-  return generatedFetch<WriteResponse[]>(getListWritesUrl(id), {
+): Promise<WritesPage> => {
+  return generatedFetch<WritesPage>(getRunWritesUrl(id, params), {
     ...options,
     method: "GET",
-  });
-};
-
-export const getReviewWriteUrl = (id: string, writeId: string) => {
-  return `/api/v1/sync/runs/${encodeURIComponent(String(id))}/writes/${encodeURIComponent(String(writeId))}`;
-};
-
-/**
- * @summary Keep or leave out a change
- */
-export const reviewWrite = async (
-  id: string,
-  writeId: string,
-  reviewRequest: ReviewRequest,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<WriteResponse> => {
-  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-  return generatedFetch<WriteResponse>(getReviewWriteUrl(id, writeId), {
-    ...options,
-    method: "PATCH",
-    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
-    body: JSON.stringify(reviewRequest),
   });
 };

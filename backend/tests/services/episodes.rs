@@ -53,7 +53,7 @@ impl Gateway for Episodes {
                 vec![]
             },
             cursor: None,
-            complete: true,
+            complete: target.id != SOURCE,
         })
     }
 
@@ -108,10 +108,7 @@ impl Gateway for Episodes {
         assert_eq!(target.id, DESTINATION);
         assert_eq!(writes.len(), 1);
         let write = writes.pop().unwrap();
-        assert!(matches!(
-            write.operation,
-            trakkin::models::sync::Operation::Create
-        ));
+        assert_eq!(write.operation, trakkin::models::sync::Operation::Create);
         let created = episode(&write.item, false, true);
         assert_eq!(write.fields, created.state.as_ref().unwrap().fields);
         self.0.lock().unwrap().push(write.item.clone());
@@ -123,7 +120,7 @@ impl Gateway for Episodes {
 }
 
 #[tokio::test]
-async fn episode_creates_survive_restart() {
+async fn partial_episode_creates_survive_restart() {
     let dir = tempfile::tempdir().unwrap();
     let db = DatabaseRuntime::start(dir.path()).await.unwrap();
     support::seed(&db.pool()).await;
@@ -148,23 +145,29 @@ async fn episode_creates_survive_restart() {
         ..policy()
     };
     let policy = service.create_policy(settings).await.unwrap();
-    let run = service.start(policy.id).await.unwrap().id;
-    assert!(service.work().await.unwrap());
-    assert_eq!(service.store.writes(run).await.unwrap().len(), 3);
-    service.store.apply(run).await.unwrap();
-    assert!(service.work().await.unwrap());
+    let run = service.start(policy.id).await.unwrap().run.id;
+    assert!(service.plan_next().await.unwrap());
+    let plan = service.store.run(run).await.unwrap();
+    assert_eq!(plan.writes.len(), 3);
+    service
+        .store
+        .review(run, plan.run.review_token, None, ReviewDecision::Approve)
+        .await
+        .unwrap();
+    assert!(service.execute_next().await.unwrap());
     assert_eq!(gateway.0.lock().unwrap().len(), 1);
     drop(service);
     db.shutdown().await.unwrap();
     let db = DatabaseRuntime::start(dir.path()).await.unwrap();
     let service = sync::open(&db, dir.path(), gateway.clone()).await;
-    while service.work().await.unwrap() {}
+    while service.execute_next().await.unwrap() {}
     let mut created = gateway.0.lock().unwrap().clone();
     created.sort();
     assert_eq!(created, ["2", "7", "8"]);
-    let writes = service.store.writes(run).await.unwrap();
+    let result = service.store.run(run).await.unwrap();
     assert!(
-        writes
+        result
+            .writes
             .iter()
             .all(|w| w.status == WriteStatus::Applied && w.attempts == 1)
     );

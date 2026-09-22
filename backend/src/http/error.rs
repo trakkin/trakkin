@@ -187,12 +187,6 @@ impl From<crate::storage::policies::PolicyStoreError> for HttpError {
     }
 }
 
-impl From<crate::storage::sync::SyncStoreError> for HttpError {
-    fn from(error: crate::storage::sync::SyncStoreError) -> Self {
-        Self(error.into())
-    }
-}
-
 impl From<getrandom::Error> for HttpError {
     fn from(error: getrandom::Error) -> Self {
         Self(error.into())
@@ -271,16 +265,13 @@ fn status(code: ApplicationErrorCode) -> StatusCode {
         | ApplicationErrorCode::ProviderNotFound
         | ApplicationErrorCode::SourceNotFound
         | ApplicationErrorCode::StreamNotFound
-        | ApplicationErrorCode::PolicyNotFound
-        | ApplicationErrorCode::RunNotFound
-        | ApplicationErrorCode::WriteNotFound => StatusCode::NOT_FOUND,
+        | ApplicationErrorCode::PolicyNotFound => StatusCode::NOT_FOUND,
         ApplicationErrorCode::ConnectionBusy
         | ApplicationErrorCode::ConnectionUnavailable
-        | ApplicationErrorCode::CatalogCursorExpired
-        | ApplicationErrorCode::SourceNotScanned
-        | ApplicationErrorCode::RunInProgress
-        | ApplicationErrorCode::RunNotAwaitingReview
-        | ApplicationErrorCode::ProviderConflict => StatusCode::CONFLICT,
+        | ApplicationErrorCode::CatalogCursorExpired => StatusCode::CONFLICT,
+        ApplicationErrorCode::SynchronizationChanged | ApplicationErrorCode::ProviderConflict => {
+            StatusCode::CONFLICT
+        }
         ApplicationErrorCode::InvalidMappingData
         | ApplicationErrorCode::ProviderAuthenticationFailed
         | ApplicationErrorCode::ProviderAuthorizationFailed

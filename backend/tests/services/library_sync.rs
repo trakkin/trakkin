@@ -22,11 +22,11 @@ use trakkin::{
             CapabilityProfile, ContentAddress, Extent, Field, FieldProfile, FieldValue, Item,
             ItemValue, Profile, State,
         },
-        sync::{PolicySettings, Route},
+        sync::{PolicySettings, ReviewDecision, Route},
     },
     storage::{
         catalog::{Browse, CatalogStore},
-        sync::RunStatus,
+        sync::{RunStatus, WriteStatus},
     },
 };
 use uuid::Uuid;
@@ -129,13 +129,6 @@ impl Gateway for Fixture {
             .unwrap_or_else(|_: Vec<_>| panic!("expected one write"));
         assert_eq!(target.id, TRACKER);
         assert_eq!(write.item, "42");
-        let current = *self.tracker_progress.lock().unwrap();
-        if write.expected_revision != Some(current.to_string()) {
-            return Ok(BTreeMap::from([(
-                write.item,
-                WriteOutcome::Conflicted(Box::new(counter(current))),
-            )]));
-        }
         self.writes.fetch_add(1, Ordering::SeqCst);
         let [
             FieldValue {
@@ -255,38 +248,77 @@ async fn resolves_private_structural_addresses_and_writes_the_reviewed_change_on
         .await
         .unwrap();
     let queued = service.start(policy.id).await.unwrap();
-    assert_eq!(queued.status, RunStatus::Queued);
-    assert!(service.work().await.unwrap());
-    let run = service.store.run(queued.id).await.unwrap();
-    assert_eq!((run.status, run.changes), (RunStatus::AwaitingReview, 1));
-    assert!(!service.work().await.unwrap());
+    assert_eq!(queued.run.status, RunStatus::Queued);
+    assert!(queued.writes.is_empty());
+    assert!(service.plan_next().await.unwrap());
+    let run = service.store.run(queued.run.id).await.unwrap();
+    assert_ne!(queued.run.review_token, run.run.review_token);
+    assert_eq!(run.run.status, RunStatus::AwaitingReview);
     *gateway.tracker_progress.lock().unwrap() = 1;
-    service.store.apply(run.id).await.unwrap();
-    assert!(service.work().await.unwrap());
-    let confirmed = service.store.run(run.id).await.unwrap();
-    assert_eq!(
-        (confirmed.status, confirmed.applied),
-        (RunStatus::Completed, 1)
+    let status = service
+        .store
+        .review(
+            run.run.id,
+            run.run.review_token,
+            None,
+            ReviewDecision::Approve,
+        )
+        .await
+        .unwrap();
+    assert_eq!(status.run.status, RunStatus::Applying);
+    assert!(service.execute_next().await.unwrap());
+    let revised = service.store.run(run.run.id).await.unwrap();
+    assert_eq!(revised.run.status, RunStatus::AwaitingReview);
+    assert_ne!(run.run.review_token, revised.run.review_token);
+    assert!(
+        service
+            .store
+            .review(
+                run.run.id,
+                run.run.review_token,
+                None,
+                ReviewDecision::Approve
+            )
+            .await
+            .is_err()
     );
-    assert_eq!(*gateway.tracker_progress.lock().unwrap(), 2);
+    assert_eq!(
+        revised.writes[0].document.before[0].value,
+        ItemValue::Count(1)
+    );
+    assert_eq!(gateway.writes.load(Ordering::SeqCst), 0);
+    service
+        .store
+        .review(
+            run.run.id,
+            revised.run.review_token,
+            None,
+            ReviewDecision::Approve,
+        )
+        .await
+        .unwrap();
+    assert!(service.execute_next().await.unwrap());
+    let confirmed = service.store.run(run.run.id).await.unwrap();
+    assert_eq!(confirmed.writes[0].status, WriteStatus::Applied);
     assert_eq!(gateway.writes.load(Ordering::SeqCst), 1);
-    assert!(!service.work().await.unwrap());
+    assert!(!service.execute_next().await.unwrap());
     let plan = async || {
-        let run = service.start(policy.id).await.unwrap().id;
-        assert!(service.work().await.unwrap());
-        run
+        let run = service.start(policy.id).await.unwrap().run.id;
+        assert!(service.plan_next().await.unwrap());
+        service.store.run(run).await.unwrap()
     };
-    let repeated = service.store.run(plan().await).await.unwrap();
-    assert_eq!(
-        (repeated.status, repeated.changes),
-        (RunStatus::Completed, 0)
-    );
+    let repeated = plan().await;
+    assert_eq!(repeated.run.status, RunStatus::Completed);
+    assert!(repeated.writes.is_empty());
     gateway.partial.store(false, Ordering::SeqCst);
     gateway.extra_sheet.store(true, Ordering::SeqCst);
     service.catalog.store.queue(LIBRARY).await.unwrap();
     assert!(service.catalog.scan_next().await.unwrap());
-    let extended = service.store.writes(plan().await).await.unwrap();
-    assert_eq!(extended[0].change.fields[0].value, ItemValue::Count(6));
+    let extended = plan().await;
+    assert_eq!(
+        extended.writes[0].document.fields[0].value,
+        ItemValue::Count(6)
+    );
     assert_eq!(mappings.resolve_content(&[]).await.unwrap().revision, saved);
 
     database.shutdown().await.unwrap();

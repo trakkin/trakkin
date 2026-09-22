@@ -1,90 +1,135 @@
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 use time::{OffsetDateTime, serde::rfc3339};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::catalog::FieldValue;
 use crate::{
-    http::dto::catalog::{FieldValue, Item},
-    models::sync::{Contributor, PolicySettings, Route},
+    models::sync::{self, PolicySettings, Route},
     storage::{
         policies::Policy,
-        sync::{Run, RunStatus, Write, WriteStatus},
+        sync::{self as runs, Run, WriteStatus},
     },
 };
 
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(in crate::http) struct PolicyRequest {
-    display_name: String,
-    source: Uuid,
-    destination: Uuid,
+pub(crate) struct PolicyRequest {
+    pub display_name: String,
+    pub source: Uuid,
+    pub destination: Uuid,
     #[doc = "Minutes between two runs. Leave it out to run by hand only."]
-    interval_minutes: Option<i32>,
+    pub interval_minutes: Option<i32>,
     #[doc = "Whether a run waits until someone has looked at its changes."]
-    requires_review: bool,
+    pub requires_review: bool,
 }
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub(in crate::http) struct PolicyResponse {
-    id: Uuid,
-    display_name: String,
-    source: LibraryResponse,
-    destination: LibraryResponse,
-    interval_minutes: Option<i32>,
-    requires_review: bool,
+pub(crate) struct PolicyResponse {
+    pub id: Uuid,
+    pub display_name: String,
+    pub source: LibraryResponse,
+    pub destination: LibraryResponse,
+    pub interval_minutes: Option<i32>,
+    pub requires_review: bool,
     #[serde(with = "rfc3339::option")]
-    next_run_at: Option<OffsetDateTime>,
+    pub next_run_at: Option<OffsetDateTime>,
 }
 
 #[derive(Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub(in crate::http) struct RunResponse {
-    id: Uuid,
-    policy_id: Uuid,
-    policy_name: String,
-    source: LibraryResponse,
-    destination: LibraryResponse,
-    status: RunStatus,
-    changes: i64,
-    applied: i64,
-    failed: i64,
-    #[serde(with = "rfc3339")]
-    created_at: OffsetDateTime,
-    #[serde(with = "rfc3339::option")]
-    finished_at: Option<OffsetDateTime>,
-    error: Option<String>,
-}
-
-#[derive(Serialize, ToSchema)]
-pub(in crate::http) struct LibraryResponse {
-    id: Uuid,
+pub(crate) struct LibraryResponse {
+    pub id: Uuid,
     #[doc = "Name of the connection and the library."]
-    name: String,
+    pub name: String,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub(in crate::http) struct WriteResponse {
-    id: Uuid,
-    destination: Item,
-    #[doc = "Titles that contain the item, outermost first."]
-    ancestors: Vec<String>,
-    fields: Vec<FieldValue>,
-    #[doc = "Items that the change was decided from."]
-    contributors: Vec<Contributor>,
-    status: WriteStatus,
-    attempts: i32,
-    #[serde(with = "rfc3339")]
-    next_attempt_at: OffsetDateTime,
-    error: Option<String>,
+#[schema(description = "An item that the change was decided from.")]
+pub(crate) struct Contributor {
+    pub source: Uuid,
+    pub item_key: String,
 }
 
-#[derive(Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub(in crate::http) struct ReviewRequest {
-    #[doc = "Whether the run writes this change."]
-    pub(in crate::http) include: bool,
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(
+    description = "The changes planned for one destination item. A proposal is not proof that the provider applied it."
+)]
+pub(crate) struct ProposedWrite {
+    pub interpretation: String,
+    #[doc = "ID of the library to update."]
+    pub destination: Uuid,
+    #[doc = "The provider key in that destination."]
+    pub item_key: String,
+    pub title: String,
+    #[doc = "Requested field values."]
+    pub fields: Vec<FieldValue>,
+    pub contributors: BTreeSet<Contributor>,
+    #[doc = "Observed values that must still match when the write is sent."]
+    pub before: Vec<FieldValue>,
+    pub operation: sync::Operation,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "A run with the first page of writes.")]
+pub(crate) struct RunDetail {
+    pub run: Run,
+    pub writes: Vec<WriteDetail>,
+    #[doc = "Pass as `cursor` to the run's writes endpoint."]
+    pub next_write_cursor: Option<Uuid>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "Delivery status for one proposed write.")]
+pub(crate) struct WriteDetail {
+    pub id: Uuid,
+    #[doc = "How often Trakkin tried to send this write."]
+    pub attempts: i32,
+    pub document: ProposedWrite,
+    pub status: WriteStatus,
+    #[doc = "Whether the write changed the destination or it already matched."]
+    pub outcome: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(
+    description = "One page of a run's writes. Keep the same run ID when following `nextCursor`."
+)]
+pub(crate) struct WritesPage {
+    pub writes: Vec<WriteDetail>,
+    pub next_cursor: Option<Uuid>,
+}
+
+impl From<sync::Contributor> for Contributor {
+    fn from(source: sync::Contributor) -> Self {
+        Self {
+            source: source.source,
+            item_key: source.item_key,
+        }
+    }
+}
+
+impl From<sync::ProposedWrite> for ProposedWrite {
+    fn from(source: sync::ProposedWrite) -> Self {
+        Self {
+            interpretation: source.interpretation,
+            destination: source.destination,
+            item_key: source.item_key,
+            title: source.title,
+            fields: source.fields.into_iter().map(Into::into).collect(),
+            contributors: source.contributors.into_iter().map(Into::into).collect(),
+            before: source.before.into_iter().map(Into::into).collect(),
+            operation: source.operation,
+        }
+    }
 }
 
 impl From<PolicyRequest> for PolicySettings {
@@ -121,43 +166,34 @@ impl From<Policy> for PolicyResponse {
     }
 }
 
-impl From<Run> for RunResponse {
-    fn from(run: Run) -> Self {
+impl From<runs::RunDetail> for RunDetail {
+    fn from(source: runs::RunDetail) -> Self {
         Self {
-            id: run.id,
-            policy_id: run.policy_id,
-            policy_name: run.policy_name,
-            source: LibraryResponse {
-                id: run.route.source,
-                name: run.source_name,
-            },
-            destination: LibraryResponse {
-                id: run.route.destination,
-                name: run.destination_name,
-            },
-            status: run.status,
-            changes: run.changes,
-            applied: run.applied,
-            failed: run.failed,
-            created_at: run.created_at,
-            finished_at: run.finished_at,
-            error: run.error,
+            run: source.run,
+            writes: source.writes.into_iter().map(Into::into).collect(),
+            next_write_cursor: source.next_write_cursor,
         }
     }
 }
 
-impl From<Write> for WriteResponse {
-    fn from(write: Write) -> Self {
+impl From<runs::WriteDetail> for WriteDetail {
+    fn from(source: runs::WriteDetail) -> Self {
         Self {
-            id: write.id,
-            destination: write.change.destination.into(),
-            ancestors: write.change.ancestors,
-            fields: write.change.fields.into_iter().map(Into::into).collect(),
-            contributors: write.change.contributors,
-            status: write.status,
-            attempts: write.attempts,
-            next_attempt_at: write.next_attempt_at,
-            error: write.error,
+            id: source.id,
+            attempts: source.attempts,
+            document: source.document.into(),
+            status: source.status,
+            outcome: source.outcome,
+            error: source.error,
+        }
+    }
+}
+
+impl From<runs::WritesPage> for WritesPage {
+    fn from(source: runs::WritesPage) -> Self {
+        Self {
+            writes: source.writes.into_iter().map(Into::into).collect(),
+            next_cursor: source.next_cursor,
         }
     }
 }
