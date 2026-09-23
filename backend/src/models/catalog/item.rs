@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{mappings::Position, models::value::ScalarValue};
+use crate::models::value::ScalarValue;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SourceTarget {
@@ -132,31 +132,6 @@ pub struct FieldProfile {
 }
 
 impl Item {
-    pub fn completed(&self) -> bool {
-        self.value(&Field::Completed) == Some(&ItemValue::Flag(true))
-    }
-
-    pub fn progress(&self, axis: &str) -> u32 {
-        let field = Field::Progress {
-            axis: axis.to_owned(),
-        };
-        match self.value(&field) {
-            Some(ItemValue::Count(count)) => *count,
-            _ => 0,
-        }
-    }
-
-    pub fn extent(&self, axis: &str) -> Option<u32> {
-        self.extents
-            .iter()
-            .find(|extent| extent.axis == axis)
-            .map(|extent| extent.count)
-    }
-
-    fn value(&self, field: &Field) -> Option<&ItemValue> {
-        self.state.as_ref()?.value(field)
-    }
-
     pub fn interpretation(&self) -> String {
         let addresses = self.identity_addresses();
         let mut extents = self
@@ -216,6 +191,22 @@ impl Item {
         })
     }
 
+    pub(crate) fn scaled_counter(&self, field: &Field) -> Option<&ProgressCounter> {
+        let Field::Progress { axis } = field else {
+            return None;
+        };
+        self.counters()
+            .find(|counter| counter.field == *axis && counter.ticks_per_unit.get() > 1)
+    }
+
+    pub(crate) fn scaled_counters(&self, fields: &[FieldValue]) -> Vec<ProgressCounter> {
+        fields
+            .iter()
+            .filter_map(|value| self.scaled_counter(&value.field))
+            .cloned()
+            .collect()
+    }
+
     pub(crate) fn observed(&self, fields: &[FieldValue]) -> Vec<FieldValue> {
         self.state
             .iter()
@@ -241,14 +232,6 @@ impl ContentAddress {
             Self::Selection { selection } => trakkin_mappings_language::parse_selection(selection)
                 .ok()
                 .map(|s| std::borrow::Cow::Owned(s.root.into())),
-        }
-    }
-
-    pub fn position(&self) -> Option<Position> {
-        match self {
-            Self::Reference { reference } => Position::reference(reference),
-            Self::Selection { selection } => Position::selection(selection),
-            Self::Counter(_) => None,
         }
     }
 

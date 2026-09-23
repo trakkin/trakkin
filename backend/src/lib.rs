@@ -1,7 +1,6 @@
 pub mod adapters;
 pub mod error;
 pub mod http;
-pub mod mappings;
 pub mod models;
 pub mod runtime;
 pub mod services;

@@ -1,18 +1,12 @@
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
-use trakkin_provider_sdk::library::MAXIMUM_PAGE_SIZE;
 use uuid::Uuid;
 
-use super::{Plan, planner::Watched};
+use super::Plan;
 use crate::{
-    adapters::provider::library::SourceTarget,
-    error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
-    mappings::Mappings,
-    models::{
-        catalog::{Item, Profile},
-        sync::{PolicySettings, Route},
-    },
-    services::catalog::{CatalogService, provider_error},
+    error::{ApplicationError, ApplicationErrorCode},
+    models::sync::{PolicySettings, Route},
+    services::catalog::CatalogService,
     storage::{
         mappings::MappingStore,
         policies::{Policy, PolicyStore},
@@ -109,71 +103,8 @@ impl SyncService {
     async fn plan(&self, policy: Option<Uuid>) -> Result<Plan, ApplicationError> {
         let policy = policy.ok_or_else(|| invalid("the policy was removed"))?;
         let route = self.policies.policy(policy).await?.route;
-        let target = self.catalog.target(route.destination).await?;
-        let profile = self.catalog.profile(&target).await?;
-        let items = self.items(route.source).await?;
-        let mut destinations = self.items(route.destination).await?;
-        destinations.retain(|item| item.state.as_ref().is_some_and(|state| state.tracked));
-
-        let mappings = self.mappings(&items).await?;
-        let watched = Watched::new(route.source, &items, &mappings);
-        let references = watched.missing_references(&destinations);
-        destinations.extend(self.lookup(&target, &profile, references).await?);
-        Ok(watched.plan(route.destination, &destinations, &profile))
-    }
-
-    async fn items(&self, source: Uuid) -> Result<Vec<Item>, ApplicationError> {
-        let items = self.catalog.store.items(&[source]).await?;
-        Ok(items.into_iter().map(|(_, item)| item).collect())
-    }
-
-    async fn mappings(&self, items: &[Item]) -> Result<Mappings, ApplicationError> {
-        let roots: BTreeSet<_> = items.iter().flat_map(Item::address_roots).collect();
-        let content = self
-            .mappings
-            .resolve_content(&Vec::from_iter(roots))
-            .await?;
-        for message in content.diagnostics {
-            tracing::warn!(%message, "a mapping was left out");
-        }
-        Ok(Mappings::new(content.meanings.iter().map(Arc::as_ref)))
-    }
-
-    // Finds what the destination knows but doesn't track yet.
-    async fn lookup(
-        &self,
-        target: &SourceTarget,
-        profile: &Profile,
-        mut references: Vec<String>,
-    ) -> Result<Vec<Item>, ApplicationError> {
-        references.retain(|reference| {
-            reference
-                .split_once("://")
-                .is_some_and(|(namespace, _)| profile.acquires(namespace))
-        });
-        let mut found = Vec::new();
-        let mut keys = BTreeSet::new();
-        for references in references.chunks(MAXIMUM_PAGE_SIZE as usize) {
-            let lookups = self
-                .catalog
-                .gateway
-                .lookup(target, references.to_vec())
-                .await
-                .map_err(provider_error)?;
-            for lookup in lookups {
-                let items = lookup
-                    .outcome
-                    .map_err(IntoApplicationError::into_application_error)?;
-                for mut item in items {
-                    if keys.insert(item.key.clone()) {
-                        profile.apply_to(&mut item);
-                        self.catalog.store.record(target, &item).await?;
-                        found.push(item);
-                    }
-                }
-            }
-        }
-        Ok(found)
+        let refreshed = self.acquire(route).await?;
+        self.capture(route).await?.plan(route, &refreshed)
     }
 }
 

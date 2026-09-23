@@ -3,6 +3,7 @@ mod observations;
 mod snapshot;
 
 pub use browse::{Browse, Entry, Page};
+pub(crate) use snapshot::Snapshot;
 
 use serde::Serialize;
 use sqlx::{FromRow, PgPool};

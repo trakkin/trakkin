@@ -191,8 +191,27 @@ export type ContentAddress =
       kind: "counter";
     });
 
+export type ItemValue =
+  | {
+      kind: "flag";
+      value: boolean;
+    }
+  | {
+      kind: "count";
+      value: number;
+    };
+
+export interface FieldValue {
+  changedAt?: number | null;
+  field: Field;
+  value: ItemValue;
+}
+
 export interface Contributor {
+  destinationField?: null | Field;
   itemKey: string;
+  observation?: null | FieldValue;
+  progressCounter?: null | ProgressCounter;
   source: string;
 }
 
@@ -238,22 +257,6 @@ export type ScalarValue =
 export interface MetadataField {
   label: string;
   values: ScalarValue[];
-}
-
-export type ItemValue =
-  | {
-      kind: "flag";
-      value: boolean;
-    }
-  | {
-      kind: "count";
-      value: number;
-    };
-
-export interface FieldValue {
-  changedAt?: number | null;
-  field: Field;
-  value: ItemValue;
 }
 
 export interface State {
@@ -372,6 +375,7 @@ export interface ProposedWrite {
   interpretation: string;
   itemKey: string;
   operation: Operation;
+  progressCounters?: ProgressCounter[];
   title: string;
 }
 

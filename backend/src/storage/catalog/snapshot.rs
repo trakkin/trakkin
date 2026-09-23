@@ -1,8 +1,15 @@
+use std::collections::BTreeMap;
+
 use sqlx::{PgConnection, QueryBuilder, types::Json};
 use uuid::Uuid;
 
 use super::{CatalogStore, Error};
-use crate::models::catalog::Item;
+use crate::models::catalog::{Item, Profile};
+
+pub(crate) struct Snapshot {
+    pub items: Vec<(Uuid, Item)>,
+    pub profiles: BTreeMap<Uuid, Profile>,
+}
 
 impl CatalogStore {
     pub(crate) async fn observe_profile(
@@ -29,6 +36,28 @@ WHERE source_id = $1 AND profile IS DISTINCT FROM $2
         .await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    pub(crate) async fn capture(&self, sources: &[Uuid]) -> Result<Snapshot, Error> {
+        let mut tx = self.0.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .execute(&mut *tx)
+            .await?;
+        let profiles = sqlx::query_as::<_, (Uuid, Json<Profile>)>(
+            r#"
+SELECT source_id, profile FROM catalog_source_updates
+WHERE source_id = any($1) AND profile IS NOT NULL
+"#,
+        )
+        .bind(sources)
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .map(|(id, Json(profile))| (id, profile))
+        .collect();
+        let items = items(&mut tx, sources).await?;
+        tx.commit().await?;
+        Ok(Snapshot { items, profiles })
     }
 }
 

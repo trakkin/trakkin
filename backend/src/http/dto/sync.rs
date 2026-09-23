@@ -5,9 +5,12 @@ use time::{OffsetDateTime, serde::rfc3339};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::catalog::FieldValue;
+use super::catalog::{FieldValue, ProgressCounter};
 use crate::{
-    models::sync::{self, PolicySettings, Route},
+    models::{
+        catalog::Field,
+        sync::{self, PolicySettings, Route},
+    },
     storage::{
         policies::Policy,
         sync::{self as runs, Run, WriteStatus},
@@ -48,10 +51,15 @@ pub(crate) struct LibraryResponse {
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-#[schema(description = "An item that the change was decided from.")]
+#[schema(description = "A source observation used to plan a write.")]
 pub(crate) struct Contributor {
     pub source: Uuid,
     pub item_key: String,
+    pub observation: Option<FieldValue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress_counter: Option<Box<ProgressCounter>>,
+    #[doc = "The field this observation helped determine."]
+    pub destination_field: Option<Field>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -66,6 +74,9 @@ pub(crate) struct ProposedWrite {
     #[doc = "The provider key in that destination."]
     pub item_key: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[doc = "Destination counters with fractional units, captured when this change was planned."]
+    pub progress_counters: Vec<ProgressCounter>,
     #[doc = "Requested field values."]
     pub fields: Vec<FieldValue>,
     pub contributors: BTreeSet<Contributor>,
@@ -113,6 +124,11 @@ impl From<sync::Contributor> for Contributor {
         Self {
             source: source.source,
             item_key: source.item_key,
+            observation: source.observation.map(Into::into),
+            progress_counter: source
+                .progress_counter
+                .map(|value| Box::new((*value).into())),
+            destination_field: source.destination_field,
         }
     }
 }
@@ -124,6 +140,11 @@ impl From<sync::ProposedWrite> for ProposedWrite {
             destination: source.destination,
             item_key: source.item_key,
             title: source.title,
+            progress_counters: source
+                .progress_counters
+                .into_iter()
+                .map(Into::into)
+                .collect(),
             fields: source.fields.into_iter().map(Into::into).collect(),
             contributors: source.contributors.into_iter().map(Into::into).collect(),
             before: source.before.into_iter().map(Into::into).collect(),

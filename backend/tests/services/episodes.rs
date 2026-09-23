@@ -3,11 +3,15 @@ use trakkin::models::mappings::AddMappingSource;
 use super::*;
 
 const RULES: &str = "
-a://show :: episode(order=aired, episode=2) <=> b://2
+a://show :: episode(order=aired, episode=1..12) <=> b://show :: episode(order=aired, episode=1..12)
 
-a://show :: episode(order=aired, episode=7) <=> b://7
+a://show :: episode(order=dvd, episode=4) <=> b://show :: episode(order=aired, episode=7)
 
-a://show :: episode(order=aired, episode=8) <=> b://8
+b://7 <=> b://show :: episode(order=aired, episode=7)
+
+b://2 <=> b://show :: episode(order=aired, episode=2)
+
+b://8 <=> b://show :: episode(order=aired, episode=8)
 ";
 
 #[derive(Default)]

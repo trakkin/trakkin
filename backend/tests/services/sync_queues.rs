@@ -44,6 +44,7 @@ struct Fixture {
     reads: Mutex<Vec<Vec<String>>>,
     scan_gap: Mutex<bool>,
     omit: Mutex<bool>,
+    unavailable: Mutex<bool>,
 }
 
 struct Harness {
@@ -113,7 +114,10 @@ impl Gateway for Fixture {
             .collect())
     }
 
-    async fn describe(&self, _: &SourceTarget) -> Result<Profile, Error> {
+    async fn describe(&self, target: &SourceTarget) -> Result<Profile, Error> {
+        if target.id == SOURCE && *self.unavailable.lock().unwrap() {
+            return Err(Error::Admission("input offline".into()));
+        }
         Ok(Profile {
             identity_namespaces: ["example.tracker".into()].into(),
             maximum_writes: 1,
@@ -450,6 +454,20 @@ async fn omitted_confirmation_is_not_absence() {
             .len(),
         4
     );
+}
+
+#[tokio::test]
+async fn unavailable_input_does_not_authorize_an_automatic_plan() {
+    let harness = Harness::scanned().await;
+    let service = &harness.service;
+    let progress = harness.save(policy()).await;
+    *harness.gateway.unavailable.lock().unwrap() = true;
+    let queued = service.start(progress.id).await.unwrap();
+    assert!(service.plan_next().await.unwrap());
+    assert!(!service.execute_next().await.unwrap());
+    let result = service.store.run(queued.run.id).await.unwrap();
+    assert!(result.writes.is_empty());
+    assert!(result.run.error.is_some());
 }
 
 #[tokio::test]

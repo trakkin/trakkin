@@ -5,7 +5,7 @@ use sqlx::FromRow;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::catalog::FieldValue;
+use super::catalog::{Field, FieldValue, Item, ProgressCounter};
 
 #[derive(Clone, Copy, Debug, FromRow)]
 pub struct Route {
@@ -28,6 +28,10 @@ pub struct PolicySettings {
 pub struct Contributor {
     pub source: Uuid,
     pub item_key: String,
+    pub observation: Option<FieldValue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress_counter: Option<Box<ProgressCounter>>,
+    pub destination_field: Option<Field>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, ToSchema)]
@@ -53,6 +57,8 @@ pub struct ProposedWrite {
     pub destination: Uuid,
     pub item_key: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub progress_counters: Vec<ProgressCounter>,
     pub fields: Vec<FieldValue>,
     pub contributors: BTreeSet<Contributor>,
     pub before: Vec<FieldValue>,
@@ -66,6 +72,18 @@ pub struct Unmatched {
     pub title: String,
     #[doc = "Watched items in or below this one that have no match."]
     pub count: i64,
+}
+
+impl Contributor {
+    pub(crate) fn observed(source: Uuid, item: &Item, value: &FieldValue) -> Self {
+        Self {
+            source,
+            item_key: item.key.clone(),
+            observation: Some(value.clone()),
+            progress_counter: item.scaled_counter(&value.field).cloned().map(Box::new),
+            destination_field: None,
+        }
+    }
 }
 
 pub(crate) fn same_values(a: &[FieldValue], b: &[FieldValue]) -> bool {
