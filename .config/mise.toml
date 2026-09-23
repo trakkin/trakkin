@@ -79,7 +79,7 @@ description = "Generate the Rust-derived client and policy"
 run = { task = "//frontend:generate:api" }
 
 [tasks.setup]
-description = "Install dependencies and Git hooks"
+description = "Install dependencies, browsers and Git hooks"
 depends = [":setup:hooks", "//...:setup"]
 
 [tasks."setup:hooks"]

@@ -2,7 +2,7 @@
 NODE_PATH = "{{config_root}}/node_modules"
 
 [tasks.build]
-sources = ["src/**/*", "*.json", "vite.config.ts"]
+sources = ["src/**/*", "*.json", "*.yaml", "vite.config.ts"]
 outputs = ["build/index.html"]
 run = "pnpm build"
 
@@ -11,7 +11,7 @@ depends = [":check:api"]
 run = [{ task = ":check:format" }, "oxlint .", "pnpm exec svelte-check --tsconfig ./tsconfig.json --fail-on-warnings"]
 
 [tasks."check:api"]
-description = "Verify the generated client against the backend"
+description = "Verify the generated client against Rust"
 depends = [":generate:types", "//backend:export:api"]
 shell = "bash -c"
 run = '''
@@ -25,14 +25,21 @@ diff -u src/lib/api/generated/client.ts "$target"
 [tasks."check:format"]
 run = "oxfmt --check ."
 
+[tasks.clean]
+run = "pnpm clean"
+
 [tasks.dev]
 run = "pnpm dev"
+
+[tasks.fix]
+depends = [":generate:types"]
+run = "oxlint --fix ."
 
 [tasks.format]
 run = "oxfmt ."
 
 [tasks."generate:api"]
-description = "Generate the client from the backend"
+description = "Generate the Rust-derived client"
 depends = [":generate:types", "//backend:export:api"]
 run = "pnpm exec orval --config orval.config.ts"
 
@@ -40,7 +47,23 @@ run = "pnpm exec orval --config orval.config.ts"
 run = "pnpm exec svelte-kit sync"
 
 [tasks.setup]
+depends = [":setup:deps"]
+run = "pnpm run setup"
+
+[tasks."setup:browser-deps"]
+run = "pnpm exec playwright install-deps chromium firefox"
+
+[tasks."setup:deps"]
 run = "pnpm install --frozen-lockfile"
+
+[tasks.test]
+run = "pnpm test"
+
+[tasks."test:browser"]
+run = "pnpm test:browser"
+
+[tasks."test:unit"]
+run = "pnpm test:unit"
 
 [tasks.update]
 run = "pnpm update --latest"

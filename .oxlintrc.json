@@ -11,29 +11,43 @@
   "rules": {
     "no-undef": "error",
     "typescript/no-deprecated": "error",
-    "typescript/no-floating-promises": "error"
+    "typescript/no-floating-promises": [
+      "error",
+      {
+        "allowForKnownSafeCalls": [
+          {
+            "from": "package",
+            "name": "test",
+            "package": "node:test"
+          }
+        ]
+      }
+    ]
   },
-  "ignorePatterns": ["**/api/generated/**"],
+  "ignorePatterns": ["frontend/src/lib/api/generated/**"],
   "overrides": [
     {
-      "files": ["frontend/*.config.ts"],
-      "env": {
-        "node": true
-      }
-    },
-    {
-      "files": ["frontend/src/**/*.{ts,svelte}"],
+      "files": ["frontend/src/**/*.{ts,svelte}", "frontend/tests/**/*.ts"],
       "env": {
         "browser": true
       }
     },
     {
-      "files": ["frontend/**/*.svelte"],
+      "files": ["frontend/**/*.svelte", "frontend/**/*.svelte.ts"],
       "env": {
         "svelte": true
-      },
+      }
+    },
+    {
+      "files": ["frontend/**/*.svelte"],
       "rules": {
         "no-undef": "off"
+      }
+    },
+    {
+      "files": ["frontend/tests/**/*.ts", "frontend/src/**/*.test.ts", "frontend/*.config.ts"],
+      "env": {
+        "node": true
       }
     }
   ]

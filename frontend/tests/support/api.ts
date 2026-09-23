@@ -1,0 +1,79 @@
+import type {
+  ConnectionResponse,
+  MappingSourceResponse as MappingSource,
+  ConnectionSourceResponse,
+  Scan,
+} from "$/lib/api/generated/client";
+import type { Page, Route } from "@playwright/test";
+
+export const connectionId = "22222222-2222-2222-2222-222222222222";
+export const sourceId = "33333333-3333-3333-3333-333333333333";
+export const runId = "44444444-4444-4444-4444-444444444444";
+export const timestamp = "2030-01-02T03:04:05Z";
+export const mappingSource = {
+  id: "community",
+  displayName: "Community mappings",
+  repository: "https://example.com/community.git",
+  branch: "main",
+  mappingCount: 2,
+  revision: "a".repeat(40),
+  checkedAt: timestamp,
+  error: null,
+} satisfies MappingSource;
+export const connection = {
+  id: connectionId,
+  providerId: "dev.trakkin.fixture",
+  displayName: "Fixture account",
+  status: "ready",
+  createdAt: timestamp,
+  updatedAt: timestamp,
+} satisfies ConnectionResponse;
+
+export const source = {
+  id: sourceId,
+  accountId: "55555555-5555-5555-5555-555555555555",
+  accountDisplayName: "Alex",
+  displayName: "Fixture Catalog",
+  kind: { namespace: "fixture", name: "media" },
+  availability: "available",
+} satisfies ConnectionSourceResponse;
+
+export async function mockApi(page: Page, handler: (route: Route) => Promise<unknown>) {
+  await page.route("**/api/v1/**", handler);
+}
+
+export async function json(route: Route, body: unknown, status = 200) {
+  await route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+}
+
+export async function fallback(route: Route) {
+  const request = route.request();
+  const url = new URL(request.url());
+  if (request.method() !== "GET") throw new Error(`Unexpected mutation: ${request.method()} ${url.pathname}`);
+  if (url.pathname === "/api/v1/connections") return json(route, []);
+  if (url.pathname === "/api/v1/sync/runs") return json(route, { runs: [], nextCursor: null });
+  if (/^\/api\/v1\/sync\/runs\/[^/]+\/unmatched$/.test(url.pathname)) return json(route, []);
+  if (url.pathname === "/api/v1/sync/policies") return json(route, []);
+  if (/^\/api\/v1\/sources\/[^/]+\/scans\/latest$/.test(url.pathname)) return json(route, null);
+  if (url.pathname === "/api/v1/mappings/sources") {
+    return json(route, [mappingSource]);
+  }
+  if (url.pathname === "/api/v1/providers") {
+    return json(route, [{ id: connection.providerId }]);
+  }
+  throw new Error(`Unexpected API request: ${request.method()} ${url.pathname}`);
+}
+
+export async function apiError(route: Route, status: number, code: string, message: string) {
+  await json(route, { code, message, fieldProblems: [] }, status);
+}
+
+export function refreshScan(status: Scan["status"] = "complete"): Scan {
+  return {
+    id: runId,
+    sourceId,
+    status,
+    itemCount: status === "complete" ? 1 : 0,
+    lastCompleteAt: status === "complete" ? Date.parse(timestamp) : null,
+  };
+}

@@ -1,0 +1,144 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { ApiRequestError, generatedFetch, getErrorMessage } from "$/lib/api/client";
+import {
+  createConnection,
+  deleteConnection,
+  getGetCatalogUrl,
+  getRemoveMappingSourceUrl,
+  getSourceDiscovery,
+  inspectConnection,
+} from "$/lib/api/generated/client";
+
+test("generated URLs encode each path segment and preserve query values", () => {
+  assert.equal(getRemoveMappingSourceUrl("personal/source"), "/api/v1/mappings/sources/personal%2Fsource");
+  const url = new URL(
+    getGetCatalogUrl("source", { search: "title & date", cursor: "cursor/%", parent: "series" }),
+    "http://localhost",
+  );
+  assert.equal(url.searchParams.get("search"), "title & date");
+  assert.equal(url.searchParams.get("cursor"), "cursor/%");
+  assert.equal(url.searchParams.get("parent"), "series");
+});
+
+test("generated JSON commands preserve case-insensitive header overrides", async (context) => {
+  const input = { providerId: "fixture", displayName: "Fixture", settings: [], secrets: [] };
+  context.mock.method(globalThis, "fetch", async (_path: string, options: RequestInit) => {
+    const headers = new Headers(options.headers);
+    assert.equal(headers.get("content-type"), "application/vnd.trakkin+json");
+    assert.equal(headers.get("x-request-id"), "review");
+    assert.equal(options.method, "POST");
+    assert.deepEqual(JSON.parse(options.body as string), input);
+    return Response.json({});
+  });
+  for (const headers of [
+    new Headers({ "content-type": "application/vnd.trakkin+json", "x-request-id": "review" }),
+    [
+      ["content-type", "application/vnd.trakkin+json"],
+      ["x-request-id", "review"],
+    ] as [string, string][],
+    { "content-type": "application/vnd.trakkin+json", "x-request-id": "review" },
+  ]) {
+    await createConnection(input, { headers });
+  }
+});
+
+test("generated operations distinguish empty bodies and JSON null", async (context) => {
+  context.mock.method(globalThis, "fetch", async () => Response.json(null));
+  assert.equal(await getSourceDiscovery("connection"), null);
+  await assert.rejects(deleteConnection("connection"), { code: "unexpected_response" });
+  context.mock.method(globalThis, "fetch", async () => new Response(null, { status: 200 }));
+  assert.equal(await deleteConnection("connection"), undefined);
+  context.mock.method(globalThis, "fetch", async () => new Response(null, { status: 204 }));
+  assert.equal(await deleteConnection("connection"), undefined);
+  await assert.rejects(inspectConnection("connection"), { code: "unexpected_response" });
+});
+
+test("generated JSON operations reject malformed data and unrelated media types", async (context) => {
+  for (const [body, contentType] of [
+    ["", "application/json"],
+    ["{bad", "application/json"],
+    ["null", "text/plain"],
+    ["<!doctype html>", "text/html"],
+  ]) {
+    context.mock.method(
+      globalThis,
+      "fetch",
+      async () => new Response(body, { headers: { "content-type": contentType } }),
+    );
+    await assert.rejects(inspectConnection("connection"), { code: "unexpected_response", status: 200 });
+  }
+  context.mock.method(
+    globalThis,
+    "fetch",
+    async () =>
+      new Response('{"settings":[]}', { headers: { "content-type": "application/vnd.trakkin+json; charset=utf-8" } }),
+  );
+  assert.deepEqual(await inspectConnection("connection"), { settings: [] });
+});
+
+test("JSON requests use structured errors and non-JSON error fallbacks", async (context) => {
+  const problem = { path: "record", code: "invalid", message: "Invalid record" };
+  context.mock.method(globalThis, "fetch", async () =>
+    Response.json({ code: "invalid_mapping", message: "Bad mapping", fieldProblems: [problem] }, { status: 422 }),
+  );
+  await assert.rejects(generatedFetch("/json"), (error: unknown) => {
+    assert.ok(error instanceof ApiRequestError);
+    assert.equal(error.status, 422);
+    assert.equal(error.code, "invalid_mapping");
+    assert.equal(error.message, "Bad mapping");
+    assert.deepEqual(error.fieldProblems, [problem]);
+    assert.equal(getErrorMessage(error, "Unavailable"), "Bad mapping: Invalid record");
+    return true;
+  });
+  context.mock.method(globalThis, "fetch", async () => new Response("Unavailable", { status: 503 }));
+  await assert.rejects(generatedFetch("/json"), (error: unknown) => {
+    assert.ok(error instanceof ApiRequestError);
+    assert.equal(error.status, 503);
+    assert.equal(error.code, "unexpected_response");
+    assert.equal(error.message, "Request failed with status 503");
+    assert.deepEqual(error.fieldProblems, []);
+    return true;
+  });
+});
+
+test("malformed structured errors use the status fallback", async (context) => {
+  for (const payload of [
+    null,
+    [],
+    { code: "invalid" },
+    { code: 42, message: "Invalid", fieldProblems: [] },
+    { code: "invalid", message: "Invalid", fieldProblems: null },
+    { code: "invalid", message: "Invalid", fieldProblems: [null] },
+    { code: "invalid", message: "Invalid", fieldProblems: [{ path: "record", code: "invalid" }] },
+  ]) {
+    context.mock.method(globalThis, "fetch", async () => Response.json(payload, { status: 502 }));
+    await assert.rejects(generatedFetch("/json"), (error: unknown) => {
+      assert.ok(error instanceof ApiRequestError);
+      assert.equal(error.code, "unexpected_response");
+      assert.equal(getErrorMessage(error, "Unavailable"), "Request failed with status 502");
+      return true;
+    });
+  }
+  assert.equal(getErrorMessage(new Error("Network unavailable"), "Unavailable"), "Network unavailable");
+  assert.equal(getErrorMessage(new Error(""), "Unavailable"), "Unavailable");
+  assert.equal(getErrorMessage("Network unavailable", "Unavailable"), "Unavailable");
+});
+
+test("a caller can cancel a generated command after fetch starts", async (context) => {
+  const controller = new AbortController();
+  const started = Promise.withResolvers<AbortSignal>();
+  const response = Promise.withResolvers<Response>();
+  context.mock.method(globalThis, "fetch", (_path: string, options: RequestInit) => {
+    assert.ok(options.signal);
+    started.resolve(options.signal);
+    return response.promise;
+  });
+  const pending = inspectConnection("connection", { signal: controller.signal });
+  const rejection = assert.rejects(pending, { name: "AbortError" });
+  const signal = await started.promise;
+  controller.abort();
+  assert.equal(signal.aborted, true);
+  response.resolve(Response.json({ settings: [] }));
+  await rejection;
+});

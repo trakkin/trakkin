@@ -1,0 +1,183 @@
+import type { RunDetail } from "$/lib/api/generated/client";
+import { destination, policy } from "$tests/e2e/synchronization/fixtures";
+import { connection, fallback, json, mockApi, runId, source, sourceId } from "$tests/support/api";
+import { expect, test } from "$tests/support/app";
+
+test("refreshing synchronization reloads policies and runs", async ({ page }) => {
+  let policies = 0;
+  let runs = 0;
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/connections") return json(route, []);
+    if (path === "/api/v1/sync/policies") policies++;
+    if (path === "/api/v1/sync/runs") runs++;
+    return fallback(route);
+  });
+  await page.goto("/synchronization");
+  const main = page.getByRole("main");
+  const refresh = main.getByRole("button", { name: "Refresh synchronization" });
+  await expect(main.getByRole("heading", { name: "No runs yet" })).toBeVisible();
+  await refresh.click();
+  await expect.poll(() => [policies, runs]).toEqual([2, 2]);
+});
+
+test("shows proposed progress and approves the run explicitly", async ({ page }) => {
+  const planned: RunDetail = {
+    run: {
+      id: runId,
+      name: policy.displayName,
+      trigger: "manual",
+      reviewToken: "review-token",
+      status: "awaiting_review",
+      createdAt: 0,
+      writeCount: 9,
+      policyId: policy.id,
+    },
+    nextWriteCursor: "next-writes",
+    writes: [
+      {
+        id: "write",
+        attempts: 0,
+        status: "review",
+        document: {
+          destination,
+          itemKey: "42",
+          interpretation: "fixture",
+          title: "Sparse show",
+          fields: [{ field: { kind: "progress", axis: "episode" }, value: { kind: "count", value: 5 } }],
+          before: [{ field: { kind: "progress", axis: "episode" }, value: { kind: "count", value: 2 } }],
+          contributors: [{ source: sourceId, itemKey: "episode/5" }],
+          operation: "update",
+        },
+      },
+    ],
+  };
+  let applied = false;
+  let polls = 0;
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/connections")
+      return json(route, [
+        { ...connection, sources: [source, { ...source, id: destination, displayName: "Tracker" }] },
+      ]);
+    if (path === "/api/v1/sync/policies") return json(route, [policy]);
+    if (path === `/api/v1/sync/policies/${policy.id}/runs`) {
+      return json(route, { run: { ...planned.run, status: "queued", writeCount: 0 }, writes: [] });
+    }
+    if (path === `/api/v1/sync/runs/${runId}`) {
+      if (applied) return json(route, { ...planned, run: { ...planned.run, status: "completed" } });
+      if (++polls === 1) return json(route, { run: { ...planned.run, status: "planning", writeCount: 0 }, writes: [] });
+      return json(route, planned);
+    }
+    if (path === `/api/v1/sync/runs/${runId}/writes`) {
+      expect(new URL(route.request().url()).searchParams.get("cursor")).toBe("next-writes");
+      const [first] = planned.writes;
+      return json(route, {
+        writes: Array.from({ length: 8 }, (_, index) => ({
+          ...first,
+          id: `write-${index}`,
+          document: { ...first.document, title: `Item ${index + 2}` },
+        })),
+      });
+    }
+    if (path === `/api/v1/sync/runs/${runId}/unmatched`)
+      return json(route, [{ key: "show/7", title: "Unknown show", count: 12 }]);
+    if (path === `/api/v1/sync/runs/${runId}/review`) {
+      expect(route.request().postDataJSON()).toEqual({ reviewToken: "review-token", decision: { action: "approve" } });
+      applied = true;
+      return json(route, { ...planned, run: { ...planned.run, status: "applying" } });
+    }
+    return fallback(route);
+  });
+  await page.goto("/synchronization");
+  const policiesRegion = page.getByRole("region", { name: "Synchronization policies" });
+  await expect(policiesRegion.getByRole("heading", { name: policy.displayName })).toBeVisible();
+  await expect(policiesRegion.getByRole("button", { name: "Create policy" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Refresh synchronization" })).toBeEnabled();
+  await page.getByRole("button", { name: "Run sync", exact: true }).click();
+  const details = page.getByRole("region", { name: "Run details" });
+  await expect(details.getByText("Planning changes\u2026")).toBeVisible();
+  await expect(details.getByText("Sparse show", { exact: true })).toBeVisible();
+  expect(polls).toBeGreaterThanOrEqual(2);
+  const drawer = page.getByRole("dialog", { name: policy.displayName });
+  const changes = details.getByRole("list", { name: "Run changes" });
+  await expect(changes.getByText("Episode progress", { exact: true })).toBeVisible();
+  await expect(changes.getByText("Tracker", { exact: true })).toBeVisible();
+  await expect(changes.getByRole("definition")).toHaveText(["Before: 2", "After: 5"]);
+  await details.getByRole("button", { name: "Load more changes" }).click();
+  const last = changes.getByRole("heading", { name: "Item 9" });
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport();
+  await expect(drawer.getByRole("heading", { name: policy.displayName })).toBeInViewport();
+  await expect(details.getByRole("list", { name: "Without a match" })).toContainText("Unknown show 12 items");
+  const approve = details.getByRole("button", { name: "Approve all changes", exact: true });
+  await expect(approve).toBeInViewport();
+  expect(applied).toBe(false);
+  await approve.click();
+  await expect.poll(() => applied).toBe(true);
+});
+
+test("reviewing a later change keeps that page visible", async ({ page }) => {
+  let skipped = false;
+  const change = {
+    id: "first",
+    status: "review",
+    attempts: 0,
+    document: {
+      destination,
+      itemKey: "42",
+      title: "First title",
+      fields: [{ field: { kind: "completed" }, value: { kind: "flag", value: true } }],
+      before: [],
+      contributors: [],
+    },
+  };
+  const detail = () => ({
+    run: {
+      id: runId,
+      name: "Two pages",
+      status: "awaiting_review",
+      trigger: "manual",
+      reviewToken: "review-token",
+      createdAt: 0,
+      writeCount: 2,
+    },
+    writes: [change],
+    nextWriteCursor: "first",
+  });
+  await mockApi(page, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/v1/sync/runs/" + runId) return json(route, detail());
+    if (url.pathname === "/api/v1/sync/runs/" + runId + "/review") {
+      expect(route.request().postDataJSON()).toEqual({
+        reviewToken: "review-token",
+        writes: ["later"],
+        decision: { action: "skip" },
+      });
+      skipped = true;
+      return json(route, detail());
+    }
+    if (url.pathname === "/api/v1/sync/runs/" + runId + "/writes") {
+      expect(url.searchParams.get("cursor")).toBe("first");
+      return json(route, {
+        writes: [
+          {
+            ...change,
+            id: "later",
+            status: skipped ? "skipped" : "review",
+            document: { ...change.document, title: "Later title" },
+          },
+        ],
+      });
+    }
+    return fallback(route);
+  });
+  await page.goto("/synchronization?run=" + runId);
+  const dialog = page.getByRole("dialog", { name: "Two pages" });
+  await dialog.getByRole("button", { name: "Load more changes" }).click();
+  const later = dialog.getByRole("listitem").filter({ hasText: "Later title" });
+  await later.getByRole("button", { name: "Skip", exact: true }).click();
+  await expect(later).toContainText("Skipped");
+  await expect(later.getByRole("button", { name: "Approve" })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Approve all changes" })).toBeEnabled();
+});

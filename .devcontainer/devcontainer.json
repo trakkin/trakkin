@@ -45,5 +45,5 @@
   "init": true,
   "remoteUser": "vscode",
   "updateContentCommand": "mise install --locked && mise run setup",
-  "postCreateCommand": "mise bootstrap mise-shell-activate apply --yes"
+  "postCreateCommand": "mise bootstrap mise-shell-activate apply --yes && mise run //frontend:setup:browser-deps"
 }
