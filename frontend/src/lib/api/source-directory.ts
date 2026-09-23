@@ -1,11 +1,24 @@
-import { listConnections, type ConnectionResponse, type ConnectionSourceResponse } from "$/lib/api/generated/client";
+import type { Connection, ConnectionSource } from "$/lib/api/connections";
+import { listConnections } from "$/lib/api/generated/client";
 
 export type SourceDirectoryEntry = {
-  connection: ConnectionResponse;
-  source: ConnectionSourceResponse;
+  connection: Connection;
+  source: ConnectionSource;
 };
 
-export async function loadSourceDirectory(signal?: AbortSignal): Promise<SourceDirectoryEntry[]> {
+export type SourceDirectory = {
+  sources: SourceDirectoryEntry[];
+  unavailable: SourceDirectoryEntry[];
+};
+
+export async function loadSourceDirectory(signal?: AbortSignal): Promise<SourceDirectory> {
   const connections = await listConnections({ signal });
-  return connections.flatMap((connection) => connection.sources.map((source) => ({ connection, source })));
+  const directory: SourceDirectory = { sources: [], unavailable: [] };
+  for (const { sources, ...connection } of connections) {
+    for (const source of sources) {
+      if (source.availability === "removed") directory.unavailable.push({ connection, source });
+      else directory.sources.push({ connection, source });
+    }
+  }
+  return directory;
 }

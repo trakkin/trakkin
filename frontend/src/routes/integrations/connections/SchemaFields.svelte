@@ -1,12 +1,12 @@
 <script lang="ts">
-import type { AdapterConfigurationFieldResponse } from "$/lib/api/generated/client";
-import { type FieldDrafts, fieldItems, fieldValue } from "$/routes/connections/fields";
+import type { AdapterField } from "$/lib/api/connections";
+import { type FieldDrafts, fieldItems, fieldValue } from "$/routes/integrations/connections/fields";
 import { KeyRound } from "@lucide/svelte";
 import { Select, TextInput } from "@trakkin/svelte";
 
 type Props = {
   id: string;
-  fields: AdapterConfigurationFieldResponse[];
+  fields: AdapterField[];
   drafts: FieldDrafts;
   missing: string[];
   savedSecrets: string[];

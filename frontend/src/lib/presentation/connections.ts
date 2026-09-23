@@ -1,0 +1,19 @@
+import type { Connection, ConnectionSource } from "$/lib/api/connections";
+import { sentenceLabel } from "$/lib/presentation/format";
+import type { ChipTone } from "@trakkin/svelte";
+
+export const connectionStatuses = {
+  ready: { label: "Connected", tone: "success" },
+  pending: { label: "Setup required", tone: "warning" },
+  unavailable: { label: "Unavailable", tone: "danger" },
+} satisfies Record<Connection["status"], { label: string; tone: ChipTone }>;
+
+export function connectionSummary(connection: Connection, ...details: string[]) {
+  const provider = connection.providerId.split(".").at(-1);
+  const name = connection.displayName.trim().toLowerCase();
+  return [provider, ...details].filter((part) => part && part.trim().toLowerCase() !== name).join(" \u00b7 ");
+}
+
+export function sourceSummary(source: ConnectionSource) {
+  return `${source.accountDisplayName} \u00b7 ${sentenceLabel(source.availability)}`;
+}

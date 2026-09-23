@@ -3,15 +3,17 @@ import { test } from "node:test";
 import { ApiRequestError, generatedFetch, getErrorMessage } from "$/lib/api/client";
 import {
   createConnection,
-  deleteConnection,
   getGetCatalogUrl,
-  getRemoveMappingSourceUrl,
+  getGetItemUrl,
   getSourceDiscovery,
+  getRemoveMappingSourceUrl,
   inspectConnection,
+  deletePolicy,
 } from "$/lib/api/generated/client";
 
 test("generated URLs encode each path segment and preserve query values", () => {
   assert.equal(getRemoveMappingSourceUrl("personal/source"), "/api/v1/mappings/sources/personal%2Fsource");
+  assert.equal(getGetItemUrl("source/%", "6d61"), "/api/v1/sources/source%2F%25/items/6d61");
   const url = new URL(
     getGetCatalogUrl("source", { search: "title & date", cursor: "cursor/%", parent: "series" }),
     "http://localhost",
@@ -46,11 +48,11 @@ test("generated JSON commands preserve case-insensitive header overrides", async
 test("generated operations distinguish empty bodies and JSON null", async (context) => {
   context.mock.method(globalThis, "fetch", async () => Response.json(null));
   assert.equal(await getSourceDiscovery("connection"), null);
-  await assert.rejects(deleteConnection("connection"), { code: "unexpected_response" });
+  await assert.rejects(deletePolicy("policy"), { code: "unexpected_response" });
   context.mock.method(globalThis, "fetch", async () => new Response(null, { status: 200 }));
-  assert.equal(await deleteConnection("connection"), undefined);
+  assert.equal(await deletePolicy("policy"), undefined);
   context.mock.method(globalThis, "fetch", async () => new Response(null, { status: 204 }));
-  assert.equal(await deleteConnection("connection"), undefined);
+  assert.equal(await deletePolicy("policy"), undefined);
   await assert.rejects(inspectConnection("connection"), { code: "unexpected_response" });
 });
 

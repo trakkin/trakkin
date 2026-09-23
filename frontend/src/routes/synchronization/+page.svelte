@@ -2,7 +2,7 @@
 import { getErrorMessage } from "$/lib/api/client";
 import * as Api from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
-import { loadSourceDirectory, type SourceDirectoryEntry } from "$/lib/api/source-directory";
+import { loadSourceDirectory, type SourceDirectory } from "$/lib/api/source-directory";
 import PolicyForm from "$/routes/synchronization/PolicyForm.svelte";
 import PolicyOverview from "$/routes/synchronization/PolicyOverview.svelte";
 import RunDrawer from "$/routes/synchronization/RunDrawer.svelte";
@@ -12,7 +12,7 @@ import { page } from "$app/state";
 import { AlertDialog, Notice, PageFrame, UnavailableState } from "@trakkin/svelte";
 import { onDestroy, untrack } from "svelte";
 
-let directory = $state<SourceDirectoryEntry[]>([]);
+let directory = $state<SourceDirectory>({ sources: [], unavailable: [] });
 let policies = $state<Api.PolicyResponse[]>([]);
 let selected = $state<Api.PolicyResponse>();
 let editing = $state(false);
@@ -29,7 +29,7 @@ let deleteError = $state("");
 let deleteTrigger: HTMLElement | undefined;
 const runParam = $derived(page.url.searchParams.get("run"));
 const options = $derived(
-  directory.map(({ connection, source }) => ({
+  directory.sources.map(({ connection, source }) => ({
     label: `${connection.displayName} \u00b7 ${source.displayName}`,
     source: source.id,
   })),

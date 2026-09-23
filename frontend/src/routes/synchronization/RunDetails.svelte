@@ -3,7 +3,7 @@ import { getErrorMessage } from "$/lib/api/client";
 import * as Api from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
 import { abortableDelay } from "$/lib/api/polling";
-import type { SourceDirectoryEntry } from "$/lib/api/source-directory";
+import type { SourceDirectory } from "$/lib/api/source-directory";
 import RunChange from "$/routes/synchronization/RunChange.svelte";
 import { CheckCheck, GitCompare } from "@lucide/svelte";
 import { Button, Dialog, EmptyState, LoadingState, Notice, Panel, SectionHeading } from "@trakkin/svelte";
@@ -11,7 +11,7 @@ import { onDestroy } from "svelte";
 
 type Props = {
   detail: Api.RunDetail;
-  directory: SourceDirectoryEntry[];
+  directory: SourceDirectory;
   onupdate: (detail: Api.RunDetail) => void;
 };
 
@@ -23,7 +23,9 @@ const preparing = $derived(detail.run.status === "queued" || detail.run.status =
 const active = $derived(preparing || detail.run.status === "applying");
 const reviewable = $derived(detail.run.writeCount > 0 && detail.run.status === "awaiting_review");
 let unmatched = $state.raw<Api.Unmatched[]>([]);
-const libraries = $derived(new Map(directory.map((entry) => [entry.source.id, entry])));
+const libraries = $derived(
+  new Map([...directory.sources, ...directory.unavailable].map((entry) => [entry.source.id, entry])),
+);
 let extra = $state.raw<Api.WritesPage>();
 let paging = $state(false);
 const writes = $derived([...detail.writes, ...(extra?.writes ?? [])]);

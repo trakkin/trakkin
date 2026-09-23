@@ -1,0 +1,192 @@
+<script lang="ts">
+import { getErrorMessage } from "$/lib/api/client";
+import { type Connection, type ConnectionDirectoryEntry, type ConnectionSource } from "$/lib/api/connections";
+import { deleteConnection, listConnections, renameConnection } from "$/lib/api/generated/client";
+import NameDrawer from "$/lib/components/NameDrawer.svelte";
+import ConnectionCreation from "$/routes/integrations/connections/ConnectionCreation.svelte";
+import ConnectionEntry from "$/routes/integrations/connections/ConnectionEntry.svelte";
+import { goto } from "$app/navigation";
+import { page } from "$app/state";
+import { Plus, Server } from "@lucide/svelte";
+import { Button, EmptyState, LoadingState, PageToolbar, UnavailableState } from "@trakkin/svelte";
+import { onDestroy, onMount, tick } from "svelte";
+
+type Props = { onLoadingChange?: (loading: boolean) => void };
+
+let { onLoadingChange }: Props = $props();
+let entries = $state<ConnectionDirectoryEntry[]>([]);
+let expandedId = $state("");
+let renaming = $state<Connection>();
+let renameTrigger: HTMLElement | undefined;
+let loading = $state(true);
+let loaded = $state(false);
+const composerOpen = $derived(page.url.searchParams.get("create") === "1");
+let error = $state("");
+$effect(() => onLoadingChange?.(loading));
+export async function refresh() {
+  await loadDirectory();
+}
+let sequence = 0;
+let revision = 0;
+const controller = new AbortController();
+
+onMount(() => {
+  void loadDirectory();
+});
+onDestroy(() => {
+  sequence += 1;
+  controller.abort();
+});
+
+async function loadDirectory() {
+  const current = ++sequence;
+  const snapshotRevision = revision;
+  loading = true;
+  error = "";
+  try {
+    const nextEntries = await listConnections({ signal: controller.signal });
+    if (controller.signal.aborted || current !== sequence) return;
+    if (snapshotRevision === revision) entries = nextEntries;
+    loaded = true;
+  } catch (cause) {
+    if (!controller.signal.aborted && current === sequence)
+      error = getErrorMessage(cause, "Connections could not be loaded");
+  } finally {
+    if (!controller.signal.aborted && current === sequence) loading = false;
+  }
+}
+
+function openComposer() {
+  const url = new URL(page.url);
+  url.searchParams.set("create", "1");
+  void goto(url, { keepFocus: true, noScroll: true });
+}
+
+async function closeComposer() {
+  const url = new URL(page.url);
+  url.searchParams.delete("create");
+  await goto(url, { replaceState: true, keepFocus: true, noScroll: true });
+  await tick();
+  document.getElementById("connections-composer-toggle")?.focus();
+}
+
+function created(connection: Connection) {
+  revision += 1;
+  entries = [...entries.filter((entry) => entry.id !== connection.id), { ...connection, sources: [] }];
+  expandedId = connection.id;
+  closeComposer();
+}
+
+function updateEntry(id: string, update: (entry: ConnectionDirectoryEntry) => ConnectionDirectoryEntry) {
+  revision += 1;
+  entries = entries.map((entry) => (entry.id === id ? update(entry) : entry));
+}
+
+function configured({ id, status }: Connection) {
+  updateEntry(id, (entry) => ({ ...entry, status }));
+}
+
+async function rename(displayName: string) {
+  if (!renaming) return;
+  const { signal } = controller;
+  const updated = await renameConnection(renaming.id, { displayName }, { signal });
+  if (!signal.aborted) updateEntry(updated.id, (entry) => ({ ...entry, displayName: updated.displayName }));
+}
+
+async function remove({ id, displayName }: Connection) {
+  if (!confirm(`Remove ${displayName}? Its settings are deleted too.`)) return;
+  await deleteConnection(id, { signal: controller.signal });
+  revision += 1;
+  entries = entries.filter((entry) => entry.id !== id);
+}
+
+function updateSources(id: string, sources: ConnectionSource[]) {
+  updateEntry(id, (entry) => ({ ...entry, sources, status: "ready" }));
+}
+
+function startRename(connection: Connection, trigger: HTMLElement) {
+  renameTrigger = trigger;
+  renaming = connection;
+}
+</script>
+
+<div class="flex h-full min-h-0 flex-col">
+  {#if loaded}
+    <PageToolbar label="Connection actions">
+      <Button
+        id="connections-composer-toggle"
+        class="ml-auto flex w-fit"
+        onclick={() => {
+          if (composerOpen) closeComposer();
+          else openComposer();
+        }}
+        aria-expanded={composerOpen}
+        aria-controls="connection-composer"
+        icon={Plus}>New connection</Button
+      >
+    </PageToolbar>
+  {/if}
+  {#if loaded}
+    <ConnectionCreation
+      open={composerOpen}
+      oncreated={created}
+      onclose={closeComposer}
+    />
+  {/if}
+  <div class="min-h-0 flex-1 overflow-auto">
+    <div class="w-full">
+      {#if error}
+        <UnavailableState
+          title="Connections unavailable"
+          message={error}
+          retry={loadDirectory}
+        />
+      {/if}
+      {#if loading && !loaded}
+        <LoadingState label="Loading connections&hellip;" />
+      {:else if loaded && entries.length === 0 && !composerOpen && !error}
+        <EmptyState
+          icon={Server}
+          title="No connections"
+          description="Create a connection to read the libraries of a service."
+        >
+          {#snippet actions()}
+            <Button
+              onclick={openComposer}
+              size="sm"
+              icon={Plus}>New connection</Button
+            >
+          {/snippet}
+        </EmptyState>
+      {:else if loaded}
+        <ul
+          aria-label="Connections"
+          class="divide-y divide-border-subtle"
+        >
+          {#each entries as entry (entry.id)}
+            <ConnectionEntry
+              connection={entry}
+              expanded={expandedId === entry.id}
+              sources={entry.sources}
+              ontoggle={() => (expandedId = expandedId === entry.id ? "" : entry.id)}
+              onrename={(trigger) => startRename(entry, trigger)}
+              onremove={() => remove(entry)}
+              onconfigured={configured}
+              onsources={(sources) => updateSources(entry.id, sources)}
+            />
+          {/each}
+        </ul>
+      {/if}
+    </div>
+  </div>
+</div>
+<NameDrawer
+  open={!!renaming}
+  title="Rename connection"
+  closeLabel="Close connection editor"
+  saveLabel="Save connection name"
+  initialName={renaming?.displayName}
+  onsave={rename}
+  onclose={() => (renaming = undefined)}
+  onrestorefocus={() => renameTrigger?.focus()}
+/>

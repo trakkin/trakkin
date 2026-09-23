@@ -5,6 +5,6 @@ import type { NavigationItem } from "@trakkin/svelte";
 export const navigation: NavigationItem[] = [
   { href: resolve("/catalog"), icon: Library, label: "Catalog" },
   { href: resolve("/synchronization"), icon: RefreshCw, label: "Synchronization" },
+  { href: resolve("/integrations/connections"), icon: Cable, label: "Connections" },
   { href: resolve("/mappings"), icon: Waypoints, label: "Mappings" },
-  { href: resolve("/connections"), icon: Cable, label: "Connections" },
 ];

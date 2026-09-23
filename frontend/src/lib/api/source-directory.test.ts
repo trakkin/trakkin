@@ -2,17 +2,32 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loadSourceDirectory } from "$/lib/api/source-directory";
 
-test("lists the libraries of every connection", async (context) => {
-  const films = { id: "films", displayName: "Films" };
-  const shows = { id: "shows", displayName: "Shows" };
-  const home = { id: "home", displayName: "Home", sources: [films, shows] };
-  const empty = { id: "empty", displayName: "Empty", sources: [] };
+test("loads one snapshot and separates selectable libraries from retained ones", async (context) => {
+  const requests: string[] = [];
   context.mock.method(globalThis, "fetch", async (path: string) => {
-    assert.equal(path, "/api/v1/connections");
-    return Response.json([empty, home]);
+    requests.push(path);
+    return Response.json([
+      {
+        id: "connection",
+        providerId: "dev.trakkin.fixture",
+        status: "ready",
+        sources: [
+          { id: "available", availability: "available" },
+          { id: "missing", availability: "unavailable" },
+          { id: "removed", availability: "removed" },
+        ],
+      },
+    ]);
   });
-  assert.deepEqual(await loadSourceDirectory(), [
-    { connection: home, source: films },
-    { connection: home, source: shows },
-  ]);
+  const directory = await loadSourceDirectory();
+  assert.deepEqual(requests, ["/api/v1/connections"]);
+  assert.deepEqual(
+    directory.sources.map(({ source }) => source.id),
+    ["available", "missing"],
+  );
+  assert.deepEqual(
+    directory.unavailable.map(({ source }) => source.id),
+    ["removed"],
+  );
+  assert.equal(directory.sources[0].connection.id, "connection");
 });

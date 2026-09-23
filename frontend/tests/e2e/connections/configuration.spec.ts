@@ -1,0 +1,264 @@
+import { utf8Hex } from "$/lib/api/scalars";
+import { configurationInspection } from "$tests/e2e/connections/fixtures";
+import {
+  apiError,
+  connection,
+  connectionId,
+  fallback,
+  json,
+  mockApi,
+  source,
+  sourceId,
+  refreshScan,
+  discovery,
+} from "$tests/support/api";
+import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
+
+test("shows connections without per-library reads or preloading provider choices", async ({ page }) => {
+  const requests: string[] = [];
+  await mockApi(page, async (route) => {
+    const url = new URL(route.request().url());
+    if (/^\/api\/v1\/(connections|providers)(\/|$)/.test(url.pathname)) requests.push(url.pathname);
+    if (url.pathname === "/api/v1/connections") return json(route, [{ ...connection, sources: [source] }]);
+    return fallback(route);
+  });
+
+  await page.goto("/integrations/connections");
+  const row = page.getByRole("listitem", { name: connection.displayName });
+  await expect(row.getByText("Connected", { exact: true })).toBeVisible();
+  await expect(row.getByRole("button", { name: "Rename Fixture account" })).toBeEnabled();
+  await expect(page.getByText("Setup required", { exact: true })).toHaveCount(0);
+  expect(requests).toEqual(["/api/v1/connections"]);
+});
+
+test("creates and renames connections", async ({ page }) => {
+  const archiveConnectionId = "22222222-2222-2222-2222-333333333333";
+  const archiveConnection = { ...connection, id: archiveConnectionId, displayName: "Archive fixture" };
+  let createdDisplayName = "";
+  let createdProviderId = "";
+  let renamedDisplayName = "";
+  let connectionDirectoryRequests = 0;
+  let renameRequested = false;
+  let releaseRename: () => void = () => {};
+  const renameGate = new Promise<void>((resolve) => {
+    releaseRename = resolve;
+  });
+  await mockApi(page, async (route) => {
+    const url = new URL(route.request().url());
+    const method = route.request().method();
+    if (url.pathname === "/api/v1/providers" && method === "GET") {
+      return json(route, [
+        {
+          providerId: "org.example.provider",
+        },
+      ]);
+    }
+    if (url.pathname === "/api/v1/connections" && method === "GET") {
+      connectionDirectoryRequests += 1;
+      if (connectionDirectoryRequests === 1) {
+        return apiError(route, 503, "connections_unavailable", "Connection directory is temporarily unavailable");
+      }
+      return json(route, []);
+    }
+    if (url.pathname === "/api/v1/connections" && method === "POST") {
+      const body = route.request().postDataJSON() as { displayName: string; providerId: string };
+      if (body.displayName === archiveConnection.displayName) return json(route, archiveConnection, 201);
+      createdDisplayName = body.displayName;
+      createdProviderId = body.providerId;
+      return json(
+        route,
+        { ...connection, providerId: body.providerId, displayName: body.displayName, status: "pending" },
+        201,
+      );
+    }
+    if (url.pathname === `/api/v1/connections/${connectionId}` && method === "PATCH") {
+      renamedDisplayName = (route.request().postDataJSON() as { displayName: string }).displayName;
+      renameRequested = true;
+      await renameGate;
+      return json(route, { ...connection, displayName: renamedDisplayName });
+    }
+    if (url.pathname === `/api/v1/connections/${connectionId}/inspection`) {
+      return json(route, {
+        fields: [],
+        settings: [],
+        configuredSecretKeys: [],
+        fieldProblems: [],
+      });
+    }
+    if (url.pathname === `/api/v1/connections/${archiveConnectionId}/inspection`) {
+      return json(route, {
+        fields: [],
+        settings: [],
+        configuredSecretKeys: [],
+        fieldProblems: [],
+      });
+    }
+    if (url.pathname === `/api/v1/connections/${connectionId}/sources`) return json(route, []);
+    if (url.pathname === `/api/v1/connections/${archiveConnectionId}/sources`) return json(route, []);
+    return fallback(route);
+  });
+
+  await page.goto("/integrations/connections");
+  const directoryError = page.getByRole("alert").filter({ hasText: "Connection directory is temporarily unavailable" });
+  await expect(directoryError).toBeVisible();
+  await expect(page.getByRole("region", { name: "New connection", exact: true })).toHaveCount(0);
+  await directoryError.getByRole("button", { name: "Retry" }).click();
+  await expect.poll(() => connectionDirectoryRequests).toBe(2);
+  await page.getByRole("button", { name: "New connection", exact: true }).first().click();
+  await expect(page.getByLabel("Provider")).toHaveText("org.example.provider");
+  await expect(page.getByLabel("Fixture token")).toHaveCount(0);
+  await page.getByLabel("Connection name").fill("Fixture account");
+  await page.getByRole("button", { name: "Continue" }).click();
+
+  await expect(page.getByRole("button", { name: "Collapse Fixture account" }).first()).toBeVisible();
+  expect(createdDisplayName).toBe("Fixture account");
+  expect(createdProviderId).toBe("org.example.provider");
+  await expectNoHorizontalOverflow(page);
+
+  await page.getByRole("button", { name: "New connection" }).click();
+  await page.getByLabel("Connection name").fill(archiveConnection.displayName);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByRole("button", { name: "Collapse Archive fixture" }).first()).toBeVisible();
+
+  await page.getByRole("button", { name: "Rename Fixture account" }).click();
+  const renameDrawer = page.getByRole("dialog", { name: "Rename connection" });
+  const name = renameDrawer.getByRole("textbox", { name: "Name" });
+  const saveName = renameDrawer.getByRole("button", { name: "Save connection name" });
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue("Fixture account");
+  await expect(saveName).toBeDisabled();
+  await name.fill("  Renamed fixture  ");
+  await saveName.click();
+  await expect.poll(() => renameRequested).toBe(true);
+  await expect(name).toBeDisabled();
+  await expect(renameDrawer.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(renameDrawer).toBeVisible();
+  const renameResponse = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === `/api/v1/connections/${connectionId}` &&
+      response.request().method() === "PATCH",
+  );
+  releaseRename();
+  await renameResponse;
+  await expect(renameDrawer).toBeHidden();
+  await expect(page.getByRole("button", { name: "Rename Renamed fixture" })).toBeFocused();
+  await expect(page.getByText("Renamed fixture", { exact: true })).toBeVisible();
+  expect(renamedDisplayName).toBe("Renamed fixture");
+  const archiveRename = page.getByRole("button", { name: "Rename Archive fixture" });
+  await archiveRename.click();
+  await expect(name).toHaveValue("Archive fixture");
+  await name.fill("Current archive draft");
+  await expect(saveName).toBeEnabled();
+  await renameDrawer.getByRole("button", { name: "Cancel" }).click();
+  await expect(archiveRename).toBeFocused();
+
+  await expectNoHorizontalOverflow(page);
+});
+
+test("explains missing providers before creating a connection", async ({ page }) => {
+  await mockApi(page, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/v1/connections") return json(route, []);
+    if (url.pathname === "/api/v1/providers") return json(route, []);
+    return fallback(route);
+  });
+
+  await page.goto("/integrations/connections");
+
+  await page.getByRole("button", { name: "New connection", exact: true }).first().click();
+  await expect(page.getByRole("region", { name: "New connection", exact: true })).toContainText(
+    "No providers installed.",
+  );
+  await expect(page.getByRole("button", { name: "Continue", exact: true })).toBeDisabled();
+  await expectNoHorizontalOverflow(page);
+});
+
+test("saving protects stored secrets and restores scanning", async ({ page }) => {
+  let revision = "v2";
+  let ready = true;
+  let rediscovered = false;
+  let scans = 0;
+  let reconfiguration:
+    | {
+        settings: Array<{ key: string; value: { kind: string; value: string } }>;
+        secretPatches: Array<{ key: string; value: string }>;
+      }
+    | undefined;
+  await mockApi(page, async (route) => {
+    const url = new URL(route.request().url());
+    const method = route.request().method();
+    if (url.pathname === "/api/v1/connections" && method === "GET")
+      return json(route, [
+        { ...connection, status: ready ? "ready" : "pending", sources: rediscovered ? [source] : [] },
+      ]);
+    if (url.pathname === `/api/v1/connections/${connectionId}/inspection` && method === "GET") {
+      return json(route, configurationInspection(revision));
+    }
+    if (url.pathname === `/api/v1/connections/${connectionId}/configuration` && method === "PUT") {
+      reconfiguration = route.request().postDataJSON() as typeof reconfiguration;
+      revision = reconfiguration?.settings[0]?.value.value ?? revision;
+      ready = false;
+      return json(route, { ...connection, status: "pending" });
+    }
+    if (url.pathname === `/api/v1/connections/${connectionId}/discovery` && method === "POST") {
+      ready = true;
+      rediscovered = true;
+      return json(route, discovery("succeeded", true));
+    }
+    if (url.pathname === `/api/v1/connections/${connectionId}/sources`)
+      return json(route, rediscovered ? [source] : []);
+    if (url.pathname === `/api/v1/sources/${sourceId}/scans` && method === "POST") {
+      if (!ready) return apiError(route, 409, "task_resource_unavailable", "Connection is not ready");
+      scans += 1;
+      return json(route, refreshScan());
+    }
+    return fallback(route);
+  });
+
+  await page.goto("/integrations/connections");
+  await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
+  await expect(page.getByLabel("Catalog revision")).toHaveText("Revision v2");
+  await expect(page.getByLabel("API token")).toHaveValue("");
+  await expect(page.getByText("Secret saved", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("API token")).toHaveAttribute("placeholder", "Enter replacement");
+  await page.getByLabel("Catalog revision").click();
+  await page.getByRole("option", { name: "Revision v1", exact: true }).click();
+  await page.getByLabel("API token").fill("replacement-secret");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+
+  await expect
+    .poll(() => reconfiguration?.settings[0])
+    .toEqual({
+      key: "revision",
+      value: { kind: "text", value: "v1" },
+    });
+  expect(reconfiguration?.secretPatches).toEqual([{ key: "api_token", value: utf8Hex("replacement-secret") }]);
+  await expect(page.getByLabel("API token")).toHaveValue("");
+  await expect.poll(() => rediscovered).toBe(true);
+  await page.getByRole("tab", { name: /Libraries/ }).click();
+  await page.getByRole("button", { name: "Scan", exact: true }).click();
+  await expect.poll(() => scans).toBe(1);
+  await expectNoHorizontalOverflow(page);
+});
+
+test("refreshing connections keeps a creation draft", async ({ page }) => {
+  const refreshed = Promise.withResolvers<void>();
+  let reads = 0;
+  await mockApi(page, async (route) => {
+    if (new URL(route.request().url()).pathname !== "/api/v1/connections") return fallback(route);
+    if (++reads > 1) await refreshed.promise;
+    return json(route, [{ ...connection, sources: [source] }]);
+  });
+  await page.goto("/integrations/connections");
+  await page.getByRole("button", { name: "New connection", exact: true }).click();
+  const name = page.getByRole("textbox", { name: "Connection name", exact: true });
+  await name.fill("Unsaved draft");
+  const refresh = page.getByRole("button", { name: "Refresh connections", exact: true });
+  await refresh.click();
+  await expect(refresh).toBeDisabled();
+  refreshed.resolve();
+  await expect(refresh).toBeEnabled();
+  await expect(name).toHaveValue("Unsaved draft");
+  await expectNoHorizontalOverflow(page);
+});

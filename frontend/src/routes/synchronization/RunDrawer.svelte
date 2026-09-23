@@ -1,6 +1,6 @@
 <script lang="ts">
 import type { RunDetail } from "$/lib/api/generated/client";
-import type { SourceDirectoryEntry } from "$/lib/api/source-directory";
+import type { SourceDirectory } from "$/lib/api/source-directory";
 import { formatInstant, sentenceLabel } from "$/lib/presentation/format";
 import { runTone, triggerLabel } from "$/lib/presentation/synchronization";
 import RunDetails from "$/routes/synchronization/RunDetails.svelte";
@@ -10,7 +10,7 @@ import { Chip, Dialog, LoadingState } from "@trakkin/svelte";
 type Props = {
   detail?: RunDetail;
   loading: boolean;
-  directory: SourceDirectoryEntry[];
+  directory: SourceDirectory;
   onclose: () => void;
   onupdate: (detail: RunDetail) => void;
 };

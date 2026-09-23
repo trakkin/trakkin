@@ -1,23 +1,23 @@
 import type {
-  AdapterConfigurationFieldResponse,
-  ScalarValueDto,
-  ConnectionInspectionResponse,
-  ReconfigureConnectionRequest,
-} from "$/lib/api/generated/client";
+  AdapterField,
+  ScalarValue,
+  ConnectionInspection,
+  ReconfigureConnectionInput,
+} from "$/lib/api/connections";
 import { parseHexBytes, parseSigned64, utf8Hex } from "$/lib/api/scalars";
 
 export type FieldDrafts = Record<string, string>;
 
-export function valueToDraft(value: ScalarValueDto | null | undefined): string | undefined {
+export function valueToDraft(value: ScalarValue | null | undefined): string | undefined {
   if (!value) return;
   return String(value.value);
 }
 
-export function fieldValue(field: AdapterConfigurationFieldResponse, drafts: FieldDrafts): string {
+export function fieldValue(field: AdapterField, drafts: FieldDrafts): string {
   return drafts[field.key] ?? (field.secret ? "" : (valueToDraft(field.defaultValue) ?? ""));
 }
 
-export function fieldItems(field: AdapterConfigurationFieldResponse) {
+export function fieldItems(field: AdapterField) {
   if (field.options.length > 0) {
     return field.options.flatMap((option) => {
       const value = valueToDraft(option.value);
@@ -32,7 +32,7 @@ export function fieldItems(field: AdapterConfigurationFieldResponse) {
     : [];
 }
 
-export function adapterValue(field: AdapterConfigurationFieldResponse, raw: string): ScalarValueDto {
+export function adapterValue(field: AdapterField, raw: string): ScalarValue {
   switch (field.valueKind) {
     case "integer":
     case "timestamp": {
@@ -51,16 +51,16 @@ export function adapterValue(field: AdapterConfigurationFieldResponse, raw: stri
   }
 }
 
-function hexField(field: AdapterConfigurationFieldResponse, text: string): string {
+function hexField(field: AdapterField, text: string): string {
   const value = parseHexBytes(text.trim());
   if (value === undefined) throw new Error(`${field.displayName} must be hexadecimal (two digits per byte)`);
   return value;
 }
 
 export function configurationInput(
-  inspection: ConnectionInspectionResponse,
+  inspection: ConnectionInspection,
   drafts: FieldDrafts,
-): { value?: ReconfigureConnectionRequest; missing: string[] } {
+): { value?: ReconfigureConnectionInput; missing: string[] } {
   const missing = inspection.fields
     .filter(
       (field) =>
@@ -89,6 +89,6 @@ export function configurationInput(
   };
 }
 
-export function inspectionDrafts(inspection: ConnectionInspectionResponse): FieldDrafts {
+export function inspectionDrafts(inspection: ConnectionInspection): FieldDrafts {
   return Object.fromEntries(inspection.settings.map((setting) => [setting.key, valueToDraft(setting.value) ?? ""]));
 }

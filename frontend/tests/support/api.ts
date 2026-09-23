@@ -1,9 +1,5 @@
-import type {
-  ConnectionResponse,
-  MappingSourceResponse as MappingSource,
-  ConnectionSourceResponse,
-  Scan,
-} from "$/lib/api/generated/client";
+import type { ConnectionDiscovery } from "$/lib/api/connections";
+import type { ConnectionResponse, MappingSourceResponse as MappingSource, Scan } from "$/lib/api/generated/client";
 import type { Page, Route } from "@playwright/test";
 
 export const connectionId = "22222222-2222-2222-2222-222222222222";
@@ -36,7 +32,7 @@ export const source = {
   displayName: "Fixture Catalog",
   kind: { namespace: "fixture", name: "media" },
   availability: "available",
-} satisfies ConnectionSourceResponse;
+};
 
 export async function mockApi(page: Page, handler: (route: Route) => Promise<unknown>) {
   await page.route("**/api/v1/**", handler);
@@ -59,7 +55,7 @@ export async function fallback(route: Route) {
     return json(route, [mappingSource]);
   }
   if (url.pathname === "/api/v1/providers") {
-    return json(route, [{ id: connection.providerId }]);
+    return json(route, [{ providerId: connection.providerId }]);
   }
   throw new Error(`Unexpected API request: ${request.method()} ${url.pathname}`);
 }
@@ -75,5 +71,18 @@ export function refreshScan(status: Scan["status"] = "complete"): Scan {
     status,
     itemCount: status === "complete" ? 1 : 0,
     lastCompleteAt: status === "complete" ? Date.parse(timestamp) : null,
+  };
+}
+
+export function discovery(status: ConnectionDiscovery["status"], terminal: boolean): ConnectionDiscovery {
+  return {
+    id: "99999999-9999-4999-8999-999999999999",
+    connectionId,
+    status,
+    terminal,
+    createdAt: Date.parse(timestamp),
+    startedAt: terminal ? Date.parse(timestamp) : null,
+    finishedAt: terminal ? Date.parse(timestamp) : null,
+    error: null,
   };
 }

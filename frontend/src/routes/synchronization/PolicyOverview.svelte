@@ -1,6 +1,6 @@
 <script lang="ts">
 import type { PolicyResponse } from "$/lib/api/generated/client";
-import type { SourceDirectoryEntry } from "$/lib/api/source-directory";
+import type { SourceDirectory } from "$/lib/api/source-directory";
 import { countLabel, formatInstant } from "$/lib/presentation/format";
 import { resolve } from "$app/paths";
 import { ArrowRight, Clock3, GitMerge, Pencil, Play, Plus, Trash } from "@lucide/svelte";
@@ -8,7 +8,7 @@ import { Button, Chip, EmptyState, IconButton, LoadingState, Panel, SectionHeadi
 
 type Props = {
   policies: PolicyResponse[];
-  directory: SourceDirectoryEntry[];
+  directory: SourceDirectory;
   loading: boolean;
   starting?: string;
   oncreate: () => void;
@@ -104,12 +104,12 @@ let { policies, directory, loading, starting, oncreate, onstart, onedit, onremov
     {:else}<EmptyState
         icon={GitMerge}
         title="No policies yet"
-        description={directory.length < 2
+        description={directory.sources.length < 2
           ? "Connect at least two libraries before creating a policy."
           : "A policy copies what you have watched from one library to another."}
       >
-        {#snippet actions()}{#if directory.length < 2}<Button
-              href={resolve("/connections")}
+        {#snippet actions()}{#if directory.sources.length < 2}<Button
+              href={resolve("/integrations/connections")}
               size="sm">Manage connections<ArrowRight size={14} /></Button
             >{/if}{/snippet}
       </EmptyState>{/if}

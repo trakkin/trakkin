@@ -26,7 +26,7 @@ let connections = $state.raw(listConnections());
         title="No libraries yet"
         description="Connect an account to see what is in its libraries."
       >
-        {#snippet actions()}<Button href={resolve("/connections")}>Add a connection</Button>{/snippet}
+        {#snippet actions()}<Button href={resolve("/integrations/connections")}>Add a connection</Button>{/snippet}
       </EmptyState>
     {/if}
   {:catch error}
