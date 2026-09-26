@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { ApiRequestError, generatedFetch, getErrorMessage } from "$/lib/api/client";
 import {
   createConnection,
-  getGetCatalogUrl,
   getGetItemUrl,
+  getQueryMappingsUrl,
   getSourceDiscovery,
   getRemoveMappingSourceUrl,
   inspectConnection,
@@ -15,12 +15,12 @@ test("generated URLs encode each path segment and preserve query values", () => 
   assert.equal(getRemoveMappingSourceUrl("personal/source"), "/api/v1/mappings/sources/personal%2Fsource");
   assert.equal(getGetItemUrl("source/%", "6d61"), "/api/v1/sources/source%2F%25/items/6d61");
   const url = new URL(
-    getGetCatalogUrl("source", { search: "title & date", cursor: "cursor/%", parent: "series" }),
+    getQueryMappingsUrl({ search: "title & date", cursor: "cursor/%", expectedFingerprint: "revision" }),
     "http://localhost",
   );
   assert.equal(url.searchParams.get("search"), "title & date");
   assert.equal(url.searchParams.get("cursor"), "cursor/%");
-  assert.equal(url.searchParams.get("parent"), "series");
+  assert.equal(url.searchParams.get("expectedFingerprint"), "revision");
 });
 
 test("generated JSON commands preserve case-insensitive header overrides", async (context) => {

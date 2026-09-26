@@ -30,7 +30,7 @@ test("mapping sources are Git repositories that can be added, checked and remove
     }
     return fallback(route);
   });
-  await page.goto("/mappings");
+  await page.goto("/mappings/sources");
   await expect(page.getByRole("heading", { name: "No mapping sources" })).toBeVisible();
   await page.getByRole("button", { name: "Add source" }).click();
   const dialog = page.getByRole("dialog", { name: "Add a mapping source" });

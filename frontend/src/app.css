@@ -1,2 +1,6 @@
 @import "tailwindcss" source("..");
 @import "@trakkin/svelte/styles.css";
+
+@utility mapping-claim-grid {
+  @apply grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1 text-label sm:grid-cols-[minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_9rem];
+}
