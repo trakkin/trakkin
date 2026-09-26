@@ -1,5 +1,5 @@
 <script lang="ts">
-import { runs, type PolicyResponse, type Run, type RunStatus } from "$/lib/api/generated/client";
+import { runs, type Policy, type Run, type RunStatus } from "$/lib/api/generated/client";
 import { PagedResults } from "$/lib/api/paged-results.svelte";
 import ResultsFooter from "$/lib/components/ResultsFooter.svelte";
 import { countLabel, sentenceLabel } from "$/lib/presentation/format";
@@ -7,7 +7,7 @@ import { runTone, triggerLabel } from "$/lib/presentation/synchronization";
 import { CalendarDays, ChevronRight, History } from "@lucide/svelte";
 import { Chip, EmptyState, NoResults, SectionHeading, Select } from "@trakkin/svelte";
 
-type Props = { policies: PolicyResponse[]; revision: number; onopen: (id: string) => void };
+type Props = { policies: Policy[]; revision: number; onopen: (id: string) => void };
 
 let { policies, revision, onopen }: Props = $props();
 let policy = $state("");
@@ -50,7 +50,7 @@ $effect(() => {
         bind:value={policy}
         items={[
           { value: "", label: "All policies" },
-          ...policies.map(({ id, displayName }) => ({ value: id, label: displayName })),
+          ...policies.map(({ id, draft }) => ({ value: id, label: draft.name })),
         ]}
       />{/if}
     <Select

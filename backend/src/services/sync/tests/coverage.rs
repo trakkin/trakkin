@@ -1,10 +1,76 @@
 use trakkin_mappings_language::parse;
 
-use super::fixtures::{A, TRACKER, evaluated, plan};
+use super::fixtures::{A, B, evaluated, plan};
 use crate::{
     models::catalog::{ContentAddress, Extent, Field, FieldValue, Item, ItemValue as Value, State},
-    services::sync::coverage::{Coverage, Graph},
+    services::sync::{
+        ProgressCounting, Resolver, SyncRequest,
+        coverage::{Coverage, Graph, address_unit},
+        policy,
+    },
 };
+
+#[test]
+fn reversible_ranges_preserve_explicit_negative_evidence() {
+    let state = |root: &str, position: u32, flag: bool, changed_at: i64| Item {
+        key: root.into(),
+        addresses: vec![ContentAddress::Selection {
+            selection: format!("{root} :: step(step={position})"),
+        }],
+        state: Some(State {
+            tracked: true,
+            fields: vec![FieldValue {
+                field: Field::Completed,
+                value: Value::Flag(flag),
+                changed_at: Some(changed_at),
+            }],
+            revision: None,
+        }),
+        ..Default::default()
+    };
+    let a = state("a://1", 1, false, 20);
+    for (from, to, shift, expected) in [
+        ("1", "1", 1, true),
+        ("1..2", "1..2", 1, true),
+        ("1..2", "4..5", 4, true),
+        ("1..", "4..", 4, true),
+        ("1..2", "1..4", 1, false),
+    ] {
+        let mut left = format!("a://1 :: step(step={from})");
+        if !expected {
+            left.push_str(" @2");
+        }
+        let right = format!("b://2 :: step(step={to})");
+        let b = state("b://2", shift, true, 10);
+        for text in [
+            format!("{left} <=> {right}"),
+            format!("{right} <=> {left}"),
+            format!("{left} => {right}"),
+        ] {
+            let record = parse(&text).unwrap();
+            let mut graph = Graph::default();
+            graph.mapping(&evaluated(&record.records()[0]));
+            let mut yes = Coverage::default();
+            let mut no = Coverage::default();
+            yes.observe_completion(&b, B, false).unwrap();
+            no.observe_completion(&a, A, true).unwrap();
+            graph.propagate(&mut yes, false, false).unwrap();
+            graph.propagate(&mut no, true, false).unwrap();
+            for resolver in [Resolver::Precedence, Resolver::Latest, Resolver::Union] {
+                let (positive, negative) = yes
+                    .resolve(&no, &[A, B], resolver, &mut Default::default())
+                    .unwrap();
+                let lost = expected && resolver != Resolver::Union && text.contains("<=>");
+                assert_eq!(negative.complete(&b).is_some(), lost, "{text} {resolver:?}");
+                assert_eq!(
+                    positive.complete(&b).is_some(),
+                    !lost,
+                    "{text} {resolver:?}"
+                );
+            }
+        }
+    }
+}
 
 #[test]
 fn coverage_limits_fail_closed_even_after_reaching_a_destination() {
@@ -28,8 +94,19 @@ fn coverage_limits_fail_closed_even_after_reaching_a_destination() {
         graph.mapping(&evaluated(&doc.records()[0]));
     }
     let mut coverage = Coverage::default();
-    coverage.observe(&item, A).unwrap();
-    assert!(graph.propagate(&mut coverage).is_err());
+    coverage.observe(&item, A, false).unwrap();
+    assert!(graph.propagate(&mut coverage, false, true).is_err());
+}
+
+#[test]
+fn textual_coordinates_in_the_same_scope_are_distinct_positions() {
+    let unit = |label: &str| {
+        address_unit(&ContentAddress::Selection {
+            selection: format!("archive://work/7 :: chapter(edition=printed, chapter={label})"),
+        })
+        .unwrap()
+    };
+    assert!(Graph::default().different_positions(unit("prologue"), unit("epilogue")));
 }
 
 #[test]
@@ -52,8 +129,8 @@ fn collective_open_coverage_uses_an_observed_extent_for_numeric_progress() {
         ..Default::default()
     };
     let mut coverage = Coverage::default();
-    coverage.observe(&completed, A).unwrap();
-    graph.propagate(&mut coverage).unwrap();
+    coverage.observe(&completed, A, false).unwrap();
+    graph.propagate(&mut coverage, false, true).unwrap();
     let mut target = Item {
         addresses: vec![ContentAddress::counter(
             "catalog://show/2",
@@ -63,13 +140,23 @@ fn collective_open_coverage_uses_an_observed_extent_for_numeric_progress() {
         ..Default::default()
     };
     let counter = target.counters().next().unwrap().clone();
-    assert!(coverage.progress(&target, &counter).is_none());
+    assert!(
+        coverage
+            .progress(&target, &counter, ProgressCounting::Contiguous)
+            .is_none()
+    );
     target.extents.push(Extent {
         axis: "episode".into(),
         count: 6,
         complete: false,
     });
-    assert_eq!(coverage.progress(&target, &counter).unwrap().count, 6);
+    assert_eq!(
+        coverage
+            .progress(&target, &counter, ProgressCounting::Contiguous)
+            .unwrap()
+            .count,
+        6
+    );
 }
 
 #[test]
@@ -98,9 +185,18 @@ fn progress_flows_across_open_ranges_without_inventing_future_coverage() {
     };
     let items = [
         (A, counter("tracker://run/a", Some(50))),
-        (TRACKER, counter("catalog://show/2", None)),
+        (B, counter("catalog://show/2", None)),
     ];
-    let result = plan(&items, &records);
+    let result = plan(
+        &SyncRequest {
+            sources: vec![A],
+            destinations: vec![B],
+            progress_counting: ProgressCounting::Contiguous,
+            selections: policy::selections(),
+        },
+        &items,
+        &records,
+    );
     assert_eq!(result.writes.len(), 1);
     assert_eq!(result.writes[0].fields[0].value, Value::Count(50));
 }
@@ -116,6 +212,20 @@ fn whole_equivalence_does_not_align_alternative_counters() {
     ))
     .unwrap();
     let ordered = evaluated(&record.records()[0]);
+    let mut graph = Graph::default();
+    graph.mapping(&ordered);
+    let first = address_unit(&ContentAddress::Selection {
+        selection: format!("{LEFT} :: print(print=1)"),
+    })
+    .unwrap();
+    let position = |number| {
+        address_unit(&ContentAddress::Selection {
+            selection: format!("{RIGHT} :: audio(audio={number})"),
+        })
+        .unwrap()
+    };
+    assert!(!graph.different_positions(first.clone(), position(3)));
+    assert!(graph.different_positions(first, position(4)));
     let counter = |reference: &str, basis: &str, count| Item {
         key: reference.into(),
         addresses: vec![
@@ -142,8 +252,21 @@ fn whole_equivalence_does_not_align_alternative_counters() {
     };
     let items = [
         (A, counter(LEFT, "print", 1)),
-        (TRACKER, counter(RIGHT, "audio", 0)),
+        (B, counter(RIGHT, "audio", 0)),
     ];
-    assert!(plan(&items, [&identity]).writes.is_empty());
-    assert!(plan(&items, [&identity, &ordered]).writes.is_empty());
+    let mut request = SyncRequest {
+        sources: vec![A],
+        destinations: vec![B],
+        progress_counting: ProgressCounting::Contiguous,
+        selections: policy::selections(),
+    };
+    assert!(plan(&request, &items, [&identity]).writes.is_empty());
+    let mappings = [&identity, &ordered];
+    assert!(plan(&request, &items, mappings).writes.is_empty());
+    request.progress_counting = ProgressCounting::Highest;
+    let result = plan(&request, &items, mappings);
+    assert_eq!(result.writes[0].fields[0].value, Value::Count(3));
+    request.progress_counting = ProgressCounting::Cumulative;
+    let result = plan(&request, &items, mappings);
+    assert_eq!(result.writes[0].fields[0].value, Value::Count(1));
 }

@@ -142,12 +142,9 @@ impl Host {
                 sessions.clone(),
             )),
         };
-        let sync = crate::services::sync::SyncService::new(
-            crate::storage::policies::PolicyStore::new(pool.clone()),
-            crate::storage::sync::SyncStore::new(pool.clone()),
-            catalog.clone(),
-            mappings.clone(),
-        );
+        let sync_store = crate::storage::sync::SyncStore::new(pool.clone());
+        let sync =
+            crate::services::sync::SyncService::new(catalog.clone(), mappings.clone(), sync_store);
         let application = Application {
             public_url,
             sync: sync.clone(),

@@ -144,11 +144,11 @@ async fn partial_episode_creates_survive_restart() {
         .unwrap();
     mappings.check_next().await.unwrap();
     sync::scan(&service.catalog, [SOURCE, DESTINATION]).await;
-    let settings = PolicySettings {
-        requires_review: true,
+    let draft = PolicyDraft {
+        review: true,
         ..policy()
     };
-    let policy = service.create_policy(settings).await.unwrap();
+    let policy = service.save_policy(None, draft).await.unwrap();
     let run = service.start(policy.id).await.unwrap().run.id;
     assert!(service.plan_next().await.unwrap());
     let plan = service.store.run(run).await.unwrap();

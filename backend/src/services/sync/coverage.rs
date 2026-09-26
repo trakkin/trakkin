@@ -7,7 +7,7 @@ use trakkin_mappings_language::{
 };
 use uuid::Uuid;
 
-use super::Contributor;
+use super::{Contributor, ProgressCounting, Resolver};
 use crate::models::catalog::{ContentAddress, Field, Item, ItemValue as Value, ProgressCounter};
 
 const MAX_WORK: usize = 10_000_000;
@@ -28,13 +28,22 @@ pub(super) struct Measurement {
 #[derive(Default)]
 pub(super) struct Coverage(BTreeMap<Domain, Vec<Span>>, usize);
 
+#[derive(Default)]
+pub(super) struct Conflicts(BTreeSet<Domain>);
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Incomplete;
 
+pub(super) type UnitKey = (Domain, BigRational);
+
 #[derive(Default)]
 pub(super) struct Graph {
+    traversal: std::sync::atomic::AtomicUsize,
     fragments: Vec<Fragment>,
     collectives: Vec<(Vec<Interval>, Vec<Interval>)>,
+    negative_fragments: Vec<Fragment>,
+    unit_equivalences: BTreeMap<(Domain, BigRational), Vec<Interval>>,
+    range_equivalences: BTreeMap<Domain, Vec<(Interval, Interval)>>,
 }
 
 impl Span {
@@ -50,6 +59,50 @@ impl Span {
             upper,
             contributors: self.contributors.clone(),
         })
+    }
+}
+
+impl Conflicts {
+    pub(super) fn propagate(&mut self, graph: &Graph) -> Result<(), Incomplete> {
+        if self.0.is_empty() {
+            return Ok(());
+        }
+        let mut paths = BTreeMap::<&Domain, BTreeSet<&Domain>>::new();
+        let mut work = 0usize;
+        for fragment in &graph.fragments {
+            paths
+                .entry(&fragment.origin.domain)
+                .or_default()
+                .insert(&fragment.target.domain);
+        }
+        for (origins, targets) in &graph.collectives {
+            work = work.saturating_add(origins.len().saturating_mul(targets.len()));
+            if work > MAX_WORK {
+                return Err(Incomplete);
+            }
+            for origin in origins {
+                paths
+                    .entry(&origin.domain)
+                    .or_default()
+                    .extend(targets.iter().map(|target| &target.domain));
+            }
+        }
+        let mut pending = self.0.iter().cloned().collect::<Vec<_>>();
+        while let Some(domain) = pending.pop() {
+            for &target in paths.get(&domain).into_iter().flatten() {
+                if self.0.insert(target.clone()) {
+                    pending.push(target.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn check(&self, item: &Item) -> bool {
+        item_units(item)
+            .into_iter()
+            .chain(item.counters().filter_map(|counter| counter.interval(1)))
+            .any(|unit| self.0.contains(&unit.domain))
     }
 }
 
@@ -69,7 +122,11 @@ impl Graph {
         let reversible = meaning.operator.relation == Relation::Eq;
         match &meaning.alignment {
             Alignment::Positional(fragments) => {
+                let exact = meaning.exact();
                 for fragment in fragments {
+                    if exact {
+                        self.equivalence(fragment);
+                    }
                     if reversible {
                         self.fragments.push(fragment.reversed());
                     }
@@ -87,10 +144,126 @@ impl Graph {
         }
     }
 
-    pub(super) fn propagate(&self, coverage: &mut Coverage) -> Result<(), Incomplete> {
+    fn equivalence(&mut self, fragment: &Fragment) {
+        let Fragment { origin, target, .. } = fragment;
+        if origin == target {
+            return;
+        }
+        if origin.is_whole_position() {
+            self.unit_equivalences
+                .entry((origin.domain.clone(), origin.lower.clone()))
+                .or_default()
+                .push(target.clone());
+            self.unit_equivalences
+                .entry((target.domain.clone(), target.lower.clone()))
+                .or_default()
+                .push(origin.clone());
+            self.negative_fragments
+                .extend([fragment.clone(), fragment.reversed()]);
+        } else {
+            self.negative_fragments
+                .extend([fragment.clone(), fragment.reversed()]);
+            for (from, to) in [(origin, target), (target, origin)] {
+                self.range_equivalences
+                    .entry(from.domain.clone())
+                    .or_default()
+                    .push((from.clone(), to.clone()));
+            }
+        }
+    }
+
+    pub(super) fn equivalent_units(&self, units: Vec<Interval>) -> BTreeSet<UnitKey> {
+        self.positions(units)
+    }
+
+    #[cfg(test)]
+    pub(super) fn different_positions(&self, left: Interval, right: Interval) -> bool {
+        let left = self.positions(vec![left]);
+        let right = self.positions(vec![right]);
+        left.iter().any(|unit| {
+            position_scope(&unit.0).is_some_and(|scope| {
+                right
+                    .iter()
+                    .any(|other| position_scope(&other.0).as_ref() == Some(&scope))
+            }) && !right.contains(unit)
+        })
+    }
+
+    fn positions(&self, mut pending: Vec<Interval>) -> BTreeSet<(Domain, BigRational)> {
+        let mut seen = BTreeSet::new();
+        let mut coordinates = BTreeSet::new();
+        while let Some(interval) = pending.pop() {
+            let node = (interval.domain.clone(), interval.lower.clone());
+            if seen.insert(node.clone()) {
+                if position_scope(&node.0).is_some_and(|scope| !coordinates.insert(scope)) {
+                    continue;
+                }
+                let cost = 1
+                    + self.unit_equivalences.get(&node).map_or(0, Vec::len)
+                    + self.range_equivalences.get(&node.0).map_or(0, Vec::len);
+                if self
+                    .traversal
+                    .fetch_add(cost, std::sync::atomic::Ordering::Relaxed)
+                    .saturating_add(cost)
+                    > MAX_WORK
+                {
+                    return BTreeSet::new();
+                }
+                pending.extend(
+                    self.unit_equivalences
+                        .get(&node)
+                        .into_iter()
+                        .flatten()
+                        .cloned(),
+                );
+                pending.extend(
+                    self.range_equivalences
+                        .get(&node.0)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|(origin, target)| {
+                            if !origin.contains(&interval) {
+                                return None;
+                            }
+                            let lower = &target.lower + (&interval.lower - &origin.lower);
+                            lower.is_integer().then(|| Interval {
+                                domain: target.domain.clone(),
+                                upper: interval
+                                    .upper
+                                    .as_ref()
+                                    .map(|end| &lower + (end - &interval.lower)),
+                                lower,
+                            })
+                        }),
+                );
+            }
+        }
+        seen
+    }
+
+    pub(super) fn checked(&self) -> Result<(), Incomplete> {
+        if self.traversal.load(std::sync::atomic::Ordering::Relaxed) > MAX_WORK {
+            Err(Incomplete)
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(super) fn propagate(
+        &self,
+        coverage: &mut Coverage,
+        negative: bool,
+        collective: bool,
+    ) -> Result<(), Incomplete> {
+        self.checked()?;
         for iteration in 1..=128 {
             let mut changed = false;
-            for fragment in &self.fragments {
+            let fragments = if negative {
+                &self.negative_fragments
+            } else {
+                &self.fragments
+            };
+            for fragment in fragments {
                 coverage.spend(1 + coverage.0.get(&fragment.origin.domain).map_or(0, Vec::len))?;
                 for span in coverage.intersections(&fragment.origin) {
                     let lower = fragment.map(&span.lower);
@@ -99,7 +272,7 @@ impl Graph {
                         coverage.add(&fragment.target.domain, lower, upper, span.contributors)?;
                 }
             }
-            for (origins, targets) in &self.collectives {
+            for (origins, targets) in self.collectives.iter().filter(|_| collective && !negative) {
                 coverage.spend(
                     1 + origins
                         .iter()
@@ -125,6 +298,8 @@ impl Graph {
             if !changed {
                 tracing::trace!(
                     iteration,
+                    negative,
+                    collective,
                     work = coverage.1,
                     spans = coverage.0.values().map(Vec::len).sum::<usize>(),
                     "coverage settled"
@@ -150,6 +325,7 @@ impl Coverage {
         &mut self,
         item: &Item,
         source: Uuid,
+        negative: bool,
     ) -> Result<(), Incomplete> {
         let Some(value) = item
             .state
@@ -164,11 +340,13 @@ impl Coverage {
         else {
             return Ok(());
         };
-        if value.value != Value::Flag(true) {
+        if value.value != Value::Flag(!negative) {
             return Ok(());
         }
         let mut units = item_units(item);
-        units.extend(completion_units(item));
+        if !negative {
+            units.extend(completion_units(item));
+        }
         for interval in units {
             self.add(
                 &interval.domain,
@@ -180,18 +358,32 @@ impl Coverage {
         Ok(())
     }
 
-    pub(super) fn observe(&mut self, item: &Item, source: Uuid) -> Result<(), Incomplete> {
+    pub(super) fn observe(
+        &mut self,
+        item: &Item,
+        source: Uuid,
+        negative: bool,
+    ) -> Result<(), Incomplete> {
         let Some(state) = item.state.as_ref().filter(|state| state.tracked) else {
             return Ok(());
         };
         for value in &state.fields {
             let intervals: Vec<_> = match (&value.field, &value.value) {
-                (Field::Completed, Value::Flag(true)) => item_units(item),
-                (Field::Progress { axis: field }, Value::Count(count)) if *count > 0 => item
-                    .counters()
-                    .filter(|counter| counter.field == *field)
-                    .filter_map(|counter| counter.interval(*count))
-                    .collect(),
+                (Field::Completed, Value::Flag(value)) if *value != negative => item_units(item),
+                (Field::Progress { axis: field }, Value::Count(count))
+                    if *count > 0 || negative =>
+                {
+                    item.counters()
+                        .filter(|counter| counter.field == *field)
+                        .filter_map(|counter| {
+                            let mut span = counter.interval(*count)?;
+                            if negative {
+                                span.lower = span.upper.take()?;
+                            }
+                            Some(span)
+                        })
+                        .collect()
+                }
                 _ => continue,
             };
             for interval in intervals {
@@ -204,6 +396,136 @@ impl Coverage {
             }
         }
         Ok(())
+    }
+
+    pub(super) fn resolve(
+        &self,
+        uncovered: &Self,
+        sources: &[Uuid],
+        resolver: Resolver,
+        conflicts: &mut Conflicts,
+    ) -> Result<(Self, Self), Incomplete> {
+        let mut positive = Self::default();
+        let mut negative = Self::default();
+        for domain in self
+            .0
+            .keys()
+            .chain(uncovered.0.keys())
+            .collect::<BTreeSet<_>>()
+        {
+            let covered = self.0.get(domain).map_or(&[][..], Vec::as_slice);
+            let uncovered = uncovered.0.get(domain).map_or(&[][..], Vec::as_slice);
+            if resolver == Resolver::Union && (covered.is_empty() || uncovered.is_empty()) {
+                if !covered.is_empty() {
+                    positive.0.insert(domain.clone(), covered.to_vec());
+                }
+                if !uncovered.is_empty() {
+                    negative.0.insert(domain.clone(), uncovered.to_vec());
+                }
+                continue;
+            }
+            let points: Vec<_> = covered
+                .iter()
+                .chain(uncovered)
+                .flat_map(|span| std::iter::once(&span.lower).chain(span.upper.as_ref()))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            let cost = covered
+                .iter()
+                .chain(uncovered)
+                .map(|span| span.contributors.len().max(1))
+                .fold(0usize, usize::saturating_add);
+            positive.spend(points.len().saturating_mul(cost))?;
+            for (i, lower) in points.iter().enumerate() {
+                let upper = points.get(i + 1).copied();
+                let claims = |spans: &[Span]| {
+                    spans
+                        .iter()
+                        .filter(|span| {
+                            &span.lower <= *lower
+                                && compare_upper_bounds(span.upper.as_ref(), upper).is_ge()
+                        })
+                        .flat_map(|span| span.contributors.iter().cloned())
+                        .collect::<Vec<_>>()
+                };
+                let yes = claims(covered);
+                let no = claims(uncovered);
+                if !yes.is_empty() && !no.is_empty() {
+                    let positive_sources = yes
+                        .iter()
+                        .map(|claim| claim.source)
+                        .collect::<BTreeSet<_>>();
+                    if no
+                        .iter()
+                        .any(|claim| positive_sources.contains(&claim.source))
+                    {
+                        conflicts.0.insert(domain.clone());
+                        continue;
+                    }
+                }
+                let choice = match resolver {
+                    Resolver::Union => {
+                        if !yes.is_empty() {
+                            Some((true, yes))
+                        } else if !no.is_empty() {
+                            Some((false, no))
+                        } else {
+                            None
+                        }
+                    }
+                    _ => {
+                        let comparable = resolver == Resolver::Latest
+                            && yes
+                                .iter()
+                                .chain(&no)
+                                .all(|claim| claim.changed_at.is_some());
+                        let priority = |claim: &Contributor| {
+                            sources
+                                .iter()
+                                .position(|source| *source == claim.source)
+                                .unwrap_or(usize::MAX)
+                        };
+                        yes.iter()
+                            .map(|claim| (true, claim))
+                            .chain(no.iter().map(|claim| (false, claim)))
+                            .min_by_key(|(covered, claim)| {
+                                (
+                                    std::cmp::Reverse(
+                                        comparable.then_some(claim.changed_at).flatten(),
+                                    ),
+                                    priority(claim),
+                                    !*covered,
+                                )
+                            })
+                            .map(|(covered, claim)| {
+                                (
+                                    covered,
+                                    (if covered { &yes } else { &no })
+                                        .iter()
+                                        .filter(|c| c.source == claim.source)
+                                        .cloned()
+                                        .collect(),
+                                )
+                            })
+                    }
+                };
+                if let Some((covered, contributors)) = choice {
+                    let index = if covered {
+                        &mut positive.0
+                    } else {
+                        &mut negative.0
+                    };
+                    let contributors = contributors.into_iter().collect();
+                    index.entry(domain.clone()).or_default().push(Span {
+                        lower: (*lower).clone(),
+                        upper: upper.cloned(),
+                        contributors,
+                    });
+                }
+            }
+        }
+        Ok((positive, negative))
     }
 
     pub(super) fn references(&self) -> impl Iterator<Item = &str> {
@@ -242,7 +564,12 @@ impl Coverage {
             .flat_map(|span| &span.contributors)
     }
 
-    pub(super) fn progress(&self, item: &Item, counter: &ProgressCounter) -> Option<Measurement> {
+    pub(super) fn progress(
+        &self,
+        item: &Item,
+        counter: &ProgressCounter,
+        counting: ProgressCounting,
+    ) -> Option<Measurement> {
         let known = item
             .extents
             .iter()
@@ -266,18 +593,36 @@ impl Coverage {
             })
             .collect::<Vec<_>>();
         spans.sort_by(|a, b| a.lower.cmp(&b.lower));
-        let mut end = interval.lower.clone();
-        let mut contributors = BTreeSet::new();
+        let mut combined: Vec<Span> = Vec::new();
         for span in spans {
-            if span.lower > end {
-                break;
+            if let Some(last) = combined.last_mut()
+                && last.upper.as_ref().is_none_or(|end| end >= &span.lower)
+            {
+                if compare_upper_bounds(last.upper.as_ref(), span.upper.as_ref()).is_lt() {
+                    last.upper = span.upper;
+                }
+                last.contributors.extend(span.contributors);
+            } else {
+                combined.push(span);
             }
-            end = end.max(span.upper?);
-            contributors.extend(span.contributors);
         }
         let scale = BigRational::from_integer(counter.ticks_per_unit.get().into());
-        let ticks = ((end - &interval.lower) * scale).floor();
-        let count = u32::try_from(ticks.to_integer()).ok()?;
+        let ticks = |boundary: BigRational| (boundary - &interval.lower) * &scale;
+        let units = combined.into_iter().filter_map(|span| {
+            let lower = u32::try_from(ticks(span.lower).ceil().to_integer()).ok()?;
+            let upper = u32::try_from(ticks(span.upper?).floor().to_integer()).ok()?;
+            (lower < upper).then_some((lower, upper, span.contributors))
+        });
+        let mut count = 0;
+        let mut contributors = BTreeSet::new();
+        for (lower, upper, sources) in units {
+            count = match counting {
+                ProgressCounting::Contiguous if lower > 0 => break,
+                ProgressCounting::Contiguous | ProgressCounting::Highest => upper,
+                ProgressCounting::Cumulative => count + (upper - lower),
+            };
+            contributors.extend(sources);
+        }
         (count > 0).then_some(Measurement {
             count,
             contributors,
@@ -388,7 +733,23 @@ fn before_end(point: &BigRational, end: Option<&BigRational>) -> bool {
     end.is_none_or(|end| point < end)
 }
 
-fn address_unit(address: &ContentAddress) -> Option<Interval> {
+fn position_scope(domain: &Domain) -> Option<Domain> {
+    match domain {
+        Domain::Axis { .. } => Some(domain.clone()),
+        Domain::Point { root, target, at } if at.contains_key(target) => {
+            let mut at = at.clone();
+            at.remove(target);
+            Some(Domain::Point {
+                root: root.clone(),
+                target: target.clone(),
+                at,
+            })
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn address_unit(address: &ContentAddress) -> Option<Interval> {
     match address {
         ContentAddress::Reference { reference } => whole(reference),
         ContentAddress::Selection { selection } => {
@@ -398,7 +759,7 @@ fn address_unit(address: &ContentAddress) -> Option<Interval> {
     }
 }
 
-fn item_units(item: &Item) -> Vec<Interval> {
+pub(super) fn item_units(item: &Item) -> Vec<Interval> {
     item.addresses.iter().filter_map(address_unit).collect()
 }
 
@@ -419,7 +780,7 @@ fn completion_units(item: &Item) -> Vec<Interval> {
     }
 }
 
-fn whole(reference: &str) -> Option<Interval> {
+pub(super) fn whole(reference: &str) -> Option<Interval> {
     Some(Interval::native(reference.parse().ok()?))
 }
 
@@ -434,7 +795,7 @@ impl ProgressCounter {
         }
     }
 
-    fn domain(&self) -> Option<Domain> {
+    pub(super) fn domain(&self) -> Option<Domain> {
         let axis: trakkin_mappings_language::Identifier = self.axis.parse().ok()?;
         Some(Domain::Axis {
             root: self.reference.parse().ok()?,
@@ -444,7 +805,7 @@ impl ProgressCounter {
         })
     }
 
-    fn interval(&self, ticks: u32) -> Option<Interval> {
+    pub(super) fn interval(&self, ticks: u32) -> Option<Interval> {
         Some(Interval {
             domain: self.domain()?,
             lower: BigRational::from_integer(1.into()),

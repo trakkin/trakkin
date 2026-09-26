@@ -3,7 +3,6 @@ pub mod connections;
 pub mod database;
 pub mod discovery;
 pub mod mappings;
-pub mod policies;
 pub mod sync;
 
 #[cfg(feature = "embedded-database")]

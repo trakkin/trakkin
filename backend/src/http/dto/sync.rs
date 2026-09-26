@@ -1,52 +1,51 @@
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
-use time::{OffsetDateTime, serde::rfc3339};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::catalog::{FieldValue, ProgressCounter};
+use super::catalog::{FieldValue, ProgressCounter, Selection};
 use crate::{
-    models::{
-        catalog::Field,
-        sync::{self, PolicySettings, Route},
-    },
-    storage::{
-        policies::Policy,
-        sync::{self as runs, Run, WriteStatus},
-    },
+    models::{catalog::Field, sync},
+    storage::sync::{self as runs, Run, WriteStatus},
 };
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(
+    description = "For completed episodes 1, 2 and 5, `contiguous` reports 2, `highest` reports 5 and `cumulative` reports 3."
+)]
+pub(crate) enum ProgressCounting {
+    #[default]
+    Contiguous,
+    Highest,
+    Cumulative,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct PolicyRequest {
-    pub display_name: String,
-    pub source: Uuid,
-    pub destination: Uuid,
-    #[doc = "Minutes between two runs. Leave it out to run by hand only."]
-    pub interval_minutes: Option<i32>,
-    #[doc = "Whether a run waits until someone has looked at its changes."]
-    pub requires_review: bool,
-}
-
-#[derive(Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct PolicyResponse {
-    pub id: Uuid,
-    pub display_name: String,
-    pub source: LibraryResponse,
-    pub destination: LibraryResponse,
-    pub interval_minutes: Option<i32>,
-    pub requires_review: bool,
-    #[serde(with = "rfc3339::option")]
-    pub next_run_at: Option<OffsetDateTime>,
-}
-
-#[derive(Serialize, ToSchema)]
-pub(crate) struct LibraryResponse {
-    pub id: Uuid,
-    #[doc = "Name of the connection and the library."]
-    pub name: String,
+#[schema(
+    description = "The libraries to compare. Source and destination lists must be nonempty and cannot overlap.",
+    examples(
+        json!({
+            "sources": ["3b9384a5-65f5-4486-adde-dac0bc95177a"],
+            "destinations": ["72cb280d-50f9-445b-92e6-d54f21386d11"],
+            "selections": [{"data": "progress", "resolver": "union"}]
+        })
+    )
+)]
+pub(crate) struct SyncRequest {
+    #[doc = "Distinct source UUIDs in precedence order."]
+    #[schema(min_items = 1)]
+    pub sources: Vec<Uuid>,
+    #[doc = "Distinct library UUIDs that would receive the changes."]
+    #[schema(min_items = 1)]
+    pub destinations: Vec<Uuid>,
+    #[serde(default)]
+    pub progress_counting: ProgressCounting,
+    #[serde(default = "default_selections")]
+    #[doc = "Defaults to progress with the union resolver."]
+    pub selections: Vec<Selected>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, ToSchema)]
@@ -55,6 +54,8 @@ pub(crate) struct LibraryResponse {
 pub(crate) struct Contributor {
     pub source: Uuid,
     pub item_key: String,
+    #[doc = "When the provider says the field changed, in Unix milliseconds."]
+    pub changed_at: Option<i64>,
     pub observation: Option<FieldValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress_counter: Option<Box<ProgressCounter>>,
@@ -83,6 +84,52 @@ pub(crate) struct ProposedWrite {
     #[doc = "Observed values that must still match when the write is sent."]
     pub before: Vec<FieldValue>,
     pub operation: sync::Operation,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(description = "Settings for a synchronization policy.")]
+pub(crate) struct PolicyDraft {
+    #[doc = "A nonblank name of at most 160 UTF-8 bytes."]
+    pub name: String,
+    #[doc = "Require approval before delivery."]
+    pub review: bool,
+    #[doc = "Minutes between two runs. Leave it out to run by hand only."]
+    pub interval_minutes: Option<i32>,
+    pub request: SyncRequest,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "A saved route and its scheduling state.")]
+pub(crate) struct Policy {
+    pub id: Uuid,
+    #[doc = "Supply this revision when replacing the policy."]
+    #[schema(minimum = 1)]
+    pub revision: i64,
+    #[doc = "Next scheduled run time in Unix milliseconds, if known."]
+    pub next_run_at: Option<i64>,
+    pub draft: PolicyDraft,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(
+    description = "`precedence` follows source order. `latest` compares provider change times. `union` combines progress coverage."
+)]
+pub(crate) enum Resolver {
+    Union,
+    Precedence,
+    Latest,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, ToSchema)]
+#[schema(
+    description = "One data channel and the rule for combining its source values. Select each channel at most once."
+)]
+pub(crate) struct Selected {
+    pub data: Selection,
+    pub resolver: Resolver,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -119,11 +166,61 @@ pub(crate) struct WritesPage {
     pub next_cursor: Option<Uuid>,
 }
 
+fn default_selections() -> Vec<Selected> {
+    sync::policy::selections()
+        .into_iter()
+        .map(Into::into)
+        .collect()
+}
+
+impl From<sync::ProgressCounting> for ProgressCounting {
+    fn from(source: sync::ProgressCounting) -> Self {
+        match source {
+            sync::ProgressCounting::Contiguous => Self::Contiguous,
+            sync::ProgressCounting::Highest => Self::Highest,
+            sync::ProgressCounting::Cumulative => Self::Cumulative,
+        }
+    }
+}
+
+impl From<ProgressCounting> for sync::ProgressCounting {
+    fn from(source: ProgressCounting) -> Self {
+        match source {
+            ProgressCounting::Contiguous => Self::Contiguous,
+            ProgressCounting::Highest => Self::Highest,
+            ProgressCounting::Cumulative => Self::Cumulative,
+        }
+    }
+}
+
+impl From<sync::SyncRequest> for SyncRequest {
+    fn from(source: sync::SyncRequest) -> Self {
+        Self {
+            sources: source.sources,
+            destinations: source.destinations,
+            progress_counting: source.progress_counting.into(),
+            selections: source.selections.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<SyncRequest> for sync::SyncRequest {
+    fn from(source: SyncRequest) -> Self {
+        Self {
+            sources: source.sources,
+            destinations: source.destinations,
+            progress_counting: source.progress_counting.into(),
+            selections: source.selections.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
 impl From<sync::Contributor> for Contributor {
     fn from(source: sync::Contributor) -> Self {
         Self {
             source: source.source,
             item_key: source.item_key,
+            changed_at: source.changed_at,
             observation: source.observation.map(Into::into),
             progress_counter: source
                 .progress_counter
@@ -153,36 +250,75 @@ impl From<sync::ProposedWrite> for ProposedWrite {
     }
 }
 
-impl From<PolicyRequest> for PolicySettings {
-    fn from(request: PolicyRequest) -> Self {
+impl From<sync::PolicyDraft> for PolicyDraft {
+    fn from(source: sync::PolicyDraft) -> Self {
         Self {
-            display_name: request.display_name,
-            route: Route {
-                source: request.source,
-                destination: request.destination,
-            },
-            interval_minutes: request.interval_minutes,
-            requires_review: request.requires_review,
+            name: source.name,
+            review: source.review,
+            interval_minutes: source.interval_minutes,
+            request: source.request.into(),
         }
     }
 }
 
-impl From<Policy> for PolicyResponse {
-    fn from(policy: Policy) -> Self {
+impl From<PolicyDraft> for sync::PolicyDraft {
+    fn from(source: PolicyDraft) -> Self {
         Self {
-            id: policy.id,
-            display_name: policy.display_name,
-            source: LibraryResponse {
-                id: policy.route.source,
-                name: policy.source_name,
-            },
-            destination: LibraryResponse {
-                id: policy.route.destination,
-                name: policy.destination_name,
-            },
-            interval_minutes: policy.interval_minutes,
-            requires_review: policy.requires_review,
-            next_run_at: policy.next_run_at,
+            name: source.name,
+            review: source.review,
+            interval_minutes: source.interval_minutes,
+            request: source.request.into(),
+        }
+    }
+}
+
+impl From<sync::Policy> for Policy {
+    fn from(source: sync::Policy) -> Self {
+        Self {
+            id: source.id,
+            revision: source.revision,
+            next_run_at: source
+                .next_run_at
+                .map(|time| (time.unix_timestamp_nanos() / 1_000_000) as i64),
+            draft: source.draft.into(),
+        }
+    }
+}
+
+impl From<sync::Resolver> for Resolver {
+    fn from(source: sync::Resolver) -> Self {
+        match source {
+            sync::Resolver::Union => Self::Union,
+            sync::Resolver::Precedence => Self::Precedence,
+            sync::Resolver::Latest => Self::Latest,
+        }
+    }
+}
+
+impl From<Resolver> for sync::Resolver {
+    fn from(source: Resolver) -> Self {
+        match source {
+            Resolver::Union => Self::Union,
+            Resolver::Precedence => Self::Precedence,
+            Resolver::Latest => Self::Latest,
+        }
+    }
+}
+
+impl From<sync::Selected> for Selected {
+    fn from(source: sync::Selected) -> Self {
+        Self {
+            data: source.data.into(),
+            resolver: source.resolver.into(),
+        }
+    }
+}
+
+impl From<Selected> for sync::Selected {
+    fn from(source: Selected) -> Self {
+        Self {
+            data: source.data.into(),
+            resolver: source.resolver.into(),
         }
     }
 }

@@ -47,6 +47,12 @@ export async function fallback(route: Route) {
   const url = new URL(request.url());
   if (request.method() !== "GET") throw new Error(`Unexpected mutation: ${request.method()} ${url.pathname}`);
   if (url.pathname === "/api/v1/connections") return json(route, []);
+  if (/^\/api\/v1\/sources\/[^/]+\/profile$/.test(url.pathname))
+    return json(route, {
+      capabilityProfiles: [],
+      maximumWrites: 0,
+      lookupNamespaces: [],
+    });
   if (url.pathname === "/api/v1/sync/runs") return json(route, { runs: [], nextCursor: null });
   if (/^\/api\/v1\/sync\/runs\/[^/]+\/unmatched$/.test(url.pathname)) return json(route, []);
   if (url.pathname === "/api/v1/sync/policies") return json(route, []);

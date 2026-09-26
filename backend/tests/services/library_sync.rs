@@ -22,8 +22,9 @@ use trakkin::{
             CapabilityProfile, ContentAddress, Extent, Field, FieldProfile, FieldValue, Item,
             ItemValue, Profile, State,
         },
-        sync::{PolicySettings, ReviewDecision, Route},
+        sync::ReviewDecision,
     },
+    services::sync::{PolicyDraft, ProgressCounting, Resolver, Selected, Selection, SyncRequest},
     storage::{
         catalog::{Browse, CatalogStore},
         sync::{RunStatus, WriteStatus},
@@ -31,7 +32,8 @@ use trakkin::{
 };
 use uuid::Uuid;
 
-const LIBRARY: Uuid = support::SOURCE;
+const FIRST: Uuid = support::SOURCE;
+const SECOND: Uuid = Uuid::from_u128(23);
 const TRACKER: Uuid = support::DESTINATION;
 const BOOK: &str = "reader.private://instance-a/collection/57";
 const COUNTER: &str = "tracker.private://instance-b/counter/42";
@@ -52,16 +54,17 @@ impl Gateway for Fixture {
         _: Option<String>,
         _: u32,
     ) -> Result<ItemPage, Error> {
-        let partial = target.id == LIBRARY && self.partial.load(Ordering::SeqCst);
+        let partial = target.id == FIRST && self.partial.load(Ordering::SeqCst);
         let items = match target.id {
-            LIBRARY if partial => vec![sheet(1)],
-            LIBRARY => {
+            FIRST if partial => vec![sheet(1)],
+            FIRST => {
                 let mut sheets: Vec<_> = [1, 2, 4, 5, 6, 8].into_iter().map(sheet).collect();
                 if self.extra_sheet.load(Ordering::SeqCst) {
                     sheets.push(sheet(3));
                 }
                 sheets
             }
+            SECOND => [5, 8, 9, 10].into_iter().map(sheet).collect(),
             TRACKER => vec![counter(*self.tracker_progress.lock().unwrap())],
             _ => Vec::new(),
         };
@@ -153,13 +156,13 @@ impl Gateway for Fixture {
 async fn browsing_a_branch_stays_in_its_library_across_pages() {
     let (_dir, database) = support::seeded_database().await;
     let store = CatalogStore::new(database.pool());
-    let target = store.target(LIBRARY).await.unwrap();
+    let target = store.target(FIRST).await.unwrap();
     let other = store.target(TRACKER).await.unwrap();
     let mut unrelated = sheet(1);
     unrelated.parent = Some("2".into());
     store.record(&other, &unrelated).await.unwrap();
 
-    store.queue(LIBRARY).await.unwrap();
+    store.queue(FIRST).await.unwrap();
     let scan = store.claim().await.unwrap().unwrap();
     let items: Vec<_> = (1..=103)
         .map(|number| {
@@ -189,18 +192,15 @@ async fn browsing_a_branch_stays_in_its_library_across_pages() {
         limit: Some(100),
         cursor,
     };
-    let first = store.browse(LIBRARY, query(None)).await.unwrap();
+    let first = store.browse(FIRST, query(None)).await.unwrap();
     assert_eq!(first.entries.len(), 100);
     let mut changed = query(first.next_cursor.clone());
     changed.parent = None;
     assert!(matches!(
-        store.browse(LIBRARY, changed).await,
+        store.browse(FIRST, changed).await,
         Err(trakkin::storage::catalog::Error::Invalid(_))
     ));
-    let last = store
-        .browse(LIBRARY, query(first.next_cursor))
-        .await
-        .unwrap();
+    let last = store.browse(FIRST, query(first.next_cursor)).await.unwrap();
     assert_eq!(last.entries.len(), 1);
     assert!(last.next_cursor.is_none());
     for (index, entry) in first.entries.iter().chain(&last.entries).enumerate() {
@@ -208,7 +208,7 @@ async fn browsing_a_branch_stays_in_its_library_across_pages() {
     }
     let mut titled = query(None);
     titled.search = Some("sheet 2".into());
-    let found = store.browse(LIBRARY, titled).await.unwrap();
+    let found = store.browse(FIRST, titled).await.unwrap();
     assert_eq!(found.entries.len(), 11);
     assert_eq!(found.entries[0].item.key, "2");
     database.shutdown().await.unwrap();
@@ -217,14 +217,15 @@ async fn browsing_a_branch_stays_in_its_library_across_pages() {
 #[tokio::test]
 async fn resolves_private_structural_addresses_and_writes_the_reviewed_change_once() {
     let (directory, database) = support::seeded_database().await;
+    support::seed_source(&database.pool(), SECOND).await;
     let gateway = Arc::new(Fixture::default());
     let service = sync::open(&database, directory.path(), gateway.clone()).await;
     let catalog = &service.catalog;
-    sync::scan(catalog, [LIBRARY, TRACKER]).await;
+    sync::scan(catalog, [FIRST, SECOND, TRACKER]).await;
     gateway.partial.store(true, Ordering::SeqCst);
-    catalog.store.queue(LIBRARY).await.unwrap();
+    catalog.store.queue(FIRST).await.unwrap();
     assert!(catalog.scan_next().await.unwrap());
-    assert_eq!(catalog.store.items(&[LIBRARY]).await.unwrap().len(), 6);
+    assert_eq!(catalog.store.items(&[FIRST]).await.unwrap().len(), 6);
 
     let mappings = &service.mappings;
     std::fs::write(
@@ -236,15 +237,15 @@ async fn resolves_private_structural_addresses_and_writes_the_reviewed_change_on
     let saved = mappings.resolve_content(&[]).await.unwrap().revision;
 
     let policy = service
-        .create_policy(PolicySettings {
-            display_name: "Reviewed fixture".into(),
-            route: Route {
-                source: LIBRARY,
-                destination: TRACKER,
+        .save_policy(
+            None,
+            PolicyDraft {
+                name: "Merge fixture".into(),
+                review: true,
+                interval_minutes: None,
+                request: request(),
             },
-            interval_minutes: None,
-            requires_review: true,
-        })
+        )
         .await
         .unwrap();
     let queued = service.start(policy.id).await.unwrap();
@@ -312,7 +313,7 @@ async fn resolves_private_structural_addresses_and_writes_the_reviewed_change_on
     assert!(repeated.writes.is_empty());
     gateway.partial.store(false, Ordering::SeqCst);
     gateway.extra_sheet.store(true, Ordering::SeqCst);
-    service.catalog.store.queue(LIBRARY).await.unwrap();
+    service.catalog.store.queue(FIRST).await.unwrap();
     assert!(service.catalog.scan_next().await.unwrap());
     let extended = plan().await;
     assert_eq!(
@@ -322,6 +323,18 @@ async fn resolves_private_structural_addresses_and_writes_the_reviewed_change_on
     assert_eq!(mappings.resolve_content(&[]).await.unwrap().revision, saved);
 
     database.shutdown().await.unwrap();
+}
+
+fn request() -> SyncRequest {
+    SyncRequest {
+        sources: vec![FIRST, SECOND],
+        destinations: vec![TRACKER],
+        progress_counting: ProgressCounting::Contiguous,
+        selections: vec![Selected {
+            data: Selection::Progress,
+            resolver: Resolver::Union,
+        }],
+    }
 }
 
 fn axis() -> Field {

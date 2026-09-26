@@ -280,6 +280,15 @@ RETURNING
         lock_connection(&mut transaction, connection_id).await?;
         clear_connection_secrets(&mut transaction, connection_id).await?;
         sqlx::query(
+            "DELETE FROM sync_policies WHERE id IN (
+    SELECT p.policy_id FROM sync_policy_sources p
+    JOIN sources s ON s.id = p.source_id WHERE s.connection_id = $1
+)",
+        )
+        .bind(connection_id)
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
             "DELETE FROM connections WHERE id = $1
 ",
         )

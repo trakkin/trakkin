@@ -104,7 +104,7 @@ trakkin-mappings-language = { path = "../crates/trakkin-mappings-language" }
 trakkin-provider-sdk = { path = "../crates/trakkin-provider-sdk", features = ["schema"] }
 trakkin-web = { path = "../crates/trakkin-web" }
 url = { version = "2.5.8", features = ["serde"] }
-utoipa = { version = "5.5.0", features = ["time", "uuid"] }
+utoipa = { version = "5.5.0", features = ["uuid"] }
 uuid = { version = "1.26.1", features = ["serde", "v4"] }
 
 [dev-dependencies]

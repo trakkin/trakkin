@@ -2,7 +2,7 @@ use axum::{
     Json, Router,
     extract::State,
     http::StatusCode,
-    routing::{get, post, put},
+    routing::{get, post},
 };
 use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
@@ -11,13 +11,24 @@ use uuid::Uuid;
 use crate::{
     error::ApplicationError,
     http::{
-        dto::sync::{PolicyRequest, PolicyResponse, RunDetail, WritesPage},
+        dto::sync::{Policy, PolicyDraft, RunDetail, WritesPage},
         error::{ApiPath, ApiQuery, ErrorResponse, HttpError, JsonBody},
         state::HttpState,
     },
     models::sync::{ReviewDecision, Unmatched},
     storage::sync::{RunStatus, RunsPage},
 };
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(
+    description = "A replacement draft and the revision it was based on. A stale revision returns HTTP 409."
+)]
+pub(super) struct UpdatePolicy {
+    #[schema(minimum = 1)]
+    revision: i64,
+    policy: PolicyDraft,
+}
 
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -61,13 +72,10 @@ pub(super) struct PageQuery {
 
 pub(super) fn router() -> Router<HttpState> {
     Router::new()
-        .route(
-            "/api/v1/sync/policies",
-            get(list_policies).post(create_policy),
-        )
+        .route("/api/v1/sync/policies", get(policies).post(create_policy))
         .route(
             "/api/v1/sync/policies/{id}",
-            put(update_policy).delete(delete_policy),
+            axum::routing::put(update_policy).delete(remove_policy),
         )
         .route("/api/v1/sync/policies/{id}/runs", post(start))
         .route("/api/v1/sync/runs", get(runs))
@@ -81,77 +89,107 @@ pub(super) fn router() -> Router<HttpState> {
 #[utoipa::path(
     get, path = "/api/v1/sync/policies",
     tag = "synchronization",
-    summary = "List policies",
+    summary = "List synchronization policies",
+    description = "Use the returned revision when editing a policy.",
     responses(
-        (status = 200, description = "Policies, oldest first.", body = [PolicyResponse])
+        (status = 200, description = "Policies.", body = [Policy]),
     )
 )]
-pub(super) async fn list_policies(
+pub(super) async fn policies(
     State(state): State<HttpState>,
-) -> Result<Json<Vec<PolicyResponse>>, HttpError> {
-    let policies = state.application.sync.policies.list().await?;
-    Ok(Json(policies.into_iter().map(Into::into).collect()))
+) -> Result<Json<Vec<Policy>>, HttpError> {
+    Ok(Json(
+        state
+            .application
+            .sync
+            .store
+            .policies()
+            .await
+            .map_err(ApplicationError::from)?
+            .into_iter()
+            .map(Into::into)
+            .collect(),
+    ))
 }
 
 #[utoipa::path(
     post, path = "/api/v1/sync/policies",
     tag = "synchronization",
-    summary = "Create a policy",
-    request_body = PolicyRequest,
+    summary = "Create a synchronization policy",
+    description = "Checks the route against existing policies. Policies cannot form cycles or \
+        compete to write the same data to a destination.",
+    request_body = PolicyDraft,
     responses(
-        (status = 201, description = "The policy.", body = PolicyResponse),
-        (status = 404, description = "One of the libraries does not exist.", body = ErrorResponse),
-        (status = 400, description = "A setting is not valid.", body = ErrorResponse)
+        (status = 200, description = "The saved policy and its initial revision.", body = Policy),
+        (status = 400, description = "The interval, route or field selections are invalid.", body = ErrorResponse)
     )
 )]
 pub(super) async fn create_policy(
     State(state): State<HttpState>,
-    JsonBody(request): JsonBody<PolicyRequest>,
-) -> Result<(StatusCode, Json<PolicyResponse>), HttpError> {
-    let policy = state.application.sync.create_policy(request.into()).await?;
-    Ok((StatusCode::CREATED, Json(policy.into())))
+    JsonBody(policy): JsonBody<PolicyDraft>,
+) -> Result<Json<Policy>, HttpError> {
+    Ok(Json(
+        state
+            .application
+            .sync
+            .save_policy(None, policy.into())
+            .await?
+            .into(),
+    ))
 }
 
 #[utoipa::path(
     put, path = "/api/v1/sync/policies/{id}",
     tag = "synchronization",
-    summary = "Change a policy",
-    params(("id" = Uuid, Path, description = "ID of the policy.")),
-    request_body = PolicyRequest,
+    summary = "Replace a synchronization policy",
+    description = "Send the full draft with the revision you read. If someone else saved changes first, \
+        reload the policy before submitting a new draft.",
+    params(("id" = Uuid, Path, description = "Policy ID.")),
+    request_body = UpdatePolicy,
     responses(
-        (status = 200, description = "The policy. A run that has started keeps its libraries.", body = PolicyResponse),
-        (status = 404, description = "The policy or one of the libraries does not exist.", body = ErrorResponse),
-        (status = 400, description = "A setting is not valid.", body = ErrorResponse)
+        (status = 200, description = "The saved policy with its new revision.", body = Policy),
+        (status = 400, description = "The interval, route or field selections are invalid.", body = ErrorResponse),
+        (status = 409, description = "The policy changed or is no longer available.", body = ErrorResponse)
     )
 )]
 pub(super) async fn update_policy(
     State(state): State<HttpState>,
     ApiPath(id): ApiPath<Uuid>,
-    JsonBody(request): JsonBody<PolicyRequest>,
-) -> Result<Json<PolicyResponse>, HttpError> {
-    let policy = state
-        .application
-        .sync
-        .update_policy(id, request.into())
-        .await?;
-    Ok(Json(policy.into()))
+    JsonBody(update): JsonBody<UpdatePolicy>,
+) -> Result<Json<Policy>, HttpError> {
+    Ok(Json(
+        state
+            .application
+            .sync
+            .save_policy(Some((id, update.revision)), update.policy.into())
+            .await?
+            .into(),
+    ))
 }
 
 #[utoipa::path(
     delete, path = "/api/v1/sync/policies/{id}",
     tag = "synchronization",
-    summary = "Delete a policy",
-    params(("id" = Uuid, Path, description = "ID of the policy.")),
+    summary = "Delete a synchronization policy",
+    description = "Stops future runs of this policy. Existing run records remain \
+        history.",
+    params(("id" = Uuid, Path, description = "Policy ID.")),
     responses(
-        (status = 204, description = "The policy is gone. Its runs and written changes stay."),
-        (status = 404, description = "The policy does not exist.", body = ErrorResponse)
+        (status = 204, description = "The policy has been removed."),
+        (status = 400, description = "The policy ID is invalid.", body = ErrorResponse)
     )
 )]
-pub(super) async fn delete_policy(
+pub(super) async fn remove_policy(
     State(state): State<HttpState>,
     ApiPath(id): ApiPath<Uuid>,
 ) -> Result<StatusCode, HttpError> {
-    state.application.sync.policies.delete(id).await?;
+    state
+        .application
+        .sync
+        .store
+        .remove_policy(id)
+        .await
+        .map_err(ApplicationError::from)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -167,8 +205,8 @@ pub(super) async fn delete_policy(
             description = "The queued run. Poll its ID for the plan and delivery results.",
             body = RunDetail
         ),
-        (status = 404, description = "The policy does not exist.", body = ErrorResponse),
-        (status = 409, description = "The policy already has an active run.", body = ErrorResponse)
+        (status = 400, description = "The policy ID is invalid.", body = ErrorResponse),
+        (status = 409, description = "The policy is unavailable or already has an active run.", body = ErrorResponse)
     )
 )]
 pub(super) async fn start(

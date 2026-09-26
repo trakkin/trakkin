@@ -1,5 +1,13 @@
-import type { Field, ItemValue, ProposedWrite, RunStatus, RunTrigger } from "$/lib/api/generated/client";
-import { sentenceLabel } from "$/lib/presentation/format";
+import type {
+  Field,
+  ItemValue,
+  ProgressCounter,
+  ProposedWrite,
+  RunStatus,
+  RunTrigger,
+} from "$/lib/api/generated/client";
+import { countLabel, sentenceLabel } from "$/lib/presentation/format";
+import { formatProgress } from "$/lib/presentation/progress";
 
 export function runTone(status: RunStatus) {
   switch (status) {
@@ -29,21 +37,25 @@ export function fieldLabel(field: Field): string {
   return sentenceLabel(field.kind);
 }
 
-export function valueLabel(value?: ItemValue): string {
+export function valueLabel(value?: ItemValue, counter?: ProgressCounter | null): string {
   if (!value) return "Unknown";
   if (value.kind === "flag") return value.value ? "Yes" : "No";
+  if (counter)
+    return `${formatProgress(value.value, counter.ticksPerUnit)} ${counter.axis} (${countLabel(value.value, "tick")})`;
   return String(value.value);
 }
 
 export function writeChanges(write: ProposedWrite) {
   const previous = new Map(write.before.map(({ field, value }) => [fieldKey(field), value]));
+  const counters = new Map(write.progressCounters?.map((counter) => [counter.field, counter]));
   return write.fields.map(({ field, value }) => {
     const key = fieldKey(field);
+    const counter = field.kind === "progress" ? counters.get(field.axis) : undefined;
     return {
       key,
       label: fieldLabel(field),
-      before: valueLabel(previous.get(key)),
-      after: valueLabel(value),
+      before: valueLabel(previous.get(key), counter),
+      after: valueLabel(value, counter),
     };
   });
 }

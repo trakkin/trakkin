@@ -1,73 +1,92 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use uuid::Uuid;
 
-use super::Plan;
+use super::{Policy, PolicyDraft, policy::validate_request};
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
-    models::sync::{PolicySettings, Route},
     services::catalog::CatalogService,
     storage::{
         mappings::MappingStore,
-        policies::{Policy, PolicyStore},
         sync::{RunDetail, SyncStore},
     },
 };
 
 #[derive(Clone)]
 pub struct SyncService {
-    pub policies: PolicyStore,
-    pub store: SyncStore,
     pub catalog: CatalogService,
     pub mappings: Arc<MappingStore>,
+    pub store: SyncStore,
 }
 
 impl SyncService {
-    pub fn new(
-        policies: PolicyStore,
-        store: SyncStore,
-        catalog: CatalogService,
-        mappings: Arc<MappingStore>,
-    ) -> Self {
+    pub fn new(catalog: CatalogService, mappings: Arc<MappingStore>, store: SyncStore) -> Self {
         Self {
-            policies,
-            store,
             catalog,
             mappings,
+            store,
         }
     }
 
-    pub async fn create_policy(
+    pub async fn save_policy(
         &self,
-        settings: PolicySettings,
+        existing: Option<(Uuid, i64)>,
+        draft: PolicyDraft,
     ) -> Result<Policy, ApplicationError> {
-        let settings = self.checked(settings).await?;
-        Ok(self.policies.create(&settings).await?)
+        validate_request(&draft.request)?;
+        if draft.name.trim().is_empty() || draft.name.len() > 160 {
+            return Err(invalid("policy name must contain between 1 and 160 bytes"));
+        }
+        if draft.interval_minutes.is_some_and(|minutes| minutes < 1) {
+            return Err(invalid("the interval is too short"));
+        }
+        let mut destinations: BTreeSet<_> = draft.request.destinations.iter().copied().collect();
+        for policy in self.store.policies().await? {
+            if existing.is_none_or(|(id, _)| policy.id != id) {
+                destinations.extend(policy.draft.request.destinations);
+            }
+        }
+        let mut profiles = BTreeMap::new();
+        destinations.extend(&draft.request.sources);
+        for destination in destinations {
+            if let Ok(target) = self.catalog.target(destination).await
+                && let Ok(profile) = self.catalog.profile(&target).await
+            {
+                profiles.insert(destination, profile);
+            }
+        }
+        Ok(self.store.save_policy(existing, draft, &profiles).await?)
     }
 
-    pub async fn update_policy(
-        &self,
-        id: Uuid,
-        settings: PolicySettings,
-    ) -> Result<Policy, ApplicationError> {
-        let settings = self.checked(settings).await?;
-        Ok(self.policies.update(id, &settings).await?)
-    }
-
-    pub async fn start(&self, policy: Uuid) -> Result<RunDetail, ApplicationError> {
-        let policy = self.policies.policy(policy).await?;
-        Ok(self.store.queue_run(policy.id).await?)
+    pub async fn start(&self, id: Uuid) -> Result<RunDetail, ApplicationError> {
+        Ok(self.store.queue_run(id).await?)
     }
 
     pub async fn plan_next(&self) -> Result<bool, ApplicationError> {
         let Some(run) = self.store.claim_plan().await? else {
             return Ok(false);
         };
-        let plan =
-            match tokio::time::timeout(Duration::from_secs(240), self.plan(run.policy_id)).await {
-                Ok(plan) => plan.map_err(|error| error.message),
-                Err(_) => Err("Synchronization planning timed out".into()),
-            };
+        let plan = tokio::time::timeout(Duration::from_secs(240), async {
+            let id = run
+                .policy_id
+                .ok_or_else(|| invalid("the policy was removed"))?;
+            let policy = self.store.policy(id).await?;
+            if policy.revision != run.policy_revision {
+                return Err(invalid("the policy changed before planning"));
+            }
+            let request = policy.draft.request;
+            let refreshed = self.acquire(&request).await?;
+            self.capture(&request).await?.plan(&request, &refreshed)
+        })
+        .await;
+        let plan = match plan {
+            Ok(plan) => plan.map_err(|error| error.message),
+            Err(_) => Err("Synchronization planning timed out".into()),
+        };
         self.store.finish_plan(&run, plan).await?;
         Ok(true)
     }
@@ -75,39 +94,8 @@ impl SyncService {
     pub async fn schedule_next(&self) -> Result<bool, ApplicationError> {
         Ok(self.store.queue_due().await?)
     }
-
-    async fn checked(
-        &self,
-        mut settings: PolicySettings,
-    ) -> Result<PolicySettings, ApplicationError> {
-        settings.display_name = settings.display_name.trim().to_owned();
-        if settings.display_name.is_empty() {
-            return Err(invalid("the policy needs a name"));
-        }
-        if settings.interval_minutes.is_some_and(|minutes| minutes < 1) {
-            return Err(invalid("the interval is too short"));
-        }
-        let Route {
-            source,
-            destination,
-        } = settings.route;
-        if source == destination {
-            return Err(invalid("a library cannot be synchronized with itself"));
-        }
-        for source in [source, destination] {
-            self.catalog.store.require(source).await?;
-        }
-        Ok(settings)
-    }
-
-    async fn plan(&self, policy: Option<Uuid>) -> Result<Plan, ApplicationError> {
-        let policy = policy.ok_or_else(|| invalid("the policy was removed"))?;
-        let route = self.policies.policy(policy).await?.route;
-        let refreshed = self.acquire(route).await?;
-        self.capture(route).await?.plan(route, &refreshed)
-    }
 }
 
-fn invalid(message: &str) -> ApplicationError {
+pub(super) fn invalid(message: &str) -> ApplicationError {
     ApplicationError::new(ApplicationErrorCode::InvalidRequest, message)
 }

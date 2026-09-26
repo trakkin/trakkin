@@ -208,6 +208,7 @@ export interface FieldValue {
 }
 
 export interface Contributor {
+  changedAt?: number | null;
   destinationField?: null | Field;
   itemKey: string;
   observation?: null | FieldValue;
@@ -303,11 +304,6 @@ export interface ErrorResponse {
   retry?: null | RetryAdviceResponse;
 }
 
-export interface LibraryResponse {
-  id: string;
-  name: string;
-}
-
 export interface MappingSourceResponse {
   branch: string;
   checkedAt?: string | null;
@@ -341,22 +337,52 @@ export interface Page {
   nextCursor?: string | null;
 }
 
-export interface PolicyRequest {
-  destination: string;
-  displayName: string;
-  intervalMinutes?: number | null;
-  requiresReview: boolean;
-  source: string;
+export type ProgressCounting = (typeof ProgressCounting)[keyof typeof ProgressCounting];
+
+export const ProgressCounting = {
+  contiguous: "contiguous",
+  highest: "highest",
+  cumulative: "cumulative",
+} as const;
+
+export type Selection = (typeof Selection)[keyof typeof Selection];
+
+export const Selection = {
+  progress: "progress",
+} as const;
+
+export type Resolver = (typeof Resolver)[keyof typeof Resolver];
+
+export const Resolver = {
+  union: "union",
+  precedence: "precedence",
+  latest: "latest",
+} as const;
+
+export interface Selected {
+  data: Selection;
+  resolver: Resolver;
 }
 
-export interface PolicyResponse {
-  destination: LibraryResponse;
-  displayName: string;
-  id: string;
+export interface SyncRequest {
+  destinations: string[];
+  progressCounting?: ProgressCounting;
+  selections?: Selected[];
+  sources: string[];
+}
+
+export interface PolicyDraft {
   intervalMinutes?: number | null;
-  nextRunAt?: string | null;
-  requiresReview: boolean;
-  source: LibraryResponse;
+  name: string;
+  request: SyncRequest;
+  review: boolean;
+}
+
+export interface Policy {
+  draft: PolicyDraft;
+  id: string;
+  nextRunAt?: number | null;
+  revision: number;
 }
 
 export interface Profile {
@@ -494,6 +520,11 @@ export interface Unmatched {
   count: number;
   key: string;
   title: string;
+}
+
+export interface UpdatePolicy {
+  policy: PolicyDraft;
+  revision: number;
 }
 
 export interface WritesPage {
@@ -855,12 +886,12 @@ export const latestScan = async (
   });
 };
 
-export const getListPoliciesUrl = () => {
+export const getPoliciesUrl = () => {
   return `/api/v1/sync/policies`;
 };
 
-export const listPolicies = async (options?: Parameters<typeof generatedFetch>[1]): Promise<PolicyResponse[]> => {
-  return generatedFetch<PolicyResponse[]>(getListPoliciesUrl(), {
+export const policies = async (options?: Parameters<typeof generatedFetch>[1]): Promise<Policy[]> => {
+  return generatedFetch<Policy[]>(getPoliciesUrl(), {
     ...options,
     method: "GET",
   });
@@ -871,9 +902,9 @@ export const getCreatePolicyUrl = () => {
 };
 
 export const createPolicy = async (
-  policyRequest: PolicyRequest,
+  policyDraft: PolicyDraft,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<PolicyResponse> => {
+): Promise<Policy> => {
   const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
     if (!h) return {};
     if (h instanceof Headers) return Object.fromEntries(h.entries());
@@ -888,11 +919,11 @@ export const createPolicy = async (
     }
     return headers;
   };
-  return generatedFetch<PolicyResponse>(getCreatePolicyUrl(), {
+  return generatedFetch<Policy>(getCreatePolicyUrl(), {
     ...options,
     method: "POST",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
-    body: JSON.stringify(policyRequest),
+    body: JSON.stringify(policyDraft),
   });
 };
 
@@ -902,9 +933,9 @@ export const getUpdatePolicyUrl = (id: string) => {
 
 export const updatePolicy = async (
   id: string,
-  policyRequest: PolicyRequest,
+  updatePolicyBody: UpdatePolicy,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<PolicyResponse> => {
+): Promise<Policy> => {
   const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
     if (!h) return {};
     if (h instanceof Headers) return Object.fromEntries(h.entries());
@@ -919,20 +950,20 @@ export const updatePolicy = async (
     }
     return headers;
   };
-  return generatedFetch<PolicyResponse>(getUpdatePolicyUrl(id), {
+  return generatedFetch<Policy>(getUpdatePolicyUrl(id), {
     ...options,
     method: "PUT",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
-    body: JSON.stringify(policyRequest),
+    body: JSON.stringify(updatePolicyBody),
   });
 };
 
-export const getDeletePolicyUrl = (id: string) => {
+export const getRemovePolicyUrl = (id: string) => {
   return `/api/v1/sync/policies/${encodeURIComponent(String(id))}`;
 };
 
-export const deletePolicy = (id: string, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
-  return generatedEmptyFetch<void>(getDeletePolicyUrl(id), {
+export const removePolicy = (id: string, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
+  return generatedEmptyFetch<void>(getRemovePolicyUrl(id), {
     ...options,
     method: "DELETE",
   });

@@ -4,23 +4,27 @@ use trakkin_mappings_language::Meaning;
 use uuid::Uuid;
 
 use super::{
-    Contributor, Plan, ProposedWrite, Unmatched,
-    coverage::{Coverage, Graph, Incomplete},
+    Contributor, Plan, ProposedWrite, Resolver, SyncRequest, Unmatched,
+    coverage::{Conflicts, Coverage, Graph, Incomplete},
+    fields::{self, Decision},
+    policy::advances,
 };
 use crate::models::{
-    catalog::{Field, FieldValue, Item, ItemValue as Value, Profile, State},
-    sync::{Operation, Route},
+    catalog::{Field, FieldValue, Item, ItemValue as Value, Profile},
+    sync::Operation,
 };
 
 #[derive(Default)]
-struct Facts {
-    progress: Coverage,
-    completed: Coverage,
+struct Progress {
+    covered: Coverage,
+    uncovered: Coverage,
+    conflicts: Conflicts,
 }
 
-struct Decision {
-    value: FieldValue,
-    contributors: BTreeSet<Contributor>,
+struct Facts<'a> {
+    observations: fields::Observations<'a>,
+    progress: Progress,
+    completed: Coverage,
 }
 
 struct Authority<'a> {
@@ -30,7 +34,11 @@ struct Authority<'a> {
     create: bool,
 }
 
-pub(super) fn build_graph<'a>(meanings: impl IntoIterator<Item = &'a Meaning>) -> Graph {
+pub(super) fn build_graph<'a>(
+    items: &[(Uuid, Item)],
+    meanings: impl IntoIterator<Item = &'a Meaning>,
+) -> Graph {
+    tracing::trace!(items = items.len(), "building decision graph");
     let mut graph = Graph::default();
     for relation in meanings {
         graph.mapping(relation);
@@ -38,28 +46,121 @@ pub(super) fn build_graph<'a>(meanings: impl IntoIterator<Item = &'a Meaning>) -
     graph
 }
 
-impl Facts {
-    fn capture(source: Uuid, items: &[(Uuid, Item)], graph: &Graph) -> Result<Self, Incomplete> {
-        let mut facts = Self::default();
-        for (id, item) in items {
-            if *id == source {
-                facts.progress.observe(item, source)?;
-                facts.completed.observe_completion(item, source)?;
-            }
-        }
-        graph.propagate(&mut facts.progress)?;
-        graph.propagate(&mut facts.completed)?;
-        Ok(facts)
+fn settle(
+    graph: &Graph,
+    request: &SyncRequest,
+    progress: Option<&super::Selected>,
+    conflicts: &mut Conflicts,
+    mut covered: Coverage,
+    mut uncovered: Coverage,
+) -> Result<(Coverage, Coverage), Incomplete> {
+    let Some(progress) = progress else {
+        return Ok((covered, uncovered));
+    };
+    graph.propagate(&mut covered, false, progress.resolver == Resolver::Union)?;
+    graph.propagate(&mut uncovered, true, false)?;
+    if progress.resolver == Resolver::Union {
+        return covered.resolve(&uncovered, &request.sources, progress.resolver, conflicts);
+    }
+    let (mut resolved, _) =
+        covered.resolve(&uncovered, &request.sources, progress.resolver, conflicts)?;
+    graph.propagate(&mut resolved, false, true)?;
+    resolved.resolve(&uncovered, &request.sources, progress.resolver, conflicts)
+}
+
+impl Progress {
+    fn observe(&mut self, item: &Item, source: Uuid) -> Result<(), Incomplete> {
+        self.covered.observe(item, source, false)?;
+        self.uncovered.observe(item, source, true)
     }
 
-    fn decide<'a>(&'a self, item: &'a Item, matched: &mut BTreeSet<&'a str>) -> Vec<Decision> {
-        let contributors = self.progress.contributors(item);
-        matched.extend(contributors.map(|contributor| contributor.item_key.as_str()));
+    fn resolve(
+        &mut self,
+        graph: &Graph,
+        request: &SyncRequest,
+        selected: Option<&super::Selected>,
+    ) -> Result<(), Incomplete> {
+        (self.covered, self.uncovered) = settle(
+            graph,
+            request,
+            selected,
+            &mut self.conflicts,
+            std::mem::take(&mut self.covered),
+            std::mem::take(&mut self.uncovered),
+        )?;
+        self.conflicts.propagate(graph)
+    }
+
+    fn contributors<'a>(&'a self, item: &'a Item) -> impl Iterator<Item = &'a Contributor> {
+        self.covered
+            .contributors(item)
+            .chain(self.uncovered.contributors(item))
+    }
+}
+
+impl<'a> Facts<'a> {
+    fn capture(
+        request: &SyncRequest,
+        items: &'a [(Uuid, Item)],
+        graph: &Graph,
+    ) -> Result<Self, Incomplete> {
+        let mut observations = fields::Observations::default();
+        let mut progress = Progress::default();
+        let mut completed = Coverage::default();
+        let mut incomplete = Coverage::default();
+        let selected = request.selections.first();
+        for (source, item) in items {
+            if request.sources.contains(source) {
+                observations.insert(graph, item, *source);
+                if selected.is_some() {
+                    progress.observe(item, *source)?;
+                    completed.observe_completion(item, *source, false)?;
+                    incomplete.observe_completion(item, *source, true)?;
+                }
+            }
+        }
+        let (completed, _) = settle(
+            graph,
+            request,
+            selected,
+            &mut progress.conflicts,
+            completed,
+            incomplete,
+        )?;
+        progress.resolve(graph, request, selected)?;
+        graph.checked()?;
+        Ok(Self {
+            observations,
+            progress,
+            completed,
+        })
+    }
+
+    fn decide(
+        &self,
+        request: &SyncRequest,
+        item: &Item,
+        matched: &mut BTreeSet<(Uuid, String)>,
+    ) -> Vec<Decision> {
+        let matches = self.observations.matched(item);
+        matched.extend(matches.iter().map(|(id, item)| (*id, item.key.clone())));
+        matched.extend(
+            self.progress
+                .contributors(item)
+                .map(|c| (c.source, c.item_key.clone())),
+        );
+        if self.progress.conflicts.check(item) {
+            return vec![];
+        }
         let mut decisions = Vec::new();
         for counter in item.counters() {
             let axis = counter.field.as_str();
+            let measured = self
+                .progress
+                .covered
+                .progress(item, counter, request.progress_counting);
             let field = Field::Progress { axis: axis.into() };
-            if let Some(m) = self.progress.progress(item, counter) {
+            if let Some(m) = measured {
                 decisions.push(decision(field, Value::Count(m.count), m.contributors));
             }
         }
@@ -141,19 +242,23 @@ impl Authority<'_> {
 }
 
 pub(super) fn plan(
-    route: Route,
+    request: &SyncRequest,
     items: &[(Uuid, Item)],
     graph: &Graph,
-    profile: Option<&Profile>,
+    profiles: Option<&BTreeMap<Uuid, Profile>>,
 ) -> Result<Plan, Incomplete> {
-    let facts = Facts::capture(route.source, items, graph)?;
+    let facts = Facts::capture(request, items, graph)?;
     let mut matched = BTreeSet::new();
     let mut writes = Vec::new();
-    for (destination, item) in items.iter().filter(|(id, _)| *id == route.destination) {
-        if profile.is_some() && item.state.is_none() {
+    for (destination, item) in items
+        .iter()
+        .filter(|(id, _)| request.destinations.contains(id))
+    {
+        let profile = profiles.and_then(|profiles| profiles.get(destination));
+        if profiles.is_some() && (profile.is_none() || item.state.is_none()) {
             continue;
         }
-        let decisions = facts.decide(item, &mut matched);
+        let decisions = facts.decide(request, item, &mut matched);
         let authority = Authority {
             destination: *destination,
             item,
@@ -162,41 +267,35 @@ pub(super) fn plan(
         };
         writes.extend(authority.authorize(decisions));
     }
-    let items: Vec<_> = items
-        .iter()
-        .filter(|(id, _)| *id == route.source)
-        .map(|(_, item)| item)
-        .collect();
+    graph.checked()?;
     Ok(Plan {
         writes,
-        unmatched: unmatched(&items, &matched),
+        unmatched: unmatched(request, items, &matched),
     })
 }
 
-// Progress never goes back.
-fn advances(state: Option<&State>, next: &FieldValue) -> bool {
-    match (
-        state.and_then(|state| state.value(&next.field)),
-        &next.value,
-    ) {
-        (Some(Value::Count(old)), Value::Count(new)) => old < new,
-        (Some(old), new) => old != new,
-        (None, _) => true,
-    }
-}
-
 // Episodes without a match are counted under the show that contains them.
-fn unmatched(items: &[&Item], matched: &BTreeSet<&str>) -> Vec<Unmatched> {
-    let keys = items.iter().map(|item| item.key.as_str());
-    let by_key: BTreeMap<_, _> = keys.zip(0..).collect();
+fn unmatched(
+    request: &SyncRequest,
+    items: &[(Uuid, Item)],
+    matched: &BTreeSet<(Uuid, String)>,
+) -> Vec<Unmatched> {
+    let by_key: BTreeMap<_, _> = items
+        .iter()
+        .enumerate()
+        .map(|(index, (source, item))| ((*source, item.key.as_str()), index))
+        .collect();
     let mut counts: BTreeMap<usize, i64> = BTreeMap::new();
-    for (mut index, item) in items.iter().enumerate() {
-        if !watched(item) || matched.contains(item.key.as_str()) {
+    for (mut index, (source, item)) in items.iter().enumerate() {
+        if !request.sources.contains(source)
+            || !watched(item)
+            || matched.contains(&(*source, item.key.clone()))
+        {
             continue;
         }
         let mut seen = BTreeSet::from([index]);
-        while let Some(parent) = &items[index].parent
-            && let Some(&parent) = by_key.get(parent.as_str())
+        while let Some(parent) = &items[index].1.parent
+            && let Some(&parent) = by_key.get(&(*source, parent.as_str()))
             && seen.insert(parent)
         {
             index = parent;
@@ -206,8 +305,8 @@ fn unmatched(items: &[&Item], matched: &BTreeSet<&str>) -> Vec<Unmatched> {
     counts
         .into_iter()
         .map(|(index, count)| Unmatched {
-            key: items[index].key.clone(),
-            title: items[index].title.clone(),
+            key: items[index].1.key.clone(),
+            title: items[index].1.title.clone(),
             count,
         })
         .collect()

@@ -1,9 +1,102 @@
+use std::collections::BTreeSet;
+
 use trakkin_mappings_language::parse;
 
-use super::fixtures::{A, TRACKER, evaluated, plan};
-use crate::models::catalog::{
-    ContentAddress, Extent, Field, FieldValue, Item, ItemValue as Value, ProgressCounter, State,
+use super::fixtures::{A, ANIME, B, TRACKER, decision_request, evaluated, plan};
+use crate::{
+    models::catalog::{
+        ContentAddress, Extent, Field, FieldValue, Item, ItemValue as Value, ProgressCounter, State,
+    },
+    services::sync::{ProgressCounting, Resolver, Selected, Selection, SyncRequest, policy},
 };
+
+#[test]
+fn partial_libraries_merge_through_an_explicit_mapping() {
+    let episodes = (1..=12)
+        .map(|number| format!("example.registry://episode/{number}"))
+        .collect::<Vec<_>>();
+    let document = parse(&format!(
+        "[{}] <=> {ANIME} :: episode(episode=1..12)",
+        episodes.join(", ")
+    ))
+    .unwrap();
+    let record = evaluated(&document.records()[0]);
+    let mut items: Vec<_> = [(A, vec![1, 2, 3, 4, 5, 8]), (B, vec![5, 8, 9, 10])]
+        .into_iter()
+        .flat_map(|(source, numbers)| {
+            numbers.into_iter().map(move |number| {
+                (
+                    source,
+                    Item {
+                        key: format!("library/{source}/{number}"),
+                        capability_profile: "episode".into(),
+                        addresses: vec![ContentAddress::reference(format!(
+                            "example.registry://episode/{number}"
+                        ))],
+                        state: Some(State {
+                            tracked: true,
+                            fields: vec![FieldValue {
+                                field: Field::Completed,
+                                value: Value::Flag(true),
+                                changed_at: None,
+                            }],
+                            revision: None,
+                        }),
+                        ..Default::default()
+                    },
+                )
+            })
+        })
+        .collect();
+    items.push((
+        TRACKER,
+        Item {
+            key: "42".into(),
+            capability_profile: "anime".into(),
+            title: "Fixture".into(),
+            addresses: vec![
+                ContentAddress::reference(ANIME),
+                ContentAddress::counter(ANIME, "episode", "episode"),
+            ],
+            extents: vec![Extent {
+                axis: "episode".into(),
+                count: 12,
+                complete: true,
+            }],
+            ..Default::default()
+        },
+    ));
+    for (mode, expected) in [
+        (ProgressCounting::Contiguous, 5),
+        (ProgressCounting::Highest, 10),
+        (ProgressCounting::Cumulative, 8),
+    ] {
+        let plan = plan(
+            &SyncRequest {
+                sources: vec![A, B],
+                destinations: vec![TRACKER],
+                progress_counting: mode,
+                selections: policy::selections(),
+            },
+            &items,
+            [&record],
+        );
+        assert_eq!(plan.writes.len(), 1);
+        assert_eq!(
+            plan.writes[0].fields[0].value,
+            Value::Count(expected),
+            "{mode:?}"
+        );
+        assert_eq!(
+            plan.writes[0]
+                .contributors
+                .iter()
+                .map(|c| c.source)
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from([A, B])
+        );
+    }
+}
 
 #[test]
 fn coordinate_only_content_matches_without_a_corpus() {
@@ -25,16 +118,19 @@ fn coordinate_only_content_matches_without_a_corpus() {
         }),
         ..Item::default()
     };
-    let mut items = [
-        (A, item("original", true)),
-        (TRACKER, item("original", false)),
-    ];
+    let request = SyncRequest {
+        sources: vec![A],
+        destinations: vec![B],
+        progress_counting: ProgressCounting::Contiguous,
+        selections: policy::selections(),
+    };
+    let mut items = [(A, item("original", true)), (B, item("original", false))];
     assert_eq!(
-        plan(&items, []).writes[0].fields[0].value,
+        plan(&request, &items, []).writes[0].fields[0].value,
         Value::Flag(true)
     );
     items[1].1 = item("remaster", false);
-    assert!(plan(&items, []).writes.is_empty());
+    assert!(plan(&request, &items, []).writes.is_empty());
 }
 
 #[test]
@@ -44,6 +140,12 @@ fn structural_addresses_preserve_combined_and_partial_coverage() {
     const TARGET: &str = "tracker.private://work/recording";
     let record = parse(&format!("{ROOT} :: track(track=1..2) <=> {TARGET} @2")).unwrap();
     let reviewed = evaluated(&record.records()[0]);
+    let request = SyncRequest {
+        sources: vec![A],
+        destinations: vec![B],
+        progress_counting: ProgressCounting::Contiguous,
+        selections: policy::selections(),
+    };
     let item = |reference: &str, completed: bool| Item {
         key: reference.into(),
         addresses: vec![ContentAddress::reference(reference)],
@@ -58,7 +160,7 @@ fn structural_addresses_preserve_combined_and_partial_coverage() {
         }),
         ..Default::default()
     };
-    let items = [(A, item(LOCAL, true)), (TRACKER, item(TARGET, false))];
+    let items = [(A, item(LOCAL, true)), (B, item(TARGET, false))];
     for (selector, complete) in [("1..2", true), ("1", false)] {
         let weight = if complete { " @2" } else { "" };
         let statement = parse(&format!(
@@ -66,7 +168,7 @@ fn structural_addresses_preserve_combined_and_partial_coverage() {
         ))
         .unwrap();
         let address = evaluated(&statement.records()[0]);
-        let result = plan(&items, [&address, &reviewed]);
+        let result = plan(&request, &items, [&address, &reviewed]);
         assert_eq!(result.writes.len(), if complete { 1 } else { 0 });
         if complete {
             assert_eq!(result.writes[0].fields[0].value, Value::Flag(true));
@@ -102,6 +204,7 @@ fn measured_progress_maps_exactly_before_rounding_to_destination_ticks() {
         }),
         ..Default::default()
     };
+    let request = decision_request();
     let rule =
         parse("source://1 :: share(share=1) @120 <=> reader://2 :: leaf(leaf=1..120)").unwrap();
     let mapping = evaluated(&rule.records()[0]);
@@ -114,8 +217,8 @@ fn measured_progress_maps_exactly_before_rounding_to_destination_ticks() {
                 measured("reader://2", "leaf", 0, scale, 120 * scale),
             ),
         ];
-        assert!(plan(&items, []).writes.is_empty());
-        let preview = plan(&items, [&mapping]);
+        assert!(plan(&request, &items, []).writes.is_empty());
+        let preview = plan(&request, &items, [&mapping]);
         let write = &preview.writes[0];
         assert_eq!(write.fields[0].value, Value::Count(expected));
         let destination = write.progress_counters.first();
@@ -139,13 +242,16 @@ fn measured_progress_maps_exactly_before_rounding_to_destination_ticks() {
         (A, source),
         (TRACKER, measured("source://1", "share", 0, 100, 100)),
     ];
-    let preview = plan(&items, []);
+    let preview = plan(&request, &items, []);
     assert_eq!(preview.writes[0].fields[0].value, Value::Count(33));
     let items = [
         (A, measured("source://1", "share", 2, 3, 3)),
         (TRACKER, measured("source://1", "share", 0, 100, 50)),
     ];
-    assert_eq!(plan(&items, []).writes[0].fields[0].value, Value::Count(50));
+    assert_eq!(
+        plan(&request, &items, []).writes[0].fields[0].value,
+        Value::Count(50)
+    );
 }
 
 #[test]
@@ -182,7 +288,19 @@ fn an_unfinished_series_does_not_imply_an_unwatched_episode() {
             .iter()
             .map(|text| evaluated(&parse(text).unwrap().records()[0]))
             .collect::<Vec<_>>();
-        let preview = plan(&[(A, source), (TRACKER, destination)], &meanings);
+        let preview = plan(
+            &SyncRequest {
+                sources: vec![A],
+                destinations: vec![TRACKER],
+                progress_counting: ProgressCounting::Contiguous,
+                selections: vec![Selected {
+                    data: Selection::Progress,
+                    resolver: Resolver::Union,
+                }],
+            },
+            &[(A, source), (TRACKER, destination)],
+            &meanings,
+        );
         preview
             .writes
             .iter()
@@ -239,7 +357,7 @@ fn episodes_without_a_match_are_counted_under_their_show() {
         (A, item("film", None, true)),
         (TRACKER, item("4", None, false)),
     ];
-    let result = plan(&items, []);
+    let result = plan(&decision_request(), &items, []);
     assert_eq!(result.writes.len(), 1);
     assert_eq!(
         result

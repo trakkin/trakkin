@@ -32,7 +32,7 @@ pub struct ErrorResponse {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[schema(description = "A validation problem with one request field.")]
 pub struct FieldProblemResponse {
-    #[doc = "Field path in the request, for example `schedule.expression`."]
+    #[doc = "Field path in the request, for example `request.sources`."]
     pub path: String,
     #[doc = "Machine-readable reason for rejecting the field."]
     pub code: String,
@@ -181,12 +181,6 @@ impl From<crate::storage::discovery::DiscoveryError> for HttpError {
     }
 }
 
-impl From<crate::storage::policies::PolicyStoreError> for HttpError {
-    fn from(error: crate::storage::policies::PolicyStoreError) -> Self {
-        Self(error.into())
-    }
-}
-
 impl From<getrandom::Error> for HttpError {
     fn from(error: getrandom::Error) -> Self {
         Self(error.into())
@@ -264,8 +258,7 @@ fn status(code: ApplicationErrorCode) -> StatusCode {
         ApplicationErrorCode::ConnectionNotFound
         | ApplicationErrorCode::ProviderNotFound
         | ApplicationErrorCode::SourceNotFound
-        | ApplicationErrorCode::StreamNotFound
-        | ApplicationErrorCode::PolicyNotFound => StatusCode::NOT_FOUND,
+        | ApplicationErrorCode::StreamNotFound => StatusCode::NOT_FOUND,
         ApplicationErrorCode::ConnectionBusy
         | ApplicationErrorCode::ConnectionUnavailable
         | ApplicationErrorCode::CatalogCursorExpired => StatusCode::CONFLICT,

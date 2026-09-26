@@ -1,0 +1,147 @@
+<script lang="ts">
+import type { ProgressCounting, Resolver, Selected, Selection } from "$/lib/api/generated/client";
+import { type DataSupport, resolvers, selections, strategies } from "$/lib/presentation/policy";
+import { Play } from "@lucide/svelte";
+import { Checkbox, Chip, Panel, Select } from "@trakkin/svelte";
+
+type Props = {
+  chosen: Selected[];
+  support: Record<Selection, DataSupport>;
+  counting: ProgressCounting;
+  countable: boolean;
+  onselection: (data: Selection) => void;
+  onresolver: (data: Selection, resolver: Resolver) => void;
+  oncounting: (mode: ProgressCounting) => void;
+};
+
+let { chosen, support, counting, countable, onselection, onresolver, oncounting }: Props = $props();
+
+const id = $props.id();
+const countingOptions: { value: ProgressCounting; label: string; description: string }[] = [
+  { value: "contiguous", label: "Stop at the first gap", description: "If 1, 2, and 4 are complete, sync 2." },
+  { value: "highest", label: "Use the highest number", description: "If 1, 2, and 4 are complete, sync 4." },
+  { value: "cumulative", label: "Count completed items", description: "If 1, 2, and 4 are complete, sync 3." },
+];
+</script>
+
+<div class="space-y-4">
+  {#if selections.some(({ kind }) => support[kind].availability === "loading")}
+    <p
+      class="text-meta text-text-muted"
+      role="status"
+    >
+      Checking libraries&hellip;
+    </p>
+  {/if}
+  <div class="grid items-start gap-2.5 xl:grid-cols-2">
+    {#each selections as data (data.kind)}
+      {@const selected = chosen.find((item) => item.data === data.kind)}
+      {@const capability = support[data.kind]}
+      {@const enabled = capability.availability === "available"}
+      {@const description = capability.reason ?? data.description}
+      {@const descriptionId = `${id}-${data.kind}-description`}
+      {@const label = `Sync ${data.title.toLowerCase()}`}
+      {@const checked = !!selected && capability.availability !== "unsupported"}
+      {@const options = resolvers[data.kind]}
+      {@const resolvable = enabled && capability.sources.capable > 1}
+      {@const showCounting = enabled && countable}
+      <Panel
+        role="group"
+        aria-label={data.title}
+        class={["min-w-0 overflow-hidden", selected && enabled && "border-accent/35"]}
+      >
+        <div class="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 p-3.5">
+          <label class="col-span-full grid grid-cols-subgrid items-center">
+            <span
+              class={[
+                "flex size-8 items-center justify-center rounded-control border",
+                enabled
+                  ? "border-accent/15 bg-accent/8 text-accent"
+                  : "border-border-subtle bg-surface-raised text-text-disabled",
+              ]}
+              ><Play
+                size={16}
+                aria-hidden="true"
+              /></span
+            >
+            <span class="flex min-w-0 items-center gap-2.5">
+              <span
+                class="shrink-0 text-label font-semibold"
+                class:text-text-muted={!enabled}>{data.title}</span
+              >
+              <span
+                id={descriptionId}
+                class="min-w-0 wrap-anywhere border-l border-border-subtle pl-2.5 text-meta leading-[var(--text-label--line-height)] text-text-muted"
+                >{description}</span
+              >
+            </span>
+            <Checkbox
+              aria-label={label}
+              aria-describedby={descriptionId}
+              {checked}
+              disabled={!enabled}
+              onCheckedChange={() => onselection(data.kind)}
+            />
+          </label>
+          {#if selected && capability.availability === "unsupported"}
+            <p class="col-start-2 col-end-4 mt-1 text-meta text-text-muted">This selection won't be saved.</p>
+          {:else if enabled && (capability.sources.capable < capability.sources.total || capability.destinations.capable < capability.destinations.total)}
+            <p class="col-start-2 col-end-4 mt-1 flex flex-wrap gap-1 text-meta text-text-muted">
+              <Chip size="xs">{capability.sources.capable}/{capability.sources.total} sources</Chip>
+              <Chip size="xs">{capability.destinations.capable}/{capability.destinations.total} destinations</Chip>
+            </p>
+          {/if}
+        </div>
+        {#if selected && (resolvable || showCounting)}
+          <div class="divide-y divide-border-subtle border-t border-border-subtle bg-surface-raised/60">
+            {#if resolvable}
+              <div class="space-y-1.5 px-3.5 py-3">
+                <p class="text-meta font-medium text-text-secondary">Merge rule</p>
+                <Select
+                  ariaLabel={`${data.title} resolver`}
+                  value={selected.resolver}
+                  items={options.map((value) => ({ value, label: strategies[value].label }))}
+                  onValueChange={(value) => onresolver(data.kind, value as Resolver)}
+                />
+                <p class="text-meta leading-5 text-text-muted">{strategies[selected.resolver].description}</p>
+              </div>
+            {/if}
+            {#if showCounting}
+              <div class="px-3.5 py-3">
+                <fieldset class="min-w-0">
+                  <legend class="mb-2 text-meta font-medium text-text-secondary">Count progress with gaps</legend>
+                  <div class="grid gap-1.5">
+                    {#each countingOptions as option (option.value)}
+                      <label
+                        class={[
+                          "flex min-w-0 cursor-pointer items-start gap-2 rounded-control border px-2.5 py-2 hover:border-border-strong",
+                          counting === option.value
+                            ? "border-accent/35 bg-accent/5"
+                            : "border-border-subtle bg-surface-panel",
+                        ]}
+                      >
+                        <input
+                          type="radio"
+                          title={option.label}
+                          name="progress-counting"
+                          class="mt-1 accent-accent"
+                          value={option.value}
+                          checked={counting === option.value}
+                          onchange={() => oncounting(option.value)}
+                        />
+                        <span class="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                          <span class="text-label font-medium">{option.label}</span>
+                          <span class="text-meta leading-5 text-text-muted">{option.description}</span>
+                        </span>
+                      </label>
+                    {/each}
+                  </div>
+                </fieldset>
+              </div>
+            {/if}
+          </div>
+        {/if}
+      </Panel>
+    {/each}
+  </div>
+</div>

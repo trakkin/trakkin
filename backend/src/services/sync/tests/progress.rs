@@ -1,12 +1,53 @@
-use super::fixtures::{A, ANIME, TRACKER, list_entry, plan};
-use crate::models::{
-    catalog::{ContentAddress, Extent, Field, FieldValue, Item, ItemValue as Value, State},
-    sync::Operation,
+use super::fixtures::{A, ANIME, B, TRACKER, decision_request, list_entry, plan};
+use crate::{
+    models::{
+        catalog::{ContentAddress, Extent, Field, FieldValue, Item, ItemValue as Value, State},
+        sync::Operation,
+    },
+    services::sync::{ProgressCounting, Resolver, Selected, Selection, SyncRequest, policy},
 };
 
 #[test]
-fn gaps_stop_progress() {
-    for (positions, expected) in [(vec![2], 0), (vec![2, 3, 5], 0), (vec![1, 2, 4], 2)] {
+fn a_counter_is_one_measurement_not_an_unreported_tail() {
+    for (resolver, expected) in [
+        (Resolver::Precedence, 2),
+        (Resolver::Latest, 2),
+        (Resolver::Union, 9),
+    ] {
+        let mut request = decision_request();
+        request.selections = vec![Selected {
+            data: Selection::Progress,
+            resolver,
+        }];
+        let items = [
+            (A, list_entry(2)),
+            (B, list_entry(9)),
+            (TRACKER, list_entry(0)),
+        ];
+        let preview = plan(&request, &items, []);
+        let write = &preview.writes[0];
+        assert_eq!(
+            write.fields[0].value,
+            Value::Count(expected),
+            "{resolver:?}"
+        );
+        assert!(
+            write
+                .contributors
+                .iter()
+                .all(|proof| proof.observation.is_some()
+                    && proof.destination_field == Some(write.fields[0].field.clone()))
+        );
+    }
+}
+
+#[test]
+fn gaps_stop_progress_and_counting_is_explicit() {
+    for (positions, expected) in [
+        (vec![2], [0, 2, 1]),
+        (vec![2, 3, 5], [0, 5, 3]),
+        (vec![1, 2, 4], [2, 4, 3]),
+    ] {
         let mut items = positions
             .into_iter()
             .map(|position| {
@@ -32,18 +73,34 @@ fn gaps_stop_progress() {
             })
             .collect::<Vec<_>>();
         items.push((TRACKER, list_entry(8)));
-        let result = plan(&items, []);
+        let mut request = decision_request();
+        let result = plan(&request, &items, []);
         assert!(result.writes.is_empty(), "{:?}", result.writes);
         let target = &mut items.last_mut().unwrap().1;
         *target = list_entry(0);
         target.state.as_mut().unwrap().tracked = false;
-        let result = plan(&items, []);
-        if expected == 0 {
-            assert!(result.writes.is_empty());
-        } else {
-            assert_eq!(result.writes.len(), 1);
-            assert_eq!(result.writes[0].operation, Operation::Create);
-            assert_eq!(result.writes[0].fields[0].value, Value::Count(expected));
+        for (mode, count) in [
+            ProgressCounting::Contiguous,
+            ProgressCounting::Highest,
+            ProgressCounting::Cumulative,
+        ]
+        .into_iter()
+        .zip(expected)
+        {
+            request.progress_counting = mode;
+            let preview = plan(&request, &items, []);
+            if count == 0 {
+                assert!(preview.writes.is_empty());
+            } else {
+                assert_eq!(preview.writes.len(), 1);
+                assert_eq!(preview.writes[0].operation, Operation::Create);
+                assert!(
+                    preview.writes[0]
+                        .fields
+                        .iter()
+                        .any(|value| value.value == Value::Count(count))
+                );
+            }
         }
     }
 }
@@ -80,7 +137,13 @@ fn projected_progress_only_advances_compatible_counters_and_extents_do_not_prove
         }),
         ..Default::default()
     };
-    let preview = |from, to| plan(&[(A, from), (TRACKER, to)], []);
+    let request = SyncRequest {
+        sources: vec![A],
+        destinations: vec![B],
+        progress_counting: ProgressCounting::Contiguous,
+        selections: policy::selections(),
+    };
+    let preview = |from, to| plan(&request, &[(A, from), (B, to)], []);
     let advanced = preview(counter(10, true), counter(2, true));
     assert_eq!(advanced.writes.len(), 1);
     assert_eq!(advanced.writes[0].fields.len(), 1);
@@ -103,4 +166,93 @@ fn projected_progress_only_advances_compatible_counters_and_extents_do_not_prove
         .fields
         .retain(|field| field.field != Field::Completed);
     assert!(preview(finished, unbound).writes.is_empty());
+}
+
+#[test]
+fn inconsistent_aliases_never_promote_a_weaker_observation() {
+    let episode = |key: &str, flag| Item {
+        key: key.into(),
+        addresses: vec![ContentAddress::Selection {
+            selection: format!("{ANIME} :: episode(episode=1)"),
+        }],
+        state: Some(State {
+            tracked: true,
+            fields: vec![FieldValue {
+                field: Field::Completed,
+                value: Value::Flag(flag),
+                changed_at: None,
+            }],
+            ..Default::default()
+        }),
+        ..Item::default()
+    };
+    let mut items = [
+        (A, episode("first", false)),
+        (A, episode("alias", true)),
+        (B, episode("second", true)),
+        (TRACKER, list_entry(0)),
+    ];
+    for resolver in [Resolver::Latest, Resolver::Precedence, Resolver::Union] {
+        let mut request = decision_request();
+        request.selections = vec![Selected {
+            data: Selection::Progress,
+            resolver,
+        }];
+        for _ in 0..2 {
+            items.swap(0, 1);
+            let preview = plan(&request, &items, []);
+            assert!(
+                preview.writes.is_empty(),
+                "{resolver:?}: {:?}",
+                preview.writes
+            );
+        }
+    }
+}
+
+#[test]
+fn explicit_unwatched_units_win_by_precedence_or_comparable_time_but_not_union() {
+    let reference = "example.registry://episode/1";
+    let item = |title: &str, completed, changed_at| Item {
+        key: title.into(),
+        title: title.into(),
+        addresses: vec![ContentAddress::reference(reference)],
+        capability_profile: "episode".into(),
+        state: Some(State {
+            tracked: true,
+            revision: None,
+            fields: vec![FieldValue {
+                field: Field::Completed,
+                value: Value::Flag(completed),
+                changed_at,
+            }],
+        }),
+        ..Default::default()
+    };
+    for (resolver, changed_at, expected) in [
+        (Resolver::Union, Some(200), true),
+        (Resolver::Precedence, Some(200), false),
+        (Resolver::Latest, Some(200), true),
+        (Resolver::Latest, None, false),
+    ] {
+        let items = [
+            (A, item("A", false, Some(100))),
+            (B, item("B", true, changed_at)),
+            (TRACKER, item("Destination", false, None)),
+        ];
+        let preview = plan(
+            &SyncRequest {
+                sources: vec![A, B],
+                destinations: vec![TRACKER],
+                progress_counting: ProgressCounting::Contiguous,
+                selections: vec![Selected {
+                    data: Selection::Progress,
+                    resolver,
+                }],
+            },
+            &items,
+            [],
+        );
+        assert_eq!(preview.writes.len(), usize::from(expected), "{resolver:?}");
+    }
 }

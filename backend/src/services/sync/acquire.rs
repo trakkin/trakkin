@@ -3,58 +3,94 @@ use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 use super::{
-    SyncService,
+    SyncRequest, SyncService,
     coverage::{Coverage, Graph},
+    fields,
 };
 use crate::{
     error::{ApplicationError, IntoApplicationError},
-    models::{
-        catalog::{Item, Profile},
-        sync::Route,
-    },
+    models::catalog::{Item, Profile},
     services::catalog::provider_error,
 };
 
 pub(super) fn required(
-    route: Route,
+    request: &SyncRequest,
     graph: &Graph,
     items: &[(Uuid, Item)],
-    profile: &Profile,
-) -> Result<Vec<String>, ApplicationError> {
+    profiles: &BTreeMap<Uuid, Profile>,
+) -> Result<BTreeMap<Uuid, Vec<String>>, ApplicationError> {
     let mut coverage = Coverage::default();
-    for (id, item) in items {
-        if *id == route.source {
-            coverage.observe(item, *id)?;
+    let mut observations = fields::Observations::default();
+    for (source, item) in items {
+        if request.sources.contains(source) {
+            coverage.observe(item, *source, false)?;
+            observations.insert(graph, item, *source);
         }
     }
-    graph.propagate(&mut coverage)?;
-    let tracked = items
-        .iter()
-        .filter(|(id, item)| {
-            *id == route.destination && item.state.as_ref().is_none_or(|s| s.tracked)
-        })
-        .flat_map(|(_, item)| item.references())
-        .collect::<BTreeSet<_>>();
-    let missing = coverage
+    graph.propagate(&mut coverage, false, true)?;
+    let reachable = coverage
         .references()
-        .filter(|reference| {
-            !tracked.contains(reference)
-                && reference
-                    .split_once("://")
-                    .is_some_and(|(ns, _)| profile.acquires(ns))
-        })
+        .chain(observations.references())
         .collect::<BTreeSet<_>>();
-    Ok(missing.into_iter().map(str::to_owned).collect())
+    let mut required = BTreeMap::new();
+    for &destination in &request.destinations {
+        let Some(profile) = profiles.get(&destination) else {
+            continue;
+        };
+        let tracked = items
+            .iter()
+            .filter(|(id, item)| {
+                *id == destination && item.state.as_ref().is_none_or(|s| s.tracked)
+            })
+            .flat_map(|(_, item)| item.references())
+            .collect::<BTreeSet<_>>();
+        let missing = reachable
+            .iter()
+            .copied()
+            .filter(|reference| {
+                !tracked.contains(reference)
+                    && reference
+                        .split_once("://")
+                        .is_some_and(|(ns, _)| profile.acquires(ns))
+            })
+            .collect::<BTreeSet<_>>();
+        if !missing.is_empty() {
+            required.insert(
+                destination,
+                missing.into_iter().map(str::to_owned).collect(),
+            );
+        }
+    }
+    Ok(required)
 }
 
 impl SyncService {
-    // Finds what the destination knows but doesn't track yet.
-    pub(super) async fn acquire(&self, route: Route) -> Result<BTreeSet<String>, ApplicationError> {
-        let source = self.catalog.target(route.source).await?;
-        self.catalog.profile(&source).await?;
-        let target = self.catalog.target(route.destination).await?;
-        let profile = self.catalog.profile(&target).await?;
-        let references = self.capture(route).await?.required(route)?;
+    // Finds what the destinations know but don't track yet.
+    pub(super) async fn acquire(
+        &self,
+        request: &SyncRequest,
+    ) -> Result<BTreeSet<(Uuid, String)>, ApplicationError> {
+        for &id in request.sources.iter().chain(&request.destinations) {
+            let target = self.catalog.target(id).await?;
+            self.catalog.profile(&target).await?;
+        }
+        let input = self.capture(request).await?;
+        let mut refreshed = BTreeSet::new();
+        for (destination, references) in input.required(request)? {
+            let profile = &input.snapshot.profiles[&destination];
+            let keys = self.lookup(destination, profile, references).await?;
+            refreshed.extend(keys.into_iter().map(|key| (destination, key)));
+        }
+        Ok(refreshed)
+    }
+
+    async fn lookup(
+        &self,
+        destination: Uuid,
+        profile: &Profile,
+        references: Vec<String>,
+    ) -> Result<BTreeSet<String>, ApplicationError> {
+        let target = self.catalog.target(destination).await?;
         let mut found = BTreeMap::new();
         for batch in references.chunks(4) {
             let results = self

@@ -23,7 +23,7 @@ watchexec --restart --stop-signal SIGTERM \
 '''
 
 [tasks."export:api"]
-description = "Export the OpenAPI document"
+description = "Export the OpenAPI document and synchronization policy"
 run = "cargo run --locked --quiet --bin export_openapi -- ../target/openapi/trakkin.openapi.json"
 
 [tasks.fix]

@@ -270,20 +270,30 @@ CREATE TRIGGER catalog_revision_created AFTER INSERT ON sources
 FOR EACH ROW EXECUTE FUNCTION initialize_catalog_revision();
 
 CREATE TABLE sync_policies (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    display_name TEXT NOT NULL CHECK (display_name <> ''),
-    source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
-    destination_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    id UUID PRIMARY KEY,
+    revision BIGINT NOT NULL DEFAULT 1 CHECK (revision > 0),
+    name TEXT NOT NULL,
+    review BOOLEAN NOT NULL,
     interval_minutes INTEGER CHECK (interval_minutes > 0),
-    requires_review BOOLEAN NOT NULL,
-    next_run_at TIMESTAMPTZ,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
-    CHECK (source_id <> destination_id)
+    request JSONB NOT NULL,
+    next_run_at TIMESTAMPTZ
 );
+CREATE INDEX sync_policy_schedule ON sync_policies (next_run_at);
+
+CREATE TABLE sync_policy_sources (
+    policy_id UUID NOT NULL REFERENCES sync_policies (id) ON DELETE CASCADE,
+    source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('source', 'destination')),
+    position INTEGER NOT NULL,
+    PRIMARY KEY (policy_id, source_id),
+    UNIQUE (policy_id, role, position)
+);
+CREATE INDEX sync_policies_by_source ON sync_policy_sources (source_id, role);
 
 CREATE TABLE sync_runs (
     id UUID PRIMARY KEY,
     policy_id UUID REFERENCES sync_policies (id) ON DELETE SET NULL,
+    policy_revision BIGINT,
     name TEXT NOT NULL,
     status TEXT NOT NULL CHECK (status IN (
         'queued', 'planning', 'awaiting_review', 'applying',
@@ -319,6 +329,16 @@ CREATE TABLE sync_unmatched (
     count BIGINT NOT NULL CHECK (count > 0),
     PRIMARY KEY (run_id, position)
 );
+
+CREATE VIEW sync_catalogs AS
+SELECT
+    s.id, s.connection_id, s.removed_at,
+    encode(sha256(convert_to(jsonb_build_array(
+        a.provider_key_namespace, a.provider_key_value,
+        s.provider_key_namespace, s.provider_key_value
+    )::TEXT, 'UTF8')), 'hex') AS catalog
+FROM sources AS s
+INNER JOIN accounts AS a ON s.account_id = a.id;
 
 CREATE TABLE sync_writes (
     id UUID PRIMARY KEY,

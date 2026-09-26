@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::{Error, RunDetail, RunStatus, SyncStore, WriteStatus};
 use crate::{
-    models::sync::{ProposedWrite, Unmatched},
+    models::sync::{Policy, ProposedWrite, Unmatched},
     services::sync::Plan,
 };
 
@@ -22,6 +22,7 @@ pub enum RunTrigger {
 pub struct PlanningRun {
     pub id: Uuid,
     pub policy_id: Option<Uuid>,
+    pub policy_revision: i64,
     lease: Uuid,
 }
 
@@ -35,16 +36,30 @@ struct WriteEntry<'a> {
 
 impl SyncStore {
     pub async fn queue_run(&self, policy_id: Uuid) -> Result<RunDetail, Error> {
-        let mut connection = self.0.acquire().await?;
-        let run = enqueue(&mut connection, policy_id, RunTrigger::Manual).await?;
+        let mut tx = self.0.begin().await?;
+        let policy = sqlx::query_as(
+            r#"
+SELECT id, revision, name, review, interval_minutes, request
+FROM sync_policies
+WHERE id = $1
+FOR UPDATE
+"#,
+        )
+        .bind(policy_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(Error::Changed)?;
+        let run = enqueue(&mut tx, &policy, RunTrigger::Manual).await?;
+        tx.commit().await?;
         self.run(run).await
     }
 
     pub async fn queue_due(&self) -> Result<bool, Error> {
         let mut tx = self.0.begin().await?;
-        let due: Option<Uuid> = sqlx::query_scalar(
+        let due: Option<Policy> = sqlx::query_as(
             r#"
-SELECT p.id
+SELECT
+    p.id, p.revision, p.name, p.review, p.interval_minutes, p.request
 FROM sync_policies p
 WHERE
     p.next_run_at <= current_timestamp
@@ -65,7 +80,7 @@ LIMIT 1
         .fetch_optional(&mut *tx)
         .await?;
         let Some(policy) = due else { return Ok(false) };
-        enqueue(&mut tx, policy, RunTrigger::Schedule).await?;
+        enqueue(&mut tx, &policy, RunTrigger::Schedule).await?;
         sqlx::query(
             r#"
 UPDATE sync_policies
@@ -73,7 +88,7 @@ SET next_run_at = current_timestamp + make_interval(mins => interval_minutes)
 WHERE id = $1
 "#,
         )
-        .bind(policy)
+        .bind(policy.id)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -103,6 +118,7 @@ WHERE r.id = next.id
 RETURNING
     r.id,
     r.policy_id,
+    COALESCE(r.policy_revision, 0) AS policy_revision,
     r.planning_lease AS lease
 "#,
         )
@@ -116,8 +132,8 @@ RETURNING
         plan: Result<Plan, String>,
     ) -> Result<(), Error> {
         let mut tx = self.0.begin().await?;
-        let review: Option<bool> =
-            sqlx::query_scalar("SELECT requires_review FROM sync_policies WHERE id = $1 FOR SHARE")
+        let policy: Option<(i64, bool)> =
+            sqlx::query_as("SELECT revision, review FROM sync_policies WHERE id = $1 FOR SHARE")
                 .bind(run.policy_id)
                 .fetch_optional(&mut *tx)
                 .await?;
@@ -138,7 +154,10 @@ FOR UPDATE
         if claimed.is_none() {
             return Ok(());
         }
-        let review = review.ok_or("The policy was removed before planning finished".to_owned());
+        let review = policy
+            .filter(|(revision, _)| *revision == run.policy_revision)
+            .map(|(_, review)| review)
+            .ok_or("The policy changed before planning finished".to_owned());
         let (status, plan, error) = match review.and_then(|review| Ok((review, plan?))) {
             Ok((review, plan)) => {
                 let status = if plan.writes.is_empty() {
@@ -177,29 +196,25 @@ WHERE id = $1
 }
 
 async fn enqueue(
-    connection: &mut PgConnection,
-    policy: Uuid,
+    tx: &mut PgConnection,
+    policy: &Policy,
     trigger: RunTrigger,
 ) -> Result<Uuid, Error> {
     let id = crate::random_uuid()?;
-    let queued = sqlx::query(
+    sqlx::query(
         r#"
-INSERT INTO sync_runs (id, policy_id, name, status, trigger)
-SELECT
-    $1 AS id, p.id AS policy_id, p.display_name AS name,
-    'queued' AS status, $3 AS trigger
-FROM sync_policies p
-WHERE p.id = $2
+INSERT INTO sync_runs (
+    id, policy_id, policy_revision, name, status, trigger
+) VALUES ($1, $2, $3, $4, 'queued', $5)
 "#,
     )
     .bind(id)
-    .bind(policy)
+    .bind(policy.id)
+    .bind(policy.revision)
+    .bind(&policy.draft.name)
     .bind(trigger)
-    .execute(connection)
+    .execute(tx)
     .await?;
-    if queued.rows_affected() == 0 {
-        return Err(Error::Changed);
-    }
     Ok(id)
 }
 

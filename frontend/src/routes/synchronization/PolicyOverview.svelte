@@ -1,23 +1,38 @@
 <script lang="ts">
-import type { PolicyResponse } from "$/lib/api/generated/client";
+import type { Policy } from "$/lib/api/generated/client";
 import type { SourceDirectory } from "$/lib/api/source-directory";
 import { countLabel, formatInstant } from "$/lib/presentation/format";
+import { selections } from "$/lib/presentation/policy";
 import { resolve } from "$app/paths";
 import { ArrowRight, Clock3, GitMerge, Pencil, Play, Plus, Trash } from "@lucide/svelte";
 import { Button, Chip, EmptyState, IconButton, LoadingState, Panel, SectionHeading } from "@trakkin/svelte";
 
 type Props = {
-  policies: PolicyResponse[];
+  policies: Policy[];
   directory: SourceDirectory;
   loading: boolean;
   starting?: string;
   oncreate: () => void;
-  onstart: (policy: PolicyResponse) => Promise<void>;
-  onedit: (policy: PolicyResponse) => void;
-  onremove: (policy: PolicyResponse, trigger: HTMLElement) => void;
+  onstart: (policy: Policy) => Promise<void>;
+  onedit: (policy: Policy) => void;
+  onremove: (policy: Policy, trigger: HTMLElement) => void;
 };
 
 let { policies, directory, loading, starting, oncreate, onstart, onedit, onremove }: Props = $props();
+
+const labels = $derived(
+  new Map(
+    [...directory.sources, ...directory.unavailable].map(({ source, connection }) => [
+      source.id,
+      `${connection.displayName} \u00b7 ${source.displayName}`,
+    ]),
+  ),
+);
+function describe(ids: string[]) {
+  const names = ids.map((source) => labels.get(source) ?? "Unavailable library");
+  const first = names[0] ?? "None";
+  return names.length > 1 ? `${first} +${names.length - 1}` : first;
+}
 </script>
 
 <section
@@ -38,35 +53,52 @@ let { policies, directory, loading, starting, oncreate, onstart, onedit, onremov
     >
   </div>
   {#each policies as policy (policy.id)}
+    {@const data = policy.draft.request.selections ?? [{ data: "progress" }]}
     <Panel class="grid min-w-0 items-center gap-3 p-3 @2xl:grid-cols-[minmax(0,1fr)_auto]">
       <div class="min-w-0 space-y-1.5">
         <div class="control-group flex-wrap text-label">
-          <h3 class="min-w-0 wrap-anywhere font-semibold">{policy.displayName}</h3>
+          <h3 class="min-w-0 wrap-anywhere font-semibold">{policy.draft.name}</h3>
           <Chip
             size="inline"
-            tone={policy.intervalMinutes ? "success" : "neutral"}
+            tone={policy.draft.intervalMinutes ? "success" : "neutral"}
             status
-            >{policy.intervalMinutes ? `Every ${countLabel(policy.intervalMinutes, "minute")}` : "On demand"}</Chip
+            >{policy.draft.intervalMinutes
+              ? `Every ${countLabel(policy.draft.intervalMinutes, "minute")}`
+              : "On demand"}</Chip
           >
-          {#if policy.requiresReview}<Chip
+          {#if policy.draft.review}<Chip
               size="inline"
               tone="accent">Review required</Chip
             >{/if}
         </div>
         <p class="flex min-w-0 flex-wrap items-center gap-1.5 text-meta text-text-secondary">
-          <span class="wrap-anywhere">{policy.source.name}</span>
+          <span
+            class="wrap-anywhere"
+            title={policy.draft.request.sources.map((id) => labels.get(id)).join(", ")}
+            >{describe(policy.draft.request.sources)}</span
+          >
           <ArrowRight
             size={13}
             class="shrink-0 text-text-disabled"
             aria-label="to"
           />
-          <span class="wrap-anywhere">{policy.destination.name}</span>
+          <span
+            class="wrap-anywhere"
+            title={policy.draft.request.destinations.map((id) => labels.get(id)).join(", ")}
+            >{describe(policy.draft.request.destinations)}</span
+          >
         </p>
-        {#if policy.nextRunAt}
-          <p class="flex items-center gap-1 text-meta text-text-muted">
-            <Clock3 size={12} />Next run {formatInstant(Date.parse(policy.nextRunAt))}
-          </p>
-        {/if}
+        <p class="flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-text-muted">
+          <span
+            >{selections
+              .filter(({ kind }) => data.some((value) => value.data === kind))
+              .map(({ title }) => title)
+              .join(" \u00b7 ")}</span
+          >
+          {#if policy.nextRunAt}<span class="inline-flex items-center gap-1"
+              ><Clock3 size={12} />Next run {formatInstant(policy.nextRunAt)}</span
+            >{/if}
+        </p>
       </div>
       <div class="control-group flex-wrap @2xl:justify-end">
         <Button
@@ -106,7 +138,7 @@ let { policies, directory, loading, starting, oncreate, onstart, onedit, onremov
         title="No policies yet"
         description={directory.sources.length < 2
           ? "Connect at least two libraries before creating a policy."
-          : "A policy copies what you have watched from one library to another."}
+          : "A policy sets which libraries to read from and what to update in each destination."}
       >
         {#snippet actions()}{#if directory.sources.length < 2}<Button
               href={resolve("/integrations/connections")}

@@ -1,3 +1,11 @@
+pub(crate) mod policy;
+pub(crate) mod routes;
+
+pub use crate::models::catalog::Selection;
+pub use policy::{Policy, PolicyDraft, Resolver, Selected};
+pub use routes::{policy_contract, validate_routes};
+pub(crate) use routes::{validate_counting, validate_support};
+
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
@@ -5,22 +13,26 @@ use sqlx::FromRow;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::catalog::{Field, FieldValue, Item, ProgressCounter};
+use crate::models::catalog::{Field, FieldValue, Item, ProgressCounter};
 
-#[derive(Clone, Copy, Debug, FromRow)]
-pub struct Route {
-    #[sqlx(rename = "source_id")]
-    pub source: Uuid,
-    #[sqlx(rename = "destination_id")]
-    pub destination: Uuid,
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgressCounting {
+    #[default]
+    Contiguous,
+    Highest,
+    Cumulative,
 }
 
-#[derive(Debug)]
-pub struct PolicySettings {
-    pub display_name: String,
-    pub route: Route,
-    pub interval_minutes: Option<i32>,
-    pub requires_review: bool,
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SyncRequest {
+    pub sources: Vec<Uuid>,
+    pub destinations: Vec<Uuid>,
+    #[serde(default)]
+    pub progress_counting: ProgressCounting,
+    #[serde(default = "policy::selections")]
+    pub selections: Vec<Selected>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
@@ -28,6 +40,7 @@ pub struct PolicySettings {
 pub struct Contributor {
     pub source: Uuid,
     pub item_key: String,
+    pub changed_at: Option<i64>,
     pub observation: Option<FieldValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress_counter: Option<Box<ProgressCounter>>,
@@ -79,6 +92,7 @@ impl Contributor {
         Self {
             source,
             item_key: item.key.clone(),
+            changed_at: value.changed_at,
             observation: Some(value.clone()),
             progress_counter: item.scaled_counter(&value.field).cloned().map(Box::new),
             destination_field: None,

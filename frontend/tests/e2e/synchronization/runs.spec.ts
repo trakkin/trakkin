@@ -25,7 +25,7 @@ test("shows proposed progress and approves the run explicitly", async ({ page })
   const planned: RunDetail = {
     run: {
       id: runId,
-      name: policy.displayName,
+      name: policy.draft.name,
       trigger: "manual",
       reviewToken: "review-token",
       status: "awaiting_review",
@@ -44,6 +44,9 @@ test("shows proposed progress and approves the run explicitly", async ({ page })
           itemKey: "42",
           interpretation: "fixture",
           title: "Sparse show",
+          progressCounters: [
+            { reference: "example.tracker://media/42", field: "episode", axis: "episode", ticksPerUnit: 3 },
+          ],
           fields: [{ field: { kind: "progress", axis: "episode" }, value: { kind: "count", value: 5 } }],
           before: [{ field: { kind: "progress", axis: "episode" }, value: { kind: "count", value: 2 } }],
           contributors: [{ source: sourceId, itemKey: "episode/5" }],
@@ -91,7 +94,7 @@ test("shows proposed progress and approves the run explicitly", async ({ page })
   });
   await page.goto("/synchronization");
   const policiesRegion = page.getByRole("region", { name: "Synchronization policies" });
-  await expect(policiesRegion.getByRole("heading", { name: policy.displayName })).toBeVisible();
+  await expect(policiesRegion.getByRole("heading", { name: policy.draft.name })).toBeVisible();
   await expect(policiesRegion.getByRole("button", { name: "Create policy" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Refresh synchronization" })).toBeEnabled();
   await page.getByRole("button", { name: "Run sync", exact: true }).click();
@@ -99,16 +102,19 @@ test("shows proposed progress and approves the run explicitly", async ({ page })
   await expect(details.getByText("Planning changes\u2026")).toBeVisible();
   await expect(details.getByText("Sparse show", { exact: true })).toBeVisible();
   expect(polls).toBeGreaterThanOrEqual(2);
-  const drawer = page.getByRole("dialog", { name: policy.displayName });
+  const drawer = page.getByRole("dialog", { name: policy.draft.name });
   const changes = details.getByRole("list", { name: "Run changes" });
   await expect(changes.getByText("Episode progress", { exact: true })).toBeVisible();
   await expect(changes.getByText("Tracker", { exact: true })).toBeVisible();
-  await expect(changes.getByRole("definition")).toHaveText(["Before: 2", "After: 5"]);
+  await expect(changes.getByRole("definition")).toHaveText([
+    "Before: 2/3 episode (2 ticks)",
+    "After: 5/3 episode (5 ticks)",
+  ]);
   await details.getByRole("button", { name: "Load more changes" }).click();
   const last = changes.getByRole("heading", { name: "Item 9" });
   await last.scrollIntoViewIfNeeded();
   await expect(last).toBeInViewport();
-  await expect(drawer.getByRole("heading", { name: policy.displayName })).toBeInViewport();
+  await expect(drawer.getByRole("heading", { name: policy.draft.name })).toBeInViewport();
   await expect(details.getByRole("list", { name: "Without a match" })).toContainText("Unknown show 12 items");
   const approve = details.getByRole("button", { name: "Approve all changes", exact: true });
   await expect(approve).toBeInViewport();

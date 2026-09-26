@@ -11,7 +11,7 @@ depends = [":check:api"]
 run = [{ task = ":check:format" }, "oxlint .", "pnpm exec svelte-check --tsconfig ./tsconfig.json --fail-on-warnings"]
 
 [tasks."check:api"]
-description = "Verify the generated client against Rust"
+description = "Verify the generated client and policy against Rust"
 depends = [":generate:types", "//backend:export:api"]
 shell = "bash -c"
 run = '''
@@ -20,6 +20,9 @@ target=$(mktemp src/lib/api/generated/.client-check-XXXXXX.ts)
 trap 'rm -f "$target"' EXIT
 TRAKKIN_APP_API_GENERATION_TARGET="$target" pnpm exec orval --config orval.config.ts
 diff -u src/lib/api/generated/client.ts "$target"
+cp ../target/openapi/policy.ts "$target"
+oxfmt --write "$target"
+diff -u src/lib/api/generated/policy.ts "$target"
 '''
 
 [tasks."check:format"]
@@ -39,9 +42,13 @@ run = "oxlint --fix ."
 run = "oxfmt ."
 
 [tasks."generate:api"]
-description = "Generate the Rust-derived client"
+description = "Generate the Rust-derived client and policy"
 depends = [":generate:types", "//backend:export:api"]
-run = "pnpm exec orval --config orval.config.ts"
+run = [
+  "pnpm exec orval --config orval.config.ts",
+  "cp ../target/openapi/policy.ts src/lib/api/generated/policy.ts",
+  "oxfmt --write src/lib/api/generated/policy.ts",
+]
 
 [tasks."generate:types"]
 run = "pnpm exec svelte-kit sync"

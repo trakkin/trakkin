@@ -3,19 +3,19 @@ import { getErrorMessage } from "$/lib/api/client";
 import * as Api from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
 import { loadSourceDirectory, type SourceDirectory } from "$/lib/api/source-directory";
-import PolicyForm from "$/routes/synchronization/PolicyForm.svelte";
 import PolicyOverview from "$/routes/synchronization/PolicyOverview.svelte";
+import RuleEditor from "$/routes/synchronization/RuleEditor.svelte";
 import RunDrawer from "$/routes/synchronization/RunDrawer.svelte";
 import RunHistory from "$/routes/synchronization/RunHistory.svelte";
 import { goto } from "$app/navigation";
 import { page } from "$app/state";
-import { AlertDialog, Notice, PageFrame, UnavailableState } from "@trakkin/svelte";
+import { ArrowLeft } from "@lucide/svelte";
+import { AlertDialog, Button, Notice, PageFrame, UnavailableState } from "@trakkin/svelte";
 import { onDestroy, untrack } from "svelte";
 
 let directory = $state<SourceDirectory>({ sources: [], unavailable: [] });
-let policies = $state<Api.PolicyResponse[]>([]);
-let selected = $state<Api.PolicyResponse>();
-let editing = $state(false);
+let policies = $state<Api.Policy[]>([]);
+let editor = $state<Api.Policy | "new">();
 let detail = $state<Api.RunDetail>();
 let loading = $state(true);
 let setupError = $state("");
@@ -23,17 +23,11 @@ let loadingRun = $state(false);
 let error = $state("");
 let revision = $state(0);
 let starting = $state<string>();
-let removal = $state<Api.PolicyResponse>();
+let removal = $state<Api.Policy>();
 let deleting = $state(false);
 let deleteError = $state("");
 let deleteTrigger: HTMLElement | undefined;
 const runParam = $derived(page.url.searchParams.get("run"));
-const options = $derived(
-  directory.sources.map(({ connection, source }) => ({
-    label: `${connection.displayName} \u00b7 ${source.displayName}`,
-    source: source.id,
-  })),
-);
 const detailsRequest = latestRequest();
 const lifecycle = new AbortController();
 
@@ -48,7 +42,7 @@ $effect(() => {
   const signal = request.signal;
   loading = true;
   setupError = "";
-  void Promise.all([loadSourceDirectory(signal), Api.listPolicies({ signal })])
+  void Promise.all([loadSourceDirectory(signal), Api.policies({ signal })])
     .then(([sources, available]) => {
       if (!signal.aborted) {
         directory = sources;
@@ -71,17 +65,19 @@ $effect(() => {
 onDestroy(detailsRequest.cancel);
 onDestroy(() => lifecycle.abort());
 
-function edit(policy?: Api.PolicyResponse) {
-  selected = policy;
-  editing = true;
+async function save(draft: Api.PolicyDraft) {
+  const current = editor;
+  const { signal } = lifecycle;
+  if (current && current !== "new")
+    await Api.updatePolicy(current.id, { policy: draft, revision: current.revision }, { signal });
+  else await Api.createPolicy(draft, { signal });
+  if (!signal.aborted && editor === current) {
+    editor = undefined;
+    revision++;
+  }
 }
 
-function saved() {
-  editing = false;
-  refresh();
-}
-
-function confirmRemove(policy: Api.PolicyResponse, trigger: HTMLElement) {
+function confirmRemove(policy: Api.Policy, trigger: HTMLElement) {
   deleteTrigger = trigger;
   deleteError = "";
   removal = policy;
@@ -94,7 +90,7 @@ async function remove() {
   deleting = true;
   deleteError = "";
   try {
-    await Api.deletePolicy(id, { signal });
+    await Api.removePolicy(id, { signal });
     if (signal.aborted) return;
     policies = policies.filter((policy) => policy.id !== id);
     removal = undefined;
@@ -106,7 +102,7 @@ async function remove() {
   }
 }
 
-async function start(policy: Api.PolicyResponse) {
+async function start(policy: Api.Policy) {
   const { signal } = lifecycle;
   starting = policy.id;
   error = "";
@@ -152,44 +148,56 @@ function closeRun() {
 </script>
 
 <PageFrame
-  title="Synchronization"
-  refresh={{ label: "Refresh synchronization", busy: loading, onclick: refresh }}
+  title={editor ? (editor === "new" ? "Create policy" : "Edit policy") : "Synchronization"}
+  documentTitle="Synchronization"
+  refresh={editor ? undefined : { label: "Refresh synchronization", busy: loading, onclick: refresh }}
 >
-  <div class="page-gutter min-h-0 flex-1 space-y-5 overflow-y-auto py-4 sm:py-5">
-    {#if error}<Notice>{error}</Notice>{/if}
-    {#if setupError && !policies.length}
-      <UnavailableState
-        title="Synchronization unavailable"
-        message={setupError}
-        retry={refresh}
-      />
-    {:else}
-      {#if setupError}<Notice>{setupError}</Notice>{/if}
-      <PolicyOverview
-        {policies}
-        {directory}
-        {loading}
-        {starting}
-        oncreate={() => edit()}
-        onstart={start}
-        onedit={edit}
-        onremove={confirmRemove}
-      />
-      <RunHistory
-        {policies}
-        {revision}
-        onopen={(id) => void open(id)}
-      />
-    {/if}
-  </div>
-</PageFrame>
+  {#snippet actions()}
+    {#if editor}<Button
+        size="sm"
+        variant="ghost"
+        icon={ArrowLeft}
+        onclick={() => (editor = undefined)}>Back to policies</Button
+      >{/if}
+  {/snippet}
+  {#key editor}
+    <div class="page-gutter min-h-0 flex-1 space-y-5 overflow-y-auto py-4 sm:py-5">
+      {#if error}<Notice>{error}</Notice>{/if}
+      {#if setupError && !editor && !policies.length}
+        <UnavailableState
+          title="Synchronization unavailable"
+          message={setupError}
+          retry={refresh}
+        />
+      {:else if editor}
+        <RuleEditor
+          {directory}
+          initial={editor === "new" ? undefined : editor.draft}
+          onsave={save}
+          oncancel={() => (editor = undefined)}
+        />
+      {:else}
+        {#if setupError}<Notice>{setupError}</Notice>{/if}
+        <PolicyOverview
+          {policies}
+          {directory}
+          {loading}
+          {starting}
+          oncreate={() => (editor = "new")}
+          onstart={start}
+          onedit={(policy) => (editor = policy)}
+          onremove={confirmRemove}
+        />
 
-<PolicyForm
-  bind:open={editing}
-  {options}
-  policy={selected}
-  onsaved={saved}
-/>
+        <RunHistory
+          {policies}
+          {revision}
+          onopen={(id) => void open(id)}
+        />
+      {/if}
+    </div>
+  {/key}
+</PageFrame>
 
 <AlertDialog.Root
   open={!!removal}
@@ -208,7 +216,7 @@ function closeRun() {
       (deleteTrigger?.isConnected ? deleteTrigger : document.getElementById("create-policy"))?.focus();
     }}
   >
-    <strong>{removal?.displayName}</strong> will no longer run. This can't be undone.
+    <strong>{removal?.draft.name}</strong> will no longer run. This can't be undone.
   </AlertDialog.Confirm>
 </AlertDialog.Root>
 

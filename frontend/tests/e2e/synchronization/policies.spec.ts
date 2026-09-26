@@ -1,4 +1,13 @@
-import { destination, mainLibrary, policy, trackingLibrary } from "$tests/e2e/synchronization/fixtures";
+import type { Profile } from "$/lib/api/generated/client";
+import {
+  archiveLibrary,
+  backupLibrary,
+  destination,
+  mainLibrary,
+  policy,
+  secondSource,
+  trackingLibrary,
+} from "$tests/e2e/synchronization/fixtures";
 import { apiError, connection, fallback, json, mockApi, source, sourceId } from "$tests/support/api";
 import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
 
@@ -22,7 +31,7 @@ test("policy deletion confirms, keeps errors in context and restores keyboard fo
     .getByRole("button", { name: "Delete policy" });
   await trigger.click();
   const dialog = page.getByRole("alertdialog", { name: "Delete policy?" });
-  await expect(dialog).toContainText(policy.displayName);
+  await expect(dialog).toContainText(policy.draft.name);
   const cancel = dialog.getByRole("button", { name: "Cancel" });
   await cancel.click();
   await expect(trigger).toBeFocused();
@@ -40,8 +49,29 @@ test("policy deletion confirms, keeps errors in context and restores keyboard fo
   await expect(page.getByRole("button", { name: "Create policy" })).toBeFocused();
 });
 
-test("a policy copies from one library to another by hand or on an interval", async ({ page }) => {
+test("configures a route first and limits data and resolvers to that route's capabilities", async ({ page }) => {
   let saved: unknown;
+  const completionProfile: Profile = {
+    capabilityProfiles: [
+      {
+        id: "playable",
+        creatable: false,
+        fields: [{ field: { kind: "completed" }, writable: true }],
+      },
+    ],
+    maximumWrites: 5,
+    lookupNamespaces: [],
+  };
+  const countProfile: Profile = {
+    ...completionProfile,
+    capabilityProfiles: [
+      {
+        id: "counter",
+        creatable: false,
+        fields: [{ field: { kind: "progress", axis: "episode" }, writable: true }],
+      },
+    ],
+  };
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/v1/connections")
@@ -50,37 +80,161 @@ test("a policy copies from one library to another by hand or on an interval", as
           ...connection,
           sources: [
             { ...source, displayName: mainLibrary },
+            { ...source, id: secondSource, displayName: backupLibrary },
             { ...source, id: destination, displayName: trackingLibrary },
           ],
         },
       ]);
+    if (path === `/api/v1/sources/${sourceId}/profile` || path === `/api/v1/sources/${secondSource}/profile`)
+      return json(route, completionProfile);
+    if (path === `/api/v1/sources/${destination}/profile`) return json(route, countProfile);
     if (path === "/api/v1/sync/policies") {
-      if (route.request().method() === "GET") return json(route, saved ? [policy] : []);
-      saved = route.request().postDataJSON();
-      return json(route, policy);
+      if (route.request().method() === "POST") {
+        saved = route.request().postDataJSON();
+        return json(route, policy);
+      }
+      return json(route, []);
     }
     return fallback(route);
   });
   await page.goto("/synchronization");
   await page.getByRole("button", { name: "Create policy" }).click();
-  const dialog = page.getByRole("dialog", { name: "Create a policy" });
-  const save = dialog.getByRole("button", { name: "Save" });
-  await dialog.getByLabel("Name").fill("Library merge");
-  await dialog.getByLabel("From").selectOption({ label: `${connection.displayName} \u00b7 ${mainLibrary}` });
-  await expect(save).toBeDisabled();
-  await dialog.getByLabel("To").selectOption({ label: `${connection.displayName} \u00b7 ${trackingLibrary}` });
-  await expect(dialog.getByRole("switch", { name: "Review changes before they are written" })).toBeChecked();
-  await dialog.getByRole("switch", { name: "Run on a schedule" }).click();
-  await dialog.getByLabel("Minutes between runs").fill("360");
+  const name = page.getByRole("textbox", { name: "Policy name" });
+  const editor = name.locator("xpath=ancestor::form");
+  const save = editor.getByRole("button", { name: "Save policy" });
+  await expect(save).toBeEnabled();
+  await expect(name).not.toHaveAttribute("aria-invalid", "true");
+  await expect(editor.getByText("Enter a policy name.")).toHaveCount(0);
   await save.click();
-  await expect(dialog).toHaveCount(0);
-  expect(saved).toEqual({
-    displayName: "Library merge",
-    source: sourceId,
-    destination,
-    requiresReview: true,
-    intervalMinutes: 360,
-  });
-  await expect(page.getByRole("heading", { name: policy.displayName })).toBeVisible();
+  await expect(name).toBeFocused();
+  await expect(name).toHaveAccessibleDescription("Enter a policy name.");
+  expect(saved).toBeUndefined();
+  await name.fill("Sync progress");
+  await expect(name).not.toHaveAttribute("aria-invalid", "true");
+  await expect(editor.getByRole("heading", { level: 2 })).toHaveText(["When to run", "Route", "Data"]);
+  await expect(editor.getByRole("tablist")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Data" })).toContainText(
+    "Choose a source and a destination to see available data.",
+  );
+  const readFrom = page.getByRole("region", { name: "Read from" });
+  const writeTo = page.getByRole("region", { name: "Write to" });
+  await expect(readFrom).toHaveAccessibleDescription("Choose a source.");
+  await expect(writeTo).toHaveAccessibleDescription("Choose a destination.");
+  await readFrom.getByRole("checkbox", { name: new RegExp(mainLibrary) }).click();
+  await writeTo.getByRole("checkbox", { name: new RegExp(trackingLibrary) }).click();
+  const conflictingChoice = writeTo.getByRole("checkbox", { name: new RegExp(mainLibrary) });
+  await expect(conflictingChoice).toBeDisabled();
+  await expect(conflictingChoice).toHaveAccessibleDescription("Selected in Read from");
+  const runSettings = page.getByRole("region", { name: "When to run" });
+  const review = runSettings.getByRole("switch", { name: "Review changes before they are written" });
+  await expect(review).toBeChecked();
+  await review.click();
+  await runSettings.getByRole("switch", { name: "Run on a schedule" }).click();
+  const minutes = runSettings.getByRole("spinbutton", { name: "Minutes between runs" });
+  await expect(minutes).toHaveValue("60");
+  await minutes.clear();
+  await save.click();
+  await expect(minutes).toBeFocused();
+  expect(saved).toBeUndefined();
+  await minutes.fill("360");
+  const progress = page.getByRole("group", { name: "Progress", exact: true });
+  const progressToggle = progress.getByRole("checkbox", { name: "Sync progress", exact: true });
+  await expect(progressToggle).toBeChecked();
+  await expect(progressToggle).toBeEnabled();
+  await expect(progress.getByRole("button", { name: "Progress resolver" })).toHaveCount(0);
+  const counting = progress.getByRole("group", { name: "Count progress with gaps" });
+  await expect(counting.getByRole("radio", { name: /Stop at the first gap/ })).toBeChecked();
+  const highest = counting.getByRole("radio", { name: /Use the highest number/ });
+  await highest.check();
+  await progressToggle.click();
+  await expect(counting).toHaveCount(0);
+  await save.click();
+  await expect(page.getByRole("region", { name: "Data" })).toHaveAccessibleDescription(
+    "Select at least one available data type.",
+  );
+  expect(saved).toBeUndefined();
+  await progressToggle.click();
+  await expect(highest).toBeChecked();
+  await expect(progressToggle).toHaveAccessibleDescription(
+    "Sync completed items or a total count, depending on what the destination tracks.",
+  );
+  const backupChoice = readFrom.getByRole("checkbox", { name: new RegExp(backupLibrary) });
+  await backupChoice.click();
+  const priority = page.getByRole("list", { name: "Source order" });
+  const rows = priority.getByRole("listitem");
+  await priority.getByRole("button", { name: `Move ${backupLibrary} up` }).click();
+  await expect(rows.first()).toHaveAccessibleName(backupLibrary);
+  expect(saved).toBeUndefined();
   await expectNoHorizontalOverflow(page);
+  const resolver = progress.getByRole("button", { name: "Progress resolver" });
+  await expect(resolver).toBeEnabled();
+  await resolver.click();
+  await page.getByRole("option", { name: /Follow source order/ }).click();
+  await page.setViewportSize({ ...page.viewportSize()!, height: 550 });
+  await name.hover();
+  await expect(save).not.toBeInViewport();
+  await expect(async () => {
+    await page.mouse.wheel(0, 800);
+    await expect(save).toBeInViewport({ timeout: 350 });
+  }).toPass({ timeout: 5000 });
+  await expect(page.getByRole("heading", { name: "Create policy", exact: true })).toBeInViewport();
+  await save.click();
+  await expect
+    .poll(() => saved)
+    .toMatchObject({
+      name: "Sync progress",
+      review: false,
+      intervalMinutes: 360,
+      request: {
+        sources: [secondSource, sourceId],
+        destinations: [destination],
+        progressCounting: "highest",
+        selections: [{ data: "progress", resolver: "precedence" }],
+      },
+    });
+});
+
+test("can move an unchecked library without losing the saved priority of other sources", async ({ page }) => {
+  const archiveSource = "aaaaaaaa-1111-4444-8888-000000000002";
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/connections")
+      return json(route, [
+        {
+          ...connection,
+          sources: [
+            { ...source, displayName: mainLibrary },
+            { ...source, id: secondSource, displayName: backupLibrary },
+            { ...source, id: archiveSource, displayName: archiveLibrary },
+            { ...source, id: destination, displayName: trackingLibrary },
+          ],
+        },
+      ]);
+    if (path === "/api/v1/sync/policies")
+      return json(route, [
+        {
+          ...policy,
+          draft: { ...policy.draft, request: { ...policy.draft.request, sources: [archiveSource, sourceId] } },
+        },
+      ]);
+    return fallback(route);
+  });
+  await page.goto("/synchronization");
+  await page.getByRole("button", { name: "Edit policy" }).click();
+  const priority = page.getByRole("list", { name: "Source order" });
+  const backup = priority.getByRole("checkbox", { name: new RegExp(backupLibrary) });
+  const rows = priority.getByRole("listitem");
+  await expect(rows.first()).toHaveAccessibleName(archiveLibrary);
+  await expect(rows.nth(1)).toHaveAccessibleName(backupLibrary);
+  await expect(rows.nth(2)).toHaveAccessibleName(mainLibrary);
+  await expect(backup).not.toBeChecked();
+  await priority.getByRole("button", { name: `Move ${backupLibrary} up` }).click();
+  await expect(rows.first()).toHaveAccessibleName(backupLibrary);
+  await expect(backup).not.toBeChecked();
+  await page.getByRole("region", { name: "Data" }).scrollIntoViewIfNeeded();
+  await priority.scrollIntoViewIfNeeded();
+  await expect(rows.first()).toHaveAccessibleName(backupLibrary);
+  await backup.click();
+  await expect(rows.nth(1)).toHaveAccessibleName(archiveLibrary);
+  await expect(rows.nth(2)).toHaveAccessibleName(mainLibrary);
 });

@@ -2,18 +2,17 @@ use trakkin_mappings_language::{EvaluationBudget, Meaning, Record, evaluate};
 use uuid::Uuid;
 
 use crate::{
-    models::{
-        catalog::{ContentAddress, Field, FieldValue, Item, ItemValue as Value, State},
-        sync::Route,
-    },
+    models::catalog::{ContentAddress, Field, FieldValue, Item, ItemValue as Value, State},
     services::sync::{
-        Plan,
+        Plan, ProgressCounting, SyncRequest,
         planner::{self, build_graph},
+        policy,
     },
 };
 
 pub(super) const A: Uuid = Uuid::from_u128(1);
-pub(super) const TRACKER: Uuid = Uuid::from_u128(2);
+pub(super) const B: Uuid = Uuid::from_u128(2);
+pub(super) const TRACKER: Uuid = Uuid::from_u128(3);
 pub(super) const ANIME: &str = "example.tracker://media/42";
 
 pub(super) fn evaluated(record: &Record) -> Meaning {
@@ -21,14 +20,20 @@ pub(super) fn evaluated(record: &Record) -> Meaning {
 }
 
 pub(super) fn plan<'a>(
+    request: &SyncRequest,
     items: &[(Uuid, Item)],
     mappings: impl IntoIterator<Item = &'a Meaning>,
 ) -> Plan {
-    let route = Route {
-        source: A,
-        destination: TRACKER,
-    };
-    planner::plan(route, items, &build_graph(mappings), None).unwrap()
+    planner::plan(request, items, &build_graph(items, mappings), None).unwrap()
+}
+
+pub(super) fn decision_request() -> SyncRequest {
+    SyncRequest {
+        sources: vec![A, B],
+        destinations: vec![TRACKER],
+        progress_counting: ProgressCounting::Contiguous,
+        selections: policy::selections(),
+    }
 }
 
 pub(super) fn list_entry(count: u32) -> Item {

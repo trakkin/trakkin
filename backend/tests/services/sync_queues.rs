@@ -21,13 +21,15 @@ use trakkin::{
             CapabilityProfile, ContentAddress, Field, FieldProfile, FieldValue, Item, ItemValue,
             Profile, State,
         },
-        sync::{PolicySettings, ReviewDecision, Route},
+        sync::ReviewDecision,
     },
-    services::sync::SyncService,
+    services::sync::{
+        Policy, PolicyDraft, ProgressCounting, Resolver, Selected, Selection, SyncRequest,
+        SyncService,
+    },
     storage::{
         catalog::ScanStatus,
         database::DatabaseRuntime,
-        policies::Policy,
         sync::{RunStatus, RunTrigger, WriteStatus},
     },
 };
@@ -36,6 +38,8 @@ use uuid::Uuid;
 
 const SOURCE: Uuid = support::SOURCE;
 const DESTINATION: Uuid = support::DESTINATION;
+
+const ALIAS: Uuid = Uuid::from_u128(23);
 
 #[derive(Default)]
 struct Fixture {
@@ -195,8 +199,8 @@ impl Harness {
         sync::scan(&self.service.catalog, [SOURCE, DESTINATION]).await;
     }
 
-    async fn save(&self, settings: PolicySettings) -> Policy {
-        self.service.create_policy(settings).await.unwrap()
+    async fn save(&self, draft: PolicyDraft) -> Policy {
+        self.service.save_policy(None, draft).await.unwrap()
     }
 }
 
@@ -266,13 +270,7 @@ WHERE id = $1
     };
     assert_eq!(run.status, RunStatus::Queued);
     assert_eq!(run.trigger, RunTrigger::Schedule);
-    let next = harness
-        .service
-        .policies
-        .policy(policy.id)
-        .await
-        .unwrap()
-        .next_run_at;
+    let next = store.policy(policy.id).await.unwrap().next_run_at;
     assert!(next.unwrap() > time::OffsetDateTime::now_utc());
 }
 
@@ -462,6 +460,12 @@ async fn unavailable_input_does_not_authorize_an_automatic_plan() {
     let service = &harness.service;
     let progress = harness.save(policy()).await;
     *harness.gateway.unavailable.lock().unwrap() = true;
+    assert!(
+        service
+            .save_policy(Some((progress.id, progress.revision)), policy())
+            .await
+            .is_err()
+    );
     let queued = service.start(progress.id).await.unwrap();
     assert!(service.plan_next().await.unwrap());
     assert!(!service.execute_next().await.unwrap());
@@ -501,15 +505,75 @@ async fn a_finished_scan_retires_only_confirmed_absences() {
     );
 }
 
-fn policy() -> PolicySettings {
-    PolicySettings {
-        display_name: "Queue fixture".into(),
-        route: Route {
-            source: SOURCE,
-            destination: DESTINATION,
-        },
+#[tokio::test]
+async fn a_native_catalog_cannot_fill_both_roles_through_two_connections() {
+    let harness = Harness::start().await;
+    let pool = harness.database.pool();
+    for source in [SOURCE, DESTINATION] {
+        sqlx::query("UPDATE sources SET provider_key_value = 'library:42' WHERE id = $1")
+            .bind(source)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE accounts SET provider_key_value = 'server:1' WHERE id = $1")
+            .bind(support::account_id(source))
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let error = harness
+        .service
+        .save_policy(None, policy())
+        .await
+        .unwrap_err();
+    assert!(error.message.contains("same native catalog"), "{error}");
+}
+
+async fn aliased_destinations() -> Harness {
+    let harness = Harness::start().await;
+    let pool = harness.database.pool();
+    support::seed_source(&pool, ALIAS).await;
+    sqlx::query("UPDATE sources SET provider_key_value = $2 WHERE id = $1")
+        .bind(ALIAS)
+        .bind(DESTINATION.to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE accounts SET provider_key_value = $2 WHERE id = $1")
+        .bind(support::account_id(ALIAS))
+        .bind(support::account_id(DESTINATION).to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    harness.scan().await;
+    let catalog = &harness.service.catalog;
+    catalog.store.queue(ALIAS).await.unwrap();
+    assert!(catalog.scan_next().await.unwrap());
+    harness
+}
+
+#[tokio::test]
+async fn alias_delivery_must_not_target_the_same_account_twice() {
+    let harness = aliased_destinations().await;
+    let mut draft = policy();
+    draft.request.destinations.push(ALIAS);
+    assert!(harness.service.save_policy(None, draft).await.is_err());
+}
+
+fn policy() -> PolicyDraft {
+    PolicyDraft {
+        name: "Queue fixture".into(),
+        review: false,
         interval_minutes: Some(60),
-        requires_review: false,
+        request: SyncRequest {
+            sources: vec![SOURCE],
+            destinations: vec![DESTINATION],
+            progress_counting: ProgressCounting::Contiguous,
+            selections: vec![Selected {
+                data: Selection::Progress,
+                resolver: Resolver::Union,
+            }],
+        },
     }
 }
 

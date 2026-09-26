@@ -4,8 +4,7 @@ use trakkin::{
     adapters::provider::library::Gateway,
     services::{catalog::CatalogService, sync::SyncService},
     storage::{
-        catalog::CatalogStore, database::DatabaseRuntime, mappings::MappingStore,
-        policies::PolicyStore, sync::SyncStore,
+        catalog::CatalogStore, database::DatabaseRuntime, mappings::MappingStore, sync::SyncStore,
     },
 };
 use uuid::Uuid;
@@ -16,12 +15,7 @@ pub async fn open(db: &DatabaseRuntime, root: &Path, gateway: Arc<dyn Gateway>) 
         gateway,
     };
     let mappings = MappingStore::open(db.pool(), root).await.unwrap();
-    SyncService::new(
-        PolicyStore::new(db.pool()),
-        SyncStore::new(db.pool()),
-        catalog,
-        Arc::new(mappings),
-    )
+    SyncService::new(catalog, Arc::new(mappings), SyncStore::new(db.pool()))
 }
 
 pub async fn scan(catalog: &CatalogService, sources: impl IntoIterator<Item = Uuid>) {

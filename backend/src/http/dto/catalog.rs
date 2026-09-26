@@ -3,7 +3,7 @@ use std::{
     num::NonZeroU32,
 };
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::{
@@ -13,6 +13,16 @@ use crate::{
     },
     storage::catalog as browse,
 };
+
+#[derive(
+    Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize, ToSchema,
+)]
+#[serde(rename_all = "snake_case")]
+#[schema(description = "A group of data to synchronize.")]
+pub(crate) enum Selection {
+    #[default]
+    Progress,
+}
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -174,6 +184,22 @@ pub(crate) struct Entry {
     pub item: Item,
     #[doc = "Whether the item has tracked children."]
     pub has_children: bool,
+}
+
+impl From<catalog::Selection> for Selection {
+    fn from(source: catalog::Selection) -> Self {
+        match source {
+            catalog::Selection::Progress => Self::Progress,
+        }
+    }
+}
+
+impl From<Selection> for catalog::Selection {
+    fn from(source: Selection) -> Self {
+        match source {
+            Selection::Progress => Self::Progress,
+        }
+    }
 }
 
 impl From<catalog::Item> for Item {
