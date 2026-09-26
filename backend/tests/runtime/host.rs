@@ -67,10 +67,13 @@ async fn external_host_starts_and_stops_cleanly() {
         request(&address, "GET", "/api/v1/providers", None).await,
         (200, json!([]))
     );
-    assert_eq!(
-        request(&address, "GET", "/api/v1/mappings/sources", None).await,
-        (200, json!([]))
-    );
+    let mappings = request(&address, "GET", "/api/v1/mappings/state", None).await;
+    assert_eq!(mappings.0, 200);
+    assert_eq!(mappings.1["records"], "0");
+    let page = request(&address, "GET", "/api/v1/mappings", None).await;
+    assert_eq!(page.0, 200);
+    assert_eq!(page.1["items"], json!([]));
+    assert_eq!(page.1["fingerprint"], mappings.1["fingerprint"]);
     let mutation = request(&address, "POST", "/api/v1/mappings/sources", None).await;
     assert_eq!(mutation.0, 400);
     assert_eq!(mutation.1["message"], "mapping request body is invalid");
@@ -97,11 +100,15 @@ async fn external_host_starts_and_stops_cleanly() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn independent_instances_keep_keys_separate_across_restart() {
+async fn independent_instances_keep_private_mappings_and_keys_separate_across_restart() {
     use std::os::unix::fs::PermissionsExt;
 
     let first_directory = tempdir().unwrap();
     let second_directory = tempdir().unwrap();
+    let first_record = "example.identities://title/tt0133093 <=> example.registry://movie/603";
+    let second_record = "example.identities://title/tt0133093 <=> example.registry://movie/604";
+    std::fs::write(first_directory.path().join("mappings.trk"), first_record).unwrap();
+    std::fs::write(second_directory.path().join("mappings.trk"), second_record).unwrap();
     let first_address = available_address();
     let first = host_command(first_directory.path(), &first_address)
         .spawn()
@@ -129,16 +136,41 @@ async fn independent_instances_keep_keys_separate_across_restart() {
         );
     }
 
+    let first_page = request(&first_address, "GET", "/api/v1/mappings", None).await;
+    let second_page = request(&second_address, "GET", "/api/v1/mappings", None).await;
+    assert_eq!(first_page.0, 200);
+    assert_eq!(second_page.0, 200);
+    assert_eq!(first_page.1["items"].as_array().unwrap().len(), 1);
+    assert_eq!(second_page.1["items"].as_array().unwrap().len(), 1);
+    assert_eq!(first_page.1["items"][0]["canonicalStatement"], first_record);
+    assert_eq!(
+        second_page.1["items"][0]["canonicalStatement"],
+        second_record
+    );
+    assert_ne!(first_page.1["fingerprint"], second_page.1["fingerprint"]);
+
     stop_host(first).await;
+    assert_eq!(
+        request(&second_address, "GET", "/api/v1/mappings", None).await,
+        second_page
+    );
     let restarted = host_command(first_directory.path(), &first_address)
         .spawn()
         .unwrap();
     wait_until_listening(&first_address).await;
     assert_eq!(
+        request(&first_address, "GET", "/api/v1/mappings", None).await,
+        first_page
+    );
+    assert_eq!(
         std::fs::read(first_directory.path().join("master.key")).unwrap(),
         first_key
     );
     stop_host(second).await;
+    assert_eq!(
+        request(&first_address, "GET", "/api/v1/mappings", None).await,
+        first_page
+    );
     stop_host(restarted).await;
 }
 
@@ -160,6 +192,11 @@ async fn external_database_survives_host_process_kill_and_recovery() {
         .to_url_lossy()
         .to_string();
     let directory = tempdir().unwrap();
+    std::fs::write(
+        directory.path().join("mappings.trk"),
+        "example.identities://title/tt0133093 <=> example.registry://movie/603",
+    )
+    .unwrap();
     let address = available_address();
     let mut child = host_command(directory.path(), &address)
         .env("TRAKKIN_APP_DATABASE_URL", &database_url)
@@ -170,18 +207,9 @@ async fn external_database_survives_host_process_kill_and_recovery() {
         status = child.wait() => panic!("external host exited before readiness: {status:?}"),
     }
 
-    let created = request(
-        &address,
-        "POST",
-        "/api/v1/mappings/sources",
-        Some(json!({
-            "displayName": "Fixture repository",
-            "repository": "https://127.0.0.1:1/mappings",
-            "branch": "main",
-        })),
-    )
-    .await;
-    assert_eq!(created.0, 201);
+    let page = request(&address, "GET", "/api/v1/mappings", None).await;
+    assert_eq!(page.0, 200);
+    assert_eq!(page.1["items"].as_array().unwrap().len(), 1);
     let key = std::fs::read(directory.path().join("master.key")).unwrap();
 
     child.start_kill().unwrap();
@@ -206,8 +234,10 @@ async fn external_database_survives_host_process_kill_and_recovery() {
         .spawn()
         .unwrap();
     wait_until_listening(&address).await;
-    let sources = request(&address, "GET", "/api/v1/mappings/sources", None).await;
-    assert_eq!(sources.1[0]["id"], created.1["id"]);
+    assert_eq!(
+        request(&address, "GET", "/api/v1/mappings", None).await,
+        page
+    );
     assert_eq!(
         std::fs::read(directory.path().join("master.key")).unwrap(),
         key
@@ -263,6 +293,8 @@ async fn user_managed_git_sources_fetch_without_a_browser() {
     })
     .await
     .expect("the background import publishes the commit");
+    let page = request(&address, "GET", "/api/v1/mappings", None).await;
+    assert_eq!(page.1["items"][0]["canonicalStatement"], record);
     assert_eq!(source["displayName"], "Fixture repository");
     assert_eq!(source["branch"], "main");
     assert_eq!(source["error"], json!(null));

@@ -262,9 +262,10 @@ fn status(code: ApplicationErrorCode) -> StatusCode {
         ApplicationErrorCode::ConnectionBusy
         | ApplicationErrorCode::ConnectionUnavailable
         | ApplicationErrorCode::CatalogCursorExpired => StatusCode::CONFLICT,
-        ApplicationErrorCode::SynchronizationChanged | ApplicationErrorCode::ProviderConflict => {
+        ApplicationErrorCode::SynchronizationChanged | ApplicationErrorCode::MappingsChanged => {
             StatusCode::CONFLICT
         }
+        ApplicationErrorCode::ProviderConflict => StatusCode::CONFLICT,
         ApplicationErrorCode::InvalidMappingData
         | ApplicationErrorCode::ProviderAuthenticationFailed
         | ApplicationErrorCode::ProviderAuthorizationFailed

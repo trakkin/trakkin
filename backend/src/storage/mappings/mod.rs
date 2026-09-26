@@ -4,6 +4,7 @@ mod local;
 mod neighborhood;
 mod origins;
 mod projection;
+mod query;
 mod records;
 mod resolution;
 mod sources;
@@ -14,10 +15,13 @@ pub use resolution::ContentMappings;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
-use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use sqlx::{FromRow, PgConnection, PgPool, Postgres, Transaction};
 use trakkin_mappings_language::EVALUATION_REVISION;
 
-use crate::error::{ApplicationError, ApplicationErrorCode};
+use crate::{
+    error::{ApplicationError, ApplicationErrorCode},
+    models::mappings::{MappingPage, MappingStateSnapshot, QueryMappings},
+};
 use git::GitCache;
 use resolution::Component;
 
@@ -30,6 +34,16 @@ pub struct MappingStore {
     pool: PgPool,
     git: GitCache,
     local: PathBuf,
+}
+
+#[derive(serde::Serialize, FromRow)]
+struct SourceConfiguration {
+    id: String,
+    priority: i64,
+    display_name: String,
+    repository: Option<String>,
+    branch: Option<String>,
+    revision: Option<String>,
 }
 
 impl MappingStore {
@@ -48,13 +62,27 @@ impl MappingStore {
         .map_err(database_error)?;
         if !current {
             let mut transaction = store.begin_write().await?;
-            for (source, _) in load_priorities(&mut transaction).await? {
-                origins::rebuild(&mut transaction, &source).await?;
+            for source in load_configuration(&mut transaction).await? {
+                origins::rebuild(&mut transaction, &source.id).await?;
             }
             store.commit_write(transaction).await?;
         }
         store.refresh_local().await?;
         Ok(store)
+    }
+
+    pub async fn state(&self) -> Result<MappingStateSnapshot, ApplicationError> {
+        let mut transaction = self.begin_read().await?;
+        let state = projection::state(&mut transaction).await?;
+        transaction.commit().await.map_err(database_error)?;
+        Ok(state)
+    }
+
+    pub async fn query(&self, query: QueryMappings) -> Result<MappingPage, ApplicationError> {
+        let mut transaction = self.begin_read().await?;
+        let page = query::page(&mut transaction, query).await?;
+        transaction.commit().await.map_err(database_error)?;
+        Ok(page)
     }
 
     pub async fn resolve_content(
@@ -85,10 +113,14 @@ impl MappingStore {
         mut transaction: Transaction<'_, Postgres>,
     ) -> Result<(), ApplicationError> {
         projection::refresh(&mut transaction).await?;
-        let priorities = load_priorities(&mut transaction).await?;
+        let configuration = load_configuration(&mut transaction).await?;
         let meaning = projection::semantic_revision(&mut transaction).await?;
+        let policies = configuration
+            .iter()
+            .map(|source| (&source.id, source.priority))
+            .collect::<Vec<_>>();
         let revision = sha256(
-            &serde_json::to_vec(&(FORMAT, EVALUATION_REVISION, priorities, meaning))
+            &serde_json::to_vec(&(FORMAT, EVALUATION_REVISION, policies, meaning))
                 .map_err(json_error)?,
         );
         sqlx::query(
@@ -118,13 +150,25 @@ async fn lock_write(connection: &mut PgConnection) -> Result<(), ApplicationErro
     Ok(())
 }
 
-async fn load_priorities(
+async fn load_configuration(
     connection: &mut PgConnection,
-) -> Result<Vec<(String, i64)>, ApplicationError> {
-    sqlx::query_as("SELECT id, priority FROM mapping_sources ORDER BY id")
-        .fetch_all(connection)
-        .await
-        .map_err(database_error)
+) -> Result<Vec<SourceConfiguration>, ApplicationError> {
+    sqlx::query_as(
+        r#"
+SELECT
+    id,
+    priority,
+    display_name,
+    repository,
+    branch,
+    revision
+FROM mapping_sources
+ORDER BY id
+"#,
+    )
+    .fetch_all(connection)
+    .await
+    .map_err(database_error)
 }
 
 fn sha256(bytes: &[u8]) -> String {
@@ -136,9 +180,26 @@ fn json_error(error: serde_json::Error) -> ApplicationError {
 }
 
 fn database_error(error: sqlx::Error) -> ApplicationError {
+    if error
+        .as_database_error()
+        .and_then(|error| error.code())
+        .is_some_and(|code| code == "40001")
+    {
+        return ApplicationError::new(
+            ApplicationErrorCode::MappingsChanged,
+            "Mapping or native catalog context changed; refresh before retrying",
+        );
+    }
     ApplicationError::internal(format!("Mapping storage failed: {error}"))
 }
 
 fn invalid_request(message: &str) -> ApplicationError {
     ApplicationError::new(ApplicationErrorCode::InvalidRequest, message)
+}
+
+fn escape_like(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
 }

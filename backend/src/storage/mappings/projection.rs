@@ -1,6 +1,46 @@
 use sqlx::PgConnection;
 
-use super::{ApplicationError, MAXIMUM_BATCH, database_error};
+use super::{MAXIMUM_BATCH, database_error, json_error, load_configuration, sha256};
+use crate::{
+    error::{ApplicationError, ApplicationErrorCode},
+    models::mappings::MappingStateSnapshot,
+};
+
+impl MappingStateSnapshot {
+    pub(super) fn check_fingerprint(&self, expected: Option<&str>) -> Result<(), ApplicationError> {
+        if expected.is_some_and(|expected| expected != self.fingerprint) {
+            return Err(ApplicationError::new(
+                ApplicationErrorCode::MappingsChanged,
+                "Mapping records changed; refresh before continuing",
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub(super) async fn state(
+    connection: &mut PgConnection,
+) -> Result<MappingStateSnapshot, ApplicationError> {
+    let configuration = load_configuration(connection).await?;
+    let fingerprint =
+        sha256(&serde_json::to_vec(&(super::FORMAT, configuration)).map_err(json_error)?);
+    let (records, evaluation_revision): (i64, String) = sqlx::query_as(
+        r#"
+SELECT
+    (SELECT count(*) FROM mapping_claims) AS records,
+    revision
+FROM mapping_evaluation
+"#,
+    )
+    .fetch_one(connection)
+    .await
+    .map_err(database_error)?;
+    Ok(MappingStateSnapshot {
+        fingerprint,
+        evaluation_revision,
+        records: records as u64,
+    })
+}
 
 async fn select_claims(
     connection: &mut PgConnection,

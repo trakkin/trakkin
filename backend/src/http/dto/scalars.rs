@@ -3,39 +3,54 @@ use std::{fmt, str::FromStr};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use utoipa::{PartialSchema, ToSchema, openapi::schema::ObjectBuilder};
 
-const SIGNED_64: &str =
-    "Canonical base-10 integer string from -9223372036854775808 to 9223372036854775807.";
+macro_rules! decimal_integer {
+    ($name:ident, $integer:ty, $pattern:literal, $description:literal) => {
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub struct $name(pub $integer);
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Signed64(pub i64);
-
-impl Serialize for Signed64 {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(&self.0)
-    }
-}
-
-impl<'de> Deserialize<'de> for Signed64 {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let text = String::deserialize(deserializer)?;
-        match i64::from_str(&text) {
-            Ok(value) if value.to_string() == text => Ok(Self(value)),
-            _ => Err(de::Error::custom(SIGNED_64)),
+        impl Serialize for $name {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.collect_str(&self.0)
+            }
         }
-    }
+
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let text = String::deserialize(deserializer)?;
+                match <$integer>::from_str(&text) {
+                    Ok(value) if value.to_string() == text => Ok(Self(value)),
+                    _ => Err(de::Error::custom($description)),
+                }
+            }
+        }
+
+        impl PartialSchema for $name {
+            fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+                ObjectBuilder::new()
+                    .schema_type(utoipa::openapi::schema::Type::String)
+                    .pattern(Some($pattern))
+                    .description(Some($description))
+                    .into()
+            }
+        }
+
+        impl ToSchema for $name {}
+    };
 }
 
-impl PartialSchema for Signed64 {
-    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
-        ObjectBuilder::new()
-            .schema_type(utoipa::openapi::schema::Type::String)
-            .pattern(Some("^(0|-?[1-9][0-9]{0,18})$"))
-            .description(Some(SIGNED_64))
-            .into()
-    }
-}
+decimal_integer!(
+    Signed64,
+    i64,
+    "^(0|-?[1-9][0-9]{0,18})$",
+    "Canonical base-10 integer string from -9223372036854775808 to 9223372036854775807."
+);
 
-impl ToSchema for Signed64 {}
+decimal_integer!(
+    Unsigned64,
+    u64,
+    "^(0|[1-9][0-9]{0,19})$",
+    "Canonical base-10 integer string from 0 to 18446744073709551615."
+);
 
 #[derive(Clone, Eq, PartialEq)]
 pub struct HexBytes(pub Vec<u8>);
@@ -93,6 +108,16 @@ mod tests {
             assert_eq!(to_value(Signed64(value)).unwrap(), json!(encoded));
             assert_eq!(from_value::<Signed64>(json!(encoded)).unwrap().0, value);
         }
+        assert_eq!(
+            to_value(Unsigned64(u64::MAX)).unwrap(),
+            json!("18446744073709551615")
+        );
+        assert_eq!(
+            from_value::<Unsigned64>(json!("18446744073709551615"))
+                .unwrap()
+                .0,
+            u64::MAX
+        );
         for invalid in [
             json!(0),
             json!("-0"),
@@ -103,6 +128,9 @@ mod tests {
             json!("-9223372036854775809"),
         ] {
             assert!(from_value::<Signed64>(invalid).is_err());
+        }
+        for invalid in [json!(0), json!("-1"), json!("18446744073709551616")] {
+            assert!(from_value::<Unsigned64>(invalid).is_err());
         }
     }
 

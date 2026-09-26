@@ -51,7 +51,10 @@ pub(super) async fn prepare(connection: &mut PgConnection) -> Result<(), Applica
         "CREATE TEMP TABLE IF NOT EXISTS staged_origins (
     claim_id TEXT PRIMARY KEY,
     record_revision TEXT NOT NULL,
+    canonical_statement TEXT NOT NULL,
     canonical_record TEXT NOT NULL,
+    operator TEXT NOT NULL,
+    metadata TEXT [] NOT NULL,
     semantic_revision TEXT NOT NULL,
     endpoints TEXT [] NOT NULL
 ) ON COMMIT DROP
@@ -172,20 +175,29 @@ ON CONFLICT DO NOTHING
         source_id,
         claim_id,
         record_revision,
+        canonical_statement,
         canonical_record,
+        operator,
+        metadata,
         semantic_revision
     )
     SELECT
         $1,
         claim_id,
         record_revision,
+        canonical_statement,
         canonical_record,
+        operator,
+        metadata,
         semantic_revision
     FROM staged_origins
     ORDER BY claim_id
     ON CONFLICT (source_id, claim_id) DO UPDATE SET
         record_revision = excluded.record_revision,
+        canonical_statement = excluded.canonical_statement,
         canonical_record = excluded.canonical_record,
+        operator = excluded.operator,
+        metadata = excluded.metadata,
         semantic_revision = excluded.semantic_revision
     WHERE (
         mapping_origins.record_revision,

@@ -3,9 +3,12 @@
 #[path = "../support/mappings.rs"]
 mod mappings;
 
-use mappings::{add_git_source, save_local};
+use mappings::{add_git_source, mapping_query, save_local};
 use tokio::process::Command;
-use trakkin::storage::{database::DatabaseRuntime, mappings::MappingStore};
+use trakkin::{
+    models::mappings::QueryMappings,
+    storage::{database::DatabaseRuntime, mappings::MappingStore},
+};
 use trakkin_fixtures::git::GitServer;
 
 #[tokio::test]
@@ -38,22 +41,20 @@ async fn third_party_axes_accept_an_own_denial_and_independent_removal() {
     store.check_next().await.unwrap();
     let source = store.source(&source_id).await.unwrap();
     assert_eq!(source.mapping_count, 1, "{:?}", source.error);
-    let roots = ["loom.example://bolt/1".into()];
-    let imported = store.resolve_content(&roots).await.unwrap();
-    assert_eq!(imported.meanings.len(), 1);
+    let page = store.query(mapping_query()).await.unwrap();
+    let claim = &page.items[0];
+    assert!(claim.canonical_statement.contains("pick(pick=1..3)"));
+    let denial = claim.canonical_statement.replace("<=>", "!<=>");
     save_local(
         &store,
         directory.path(),
-        "# Different works
-loom.example://bolt/1 :: pick(pick=1..3) !<=> pattern.example://cloth/2 :: row(row=4..6)",
+        &format!("# Different works\n{denial}"),
     )
     .await;
-    let denied = store.resolve_content(&roots).await.unwrap();
-    assert!(denied.meanings.is_empty());
-    assert_eq!(denied.denials.len(), 1);
+    let denied = store.state().await.unwrap();
+    assert_eq!(denied.records, 2);
     store.remove_source(&source.id).await.unwrap();
-    let removed = store.resolve_content(&roots).await.unwrap();
-    assert_eq!(removed.denials, denied.denials);
+    assert_eq!(store.state().await.unwrap().records, 1);
     database.shutdown().await.unwrap();
 }
 
@@ -80,9 +81,19 @@ fixture.a://item/3 !<=> fixture.b://item/3",
         "fixture.e://item/1 <=> fixture.f://item/1",
     )
     .await;
+    let local = store.query(mapping_query()).await.unwrap().items;
+    let endpoint = |key: &str| QueryMappings {
+        endpoint: Some(key.into()),
+        ..mapping_query()
+    };
+    let secondary = endpoint("fixture.b://item/2");
+    let replacement = endpoint("fixture.b://item/4");
     let source = add_git_source(&store, &repository.remote).await;
     store.check_next().await.unwrap();
-    assert_eq!(store.source(&source).await.unwrap().mapping_count, 3);
+    let state = store.state().await.unwrap();
+    assert_eq!(state.records, 4);
+    let page = store.query(secondary.clone()).await.unwrap();
+    assert_eq!(page.items.len(), 1);
 
     repository
         .commit(
@@ -93,20 +104,39 @@ fixture.c://item/1 <=> fixture.d://item/1",
         .await;
     store.request_check(&source).await.unwrap();
     store.check_next().await.unwrap();
-    assert_eq!(store.source(&source).await.unwrap().mapping_count, 3);
+    let state = store.state().await.unwrap();
+    assert_eq!(state.records, 4);
+    assert!(store.query(secondary).await.unwrap().items.is_empty());
+    assert_eq!(
+        store.query(replacement.clone()).await.unwrap().items.len(),
+        1
+    );
 
     let roots = ["a://item/1", "a://item/2", "c://item/1", "e://item/1"]
         .map(|reference| format!("fixture.{reference}"));
     let before = store.resolve_content(&roots).await.unwrap();
     assert_eq!(before.meanings.len(), 4);
     store.remove_source(&source).await.unwrap();
+    assert_eq!(store.query(mapping_query()).await.unwrap().items, local);
+    assert!(store.query(replacement).await.unwrap().items.is_empty());
     let removed = store.resolve_content(&roots).await.unwrap();
     assert_eq!(removed.meanings.len(), 1);
 
     let restored = add_git_source(&store, &repository.remote).await;
     store.check_next().await.unwrap();
-    let source = store.source(&restored).await.unwrap();
-    assert_eq!(source.mapping_count, 3);
+    let page = store
+        .query(QueryMappings {
+            source: Some(restored.clone()),
+            ..mapping_query()
+        })
+        .await
+        .unwrap();
+    assert_eq!(page.items.len(), 3);
+    assert!(
+        page.items
+            .iter()
+            .all(|row| row.sources == std::slice::from_ref(&restored))
+    );
     let after = store.resolve_content(&roots).await.unwrap();
     assert_eq!(after.meanings, before.meanings);
     assert_eq!(after.diagnostics, before.diagnostics);

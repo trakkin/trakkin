@@ -234,7 +234,7 @@ async fn resolves_private_structural_addresses_and_writes_the_reviewed_change_on
     )
     .unwrap();
     mappings.refresh_local().await.unwrap();
-    let saved = mappings.resolve_content(&[]).await.unwrap().revision;
+    let saved = mappings.state().await.unwrap();
 
     let policy = service
         .save_policy(
@@ -320,7 +320,10 @@ async fn resolves_private_structural_addresses_and_writes_the_reviewed_change_on
         extended.writes[0].document.fields[0].value,
         ItemValue::Count(6)
     );
-    assert_eq!(mappings.resolve_content(&[]).await.unwrap().revision, saved);
+    assert_eq!(
+        mappings.state().await.unwrap().evaluation_revision,
+        saved.evaluation_revision
+    );
 
     database.shutdown().await.unwrap();
 }

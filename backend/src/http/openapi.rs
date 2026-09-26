@@ -11,7 +11,10 @@ use crate::{
                 ConnectionSourceResponse, CreateConnectionRequest, ReconfigureConnectionRequest,
                 RenameConnectionRequest,
             },
-            mappings::{AddMappingSourceRequest, MappingSourceResponse},
+            mappings::{
+                AddMappingSourceRequest, MappingOperator, MappingPage, MappingResult,
+                MappingSourceResponse, MappingStateResponse,
+            },
             providers::ProviderResponse,
             sources::TermResponse,
             value::ScalarValueDto,
@@ -39,10 +42,12 @@ use crate::{
         connections::inspect_connection,
         connections::start_source_discovery,
         connections::get_source_discovery,
+        mappings::mapping_state,
         mappings::list_mapping_sources,
         mappings::add_mapping_source,
         mappings::remove_mapping_source,
         mappings::check_mapping_source,
+        mappings::query_mappings,
         providers::list_providers,
         sources::get_catalog,
         sources::get_item,
@@ -79,8 +84,12 @@ use crate::{
         AdapterConfigurationFieldResponse,
         AdapterConfigurationOptionResponse,
         RetryAfterResponse,
+        MappingStateResponse,
         MappingSourceResponse,
         AddMappingSourceRequest,
+        MappingResult,
+        MappingPage,
+        MappingOperator,
         ProviderResponse,
         TermResponse,
         ConnectionDiscovery
@@ -148,7 +157,7 @@ mod tests {
     fn documents_exact_scalar_encodings() {
         let document = serde_json::to_value(super::openapi()).unwrap();
         let schemas = &document["components"]["schemas"];
-        for name in ["Signed64", "HexBytes"] {
+        for name in ["Signed64", "Unsigned64", "HexBytes"] {
             assert_eq!(schemas[name]["type"], "string");
             assert!(schemas[name]["pattern"].is_string());
         }

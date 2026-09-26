@@ -19,6 +19,7 @@ pub enum ApplicationErrorCode {
     ProviderUnsupported,
     InvalidProviderData,
     ProviderInternal,
+    MappingsChanged,
     SynchronizationChanged,
     InvalidMappingData,
     Internal,
@@ -85,6 +86,7 @@ impl ApplicationErrorCode {
             Self::InvalidProviderData => "invalid_provider_data",
             Self::ProviderInternal => "provider_internal_error",
             Self::SynchronizationChanged => "synchronization_changed",
+            Self::MappingsChanged => "mappings_changed",
             Self::InvalidMappingData => "invalid_mapping_data",
             Self::Internal => "internal_error",
         }

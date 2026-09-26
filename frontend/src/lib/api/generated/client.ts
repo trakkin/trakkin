@@ -304,6 +304,30 @@ export interface ErrorResponse {
   retry?: null | RetryAdviceResponse;
 }
 
+export type MappingOperator = (typeof MappingOperator)[keyof typeof MappingOperator];
+
+export const MappingOperator = {
+  equivalence: "equivalence",
+  implication: "implication",
+} as const;
+
+export interface MappingResult {
+  canonicalStatement: string;
+  claimId: string;
+  inCatalog: boolean;
+  left: string;
+  metadata: string[];
+  operator: string;
+  right: string;
+  sources: string[];
+}
+
+export interface MappingPage {
+  fingerprint: string;
+  items: MappingResult[];
+  nextCursor?: string | null;
+}
+
 export interface MappingSourceResponse {
   branch: string;
   checkedAt?: string | null;
@@ -313,6 +337,13 @@ export interface MappingSourceResponse {
   mappingCount: number;
   repository: string;
   revision?: string | null;
+}
+
+export type Unsigned64 = string;
+
+export interface MappingStateResponse {
+  fingerprint: string;
+  records: Unsigned64;
 }
 
 export interface MutationContract {
@@ -532,6 +563,17 @@ export interface WritesPage {
   writes: WriteDetail[];
 }
 
+export type QueryMappingsParams = {
+  expectedFingerprint?: string;
+  source?: string;
+  search?: string;
+  operator?: MappingOperator;
+  endpoint?: string;
+  catalogOnly?: boolean;
+  limit?: number;
+  cursor?: string;
+};
+
 export type GetCatalogParams = {
   parent?: string;
   search?: string;
@@ -721,6 +763,30 @@ export const listConnectionSources = async (
   });
 };
 
+export const getQueryMappingsUrl = (params?: QueryMappingsParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/mappings?${stringifiedParams}` : `/api/v1/mappings`;
+};
+
+export const queryMappings = async (
+  params?: QueryMappingsParams,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<MappingPage> => {
+  return generatedFetch<MappingPage>(getQueryMappingsUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
 export const getListMappingSourcesUrl = () => {
   return `/api/v1/mappings/sources`;
 };
@@ -783,6 +849,17 @@ export const checkMappingSource = (sourceId: string, options?: Parameters<typeof
   return generatedEmptyFetch<void>(getCheckMappingSourceUrl(sourceId), {
     ...options,
     method: "POST",
+  });
+};
+
+export const getMappingStateUrl = () => {
+  return `/api/v1/mappings/state`;
+};
+
+export const mappingState = async (options?: Parameters<typeof generatedFetch>[1]): Promise<MappingStateResponse> => {
+  return generatedFetch<MappingStateResponse>(getMappingStateUrl(), {
+    ...options,
+    method: "GET",
   });
 };
 

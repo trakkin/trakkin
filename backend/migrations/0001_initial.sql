@@ -1,3 +1,5 @@
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
 CREATE TABLE connections (
     id UUID PRIMARY KEY,
     provider_id TEXT NOT NULL CHECK (provider_id <> ''),
@@ -157,12 +159,18 @@ CREATE TABLE mapping_origins (
     source_id TEXT NOT NULL REFERENCES mapping_sources (id) ON DELETE CASCADE,
     claim_id TEXT NOT NULL,
     record_revision TEXT NOT NULL,
+    canonical_statement TEXT NOT NULL,
     canonical_record TEXT NOT NULL,
+    operator TEXT NOT NULL,
+    metadata TEXT [] NOT NULL,
     semantic_revision TEXT NOT NULL,
     PRIMARY KEY (source_id, claim_id)
 );
 
 CREATE INDEX mapping_origins_claim_idx ON mapping_origins (claim_id, source_id);
+
+CREATE INDEX mapping_origins_search_idx ON mapping_origins
+USING gin (canonical_record gin_trgm_ops);
 
 CREATE TABLE mapping_invalidations (
     claim_id TEXT PRIMARY KEY
@@ -199,6 +207,9 @@ CREATE TABLE mapping_claims (
 CREATE INDEX mapping_claims_source_idx ON mapping_claims (source_id, claim_id);
 CREATE INDEX mapping_endpoints_claim_idx ON mapping_endpoints (
     claim_id, source_id, reference_hash
+);
+CREATE INDEX mapping_origins_operator_idx ON mapping_origins (
+    operator, claim_id, source_id
 );
 
 CREATE TABLE catalog_scans (
