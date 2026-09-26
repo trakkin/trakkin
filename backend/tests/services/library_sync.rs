@@ -22,6 +22,7 @@ use trakkin::{
             CapabilityProfile, ContentAddress, Extent, Field, FieldProfile, FieldValue, Item,
             ItemValue, Profile, State,
         },
+        schedule::Schedule,
         sync::ReviewDecision,
     },
     services::sync::{PolicyDraft, ProgressCounting, Resolver, Selected, Selection, SyncRequest},
@@ -241,8 +242,9 @@ async fn resolves_private_structural_addresses_and_writes_the_reviewed_change_on
             None,
             PolicyDraft {
                 name: "Merge fixture".into(),
+                enabled: true,
                 review: true,
-                interval_minutes: None,
+                schedule: Schedule::Manual,
                 request: request(),
             },
         )

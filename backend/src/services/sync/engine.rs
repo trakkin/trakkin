@@ -41,12 +41,9 @@ impl SyncService {
         if draft.name.trim().is_empty() || draft.name.len() > 160 {
             return Err(invalid("policy name must contain between 1 and 160 bytes"));
         }
-        if draft.interval_minutes.is_some_and(|minutes| minutes < 1) {
-            return Err(invalid("the interval is too short"));
-        }
         let mut destinations: BTreeSet<_> = draft.request.destinations.iter().copied().collect();
         for policy in self.store.policies().await? {
-            if existing.is_none_or(|(id, _)| policy.id != id) {
+            if policy.draft.enabled && existing.is_none_or(|(id, _)| policy.id != id) {
                 destinations.extend(policy.draft.request.destinations);
             }
         }

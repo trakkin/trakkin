@@ -52,6 +52,7 @@ path = "tests/services/sync_queues.rs"
 axum = "0.8.9"
 chacha20poly1305 = "0.11.0"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+croner = { version = "4.0.0", default-features = false, features = ["chrono"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["async-await", "async-await-macro", "std"] }
 getrandom = "0.4.3"
 hex = "0.4.3"

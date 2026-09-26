@@ -16,7 +16,7 @@ use uuid::Uuid;
 use super::catalog;
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
-    models::sync::ProposedWrite,
+    models::{schedule::ScheduleError, sync::ProposedWrite},
 };
 
 #[derive(Clone)]
@@ -30,6 +30,8 @@ pub enum Error {
     Random(#[from] getrandom::Error),
     #[error("{0}")]
     Invalid(String),
+    #[error(transparent)]
+    Schedule(#[from] ScheduleError),
     #[error("the policy or run changed")]
     Changed,
 }
@@ -121,6 +123,13 @@ impl From<Error> for ApplicationError {
         match error {
             Error::Random(error) => error.into(),
             Error::Invalid(message) => Self::new(ApplicationErrorCode::InvalidRequest, message),
+            Error::Schedule(error) => Self::field(
+                ApplicationErrorCode::InvalidField,
+                "Check the schedule",
+                "schedule.expression",
+                "invalid_cron",
+                error.to_string(),
+            ),
             Error::Changed => Self::new(
                 ApplicationErrorCode::SynchronizationChanged,
                 error.to_string(),

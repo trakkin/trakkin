@@ -1,5 +1,6 @@
 use serde::Serialize;
 use sqlx::{FromRow, PgConnection, types::Json};
+use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -39,7 +40,7 @@ impl SyncStore {
         let mut tx = self.0.begin().await?;
         let policy = sqlx::query_as(
             r#"
-SELECT id, revision, name, review, interval_minutes, request
+SELECT id, revision, name, enabled, review, schedule, request
 FROM sync_policies
 WHERE id = $1
 FOR UPDATE
@@ -56,13 +57,15 @@ FOR UPDATE
 
     pub async fn queue_due(&self) -> Result<bool, Error> {
         let mut tx = self.0.begin().await?;
+        let now = OffsetDateTime::now_utc();
         let due: Option<Policy> = sqlx::query_as(
             r#"
 SELECT
-    p.id, p.revision, p.name, p.review, p.interval_minutes, p.request
+    p.id, p.revision, p.name, p.enabled, p.review,
+    p.schedule, p.request, p.next_run_at
 FROM sync_policies p
 WHERE
-    p.next_run_at <= current_timestamp
+    p.enabled AND p.next_run_at <= $1
     AND NOT EXISTS (
         SELECT 1
         FROM sync_runs r
@@ -77,20 +80,21 @@ FOR UPDATE OF p SKIP LOCKED
 LIMIT 1
 "#,
         )
+        .bind(now)
         .fetch_optional(&mut *tx)
         .await?;
         let Some(policy) = due else { return Ok(false) };
+        let next = policy
+            .draft
+            .schedule
+            .next(now)
+            .map_err(|error| Error::Invalid(error.to_string()))?;
         enqueue(&mut tx, &policy, RunTrigger::Schedule).await?;
-        sqlx::query(
-            r#"
-UPDATE sync_policies
-SET next_run_at = current_timestamp + make_interval(mins => interval_minutes)
-WHERE id = $1
-"#,
-        )
-        .bind(policy.id)
-        .execute(&mut *tx)
-        .await?;
+        sqlx::query("UPDATE sync_policies SET next_run_at = $2 WHERE id = $1")
+            .bind(policy.id)
+            .bind(next)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok(true)
     }

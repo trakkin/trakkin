@@ -1,7 +1,7 @@
 <script lang="ts">
 import type { Policy } from "$/lib/api/generated/client";
 import type { SourceDirectory } from "$/lib/api/source-directory";
-import { countLabel, formatInstant } from "$/lib/presentation/format";
+import { formatInstant } from "$/lib/presentation/format";
 import { selections } from "$/lib/presentation/policy";
 import { resolve } from "$app/paths";
 import { ArrowRight, Clock3, GitMerge, Pencil, Play, Plus, Trash } from "@lucide/svelte";
@@ -60,11 +60,8 @@ function describe(ids: string[]) {
           <h3 class="min-w-0 wrap-anywhere font-semibold">{policy.draft.name}</h3>
           <Chip
             size="inline"
-            tone={policy.draft.intervalMinutes ? "success" : "neutral"}
-            status
-            >{policy.draft.intervalMinutes
-              ? `Every ${countLabel(policy.draft.intervalMinutes, "minute")}`
-              : "On demand"}</Chip
+            tone={policy.draft.enabled ? "success" : "neutral"}
+            status>{policy.draft.enabled ? "Enabled" : "On demand"}</Chip
           >
           {#if policy.draft.review}<Chip
               size="inline"

@@ -2,6 +2,7 @@ use super::fixtures::{A, B, TRACKER};
 use crate::{
     models::{
         catalog::Field,
+        schedule::Schedule,
         sync::{PolicyDraft, routes},
     },
     services::sync::{ProgressCounting, SyncRequest, policy, validate_routes},
@@ -11,8 +12,9 @@ use crate::{
 fn unattended_progress_cannot_reuse_a_lossy_prefix_in_either_order() {
     let draft = |source, destination, counting, review| PolicyDraft {
         name: "test".into(),
+        enabled: true,
         review,
-        interval_minutes: None,
+        schedule: Schedule::Manual,
         request: SyncRequest {
             sources: vec![source],
             destinations: vec![destination],
@@ -56,10 +58,10 @@ fn policies_allow_chains_but_reject_cycles_and_aliases() {
     };
     let forward = request(A, B);
     let chain = request(B, TRACKER);
-    assert!(validate_routes([&forward, &chain], Some).is_ok());
+    assert!(validate_routes([(&forward, true), (&chain, true)], Some).is_ok());
     let return_progress = request(B, A);
-    assert!(validate_routes([&forward, &return_progress], Some).is_err());
+    assert!(validate_routes([(&forward, true), (&return_progress, true)], Some).is_err());
     let competing = request(TRACKER, B);
-    assert!(validate_routes([&forward, &competing], Some).is_err());
-    assert!(validate_routes([&forward], |_| Some(A)).is_err());
+    assert!(validate_routes([(&forward, true), (&competing, true)], Some).is_err());
+    assert!(validate_routes([(&forward, true)], |_| Some(A)).is_err());
 }

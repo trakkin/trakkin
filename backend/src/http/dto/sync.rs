@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use super::catalog::{FieldValue, ProgressCounter, Selection};
 use crate::{
-    models::{catalog::Field, sync},
+    models::{catalog::Field, schedule, sync},
     storage::sync::{self as runs, Run, WriteStatus},
 };
 
@@ -92,10 +92,11 @@ pub(crate) struct ProposedWrite {
 pub(crate) struct PolicyDraft {
     #[doc = "A nonblank name of at most 160 UTF-8 bytes."]
     pub name: String,
+    #[doc = "Allow Trakkin to start runs on the configured timer."]
+    pub enabled: bool,
     #[doc = "Require approval before delivery."]
     pub review: bool,
-    #[doc = "Minutes between two runs. Leave it out to run by hand only."]
-    pub interval_minutes: Option<i32>,
+    pub schedule: Schedule,
     pub request: SyncRequest,
 }
 
@@ -130,6 +131,25 @@ pub(crate) enum Resolver {
 pub(crate) struct Selected {
     pub data: Selection,
     pub resolver: Resolver,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize, ToSchema)]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[schema(
+    description = "`manual` sets no timer. For `cron`, use five fields in UTC: minute, hour, day of month, month and day of week.",
+    examples(json!({"kind": "cron", "expression": "0 6 * * 1-5"}))
+)]
+pub(crate) enum Schedule {
+    #[default]
+    Manual,
+    Cron {
+        expression: String,
+    },
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -254,8 +274,9 @@ impl From<sync::PolicyDraft> for PolicyDraft {
     fn from(source: sync::PolicyDraft) -> Self {
         Self {
             name: source.name,
+            enabled: source.enabled,
             review: source.review,
-            interval_minutes: source.interval_minutes,
+            schedule: source.schedule.into(),
             request: source.request.into(),
         }
     }
@@ -265,8 +286,9 @@ impl From<PolicyDraft> for sync::PolicyDraft {
     fn from(source: PolicyDraft) -> Self {
         Self {
             name: source.name,
+            enabled: source.enabled,
             review: source.review,
-            interval_minutes: source.interval_minutes,
+            schedule: source.schedule.into(),
             request: source.request.into(),
         }
     }
@@ -319,6 +341,24 @@ impl From<Selected> for sync::Selected {
         Self {
             data: source.data.into(),
             resolver: source.resolver.into(),
+        }
+    }
+}
+
+impl From<schedule::Schedule> for Schedule {
+    fn from(source: schedule::Schedule) -> Self {
+        match source {
+            schedule::Schedule::Manual => Self::Manual,
+            schedule::Schedule::Cron { expression } => Self::Cron { expression },
+        }
+    }
+}
+
+impl From<Schedule> for schedule::Schedule {
+    fn from(source: Schedule) -> Self {
+        match source {
+            Schedule::Manual => Self::Manual,
+            Schedule::Cron { expression } => Self::Cron { expression },
         }
     }
 }

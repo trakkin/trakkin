@@ -32,7 +32,7 @@ pub struct ErrorResponse {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[schema(description = "A validation problem with one request field.")]
 pub struct FieldProblemResponse {
-    #[doc = "Field path in the request, for example `request.sources`."]
+    #[doc = "Field path in the request, for example `schedule.expression`."]
     pub path: String,
     #[doc = "Machine-readable reason for rejecting the field."]
     pub code: String,

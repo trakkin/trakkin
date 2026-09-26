@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use sqlx::{FromRow, PgConnection, types::Json};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{Error, SyncStore};
@@ -20,7 +21,7 @@ impl SyncStore {
         Ok(sqlx::query_as(
             r#"
 SELECT
-    id, revision, name, review, interval_minutes, request, next_run_at
+    id, revision, name, enabled, review, schedule, request, next_run_at
 FROM sync_policies
 ORDER BY LOWER(name), id
 "#,
@@ -33,7 +34,7 @@ ORDER BY LOWER(name), id
         sqlx::query_as(
             r#"
 SELECT
-    id, revision, name, review, interval_minutes, request, next_run_at
+    id, revision, name, enabled, review, schedule, request, next_run_at
 FROM sync_policies
 WHERE id = $1
 "#,
@@ -50,55 +51,62 @@ WHERE id = $1
         draft: PolicyDraft,
         profiles: &BTreeMap<Uuid, Profile>,
     ) -> Result<Policy, Error> {
+        let now = OffsetDateTime::now_utc();
+        let next = draft.schedule.next(now)?.filter(|_| draft.enabled);
         let mut tx = self.0.begin().await?;
         sqlx::query("SELECT pg_advisory_xact_lock(34122)")
             .execute(&mut *tx)
             .await?;
         check_routes(&mut tx, existing.map(|entry| entry.0), &draft).await?;
         crate::models::sync::validate_support(&draft, profiles).map_err(Error::Invalid)?;
-        let (id, revision, next_run_at): (Uuid, i64, _) = if let Some((id, revision)) = existing {
-            sqlx::query_as(
+        let (id, revision) = if let Some((id, revision)) = existing {
+            let revision = sqlx::query_scalar(
                 r#"
 UPDATE sync_policies
 SET
     revision = revision + 1,
     name = $3,
-    review = $4,
-    interval_minutes = $5,
-    request = $6,
-    next_run_at = current_timestamp + make_interval(mins => $5)
+    enabled = $4,
+    review = $5,
+    schedule = $6,
+    request = $7,
+    next_run_at = $8
 WHERE id = $1 AND revision = $2
-RETURNING id, revision, next_run_at
+RETURNING revision
 "#,
             )
             .bind(id)
             .bind(revision)
             .bind(&draft.name)
+            .bind(draft.enabled)
             .bind(draft.review)
-            .bind(draft.interval_minutes)
+            .bind(Json(&draft.schedule))
             .bind(Json(&draft.request))
+            .bind(next)
             .fetch_optional(&mut *tx)
             .await?
-            .ok_or(Error::Changed)?
+            .ok_or(Error::Changed)?;
+            (id, revision)
         } else {
-            sqlx::query_as(
+            let id = crate::random_uuid()?;
+            sqlx::query(
                 r#"
 INSERT INTO sync_policies (
-    id, name, review, interval_minutes, request, next_run_at
+    id, name, enabled, review, schedule, request, next_run_at
 )
-VALUES (
-    $1, $2, $3, $4, $5, current_timestamp + make_interval(mins => $4)
-)
-RETURNING id, revision, next_run_at
+VALUES ($1, $2, $3, $4, $5, $6, $7)
 "#,
             )
-            .bind(crate::random_uuid()?)
+            .bind(id)
             .bind(&draft.name)
+            .bind(draft.enabled)
             .bind(draft.review)
-            .bind(draft.interval_minutes)
+            .bind(Json(&draft.schedule))
             .bind(Json(&draft.request))
-            .fetch_one(&mut *tx)
-            .await?
+            .bind(next)
+            .execute(&mut *tx)
+            .await?;
+            (id, 1)
         };
         sqlx::query("DELETE FROM sync_policy_sources WHERE policy_id = $1")
             .bind(id)
@@ -130,7 +138,7 @@ FROM
         Ok(Policy {
             id,
             revision,
-            next_run_at,
+            next_run_at: next,
             draft,
         })
     }
@@ -150,8 +158,8 @@ async fn check_routes(
     draft: &PolicyDraft,
 ) -> Result<(), Error> {
     let policies: Vec<Policy> = sqlx::query_as(
-        "SELECT id, revision, name, review, interval_minutes, request
-FROM sync_policies",
+        "SELECT id, revision, name, enabled, review, schedule, request
+FROM sync_policies WHERE enabled",
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -234,8 +242,13 @@ ORDER BY s.id FOR SHARE OF s
         .iter()
         .map(|&index| &policies[index].draft)
         .chain(std::iter::once(draft));
-    validate_routes(drafts.clone().map(|policy| &policy.request), identity)
-        .map_err(|error| Error::Invalid(error.into()))?;
+    validate_routes(
+        drafts
+            .clone()
+            .map(|policy| (&policy.request, policy.enabled)),
+        identity,
+    )
+    .map_err(|error| Error::Invalid(error.into()))?;
     crate::models::sync::validate_counting(drafts, identity).map_err(Error::Invalid)?;
 
     Ok(())

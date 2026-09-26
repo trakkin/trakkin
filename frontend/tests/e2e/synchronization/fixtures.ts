@@ -12,8 +12,10 @@ export const policy: Policy = {
   id: "22222222-2222-3333-3333-444444444444",
   revision: 2,
   draft: {
+    enabled: true,
     name: "Library merge",
     review: true,
+    schedule: { kind: "manual" },
     request: { sources: [sourceId], destinations: [destination], progressCounting: "contiguous" },
   },
 };

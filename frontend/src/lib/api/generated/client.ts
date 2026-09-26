@@ -402,11 +402,21 @@ export interface SyncRequest {
   sources: string[];
 }
 
+export type Schedule =
+  | {
+      kind: "manual";
+    }
+  | {
+      expression: string;
+      kind: "cron";
+    };
+
 export interface PolicyDraft {
-  intervalMinutes?: number | null;
+  enabled: boolean;
   name: string;
   request: SyncRequest;
   review: boolean;
+  schedule: Schedule;
 }
 
 export interface Policy {

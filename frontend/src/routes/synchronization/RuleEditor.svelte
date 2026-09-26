@@ -1,5 +1,5 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
+import { ApiRequestError, getErrorMessage } from "$/lib/api/client";
 import { profile, type PolicyDraft, type Resolver, type Selected, type Selection } from "$/lib/api/generated/client";
 import { policy } from "$/lib/api/generated/policy";
 import type { SourceDirectory } from "$/lib/api/source-directory";
@@ -11,10 +11,12 @@ import {
   selections,
   supportsField,
 } from "$/lib/presentation/policy";
+import { cronFieldCountError } from "$/lib/presentation/policy-schedule";
 import PolicyData from "$/routes/synchronization/PolicyData.svelte";
 import PolicyRoute from "$/routes/synchronization/PolicyRoute.svelte";
+import PolicySchedule from "$/routes/synchronization/PolicySchedule.svelte";
 import { CalendarClock, Layers, Workflow } from "@lucide/svelte";
-import { Button, Field, Notice, Panel, SectionHeading, Switch, TextInput } from "@trakkin/svelte";
+import { Button, Notice, SectionHeading, TextInput } from "@trakkin/svelte";
 import { tick, untrack } from "svelte";
 
 type Props = {
@@ -30,8 +32,10 @@ let draft = $state<PolicyDraft>(
   untrack(() =>
     structuredClone(
       $state.snapshot(initial) ?? {
+        enabled: true,
         name: "",
         review: true,
+        schedule: { kind: "manual" },
         request: {
           sources: [],
           destinations: [],
@@ -42,8 +46,6 @@ let draft = $state<PolicyDraft>(
     ),
   ),
 );
-let scheduled = $state(untrack(() => !!draft.intervalMinutes));
-let minutes = $state(untrack(() => draft.intervalMinutes ?? 60));
 const initialRoute = untrack(() => ({
   sources: [...draft.request.sources],
   destinations: [...draft.request.destinations],
@@ -67,6 +69,7 @@ let revision = $state(0);
 let error = $state("");
 let busy = $state(false);
 let attempted = $state(false);
+let rejectedCron = $state<{ expression: string; message: string }>();
 let form = $state<HTMLFormElement>();
 const id = $props.id();
 
@@ -92,10 +95,14 @@ const countable = $derived(
   }),
 );
 const nameMissing = $derived(attempted && !draft.name.trim());
-const minutesInvalid = $derived(attempted && scheduled && !(Number.isInteger(minutes) && minutes > 0));
 const sourceMissing = $derived(attempted && !draft.request.sources.length);
 const destinationMissing = $derived(attempted && !draft.request.destinations.length);
 const dataMissing = $derived(attempted && routeReady && !checking && !effective.length);
+const scheduleProblem = $derived.by(() => {
+  if (!attempted || draft.schedule.kind !== "cron") return "";
+  const { expression } = draft.schedule;
+  return rejectedCron?.expression === expression ? rejectedCron.message : cronFieldCountError(expression);
+});
 
 $effect(() => {
   const ids = selectedIds;
@@ -148,7 +155,7 @@ async function save() {
   if (busy) return;
   attempted = true;
   error = "";
-  if (nameMissing || minutesInvalid || sourceMissing || destinationMissing || dataMissing) {
+  if (nameMissing || scheduleProblem || sourceMissing || destinationMissing || dataMissing) {
     await focusInvalid();
     return;
   }
@@ -159,7 +166,6 @@ async function save() {
     const selectedSources = new Set(snapshot.request.sources);
     await onsave({
       ...snapshot,
-      intervalMinutes: scheduled ? minutes : null,
       name: snapshot.name.trim(),
       request: {
         ...snapshot.request,
@@ -168,7 +174,16 @@ async function save() {
       },
     });
   } catch (cause) {
-    error = getErrorMessage(cause, "Could not save the policy.");
+    const problem =
+      cause instanceof ApiRequestError
+        ? cause.fieldProblems.find(({ path }) => path === "schedule.expression")
+        : undefined;
+    if (problem && snapshot.schedule.kind === "cron") {
+      rejectedCron = { expression: snapshot.schedule.expression, message: problem.message };
+      await focusInvalid();
+    } else {
+      error = getErrorMessage(cause, "Could not save the policy.");
+    }
   } finally {
     busy = false;
   }
@@ -214,27 +229,12 @@ async function save() {
       id={`${id}-schedule-heading`}
       icon={CalendarClock}>When to run</SectionHeading
     >
-    <Panel class="space-y-3 p-4 sm:max-w-md">
-      <label class="flex items-center justify-between gap-3 text-label">
-        Review changes before they are written
-        <Switch bind:checked={draft.review} />
-      </label>
-      <label class="flex items-center justify-between gap-3 text-label">
-        Run on a schedule
-        <Switch bind:checked={scheduled} />
-      </label>
-      {#if scheduled}
-        <Field label="Minutes between runs">
-          <TextInput
-            required
-            type="number"
-            min="1"
-            aria-invalid={minutesInvalid}
-            bind:value={minutes}
-          />
-        </Field>
-      {/if}
-    </Panel>
+    <PolicySchedule
+      bind:schedule={draft.schedule}
+      bind:enabled={draft.enabled}
+      bind:review={draft.review}
+      problem={scheduleProblem}
+    />
   </section>
   <section
     aria-labelledby={`${id}-route-heading`}

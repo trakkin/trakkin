@@ -146,7 +146,7 @@ async fn partial_episode_creates_survive_restart() {
     sync::scan(&service.catalog, [SOURCE, DESTINATION]).await;
     let draft = PolicyDraft {
         review: true,
-        ..policy()
+        ..policy(true)
     };
     let policy = service.save_policy(None, draft).await.unwrap();
     let run = service.start(policy.id).await.unwrap().run.id;

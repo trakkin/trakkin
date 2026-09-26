@@ -47,14 +47,15 @@ pub(crate) fn validate_support(
     draft: &super::PolicyDraft,
     profiles: &BTreeMap<Uuid, Profile>,
 ) -> Result<(), String> {
-    if !draft.review
+    if draft.enabled
+        && !draft.review
         && draft
             .request
             .sources
             .iter()
             .any(|id| !profiles.contains_key(id))
     {
-        return Err("Verify all source capabilities before allowing unattended writes".into());
+        return Err("Verify all source capabilities before enabling unattended writes".into());
     }
     for id in &draft.request.destinations {
         match profiles
@@ -66,9 +67,9 @@ pub(crate) fn validate_support(
                     "Unsupported direction for {id}: a counter alone cannot establish individual completion"
                 ));
             }
-            None if !draft.review => {
+            None if draft.enabled && !draft.review => {
                 return Err(
-                    "Verify source and destination capabilities before allowing unattended writes"
+                    "Verify source and destination capabilities before enabling unattended writes"
                         .into(),
                 );
             }
@@ -79,12 +80,12 @@ pub(crate) fn validate_support(
 }
 
 pub fn validate_routes<'a, Key: Copy + Ord>(
-    policies: impl IntoIterator<Item = &'a SyncRequest>,
+    policies: impl IntoIterator<Item = (&'a SyncRequest, bool)>,
     native: impl Fn(Uuid) -> Option<Key>,
 ) -> Result<(), &'static str> {
     let mut destinations = BTreeSet::new();
     let mut edges = BTreeMap::<_, BTreeSet<_>>::new();
-    for policy in policies {
+    for (policy, enabled) in policies {
         let sources = policy
             .sources
             .iter()
@@ -100,9 +101,12 @@ pub fn validate_routes<'a, Key: Copy + Ord>(
         if !sources.is_disjoint(&receivers) {
             return Err("the same native catalog cannot occupy both roles");
         }
+        if !enabled {
+            continue;
+        }
         for &destination in &receivers {
             if !destinations.insert(destination) {
-                return Err("two policies would write the same data to a catalog");
+                return Err("two enabled policies would write the same data to a catalog");
             }
         }
         for &source in &sources {
@@ -151,6 +155,9 @@ pub(crate) fn validate_counting<'a, K: Ord>(
     let mut consumed = BTreeSet::new();
     for draft in policies {
         let request = &draft.request;
+        if !draft.enabled {
+            continue;
+        }
         if request.progress_counting != ProgressCounting::Contiguous {
             lossy.extend(request.destinations.iter().copied().filter_map(&native));
         }

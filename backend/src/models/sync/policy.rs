@@ -7,15 +7,20 @@ use uuid::Uuid;
 use super::{Selection, SyncRequest};
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
-    models::catalog::{FieldValue, ItemValue as Value, State},
+    models::{
+        catalog::{FieldValue, ItemValue as Value, State},
+        schedule::Schedule,
+    },
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PolicyDraft {
     pub name: String,
+    pub enabled: bool,
     pub review: bool,
-    pub interval_minutes: Option<i32>,
+    #[sqlx(json)]
+    pub schedule: Schedule,
     #[sqlx(json)]
     pub request: SyncRequest,
 }

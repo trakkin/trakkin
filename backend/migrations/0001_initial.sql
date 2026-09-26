@@ -284,12 +284,13 @@ CREATE TABLE sync_policies (
     id UUID PRIMARY KEY,
     revision BIGINT NOT NULL DEFAULT 1 CHECK (revision > 0),
     name TEXT NOT NULL,
+    enabled BOOLEAN NOT NULL,
     review BOOLEAN NOT NULL,
-    interval_minutes INTEGER CHECK (interval_minutes > 0),
+    schedule JSONB NOT NULL,
     request JSONB NOT NULL,
     next_run_at TIMESTAMPTZ
 );
-CREATE INDEX sync_policy_schedule ON sync_policies (next_run_at);
+CREATE INDEX sync_policy_schedule ON sync_policies (next_run_at) WHERE enabled;
 
 CREATE TABLE sync_policy_sources (
     policy_id UUID NOT NULL REFERENCES sync_policies (id) ON DELETE CASCADE,

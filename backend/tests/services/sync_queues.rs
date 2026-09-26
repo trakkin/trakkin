@@ -21,6 +21,7 @@ use trakkin::{
             CapabilityProfile, ContentAddress, Field, FieldProfile, FieldValue, Item, ItemValue,
             Profile, State,
         },
+        schedule::Schedule,
         sync::ReviewDecision,
     },
     services::sync::{
@@ -208,7 +209,7 @@ impl Harness {
 async fn reclaims_planning_but_fences_a_stale_lease_and_a_cancelled_plan() {
     let harness = Harness::start().await;
     let store = &harness.service.store;
-    let policy = harness.save(policy()).await;
+    let policy = harness.save(policy(false)).await;
     let queued = harness.service.start(policy.id).await.unwrap();
     assert_eq!(queued.run.status, RunStatus::Queued);
     assert!(harness.service.start(policy.id).await.is_err());
@@ -247,9 +248,24 @@ WHERE id = $1
 }
 
 #[tokio::test]
+async fn a_policy_with_an_impossible_timer_reports_the_expression_field() {
+    let harness = Harness::start().await;
+    let mut draft = policy(true);
+    draft.schedule = Schedule::Cron {
+        expression: "0 0 30 2 *".into(),
+    };
+    let error = harness.service.save_policy(None, draft).await.unwrap_err();
+    let [problem] = error.field_problems.as_slice() else {
+        panic!("expected one field problem: {error}");
+    };
+    assert_eq!(problem.path, "schedule.expression");
+    assert_eq!(problem.code, "invalid_cron");
+}
+
+#[tokio::test]
 async fn a_due_policy_queues_one_run_before_a_planner_starts() {
     let harness = Harness::start().await;
-    let policy = harness.save(policy()).await;
+    let policy = harness.save(policy(true)).await;
     sqlx::query(
         r#"
 UPDATE sync_policies
@@ -270,15 +286,14 @@ WHERE id = $1
     };
     assert_eq!(run.status, RunStatus::Queued);
     assert_eq!(run.trigger, RunTrigger::Schedule);
-    let next = store.policy(policy.id).await.unwrap().next_run_at;
-    assert!(next.unwrap() > time::OffsetDateTime::now_utc());
+    assert!(store.policy(policy.id).await.unwrap().next_run_at.is_none());
 }
 
 #[tokio::test]
 async fn a_lost_response_postpones_the_run_and_the_write_is_not_sent_twice() {
     let harness = Harness::scanned().await;
     let service = &harness.service;
-    let policy = harness.save(policy()).await;
+    let policy = harness.save(policy(false)).await;
     let run = service.start(policy.id).await.unwrap().run.id;
     assert!(service.plan_next().await.unwrap());
     assert!(service.execute_next().await.unwrap());
@@ -458,11 +473,11 @@ async fn omitted_confirmation_is_not_absence() {
 async fn unavailable_input_does_not_authorize_an_automatic_plan() {
     let harness = Harness::scanned().await;
     let service = &harness.service;
-    let progress = harness.save(policy()).await;
+    let progress = harness.save(policy(true)).await;
     *harness.gateway.unavailable.lock().unwrap() = true;
     assert!(
         service
-            .save_policy(Some((progress.id, progress.revision)), policy())
+            .save_policy(Some((progress.id, progress.revision)), policy(true))
             .await
             .is_err()
     );
@@ -523,7 +538,7 @@ async fn a_native_catalog_cannot_fill_both_roles_through_two_connections() {
     }
     let error = harness
         .service
-        .save_policy(None, policy())
+        .save_policy(None, policy(true))
         .await
         .unwrap_err();
     assert!(error.message.contains("same native catalog"), "{error}");
@@ -555,16 +570,17 @@ async fn aliased_destinations() -> Harness {
 #[tokio::test]
 async fn alias_delivery_must_not_target_the_same_account_twice() {
     let harness = aliased_destinations().await;
-    let mut draft = policy();
+    let mut draft = policy(true);
     draft.request.destinations.push(ALIAS);
     assert!(harness.service.save_policy(None, draft).await.is_err());
 }
 
-fn policy() -> PolicyDraft {
+fn policy(enabled: bool) -> PolicyDraft {
     PolicyDraft {
         name: "Queue fixture".into(),
+        enabled,
         review: false,
-        interval_minutes: Some(60),
+        schedule: Schedule::Manual,
         request: SyncRequest {
             sources: vec![SOURCE],
             destinations: vec![DESTINATION],

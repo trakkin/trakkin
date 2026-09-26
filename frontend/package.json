@@ -24,7 +24,8 @@
     "@trakkin/brand": "github:trakkin/trakkin-design#884ef6c812b4fc53082538ab77d429a034458706&path:/packages/brand",
     "@trakkin/svelte": "github:trakkin/trakkin-design#884ef6c812b4fc53082538ab77d429a034458706&path:/packages/svelte",
     "@trakkin/tokens": "github:trakkin/trakkin-design#884ef6c812b4fc53082538ab77d429a034458706&path:/packages/tokens",
-    "bits-ui": "2.19.2"
+    "bits-ui": "2.19.2",
+    "croner": "10.0.1"
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",

@@ -1,4 +1,4 @@
-import type { Profile } from "$/lib/api/generated/client";
+import type { Policy, Profile } from "$/lib/api/generated/client";
 import {
   archiveLibrary,
   backupLibrary,
@@ -90,7 +90,18 @@ test("configures a route first and limits data and resolvers to that route's cap
     if (path === `/api/v1/sources/${destination}/profile`) return json(route, countProfile);
     if (path === "/api/v1/sync/policies") {
       if (route.request().method() === "POST") {
-        saved = route.request().postDataJSON();
+        const draft = route.request().postDataJSON();
+        if (draft.schedule.expression === "0 0 30 2 *")
+          return json(
+            route,
+            {
+              code: "invalid_field",
+              message: "Check the schedule",
+              fieldProblems: [{ path: "schedule.expression", code: "invalid_cron", message: "No matching date." }],
+            },
+            400,
+          );
+        saved = draft;
         return json(route, policy);
       }
       return json(route, []);
@@ -126,17 +137,40 @@ test("configures a route first and limits data and resolvers to that route's cap
   await expect(conflictingChoice).toBeDisabled();
   await expect(conflictingChoice).toHaveAccessibleDescription("Selected in Read from");
   const runSettings = page.getByRole("region", { name: "When to run" });
-  const review = runSettings.getByRole("switch", { name: "Review changes before they are written" });
+  const runOptions = runSettings.getByRole("group", { name: "Run options" });
+  const cronCard = runSettings.getByRole("group", { name: "Cron timer" });
+  const review = runOptions.getByRole("checkbox", { name: "Review changes before applying" });
   await expect(review).toBeChecked();
   await review.click();
-  await runSettings.getByRole("switch", { name: "Run on a schedule" }).click();
-  const minutes = runSettings.getByRole("spinbutton", { name: "Minutes between runs" });
-  await expect(minutes).toHaveValue("60");
-  await minutes.clear();
+  const expression = cronCard.getByRole("textbox", { name: "Cron expression (UTC)" });
+  await expect(expression).toHaveValue("");
+  await expect(expression).toHaveAccessibleDescription("No timer");
+  const fields = runSettings.getByRole("group", { name: "Cron fields" });
+  await expect(fields.getByRole("button")).toHaveText(["Minute", "Hour", "Day", "Month", "Weekday"]);
+  await fields.getByRole("button", { name: "Weekday", exact: true }).click();
+  await page.getByRole("dialog", { name: "Weekday" }).getByRole("button", { name: "Wed" }).click();
+  await expect(expression).toHaveValue("0 * * * 3");
+  await fields.getByRole("button", { name: "Weekday", exact: true }).click();
+  await page.getByRole("dialog", { name: "Weekday" }).getByRole("button", { name: "Any (*)", exact: true }).click();
+  await expect(expression).toHaveValue("0 * * * *");
+  await expression.fill("0 0 30 2 *");
   await save.click();
-  await expect(minutes).toBeFocused();
-  expect(saved).toBeUndefined();
-  await minutes.fill("360");
+  await expect(expression).toBeFocused();
+  await expect(expression).toHaveAccessibleDescription("No matching date.");
+  await expression.fill("5 7 * * 3,5");
+  await expect(expression).toHaveAccessibleDescription("Cron schedule");
+  await expect(expression).not.toHaveAttribute("aria-invalid", "true");
+  await fields.getByRole("button", { name: "Minute", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "Minute", exact: true });
+  const minute = picker.getByRole("spinbutton", { name: "Minute" });
+  await expect(expression).toBeVisible();
+  await expect(minute).toHaveValue("5");
+  await minute.fill("60");
+  await expect(picker.getByRole("button", { name: "Set" })).toBeDisabled();
+  await minute.fill("20");
+  await minute.press("Enter");
+  await expect(expression).toHaveValue("20 7 * * 3,5");
+  await expect(runSettings.getByText("Cron schedule")).toBeVisible();
   const progress = page.getByRole("group", { name: "Progress", exact: true });
   const progressToggle = progress.getByRole("checkbox", { name: "Sync progress", exact: true });
   await expect(progressToggle).toBeChecked();
@@ -158,6 +192,7 @@ test("configures a route first and limits data and resolvers to that route's cap
   await expect(progressToggle).toHaveAccessibleDescription(
     "Sync completed items or a total count, depending on what the destination tracks.",
   );
+  await expect(expression).toHaveValue("20 7 * * 3,5");
   const backupChoice = readFrom.getByRole("checkbox", { name: new RegExp(backupLibrary) });
   await backupChoice.click();
   const priority = page.getByRole("list", { name: "Source order" });
@@ -184,7 +219,7 @@ test("configures a route first and limits data and resolvers to that route's cap
     .toMatchObject({
       name: "Sync progress",
       review: false,
-      intervalMinutes: 360,
+      schedule: { kind: "cron", expression: "20 7 * * 3,5" },
       request: {
         sources: [secondSource, sourceId],
         destinations: [destination],
@@ -192,6 +227,59 @@ test("configures a route first and limits data and resolvers to that route's cap
         selections: [{ data: "progress", resolver: "precedence" }],
       },
     });
+});
+
+test("disabling a timer preserves its expression and clearing it saves a manual policy", async ({ page, isMobile }) => {
+  const timed: Policy = { ...policy, draft: { ...policy.draft, schedule: { kind: "cron", expression: "5 4 * * *" } } };
+  let saved: unknown;
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/connections")
+      return json(route, [
+        { ...connection, sources: [source, { ...source, id: destination, displayName: trackingLibrary }] },
+      ]);
+    if (path.endsWith("/profile"))
+      return json(route, {
+        capabilityProfiles: [
+          {
+            id: "playable",
+            fields: [{ field: { kind: "completed" }, writable: true }],
+          },
+        ],
+        maximumWrites: 5,
+        lookupNamespaces: [],
+      });
+    if (path === `/api/v1/sync/policies/${policy.id}` && route.request().method() === "PUT") {
+      saved = route.request().postDataJSON();
+      return json(route, policy);
+    }
+    if (path === "/api/v1/sync/policies") return json(route, [timed]);
+    return fallback(route);
+  });
+  await page.goto("/synchronization");
+  await page.getByRole("button", { name: "Edit policy" }).click();
+  const settings = page.getByRole("region", { name: "When to run" });
+  const runOptions = settings.getByRole("group", { name: "Run options" });
+  const cronCard = settings.getByRole("group", { name: "Cron timer" });
+  const automatic = runOptions.getByRole("checkbox", { name: "Enable automatic runs" });
+  const expression = cronCard.getByRole("textbox", { name: "Cron expression (UTC)" });
+  await expect(expression).toHaveValue("5 4 * * *");
+  await expect(settings.locator("time")).toBeVisible();
+  if (!isMobile) {
+    await page.setViewportSize({ width: 600, height: 900 });
+  }
+  await expectNoHorizontalOverflow(page);
+  await automatic.uncheck();
+  await expect(settings.locator("time")).toHaveCount(0);
+  await expect(expression).toHaveValue("5 4 * * *");
+  await automatic.check();
+  await expect(settings.locator("time")).toBeVisible();
+  await expression.clear();
+  await expect(expression).toHaveAccessibleDescription("No timer");
+  await expect(settings.locator("time")).toHaveCount(0);
+  await expect(page.getByRole("checkbox", { name: "Sync progress" })).toBeEnabled();
+  await page.getByRole("button", { name: "Save policy" }).click();
+  await expect.poll(() => saved).toMatchObject({ policy: { schedule: { kind: "manual" } } });
 });
 
 test("can move an unchecked library without losing the saved priority of other sources", async ({ page }) => {

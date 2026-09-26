@@ -90,7 +90,7 @@ pub(super) fn router() -> Router<HttpState> {
     get, path = "/api/v1/sync/policies",
     tag = "synchronization",
     summary = "List synchronization policies",
-    description = "Use the returned revision when editing a policy.",
+    description = "Includes disabled policies. Use the returned revision when editing a policy.",
     responses(
         (status = 200, description = "Policies.", body = [Policy]),
     )
@@ -116,12 +116,12 @@ pub(super) async fn policies(
     post, path = "/api/v1/sync/policies",
     tag = "synchronization",
     summary = "Create a synchronization policy",
-    description = "Checks the route against existing policies. Policies cannot form cycles or \
+    description = "Checks the route against existing policies. Enabled policies cannot form cycles or \
         compete to write the same data to a destination.",
     request_body = PolicyDraft,
     responses(
         (status = 200, description = "The saved policy and its initial revision.", body = Policy),
-        (status = 400, description = "The interval, route or field selections are invalid.", body = ErrorResponse)
+        (status = 400, description = "The schedule, route or field selections are invalid.", body = ErrorResponse)
     )
 )]
 pub(super) async fn create_policy(
@@ -148,7 +148,7 @@ pub(super) async fn create_policy(
     request_body = UpdatePolicy,
     responses(
         (status = 200, description = "The saved policy with its new revision.", body = Policy),
-        (status = 400, description = "The interval, route or field selections are invalid.", body = ErrorResponse),
+        (status = 400, description = "The schedule, route or field selections are invalid.", body = ErrorResponse),
         (status = 409, description = "The policy changed or is no longer available.", body = ErrorResponse)
     )
 )]
