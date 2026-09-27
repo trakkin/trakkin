@@ -1,6 +1,11 @@
 import type { QueryMappingsParams } from "$/lib/api/generated/client";
+import { resolve } from "$app/paths";
 
 export type MappingFilters = Pick<QueryMappingsParams, "catalogOnly" | "endpoint" | "operator" | "search" | "source">;
+
+export function mappingHref(reference?: string) {
+  return reference ? resolve(`/mappings?${new URLSearchParams({ endpoint: reference })}`) : resolve("/mappings");
+}
 
 export function mappingFilters(params: URLSearchParams): MappingFilters {
   const operator = params.get("operator");

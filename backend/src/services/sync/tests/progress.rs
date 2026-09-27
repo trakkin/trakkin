@@ -1,10 +1,12 @@
-use super::fixtures::{A, ANIME, B, TRACKER, decision_request, list_entry, plan};
+use super::fixtures::{A, ANIME, B, TRACKER, decision_request, list_entry};
 use crate::{
     models::{
         catalog::{ContentAddress, Extent, Field, FieldValue, Item, ItemValue as Value, State},
         sync::Operation,
     },
-    services::sync::{ProgressCounting, Resolver, Selected, Selection, SyncRequest, policy},
+    services::sync::{
+        FindingKind, ProgressCounting, Resolver, Selected, Selection, SyncRequest, plan, policy,
+    },
 };
 
 #[test]
@@ -37,6 +39,13 @@ fn a_counter_is_one_measurement_not_an_unreported_tail() {
                 .iter()
                 .all(|proof| proof.observation.is_some()
                     && proof.destination_field == Some(write.fields[0].field.clone()))
+        );
+        assert_eq!(
+            preview
+                .findings
+                .groups()
+                .any(|(group, _)| group.kind == FindingKind::PrecedenceFallback),
+            resolver == Resolver::Latest
         );
     }
 }
@@ -76,6 +85,12 @@ fn gaps_stop_progress_and_counting_is_explicit() {
         let mut request = decision_request();
         let result = plan(&request, &items, []);
         assert!(result.writes.is_empty(), "{:?}", result.writes);
+        assert!(
+            result
+                .findings
+                .groups()
+                .any(|(summary, _)| summary.kind == FindingKind::ProgressGap)
+        );
         let target = &mut items.last_mut().unwrap().1;
         *target = list_entry(0);
         target.state.as_mut().unwrap().tracked = false;
@@ -206,6 +221,12 @@ fn inconsistent_aliases_never_promote_a_weaker_observation() {
                 "{resolver:?}: {:?}",
                 preview.writes
             );
+            assert!(
+                preview
+                    .findings
+                    .groups()
+                    .any(|(group, _)| group.kind == FindingKind::Conflict)
+            );
         }
     }
 }
@@ -254,5 +275,12 @@ fn explicit_unwatched_units_win_by_precedence_or_comparable_time_but_not_union()
             [],
         );
         assert_eq!(preview.writes.len(), usize::from(expected), "{resolver:?}");
+        assert_eq!(
+            preview
+                .findings
+                .groups()
+                .any(|(group, _)| group.kind == FindingKind::PrecedenceFallback),
+            resolver == Resolver::Latest && changed_at.is_none()
+        );
     }
 }

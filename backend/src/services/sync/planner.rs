@@ -4,8 +4,8 @@ use trakkin_mappings_language::Meaning;
 use uuid::Uuid;
 
 use super::{
-    Contributor, Plan, ProposedWrite, Resolver, SyncRequest, Unmatched,
-    coverage::{Conflicts, Coverage, Graph, Incomplete},
+    Contributor, FindingKind, Findings, Plan, ProposedWrite, Resolver, SyncRequest,
+    coverage::{Coverage, Graph, Incomplete},
     fields::{self, Decision},
     policy::advances,
 };
@@ -18,13 +18,14 @@ use crate::models::{
 struct Progress {
     covered: Coverage,
     uncovered: Coverage,
-    conflicts: Conflicts,
+    issues: super::coverage::Issues,
 }
 
 struct Facts<'a> {
     observations: fields::Observations<'a>,
     progress: Progress,
     completed: Coverage,
+    incomplete: Coverage,
 }
 
 struct Authority<'a> {
@@ -50,7 +51,7 @@ fn settle(
     graph: &Graph,
     request: &SyncRequest,
     progress: Option<&super::Selected>,
-    conflicts: &mut Conflicts,
+    issues: &mut super::coverage::Issues,
     mut covered: Coverage,
     mut uncovered: Coverage,
 ) -> Result<(Coverage, Coverage), Incomplete> {
@@ -60,12 +61,12 @@ fn settle(
     graph.propagate(&mut covered, false, progress.resolver == Resolver::Union)?;
     graph.propagate(&mut uncovered, true, false)?;
     if progress.resolver == Resolver::Union {
-        return covered.resolve(&uncovered, &request.sources, progress.resolver, conflicts);
+        return covered.resolve(&uncovered, &request.sources, progress.resolver, issues);
     }
     let (mut resolved, _) =
-        covered.resolve(&uncovered, &request.sources, progress.resolver, conflicts)?;
+        covered.resolve(&uncovered, &request.sources, progress.resolver, issues)?;
     graph.propagate(&mut resolved, false, true)?;
-    resolved.resolve(&uncovered, &request.sources, progress.resolver, conflicts)
+    resolved.resolve(&uncovered, &request.sources, progress.resolver, issues)
 }
 
 impl Progress {
@@ -84,11 +85,11 @@ impl Progress {
             graph,
             request,
             selected,
-            &mut self.conflicts,
+            &mut self.issues,
             std::mem::take(&mut self.covered),
             std::mem::take(&mut self.uncovered),
         )?;
-        self.conflicts.propagate(graph)
+        self.issues.propagate(graph)
     }
 
     fn contributors<'a>(&'a self, item: &'a Item) -> impl Iterator<Item = &'a Contributor> {
@@ -119,11 +120,11 @@ impl<'a> Facts<'a> {
                 }
             }
         }
-        let (completed, _) = settle(
+        let (completed, incomplete) = settle(
             graph,
             request,
             selected,
-            &mut progress.conflicts,
+            &mut progress.issues,
             completed,
             incomplete,
         )?;
@@ -133,13 +134,16 @@ impl<'a> Facts<'a> {
             observations,
             progress,
             completed,
+            incomplete,
         })
     }
 
     fn decide(
         &self,
         request: &SyncRequest,
+        destination: Uuid,
         item: &Item,
+        findings: &mut Findings,
         matched: &mut BTreeSet<(Uuid, String)>,
     ) -> Vec<Decision> {
         let matches = self.observations.matched(item);
@@ -149,18 +153,46 @@ impl<'a> Facts<'a> {
                 .contributors(item)
                 .map(|c| (c.source, c.item_key.clone())),
         );
-        if self.progress.conflicts.check(item) {
+        let (conflict, fallback) = self.progress.issues.check(item);
+        if conflict {
+            findings.item(
+                FindingKind::Conflict,
+                destination,
+                item,
+                Some(
+                    "A source reports conflicting completion for the same mapped positions".into(),
+                ),
+            );
             return vec![];
         }
         let mut decisions = Vec::new();
+        if fallback {
+            findings.item(
+                FindingKind::PrecedenceFallback,
+                destination,
+                item,
+                Some(
+                    "Trakkin used source order because it couldn't compare completion times."
+                        .into(),
+                ),
+            );
+        }
         for counter in item.counters() {
             let axis = counter.field.as_str();
             let measured = self
                 .progress
                 .covered
                 .progress(item, counter, request.progress_counting);
+            if let Some(progress) = &measured
+                && progress.prefix < progress.highest
+            {
+                findings.item(FindingKind::ProgressGap, destination, item, Some(format!(
+                    "{axis}: gap at {}; contiguous progress stops at {}; the highest known position is {}.",
+                    progress.prefix + 1, progress.prefix, progress.highest,
+                )));
+            }
             let field = Field::Progress { axis: axis.into() };
-            if let Some(m) = measured {
+            if let Some(m) = measured.filter(|m| m.count > 0) {
                 decisions.push(decision(field, Value::Count(m.count), m.contributors));
             }
         }
@@ -169,10 +201,20 @@ impl<'a> Facts<'a> {
             .as_ref()
             .is_some_and(|state| state.value(&Field::Completed).is_some())
         {
+            let completion = self.completed.complete(item);
+            if completion.is_none()
+                && self.incomplete.denied(item).is_none()
+                && self.progress.covered.contributors(item).next().is_some()
+            {
+                findings.item(
+                    FindingKind::UnsupportedDirection,
+                    destination,
+                    item,
+                    Some("A total count doesn't say which items you completed.".into()),
+                );
+            }
             decisions.extend(
-                self.completed
-                    .complete(item)
-                    .map(|sources| decision(Field::Completed, Value::Flag(true), sources)),
+                completion.map(|sources| decision(Field::Completed, Value::Flag(true), sources)),
             );
         }
         decisions
@@ -191,23 +233,39 @@ fn decision(field: Field, value: Value, contributors: BTreeSet<Contributor>) -> 
 }
 
 impl Authority<'_> {
-    fn accepts(&self, value: &FieldValue) -> bool {
-        advances(self.item.state.as_ref(), value)
-            && self.profile.is_none_or(|profile| {
-                profile.maximum_writes > 0
-                    && profile
-                        .capabilities_for(self.item)
-                        .is_some_and(|capabilities| {
-                            (!self.create || capabilities.creatable)
-                                && capabilities.can_write(value)
-                        })
-            })
+    fn assess(&self, decision: Decision, findings: &mut Findings) -> Option<Decision> {
+        let value = &decision.value;
+        if !advances(self.item.state.as_ref(), value) {
+            return None;
+        }
+        let supported = self.profile.is_none_or(|profile| {
+            profile.maximum_writes > 0
+                && profile
+                    .capabilities_for(self.item)
+                    .is_some_and(|capabilities| {
+                        (!self.create || capabilities.creatable) && capabilities.can_write(value)
+                    })
+        });
+        if supported {
+            return Some(decision);
+        }
+        findings.item(
+            FindingKind::UnsupportedField,
+            self.destination,
+            self.item,
+            Some(field_name(&value.field)),
+        );
+        None
     }
 
-    fn authorize(&self, decisions: Vec<Decision>) -> Option<ProposedWrite> {
+    fn authorize(
+        &self,
+        decisions: Vec<Decision>,
+        findings: &mut Findings,
+    ) -> Option<ProposedWrite> {
         let accepted = decisions
             .into_iter()
-            .filter(|decision| self.accepts(&decision.value))
+            .filter_map(|decision| self.assess(decision, findings))
             .collect::<Vec<_>>();
         if accepted.is_empty() {
             return None;
@@ -241,14 +299,34 @@ impl Authority<'_> {
     }
 }
 
-pub(super) fn plan(
+pub fn plan<'a>(
+    request: &SyncRequest,
+    items: &[(Uuid, Item)],
+    meanings: impl IntoIterator<Item = &'a Meaning>,
+) -> Plan {
+    plan_with_graph(request, items, &build_graph(items, meanings), None).unwrap_or_else(|_| {
+        let mut findings = Findings::default();
+        findings.note(
+            FindingKind::PlanningFailed,
+            None,
+            "Incomplete mapping computation; no writes are authorized",
+        );
+        Plan {
+            writes: Vec::new(),
+            findings,
+        }
+    })
+}
+
+pub(super) fn plan_with_graph(
     request: &SyncRequest,
     items: &[(Uuid, Item)],
     graph: &Graph,
     profiles: Option<&BTreeMap<Uuid, Profile>>,
 ) -> Result<Plan, Incomplete> {
     let facts = Facts::capture(request, items, graph)?;
-    let mut matched = BTreeSet::new();
+    let mut matched_sources = BTreeSet::new();
+    let mut findings = Findings::default();
     let mut writes = Vec::new();
     for (destination, item) in items
         .iter()
@@ -258,64 +336,40 @@ pub(super) fn plan(
         if profiles.is_some() && (profile.is_none() || item.state.is_none()) {
             continue;
         }
-        let decisions = facts.decide(request, item, &mut matched);
+        let decisions = facts.decide(
+            request,
+            *destination,
+            item,
+            &mut findings,
+            &mut matched_sources,
+        );
         let authority = Authority {
             destination: *destination,
             item,
             profile,
             create: item.state.as_ref().is_some_and(|state| !state.tracked),
         };
-        writes.extend(authority.authorize(decisions));
+        writes.extend(authority.authorize(decisions, &mut findings));
+    }
+    let unmatched = items.iter().filter(|(source, item)| {
+        request.sources.contains(source)
+            && item
+                .state
+                .as_ref()
+                .is_some_and(|state| state.tracked && !state.fields.is_empty())
+            && !matched_sources.contains(&(*source, item.key.clone()))
+    });
+    for (source, item) in unmatched {
+        findings.item(FindingKind::NoDestinationMatch, *source, item, None);
     }
     graph.checked()?;
-    Ok(Plan {
-        writes,
-        unmatched: unmatched(request, items, &matched),
-    })
+    Ok(Plan { writes, findings })
 }
 
-// Episodes without a match are counted under the show that contains them.
-fn unmatched(
-    request: &SyncRequest,
-    items: &[(Uuid, Item)],
-    matched: &BTreeSet<(Uuid, String)>,
-) -> Vec<Unmatched> {
-    let by_key: BTreeMap<_, _> = items
-        .iter()
-        .enumerate()
-        .map(|(index, (source, item))| ((*source, item.key.as_str()), index))
-        .collect();
-    let mut counts: BTreeMap<usize, i64> = BTreeMap::new();
-    for (mut index, (source, item)) in items.iter().enumerate() {
-        if !request.sources.contains(source)
-            || !watched(item)
-            || matched.contains(&(*source, item.key.clone()))
-        {
-            continue;
-        }
-        let mut seen = BTreeSet::from([index]);
-        while let Some(parent) = &items[index].1.parent
-            && let Some(&parent) = by_key.get(&(*source, parent.as_str()))
-            && seen.insert(parent)
-        {
-            index = parent;
-        }
-        *counts.entry(index).or_default() += 1;
+pub(super) fn field_name(field: &Field) -> String {
+    match field {
+        Field::Progress { axis } => return format!("Progress ({axis})"),
+        Field::Completed => "Completion",
     }
-    counts
-        .into_iter()
-        .map(|(index, count)| Unmatched {
-            key: items[index].1.key.clone(),
-            title: items[index].1.title.clone(),
-            count,
-        })
-        .collect()
-}
-
-fn watched(item: &Item) -> bool {
-    item.state
-        .iter()
-        .filter(|state| state.tracked)
-        .flat_map(|state| &state.fields)
-        .any(|value| !matches!(value.value, Value::Flag(false) | Value::Count(0)))
+    .into()
 }

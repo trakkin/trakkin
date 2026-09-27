@@ -3,7 +3,6 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::{Error, Run, RunDetail, RunStatus, SyncStore, WriteDetail};
-use crate::models::sync::Unmatched;
 
 const RUN_PAGE: usize = 25;
 const WRITE_PAGE: usize = 25;
@@ -35,8 +34,11 @@ impl SyncStore {
 SELECT
     r.id, r.review_token, r.policy_id, r.trigger, r.name, r.status,
     (extract(EPOCH FROM r.created_at) * 1000)::bigint AS created_at,
-    r.error,
-    (SELECT count(*) FROM sync_writes w WHERE w.run_id = r.id) AS write_count
+    (SELECT count(*) FROM sync_writes w WHERE w.run_id = r.id) AS write_count,
+    coalesce(
+        (SELECT sum(g.count) FROM sync_finding_groups g WHERE g.run_id = r.id),
+        0
+    )::bigint AS finding_count
 FROM sync_runs r
 WHERE
     ($1 IS NULL OR r.policy_id = $1)
@@ -68,8 +70,11 @@ LIMIT $4
 SELECT
     r.id, r.review_token, r.policy_id, r.trigger, r.name, r.status,
     (extract(EPOCH FROM r.created_at) * 1000)::bigint AS created_at,
-    r.error,
-    (SELECT count(*) FROM sync_writes w WHERE w.run_id = r.id) AS write_count
+    (SELECT count(*) FROM sync_writes w WHERE w.run_id = r.id) AS write_count,
+    coalesce(
+        (SELECT sum(g.count) FROM sync_finding_groups g WHERE g.run_id = r.id),
+        0
+    )::bigint AS finding_count
 FROM sync_runs r
 WHERE r.id = $1
 "#,
@@ -108,19 +113,5 @@ LIMIT $3
             writes: rows,
             next_cursor,
         })
-    }
-
-    pub async fn unmatched(&self, run: Uuid) -> Result<Vec<Unmatched>, Error> {
-        Ok(sqlx::query_as(
-            r#"
-SELECT item_key, title, count
-FROM sync_unmatched
-WHERE run_id = $1
-ORDER BY position
-"#,
-        )
-        .bind(run)
-        .fetch_all(&self.0)
-        .await?)
     }
 }

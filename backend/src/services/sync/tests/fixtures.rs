@@ -3,11 +3,7 @@ use uuid::Uuid;
 
 use crate::{
     models::catalog::{ContentAddress, Field, FieldValue, Item, ItemValue as Value, State},
-    services::sync::{
-        Plan, ProgressCounting, SyncRequest,
-        planner::{self, build_graph},
-        policy,
-    },
+    services::sync::{ProgressCounting, SyncRequest, policy},
 };
 
 pub(super) const A: Uuid = Uuid::from_u128(1);
@@ -17,14 +13,6 @@ pub(super) const ANIME: &str = "example.tracker://media/42";
 
 pub(super) fn evaluated(record: &Record) -> Meaning {
     evaluate(record, &mut EvaluationBudget::bounded(10_000, 10_000)).unwrap()
-}
-
-pub(super) fn plan<'a>(
-    request: &SyncRequest,
-    items: &[(Uuid, Item)],
-    mappings: impl IntoIterator<Item = &'a Meaning>,
-) -> Plan {
-    planner::plan(request, items, &build_graph(items, mappings), None).unwrap()
 }
 
 pub(super) fn decision_request() -> SyncRequest {

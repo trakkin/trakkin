@@ -75,9 +75,9 @@ impl SyncService {
             if policy.revision != run.policy_revision {
                 return Err(invalid("the policy changed before planning"));
             }
-            let request = policy.draft.request;
-            let refreshed = self.acquire(&request).await?;
-            self.capture(&request).await?.plan(&request, &refreshed)
+            let mut request = policy.draft.request;
+            let acquired = self.acquire(&mut request).await?;
+            self.capture(&request).await?.plan(&request, acquired)
         })
         .await;
         let plan = match plan {

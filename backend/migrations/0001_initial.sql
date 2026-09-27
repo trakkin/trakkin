@@ -317,7 +317,6 @@ CREATE TABLE sync_runs (
     planning_lease UUID,
     planning_until TIMESTAMPTZ,
     review_token UUID NOT NULL DEFAULT gen_random_uuid(),
-    error TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
     CHECK (
         ((planning_lease IS NULL) = (planning_until IS NULL))
@@ -333,13 +332,25 @@ WHERE status IN ('queued', 'planning', 'applying', 'awaiting_review');
 CREATE INDEX sync_planning_queue ON sync_runs (created_at, id)
 WHERE status IN ('queued', 'planning');
 
-CREATE TABLE sync_unmatched (
+CREATE TABLE sync_finding_groups (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     run_id UUID NOT NULL REFERENCES sync_runs (id) ON DELETE CASCADE,
-    position BIGINT NOT NULL,
-    item_key TEXT NOT NULL,
-    title TEXT NOT NULL,
-    count BIGINT NOT NULL CHECK (count > 0),
-    PRIMARY KEY (run_id, position)
+    kind TEXT NOT NULL,
+    source_id UUID,
+    count BIGINT NOT NULL CHECK (count > 0)
+);
+CREATE INDEX sync_finding_groups_by_run ON sync_finding_groups (run_id, id);
+
+CREATE TABLE sync_finding_items (
+    group_id UUID NOT NULL REFERENCES sync_finding_groups (
+        id
+    ) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    title TEXT,
+    item_key TEXT,
+    reference TEXT,
+    detail TEXT,
+    PRIMARY KEY (group_id, position)
 );
 
 CREATE VIEW sync_catalogs AS

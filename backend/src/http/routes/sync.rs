@@ -15,8 +15,8 @@ use crate::{
         error::{ApiPath, ApiQuery, ErrorResponse, HttpError, JsonBody},
         state::HttpState,
     },
-    models::sync::{ReviewDecision, Unmatched},
-    storage::sync::{RunStatus, RunsPage},
+    models::sync::ReviewDecision,
+    storage::sync::{FindingItemsPage, FindingsPage, RunStatus, RunsPage},
 };
 
 #[derive(Deserialize, ToSchema)]
@@ -70,6 +70,23 @@ pub(super) struct PageQuery {
     cursor: Option<Uuid>,
 }
 
+#[derive(Deserialize, IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub(super) struct FindingsQuery {
+    #[doc = "Show findings from this run instead of the latest results across policies."]
+    run_id: Option<Uuid>,
+    #[doc = "Group ID from the previous page's `nextCursor`."]
+    cursor: Option<Uuid>,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(super) struct ItemPageQuery {
+    #[doc = "Continue after the position returned as `nextCursor`."]
+    cursor: Option<i32>,
+}
+
 pub(super) fn router() -> Router<HttpState> {
     Router::new()
         .route("/api/v1/sync/policies", get(policies).post(create_policy))
@@ -81,7 +98,8 @@ pub(super) fn router() -> Router<HttpState> {
         .route("/api/v1/sync/runs", get(runs))
         .route("/api/v1/sync/runs/{id}", get(run))
         .route("/api/v1/sync/runs/{id}/writes", get(run_writes))
-        .route("/api/v1/sync/runs/{id}/unmatched", get(list_unmatched))
+        .route("/api/v1/sync/findings", get(findings))
+        .route("/api/v1/sync/findings/{id}/items", get(finding_items))
         .route("/api/v1/sync/runs/{id}/review", post(review))
         .route("/api/v1/sync/runs/{id}/cancel", post(cancel))
 }
@@ -304,25 +322,54 @@ pub(super) async fn run_writes(
 }
 
 #[utoipa::path(
-    get, path = "/api/v1/sync/runs/{id}/unmatched",
+    get, path = "/api/v1/sync/findings",
     tag = "synchronization",
-    summary = "List what a run could not match",
-    params(("id" = Uuid, Path, description = "Synchronization run ID.")),
+    summary = "List synchronization findings",
+    description = "Without `runId`, this shows the latest run for each policy, excluding queued, \
+        planning and cancelled runs. Specify a run to inspect an earlier result.",
+    params(FindingsQuery),
     responses(
-        (status = 200, description = "Titles that have nothing to update in a destination.", body = [Unmatched]),
-        (status = 400, description = "The run ID is invalid.", body = ErrorResponse)
+        (status = 200, description = "Up to 25 groups of related findings.", body = FindingsPage),
+        (status = 400, description = "The run ID or cursor is invalid.", body = ErrorResponse)
     )
 )]
-pub(super) async fn list_unmatched(
+pub(super) async fn findings(
     State(state): State<HttpState>,
-    ApiPath(id): ApiPath<Uuid>,
-) -> Result<Json<Vec<Unmatched>>, HttpError> {
+    ApiQuery(query): ApiQuery<FindingsQuery>,
+) -> Result<Json<FindingsPage>, HttpError> {
     Ok(Json(
         state
             .application
             .sync
             .store
-            .unmatched(id)
+            .findings(query.run_id, query.cursor)
+            .await
+            .map_err(ApplicationError::from)?,
+    ))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/sync/findings/{id}/items",
+    tag = "synchronization",
+    summary = "List items behind a finding",
+    description = "Use the group ID from the findings list. The cursor is a position within that group.",
+    params(("id" = Uuid, Path, description = "Finding group ID."), ItemPageQuery),
+    responses(
+        (status = 200, description = "Up to 30 affected items in position order.", body = FindingItemsPage),
+        (status = 400, description = "Expected a group UUID and an integer cursor.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn finding_items(
+    State(state): State<HttpState>,
+    ApiPath(id): ApiPath<Uuid>,
+    ApiQuery(query): ApiQuery<ItemPageQuery>,
+) -> Result<Json<FindingItemsPage>, HttpError> {
+    Ok(Json(
+        state
+            .application
+            .sync
+            .store
+            .finding_items(id, query.cursor)
             .await
             .map_err(ApplicationError::from)?,
     ))

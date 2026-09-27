@@ -3,6 +3,7 @@ import { getErrorMessage } from "$/lib/api/client";
 import * as Api from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
 import { loadSourceDirectory, type SourceDirectory } from "$/lib/api/source-directory";
+import FindingsPanel from "$/routes/synchronization/FindingsPanel.svelte";
 import PolicyOverview from "$/routes/synchronization/PolicyOverview.svelte";
 import RuleEditor from "$/routes/synchronization/RuleEditor.svelte";
 import RunDrawer from "$/routes/synchronization/RunDrawer.svelte";
@@ -10,7 +11,7 @@ import RunHistory from "$/routes/synchronization/RunHistory.svelte";
 import { goto } from "$app/navigation";
 import { page } from "$app/state";
 import { ArrowLeft } from "@lucide/svelte";
-import { AlertDialog, Button, Notice, PageFrame, UnavailableState } from "@trakkin/svelte";
+import { AlertDialog, Button, Notice, PageFrame, Tabs, UnavailableState } from "@trakkin/svelte";
 import { onDestroy, untrack } from "svelte";
 
 let directory = $state<SourceDirectory>({ sources: [], unavailable: [] });
@@ -27,6 +28,7 @@ let removal = $state<Api.Policy>();
 let deleting = $state(false);
 let deleteError = $state("");
 let deleteTrigger: HTMLElement | undefined;
+const section = $derived(page.url.searchParams.get("tab") === "findings" ? "findings" : "runs");
 const runParam = $derived(page.url.searchParams.get("run"));
 const detailsRequest = latestRequest();
 const lifecycle = new AbortController();
@@ -34,6 +36,18 @@ const lifecycle = new AbortController();
 function refresh() {
   error = "";
   revision++;
+}
+
+function changeSection(value: string) {
+  const url = new URL(page.url);
+  if (value === "findings") url.searchParams.set("tab", "findings");
+  else url.searchParams.delete("tab");
+  void goto(url, { keepFocus: true, noScroll: true });
+}
+
+function edit(policy: Api.Policy) {
+  if (detail || loadingRun) closeRun();
+  editor = policy;
 }
 
 $effect(() => {
@@ -185,15 +199,37 @@ function closeRun() {
           {starting}
           oncreate={() => (editor = "new")}
           onstart={start}
-          onedit={(policy) => (editor = policy)}
+          onedit={edit}
           onremove={confirmRemove}
         />
 
-        <RunHistory
-          {policies}
-          {revision}
-          onopen={(id) => void open(id)}
-        />
+        <Tabs.Root
+          value={section}
+          onValueChange={changeSection}
+        >
+          <div class="border-b border-border-subtle">
+            <Tabs.List aria-label="Synchronization history tabs">
+              <Tabs.Trigger value="runs">Run history</Tabs.Trigger>
+              <Tabs.Trigger value="findings">Findings</Tabs.Trigger>
+            </Tabs.List>
+          </div>
+          <Tabs.Content value="runs">
+            <RunHistory
+              {policies}
+              {revision}
+              onopen={(id) => void open(id)}
+            />
+          </Tabs.Content>
+          <Tabs.Content value="findings">
+            <FindingsPanel
+              {directory}
+              {policies}
+              {revision}
+              onopen={(id) => void open(id)}
+              onedit={edit}
+            />
+          </Tabs.Content>
+        </Tabs.Root>
       {/if}
     </div>
   {/key}
@@ -224,7 +260,9 @@ function closeRun() {
   {detail}
   loading={loadingRun}
   {directory}
+  {policies}
   onclose={closeRun}
+  onedit={edit}
   onupdate={(value) => {
     if (detail?.run.id !== value.run.id) return;
     if (detail.run.status !== value.run.status) revision++;

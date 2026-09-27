@@ -25,8 +25,8 @@ use trakkin::{
         sync::ReviewDecision,
     },
     services::sync::{
-        Policy, PolicyDraft, ProgressCounting, Resolver, Selected, Selection, SyncRequest,
-        SyncService,
+        FindingKind, Policy, PolicyDraft, ProgressCounting, Resolver, Selected, Selection,
+        SyncRequest, SyncService,
     },
     storage::{
         catalog::ScanStatus,
@@ -230,21 +230,82 @@ WHERE id = $1
     let successor = store.claim_plan().await.unwrap().unwrap();
     assert_eq!(successor.id, first.id);
     store
-        .finish_plan(&first, Err("Stale plan".into()))
+        .finish_plan(&first, Err("Stale finding".into()))
         .await
         .unwrap();
     let current = store.run(first.id).await.unwrap();
     assert_eq!(current.run.status, RunStatus::Planning);
-    assert_eq!(current.run.error, None);
+    assert_eq!(current.run.finding_count, 0);
     store.cancel(first.id).await.unwrap();
     store
-        .finish_plan(&successor, Err("Cancelled plan".into()))
+        .finish_plan(&successor, Err("Cancelled finding".into()))
         .await
         .unwrap();
     let cancelled = store.run(successor.id).await.unwrap();
     assert_eq!(cancelled.run.status, RunStatus::Cancelled);
-    assert_eq!(cancelled.run.error, None);
+    assert_eq!(cancelled.run.finding_count, 0);
     assert!(harness.service.start(policy.id).await.is_ok());
+}
+
+#[tokio::test]
+async fn findings_group_thousands_of_items_and_page_their_evidence() {
+    let harness = Harness::start().await;
+    let store = &harness.service.store;
+    let draft = policy(false);
+    let policy = harness.save(draft.clone()).await;
+    let queued = harness.service.start(policy.id).await.unwrap();
+    let claim = store.claim_plan().await.unwrap().unwrap();
+    let library = (1..=2051)
+        .map(|key| (SOURCE, item(&key.to_string(), 1)))
+        .collect::<Vec<_>>();
+    let plan = trakkin::services::sync::plan(&draft.request, &library, []);
+    store.finish_plan(&claim, Ok(plan)).await.unwrap();
+    let run = store.run(queued.run.id).await.unwrap();
+    assert_eq!(run.run.finding_count, 2051);
+    assert_eq!(run.run.write_count, 0);
+    let groups = store.findings(None, None).await.unwrap().groups;
+    let [group] = groups.as_slice() else {
+        panic!("expected one finding group")
+    };
+    assert_eq!(group.kind, FindingKind::NoDestinationMatch);
+    assert_eq!(group.source_id, Some(SOURCE));
+    assert_eq!(group.count, 2051);
+    let first = store.finding_items(group.id, None).await.unwrap();
+    assert_eq!(first.items.len(), 30);
+    assert_eq!(first.items[0].item_key.as_deref(), Some("1"));
+    assert_eq!(
+        first.items[0].reference.as_deref(),
+        Some("example.tracker://media/1")
+    );
+    let second = store
+        .finding_items(group.id, first.next_cursor)
+        .await
+        .unwrap();
+    assert_eq!(second.items[0].position, 31);
+    let last = store.finding_items(group.id, Some(2050)).await.unwrap();
+    assert_eq!(last.items[0].position, 2051);
+    assert!(last.next_cursor.is_none());
+
+    harness.service.start(policy.id).await.unwrap();
+    assert_eq!(store.findings(None, None).await.unwrap().groups.len(), 1);
+    let claim = store.claim_plan().await.unwrap().unwrap();
+    store
+        .finish_plan(
+            &claim,
+            Ok(trakkin::services::sync::plan(&draft.request, &[], [])),
+        )
+        .await
+        .unwrap();
+    assert!(store.findings(None, None).await.unwrap().groups.is_empty());
+    assert_eq!(
+        store
+            .findings(Some(run.run.id), None)
+            .await
+            .unwrap()
+            .groups
+            .len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -486,7 +547,7 @@ async fn unavailable_input_does_not_authorize_an_automatic_plan() {
     assert!(!service.execute_next().await.unwrap());
     let result = service.store.run(queued.run.id).await.unwrap();
     assert!(result.writes.is_empty());
-    assert!(result.run.error.is_some());
+    assert!(result.run.finding_count > 0);
 }
 
 #[tokio::test]

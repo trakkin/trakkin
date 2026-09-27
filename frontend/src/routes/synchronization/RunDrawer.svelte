@@ -1,5 +1,5 @@
 <script lang="ts">
-import type { RunDetail } from "$/lib/api/generated/client";
+import type { Policy, RunDetail } from "$/lib/api/generated/client";
 import type { SourceDirectory } from "$/lib/api/source-directory";
 import { formatInstant, sentenceLabel } from "$/lib/presentation/format";
 import { runTone, triggerLabel } from "$/lib/presentation/synchronization";
@@ -11,11 +11,13 @@ type Props = {
   detail?: RunDetail;
   loading: boolean;
   directory: SourceDirectory;
+  policies: Policy[];
   onclose: () => void;
+  onedit: (policy: Policy) => void;
   onupdate: (detail: RunDetail) => void;
 };
 
-let { detail, loading, directory, onclose, onupdate }: Props = $props();
+let { detail, loading, directory, policies, onclose, onedit, onupdate }: Props = $props();
 
 const run = $derived(detail?.run);
 </script>
@@ -54,6 +56,8 @@ const run = $derived(detail?.run);
         <RunDetails
           {detail}
           {directory}
+          {policies}
+          {onedit}
           {onupdate}
         />
       {/key}

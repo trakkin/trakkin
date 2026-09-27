@@ -62,7 +62,8 @@ use crate::{
         sync::runs,
         sync::run,
         sync::run_writes,
-        sync::list_unmatched,
+        sync::findings,
+        sync::finding_items,
         sync::review,
         sync::cancel,
         get_openapi

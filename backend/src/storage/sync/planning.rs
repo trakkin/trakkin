@@ -4,10 +4,10 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{Error, RunDetail, RunStatus, SyncStore, WriteStatus};
+use super::{Error, RunDetail, RunStatus, SyncStore, WriteStatus, findings::insert_findings};
 use crate::{
-    models::sync::{Policy, ProposedWrite, Unmatched},
-    services::sync::Plan,
+    models::sync::{Policy, ProposedWrite},
+    services::sync::{FindingKind, Findings, Plan},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema, sqlx::Type)]
@@ -162,7 +162,7 @@ FOR UPDATE
             .filter(|(revision, _)| *revision == run.policy_revision)
             .map(|(_, review)| review)
             .ok_or("The policy changed before planning finished".to_owned());
-        let (status, plan, error) = match review.and_then(|review| Ok((review, plan?))) {
+        let (status, writes, findings) = match review.and_then(|review| Ok((review, plan?))) {
             Ok((review, plan)) => {
                 let status = if plan.writes.is_empty() {
                     RunStatus::Completed
@@ -171,18 +171,21 @@ FOR UPDATE
                 } else {
                     RunStatus::Applying
                 };
-                (status, plan, None)
+                (status, plan.writes, plan.findings)
             }
-            Err(message) => (RunStatus::Failed, Plan::default(), Some(message)),
+            Err(message) => {
+                let mut findings = Findings::default();
+                findings.note(FindingKind::PlanningFailed, None, message);
+                (RunStatus::Failed, Vec::new(), findings)
+            }
         };
-        insert_writes(&mut tx, run.id, status, &plan.writes).await?;
-        insert_unmatched(&mut tx, run.id, &plan.unmatched).await?;
+        insert_writes(&mut tx, run.id, status, &writes).await?;
+        insert_findings(&mut tx, run.id, &findings).await?;
         sqlx::query(
             r#"
 UPDATE sync_runs
 SET
     status = $2,
-    error = $3,
     review_token = GEN_RANDOM_UUID(),
     planning_lease = NULL,
     planning_until = NULL
@@ -191,7 +194,6 @@ WHERE id = $1
         )
         .bind(run.id)
         .bind(status)
-        .bind(error)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -274,29 +276,5 @@ FROM jsonb_to_recordset($3) AS entries (
         .execute(&mut *tx)
         .await?;
     }
-    Ok(())
-}
-
-async fn insert_unmatched(
-    tx: &mut PgConnection,
-    run: Uuid,
-    unmatched: &[Unmatched],
-) -> Result<(), Error> {
-    sqlx::query(
-        r#"
-INSERT INTO sync_unmatched (run_id, position, item_key, title, count)
-SELECT
-    $1 AS run_id,
-    item.position,
-    item.document ->> 'key' AS item_key,
-    item.document ->> 'title' AS title,
-    (item.document ->> 'count')::BIGINT AS count
-FROM jsonb_array_elements($2) WITH ORDINALITY AS item (document, position)
-"#,
-    )
-    .bind(run)
-    .bind(Json(unmatched))
-    .execute(tx)
-    .await?;
     Ok(())
 }

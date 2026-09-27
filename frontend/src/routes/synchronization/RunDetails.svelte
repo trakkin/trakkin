@@ -4,25 +4,30 @@ import * as Api from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
 import { abortableDelay } from "$/lib/api/polling";
 import type { SourceDirectory } from "$/lib/api/source-directory";
+import { countLabel } from "$/lib/presentation/format";
+import FindingsPanel from "$/routes/synchronization/FindingsPanel.svelte";
 import RunChange from "$/routes/synchronization/RunChange.svelte";
 import { CheckCheck, GitCompare } from "@lucide/svelte";
-import { Button, Dialog, EmptyState, LoadingState, Notice, Panel, SectionHeading } from "@trakkin/svelte";
+import { Button, Dialog, EmptyState, LoadingState, Notice, Tabs } from "@trakkin/svelte";
 import { onDestroy } from "svelte";
 
 type Props = {
   detail: Api.RunDetail;
   directory: SourceDirectory;
+  policies: Api.Policy[];
+  onedit: (policy: Api.Policy) => void;
   onupdate: (detail: Api.RunDetail) => void;
 };
 
-let { detail, directory, onupdate }: Props = $props();
+let { detail, directory, policies, onedit, onupdate }: Props = $props();
 let busy = $state(false);
 let error = $state("");
-const runId = $derived(detail.run.id);
 const preparing = $derived(detail.run.status === "queued" || detail.run.status === "planning");
 const active = $derived(preparing || detail.run.status === "applying");
 const reviewable = $derived(detail.run.writeCount > 0 && detail.run.status === "awaiting_review");
-let unmatched = $state.raw<Api.Unmatched[]>([]);
+let section = $state<string>();
+let viewport = $state<HTMLDivElement>();
+const activeSection = $derived(section ?? (!detail.run.writeCount && detail.run.findingCount ? "findings" : "changes"));
 const libraries = $derived(
   new Map([...directory.sources, ...directory.unavailable].map((entry) => [entry.source.id, entry])),
 );
@@ -36,18 +41,10 @@ const commands = latestRequest();
 onDestroy(pages.cancel);
 onDestroy(commands.cancel);
 
-$effect(() => {
-  if (preparing) return;
-  const request = new AbortController();
-  const { signal } = request;
-  Api.listUnmatched(runId, { signal }).then(
-    (titles) => (unmatched = titles),
-    (cause) => {
-      if (!signal.aborted) error = getErrorMessage(cause, "Could not load the titles without a match.");
-    },
-  );
-  return () => request.abort();
-});
+function changeSection(value: string) {
+  section = value;
+  if (viewport) viewport.scrollTop = 0;
+}
 
 async function loadWrites(refresh = false) {
   const signal = pages.start();
@@ -128,61 +125,87 @@ function review(decision: Api.ReviewDecision, write?: string) {
   class="flex min-h-0 flex-1 flex-col"
   aria-label="Run details"
 >
-  <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3">
-    {#if writes.length}
-      <ul
-        aria-label="Run changes"
-        aria-busy={paging || busy}
+  <Tabs.Root
+    value={activeSection}
+    class="flex min-h-0 flex-1 flex-col"
+    onValueChange={changeSection}
+  >
+    <div class="shrink-0 border-b border-border-subtle px-(--dialog-padding)">
+      <Tabs.List aria-label="Run sections">
+        <Tabs.Trigger value="changes"
+          >Changes{detail.run.writeCount ? ` (${detail.run.writeCount.toLocaleString()})` : ""}</Tabs.Trigger
+        >
+        <Tabs.Trigger value="findings"
+          >Findings{detail.run.findingCount ? ` (${detail.run.findingCount.toLocaleString()})` : ""}</Tabs.Trigger
+        >
+      </Tabs.List>
+    </div>
+    <div
+      class="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+      bind:this={viewport}
+    >
+      <Tabs.Content
+        value="changes"
+        class="pb-3"
       >
-        {#each writes as write (detail.run.reviewToken + write.id)}
-          <RunChange
-            {write}
-            {libraries}
-            busy={busy || paging}
-            onreview={(decision) => void review(decision, write.id)}
-          />
-        {/each}
-      </ul>
-    {:else if preparing}
-      <LoadingState
-        inline
-        label="Planning changes&hellip;"
-      />
-    {:else}
-      <EmptyState
-        compact
-        icon={GitCompare}
-        title="No changes in this run"
-      />
-    {/if}
-    {#if next}
-      <Button
-        size="sm"
-        disabled={busy}
-        class="mx-(--dialog-padding)"
-        loading={paging}
-        onclick={() => void loadWrites()}>Load more changes</Button
-      >
-    {/if}
-    {#if unmatched.length}
-      <div class="p-(--dialog-padding)">
-        <SectionHeading class="mb-2">Without a match</SectionHeading>
-        <Panel>
-          <ul
-            aria-label="Without a match"
-            class="divide-y divide-border-subtle"
+        {#if detail.run.findingCount}
+          <button
+            class="block w-full cursor-pointer border-b border-warning/15 bg-warning/5 px-(--dialog-padding) py-2 text-left text-meta text-warning hover:underline"
+            onclick={() => changeSection("findings")}
           >
-            {#each unmatched as { key, title, count } (key)}
-              <li class="px-4 py-3">
-                {title}
-                {#if count > 1}<span class="text-text-muted">{count} items</span>{/if}
-              </li>
+            Review {countLabel(detail.run.findingCount, "finding")}. Approving changes won't resolve findings.
+          </button>
+        {/if}
+        {#if writes.length}
+          <ul
+            aria-label="Run changes"
+            aria-busy={paging || busy}
+          >
+            {#each writes as write (detail.run.reviewToken + write.id)}
+              <RunChange
+                {write}
+                {libraries}
+                busy={busy || paging}
+                onreview={(decision) => void review(decision, write.id)}
+              />
             {/each}
           </ul>
-        </Panel>
-      </div>
-    {/if}
-  </div>
+        {:else if preparing}
+          <LoadingState
+            inline
+            label="Planning changes&hellip;"
+          />
+        {:else}
+          <EmptyState
+            compact
+            icon={GitCompare}
+            title="No changes in this run"
+          />
+        {/if}
+        {#if next}
+          <Button
+            size="sm"
+            disabled={busy}
+            class="mx-(--dialog-padding)"
+            loading={paging}
+            onclick={() => void loadWrites()}>Load more changes</Button
+          >
+        {/if}
+      </Tabs.Content>
+      <Tabs.Content
+        value="findings"
+        class="p-(--dialog-padding)"
+      >
+        <FindingsPanel
+          runId={detail.run.id}
+          revision={detail.run.findingCount}
+          {directory}
+          {policies}
+          {onedit}
+        />
+      </Tabs.Content>
+    </div>
+  </Tabs.Root>
   {#if error}
     <Notice
       banner

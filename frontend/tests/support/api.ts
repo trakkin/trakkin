@@ -56,7 +56,7 @@ export async function fallback(route: Route) {
       lookupNamespaces: [],
     });
   if (url.pathname === "/api/v1/sync/runs") return json(route, { runs: [], nextCursor: null });
-  if (/^\/api\/v1\/sync\/runs\/[^/]+\/unmatched$/.test(url.pathname)) return json(route, []);
+  if (url.pathname === "/api/v1/sync/findings") return json(route, { groups: [], nextCursor: null });
   if (url.pathname === "/api/v1/sync/policies") return json(route, []);
   if (/^\/api\/v1\/sources\/[^/]+\/scans\/latest$/.test(url.pathname)) return json(route, null);
   if (url.pathname === "/api/v1/mappings/sources") {

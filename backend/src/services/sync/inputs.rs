@@ -6,9 +6,10 @@ use std::{
 use uuid::Uuid;
 
 use super::{
-    Plan, SyncRequest, SyncService, acquire,
+    FindingKind, Findings, Plan, SyncRequest, SyncService,
+    acquire::{self, Acquisition},
     coverage::Graph,
-    planner::{build_graph, plan},
+    planner::{build_graph, plan_with_graph},
     policy::validate_request,
 };
 use crate::{
@@ -20,6 +21,7 @@ use crate::{
 pub(super) struct Inputs {
     pub snapshot: Snapshot,
     pub(super) graph: Graph,
+    findings: Findings,
 }
 
 fn interpret(
@@ -81,11 +83,16 @@ impl Inputs {
         mappings: ContentMappings,
     ) -> Result<Self, ApplicationError> {
         interpret(request, &mut snapshot.items, &snapshot.profiles)?;
+        let mut findings = Findings::default();
         for message in mappings.diagnostics {
-            tracing::warn!(%message, "a mapping was left out");
+            findings.note(FindingKind::MappingDiagnostic, None, message);
         }
         let graph = build_graph(&snapshot.items, mappings.meanings.iter().map(Arc::as_ref));
-        Ok(Self { snapshot, graph })
+        Ok(Self {
+            snapshot,
+            graph,
+            findings,
+        })
     }
 
     pub(super) fn required(
@@ -103,18 +110,24 @@ impl Inputs {
     pub(super) fn plan(
         mut self,
         request: &SyncRequest,
-        refreshed: &BTreeSet<(Uuid, String)>,
+        acquisition: Acquisition,
     ) -> Result<Plan, ApplicationError> {
+        self.findings.merge(acquisition.findings);
+        self.snapshot
+            .profiles
+            .retain(|id, _| !acquisition.unavailable.contains(id));
         self.snapshot.items.retain(|(id, item)| {
             !request.destinations.contains(id)
                 || item.state.as_ref().is_none_or(|state| state.tracked)
-                || refreshed.contains(&(*id, item.key.clone()))
+                || acquisition.refreshed.contains(&(*id, item.key.clone()))
         });
-        Ok(plan(
+        let mut plan = plan_with_graph(
             request,
             &self.snapshot.items,
             &self.graph,
             Some(&self.snapshot.profiles),
-        )?)
+        )?;
+        plan.findings.merge(self.findings);
+        Ok(plan)
     }
 }

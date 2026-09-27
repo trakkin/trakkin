@@ -39,11 +39,7 @@ $effect(() => {
   aria-label="Run history"
   class="min-w-0 space-y-4"
 >
-  <div class="flex flex-wrap items-center gap-2">
-    <SectionHeading
-      icon={History}
-      class="flex-1">Runs</SectionHeading
-    >
+  <div class="flex flex-wrap gap-2">
     {#if policies.length}<Select
         ariaLabel="Filter runs by policy"
         class="min-w-0 flex-1 sm:w-48 sm:flex-none"
@@ -96,9 +92,10 @@ $effect(() => {
               >
             </span>
             {#if !["queued", "planning"].includes(run.status)}
-              <span class="col-start-1 text-meta text-text-muted md:col-start-2"
-                >{run.writeCount ? countLabel(run.writeCount, "change") : "No changes"}</span
-              >
+              <span class="col-start-1 flex flex-wrap gap-x-3 text-meta text-text-muted md:col-start-2">
+                <span>{run.writeCount ? countLabel(run.writeCount, "change") : "No changes"}</span>
+                {#if run.findingCount}<span>{countLabel(run.findingCount, "finding")}</span>{/if}
+              </span>
             {/if}
             <ChevronRight
               size={14}

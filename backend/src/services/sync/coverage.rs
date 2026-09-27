@@ -22,6 +22,8 @@ struct Span {
 
 pub(super) struct Measurement {
     pub count: u32,
+    pub prefix: u32,
+    pub highest: u32,
     pub contributors: BTreeSet<Contributor>,
 }
 
@@ -29,7 +31,10 @@ pub(super) struct Measurement {
 pub(super) struct Coverage(BTreeMap<Domain, Vec<Span>>, usize);
 
 #[derive(Default)]
-pub(super) struct Conflicts(BTreeSet<Domain>);
+pub(super) struct Issues {
+    conflicts: BTreeSet<Domain>,
+    fallback: BTreeSet<Domain>,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Incomplete;
@@ -62,9 +67,9 @@ impl Span {
     }
 }
 
-impl Conflicts {
+impl Issues {
     pub(super) fn propagate(&mut self, graph: &Graph) -> Result<(), Incomplete> {
-        if self.0.is_empty() {
+        if self.conflicts.is_empty() && self.fallback.is_empty() {
             return Ok(());
         }
         let mut paths = BTreeMap::<&Domain, BTreeSet<&Domain>>::new();
@@ -87,22 +92,32 @@ impl Conflicts {
                     .extend(targets.iter().map(|target| &target.domain));
             }
         }
-        let mut pending = self.0.iter().cloned().collect::<Vec<_>>();
-        while let Some(domain) = pending.pop() {
-            for &target in paths.get(&domain).into_iter().flatten() {
-                if self.0.insert(target.clone()) {
-                    pending.push(target.clone());
+        for affected in [&mut self.conflicts, &mut self.fallback] {
+            let mut pending = affected.iter().cloned().collect::<Vec<_>>();
+            while let Some(domain) = pending.pop() {
+                for &target in paths.get(&domain).into_iter().flatten() {
+                    if affected.insert(target.clone()) {
+                        pending.push(target.clone());
+                    }
                 }
             }
         }
         Ok(())
     }
-
-    pub(super) fn check(&self, item: &Item) -> bool {
-        item_units(item)
+    pub(super) fn check(&self, item: &Item) -> (bool, bool) {
+        if self.conflicts.is_empty() && self.fallback.is_empty() {
+            return (false, false);
+        }
+        let mut conflict = false;
+        let mut fallback = false;
+        for unit in item_units(item)
             .into_iter()
             .chain(item.counters().filter_map(|counter| counter.interval(1)))
-            .any(|unit| self.0.contains(&unit.domain))
+        {
+            conflict |= self.conflicts.contains(&unit.domain);
+            fallback |= self.fallback.contains(&unit.domain);
+        }
+        (conflict, fallback)
     }
 }
 
@@ -403,7 +418,7 @@ impl Coverage {
         uncovered: &Self,
         sources: &[Uuid],
         resolver: Resolver,
-        conflicts: &mut Conflicts,
+        issues: &mut Issues,
     ) -> Result<(Self, Self), Incomplete> {
         let mut positive = Self::default();
         let mut negative = Self::default();
@@ -460,8 +475,16 @@ impl Coverage {
                         .iter()
                         .any(|claim| positive_sources.contains(&claim.source))
                     {
-                        conflicts.0.insert(domain.clone());
+                        issues.conflicts.insert(domain.clone());
                         continue;
+                    }
+                    if resolver == Resolver::Latest
+                        && yes
+                            .iter()
+                            .chain(&no)
+                            .any(|claim| claim.changed_at.is_none())
+                    {
+                        issues.fallback.insert(domain.clone());
                     }
                 }
                 let choice = match resolver {
@@ -613,20 +636,33 @@ impl Coverage {
             let upper = u32::try_from(ticks(span.upper?).floor().to_integer()).ok()?;
             (lower < upper).then_some((lower, upper, span.contributors))
         });
-        let mut count = 0;
-        let mut contributors = BTreeSet::new();
+        let mut measurement = Measurement {
+            count: 0,
+            prefix: 0,
+            highest: 0,
+            contributors: BTreeSet::new(),
+        };
         for (lower, upper, sources) in units {
-            count = match counting {
-                ProgressCounting::Contiguous if lower > 0 => break,
+            measurement.highest = upper;
+            if lower == 0 {
+                measurement.prefix = upper;
+            } else if counting == ProgressCounting::Contiguous {
+                continue;
+            }
+            measurement.count = match counting {
                 ProgressCounting::Contiguous | ProgressCounting::Highest => upper,
-                ProgressCounting::Cumulative => count + (upper - lower),
+                ProgressCounting::Cumulative => measurement.count.saturating_add(upper - lower),
             };
-            contributors.extend(sources);
+            measurement.contributors.extend(sources);
         }
-        (count > 0).then_some(Measurement {
-            count,
-            contributors,
-        })
+        (measurement.highest > 0).then_some(measurement)
+    }
+
+    pub(super) fn denied(&self, item: &Item) -> Option<BTreeSet<Contributor>> {
+        item_units(item)
+            .into_iter()
+            .chain(completion_units(item))
+            .find_map(|interval| self.full(&interval))
     }
 
     pub(super) fn complete(&self, item: &Item) -> Option<BTreeSet<Contributor>> {

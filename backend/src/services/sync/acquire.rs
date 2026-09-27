@@ -3,15 +3,22 @@ use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 use super::{
-    SyncRequest, SyncService,
+    FindingKind, Findings, SyncRequest, SyncService,
     coverage::{Coverage, Graph},
     fields,
 };
 use crate::{
-    error::{ApplicationError, IntoApplicationError},
+    error::ApplicationError,
     models::catalog::{Item, Profile},
-    services::catalog::provider_error,
+    services::catalog::CatalogService,
 };
+
+#[derive(Default)]
+pub(super) struct Acquisition {
+    pub unavailable: BTreeSet<Uuid>,
+    pub refreshed: BTreeSet<(Uuid, String)>,
+    pub findings: Findings,
+}
 
 pub(super) fn required(
     request: &SyncRequest,
@@ -65,53 +72,106 @@ pub(super) fn required(
 }
 
 impl SyncService {
-    // Finds what the destinations know but don't track yet.
     pub(super) async fn acquire(
         &self,
-        request: &SyncRequest,
-    ) -> Result<BTreeSet<(Uuid, String)>, ApplicationError> {
+        request: &mut SyncRequest,
+    ) -> Result<Acquisition, ApplicationError> {
+        let mut acquired = Acquisition::default();
         for &id in request.sources.iter().chain(&request.destinations) {
-            let target = self.catalog.target(id).await?;
-            self.catalog.profile(&target).await?;
+            let profile = async {
+                let target = self.catalog.target(id).await?;
+                self.catalog.profile(&target).await
+            }
+            .await;
+            if let Err(error) = profile {
+                if request.sources.contains(&id) {
+                    return Err(error);
+                }
+                acquired.unavailable.insert(id);
+                acquired.findings.note(
+                    FindingKind::DestinationUnavailable,
+                    Some(id),
+                    error.message,
+                );
+            }
+        }
+        request
+            .destinations
+            .retain(|id| !acquired.unavailable.contains(id));
+        if request.destinations.is_empty() {
+            return Err(crate::storage::catalog::Error::Unavailable.into());
         }
         let input = self.capture(request).await?;
-        let mut refreshed = BTreeSet::new();
-        for (destination, references) in input.required(request)? {
+        for (destination, refs) in input.required(request)? {
             let profile = &input.snapshot.profiles[&destination];
-            let keys = self.lookup(destination, profile, references).await?;
-            refreshed.extend(keys.into_iter().map(|key| (destination, key)));
+            acquired
+                .lookup(&self.catalog, destination, profile, refs)
+                .await?;
         }
-        Ok(refreshed)
+        Ok(acquired)
     }
+}
 
+impl Acquisition {
     async fn lookup(
-        &self,
+        &mut self,
+        catalog: &CatalogService,
         destination: Uuid,
         profile: &Profile,
-        references: Vec<String>,
-    ) -> Result<BTreeSet<String>, ApplicationError> {
-        let target = self.catalog.target(destination).await?;
-        let mut found = BTreeMap::new();
-        for batch in references.chunks(4) {
-            let results = self
-                .catalog
-                .gateway
-                .lookup(&target, batch.to_vec())
-                .await
-                .map_err(provider_error)?;
+        refs: Vec<String>,
+    ) -> Result<(), ApplicationError> {
+        let target = catalog.target(destination).await?;
+        let mut refreshed = BTreeMap::new();
+        let mut disputed = BTreeSet::new();
+        for batch in refs.chunks(4) {
+            let results = match catalog.gateway.lookup(&target, batch.to_vec()).await {
+                Ok(results) => results,
+                Err(error) => {
+                    self.findings.note(
+                        FindingKind::LookupFailed,
+                        Some(destination),
+                        error.to_string(),
+                    );
+                    continue;
+                }
+            };
             for result in results {
-                let items = result
-                    .outcome
-                    .map_err(IntoApplicationError::into_application_error)?;
-                for mut item in items {
-                    profile.apply_to(&mut item);
-                    found.entry(item.key.clone()).or_insert(item);
+                match result.outcome {
+                    Ok(observations) => {
+                        for mut item in observations {
+                            profile.apply_to(&mut item);
+                            if !batch.contains(&result.reference)
+                                || !item.references().any(|r| r == result.reference)
+                                || refreshed.get(&item.key).is_some_and(|old| old != &item)
+                            {
+                                disputed.insert(item.key.clone());
+                            }
+                            refreshed.insert(item.key.clone(), item);
+                        }
+                    }
+                    Err(failure) => self.findings.note(
+                        FindingKind::LookupFailed,
+                        Some(destination),
+                        format!(
+                            "{}: {} ({:?})",
+                            result.reference, failure.code, failure.retry
+                        ),
+                    ),
                 }
             }
         }
-        for item in found.values() {
-            self.catalog.store.record(&target, item).await?;
+        for key in disputed {
+            refreshed.remove(&key);
+            self.findings.note(
+                FindingKind::LookupFailed,
+                Some(destination),
+                format!("Conflicting or unrelated snapshots of {key}."),
+            );
         }
-        Ok(found.into_keys().collect())
+        for (key, item) in refreshed {
+            catalog.store.record(&target, &item).await?;
+            self.refreshed.insert((destination, key));
+        }
+        Ok(())
     }
 }

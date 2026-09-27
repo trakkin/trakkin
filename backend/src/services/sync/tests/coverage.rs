@@ -1,12 +1,12 @@
 use trakkin_mappings_language::parse;
 
-use super::fixtures::{A, B, evaluated, plan};
+use super::fixtures::{A, B, evaluated};
 use crate::{
     models::catalog::{ContentAddress, Extent, Field, FieldValue, Item, ItemValue as Value, State},
     services::sync::{
         ProgressCounting, Resolver, SyncRequest,
         coverage::{Coverage, Graph, address_unit},
-        policy,
+        plan, policy,
     },
 };
 
@@ -61,7 +61,7 @@ fn reversible_ranges_preserve_explicit_negative_evidence() {
                     .resolve(&no, &[A, B], resolver, &mut Default::default())
                     .unwrap();
                 let lost = expected && resolver != Resolver::Union && text.contains("<=>");
-                assert_eq!(negative.complete(&b).is_some(), lost, "{text} {resolver:?}");
+                assert_eq!(negative.denied(&b).is_some(), lost, "{text} {resolver:?}");
                 assert_eq!(
                     positive.complete(&b).is_some(),
                     !lost,

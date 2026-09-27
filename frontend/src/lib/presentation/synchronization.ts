@@ -1,5 +1,6 @@
 import type {
   Field,
+  FindingKind,
   ItemValue,
   ProgressCounter,
   ProposedWrite,
@@ -31,6 +32,19 @@ const runTriggers: Record<RunTrigger, string> = {
   schedule: "Scheduled",
 };
 export const triggerLabel = (trigger: RunTrigger) => runTriggers[trigger];
+
+export const findingLabels: Record<FindingKind, string> = {
+  no_destination_match: "No destination match",
+  progress_gap: "Progress gaps",
+  conflict: "Conflicting observations",
+  precedence_fallback: "Used source order instead of timestamps",
+  unsupported_direction: "Unsupported direction",
+  unsupported_field: "Unsupported changes",
+  destination_unavailable: "Destination unavailable",
+  lookup_failed: "Destination lookup failed",
+  mapping_diagnostic: "Mapping issues",
+  planning_failed: "Planning failed",
+};
 
 export function fieldLabel(field: Field): string {
   if (field.kind === "progress") return `${sentenceLabel(field.axis)} progress`;

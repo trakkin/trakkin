@@ -304,6 +304,50 @@ export interface ErrorResponse {
   retry?: null | RetryAdviceResponse;
 }
 
+export type FindingKind = (typeof FindingKind)[keyof typeof FindingKind];
+
+export const FindingKind = {
+  no_destination_match: "no_destination_match",
+  progress_gap: "progress_gap",
+  conflict: "conflict",
+  precedence_fallback: "precedence_fallback",
+  unsupported_direction: "unsupported_direction",
+  unsupported_field: "unsupported_field",
+  destination_unavailable: "destination_unavailable",
+  lookup_failed: "lookup_failed",
+  mapping_diagnostic: "mapping_diagnostic",
+  planning_failed: "planning_failed",
+} as const;
+
+export interface Finding {
+  count: number;
+  createdAt: number;
+  id: string;
+  kind: FindingKind;
+  policyId?: string | null;
+  runId: string;
+  runName: string;
+  sourceId?: string | null;
+}
+
+export interface FindingItem {
+  detail?: string | null;
+  itemKey?: string | null;
+  position: number;
+  reference?: string | null;
+  title?: string | null;
+}
+
+export interface FindingItemsPage {
+  items: FindingItem[];
+  nextCursor?: number | null;
+}
+
+export interface FindingsPage {
+  groups: Finding[];
+  nextCursor?: string | null;
+}
+
 export type MappingOperator = (typeof MappingOperator)[keyof typeof MappingOperator];
 
 export const MappingOperator = {
@@ -494,7 +538,7 @@ export const RunTrigger = {
 
 export interface Run {
   createdAt: number;
-  error?: string | null;
+  findingCount: number;
   id: string;
   name: string;
   policyId?: string | null;
@@ -557,12 +601,6 @@ export interface Scan {
   status: ScanStatus;
 }
 
-export interface Unmatched {
-  count: number;
-  key: string;
-  title: string;
-}
-
 export interface UpdatePolicy {
   policy: PolicyDraft;
   revision: number;
@@ -589,6 +627,15 @@ export type GetCatalogParams = {
   search?: string;
   limit?: number;
   cursor?: string;
+};
+
+export type FindingsParams = {
+  runId?: string;
+  cursor?: string;
+};
+
+export type FindingItemsParams = {
+  cursor?: number;
 };
 
 export type RunsParams = {
@@ -973,6 +1020,57 @@ export const latestScan = async (
   });
 };
 
+export const getFindingsUrl = (params?: FindingsParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/sync/findings?${stringifiedParams}` : `/api/v1/sync/findings`;
+};
+
+export const findings = async (
+  params?: FindingsParams,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<FindingsPage> => {
+  return generatedFetch<FindingsPage>(getFindingsUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getFindingItemsUrl = (id: string, params?: FindingItemsParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/sync/findings/${encodeURIComponent(String(id))}/items?${stringifiedParams}`
+    : `/api/v1/sync/findings/${encodeURIComponent(String(id))}/items`;
+};
+
+export const findingItems = async (
+  id: string,
+  params?: FindingItemsParams,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<FindingItemsPage> => {
+  return generatedFetch<FindingItemsPage>(getFindingItemsUrl(id, params), {
+    ...options,
+    method: "GET",
+  });
+};
+
 export const getPoliciesUrl = () => {
   return `/api/v1/sync/policies`;
 };
@@ -1138,20 +1236,6 @@ export const review = async (
     method: "POST",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(reviewBody),
-  });
-};
-
-export const getListUnmatchedUrl = (id: string) => {
-  return `/api/v1/sync/runs/${encodeURIComponent(String(id))}/unmatched`;
-};
-
-export const listUnmatched = async (
-  id: string,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<Unmatched[]> => {
-  return generatedFetch<Unmatched[]>(getListUnmatchedUrl(id), {
-    ...options,
-    method: "GET",
   });
 };
 

@@ -30,6 +30,7 @@ test("shows proposed progress and approves the run explicitly", async ({ page })
       reviewToken: "review-token",
       status: "awaiting_review",
       createdAt: 0,
+      findingCount: 0,
       writeCount: 9,
       policyId: policy.id,
     },
@@ -83,8 +84,6 @@ test("shows proposed progress and approves the run explicitly", async ({ page })
         })),
       });
     }
-    if (path === `/api/v1/sync/runs/${runId}/unmatched`)
-      return json(route, [{ key: "show/7", title: "Unknown show", count: 12 }]);
     if (path === `/api/v1/sync/runs/${runId}/review`) {
       expect(route.request().postDataJSON()).toEqual({ reviewToken: "review-token", decision: { action: "approve" } });
       applied = true;
@@ -115,7 +114,7 @@ test("shows proposed progress and approves the run explicitly", async ({ page })
   await last.scrollIntoViewIfNeeded();
   await expect(last).toBeInViewport();
   await expect(drawer.getByRole("heading", { name: policy.draft.name })).toBeInViewport();
-  await expect(details.getByRole("list", { name: "Without a match" })).toContainText("Unknown show 12 items");
+  await expect(details.getByRole("tab", { name: "Changes (9)" })).toBeInViewport();
   const approve = details.getByRole("button", { name: "Approve all changes", exact: true });
   await expect(approve).toBeInViewport();
   expect(applied).toBe(false);
@@ -147,6 +146,7 @@ test("reviewing a later change keeps that page visible", async ({ page }) => {
       reviewToken: "review-token",
       createdAt: 0,
       writeCount: 2,
+      findingCount: 0,
     },
     writes: [change],
     nextWriteCursor: "first",

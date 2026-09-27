@@ -2,12 +2,12 @@ use std::collections::BTreeSet;
 
 use trakkin_mappings_language::parse;
 
-use super::fixtures::{A, ANIME, B, TRACKER, decision_request, evaluated, plan};
+use super::fixtures::{A, ANIME, B, TRACKER, decision_request, evaluated};
 use crate::{
     models::catalog::{
         ContentAddress, Extent, Field, FieldValue, Item, ItemValue as Value, ProgressCounter, State,
     },
-    services::sync::{ProgressCounting, Resolver, Selected, Selection, SyncRequest, policy},
+    services::sync::{ProgressCounting, Resolver, Selected, Selection, SyncRequest, plan, policy},
 };
 
 #[test]
@@ -324,47 +324,5 @@ fn an_unfinished_series_does_not_imply_an_unwatched_episode() {
             &["example.anime://media/2 <=> example.tv://movie/2"],
         ),
         Some(Value::Flag(true))
-    );
-}
-
-#[test]
-fn episodes_without_a_match_are_counted_under_their_show() {
-    let item = |key: &str, parent: Option<&str>, completed| Item {
-        key: key.into(),
-        title: format!("Title {key}"),
-        parent: parent.map(Into::into),
-        addresses: vec![ContentAddress::reference(format!(
-            "example.tv://item/{key}"
-        ))],
-        state: Some(State {
-            tracked: true,
-            fields: vec![FieldValue {
-                field: Field::Completed,
-                value: Value::Flag(completed),
-                changed_at: None,
-            }],
-            ..Default::default()
-        }),
-        ..Default::default()
-    };
-    let items = [
-        (A, item("show", None, false)),
-        (A, item("season", Some("show"), false)),
-        (A, item("1", Some("season"), true)),
-        (A, item("2", Some("season"), true)),
-        (A, item("3", Some("season"), false)),
-        (A, item("4", Some("season"), true)),
-        (A, item("film", None, true)),
-        (TRACKER, item("4", None, false)),
-    ];
-    let result = plan(&decision_request(), &items, []);
-    assert_eq!(result.writes.len(), 1);
-    assert_eq!(
-        result
-            .unmatched
-            .iter()
-            .map(|title| (title.key.as_str(), title.count))
-            .collect::<Vec<_>>(),
-        [("show", 2), ("film", 1)]
     );
 }

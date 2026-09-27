@@ -1,10 +1,12 @@
 mod delivery;
+mod findings;
 mod planning;
 mod policies;
 mod review;
 mod runs;
 
 pub use delivery::ClaimedWrite;
+pub use findings::{Finding, FindingItem, FindingItemsPage, FindingsPage};
 pub use planning::RunTrigger;
 pub use runs::{RunsPage, WritesPage};
 
@@ -80,12 +82,11 @@ pub struct Run {
     pub review_token: Uuid,
     pub name: String,
     pub status: RunStatus,
+    pub finding_count: i64,
     #[doc = "Number of proposals across all pages, regardless of delivery status."]
     pub write_count: i64,
     #[doc = "Unix time in milliseconds."]
     pub created_at: i64,
-    #[doc = "Why the run could not be planned."]
-    pub error: Option<String>,
 }
 
 #[derive(Debug, Serialize)]

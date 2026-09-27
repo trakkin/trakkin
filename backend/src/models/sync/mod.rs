@@ -9,8 +9,6 @@ pub(crate) use routes::{validate_counting, validate_support};
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
-use sqlx::FromRow;
-use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::models::catalog::{Field, FieldValue, Item, ProgressCounter};
@@ -47,7 +45,7 @@ pub struct Contributor {
     pub destination_field: Option<Field>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, utoipa::ToSchema)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 #[schema(description = "`approve` queues changes. `skip` rejects proposals.")]
 pub enum ReviewDecision {
@@ -55,7 +53,7 @@ pub enum ReviewDecision {
     Skip,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[schema(description = "The provider operation.")]
 pub enum Operation {
@@ -76,15 +74,6 @@ pub struct ProposedWrite {
     pub contributors: BTreeSet<Contributor>,
     pub before: Vec<FieldValue>,
     pub operation: Operation,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, FromRow, PartialEq, Serialize, ToSchema)]
-pub struct Unmatched {
-    #[sqlx(rename = "item_key")]
-    pub key: String,
-    pub title: String,
-    #[doc = "Watched items in or below this one that have no match."]
-    pub count: i64,
 }
 
 impl Contributor {
