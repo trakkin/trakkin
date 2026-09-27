@@ -134,26 +134,56 @@ CREATE INDEX connection_discoveries_queued ON connection_discoveries (
 CREATE TABLE mapping_sources (
     id TEXT PRIMARY KEY CHECK (id <> ''),
     kind TEXT NOT NULL CHECK (kind IN ('local', 'git')),
-    priority BIGINT GENERATED ALWAYS AS IDENTITY,
+    priority BIGINT NOT NULL DEFAULT 0 UNIQUE DEFERRABLE CHECK (priority >= 0),
     display_name TEXT NOT NULL CHECK (display_name <> ''),
-    repository TEXT CHECK (repository <> ''),
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    url TEXT CHECK (url <> ''),
     branch TEXT CHECK (branch <> ''),
+    check_interval_minutes INTEGER CHECK (
+        check_interval_minutes BETWEEN 1 AND 10080
+    ),
     instance TEXT,
     revision TEXT,
-    checked_at TIMESTAMPTZ,
+    generation BIGINT NOT NULL DEFAULT 0 CHECK (generation >= 0),
+    last_checked_at TIMESTAMPTZ,
+    check_started_at TIMESTAMPTZ,
+    last_successful_check_at TIMESTAMPTZ,
+    last_updated_at TIMESTAMPTZ,
     next_check_at TIMESTAMPTZ,
-    error TEXT,
+    consecutive_failures INTEGER NOT NULL DEFAULT 0 CHECK (
+        consecutive_failures >= 0
+    ),
+    last_error TEXT,
     CHECK ((id = 'local') = (kind = 'local')),
     CHECK (
-        (kind = 'local') = (repository IS NULL)
+        (kind = 'local') = (url IS NULL)
         AND (kind = 'local') = (branch IS NULL)
-        AND (kind = 'local') = (next_check_at IS NULL)
+        AND (kind = 'local') = (check_interval_minutes IS NULL)
         AND (kind = 'git' OR instance IS NULL)
     )
 );
 
 INSERT INTO mapping_sources (id, display_name, kind)
 VALUES ('local', 'Local', 'local');
+
+INSERT INTO mapping_sources (
+    id, display_name, kind, priority, url, branch, check_interval_minutes,
+    next_check_at
+)
+VALUES
+(
+    gen_random_uuid()::TEXT, 'Trakkin video mappings', 'git', 1,
+    'https://github.com/trakkin/trakkin-mappings-video.git',
+    'v1', 360, current_timestamp
+),
+(
+    gen_random_uuid()::TEXT, 'Trakkin print mappings', 'git', 2,
+    'https://github.com/trakkin/trakkin-mappings-print.git',
+    'v1', 360, current_timestamp
+);
+
+CREATE INDEX mapping_sources_due_idx
+ON mapping_sources (next_check_at) WHERE enabled AND kind = 'git';
 
 CREATE TABLE mapping_origins (
     source_id TEXT NOT NULL REFERENCES mapping_sources (id) ON DELETE CASCADE,
@@ -175,6 +205,23 @@ USING gin (canonical_record gin_trgm_ops);
 CREATE TABLE mapping_invalidations (
     claim_id TEXT PRIMARY KEY
 );
+
+CREATE FUNCTION invalidate_mapping_source() RETURNS TRIGGER
+LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO mapping_invalidations (claim_id)
+    SELECT claim_id FROM mapping_origins WHERE source_id = NEW.id
+    ON CONFLICT DO NOTHING;
+    RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER mapping_source_policy_changed
+AFTER UPDATE OF priority, enabled ON mapping_sources
+FOR EACH ROW WHEN (
+    old.priority <> new.priority OR old.enabled <> new.enabled
+)
+EXECUTE FUNCTION invalidate_mapping_source();
 
 CREATE TABLE mapping_evaluation (
     singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),

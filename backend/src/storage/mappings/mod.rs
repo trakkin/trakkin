@@ -11,6 +11,7 @@ mod sources;
 mod updates;
 
 pub use resolution::ContentMappings;
+pub use updates::MappingUpdates;
 
 use std::path::{Path, PathBuf};
 
@@ -41,9 +42,11 @@ struct SourceConfiguration {
     id: String,
     priority: i64,
     display_name: String,
-    repository: Option<String>,
+    url: Option<String>,
     branch: Option<String>,
     revision: Option<String>,
+    check_interval_minutes: Option<i32>,
+    enabled: bool,
 }
 
 impl MappingStore {
@@ -61,7 +64,7 @@ impl MappingStore {
         .await
         .map_err(database_error)?;
         if !current {
-            let mut transaction = store.begin_write().await?;
+            let mut transaction = store.begin_write(None).await?;
             for source in load_configuration(&mut transaction).await? {
                 origins::rebuild(&mut transaction, &source.id).await?;
             }
@@ -102,22 +105,30 @@ impl MappingStore {
             .map_err(database_error)
     }
 
-    async fn begin_write(&self) -> Result<Transaction<'_, Postgres>, ApplicationError> {
+    async fn begin_write(
+        &self,
+        expected: Option<&str>,
+    ) -> Result<Transaction<'_, Postgres>, ApplicationError> {
         let mut transaction = self.pool.begin().await.map_err(database_error)?;
         lock_write(&mut transaction).await?;
+        if let Some(expected) = expected {
+            projection::state(&mut transaction)
+                .await?
+                .check_fingerprint(Some(expected))?;
+        }
         Ok(transaction)
     }
 
     async fn commit_write(
         &self,
         mut transaction: Transaction<'_, Postgres>,
-    ) -> Result<(), ApplicationError> {
+    ) -> Result<MappingStateSnapshot, ApplicationError> {
         projection::refresh(&mut transaction).await?;
         let configuration = load_configuration(&mut transaction).await?;
         let meaning = projection::semantic_revision(&mut transaction).await?;
         let policies = configuration
             .iter()
-            .map(|source| (&source.id, source.priority))
+            .map(|source| (&source.id, source.priority, source.enabled))
             .collect::<Vec<_>>();
         let revision = sha256(
             &serde_json::to_vec(&(FORMAT, EVALUATION_REVISION, policies, meaning))
@@ -137,7 +148,9 @@ OR mapping_evaluation.evaluator <> excluded.evaluator
         .execute(&mut *transaction)
         .await
         .map_err(database_error)?;
-        transaction.commit().await.map_err(database_error)
+        let state = projection::snapshot(&mut transaction, &configuration).await?;
+        transaction.commit().await.map_err(database_error)?;
+        Ok(state)
     }
 }
 
@@ -159,9 +172,11 @@ SELECT
     id,
     priority,
     display_name,
-    repository,
+    url,
     branch,
-    revision
+    revision,
+    check_interval_minutes,
+    enabled
 FROM mapping_sources
 ORDER BY id
 "#,

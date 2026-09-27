@@ -77,6 +77,22 @@ async fn external_host_starts_and_stops_cleanly() {
     let mutation = request(&address, "POST", "/api/v1/mappings/sources", None).await;
     assert_eq!(mutation.0, 400);
     assert_eq!(mutation.1["message"], "mapping request body is invalid");
+    let stale = request(
+        &address,
+        "POST",
+        "/api/v1/mappings/sources",
+        Some(json!({
+            "expectedFingerprint": "",
+            "displayName": "Fixture repository",
+            "url": "https://fixture.example/mappings.git",
+            "branch": "main",
+            "intervalMinutes": 60,
+            "enabled": true,
+        })),
+    )
+    .await;
+    assert_eq!(stale.0, 409);
+    assert_eq!(stale.1["code"], "mappings_changed");
     let unavailable = request(
         &address,
         "POST",
@@ -258,8 +274,17 @@ async fn external_database_survives_host_process_kill_and_recovery() {
     database.shutdown().await.unwrap();
 }
 
+fn mapping_source<'a>(page: &'a Value, id: &str) -> &'a Value {
+    page["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|source| source["id"] == id)
+        .expect("mapping source")
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn user_managed_git_sources_fetch_without_a_browser() {
+async fn user_managed_git_sources_fetch_without_a_browser_and_control_activation() {
     let directory = tempdir().unwrap();
     let remote_directory = tempdir().unwrap();
     let server = GitServer::open(remote_directory.path()).await;
@@ -268,25 +293,38 @@ async fn user_managed_git_sources_fetch_without_a_browser() {
     let address = available_address();
     let child = host_command(directory.path(), &address).spawn().unwrap();
     wait_until_listening(&address).await;
+    let initial = request(&address, "GET", "/api/v1/mappings/state", None).await;
+    let sources = request(&address, "GET", "/api/v1/mappings/sources", None).await;
+    assert_eq!(sources.1["fingerprint"], initial.1["fingerprint"]);
+    let settings = |fingerprint: &Value, enabled: bool| {
+        json!({
+            "expectedFingerprint": fingerprint,
+            "displayName": "Fixture repository",
+            "url": server.remote,
+            "branch": "main",
+            "intervalMinutes": 1,
+            "enabled": enabled,
+        })
+    };
     let created = request(
         &address,
         "POST",
         "/api/v1/mappings/sources",
-        Some(json!({
-            "displayName": "Fixture repository",
-            "repository": server.remote,
-            "branch": "main",
-        })),
+        Some(settings(&initial.1["fingerprint"], true)),
     )
     .await;
-    assert_eq!(created.0, 201);
-    assert_eq!(created.1["mappingCount"], 0);
-    let source = timeout(Duration::from_secs(30), async {
+    assert_eq!(created.0, 200);
+    let (source, fingerprint) = timeout(Duration::from_secs(30), async {
         loop {
-            let (code, sources) = request(&address, "GET", "/api/v1/mappings/sources", None).await;
+            let (code, page) = request(&address, "GET", "/api/v1/mappings/sources", None).await;
             assert_eq!(code, 200);
-            if sources[0]["revision"] == revision {
-                break sources[0].clone();
+            if let Some(source) = page["sources"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|source| source["url"] == server.remote && source["revision"] == revision)
+            {
+                break (source.clone(), page["fingerprint"].clone());
             }
             sleep(Duration::from_millis(50)).await;
         }
@@ -297,21 +335,49 @@ async fn user_managed_git_sources_fetch_without_a_browser() {
     assert_eq!(page.1["items"][0]["canonicalStatement"], record);
     assert_eq!(source["displayName"], "Fixture repository");
     assert_eq!(source["branch"], "main");
-    assert_eq!(source["error"], json!(null));
-    assert!(source["checkedAt"].is_string());
-    assert_eq!(source["mappingCount"], 1);
-    let source_path = format!(
-        "/api/v1/mappings/sources/{}",
-        source["id"].as_str().unwrap()
-    );
-    let check_path = format!("{source_path}/check");
-    assert_eq!(request(&address, "POST", &check_path, None).await.0, 202);
-    assert_eq!(request(&address, "DELETE", &source_path, None).await.0, 204);
-    assert_eq!(request(&address, "POST", &check_path, None).await.0, 400);
-    assert_eq!(
-        request(&address, "GET", "/api/v1/mappings/sources", None).await,
-        (200, json!([]))
-    );
+    assert_eq!(source["consecutiveFailures"], 0);
+    let check_time = |field: &str| {
+        time::OffsetDateTime::parse(
+            source[field].as_str().unwrap(),
+            &time::format_description::well_known::Rfc3339,
+        )
+        .unwrap()
+    };
+    assert!(check_time("lastCheckedAt") < check_time("nextCheckAt"));
+    let source_id = source["id"].as_str().unwrap();
+    let source_path = format!("/api/v1/mappings/sources/{source_id}");
+    let disabled = request(
+        &address,
+        "PUT",
+        &source_path,
+        Some(settings(&fingerprint, false)),
+    )
+    .await;
+    assert_eq!(disabled.0, 200);
+    assert_eq!(disabled.1["records"], "0");
+    let sources = request(&address, "GET", "/api/v1/mappings/sources", None).await;
+    let cached = mapping_source(&sources.1, source_id);
+    assert_eq!(cached["cachedRecords"], "1");
+    assert_eq!(cached["revision"], revision);
+    let disabled_refresh = request(
+        &address,
+        "POST",
+        &format!("{source_path}/refresh"),
+        Some(json!({"expectedFingerprint":disabled.1["fingerprint"]})),
+    )
+    .await;
+    assert_eq!(disabled_refresh.0, 400);
+    let removed = request(
+        &address,
+        "DELETE",
+        &source_path,
+        Some(json!({"expectedFingerprint":disabled.1["fingerprint"]})),
+    )
+    .await;
+    assert_eq!(removed.0, 200);
+    let sources = request(&address, "GET", "/api/v1/mappings/sources", None).await;
+    let remaining = sources.1["sources"].as_array().unwrap();
+    assert!(remaining.iter().all(|source| source["id"] != source_id));
     stop_host(child).await;
 }
 

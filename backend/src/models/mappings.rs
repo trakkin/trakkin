@@ -36,6 +36,7 @@ pub struct MappingResult {
     pub right: String,
     pub metadata: Vec<String>,
     pub sources: Vec<String>,
+    pub selected_source: Option<String>,
     pub in_catalog: bool,
 }
 
@@ -47,21 +48,59 @@ pub struct MappingPage {
     pub next_cursor: Option<String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, sqlx::FromRow)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MappingSource {
     pub id: String,
+    pub priority: u32,
     pub display_name: String,
-    pub repository: String,
+    pub enabled: bool,
+    pub url: String,
     pub branch: String,
+    pub interval_minutes: i32,
+    pub cached_records: u64,
     pub revision: Option<String>,
-    pub mapping_count: i64,
-    pub checked_at: Option<time::OffsetDateTime>,
-    pub error: Option<String>,
+    pub last_checked_at: Option<time::OffsetDateTime>,
+    pub check_started_at: Option<time::OffsetDateTime>,
+    pub last_successful_check_at: Option<time::OffsetDateTime>,
+    pub last_updated_at: Option<time::OffsetDateTime>,
+    pub next_check_at: Option<time::OffsetDateTime>,
+    pub consecutive_failures: u32,
+    pub last_error: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AddMappingSource {
+pub struct MappingSourcesSnapshot {
+    pub fingerprint: String,
+    pub sources: Vec<MappingSource>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SaveMappingSource {
+    pub expected_fingerprint: String,
+    pub id: Option<String>,
     pub display_name: String,
-    pub repository: String,
+    pub url: String,
     pub branch: String,
+    pub interval_minutes: i32,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TargetMappingSource {
+    pub expected_fingerprint: String,
+    pub id: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SetMappingSourceEnabled {
+    pub expected_fingerprint: String,
+    pub id: String,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OrderMappingSources {
+    pub expected_fingerprint: String,
+    pub source_ids: Vec<String>,
 }

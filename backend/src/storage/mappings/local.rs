@@ -49,16 +49,21 @@ impl MappingStore {
             .iter()
             .map(|(record, meaning)| Entry::new(record, meaning))
             .collect::<Vec<_>>();
-        let mut transaction = self.begin_write().await?;
+        let mut transaction = self.begin_write(None).await?;
         origins::prepare(&mut transaction).await?;
         origins::stage(&mut transaction, &entries).await?;
         origins::stage_unstaged_removals(&mut transaction, LOCAL_SOURCE).await?;
         origins::merge(&mut transaction, LOCAL_SOURCE).await?;
-        sqlx::query("UPDATE mapping_sources SET revision = $1 WHERE id = 'local'")
-            .bind(sha256(text.as_bytes()))
-            .execute(&mut *transaction)
-            .await
-            .map_err(database_error)?;
+        sqlx::query(
+            "UPDATE mapping_sources
+SET revision = $1, last_updated_at = now()
+WHERE id = 'local'
+",
+        )
+        .bind(sha256(text.as_bytes()))
+        .execute(&mut *transaction)
+        .await
+        .map_err(database_error)?;
         self.commit_write(transaction).await?;
         Ok(())
     }

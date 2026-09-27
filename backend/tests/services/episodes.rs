@@ -1,4 +1,4 @@
-use trakkin::models::mappings::AddMappingSource;
+use trakkin::{models::mappings::SaveMappingSource, storage::mappings::MappingUpdates};
 
 use super::*;
 
@@ -127,6 +127,10 @@ impl Gateway for Episodes {
 async fn partial_episode_creates_survive_restart() {
     let dir = tempfile::tempdir().unwrap();
     let db = DatabaseRuntime::start(dir.path()).await.unwrap();
+    sqlx::query("DELETE FROM mapping_sources WHERE kind = 'git'")
+        .execute(&db.pool())
+        .await
+        .unwrap();
     support::seed(&db.pool()).await;
     let remote = tempfile::tempdir().unwrap();
     let git = GitServer::open(remote.path()).await;
@@ -135,14 +139,21 @@ async fn partial_episode_creates_survive_restart() {
     let service = sync::open(&db, dir.path(), gateway.clone()).await;
     let mappings = &service.mappings;
     mappings
-        .add_source(AddMappingSource {
+        .save_source(SaveMappingSource {
+            expected_fingerprint: mappings.state().await.unwrap().fingerprint,
+            id: None,
             display_name: "Reviewed corpus".into(),
-            repository: git.remote.clone(),
+            url: git.remote.clone(),
             branch: "main".into(),
+            interval_minutes: 1,
+            enabled: true,
         })
         .await
         .unwrap();
-    mappings.check_next().await.unwrap();
+    MappingUpdates::new(mappings.clone())
+        .poll_due(time::OffsetDateTime::now_utc() + time::Duration::SECOND)
+        .await
+        .unwrap();
     sync::scan(&service.catalog, [SOURCE, DESTINATION]).await;
     let draft = PolicyDraft {
         review: true,

@@ -13,6 +13,7 @@ let { claim, sources }: Props = $props();
 
 const label = (id: string) => sources.find((source) => source.id === id)?.displayName ?? id;
 const origins = $derived(claim.sources.map(label).join(", "));
+const selected = $derived(claim.selectedSource ? label(claim.selectedSource) : undefined);
 </script>
 
 <li class="page-gutter interactive-row min-w-0">
@@ -48,7 +49,7 @@ const origins = $derived(claim.sources.map(label).join(", "));
       </span>
       <span
         class="truncate text-meta text-text-muted sm:hidden xl:block"
-        title={origins}>{origins}</span
+        title={origins}>{selected ?? origins}</span
       >
     </summary>
     <div class="@container mb-3 min-w-0 space-y-3 rounded-panel border border-border-subtle bg-surface-panel p-3">
@@ -63,6 +64,7 @@ const origins = $derived(claim.sources.map(label).join(", "));
       <MetadataGrid
         items={[
           ["Claim ID", claim.claimId, true],
+          ["Selected source", selected ?? "None"],
           ["Sources", origins],
         ]}
       />

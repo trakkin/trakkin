@@ -1,21 +1,33 @@
 <script lang="ts">
 import { ChevronDown, type IconProps } from "@lucide/svelte";
-import { Chip, IconButton, type ChipTone } from "@trakkin/svelte";
+import { Chip, IconButton, Spinner, type ChipTone } from "@trakkin/svelte";
 import type { Component, Snippet } from "svelte";
 
 type Props = {
   name: string;
+  href?: string;
   icon: Component<Omit<IconProps, "icon" | "iconNode">>;
+  leading?: Snippet;
   metadata: Snippet;
-  status: { label: string; tone: ChipTone };
+  status: { label: string; tone: ChipTone; pending?: boolean };
   actions: Snippet;
-  disclosure: { expanded: boolean; controls: string; toggle: () => void };
+  details?: Snippet;
+  disclosure?: { expanded: boolean; controls: string; toggle: () => void };
   children?: Snippet;
 };
 
-let { name, icon: Icon, metadata, status, actions, disclosure, children }: Props = $props();
+let { name, href, icon: Icon, leading, metadata, status, actions, details, disclosure, children }: Props = $props();
 
-const toggleLabel = $derived(`${disclosure.expanded ? "Collapse" : "Expand"} ${name}`);
+const detailsId = $props.id();
+let showingDetails = $state(false);
+const expanded = $derived(disclosure?.expanded ?? showingDetails);
+const controls = $derived(disclosure?.controls ?? detailsId);
+const toggleLabel = $derived(disclosure ? `${expanded ? "Collapse" : "Expand"} ${name}` : `Details for ${name}`);
+
+function toggle() {
+  if (disclosure) disclosure.toggle();
+  else showingDetails = !showingDetails;
+}
 </script>
 
 <li
@@ -26,6 +38,7 @@ const toggleLabel = $derived(`${disclosure.expanded ? "Collapse" : "Expand"} ${n
     <div class="page-gutter @container relative min-w-0 py-3">
       <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div class="flex min-w-0 basis-full items-center gap-2.5 @xl:flex-1">
+          {@render leading?.()}
           <span
             aria-hidden="true"
             class="grid size-9 shrink-0 place-items-center rounded-control border border-border-subtle bg-surface-raised text-text-secondary"
@@ -41,42 +54,69 @@ const toggleLabel = $derived(`${disclosure.expanded ? "Collapse" : "Expand"} ${n
                 class="min-w-0 line-clamp-2 font-semibold wrap-anywhere text-text-primary"
                 title={name}
               >
-                <button
-                  type="button"
-                  aria-controls={disclosure.controls}
-                  aria-expanded={disclosure.expanded}
-                  title={toggleLabel}
-                  class="max-w-full cursor-pointer text-left outline-none after:absolute after:inset-0 after:rounded-control focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent"
-                  onclick={disclosure.toggle}>{name}</button
-                >
+                {#if href}
+                  <a
+                    {href}
+                    class="hover:text-accent hover:underline">{name}</a
+                  >
+                {:else if details || disclosure}
+                  <button
+                    type="button"
+                    aria-controls={controls}
+                    aria-expanded={expanded}
+                    title={toggleLabel}
+                    class="max-w-full cursor-pointer text-left outline-none after:absolute after:inset-0 after:rounded-control focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent"
+                    onclick={toggle}>{name}</button
+                  >
+                {:else}{name}{/if}
               </h3>
               <Chip
                 size="inline"
                 tone={status.tone}
-                status
-                aria-live="polite">{status.label}</Chip
+                status={!status.pending}
+                aria-label={status.label}
+                aria-live="polite"
+                title={status.label}
               >
+                {#if status.pending}<Spinner size={12} />{/if}{status.label}
+              </Chip>
             </div>
             <div class="mt-0.5 flex min-w-0 items-center gap-1.5 text-meta text-text-muted">{@render metadata()}</div>
           </div>
         </div>
         <div class="control-group relative ml-auto min-w-0 max-w-full flex-wrap justify-end">
           {@render actions()}
-          <IconButton
-            aria-controls={disclosure.controls}
-            aria-expanded={disclosure.expanded}
-            label={toggleLabel}
-            size="sm"
-            onclick={disclosure.toggle}
-          >
-            <ChevronDown
-              aria-hidden="true"
-              class={["transition-transform", disclosure.expanded && "rotate-180"]}
-            />
-          </IconButton>
+          {#if details || disclosure}
+            <IconButton
+              aria-controls={controls}
+              aria-expanded={expanded}
+              label={disclosure ? toggleLabel : "Details"}
+              title={toggleLabel}
+              size="sm"
+              onclick={toggle}
+            >
+              <ChevronDown
+                aria-hidden="true"
+                class={["transition-transform", expanded && "rotate-180"]}
+              />
+            </IconButton>
+          {/if}
         </div>
       </div>
     </div>
+    {#if details}
+      <div
+        hidden={!expanded}
+        id={detailsId}
+        class="page-gutter @container pb-3"
+      >
+        {#if expanded}
+          <div class="space-y-3 rounded-panel border border-border-subtle bg-surface-panel p-3">
+            {@render details()}
+          </div>
+        {/if}
+      </div>
+    {/if}
   </div>
   {@render children?.()}
 </li>

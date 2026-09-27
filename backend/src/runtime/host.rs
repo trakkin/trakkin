@@ -27,7 +27,7 @@ use crate::{
         },
         database::{DatabaseError, DatabaseRuntime},
         discovery::{ConnectionDiscoveryStore, DiscoveryError},
-        mappings::MappingStore,
+        mappings::{MappingStore, MappingUpdates},
     },
 };
 
@@ -127,6 +127,7 @@ impl Host {
                 .await
                 .map_err(HostError::Mappings)?,
         );
+        let mapping_updates = MappingUpdates::new(mappings.clone());
         let providers = Providers::new(provider_directory);
         let connection_repository =
             PostgresConnectionRepository::new(pool.clone(), connection_master_key);
@@ -180,13 +181,7 @@ impl Host {
                     .await;
             });
         }
-        workers.spawn({
-            let shutdown = shutdown_receiver.clone();
-            async move {
-                crate::workers::runner::run_worker("mappings", shutdown, || mappings.check_next())
-                    .await;
-            }
-        });
+        workers.spawn(mapping_updates.run(shutdown_receiver.clone()));
         workers.spawn({
             let sync = sync.clone();
             let shutdown = shutdown_receiver.clone();
@@ -321,6 +316,13 @@ impl RunningHost {
 mod tests {
     use super::{ConnectionMasterKey, Host, PublicUrl};
 
+    async fn remove_remote_sources(pool: &sqlx::PgPool) {
+        sqlx::query("DELETE FROM mapping_sources WHERE kind = 'git'")
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
     #[tokio::test]
     #[cfg(target_os = "linux")]
     async fn startup_recovery_is_bounded_and_does_not_wait_for_slow_provider_processes() {
@@ -332,6 +334,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let host = Host::start(directory.path()).await.unwrap();
         let pool = host.database.pool();
+        remove_remote_sources(&pool).await;
         let providers = directory.path().join("providers");
         std::fs::create_dir(&providers).unwrap();
         let executable = providers.join("trakkin-provider-slow");

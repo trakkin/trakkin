@@ -3,21 +3,25 @@
 #[path = "../support/mappings.rs"]
 mod mappings;
 
-use mappings::{add_git_source, mapping_query, save_local};
+use std::sync::Arc;
+
+use mappings::{add_git_source, mapping_query, mapping_source, save_local};
 use tokio::process::Command;
 use trakkin::{
-    models::mappings::QueryMappings,
-    storage::{database::DatabaseRuntime, mappings::MappingStore},
+    models::mappings::{QueryMappings, TargetMappingSource},
+    storage::mappings::{MappingStore, MappingUpdates},
 };
 use trakkin_fixtures::git::GitServer;
 
 #[tokio::test]
 async fn third_party_axes_accept_an_own_denial_and_independent_removal() {
     let directory = tempfile::tempdir().unwrap();
-    let database = DatabaseRuntime::start(directory.path()).await.unwrap();
-    let store = MappingStore::open(database.pool(), directory.path())
-        .await
-        .unwrap();
+    let database = mappings::isolated_database(directory.path()).await;
+    let store = Arc::new(
+        MappingStore::open(database.pool(), directory.path())
+            .await
+            .unwrap(),
+    );
     let remote = tempfile::tempdir().unwrap();
     let repository = if let Some(path) = std::env::var_os("TRAKKIN_APP_TEST_LOOM") {
         let served = remote.path().join("community");
@@ -38,12 +42,17 @@ async fn third_party_axes_accept_an_own_denial_and_independent_removal() {
         repository
     };
     let source_id = add_git_source(&store, &repository.remote).await;
-    store.check_next().await.unwrap();
-    let source = store.source(&source_id).await.unwrap();
-    assert_eq!(source.mapping_count, 1, "{:?}", source.error);
+    let now = time::OffsetDateTime::now_utc() + time::Duration::seconds(1);
+    MappingUpdates::new(store.clone())
+        .poll_due(now)
+        .await
+        .unwrap();
+    let source = mapping_source(&store, &source_id).await;
+    assert_eq!(source.cached_records, 1, "{:?}", source.last_error);
     let page = store.query(mapping_query()).await.unwrap();
     let claim = &page.items[0];
     assert!(claim.canonical_statement.contains("pick(pick=1..3)"));
+    assert_eq!(claim.selected_source.as_ref(), Some(&source.id));
     let denial = claim.canonical_statement.replace("<=>", "!<=>");
     save_local(
         &store,
@@ -53,7 +62,13 @@ async fn third_party_axes_accept_an_own_denial_and_independent_removal() {
     .await;
     let denied = store.state().await.unwrap();
     assert_eq!(denied.records, 2);
-    store.remove_source(&source.id).await.unwrap();
+    store
+        .delete_source(TargetMappingSource {
+            expected_fingerprint: denied.fingerprint,
+            id: source.id,
+        })
+        .await
+        .unwrap();
     assert_eq!(store.state().await.unwrap().records, 1);
     database.shutdown().await.unwrap();
 }
@@ -61,10 +76,12 @@ async fn third_party_axes_accept_an_own_denial_and_independent_removal() {
 #[tokio::test]
 async fn removing_and_restoring_a_source_preserves_own_mappings() {
     let directory = tempfile::tempdir().unwrap();
-    let database = DatabaseRuntime::start(directory.path()).await.unwrap();
-    let store = MappingStore::open(database.pool(), directory.path())
-        .await
-        .unwrap();
+    let database = mappings::isolated_database(directory.path()).await;
+    let store = Arc::new(
+        MappingStore::open(database.pool(), directory.path())
+            .await
+            .unwrap(),
+    );
     let remote = tempfile::tempdir().unwrap();
     let repository = GitServer::open(remote.path()).await;
     repository
@@ -89,11 +106,13 @@ fixture.a://item/3 !<=> fixture.b://item/3",
     let secondary = endpoint("fixture.b://item/2");
     let replacement = endpoint("fixture.b://item/4");
     let source = add_git_source(&store, &repository.remote).await;
-    store.check_next().await.unwrap();
+    let updates = MappingUpdates::new(store.clone());
+    let mut now = time::OffsetDateTime::now_utc() + time::Duration::seconds(1);
+    updates.poll_due(now).await.unwrap();
     let state = store.state().await.unwrap();
     assert_eq!(state.records, 4);
     let page = store.query(secondary.clone()).await.unwrap();
-    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].selected_source.as_ref(), Some(&source));
 
     repository
         .commit(
@@ -102,8 +121,8 @@ fixture.a://item/2 => fixture.b://item/4
 fixture.c://item/1 <=> fixture.d://item/1",
         )
         .await;
-    store.request_check(&source).await.unwrap();
-    store.check_next().await.unwrap();
+    now += time::Duration::seconds(61);
+    updates.poll_due(now).await.unwrap();
     let state = store.state().await.unwrap();
     assert_eq!(state.records, 4);
     assert!(store.query(secondary).await.unwrap().items.is_empty());
@@ -116,14 +135,21 @@ fixture.c://item/1 <=> fixture.d://item/1",
         .map(|reference| format!("fixture.{reference}"));
     let before = store.resolve_content(&roots).await.unwrap();
     assert_eq!(before.meanings.len(), 4);
-    store.remove_source(&source).await.unwrap();
+    store
+        .delete_source(TargetMappingSource {
+            expected_fingerprint: state.fingerprint,
+            id: source,
+        })
+        .await
+        .unwrap();
     assert_eq!(store.query(mapping_query()).await.unwrap().items, local);
     assert!(store.query(replacement).await.unwrap().items.is_empty());
     let removed = store.resolve_content(&roots).await.unwrap();
     assert_eq!(removed.meanings.len(), 1);
 
     let restored = add_git_source(&store, &repository.remote).await;
-    store.check_next().await.unwrap();
+    now += time::Duration::seconds(61);
+    updates.poll_due(now).await.unwrap();
     let page = store
         .query(QueryMappings {
             source: Some(restored.clone()),

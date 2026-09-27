@@ -9,7 +9,7 @@ test("filters combine source, relationship and text", async ({ page }) => {
   await mockApi(page, async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/v1/mappings/state") return json(route, state(items));
-    if (url.pathname === "/api/v1/mappings/sources") return json(route, [mappingSource]);
+    if (url.pathname === "/api/v1/mappings/sources") return json(route, { fingerprint, sources: [mappingSource] });
     if (url.pathname === "/api/v1/mappings") {
       requests.push(url);
       return json(route, { fingerprint, items });
@@ -36,22 +36,27 @@ test("filters combine source, relationship and text", async ({ page }) => {
   await expectNoHorizontalOverflow(page);
 });
 
-test("mapping records show where they come from", async ({ page }) => {
-  const items = [claim("single", original), claim("shared", corrected, ["community", "regional"])];
+test("mapping records show where they come from and which source was selected", async ({ page }) => {
+  const effective = { ...claim("effective", original), selectedSource: "community" };
+  const shadowed = { ...claim("shadowed", corrected, ["community", "regional"]), selectedSource: "regional" };
+  const partial = claim("partial", "[a://1,a://2] <=> [b://1,b://2]", ["regional"]);
+  const items = [effective, shadowed, partial];
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/v1/mappings/state") return json(route, state(items));
     if (path === "/api/v1/mappings") return json(route, { fingerprint, items, nextCursor: null });
     if (path === "/api/v1/mappings/sources")
-      return json(route, [mappingSource, { ...mappingSource, id: "regional", displayName: "Regional mappings" }]);
+      return json(route, {
+        fingerprint,
+        sources: [mappingSource, { ...mappingSource, id: "regional", displayName: "Regional mappings", priority: 1 }],
+      });
     return fallback(route);
   });
   await page.goto("/mappings");
   const rows = page.getByRole("list", { name: "Mapping claims" }).getByRole("listitem");
   await rows.nth(1).locator("summary").click();
-  await expect(
-    rows.nth(1).getByRole("definition").filter({ hasText: "Community mappings, Regional mappings" }),
-  ).toBeVisible();
+  await expect(rows.nth(1).getByText("Selected source", { exact: true })).toBeVisible();
+  await expect(rows.nth(1).getByText("Community mappings, Regional mappings", { exact: true })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });
 
@@ -72,7 +77,9 @@ test("mapping views navigate to the pages of a source and preserve other filters
     }
     return fallback(route);
   });
-  await page.goto("/mappings?source=community");
+  await page.goto("/mappings/sources");
+  await page.getByRole("link", { name: "Community mappings", exact: true }).click();
+  await expect(page).toHaveURL(/\/mappings\?source=community$/);
   await expect(
     page.getByRole("navigation", { name: "Mapping views" }).getByRole("link", { name: "Records", exact: true }),
   ).toHaveAttribute("aria-current", "page");
@@ -152,10 +159,18 @@ test("mapping rows show annotations and keep technical details out of the main s
     if (path === "/api/v1/mappings/state") return json(route, state(items));
     if (path === "/api/v1/mappings") return json(route, { fingerprint, items, nextCursor: null });
     if (path === "/api/v1/mappings/sources") {
-      return json(route, [
-        mappingSource,
-        { ...mappingSource, id: "mirror", displayName: "Community review and alternate editions" },
-      ]);
+      return json(route, {
+        fingerprint,
+        sources: [
+          mappingSource,
+          {
+            ...mappingSource,
+            id: "mirror",
+            displayName: "Community review and alternate editions",
+            url: "https://example.com/mappings.git",
+          },
+        ],
+      });
     }
     return fallback(route);
   });
@@ -198,7 +213,7 @@ test("the corpus includes off-catalog hierarchies and catalog membership is an o
   await mockApi(page, async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/v1/mappings/state") return json(route, state(items));
-    if (url.pathname === "/api/v1/mappings/sources") return json(route, [mappingSource]);
+    if (url.pathname === "/api/v1/mappings/sources") return json(route, { fingerprint, sources: [mappingSource] });
     if (url.pathname === "/api/v1/mappings") {
       const filtered = url.searchParams.get("catalogOnly") === "true";
       filters.push(filtered);
@@ -233,7 +248,7 @@ test("catalog refresh reloads indicators at the same corpus revision", async ({ 
   await mockApi(page, async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/v1/mappings/state") return json(route, state([item]));
-    if (url.pathname === "/api/v1/mappings/sources") return json(route, [mappingSource]);
+    if (url.pathname === "/api/v1/mappings/sources") return json(route, { fingerprint, sources: [mappingSource] });
     if (url.pathname === "/api/v1/mappings")
       return json(route, { fingerprint, items: [{ ...item, inCatalog }], nextCursor: null });
     return fallback(route);
@@ -287,7 +302,7 @@ test("a catalog-filter cursor conflict restarts its query even when the corpus r
   await mockApi(page, async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/v1/mappings/state") return json(route, state([first, fresh]));
-    if (url.pathname === "/api/v1/mappings/sources") return json(route, [mappingSource]);
+    if (url.pathname === "/api/v1/mappings/sources") return json(route, { fingerprint, sources: [mappingSource] });
     if (url.pathname === "/api/v1/mappings") {
       expect(url.searchParams.get("catalogOnly")).toBe("true");
       if (url.searchParams.has("cursor")) {

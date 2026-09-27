@@ -30,6 +30,7 @@ struct PageHeader {
 #[derive(FromRow)]
 struct ResultRow {
     claim_id: String,
+    source_id: String,
     canonical_statement: String,
     operator: String,
     metadata: Vec<String>,
@@ -62,6 +63,7 @@ impl TryFrom<ResultRow> for MappingResult {
             right,
             metadata: row.metadata,
             sources: row.sources,
+            selected_source: Some(row.source_id),
             in_catalog: row.in_catalog,
         })
     }
@@ -217,6 +219,7 @@ WHERE claim.claim_id > ",
         sql.push(
             " AND claim.claim_id IN (
             SELECT endpoint.claim_id FROM mapping_endpoints endpoint
+            JOIN mapping_sources source ON source.id = endpoint.source_id AND source.enabled
             WHERE endpoint.reference_hash = mapping_reference_hash(",
         )
         .push_bind(reference.clone())
@@ -236,6 +239,7 @@ WHERE claim.claim_id > ",
             JOIN mapping_endpoints endpoint
               ON endpoint.reference_hash = mapping_reference_hash(catalog.reference)
              AND endpoint.reference = catalog.reference
+            JOIN mapping_sources source ON source.id = endpoint.source_id AND source.enabled
         )",
         );
     }
@@ -254,7 +258,7 @@ async fn load_records(
     let records = sqlx::query_as::<_, ResultRow>(
         r#"
         SELECT
-            claim.claim_id,
+            claim.claim_id, claim.source_id,
             origin.canonical_statement,
             origin.operator,
             origin.metadata,
@@ -263,13 +267,15 @@ async fn load_records(
                 WHERE other.claim_id = claim.claim_id ORDER BY other.source_id
             ) AS sources,
             EXISTS(
-                SELECT 1
-                FROM mapping_endpoints e
-                JOIN catalog_items i ON i.address_roots @> ARRAY[e.reference]
-                JOIN sources s ON s.id = i.source_id AND s.removed_at IS NULL
-                JOIN connections c ON c.id = s.connection_id
-                WHERE
-                    e.claim_id = claim.claim_id
+                    SELECT 1
+                        FROM mapping_endpoints e
+                        JOIN mapping_sources selected
+                    ON selected.id = e.source_id AND selected.enabled
+                        JOIN catalog_items i ON i.address_roots @> ARRAY[e.reference]
+                            JOIN sources s ON s.id = i.source_id AND s.removed_at IS NULL
+                            JOIN connections c ON c.id = s.connection_id
+                            WHERE
+                                e.claim_id = claim.claim_id
                     AND i.removed_at IS NULL AND i.tracked
                                 ) AS in_catalog
         FROM mapping_claims claim

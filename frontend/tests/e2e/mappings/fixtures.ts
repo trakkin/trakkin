@@ -18,6 +18,7 @@ export const claim = (
     right,
     metadata,
     sources,
+    selectedSource: sources[0] ?? null,
     inCatalog: false,
   };
 };

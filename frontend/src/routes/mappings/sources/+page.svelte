@@ -1,173 +1,299 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
+import { ApiRequestError, getErrorMessage } from "$/lib/api/client";
 import {
-  checkMappingSource,
-  listMappingSources,
-  removeMappingSource,
-  type MappingSourceResponse,
+  createMappingSource,
+  deleteMappingSource,
+  type MappingSourceResponse as MappingSource,
+  type SaveMappingSourceRequest as SaveMappingSourceInput,
+  mappingSources as getMappingSources,
+  orderMappingSources,
+  refreshMappingSource,
+  setMappingSourceEnabled,
+  updateMappingSource,
 } from "$/lib/api/generated/client";
+import { latestRequest } from "$/lib/api/latest-request";
 import MappingNavigation from "$/routes/mappings/MappingNavigation.svelte";
-import MappingSourceForm from "$/routes/mappings/sources/MappingSourceForm.svelte";
-import { GitBranch, Plus, RefreshCw, Trash2 } from "@lucide/svelte";
-import {
-  AlertDialog,
-  Button,
-  Chip,
-  EmptyState,
-  IconButton,
-  LoadingState,
-  Notice,
-  PageFrame,
-  Panel,
-} from "@trakkin/svelte";
-import { onMount } from "svelte";
+import MappingSourceEditor from "$/routes/mappings/sources/MappingSourceEditor.svelte";
+import MappingSourceRow from "$/routes/mappings/sources/MappingSourceRow.svelte";
+import { GitFork, ListOrdered, Plus } from "@lucide/svelte";
+import { AlertDialog, Button, EmptyState, LoadingState, Notice, PageFrame, UnavailableState } from "@trakkin/svelte";
+import { onDestroy, onMount } from "svelte";
 
-const pollInterval = 2_000;
-
-let sources = $state.raw<MappingSourceResponse[]>();
-let adding = $state(false);
-let removing = $state.raw<MappingSourceResponse>();
-let confirming = $state(false);
+let sources = $state<MappingSource[]>([]);
+let fingerprint = $state("");
+let loading = $state<"manual" | "poll" | undefined>("manual");
 let busy = $state(false);
-let error = $state("");
-let removalError = $state("");
-let checking = $state.raw<Record<string, string | null | undefined>>({});
+let errorMessage = $state("");
+let loadError = $state("");
+let editorOpen = $state(false);
+let editing = $state<MappingSource>();
+let removeTarget = $state<MappingSource>();
+let removeOpen = $state(false);
+let removeError = $state("");
+let pollTimer: ReturnType<typeof setInterval>;
+let returnFocus: HTMLElement | undefined;
+const loads = latestRequest();
+const lifecycle = new AbortController();
 
 onMount(() => {
-  void refresh();
-  const timer = setInterval(refresh, pollInterval);
-  return () => clearInterval(timer);
+  void load();
+  pollTimer = setInterval(() => {
+    if (!busy && !loading && !editorOpen && !removeOpen && document.visibilityState === "visible") void load(true);
+  }, 2000);
+});
+onDestroy(() => {
+  clearInterval(pollTimer);
+  lifecycle.abort();
 });
 
-async function refresh() {
+function message(error: unknown): string {
+  return getErrorMessage(error, "Mapping sources are unavailable");
+}
+async function load(silent = false): Promise<void> {
+  if (silent && loading) return;
+  const signal = loads.start(lifecycle.signal);
+  loading = silent ? "poll" : "manual";
+  if (!silent) {
+    errorMessage = "";
+  }
   try {
-    sources = await listMappingSources();
-    error = "";
-  } catch (cause) {
-    error = getErrorMessage(cause, "The mapping sources could not be loaded");
+    const snapshot = await getMappingSources({ signal });
+    if (signal.aborted) return;
+    fingerprint = snapshot.fingerprint;
+    sources = snapshot.sources;
+    loadError = "";
+  } catch (error) {
+    if (!signal.aborted) loadError = message(error);
+  } finally {
+    if (!signal.aborted) loading = undefined;
   }
 }
 
-function isChecking({ id, checkedAt }: MappingSourceResponse) {
-  return !checkedAt || checking[id] === checkedAt;
+async function reportFailure(error: unknown): Promise<void> {
+  if (lifecycle.signal.aborted) return;
+  if (error instanceof ApiRequestError && error.code === "mappings_changed") await load();
+  errorMessage = message(error);
 }
 
-async function check({ id, checkedAt }: MappingSourceResponse) {
-  checking = { ...checking, [id]: checkedAt };
-  try {
-    await checkMappingSource(id);
-  } catch (cause) {
-    checking = { ...checking, [id]: undefined };
-    error = getErrorMessage(cause, "The mapping source could not be checked");
-  }
+function rememberFocus(): void {
+  returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+}
+function restoreFocus(event: Event): void {
+  event.preventDefault();
+  (returnFocus?.isConnected ? returnFocus : document.getElementById("add-mapping-source"))?.focus();
 }
 
-function askToRemove(source: MappingSourceResponse) {
-  removing = source;
-  removalError = "";
-  confirming = true;
+function edit(source?: MappingSource): void {
+  if (!fingerprint || busy) return;
+  rememberFocus();
+  if (source) returnFocus = document.getElementById(`source-actions-${source.id}`) ?? returnFocus;
+  editing = source;
+  editorOpen = true;
 }
 
-async function remove() {
-  if (!removing) return;
+async function save(input: SaveMappingSourceInput, id?: string): Promise<void> {
+  if (busy) throw new Error("Another mapping source operation is in progress");
   busy = true;
+  errorMessage = "";
   try {
-    await removeMappingSource(removing.id);
-    confirming = false;
-    await refresh();
-  } catch (cause) {
-    removalError = getErrorMessage(cause, "The mapping source could not be removed");
+    const options = { signal: lifecycle.signal };
+    if (id) await updateMappingSource(id, input, options);
+    else await createMappingSource(input, options);
+    await load();
+  } catch (error) {
+    if (error instanceof ApiRequestError && error.code === "mappings_changed") await load(true);
+    throw error;
   } finally {
     busy = false;
   }
 }
 
-async function added() {
-  adding = false;
-  await refresh();
+async function toggle(source: MappingSource, checked: boolean): Promise<void> {
+  if (!fingerprint || busy) return;
+  busy = true;
+  errorMessage = "";
+  sources = sources.map((candidate) => (candidate.id === source.id ? { ...source, enabled: checked } : candidate));
+  try {
+    await setMappingSourceEnabled(
+      source.id,
+      { enabled: checked, expectedFingerprint: fingerprint },
+      { signal: lifecycle.signal },
+    );
+    await load();
+  } catch (error) {
+    sources = sources.map((candidate) => (candidate.id === source.id ? source : candidate));
+    await reportFailure(error);
+  } finally {
+    busy = false;
+  }
+}
+
+async function refresh(source: MappingSource): Promise<void> {
+  if (!fingerprint || busy) return;
+  busy = true;
+  errorMessage = "";
+  try {
+    await refreshMappingSource(source.id, { expectedFingerprint: fingerprint }, { signal: lifecycle.signal });
+    await load();
+  } catch (error) {
+    await reportFailure(error);
+  } finally {
+    busy = false;
+  }
+}
+
+async function move(source: MappingSource, offset: number): Promise<void> {
+  if (!fingerprint || busy) return;
+  const previous = sources;
+  const index = previous.findIndex(({ id }) => id === source.id);
+  const ordered = [...previous];
+  ordered.splice(index + offset, 0, ...ordered.splice(index, 1));
+  busy = true;
+  errorMessage = "";
+  sources = ordered;
+  try {
+    await orderMappingSources(
+      { sourceIds: ordered.map(({ id }) => id), expectedFingerprint: fingerprint },
+      { signal: lifecycle.signal },
+    );
+    await load();
+  } catch (error) {
+    sources = previous;
+    await reportFailure(error);
+  } finally {
+    busy = false;
+  }
+}
+
+function confirmRemove(source: MappingSource): void {
+  if (!fingerprint || busy) return;
+  rememberFocus();
+  returnFocus = document.getElementById(`source-actions-${source.id}`) ?? returnFocus;
+  removeTarget = source;
+  removeError = "";
+  removeOpen = true;
+}
+
+async function remove(): Promise<void> {
+  if (!fingerprint || !removeTarget || busy) return;
+  busy = true;
+  errorMessage = "";
+  removeError = "";
+  try {
+    await deleteMappingSource(removeTarget.id, { expectedFingerprint: fingerprint }, { signal: lifecycle.signal });
+    await load();
+    busy = false;
+    removeOpen = false;
+  } catch (error) {
+    removeError = message(error);
+    if (error instanceof ApiRequestError && error.code === "mappings_changed") await load(true);
+  } finally {
+    busy = false;
+  }
 }
 </script>
 
 <PageFrame
   title="Mappings"
   documentTitle="Mapping sources"
+  refresh={{
+    label: "Reload sources",
+    busy: loading === "manual",
+    disabled: busy,
+    onclick: () => void load(),
+  }}
 >
   {#snippet actions()}
     <Button
-      variant="primary"
-      icon={Plus}
-      onclick={() => (adding = true)}>Add source</Button
+      disabled={busy || !fingerprint}
+      id="add-mapping-source"
+      onclick={() => edit()}
+      icon={Plus}>Add source</Button
     >
   {/snippet}
   <MappingNavigation />
-  {#if error}<Notice banner>{error}</Notice>{/if}
-  {#if sources?.length}
-    <div class="page-gutter min-h-0 flex-1 overflow-y-auto py-4">
-      <Panel>
-        <ul class="divide-y divide-border-subtle">
-          {#each sources as source (source.id)}
-            <li class="flex items-start gap-3 px-4 py-3">
-              <div class="min-w-0 flex-1">
-                <p class="flex flex-wrap items-center gap-2">
-                  {source.displayName}
-                  {#if source.error}<Chip tone="danger">Check failed</Chip>{/if}
-                </p>
-                <p class="text-meta wrap-anywhere text-text-muted">{source.repository} &middot; {source.branch}</p>
-                {#if source.error}
-                  <p class="mt-1 text-label wrap-anywhere text-danger">{source.error}</p>
-                {/if}
-                {#if source.revision && source.checkedAt}
-                  <p class="mt-1 text-label text-text-secondary">
-                    {source.mappingCount.toLocaleString()} mappings at
-                    <span class="font-mono">{source.revision.slice(0, 7)}</span>, checked
-                    <time datetime={source.checkedAt}>{new Date(source.checkedAt).toLocaleString()}</time>
-                  </p>
-                {/if}
-              </div>
-              <IconButton
-                label={`Look for new mappings in ${source.displayName}`}
-                size="sm"
-                icon={RefreshCw}
-                loading={isChecking(source)}
-                onclick={() => check(source)}
-              />
-              <IconButton
-                label={`Remove ${source.displayName}`}
-                size="sm"
-                variant="danger"
-                icon={Trash2}
-                onclick={() => askToRemove(source)}
-              />
-            </li>
+  {#if fingerprint && (errorMessage || loadError)}<Notice banner>{errorMessage || loadError}</Notice>{/if}
+  {#if loading && !fingerprint}
+    <LoadingState label="Loading sources&hellip;" />
+  {:else if fingerprint}
+    <div class="min-h-0 flex-1 overflow-y-auto">
+      <section aria-label="Mapping source priority">
+        {#if sources.length > 1}
+          <div
+            class="page-gutter flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border-subtle py-2 text-meta text-text-muted"
+          >
+            <span class="flex items-center gap-1.5 font-medium text-text-secondary"
+              ><ListOrdered
+                size={14}
+                aria-hidden="true"
+              />Priority</span
+            >
+            <span>Higher sources take precedence</span>
+            <span class="ml-auto tabular-nums"
+              >{sources.filter((source) => source.enabled).length} of {sources.length} in use</span
+            >
+          </div>
+        {/if}
+        <ul
+          aria-label="Mapping sources"
+          class="divide-y divide-border-subtle"
+        >
+          {#each sources as source, index (source.id)}
+            <MappingSourceRow
+              {source}
+              {busy}
+              priority={sources.length > 1 ? index + 1 : undefined}
+              last={index === sources.length - 1}
+              onToggle={(checked) => void toggle(source, checked)}
+              onMove={(offset) => void move(source, offset)}
+              onRefresh={() => void refresh(source)}
+              onEdit={() => edit(source)}
+              onRemove={() => confirmRemove(source)}
+            />
           {/each}
         </ul>
-      </Panel>
+        {#if !sources.length}
+          <EmptyState
+            icon={GitFork}
+            title="No mapping sources"
+            description="Add a Git repository to follow a branch. Trakkin will check it for new mappings."
+          >
+            {#snippet actions()}<Button
+                size="sm"
+                disabled={busy}
+                onclick={() => edit()}
+                icon={Plus}>Add Git source</Button
+              >{/snippet}
+          </EmptyState>
+        {/if}
+      </section>
     </div>
-  {:else if sources}
-    <EmptyState
-      fill
-      icon={GitBranch}
-      title="No mapping sources"
-      description="Mappings say which entries of two services are the same. Add a Git repository that publishes them."
+  {:else}
+    <UnavailableState
+      title="Sources unavailable"
+      message={loadError || errorMessage}
+      retry={() => void load()}
     />
-  {:else if !error}
-    <LoadingState />
   {/if}
 </PageFrame>
 
-<MappingSourceForm
-  bind:open={adding}
-  onadded={added}
+<MappingSourceEditor
+  bind:open={editorOpen}
+  source={editing}
+  {fingerprint}
+  onsave={save}
+  onrestorefocus={restoreFocus}
 />
 
-<AlertDialog.Root bind:open={confirming}>
+<AlertDialog.Root bind:open={removeOpen}>
   <AlertDialog.Confirm
-    title={`Remove ${removing?.displayName}?`}
+    title={`Remove ${removeTarget?.displayName}?`}
     confirmLabel="Remove"
-    error={removalError}
     {busy}
+    error={removeError}
     onconfirm={remove}
+    onCloseAutoFocus={restoreFocus}
   >
-    <p>Later runs no longer use its mappings. Changes that were already written stay.</p>
+    Trakkin will remove the mappings it imported from this source.
   </AlertDialog.Confirm>
 </AlertDialog.Root>

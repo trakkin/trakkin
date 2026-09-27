@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use time::{OffsetDateTime, serde::rfc3339};
 use utoipa::{IntoParams, ToSchema};
 
 use super::scalars::Unsigned64;
@@ -31,6 +30,8 @@ pub(crate) struct MappingResult {
     pub metadata: Vec<String>,
     #[doc = "IDs of sources that contain the claim. `local` stands for `mappings.trk` in the data directory."]
     pub sources: Vec<String>,
+    #[doc = "Source that supplied the returned record."]
+    pub selected_source: Option<String>,
     #[doc = "Whether an endpoint is present in your catalog."]
     pub in_catalog: bool,
 }
@@ -43,6 +44,16 @@ pub(crate) struct MappingPage {
     pub items: Vec<MappingResult>,
     #[doc = "Pass this opaque value as `cursor` without changing the filters."]
     pub next_cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(description = "Sets precedence for all mapping sources.")]
+pub(crate) struct OrderMappingSources {
+    #[doc = "Copy `fingerprint` from the last mapping page or state you read."]
+    pub expected_fingerprint: String,
+    #[doc = "Every source ID, in order of highest to lowest priority."]
+    pub source_ids: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, IntoParams)]
@@ -71,40 +82,85 @@ pub struct MappingQueryParameters {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-#[schema(description = "Counts of distinct claims.")]
+#[schema(description = "Counts of distinct claims from enabled sources.")]
 pub struct MappingStateResponse {
-    #[doc = "Identifies the current records and sources."]
+    #[doc = "Identifies the current records and source settings. Use it to guard the next edit."]
     pub fingerprint: String,
     pub records: Unsigned64,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-#[schema(description = "A Git branch that Trakkin follows.")]
+#[schema(description = "A Git branch checked on a schedule.")]
 pub struct MappingSourceResponse {
     pub id: String,
+    #[doc = "Lower numbers take precedence."]
+    pub priority: u32,
     pub display_name: String,
-    pub repository: String,
+    pub url: String,
     pub branch: String,
-    #[doc = "Commit that the mappings come from."]
+    pub interval_minutes: i32,
+    pub enabled: bool,
+    #[doc = "Records kept locally, including those from a disabled source."]
+    pub cached_records: Unsigned64,
+    #[doc = "Last imported Git commit."]
     pub revision: Option<String>,
-    pub mapping_count: i64,
-    #[serde(with = "rfc3339::option")]
-    #[schema(value_type = Option<String>, format = DateTime)]
-    pub checked_at: Option<OffsetDateTime>,
-    #[doc = "Why the last check failed."]
-    pub error: Option<String>,
+    #[schema(format = DateTime)]
+    pub last_checked_at: Option<String>,
+    #[schema(format = DateTime)]
+    pub check_started_at: Option<String>,
+    #[doc = "Last successful check, including checks with no new commit."]
+    #[schema(format = DateTime)]
+    pub last_successful_check_at: Option<String>,
+    #[doc = "When the stored records were last updated."]
+    #[schema(format = DateTime)]
+    pub last_updated_at: Option<String>,
+    #[schema(format = DateTime)]
+    pub next_check_at: Option<String>,
+    pub consecutive_failures: u32,
+    pub last_error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "Mapping sources in priority order, including disabled sources.")]
+pub struct MappingSourcesResponse {
+    pub fingerprint: String,
+    pub sources: Vec<MappingSourceResponse>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[schema(description = "Trakkin follows one branch per source.")]
-pub struct AddMappingSourceRequest {
+#[schema(description = "Settings for a Git repository. Trakkin follows one branch per source.")]
+pub struct SaveMappingSourceRequest {
+    #[doc = "Copy `fingerprint` from the last mapping page or state you read."]
+    pub expected_fingerprint: String,
     pub display_name: String,
-    #[doc = "HTTPS URL of a Git repository."]
-    pub repository: String,
+    pub url: String,
     #[doc = "Short branch name, for example `main`."]
     pub branch: String,
+    #[schema(minimum = 1, maximum = 10080)]
+    pub interval_minutes: i32,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(description = "Controls whether the source participates in mapping resolution.")]
+pub struct SetMappingSourceEnabledRequest {
+    #[doc = "Copy `fingerprint` from the last mapping page or state you read."]
+    pub expected_fingerprint: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(
+    description = "Protects an edit against intervening changes to mapping data or source settings."
+)]
+pub struct ExpectedFingerprintRequest {
+    #[doc = "Copy `fingerprint` from the last mapping page or state you read."]
+    pub expected_fingerprint: String,
 }
 
 impl From<MappingOperator> for mappings::MappingOperator {
@@ -126,6 +182,7 @@ impl From<mappings::MappingResult> for MappingResult {
             right: source.right,
             metadata: source.metadata,
             sources: source.sources,
+            selected_source: source.selected_source,
             in_catalog: source.in_catalog,
         }
     }
@@ -141,12 +198,11 @@ impl From<mappings::MappingPage> for MappingPage {
     }
 }
 
-impl From<AddMappingSourceRequest> for mappings::AddMappingSource {
-    fn from(source: AddMappingSourceRequest) -> Self {
+impl From<OrderMappingSources> for mappings::OrderMappingSources {
+    fn from(source: OrderMappingSources) -> Self {
         Self {
-            display_name: source.display_name,
-            repository: source.repository,
-            branch: source.branch,
+            expected_fingerprint: source.expected_fingerprint,
+            source_ids: source.source_ids,
         }
     }
 }
@@ -160,17 +216,30 @@ impl From<MappingStateSnapshot> for MappingStateResponse {
     }
 }
 
-impl From<MappingSource> for MappingSourceResponse {
-    fn from(source: MappingSource) -> Self {
-        Self {
-            id: source.id,
-            display_name: source.display_name,
-            repository: source.repository,
-            branch: source.branch,
-            revision: source.revision,
-            mapping_count: source.mapping_count,
-            checked_at: source.checked_at,
-            error: source.error,
-        }
+impl TryFrom<MappingSource> for MappingSourceResponse {
+    type Error = time::error::Format;
+
+    fn try_from(status: MappingSource) -> Result<Self, Self::Error> {
+        let timestamp = |value: time::OffsetDateTime| {
+            value.format(&time::format_description::well_known::Rfc3339)
+        };
+        Ok(Self {
+            id: status.id,
+            priority: status.priority,
+            display_name: status.display_name,
+            url: status.url,
+            branch: status.branch,
+            interval_minutes: status.interval_minutes,
+            enabled: status.enabled,
+            cached_records: Unsigned64(status.cached_records),
+            revision: status.revision,
+            last_checked_at: status.last_checked_at.map(timestamp).transpose()?,
+            check_started_at: status.check_started_at.map(timestamp).transpose()?,
+            last_successful_check_at: status.last_successful_check_at.map(timestamp).transpose()?,
+            last_updated_at: status.last_updated_at.map(timestamp).transpose()?,
+            next_check_at: status.next_check_at.map(timestamp).transpose()?,
+            consecutive_failures: status.consecutive_failures,
+            last_error: status.last_error,
+        })
     }
 }

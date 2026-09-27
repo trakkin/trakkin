@@ -8,13 +8,21 @@ export const runId = "44444444-4444-4444-4444-444444444444";
 export const timestamp = "2030-01-02T03:04:05Z";
 export const mappingSource = {
   id: "community",
+  priority: 0,
   displayName: "Community mappings",
-  repository: "https://example.com/community.git",
+  enabled: true,
+  url: "https://example.com/community.git",
   branch: "main",
-  mappingCount: 2,
+  intervalMinutes: 60,
+  cachedRecords: "2",
   revision: "a".repeat(40),
-  checkedAt: timestamp,
-  error: null,
+  lastCheckedAt: null,
+  checkStartedAt: null,
+  lastSuccessfulCheckAt: null,
+  lastUpdatedAt: null,
+  nextCheckAt: null,
+  consecutiveFailures: 0,
+  lastError: null,
 } satisfies MappingSource;
 export const connection = {
   id: connectionId,
@@ -60,7 +68,7 @@ export async function fallback(route: Route) {
   if (url.pathname === "/api/v1/sync/policies") return json(route, []);
   if (/^\/api\/v1\/sources\/[^/]+\/scans\/latest$/.test(url.pathname)) return json(route, null);
   if (url.pathname === "/api/v1/mappings/sources") {
-    return json(route, [mappingSource]);
+    return json(route, { fingerprint: "e".repeat(64), sources: [mappingSource] });
   }
   if (url.pathname === "/api/v1/providers") {
     return json(route, [{ providerId: connection.providerId }]);

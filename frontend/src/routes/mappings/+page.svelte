@@ -1,7 +1,7 @@
 <script lang="ts">
 import { ApiRequestError, getErrorMessage } from "$/lib/api/client";
 import {
-  listMappingSources,
+  mappingSources as getMappingSources,
   mappingState as getMappingState,
   type MappingPage,
   type MappingSourceResponse as MappingSource,
@@ -71,10 +71,10 @@ async function loadState(): Promise<void> {
   loading = true;
   errorMessage = "";
   try {
-    const [next, sources] = await Promise.all([getMappingState({ signal }), listMappingSources({ signal })]);
+    const [next, sources] = await Promise.all([getMappingState({ signal }), getMappingSources({ signal })]);
     if (signal.aborted) return;
     mappingState = next;
-    mappingSources = sources;
+    mappingSources = sources.sources;
   } catch (error) {
     if (!signal.aborted) errorMessage = message(error);
   } finally {

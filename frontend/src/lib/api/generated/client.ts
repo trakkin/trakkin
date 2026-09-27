@@ -78,12 +78,6 @@ export interface AdapterSettingResponse {
   value: ScalarValueDto;
 }
 
-export interface AddMappingSourceRequest {
-  branch: string;
-  displayName: string;
-  repository: string;
-}
-
 export type Field =
   | {
       kind: "completed";
@@ -304,6 +298,10 @@ export interface ErrorResponse {
   retry?: null | RetryAdviceResponse;
 }
 
+export interface ExpectedFingerprintRequest {
+  expectedFingerprint: string;
+}
+
 export type FindingKind = (typeof FindingKind)[keyof typeof FindingKind];
 
 export const FindingKind = {
@@ -363,6 +361,7 @@ export interface MappingResult {
   metadata: string[];
   operator: string;
   right: string;
+  selectedSource?: string | null;
   sources: string[];
 }
 
@@ -372,18 +371,31 @@ export interface MappingPage {
   nextCursor?: string | null;
 }
 
+export type Unsigned64 = string;
+
 export interface MappingSourceResponse {
   branch: string;
-  checkedAt?: string | null;
+  cachedRecords: Unsigned64;
+  checkStartedAt?: string | null;
+  consecutiveFailures: number;
   displayName: string;
-  error?: string | null;
+  enabled: boolean;
   id: string;
-  mappingCount: number;
-  repository: string;
+  intervalMinutes: number;
+  lastCheckedAt?: string | null;
+  lastError?: string | null;
+  lastSuccessfulCheckAt?: string | null;
+  lastUpdatedAt?: string | null;
+  nextCheckAt?: string | null;
+  priority: number;
   revision?: string | null;
+  url: string;
 }
 
-export type Unsigned64 = string;
+export interface MappingSourcesResponse {
+  fingerprint: string;
+  sources: MappingSourceResponse[];
+}
 
 export interface MappingStateResponse {
   fingerprint: string;
@@ -406,6 +418,11 @@ export const Operation = {
   update: "update",
   create: "create",
 } as const;
+
+export interface OrderMappingSources {
+  expectedFingerprint: string;
+  sourceIds: string[];
+}
 
 export interface Page {
   entries: Entry[];
@@ -581,6 +598,15 @@ export interface RunsPage {
   runs: Run[];
 }
 
+export interface SaveMappingSourceRequest {
+  branch: string;
+  displayName: string;
+  enabled: boolean;
+  expectedFingerprint: string;
+  intervalMinutes: number;
+  url: string;
+}
+
 export type ScanStatus = (typeof ScanStatus)[keyof typeof ScanStatus];
 
 export const ScanStatus = {
@@ -599,6 +625,11 @@ export interface Scan {
   lastCompleteAt?: number | null;
   sourceId: string;
   status: ScanStatus;
+}
+
+export interface SetMappingSourceEnabledRequest {
+  enabled: boolean;
+  expectedFingerprint: string;
 }
 
 export interface UpdatePolicy {
@@ -844,27 +875,27 @@ export const queryMappings = async (
   });
 };
 
-export const getListMappingSourcesUrl = () => {
+export const getMappingSourcesUrl = () => {
   return `/api/v1/mappings/sources`;
 };
 
-export const listMappingSources = async (
+export const mappingSources = async (
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<MappingSourceResponse[]> => {
-  return generatedFetch<MappingSourceResponse[]>(getListMappingSourcesUrl(), {
+): Promise<MappingSourcesResponse> => {
+  return generatedFetch<MappingSourcesResponse>(getMappingSourcesUrl(), {
     ...options,
     method: "GET",
   });
 };
 
-export const getAddMappingSourceUrl = () => {
+export const getCreateMappingSourceUrl = () => {
   return `/api/v1/mappings/sources`;
 };
 
-export const addMappingSource = async (
-  addMappingSourceRequest: AddMappingSourceRequest,
+export const createMappingSource = async (
+  saveMappingSourceRequest: SaveMappingSourceRequest,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<MappingSourceResponse> => {
+): Promise<MappingStateResponse> => {
   const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
     if (!h) return {};
     if (h instanceof Headers) return Object.fromEntries(h.entries());
@@ -879,33 +910,165 @@ export const addMappingSource = async (
     }
     return headers;
   };
-  return generatedFetch<MappingSourceResponse>(getAddMappingSourceUrl(), {
+  return generatedFetch<MappingStateResponse>(getCreateMappingSourceUrl(), {
     ...options,
     method: "POST",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
-    body: JSON.stringify(addMappingSourceRequest),
+    body: JSON.stringify(saveMappingSourceRequest),
   });
 };
 
-export const getRemoveMappingSourceUrl = (sourceId: string) => {
+export const getOrderMappingSourcesUrl = () => {
+  return `/api/v1/mappings/sources/order`;
+};
+
+export const orderMappingSources = async (
+  orderMappingSourcesBody: OrderMappingSources,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<MappingStateResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<MappingStateResponse>(getOrderMappingSourcesUrl(), {
+    ...options,
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(orderMappingSourcesBody),
+  });
+};
+
+export const getUpdateMappingSourceUrl = (sourceId: string) => {
   return `/api/v1/mappings/sources/${encodeURIComponent(String(sourceId))}`;
 };
 
-export const removeMappingSource = (sourceId: string, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
-  return generatedEmptyFetch<void>(getRemoveMappingSourceUrl(sourceId), {
+export const updateMappingSource = async (
+  sourceId: string,
+  saveMappingSourceRequest: SaveMappingSourceRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<MappingStateResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<MappingStateResponse>(getUpdateMappingSourceUrl(sourceId), {
     ...options,
-    method: "DELETE",
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(saveMappingSourceRequest),
   });
 };
 
-export const getCheckMappingSourceUrl = (sourceId: string) => {
-  return `/api/v1/mappings/sources/${encodeURIComponent(String(sourceId))}/check`;
+export const getDeleteMappingSourceUrl = (sourceId: string) => {
+  return `/api/v1/mappings/sources/${encodeURIComponent(String(sourceId))}`;
 };
 
-export const checkMappingSource = (sourceId: string, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
-  return generatedEmptyFetch<void>(getCheckMappingSourceUrl(sourceId), {
+export const deleteMappingSource = async (
+  sourceId: string,
+  expectedFingerprintRequest: ExpectedFingerprintRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<MappingStateResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<MappingStateResponse>(getDeleteMappingSourceUrl(sourceId), {
+    ...options,
+    method: "DELETE",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(expectedFingerprintRequest),
+  });
+};
+
+export const getSetMappingSourceEnabledUrl = (sourceId: string) => {
+  return `/api/v1/mappings/sources/${encodeURIComponent(String(sourceId))}/enabled`;
+};
+
+export const setMappingSourceEnabled = async (
+  sourceId: string,
+  setMappingSourceEnabledRequest: SetMappingSourceEnabledRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<MappingStateResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<MappingStateResponse>(getSetMappingSourceEnabledUrl(sourceId), {
     ...options,
     method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(setMappingSourceEnabledRequest),
+  });
+};
+
+export const getRefreshMappingSourceUrl = (sourceId: string) => {
+  return `/api/v1/mappings/sources/${encodeURIComponent(String(sourceId))}/refresh`;
+};
+
+export const refreshMappingSource = async (
+  sourceId: string,
+  expectedFingerprintRequest: ExpectedFingerprintRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<MappingStateResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<MappingStateResponse>(getRefreshMappingSourceUrl(sourceId), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(expectedFingerprintRequest),
   });
 };
 

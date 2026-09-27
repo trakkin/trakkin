@@ -6,13 +6,13 @@ import {
   getGetItemUrl,
   getQueryMappingsUrl,
   getSourceDiscovery,
-  getRemoveMappingSourceUrl,
+  getUpdateMappingSourceUrl,
   inspectConnection,
   removePolicy,
 } from "$/lib/api/generated/client";
 
 test("generated URLs encode each path segment and preserve query values", () => {
-  assert.equal(getRemoveMappingSourceUrl("personal/source"), "/api/v1/mappings/sources/personal%2Fsource");
+  assert.equal(getUpdateMappingSourceUrl("personal/source"), "/api/v1/mappings/sources/personal%2Fsource");
   assert.equal(getGetItemUrl("source/%", "6d61"), "/api/v1/sources/source%2F%25/items/6d61");
   const url = new URL(
     getQueryMappingsUrl({ search: "title & date", cursor: "cursor/%", expectedFingerprint: "revision" }),

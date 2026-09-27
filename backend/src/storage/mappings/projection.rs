@@ -22,6 +22,13 @@ pub(super) async fn state(
     connection: &mut PgConnection,
 ) -> Result<MappingStateSnapshot, ApplicationError> {
     let configuration = load_configuration(connection).await?;
+    snapshot(connection, &configuration).await
+}
+
+pub(super) async fn snapshot(
+    connection: &mut PgConnection,
+    configuration: &[super::SourceConfiguration],
+) -> Result<MappingStateSnapshot, ApplicationError> {
     let fingerprint =
         sha256(&serde_json::to_vec(&(super::FORMAT, configuration)).map_err(json_error)?);
     let (records, evaluation_revision): (i64, String) = sqlx::query_as(
@@ -51,10 +58,11 @@ async fn select_claims(
 SELECT DISTINCT ON (origin.claim_id) origin.claim_id, origin.source_id
 FROM mapping_origins origin
 JOIN mapping_sources source ON source.id = origin.source_id
-WHERE origin.claim_id = ANY($1)
+WHERE origin.claim_id = ANY($1) AND source.enabled
 ORDER BY
     origin.claim_id,
-    source.priority
+    source.priority,
+    source.id
 ON CONFLICT (
     claim_id) DO UPDATE SET source_id = excluded.source_id
 WHERE mapping_claims.source_id <> excluded.source_id
@@ -71,7 +79,8 @@ WHERE
     AND NOT EXISTS (
         SELECT 1
         FROM mapping_origins origin
-        WHERE origin.claim_id = claim.claim_id
+        JOIN mapping_sources source ON source.id = origin.source_id
+        WHERE origin.claim_id = claim.claim_id AND source.enabled
     )
 ",
     )

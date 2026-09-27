@@ -40,7 +40,7 @@ pub(super) async fn apply(
     origins::merge(connection, source).await?;
     sqlx::query(
         "UPDATE mapping_sources
-SET revision = $2, instance = $3
+SET revision = $2, instance = $3, last_updated_at = now()
 WHERE id = $1
 ",
     )
