@@ -20,7 +20,12 @@ let { id, finding, directory, policy, onedit }: Props = $props();
 const results = new PagedResults<FindingItem, number>("Could not load affected items.");
 const library = $derived(directory.sources.find(({ source }) => source.id === finding.sourceId));
 const libraryUrl = $derived(library && resolve("/catalog/[source]", { source: library.source.id }));
-const editPolicy = new Set<Finding["kind"]>(["progress_gap", "unsupported_field"]);
+const editPolicy = new Set<Finding["kind"]>([
+  "progress_gap",
+  "safeguard",
+  "entry_creation_disabled",
+  "unsupported_field",
+]);
 
 $effect(() => {
   const findingId = finding.id;

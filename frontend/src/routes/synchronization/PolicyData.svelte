@@ -1,6 +1,6 @@
 <script lang="ts">
-import type { ProgressCounting, Resolver, Selected, Selection } from "$/lib/api/generated/client";
-import { type DataSupport, resolvers, selections, strategies } from "$/lib/presentation/policy";
+import type { ProgressCounting, Resolver, Rules, Selected, Selection } from "$/lib/api/generated/client";
+import { type DataSafeguards, type DataSupport, resolvers, selections, strategies } from "$/lib/presentation/policy";
 import { Play } from "@lucide/svelte";
 import { Checkbox, Chip, Panel, Select } from "@trakkin/svelte";
 
@@ -9,12 +9,24 @@ type Props = {
   support: Record<Selection, DataSupport>;
   counting: ProgressCounting;
   countable: boolean;
+  safeguards: DataSafeguards;
+  rules: Required<Rules>;
   onselection: (data: Selection) => void;
   onresolver: (data: Selection, resolver: Resolver) => void;
   oncounting: (mode: ProgressCounting) => void;
 };
 
-let { chosen, support, counting, countable, onselection, onresolver, oncounting }: Props = $props();
+let {
+  chosen,
+  support,
+  counting,
+  countable,
+  safeguards,
+  rules = $bindable(),
+  onselection,
+  onresolver,
+  oncounting,
+}: Props = $props();
 
 const id = $props.id();
 const countingOptions: { value: ProgressCounting; label: string; description: string }[] = [
@@ -45,6 +57,7 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
       {@const options = resolvers[data.kind]}
       {@const resolvable = enabled && capability.sources.capable > 1}
       {@const showCounting = enabled && countable}
+      {@const controls = safeguards[data.kind] ?? []}
       <Panel
         role="group"
         aria-label={data.title}
@@ -92,7 +105,7 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
             </p>
           {/if}
         </div>
-        {#if selected && (resolvable || showCounting)}
+        {#if selected && (resolvable || showCounting || controls.length)}
           <div class="divide-y divide-border-subtle border-t border-border-subtle bg-surface-raised/60">
             {#if resolvable}
               <div class="space-y-1.5 px-3.5 py-3">
@@ -138,6 +151,24 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
                   </div>
                 </fieldset>
               </div>
+            {/if}
+            {#if controls.length}
+              <fieldset
+                aria-label="Write safeguards"
+                class="min-w-0 space-y-2 px-3.5 py-3"
+              >
+                {#each controls as control (control.rule)}
+                  <label class="flex min-w-0 items-start gap-2.5">
+                    <Checkbox
+                      class="mt-0.5"
+                      title={control.label}
+                      checked={!rules[control.rule]}
+                      onCheckedChange={(checked) => (rules[control.rule] = !checked)}
+                    />
+                    <span class="min-w-0 text-label font-medium">{control.label}</span>
+                  </label>
+                {/each}
+              </fieldset>
             {/if}
           </div>
         {/if}

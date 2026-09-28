@@ -6,7 +6,7 @@ use std::{
 use uuid::Uuid;
 
 use super::{
-    FindingKind, Findings, Plan, SyncRequest, SyncService,
+    FindingKind, Findings, Preview, PreviewRequest,
     acquire::{self, Acquisition},
     coverage::Graph,
     planner::{build_graph, plan_with_graph},
@@ -15,8 +15,18 @@ use super::{
 use crate::{
     error::ApplicationError,
     models::catalog::{Item, Profile},
-    storage::{catalog::Snapshot, mappings::ContentMappings},
+    services::catalog::CatalogService,
+    storage::{
+        catalog::Snapshot,
+        mappings::{ContentMappings, MappingStore},
+    },
 };
+
+#[derive(Clone)]
+pub struct PreviewService {
+    pub catalog: CatalogService,
+    pub mappings: Arc<MappingStore>,
+}
 
 pub(super) struct Inputs {
     pub snapshot: Snapshot,
@@ -25,7 +35,7 @@ pub(super) struct Inputs {
 }
 
 fn interpret(
-    request: &SyncRequest,
+    request: &PreviewRequest,
     items: &mut [(Uuid, Item)],
     profiles: &BTreeMap<Uuid, Profile>,
 ) -> Result<(), ApplicationError> {
@@ -50,7 +60,7 @@ fn interpret(
     Ok(())
 }
 
-fn libraries(request: &SyncRequest) -> Vec<Uuid> {
+fn libraries(request: &PreviewRequest) -> Vec<Uuid> {
     request
         .sources
         .iter()
@@ -59,8 +69,15 @@ fn libraries(request: &SyncRequest) -> Vec<Uuid> {
         .collect()
 }
 
-impl SyncService {
-    pub(super) async fn capture(&self, request: &SyncRequest) -> Result<Inputs, ApplicationError> {
+impl PreviewService {
+    pub async fn preview(&self, request: &PreviewRequest) -> Result<Preview, ApplicationError> {
+        self.capture(request).await?.plan(request, None)
+    }
+
+    pub(super) async fn capture(
+        &self,
+        request: &PreviewRequest,
+    ) -> Result<Inputs, ApplicationError> {
         validate_request(request)?;
         let snapshot = self.catalog.store.capture(&libraries(request)).await?;
         let roots: BTreeSet<_> = snapshot
@@ -78,7 +95,7 @@ impl SyncService {
 
 impl Inputs {
     fn new(
-        request: &SyncRequest,
+        request: &PreviewRequest,
         mut snapshot: Snapshot,
         mappings: ContentMappings,
     ) -> Result<Self, ApplicationError> {
@@ -97,7 +114,7 @@ impl Inputs {
 
     pub(super) fn required(
         &self,
-        request: &SyncRequest,
+        request: &PreviewRequest,
     ) -> Result<BTreeMap<Uuid, Vec<String>>, ApplicationError> {
         acquire::required(
             request,
@@ -109,25 +126,44 @@ impl Inputs {
 
     pub(super) fn plan(
         mut self,
-        request: &SyncRequest,
-        acquisition: Acquisition,
-    ) -> Result<Plan, ApplicationError> {
-        self.findings.merge(acquisition.findings);
-        self.snapshot
-            .profiles
-            .retain(|id, _| !acquisition.unavailable.contains(id));
-        self.snapshot.items.retain(|(id, item)| {
-            !request.destinations.contains(id)
-                || item.state.as_ref().is_none_or(|state| state.tracked)
-                || acquisition.refreshed.contains(&(*id, item.key.clone()))
-        });
-        let mut plan = plan_with_graph(
+        request: &PreviewRequest,
+        acquisition: Option<Acquisition>,
+    ) -> Result<Preview, ApplicationError> {
+        if let Some(acquisition) = acquisition {
+            self.findings.merge(acquisition.findings);
+            self.snapshot
+                .profiles
+                .retain(|id, _| !acquisition.unavailable.contains(id));
+            self.snapshot.items.retain(|(id, item)| {
+                !request.destinations.contains(id)
+                    || item.state.as_ref().is_none_or(|state| state.tracked)
+                    || acquisition.refreshed.contains(&(*id, item.key.clone()))
+            });
+        } else {
+            for (id, refs) in self.required(request)? {
+                let cached = self
+                    .snapshot
+                    .items
+                    .iter()
+                    .filter(|(source, _)| *source == id)
+                    .flat_map(|(_, item)| item.references())
+                    .collect::<BTreeSet<_>>();
+                for reference in refs.into_iter().filter(|r| !cached.contains(r.as_str())) {
+                    self.findings.note(
+                        FindingKind::LookupFailed,
+                        Some(id),
+                        format!("Trakkin needs to look up {reference} in the destination library before it can add the entry."),
+                    );
+                }
+            }
+        }
+        let mut preview = plan_with_graph(
             request,
             &self.snapshot.items,
             &self.graph,
             Some(&self.snapshot.profiles),
         )?;
-        plan.findings.merge(self.findings);
-        Ok(plan)
+        preview.findings.merge(self.findings);
+        Ok(preview)
     }
 }

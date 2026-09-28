@@ -4,10 +4,10 @@ use trakkin_mappings_language::Meaning;
 use uuid::Uuid;
 
 use super::{
-    Contributor, FindingKind, Findings, Plan, ProposedWrite, Resolver, SyncRequest,
+    Contributor, FindingKind, Findings, Preview, PreviewRequest, ProposedWrite, Resolver,
     coverage::{Coverage, Graph, Incomplete},
     fields::{self, Decision},
-    policy::advances,
+    policy::allowed,
 };
 use crate::models::{
     catalog::{Field, FieldValue, Item, ItemValue as Value, Profile},
@@ -29,6 +29,7 @@ struct Facts<'a> {
 }
 
 struct Authority<'a> {
+    request: &'a PreviewRequest,
     destination: Uuid,
     item: &'a Item,
     profile: Option<&'a Profile>,
@@ -49,7 +50,7 @@ pub(super) fn build_graph<'a>(
 
 fn settle(
     graph: &Graph,
-    request: &SyncRequest,
+    request: &PreviewRequest,
     progress: Option<&super::Selected>,
     issues: &mut super::coverage::Issues,
     mut covered: Coverage,
@@ -78,7 +79,7 @@ impl Progress {
     fn resolve(
         &mut self,
         graph: &Graph,
-        request: &SyncRequest,
+        request: &PreviewRequest,
         selected: Option<&super::Selected>,
     ) -> Result<(), Incomplete> {
         (self.covered, self.uncovered) = settle(
@@ -101,7 +102,7 @@ impl Progress {
 
 impl<'a> Facts<'a> {
     fn capture(
-        request: &SyncRequest,
+        request: &PreviewRequest,
         items: &'a [(Uuid, Item)],
         graph: &Graph,
     ) -> Result<Self, Incomplete> {
@@ -140,7 +141,7 @@ impl<'a> Facts<'a> {
 
     fn decide(
         &self,
-        request: &SyncRequest,
+        request: &PreviewRequest,
         destination: Uuid,
         item: &Item,
         findings: &mut Findings,
@@ -201,11 +202,12 @@ impl<'a> Facts<'a> {
             .as_ref()
             .is_some_and(|state| state.value(&Field::Completed).is_some())
         {
-            let completion = self.completed.complete(item);
-            if completion.is_none()
-                && self.incomplete.denied(item).is_none()
-                && self.progress.covered.contributors(item).next().is_some()
-            {
+            let completion = self
+                .completed
+                .complete(item)
+                .map(|sources| (true, sources))
+                .or_else(|| self.incomplete.denied(item).map(|sources| (false, sources)));
+            if completion.is_none() && self.progress.covered.contributors(item).next().is_some() {
                 findings.item(
                     FindingKind::UnsupportedDirection,
                     destination,
@@ -214,7 +216,8 @@ impl<'a> Facts<'a> {
                 );
             }
             decisions.extend(
-                completion.map(|sources| decision(Field::Completed, Value::Flag(true), sources)),
+                completion
+                    .map(|(flag, sources)| decision(Field::Completed, Value::Flag(flag), sources)),
             );
         }
         decisions
@@ -235,22 +238,28 @@ fn decision(field: Field, value: Value, contributors: BTreeSet<Contributor>) -> 
 impl Authority<'_> {
     fn assess(&self, decision: Decision, findings: &mut Findings) -> Option<Decision> {
         let value = &decision.value;
-        if !advances(self.item.state.as_ref(), value) {
+        let state = self.item.state.as_ref();
+        if state.and_then(|state| state.value(&value.field)) == Some(&value.value) {
             return None;
         }
-        let supported = self.profile.is_none_or(|profile| {
-            profile.maximum_writes > 0
-                && profile
+        let reason = if self.create && !self.request.rules.create_entries {
+            FindingKind::EntryCreationDisabled
+        } else if !allowed(&self.request.rules, state, value) {
+            FindingKind::Safeguard
+        } else if self.profile.is_some_and(|profile| {
+            profile.maximum_writes == 0
+                || !profile
                     .capabilities_for(self.item)
                     .is_some_and(|capabilities| {
                         (!self.create || capabilities.creatable) && capabilities.can_write(value)
                     })
-        });
-        if supported {
+        }) {
+            FindingKind::UnsupportedField
+        } else {
             return Some(decision);
-        }
+        };
         findings.item(
-            FindingKind::UnsupportedField,
+            reason,
             self.destination,
             self.item,
             Some(field_name(&value.field)),
@@ -282,7 +291,9 @@ impl Authority<'_> {
             })
             .collect();
         Some(ProposedWrite {
+            mutation: self.profile.and_then(|p| p.mutation.clone()),
             interpretation: self.item.interpretation(),
+            references: self.item.address_roots(),
             destination: self.destination,
             item_key: self.item.key.clone(),
             title: self.item.title.clone(),
@@ -300,10 +311,10 @@ impl Authority<'_> {
 }
 
 pub fn plan<'a>(
-    request: &SyncRequest,
+    request: &PreviewRequest,
     items: &[(Uuid, Item)],
     meanings: impl IntoIterator<Item = &'a Meaning>,
-) -> Plan {
+) -> Preview {
     plan_with_graph(request, items, &build_graph(items, meanings), None).unwrap_or_else(|_| {
         let mut findings = Findings::default();
         findings.note(
@@ -311,7 +322,7 @@ pub fn plan<'a>(
             None,
             "Incomplete mapping computation; no writes are authorized",
         );
-        Plan {
+        Preview {
             writes: Vec::new(),
             findings,
         }
@@ -319,11 +330,11 @@ pub fn plan<'a>(
 }
 
 pub(super) fn plan_with_graph(
-    request: &SyncRequest,
+    request: &PreviewRequest,
     items: &[(Uuid, Item)],
     graph: &Graph,
     profiles: Option<&BTreeMap<Uuid, Profile>>,
-) -> Result<Plan, Incomplete> {
+) -> Result<Preview, Incomplete> {
     let facts = Facts::capture(request, items, graph)?;
     let mut matched_sources = BTreeSet::new();
     let mut findings = Findings::default();
@@ -344,6 +355,7 @@ pub(super) fn plan_with_graph(
             &mut matched_sources,
         );
         let authority = Authority {
+            request,
             destination: *destination,
             item,
             profile,
@@ -363,7 +375,7 @@ pub(super) fn plan_with_graph(
         findings.item(FindingKind::NoDestinationMatch, *source, item, None);
     }
     graph.checked()?;
-    Ok(Plan { writes, findings })
+    Ok(Preview { writes, findings })
 }
 
 pub(super) fn field_name(field: &Field) -> String {

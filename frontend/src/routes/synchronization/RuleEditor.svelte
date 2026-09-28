@@ -4,12 +4,12 @@ import { profile, type PolicyDraft, type Resolver, type Selected, type Selection
 import { policy } from "$/lib/api/generated/policy";
 import type { SourceDirectory } from "$/lib/api/source-directory";
 import {
+  dataSafeguards,
   dataSupport,
   type DataSupport,
   type ProfileResults,
   resolvers,
   selections,
-  supportsField,
 } from "$/lib/presentation/policy";
 import { cronFieldCountError } from "$/lib/presentation/policy-schedule";
 import PolicyData from "$/routes/synchronization/PolicyData.svelte";
@@ -63,6 +63,7 @@ const destinationOrder = $derived([
   ...new Set([...libraryIds, ...initialRoute.destinations, ...draft.request.destinations]),
 ]);
 
+let rules = $state(untrack(() => ({ ...policy.rules, ...draft.request.rules })));
 let chosen = $state<Selected[]>(untrack(() => $state.snapshot(draft.request.selections) ?? [...policy.selections]));
 let profiles = $state<ProfileResults>({});
 let revision = $state(0);
@@ -86,13 +87,25 @@ const selectedIds = $derived([...draft.request.sources, ...draft.request.destina
 const checking = $derived(selectedIds.some((id) => profiles[id] === undefined));
 const unavailable = $derived(selectedIds.some((id) => profiles[id] === "unavailable"));
 const effective = $derived(chosen.filter(({ data }) => ["available", "unknown"].includes(support[data].availability)));
-const countable = $derived(
-  draft.request.destinations.some((id) => {
+const activeData = $derived(
+  chosen.filter(({ data }) => support[data].availability === "available").map(({ data }) => data),
+);
+const destinations = $derived(
+  draft.request.destinations.flatMap((id) => {
     const profile = profiles[id];
-    return (
-      !!profile && profile !== "unavailable" && supportsField(profile, "write", (field) => field.kind === "progress")
-    );
+    return profile && profile !== "unavailable" ? [profile] : [];
   }),
+);
+const writableFields = $derived(
+  destinations.flatMap(({ capabilityProfiles }) =>
+    capabilityProfiles.flatMap(({ fields }) => fields.filter(({ writable }) => writable)),
+  ),
+);
+const countable = $derived(writableFields.some(({ field }) => field.kind === "progress"));
+const safeguards = $derived(dataSafeguards(activeData, writableFields));
+const canCreate = $derived(
+  activeData.length > 0 &&
+    destinations.some(({ capabilityProfiles }) => capabilityProfiles.some(({ creatable }) => creatable)),
 );
 const nameMissing = $derived(attempted && !draft.name.trim());
 const sourceMissing = $derived(attempted && !draft.request.sources.length);
@@ -170,6 +183,7 @@ async function save() {
       request: {
         ...snapshot.request,
         sources: sourceOrder.filter((id) => selectedSources.has(id)),
+        rules: $state.snapshot(rules),
         selections: $state.snapshot(effective),
       },
     });
@@ -250,6 +264,8 @@ async function save() {
       {destinationOrder}
       sources={draft.request.sources}
       destinations={draft.request.destinations}
+      bind:createEntries={rules.createEntries}
+      {canCreate}
       {sourceMissing}
       {destinationMissing}
       ontoggle={toggle}
@@ -278,6 +294,8 @@ async function save() {
         {chosen}
         {support}
         {countable}
+        {safeguards}
+        bind:rules
         counting={draft.request.progressCounting ?? policy.progressCounting}
         onselection={select}
         onresolver={resolve}

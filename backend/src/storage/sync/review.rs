@@ -33,7 +33,10 @@ FOR UPDATE
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(Error::Changed)?;
-        if !matches!(status, RunStatus::AwaitingReview | RunStatus::Applying) {
+        if !matches!(
+            status,
+            RunStatus::Previewed | RunStatus::AwaitingReview | RunStatus::Applying
+        ) {
             return Err(Error::Changed);
         }
         sqlx::query(
@@ -71,7 +74,7 @@ SET status = 'cancelled', planning_lease = NULL, planning_until = NULL
 WHERE
     id = $1
     AND status IN (
-        'queued', 'planning', 'awaiting_review', 'applying'
+        'queued', 'planning', 'previewed', 'awaiting_review', 'applying'
     )
 "#,
         )

@@ -4,7 +4,7 @@ use super::fixtures::{A, B, evaluated};
 use crate::{
     models::catalog::{ContentAddress, Extent, Field, FieldValue, Item, ItemValue as Value, State},
     services::sync::{
-        ProgressCounting, Resolver, SyncRequest,
+        PreviewRequest, ProgressCounting, Resolver, Rules,
         coverage::{Coverage, Graph, address_unit},
         plan, policy,
     },
@@ -188,9 +188,10 @@ fn progress_flows_across_open_ranges_without_inventing_future_coverage() {
         (B, counter("catalog://show/2", None)),
     ];
     let result = plan(
-        &SyncRequest {
+        &PreviewRequest {
             sources: vec![A],
             destinations: vec![B],
+            rules: Rules::default(),
             progress_counting: ProgressCounting::Contiguous,
             selections: policy::selections(),
         },
@@ -254,10 +255,11 @@ fn whole_equivalence_does_not_align_alternative_counters() {
         (A, counter(LEFT, "print", 1)),
         (B, counter(RIGHT, "audio", 0)),
     ];
-    let mut request = SyncRequest {
+    let mut request = PreviewRequest {
         sources: vec![A],
         destinations: vec![B],
         progress_counting: ProgressCounting::Contiguous,
+        rules: Rules::default(),
         selections: policy::selections(),
     };
     assert!(plan(&request, &items, [&identity]).writes.is_empty());

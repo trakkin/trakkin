@@ -4,16 +4,16 @@ import type { SourceDirectory } from "$/lib/api/source-directory";
 import { formatInstant } from "$/lib/presentation/format";
 import { selections } from "$/lib/presentation/policy";
 import { resolve } from "$app/paths";
-import { ArrowRight, Clock3, GitMerge, Pencil, Play, Plus, Trash } from "@lucide/svelte";
+import { ArrowRight, Clock3, Eye, GitMerge, Pencil, Play, Plus, Trash } from "@lucide/svelte";
 import { Button, Chip, EmptyState, IconButton, LoadingState, Panel, SectionHeading } from "@trakkin/svelte";
 
 type Props = {
   policies: Policy[];
   directory: SourceDirectory;
   loading: boolean;
-  starting?: string;
+  starting?: { id: string; preview: boolean };
   oncreate: () => void;
-  onstart: (policy: Policy) => Promise<void>;
+  onstart: (policy: Policy, preview: boolean) => Promise<void>;
   onedit: (policy: Policy) => void;
   onremove: (policy: Policy, trigger: HTMLElement) => void;
 };
@@ -100,11 +100,18 @@ function describe(ids: string[]) {
       <div class="control-group flex-wrap @2xl:justify-end">
         <Button
           size="sm"
+          icon={Eye}
+          disabled={!!starting}
+          loading={starting?.id === policy.id && starting.preview}
+          onclick={() => void onstart(policy, true)}>Preview</Button
+        >
+        <Button
+          size="sm"
           icon={Play}
           variant="primary"
           disabled={!!starting}
-          loading={starting === policy.id}
-          onclick={() => void onstart(policy)}>Run sync</Button
+          loading={starting?.id === policy.id && !starting.preview}
+          onclick={() => void onstart(policy, false)}>Run sync</Button
         >
         <div class="control-group shrink-0">
           <IconButton

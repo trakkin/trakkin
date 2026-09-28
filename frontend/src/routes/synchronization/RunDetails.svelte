@@ -24,7 +24,9 @@ let busy = $state(false);
 let error = $state("");
 const preparing = $derived(detail.run.status === "queued" || detail.run.status === "planning");
 const active = $derived(preparing || detail.run.status === "applying");
-const reviewable = $derived(detail.run.writeCount > 0 && detail.run.status === "awaiting_review");
+const reviewable = $derived(
+  detail.run.writeCount > 0 && (detail.run.status === "awaiting_review" || detail.run.status === "previewed"),
+);
 let section = $state<string>();
 let viewport = $state<HTMLDivElement>();
 const activeSection = $derived(section ?? (!detail.run.writeCount && detail.run.findingCount ? "findings" : "changes"));
@@ -37,6 +39,17 @@ const writes = $derived([...detail.writes, ...(extra?.writes ?? [])]);
 const next = $derived(extra ? extra.nextCursor : detail.nextWriteCursor);
 const pages = latestRequest();
 const commands = latestRequest();
+const impact = $derived(detail.impact);
+const risks = $derived(
+  impact
+    ? [
+        impact.entries && countLabel(impact.entries, "new entry", "new entries"),
+        impact.completionChanges && countLabel(impact.completionChanges, "possible completion change"),
+      ]
+        .filter(Boolean)
+        .join(" \u00b7 ")
+    : "",
+);
 
 onDestroy(pages.cancel);
 onDestroy(commands.cancel);
@@ -220,6 +233,16 @@ function review(decision: Api.ReviewDecision, write?: string) {
   {/if}
   {#if active || reviewable}
     <Dialog.Footer>
+      {#snippet feedback()}
+        {#if reviewable && impact?.pending}
+          <div class="mb-3 max-h-[24dvh] space-y-1.5 overflow-y-auto">
+            <div class="space-y-1">
+              <p class="text-label font-medium">Across all pages: {countLabel(impact.pending, "pending change")}</p>
+              {#if risks}<p class="text-meta leading-relaxed text-warning">{risks}</p>{/if}
+            </div>
+          </div>
+        {/if}
+      {/snippet}
       <Button
         class="mr-auto"
         variant="ghost"
@@ -234,7 +257,7 @@ function review(decision: Api.ReviewDecision, write?: string) {
         <Button
           variant="primary"
           icon={CheckCheck}
-          disabled={busy || paging}
+          disabled={busy || paging || impact?.pending === 0}
           onclick={() => void review({ action: "approve" })}>Approve all changes</Button
         >
       {/if}

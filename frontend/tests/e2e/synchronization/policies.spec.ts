@@ -67,7 +67,7 @@ test("configures a route first and limits data and resolvers to that route's cap
     capabilityProfiles: [
       {
         id: "counter",
-        creatable: false,
+        creatable: true,
         fields: [{ field: { kind: "progress", axis: "episode" }, writable: true }],
       },
     ],
@@ -136,6 +136,12 @@ test("configures a route first and limits data and resolvers to that route's cap
   const conflictingChoice = writeTo.getByRole("checkbox", { name: new RegExp(mainLibrary) });
   await expect(conflictingChoice).toBeDisabled();
   await expect(conflictingChoice).toHaveAccessibleDescription("Selected in Read from");
+  const create = writeTo.getByRole("checkbox", { name: "Create missing entries" });
+  await expect(create).toBeEnabled();
+  await expect(create).not.toBeChecked();
+  await create.click();
+  await expect(create).toBeChecked();
+  await create.click();
   const runSettings = page.getByRole("region", { name: "When to run" });
   const runOptions = runSettings.getByRole("group", { name: "Run options" });
   const cronCard = runSettings.getByRole("group", { name: "Cron timer" });
@@ -182,6 +188,7 @@ test("configures a route first and limits data and resolvers to that route's cap
   await highest.check();
   await progressToggle.click();
   await expect(counting).toHaveCount(0);
+  await expect(progress.getByRole("group", { name: "Write safeguards" })).toHaveCount(0);
   await save.click();
   await expect(page.getByRole("region", { name: "Data" })).toHaveAccessibleDescription(
     "Select at least one available data type.",
@@ -221,6 +228,7 @@ test("configures a route first and limits data and resolvers to that route's cap
       review: false,
       schedule: { kind: "cron", expression: "20 7 * * 3,5" },
       request: {
+        rules: { createEntries: false },
         sources: [secondSource, sourceId],
         destinations: [destination],
         progressCounting: "highest",
@@ -243,6 +251,7 @@ test("disabling a timer preserves its expression and clearing it saves a manual 
         capabilityProfiles: [
           {
             id: "playable",
+            creatable: false,
             fields: [{ field: { kind: "completed" }, writable: true }],
           },
         ],

@@ -7,11 +7,13 @@ use crate::{
     models::catalog::{
         ContentAddress, Extent, Field, FieldValue, Item, ItemValue as Value, ProgressCounter, State,
     },
-    services::sync::{ProgressCounting, Resolver, Selected, Selection, SyncRequest, plan, policy},
+    services::sync::{
+        PreviewRequest, ProgressCounting, Resolver, Rules, Selected, Selection, plan, policy,
+    },
 };
 
 #[test]
-fn partial_libraries_merge_through_an_explicit_mapping() {
+fn preview_merges_partial_libraries_through_an_explicit_mapping() {
     let episodes = (1..=12)
         .map(|number| format!("example.registry://episode/{number}"))
         .collect::<Vec<_>>();
@@ -72,10 +74,11 @@ fn partial_libraries_merge_through_an_explicit_mapping() {
         (ProgressCounting::Cumulative, 8),
     ] {
         let plan = plan(
-            &SyncRequest {
+            &PreviewRequest {
                 sources: vec![A, B],
                 destinations: vec![TRACKER],
                 progress_counting: mode,
+                rules: Rules::default(),
                 selections: policy::selections(),
             },
             &items,
@@ -118,10 +121,11 @@ fn coordinate_only_content_matches_without_a_corpus() {
         }),
         ..Item::default()
     };
-    let request = SyncRequest {
+    let request = PreviewRequest {
         sources: vec![A],
         destinations: vec![B],
         progress_counting: ProgressCounting::Contiguous,
+        rules: Rules::default(),
         selections: policy::selections(),
     };
     let mut items = [(A, item("original", true)), (B, item("original", false))];
@@ -140,10 +144,11 @@ fn structural_addresses_preserve_combined_and_partial_coverage() {
     const TARGET: &str = "tracker.private://work/recording";
     let record = parse(&format!("{ROOT} :: track(track=1..2) <=> {TARGET} @2")).unwrap();
     let reviewed = evaluated(&record.records()[0]);
-    let request = SyncRequest {
+    let request = PreviewRequest {
         sources: vec![A],
         destinations: vec![B],
         progress_counting: ProgressCounting::Contiguous,
+        rules: Rules::default(),
         selections: policy::selections(),
     };
     let item = |reference: &str, completed: bool| Item {
@@ -289,10 +294,14 @@ fn an_unfinished_series_does_not_imply_an_unwatched_episode() {
             .map(|text| evaluated(&parse(text).unwrap().records()[0]))
             .collect::<Vec<_>>();
         let preview = plan(
-            &SyncRequest {
+            &PreviewRequest {
                 sources: vec![A],
                 destinations: vec![TRACKER],
                 progress_counting: ProgressCounting::Contiguous,
+                rules: Rules {
+                    remove_completion: true,
+                    ..Default::default()
+                },
                 selections: vec![Selected {
                     data: Selection::Progress,
                     resolver: Resolver::Union,
@@ -324,5 +333,20 @@ fn an_unfinished_series_does_not_imply_an_unwatched_episode() {
             &["example.anime://media/2 <=> example.tv://movie/2"],
         ),
         Some(Value::Flag(true))
+    );
+    let unfinished = || item("example.anime://media/1", Some(3), false);
+    assert_eq!(
+        completion(unfinished(), series(true), &[whole]),
+        Some(Value::Flag(false))
+    );
+    assert_eq!(
+        completion(
+            unfinished(),
+            item("example.tv://special/3", Some(1), true),
+            &[
+                "example.anime://media/1 :: episode(episode=3) <=> example.tv://special/3 :: episode(episode=1)"
+            ],
+        ),
+        None
     );
 }

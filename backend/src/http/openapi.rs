@@ -58,6 +58,7 @@ use crate::{
         sources::start_scan,
         sources::latest_scan,
         sources::profile,
+        sync::preview,
         sync::policies,
         sync::create_policy,
         sync::update_policy,
@@ -108,7 +109,7 @@ use crate::{
         (name = "connections", description = "A connection stores the settings and credentials a provider uses to discover libraries."),
         (name = "catalog", description = "Browse stored library items or request changes to a provider's tracking data."),
         (name = "mappings", description = "Mappings tell Trakkin how references from different catalogs relate to the same content."),
-        (name = "synchronization", description = "Run saved policies and review writes before delivery."),
+        (name = "synchronization", description = "Preview changes, run saved policies and review writes before delivery."),
         (name = "contract", description = "The machine-readable API definition for this instance.")
     )
 )]

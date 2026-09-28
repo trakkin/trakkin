@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Field, FieldProfile, Profile } from "$/lib/api/generated/client";
-import { dataSupport } from "$/lib/presentation/policy";
+import { dataSafeguards, dataSupport } from "$/lib/presentation/policy";
 
 const writable = (field: Field): FieldProfile => ({ field, writable: true });
 const fields = [writable({ kind: "progress", axis: "episode" }), writable({ kind: "completed" })];
@@ -30,4 +30,9 @@ test("support counts only directional routes, never a counter as individual evid
   assert.equal(mixed.destinations.capable, 1);
   assert.equal(support(["offline"], ["target"]).availability, "unknown");
   assert.equal(support(["count"], ["target", "offline"]).availability, "unsupported");
+});
+
+test("write rules appear only for selected data that a destination can change", () => {
+  assert.equal(dataSafeguards(["progress"], fields).progress?.[0]?.rule, "removeCompletion");
+  assert.deepEqual(dataSafeguards(["progress"], [fields[0]]), {});
 });

@@ -5,7 +5,8 @@ use crate::{
         sync::Operation,
     },
     services::sync::{
-        FindingKind, ProgressCounting, Resolver, Selected, Selection, SyncRequest, plan, policy,
+        FindingKind, PreviewRequest, ProgressCounting, Resolver, Rules, Selected, Selection, plan,
+        policy,
     },
 };
 
@@ -152,10 +153,11 @@ fn projected_progress_only_advances_compatible_counters_and_extents_do_not_prove
         }),
         ..Default::default()
     };
-    let request = SyncRequest {
+    let request = PreviewRequest {
         sources: vec![A],
         destinations: vec![B],
         progress_counting: ProgressCounting::Contiguous,
+        rules: Rules::default(),
         selections: policy::selections(),
     };
     let preview = |from, to| plan(&request, &[(A, from), (B, to)], []);
@@ -259,13 +261,17 @@ fn explicit_unwatched_units_win_by_precedence_or_comparable_time_but_not_union()
         let items = [
             (A, item("A", false, Some(100))),
             (B, item("B", true, changed_at)),
-            (TRACKER, item("Destination", false, None)),
+            (TRACKER, item("Destination", !expected, None)),
         ];
         let preview = plan(
-            &SyncRequest {
+            &PreviewRequest {
                 sources: vec![A, B],
                 destinations: vec![TRACKER],
                 progress_counting: ProgressCounting::Contiguous,
+                rules: Rules {
+                    remove_completion: true,
+                    ..Default::default()
+                },
                 selections: vec![Selected {
                     data: Selection::Progress,
                     resolver,
@@ -274,7 +280,11 @@ fn explicit_unwatched_units_win_by_precedence_or_comparable_time_but_not_union()
             &items,
             [],
         );
-        assert_eq!(preview.writes.len(), usize::from(expected), "{resolver:?}");
+        assert_eq!(
+            preview.writes[0].fields[0].value,
+            Value::Flag(expected),
+            "{resolver:?}"
+        );
         assert_eq!(
             preview
                 .findings

@@ -23,7 +23,7 @@ let setupError = $state("");
 let loadingRun = $state(false);
 let error = $state("");
 let revision = $state(0);
-let starting = $state<string>();
+let starting = $state<{ id: string; preview: boolean }>();
 let removal = $state<Api.Policy>();
 let deleting = $state(false);
 let deleteError = $state("");
@@ -116,12 +116,12 @@ async function remove() {
   }
 }
 
-async function start(policy: Api.Policy) {
+async function start(policy: Api.Policy, preview: boolean) {
   const { signal } = lifecycle;
-  starting = policy.id;
+  starting = { id: policy.id, preview };
   error = "";
   try {
-    const result = await Api.start(policy.id, { signal });
+    const result = await Api.start(policy.id, { preview }, { signal });
     if (signal.aborted) return;
     detailsRequest.cancel();
     loadingRun = false;

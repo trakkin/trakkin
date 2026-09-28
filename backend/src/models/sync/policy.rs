@@ -4,11 +4,11 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{Selection, SyncRequest};
+use super::{PreviewRequest, Selection};
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::{
-        catalog::{FieldValue, ItemValue as Value, State},
+        catalog::{Field, FieldValue, ItemValue as Value, State},
         schedule::Schedule,
     },
 };
@@ -22,7 +22,7 @@ pub struct PolicyDraft {
     #[sqlx(json)]
     pub schedule: Schedule,
     #[sqlx(json)]
-    pub request: SyncRequest,
+    pub request: PreviewRequest,
 }
 
 #[derive(Clone, Debug, sqlx::FromRow)]
@@ -49,6 +49,13 @@ pub struct Selected {
     pub resolver: Resolver,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct Rules {
+    pub remove_completion: bool,
+    pub create_entries: bool,
+}
+
 pub(crate) fn selections() -> Vec<Selected> {
     vec![Selected {
         data: Selection::Progress,
@@ -56,7 +63,7 @@ pub(crate) fn selections() -> Vec<Selected> {
     }]
 }
 
-pub(crate) fn validate_request(request: &SyncRequest) -> Result<(), ApplicationError> {
+pub(crate) fn validate_request(request: &PreviewRequest) -> Result<(), ApplicationError> {
     let sources: BTreeSet<_> = request.sources.iter().collect();
     let destinations: BTreeSet<_> = request.destinations.iter().collect();
     if sources.is_empty()
@@ -85,14 +92,11 @@ pub(crate) fn validate_request(request: &SyncRequest) -> Result<(), ApplicationE
     Ok(())
 }
 
-// Progress never goes back.
-pub(crate) fn advances(state: Option<&State>, next: &FieldValue) -> bool {
-    match (
-        state.and_then(|state| state.value(&next.field)),
-        &next.value,
-    ) {
-        (Some(Value::Count(old)), Value::Count(new)) => old < new,
-        (Some(old), new) => old != new,
-        (None, _) => true,
+pub(crate) fn allowed(rules: &Rules, state: Option<&State>, next: &FieldValue) -> bool {
+    let current = state.and_then(|state| state.value(&next.field));
+    match (&next.field, current, &next.value) {
+        (Field::Progress { .. }, Some(Value::Count(old)), Value::Count(new)) if new < old => false,
+        (Field::Completed, Some(Value::Flag(true)), Value::Flag(false)) => rules.remove_completion,
+        _ => true,
     }
 }

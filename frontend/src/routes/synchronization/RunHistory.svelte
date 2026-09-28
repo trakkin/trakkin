@@ -120,7 +120,7 @@ $effect(() => {
         <EmptyState
           icon={History}
           title="No runs yet"
-          description="Run a policy to bring its libraries in line."
+          description="Preview a policy to see what it would change before you sync."
         />
       {/if}
     {/if}

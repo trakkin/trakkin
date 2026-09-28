@@ -31,8 +31,8 @@ name = "host_startup"
 path = "tests/runtime/startup.rs"
 
 [[test]]
-name = "library_sync"
-path = "tests/services/library_sync.rs"
+name = "library_preview"
+path = "tests/services/library_preview.rs"
 
 [[test]]
 name = "mapping_sources"
@@ -47,6 +47,11 @@ required-features = ["embedded-database"]
 [[test]]
 name = "sync_queues"
 path = "tests/services/sync_queues.rs"
+
+[[test]]
+name = "transfer"
+path = "tests/adapters/transfer.rs"
+required-features = ["embedded-database"]
 
 [dependencies]
 axum = "0.8.9"
@@ -113,6 +118,7 @@ http-body-util = "0.1.5"
 prost = "0.14.4"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
 trakkin-fixtures = { path = "../crates/trakkin-fixtures", features = ["services"] }
+wiremock = "0.6.5"
 
 [build-dependencies]
 flate2 = { version = "1.1.10", optional = true }

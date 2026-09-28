@@ -1,0 +1,555 @@
+#[allow(dead_code)]
+#[path = "../support/launch.rs"]
+mod launch;
+#[allow(dead_code)]
+#[path = "../support/mappings.rs"]
+mod mappings;
+#[path = "../support/sync.rs"]
+mod sync;
+
+use std::{
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
+};
+
+use mappings::{add_git_source, mapping_query, mapping_source};
+use serde_json::json;
+use sqlx::PgPool;
+use time::OffsetDateTime;
+use tokio::{io::AsyncWriteExt, net::UnixListener};
+use trakkin::{
+    adapters::{
+        contract::AdapterSecret,
+        provider::{AdapterProcessLauncher, library::ProcessGateway},
+        sessions::ProcessSessionRegistry,
+    },
+    models::{
+        catalog::{Field, ItemValue},
+        mappings::QueryMappings,
+        schedule::Schedule,
+        sync::ReviewDecision,
+    },
+    services::{
+        connections::{ConnectionCoordinator, CreateConnection, discovery::DiscoveryWorker},
+        providers::Providers,
+        sync::{
+            FindingKind, PolicyDraft, PreviewRequest, ProgressCounting, Resolver, Rules, Selected,
+            Selection,
+        },
+    },
+    storage::{
+        connections::{ConnectionMasterKey, PostgresConnectionRepository},
+        discovery::ConnectionDiscoveryStore,
+        mappings::MappingUpdates,
+        sync::{RunStatus, WriteStatus},
+    },
+};
+use trakkin_fixtures::git::GitServer;
+use trakkin_provider_sdk::control::model::{ConfigurationValue, ScalarValue};
+use uuid::Uuid;
+use wiremock::{
+    Mock, MockServer, ResponseTemplate,
+    matchers::{method, path, query_param},
+};
+
+const PLEX: &str = "dev.trakkin.plex";
+
+#[derive(Clone, Copy, Debug)]
+enum ListProvider {
+    AniList,
+    MyAnimeList,
+}
+
+struct Series {
+    title: &'static str,
+    year: u32,
+    episodes: u32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Case {
+    Reviewed,
+    Automatic,
+    Unknown,
+    Gap,
+    Creation,
+}
+
+impl ListProvider {
+    fn is_mutation(self, request: &wiremock::Request) -> bool {
+        match self {
+            Self::AniList => {
+                request.body_json::<serde_json::Value>().unwrap()["operationName"] == "SaveState"
+            }
+            Self::MyAnimeList => request.method == "PUT",
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the cross-repository provider fixtures"]
+async fn native_transfers() {
+    for case in [
+        Case::Reviewed,
+        Case::Automatic,
+        Case::Unknown,
+        Case::Gap,
+        Case::Creation,
+    ] {
+        transfer(case, ListProvider::AniList).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the cross-repository Plex and MyAnimeList fixtures"]
+async fn myanimelist_transfer() {
+    transfer(Case::Reviewed, ListProvider::MyAnimeList).await;
+}
+
+async fn connect(
+    pool: &PgPool,
+    root: &Path,
+    sessions: &ProcessSessionRegistry<trakkin::adapters::provider::AdapterProcess>,
+    id: &str,
+    endpoint: String,
+    credential: &str,
+) -> Uuid {
+    let directory = root.join(id);
+    std::fs::create_dir(&directory).unwrap();
+    let listener = UnixListener::bind(directory.join("endpoint")).unwrap();
+    let address = endpoint.clone();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            stream.write_all(address.as_bytes()).await.unwrap();
+        }
+    });
+    let fixtures = std::env::var_os("TRAKKIN_APP_TEST_TRANSFER_FIXTURES")
+        .expect("provide the directory of native fixture binaries");
+    let binary = std::fs::canonicalize(Path::new(&fixtures).join(id)).unwrap();
+    launch::install_provider(&directory, id, &binary.display().to_string());
+    let connection = Uuid::new_v4();
+    let repo = PostgresConnectionRepository::new(pool.clone(), ConnectionMasterKey::new([7; 32]));
+    repo.store_connection(CreateConnection {
+        connection_id: connection,
+        provider_id: id.into(),
+        display_name: id.into(),
+        settings: if id == PLEX {
+            vec![ConfigurationValue {
+                key: "server_url".into(),
+                value: ScalarValue::Text(endpoint),
+            }]
+        } else {
+            vec![]
+        },
+        secrets: vec![AdapterSecret {
+            key: credential.into(),
+            value: b"fixture".to_vec(),
+        }],
+        created_at: OffsetDateTime::now_utc(),
+    })
+    .await
+    .unwrap();
+    let jobs = ConnectionDiscoveryStore::new(pool.clone());
+    let worker = DiscoveryWorker::new(
+        jobs.clone(),
+        ConnectionCoordinator::new(
+            repo,
+            AdapterProcessLauncher::new(Providers::new(directory)),
+            sessions.clone(),
+        ),
+    );
+    jobs.enqueue(connection, Uuid::new_v4(), None)
+        .await
+        .unwrap();
+    assert!(worker.cycle().await.unwrap());
+    let failure: Option<String> =
+        sqlx::query_scalar("SELECT error FROM connection_discoveries WHERE connection_id = $1")
+            .bind(connection)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert!(failure.is_none(), "{id}: {failure:?}");
+    sqlx::query_scalar(
+        r#"SELECT id FROM sources
+WHERE connection_id = $1 AND provider_key_value = $2
+"#,
+    )
+    .bind(connection)
+    .bind(if id == PLEX { "library:1" } else { "anime:20" })
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+impl Case {
+    fn gap(self) -> bool {
+        matches!(self, Self::Gap | Self::Creation)
+    }
+
+    fn series(self) -> Series {
+        let (title, year, episodes) = match self {
+            Self::Gap | Self::Creation => ("The Last Meridian \u{b7} Part I", 2018, 12),
+            _ => ("The Last Meridian", 2018, 24),
+        };
+        Series {
+            title,
+            year,
+            episodes,
+        }
+    }
+}
+
+async fn plex(server: &MockServer, case: Case) {
+    let series = case.series();
+    let show = json!({
+        "ratingKey": "11", "librarySectionID": 1, "type": "show", "title": series.title,
+        "year": series.year, "guid": "plex://show/one", "showOrdering": "tmdbAiring",
+        "Guid": [{"id":"tmdb://290154"}]
+    });
+    let mut first = json!({"ratingKey":"21","librarySectionID":1,"type":"episode","title":"First","guid":"plex://episode/one","parentRatingKey":"10","grandparentRatingKey":"11","parentIndex":1,"index":if case.gap(){2}else{1},"viewCount":1});
+    if case == Case::Unknown {
+        first.as_object_mut().unwrap().remove("viewCount");
+    }
+    for (route, body) in [
+        (
+            "/",
+            json!({"machineIdentifier":"example","friendlyName":"Example"}),
+        ),
+        (
+            "/library/sections/all",
+            json!({"Directory":[{"key":"1","title":"Shows","type":"show","agent":"tv.plex.agents.series"}]}),
+        ),
+        ("/library/metadata/11", json!({"Metadata":[show]})),
+        ("/library/metadata/21", json!({"Metadata":[first]})),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(route))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"MediaContainer":body})))
+            .mount(server)
+            .await;
+    }
+    for (kind, items) in [("2", vec![show]), ("3", vec![]), ("4", vec![first])] {
+        Mock::given(method("GET"))
+            .and(path("/library/sections/1/all"))
+            .and(query_param("type", kind))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({"MediaContainer":{"totalSize":items.len(),"Metadata":items}}),
+            ))
+            .mount(server)
+            .await;
+    }
+}
+
+async fn anilist(server: &MockServer, progress: Arc<AtomicU32>, case: Case) {
+    let series = case.series();
+    Mock::given(method("POST"))
+        .respond_with(move |request: &wiremock::Request| {
+            let body = request.body_json::<serde_json::Value>().unwrap();
+            let operation = body["operationName"].as_str().unwrap();
+            if operation == "SaveState" {
+                assert!(matches!(case, Case::Reviewed | Case::Automatic));
+                assert_eq!(body["variables"], json!({"id": 10, "progress": 1, "status": "CURRENT"}));
+                assert_eq!(progress.swap(1, Ordering::SeqCst), 0);
+            }
+            let mut media = json!({
+                "id": 16021, "type": "ANIME", "status": "FINISHED",
+                "episodes": series.episodes, "seasonYear": series.year, "title": {"userPreferred": series.title}
+            });
+            let status = if case == Case::Gap { "PAUSED" } else { "CURRENT" };
+            let mut entry = json!({
+                "id": 10, "userId": 20, "mediaId": 16021, "status": status,
+                "progress": progress.load(Ordering::SeqCst)
+            });
+            let data = match operation {
+                "ViewerIdentity" => json!({"Viewer": {"id": 20, "name": "Owner"}}),
+                "LibraryPage" => {
+                    entry["media"] = media;
+                    let entries = if case == Case::Creation { vec![] } else { vec![entry] };
+                    json!({"MediaListCollection": {"hasNextChunk": false, "lists": [{"entries": entries}]}})
+                }
+                "ResolveMedia" => {
+                    if case != Case::Creation {
+                        media["mediaListEntry"] = entry;
+                    }
+                    json!({"Media": media})
+                }
+                "SaveState" => json!({"SaveMediaListEntry": entry}),
+                _ => return ResponseTemplate::new(400),
+            };
+            ResponseTemplate::new(200).set_body_json(json!({"data": data}))
+        })
+        .mount(server)
+        .await;
+}
+
+async fn myanimelist(server: &MockServer, progress: Arc<AtomicU32>, case: Case) {
+    let series = case.series();
+    Mock::given(wiremock::matchers::header(
+        "authorization",
+        "Bearer fixture",
+    ))
+    .respond_with(move |request: &wiremock::Request| {
+        let node = json!({"id":16021, "title":series.title, "status":"finished_airing", "num_episodes":series.episodes});
+        let entry = || json!({"status":"watching","num_episodes_watched":progress.load(Ordering::SeqCst)});
+        let data = match (request.method.as_str(), request.url.path()) {
+            ("GET", "/v2/users/@me") => json!({"id":20,"name":"Owner"}),
+            ("GET", "/v2/users/@me/animelist") => json!({
+                "data":[{"node":node,"list_status":entry()}],"paging":{}
+            }),
+            ("GET", "/v2/anime/16021") => {
+                let mut media = node;
+                media["my_list_status"] = entry();
+                media
+            }
+            ("PUT", "/v2/anime/16021/my_list_status") => {
+                assert_eq!(request.body, b"num_watched_episodes=1");
+                assert_eq!(progress.swap(1, Ordering::SeqCst), 0);
+                entry()
+            }
+            _ => return ResponseTemplate::new(400),
+        };
+        ResponseTemplate::new(200).set_body_json(data)
+    })
+    .mount(server)
+    .await;
+}
+
+async fn transfer(case: Case, provider: ListProvider) {
+    eprintln!("Transfer to {provider:?}: {case:?}");
+    let dir = tempfile::tempdir().unwrap();
+    let db = mappings::isolated_database(dir.path()).await;
+    let pool = db.pool();
+    let sessions = ProcessSessionRegistry::for_scope(pool.clone());
+    let plex_server = MockServer::start().await;
+    plex(&plex_server, case).await;
+    let list_server = MockServer::start().await;
+    let progress = Arc::new(AtomicU32::new(if case == Case::Gap { 8 } else { 0 }));
+    let (adapter, namespace, resource) = match provider {
+        ListProvider::AniList => {
+            anilist(&list_server, progress.clone(), case).await;
+            ("dev.trakkin.anilist", "co.anilist", "media")
+        }
+        ListProvider::MyAnimeList => {
+            myanimelist(&list_server, progress.clone(), case).await;
+            ("dev.trakkin.myanimelist", "net.myanimelist", "anime")
+        }
+    };
+    let source = connect(
+        &pool,
+        dir.path(),
+        &sessions,
+        PLEX,
+        plex_server.uri(),
+        "token",
+    )
+    .await;
+    let destination = connect(
+        &pool,
+        dir.path(),
+        &sessions,
+        adapter,
+        list_server.uri(),
+        "access_token",
+    )
+    .await;
+    let gateway = Arc::new(ProcessGateway::new(sessions.clone()));
+    let service = sync::open(&db, dir.path(), gateway).await;
+    let mappings = &service.preview.mappings;
+    let remote = tempfile::tempdir().unwrap();
+    let git = GitServer::open(remote.path()).await;
+    let episodes = case.series().episodes;
+    let bridge = format!(
+        "{namespace}://{resource}/16021 :: episode(episode=1..{episodes}) <=> \
+         org.themoviedb://tv/290154 :: episode(episode=1..{episodes}, season=1)"
+    );
+    let revision = git.commit(&bridge).await;
+    let git_source = add_git_source(mappings, &git.remote).await;
+    MappingUpdates::new(mappings.clone())
+        .poll_due(OffsetDateTime::now_utc() + time::Duration::SECOND)
+        .await
+        .unwrap();
+    let state = mappings.state().await.unwrap();
+    assert_eq!(state.records, 1);
+    assert_eq!(
+        mapping_source(mappings, &git_source).await.revision,
+        Some(revision)
+    );
+    let context = mappings
+        .resolve_content(&["org.themoviedb://tv/290154".into()])
+        .await
+        .unwrap();
+    assert_eq!(context.meanings.len(), 1);
+    assert!(context.denials.is_empty());
+    let scan = || sync::scan(&service.catalog, [source, destination]);
+    scan().await;
+    let visible = mappings
+        .query(QueryMappings {
+            catalog_only: true,
+            limit: 1,
+            ..mapping_query()
+        })
+        .await
+        .unwrap();
+    assert!(visible.items[0].in_catalog);
+    if case == Case::Reviewed {
+        let item = service
+            .catalog
+            .store
+            .item(destination, "16021")
+            .await
+            .unwrap();
+        let expected = match provider {
+            ListProvider::AniList => "ANIME",
+            ListProvider::MyAnimeList => "anime",
+        };
+        assert_eq!(
+            item.metadata["type"].values,
+            [ScalarValue::Text(expected.into())]
+        );
+    }
+    let request = PreviewRequest {
+        sources: vec![source],
+        destinations: vec![destination],
+        progress_counting: ProgressCounting::Contiguous,
+        rules: Rules {
+            create_entries: case == Case::Creation,
+            ..Default::default()
+        },
+        selections: vec![Selected {
+            data: Selection::Progress,
+            resolver: Resolver::Union,
+        }],
+    };
+    let policy = service
+        .save_policy(
+            None,
+            PolicyDraft {
+                name: "First".into(),
+                enabled: true,
+                review: case != Case::Automatic,
+                schedule: Schedule::Manual,
+                request: request.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    let run = service
+        .start(policy.id, case != Case::Automatic)
+        .await
+        .unwrap()
+        .run
+        .id;
+    assert!(service.plan_next().await.unwrap());
+    let planned = service.store.run(run).await.unwrap();
+    if case.gap() || case == Case::Unknown {
+        assert!(planned.writes.is_empty());
+        let preview = service.preview_request(&request).await.unwrap();
+        assert!(preview.writes.is_empty());
+        assert_eq!(
+            preview
+                .findings
+                .summaries()
+                .any(|finding| finding.kind == FindingKind::ProgressGap),
+            case != Case::Unknown,
+            "{:?}",
+            preview.findings
+        );
+        assert!(!service.execute_next().await.unwrap());
+        assert!(
+            !list_server
+                .received_requests()
+                .await
+                .unwrap()
+                .iter()
+                .any(|r| provider.is_mutation(r))
+        );
+        sessions.retire_all().await.unwrap();
+        db.shutdown().await.unwrap();
+        return;
+    }
+    assert_eq!(
+        planned.run.status,
+        if case == Case::Automatic {
+            RunStatus::AwaitingReview
+        } else {
+            RunStatus::Previewed
+        }
+    );
+    assert_eq!(planned.writes.len(), 1);
+    let write = &planned.writes[0].document;
+    assert_eq!(write.item_key, "16021");
+    assert_eq!(write.fields.len(), 1);
+    assert_eq!(
+        write.fields[0].field,
+        Field::Progress {
+            axis: "episode".into()
+        }
+    );
+    assert_eq!(write.fields[0].value, ItemValue::Count(1));
+    assert!(
+        write
+            .contributors
+            .iter()
+            .any(|c| c.source == source && c.item_key == "21")
+    );
+    assert_eq!(progress.load(Ordering::SeqCst), 0);
+    assert_eq!(write.contributors.len(), 1);
+    assert!(!service.execute_next().await.unwrap());
+    service
+        .store
+        .review(run, planned.run.review_token, None, ReviewDecision::Approve)
+        .await
+        .unwrap();
+    assert!(service.execute_next().await.unwrap());
+    assert_eq!(
+        service.store.run(run).await.unwrap().writes[0].status,
+        WriteStatus::Applied
+    );
+    assert_eq!(progress.load(Ordering::SeqCst), 1);
+    scan().await;
+    assert!(
+        service
+            .preview
+            .preview(&request)
+            .await
+            .unwrap()
+            .writes
+            .is_empty()
+    );
+    assert_eq!(
+        list_server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|r| provider.is_mutation(r))
+            .count(),
+        1
+    );
+    let reverse = PreviewRequest {
+        sources: vec![destination],
+        destinations: vec![source],
+        ..request
+    };
+    let preview = service.preview_request(&reverse).await.unwrap();
+    assert!(preview.writes.is_empty());
+    assert!(
+        preview
+            .findings
+            .summaries()
+            .any(|finding| finding.kind == FindingKind::UnsupportedDirection)
+    );
+    assert!(
+        plex_server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .all(|r| !r.url.path().contains("scrobble"))
+    );
+    sessions.retire_all().await.unwrap();
+    db.shutdown().await.unwrap();
+}

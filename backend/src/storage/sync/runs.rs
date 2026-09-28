@@ -2,7 +2,7 @@ use serde::Serialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{Error, Run, RunDetail, RunStatus, SyncStore, WriteDetail};
+use super::{Error, ReviewImpact, Run, RunDetail, RunStatus, SyncStore, WriteDetail};
 
 const RUN_PAGE: usize = 25;
 const WRITE_PAGE: usize = 25;
@@ -20,6 +20,14 @@ pub struct RunsPage {
 pub struct WritesPage {
     pub writes: Vec<WriteDetail>,
     pub next_cursor: Option<Uuid>,
+}
+
+#[derive(sqlx::FromRow)]
+struct Details {
+    #[sqlx(flatten)]
+    run: Run,
+    #[sqlx(flatten)]
+    impact: ReviewImpact,
 }
 
 impl SyncStore {
@@ -65,17 +73,32 @@ LIMIT $4
     }
 
     pub async fn run(&self, id: Uuid) -> Result<RunDetail, Error> {
-        let run: Run = sqlx::query_as(
+        let details: Details = sqlx::query_as(
             r#"
 SELECT
     r.id, r.review_token, r.policy_id, r.trigger, r.name, r.status,
     (extract(EPOCH FROM r.created_at) * 1000)::bigint AS created_at,
-    (SELECT count(*) FROM sync_writes w WHERE w.run_id = r.id) AS write_count,
+    counts.*,
     coalesce(
         (SELECT sum(g.count) FROM sync_finding_groups g WHERE g.run_id = r.id),
         0
     )::bigint AS finding_count
 FROM sync_runs r
+CROSS JOIN
+    LATERAL (
+        SELECT
+            count(*) AS write_count,
+            count(*) FILTER (WHERE reviewing) AS pending,
+            count(*) FILTER (WHERE reviewing AND 'entry' = any(impact))
+                AS entries,
+            count(*) FILTER (WHERE reviewing AND 'completions' = any(impact))
+                AS completion_changes
+        FROM (
+            SELECT impact, status = 'review' AS reviewing
+            FROM sync_writes
+            WHERE run_id = r.id
+        ) w
+    ) counts
 WHERE r.id = $1
 "#,
         )
@@ -85,7 +108,8 @@ WHERE r.id = $1
         .ok_or(Error::Changed)?;
         let page = self.run_writes(id, None).await?;
         Ok(RunDetail {
-            run,
+            impact: details.impact,
+            run: details.run,
             writes: page.writes,
             next_write_cursor: page.next_cursor,
         })

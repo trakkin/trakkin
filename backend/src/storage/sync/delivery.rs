@@ -3,8 +3,8 @@ use std::time::Duration;
 use sqlx::{FromRow, types::Json};
 use uuid::Uuid;
 
-use super::{Error, SyncStore, WriteStatus, review::settle};
-use crate::models::sync::ProposedWrite;
+use super::{Error, SyncStore, WriteStatus, planning::review_impact, review::settle};
+use crate::models::sync::{ProposedWrite, Rules};
 
 #[derive(FromRow)]
 pub struct ClaimedWrite {
@@ -13,6 +13,8 @@ pub struct ClaimedWrite {
     pub source_id: Uuid,
     #[sqlx(json)]
     pub document: ProposedWrite,
+    #[sqlx(json)]
+    pub rules: Rules,
     pub attempts: i32,
 }
 
@@ -39,9 +41,9 @@ SET
     status = 'dispatching',
     attempts = w.attempts + 1,
     next_attempt_at = CURRENT_TIMESTAMP + INTERVAL '5 minutes'
-FROM next
-WHERE w.id = next.id
-RETURNING w.id, w.run_id, w.source_id, w.document, w.attempts
+FROM next, sync_runs r
+WHERE w.id = next.id AND r.id = w.run_id
+RETURNING w.id, w.run_id, w.source_id, w.document, r.rules, w.attempts
 "#,
         )
         .fetch_optional(&self.0)
@@ -97,10 +99,11 @@ SET
     status = $2,
     outcome = $3,
     error = $4,
-    title = COALESCE($6, title),
+    impact = COALESCE($6, impact),
+    title = COALESCE($7, title),
     document = COALESCE($5, document),
     next_attempt_at = CURRENT_TIMESTAMP
-WHERE id = $1 AND status = 'dispatching' AND attempts = $7
+WHERE id = $1 AND status = 'dispatching' AND attempts = $8
 "#,
         )
         .bind(write.id)
@@ -108,6 +111,7 @@ WHERE id = $1 AND status = 'dispatching' AND attempts = $7
         .bind(outcome)
         .bind(error)
         .bind(revised.map(Json))
+        .bind(revised.map(review_impact))
         .bind(revised.map(|write| &write.title))
         .bind(write.attempts)
         .execute(&mut *tx)

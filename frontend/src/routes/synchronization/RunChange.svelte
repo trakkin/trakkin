@@ -23,6 +23,7 @@ const tones: Partial<Record<WriteStatus, ChipTone>> = {
   dispatching: "info",
   applied: "success",
   failed: "danger",
+  blocked: "warning",
 };
 const document = $derived(write.document);
 const destination = $derived(libraries.get(document.destination));
@@ -48,7 +49,7 @@ const changes = $derived(writeChanges(document));
             aria-hidden="true"
           /><span class="sr-only">to</span>
         {/if}
-        {#if destination}
+        {#if destination && document.operation !== "create"}
           <a
             class="inline-flex min-w-0 items-center gap-1 font-medium text-text-secondary hover:text-accent"
             title={`Open in ${destination.connection.displayName}`}
@@ -59,7 +60,11 @@ const changes = $derived(writeChanges(document));
               aria-hidden="true"
             />
           </a>
-        {:else}<span>Unavailable library</span>{/if}
+        {:else}<span>{destination?.source.displayName ?? "Unavailable library"}</span>{/if}
+        {#if document.operation === "create"}<Chip
+            size="inline"
+            tone="info">New library entry</Chip
+          >{/if}
       </div>
     </div>
     <Chip
@@ -70,6 +75,11 @@ const changes = $derived(writeChanges(document));
   </div>
   <ValueChanges {changes} />
   {#if write.outcome === "unchanged"}<p class="text-meta text-text-muted">Already matched.</p>{/if}
+  {#if document.operation === "create"}
+    <p class="rounded-control border border-warning/15 bg-warning/5 px-2.5 py-2 text-meta text-warning">
+      The provider may set defaults for the new entry.
+    </p>
+  {/if}
   {#if write.error}<p class="wrap-anywhere text-meta text-warning">{write.error}</p>{/if}
   {#if write.status === "review"}
     <div class="control-group flex-wrap justify-end">

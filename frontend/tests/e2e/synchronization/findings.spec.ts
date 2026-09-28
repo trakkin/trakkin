@@ -19,7 +19,7 @@ const run: Run = {
   id: runId,
   policyId: policy.id,
   name: policy.draft.name,
-  status: "completed",
+  status: "previewed",
   trigger: "manual",
   createdAt: Date.parse(timestamp),
   findingCount: 2051,

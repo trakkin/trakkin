@@ -25,7 +25,9 @@ use trakkin::{
         schedule::Schedule,
         sync::ReviewDecision,
     },
-    services::sync::{PolicyDraft, ProgressCounting, Resolver, Selected, Selection, SyncRequest},
+    services::sync::{
+        PolicyDraft, PreviewRequest, ProgressCounting, Resolver, Rules, Selected, Selection,
+    },
     storage::{
         catalog::{Browse, CatalogStore},
         sync::{RunStatus, WriteStatus},
@@ -228,7 +230,7 @@ async fn resolves_private_structural_addresses_and_writes_the_reviewed_change_on
     assert!(catalog.scan_next().await.unwrap());
     assert_eq!(catalog.store.items(&[FIRST]).await.unwrap().len(), 6);
 
-    let mappings = &service.mappings;
+    let mappings = &service.preview.mappings;
     std::fs::write(
         directory.path().join("mappings.trk"),
         format!("{BOOK} :: sheet(order=published, sheet=1..10) <=> {COUNTER} :: step(step=1..10)"),
@@ -237,6 +239,31 @@ async fn resolves_private_structural_addresses_and_writes_the_reviewed_change_on
     mappings.refresh_local().await.unwrap();
     let saved = mappings.state().await.unwrap();
 
+    for (counting, expected) in [
+        (ProgressCounting::Contiguous, 2),
+        (ProgressCounting::Highest, 10),
+        (ProgressCounting::Cumulative, 8),
+    ] {
+        let preview = service.preview.preview(&request(counting)).await.unwrap();
+        assert_eq!(
+            preview.writes.len(),
+            1,
+            "{counting:?}: {:?}",
+            preview.findings
+        );
+        assert_eq!(
+            preview.writes[0].fields[0].value,
+            ItemValue::Count(expected)
+        );
+        assert_eq!(
+            preview.writes[0]
+                .contributors
+                .iter()
+                .any(|value| value.source == SECOND),
+            counting != ProgressCounting::Contiguous
+        );
+        assert_eq!(gateway.writes.load(Ordering::SeqCst), 0);
+    }
     let policy = service
         .save_policy(
             None,
@@ -245,18 +272,18 @@ async fn resolves_private_structural_addresses_and_writes_the_reviewed_change_on
                 enabled: true,
                 review: true,
                 schedule: Schedule::Manual,
-                request: request(),
+                request: request(ProgressCounting::Contiguous),
             },
         )
         .await
         .unwrap();
-    let queued = service.start(policy.id).await.unwrap();
+    let queued = service.start(policy.id, true).await.unwrap();
     assert_eq!(queued.run.status, RunStatus::Queued);
     assert!(queued.writes.is_empty());
     assert!(service.plan_next().await.unwrap());
     let run = service.store.run(queued.run.id).await.unwrap();
     assert_ne!(queued.run.review_token, run.run.review_token);
-    assert_eq!(run.run.status, RunStatus::AwaitingReview);
+    assert_eq!(run.run.status, RunStatus::Previewed);
     *gateway.tracker_progress.lock().unwrap() = 1;
     let status = service
         .store
@@ -305,36 +332,48 @@ async fn resolves_private_structural_addresses_and_writes_the_reviewed_change_on
     assert_eq!(confirmed.writes[0].status, WriteStatus::Applied);
     assert_eq!(gateway.writes.load(Ordering::SeqCst), 1);
     assert!(!service.execute_next().await.unwrap());
-    let plan = async || {
-        let run = service.start(policy.id).await.unwrap().run.id;
-        assert!(service.plan_next().await.unwrap());
-        service.store.run(run).await.unwrap()
-    };
-    let repeated = plan().await;
-    assert_eq!(repeated.run.status, RunStatus::Completed);
-    assert!(repeated.writes.is_empty());
+    assert!(
+        service
+            .preview
+            .preview(&request(ProgressCounting::Contiguous))
+            .await
+            .unwrap()
+            .writes
+            .is_empty()
+    );
     gateway.partial.store(false, Ordering::SeqCst);
     gateway.extra_sheet.store(true, Ordering::SeqCst);
     service.catalog.store.queue(FIRST).await.unwrap();
     assert!(service.catalog.scan_next().await.unwrap());
-    let extended = plan().await;
+    let extended = service
+        .preview
+        .preview(&request(ProgressCounting::Contiguous))
+        .await
+        .unwrap();
+    assert_eq!(extended.writes[0].fields[0].value, ItemValue::Count(6));
     assert_eq!(
-        extended.writes[0].document.fields[0].value,
-        ItemValue::Count(6)
-    );
-    assert_eq!(
-        mappings.state().await.unwrap().evaluation_revision,
+        service
+            .preview
+            .mappings
+            .state()
+            .await
+            .unwrap()
+            .evaluation_revision,
         saved.evaluation_revision
     );
 
     database.shutdown().await.unwrap();
 }
 
-fn request() -> SyncRequest {
-    SyncRequest {
+fn request(progress_counting: ProgressCounting) -> PreviewRequest {
+    PreviewRequest {
         sources: vec![FIRST, SECOND],
         destinations: vec![TRACKER],
-        progress_counting: ProgressCounting::Contiguous,
+        progress_counting,
+        rules: Rules {
+            create_entries: true,
+            ..Rules::default()
+        },
         selections: vec![Selected {
             data: Selection::Progress,
             resolver: Resolver::Union,

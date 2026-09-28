@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use super::{ProposedWrite, SyncService, same_values};
+use super::{ProposedWrite, SyncService, policy::allowed, same_values};
 use crate::{
     adapters::provider::library::{ItemResult, SourceTarget, Write, WriteOutcome},
     error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
@@ -160,7 +160,21 @@ impl SyncService {
         self.catalog.store.record(target, &current).await?;
         if current.interpretation() != write.document.interpretation {
             return Ok(blocked(
-                "The destination item or its supported fields changed after planning. Run the policy again.",
+                "The destination item or its supported fields changed after planning. Preview the policy again.",
+            ));
+        }
+        if profile.mutation.as_ref().is_some_and(|m| m.checks_revision)
+            && current
+                .state
+                .as_ref()
+                .and_then(|s| s.revision.as_ref())
+                .is_none()
+        {
+            return Ok(blocked("The provider requires a destination revision"));
+        }
+        if profile.mutation != write.document.mutation {
+            return Ok(blocked(
+                "The provider changed how it applies this update. Preview the policy again.",
             ));
         }
         if matches_fields(&current, &write.document.fields) {
@@ -187,13 +201,18 @@ impl SyncService {
                 "The item was added to or removed from the destination after planning.",
             ));
         }
-        if create && !capabilities.creatable {
-            return Ok(blocked("The provider cannot add this item to the library."));
+        if create && (!capabilities.creatable || !write.rules.create_entries) {
+            return Ok(blocked("Entry creation is not permitted"));
         }
         for value in &write.document.fields {
             if !capabilities.can_write(value) {
                 return Ok(blocked(
                     "The provider cannot write one of the selected fields",
+                ));
+            }
+            if !allowed(&write.rules, current.state.as_ref(), value) {
+                return Ok(blocked(
+                    "A safeguard blocked this change after Trakkin checked the destination.",
                 ));
             }
         }

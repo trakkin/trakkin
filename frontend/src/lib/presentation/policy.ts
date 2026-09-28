@@ -1,5 +1,9 @@
-import type { Field, Profile, Resolver, Selection } from "$/lib/api/generated/client";
+import type { Field, FieldProfile, Profile, Resolver, Rules, Selection } from "$/lib/api/generated/client";
 import { policy } from "$/lib/api/generated/policy";
+
+export type Safeguard = { rule: keyof Rules; label: string };
+
+export type DataSafeguards = Partial<Record<Selection, Safeguard[]>>;
 
 export type ProfileResults = Record<string, Profile | "unavailable" | undefined>;
 
@@ -36,6 +40,13 @@ export const strategies: Record<Resolver, { label: string; description: string }
     description: "Use the most recent change reported by a source. If times are missing or tied, use source order.",
   },
 };
+
+export function dataSafeguards(data: readonly Selection[], writableFields: readonly FieldProfile[]): DataSafeguards {
+  const result: DataSafeguards = {};
+  if (data.includes("progress") && writableFields.some(({ field }) => field.kind === "completed"))
+    result.progress = [{ rule: "removeCompletion", label: "Keep completed items complete" }];
+  return result;
+}
 
 export function supportsField(profile: Profile, role: "read" | "write", test: (field: Field) => boolean) {
   return profile.capabilityProfiles.some((capabilities) =>

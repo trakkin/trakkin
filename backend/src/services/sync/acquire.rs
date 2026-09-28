@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 use super::{
-    FindingKind, Findings, SyncRequest, SyncService,
+    FindingKind, Findings, PreviewRequest, PreviewService,
     coverage::{Coverage, Graph},
     fields,
 };
@@ -21,11 +21,14 @@ pub(super) struct Acquisition {
 }
 
 pub(super) fn required(
-    request: &SyncRequest,
+    request: &PreviewRequest,
     graph: &Graph,
     items: &[(Uuid, Item)],
     profiles: &BTreeMap<Uuid, Profile>,
 ) -> Result<BTreeMap<Uuid, Vec<String>>, ApplicationError> {
+    if !request.rules.create_entries {
+        return Ok(BTreeMap::new());
+    }
     let mut coverage = Coverage::default();
     let mut observations = fields::Observations::default();
     for (source, item) in items {
@@ -71,10 +74,10 @@ pub(super) fn required(
     Ok(required)
 }
 
-impl SyncService {
+impl PreviewService {
     pub(super) async fn acquire(
         &self,
-        request: &mut SyncRequest,
+        request: &mut PreviewRequest,
     ) -> Result<Acquisition, ApplicationError> {
         let mut acquired = Acquisition::default();
         for &id in request.sources.iter().chain(&request.destinations) {
@@ -101,12 +104,14 @@ impl SyncService {
         if request.destinations.is_empty() {
             return Err(crate::storage::catalog::Error::Unavailable.into());
         }
-        let input = self.capture(request).await?;
-        for (destination, refs) in input.required(request)? {
-            let profile = &input.snapshot.profiles[&destination];
-            acquired
-                .lookup(&self.catalog, destination, profile, refs)
-                .await?;
+        if request.rules.create_entries {
+            let input = self.capture(request).await?;
+            for (destination, refs) in input.required(request)? {
+                let profile = &input.snapshot.profiles[&destination];
+                acquired
+                    .lookup(&self.catalog, destination, profile, refs)
+                    .await?;
+            }
         }
         Ok(acquired)
     }

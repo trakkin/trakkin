@@ -10,6 +10,8 @@ type Props = {
   destinationOrder: string[];
   sources: string[];
   destinations: string[];
+  createEntries: boolean;
+  canCreate: boolean;
   sourceMissing?: boolean;
   destinationMissing?: boolean;
   ontoggle: (role: "sources" | "destinations", id: string) => void;
@@ -22,6 +24,8 @@ let {
   destinationOrder,
   sources,
   destinations,
+  createEntries = $bindable(),
+  canCreate,
   sourceMissing = false,
   destinationMissing = false,
   ontoggle,
@@ -191,6 +195,22 @@ function move(index: number, offset: number) {
             </li>
           {/each}
         </ul>
+        {@const createTitle = canCreate
+          ? "Create missing entries"
+          : "Choose a destination that can add new entries for this data."}
+        <label
+          class="flex items-center gap-2.5 border-t border-border-subtle px-4 py-3 text-label"
+          class:text-text-muted={!canCreate}
+          title={createTitle}
+        >
+          <Checkbox
+            title={createTitle}
+            checked={createEntries}
+            disabled={!canCreate}
+            onCheckedChange={(checked) => (createEntries = checked)}
+          />
+          Create missing entries
+        </label>
       {:else}
         <p class="px-4 py-4 text-meta text-text-muted">No destination libraries available</p>
       {/if}

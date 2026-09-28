@@ -42,11 +42,12 @@ pub enum Error {
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 #[schema(
-    description = "`awaiting_review` indicates a saved plan. While `applying`, individual writes may still need review."
+    description = "`previewed` and `awaiting_review` indicate a saved plan. While `applying`, individual writes may still need review."
 )]
 pub enum RunStatus {
     Queued,
     Planning,
+    Previewed,
     AwaitingReview,
     Applying,
     Completed,
@@ -92,9 +93,22 @@ pub struct Run {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunDetail {
+    pub impact: ReviewImpact,
     pub run: Run,
     pub writes: Vec<WriteDetail>,
     pub next_write_cursor: Option<Uuid>,
+}
+
+#[derive(Debug, Serialize, FromRow, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(
+    description = "Counts for all writes still awaiting review, including later pages. One write can affect more than one count."
+)]
+pub struct ReviewImpact {
+    pub pending: i64,
+    #[doc = "Writes that would add a new library entry."]
+    pub entries: i64,
+    pub completion_changes: i64,
 }
 
 #[derive(Debug, Serialize, FromRow)]

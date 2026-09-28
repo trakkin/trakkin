@@ -5,7 +5,7 @@ use crate::{
         schedule::Schedule,
         sync::{PolicyDraft, routes},
     },
-    services::sync::{ProgressCounting, SyncRequest, policy, validate_routes},
+    services::sync::{PreviewRequest, ProgressCounting, Rules, policy, validate_routes},
 };
 
 #[test]
@@ -15,10 +15,11 @@ fn unattended_progress_cannot_reuse_a_lossy_prefix_in_either_order() {
         enabled: true,
         review,
         schedule: Schedule::Manual,
-        request: SyncRequest {
+        request: PreviewRequest {
             sources: vec![source],
             destinations: vec![destination],
             progress_counting: counting,
+            rules: Rules::default(),
             selections: policy::selections(),
         },
     };
@@ -50,10 +51,11 @@ fn channel_contract_requires_evidence_in_the_selected_direction() {
 
 #[test]
 fn policies_allow_chains_but_reject_cycles_and_aliases() {
-    let request = |source, destination| SyncRequest {
+    let request = |source, destination| PreviewRequest {
         sources: vec![source],
         destinations: vec![destination],
         progress_counting: ProgressCounting::Contiguous,
+        rules: Rules::default(),
         selections: policy::selections(),
     };
     let forward = request(A, B);

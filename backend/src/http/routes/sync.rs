@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::{
     error::ApplicationError,
     http::{
-        dto::sync::{Policy, PolicyDraft, RunDetail, WritesPage},
+        dto::sync::{Policy, PolicyDraft, Preview, PreviewRequest, RunDetail, WritesPage},
         error::{ApiPath, ApiQuery, ErrorResponse, HttpError, JsonBody},
         state::HttpState,
     },
@@ -28,6 +28,16 @@ pub(super) struct UpdatePolicy {
     #[schema(minimum = 1)]
     revision: i64,
     policy: PolicyDraft,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[schema(
+    description = "Controls whether the saved run can proceed to delivery without review.",
+    examples(json!({"preview": true}))
+)]
+pub(super) struct Start {
+    #[doc = "Set to true to stop after planning. False follows the policy's review rules."]
+    preview: bool,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -89,6 +99,7 @@ pub(super) struct ItemPageQuery {
 
 pub(super) fn router() -> Router<HttpState> {
     Router::new()
+        .route("/api/v1/sync/preview", post(preview))
         .route("/api/v1/sync/policies", get(policies).post(create_policy))
         .route(
             "/api/v1/sync/policies/{id}",
@@ -102,6 +113,34 @@ pub(super) fn router() -> Router<HttpState> {
         .route("/api/v1/sync/findings/{id}/items", get(finding_items))
         .route("/api/v1/sync/runs/{id}/review", post(review))
         .route("/api/v1/sync/runs/{id}/cancel", post(cancel))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/sync/preview",
+    tag = "synchronization",
+    summary = "Preview synchronization without starting a run",
+    description = "Uses the saved catalog and mappings. It does not contact providers or save a \
+        run for later approval. To review a saved plan, start a policy run with `preview` set to \
+        `true`.",
+    request_body = PreviewRequest,
+    responses(
+        (status = 200, description = "Proposed writes and a summary of findings.", body = Preview),
+        (status = 400, description = "The route or field selections are invalid.", body = ErrorResponse),
+        (status = 404, description = "A required library is unavailable.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn preview(
+    State(state): State<HttpState>,
+    JsonBody(request): JsonBody<PreviewRequest>,
+) -> Result<Json<Preview>, HttpError> {
+    Ok(Json(
+        state
+            .application
+            .sync
+            .preview_request(&request.into())
+            .await?
+            .into(),
+    ))
 }
 
 #[utoipa::path(
@@ -215,23 +254,33 @@ pub(super) async fn remove_policy(
     post, path = "/api/v1/sync/policies/{id}/runs",
     tag = "synchronization",
     summary = "Start a policy run",
-    description = "Queues planning, which may look up missing items through providers.",
+    description = "Queues planning, which may look up missing items through providers. Set `preview` to \
+        `true` to hold the writes for approval regardless of the policy's review setting.",
     params(("id" = Uuid, Path, description = "Policy ID.")),
+    request_body = Start,
     responses(
         (
             status = 200,
             description = "The queued run. Poll its ID for the plan and delivery results.",
             body = RunDetail
         ),
-        (status = 400, description = "The policy ID is invalid.", body = ErrorResponse),
+        (status = 400, description = "Expected a policy UUID and a boolean `preview` value.", body = ErrorResponse),
         (status = 409, description = "The policy is unavailable or already has an active run.", body = ErrorResponse)
     )
 )]
 pub(super) async fn start(
     State(state): State<HttpState>,
     ApiPath(id): ApiPath<Uuid>,
+    JsonBody(start): JsonBody<Start>,
 ) -> Result<Json<RunDetail>, HttpError> {
-    Ok(Json(state.application.sync.start(id).await?.into()))
+    Ok(Json(
+        state
+            .application
+            .sync
+            .start(id, start.preview)
+            .await?
+            .into(),
+    ))
 }
 
 #[utoipa::path(

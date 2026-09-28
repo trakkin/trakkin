@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 use crate::{
     models::catalog::{ContentAddress, Field, FieldValue, Item, ItemValue as Value, State},
-    services::sync::{ProgressCounting, SyncRequest, policy},
+    services::sync::{PreviewRequest, ProgressCounting, Rules, policy},
 };
 
 pub(super) const A: Uuid = Uuid::from_u128(1);
@@ -15,11 +15,15 @@ pub(super) fn evaluated(record: &Record) -> Meaning {
     evaluate(record, &mut EvaluationBudget::bounded(10_000, 10_000)).unwrap()
 }
 
-pub(super) fn decision_request() -> SyncRequest {
-    SyncRequest {
+pub(super) fn decision_request() -> PreviewRequest {
+    PreviewRequest {
         sources: vec![A, B],
         destinations: vec![TRACKER],
         progress_counting: ProgressCounting::Contiguous,
+        rules: Rules {
+            create_entries: true,
+            ..Default::default()
+        },
         selections: policy::selections(),
     }
 }

@@ -2,7 +2,7 @@ pub(crate) mod policy;
 pub(crate) mod routes;
 
 pub use crate::models::catalog::Selection;
-pub use policy::{Policy, PolicyDraft, Resolver, Selected};
+pub use policy::{Policy, PolicyDraft, Resolver, Rules, Selected};
 pub use routes::{policy_contract, validate_routes};
 pub(crate) use routes::{validate_counting, validate_support};
 
@@ -24,11 +24,13 @@ pub enum ProgressCounting {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct SyncRequest {
+pub struct PreviewRequest {
     pub sources: Vec<Uuid>,
     pub destinations: Vec<Uuid>,
     #[serde(default)]
     pub progress_counting: ProgressCounting,
+    #[serde(default)]
+    pub rules: Rules,
     #[serde(default = "policy::selections")]
     pub selections: Vec<Selected>,
 }
@@ -64,7 +66,9 @@ pub enum Operation {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProposedWrite {
+    pub mutation: Option<crate::models::catalog::MutationContract>,
     pub interpretation: String,
+    pub references: BTreeSet<String>,
     pub destination: Uuid,
     pub item_key: String,
     pub title: String,
@@ -86,6 +90,14 @@ impl Contributor {
             progress_counter: item.scaled_counter(&value.field).cloned().map(Box::new),
             destination_field: None,
         }
+    }
+}
+
+impl ProposedWrite {
+    pub(crate) fn needs_review(&self) -> bool {
+        self.mutation
+            .as_ref()
+            .is_some_and(|m| !m.checks_revision || (!m.atomic && self.fields.len() > 1))
     }
 }
 

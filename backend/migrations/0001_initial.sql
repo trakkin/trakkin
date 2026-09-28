@@ -355,18 +355,21 @@ CREATE TABLE sync_runs (
     policy_revision BIGINT,
     name TEXT NOT NULL,
     status TEXT NOT NULL CHECK (status IN (
-        'queued', 'planning', 'awaiting_review', 'applying',
+        'queued', 'planning', 'previewed', 'awaiting_review', 'applying',
         'completed', 'failed', 'cancelled'
     )),
     trigger TEXT NOT NULL DEFAULT 'manual' CHECK (
         trigger IN ('manual', 'schedule')
     ),
+    plan_mode TEXT CHECK (plan_mode IN ('preview', 'review', 'apply')),
     planning_lease UUID,
     planning_until TIMESTAMPTZ,
     review_token UUID NOT NULL DEFAULT gen_random_uuid(),
+    rules JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
     CHECK (
-        ((planning_lease IS NULL) = (planning_until IS NULL))
+        (status NOT IN ('queued', 'planning') OR plan_mode IS NOT NULL)
+        AND ((planning_lease IS NULL) = (planning_until IS NULL))
         AND ((status = 'planning') = (planning_lease IS NOT NULL))
     )
 );
@@ -416,6 +419,7 @@ CREATE TABLE sync_writes (
     source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
     item_key TEXT NOT NULL,
     title TEXT NOT NULL,
+    impact TEXT [] NOT NULL,
     document JSONB NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,

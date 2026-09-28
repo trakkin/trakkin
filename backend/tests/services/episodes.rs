@@ -137,7 +137,7 @@ async fn partial_episode_creates_survive_restart() {
     git.commit(RULES).await;
     let gateway = Arc::new(Episodes::default());
     let service = sync::open(&db, dir.path(), gateway.clone()).await;
-    let mappings = &service.mappings;
+    let mappings = &service.preview.mappings;
     mappings
         .save_source(SaveMappingSource {
             expected_fingerprint: mappings.state().await.unwrap().fingerprint,
@@ -155,15 +155,18 @@ async fn partial_episode_creates_survive_restart() {
         .await
         .unwrap();
     sync::scan(&service.catalog, [SOURCE, DESTINATION]).await;
-    let draft = PolicyDraft {
-        review: true,
-        ..policy(true)
-    };
+    let mut draft = policy(true);
+    draft.request.rules.create_entries = true;
     let policy = service.save_policy(None, draft).await.unwrap();
-    let run = service.start(policy.id).await.unwrap().run.id;
+    let run = service.start(policy.id, true).await.unwrap().run.id;
     assert!(service.plan_next().await.unwrap());
     let plan = service.store.run(run).await.unwrap();
-    assert_eq!(plan.writes.len(), 3);
+    assert_eq!(
+        plan.writes.len(),
+        3,
+        "{}",
+        serde_json::to_string(&plan).unwrap()
+    );
     service
         .store
         .review(run, plan.run.review_token, None, ReviewDecision::Approve)

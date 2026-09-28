@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{ProgressCounting, Resolver, Selection, SyncRequest, policy};
+use super::{PreviewRequest, ProgressCounting, Resolver, Rules, Selection, policy};
 use crate::models::catalog::{Field, Profile};
 
 pub(crate) fn compatible(input: &Field, output: &Field) -> bool {
@@ -80,7 +80,7 @@ pub(crate) fn validate_support(
 }
 
 pub fn validate_routes<'a, Key: Copy + Ord>(
-    policies: impl IntoIterator<Item = (&'a SyncRequest, bool)>,
+    policies: impl IntoIterator<Item = (&'a PreviewRequest, bool)>,
     native: impl Fn(Uuid) -> Option<Key>,
 ) -> Result<(), &'static str> {
     let mut destinations = BTreeSet::new();
@@ -187,7 +187,7 @@ pub fn policy_contract() -> Value {
         }
     }
     json!({
-        "selections":policy::selections(),
+        "rules":Rules::default(), "selections":policy::selections(),
         "progressCounting": ProgressCounting::default(), "routes":routes,
         "resolvers":{"progress":[Resolver::Union, Resolver::Precedence, Resolver::Latest]}
     })

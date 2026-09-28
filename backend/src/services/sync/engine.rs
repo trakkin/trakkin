@@ -6,7 +6,9 @@ use std::{
 
 use uuid::Uuid;
 
-use super::{Policy, PolicyDraft, policy::validate_request};
+use super::{
+    Policy, PolicyDraft, Preview, PreviewRequest, PreviewService, policy::validate_request,
+};
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     services::catalog::CatalogService,
@@ -18,16 +20,20 @@ use crate::{
 
 #[derive(Clone)]
 pub struct SyncService {
+    pub preview: PreviewService,
     pub catalog: CatalogService,
-    pub mappings: Arc<MappingStore>,
     pub store: SyncStore,
 }
 
 impl SyncService {
     pub fn new(catalog: CatalogService, mappings: Arc<MappingStore>, store: SyncStore) -> Self {
+        let preview = PreviewService {
+            catalog: catalog.clone(),
+            mappings,
+        };
         Self {
             catalog,
-            mappings,
+            preview,
             store,
         }
     }
@@ -59,8 +65,15 @@ impl SyncService {
         Ok(self.store.save_policy(existing, draft, &profiles).await?)
     }
 
-    pub async fn start(&self, id: Uuid) -> Result<RunDetail, ApplicationError> {
-        Ok(self.store.queue_run(id).await?)
+    pub async fn preview_request(
+        &self,
+        request: &PreviewRequest,
+    ) -> Result<Preview, ApplicationError> {
+        self.preview.preview(request).await
+    }
+
+    pub async fn start(&self, id: Uuid, preview: bool) -> Result<RunDetail, ApplicationError> {
+        Ok(self.store.queue_run(id, preview).await?)
     }
 
     pub async fn plan_next(&self) -> Result<bool, ApplicationError> {
@@ -76,8 +89,11 @@ impl SyncService {
                 return Err(invalid("the policy changed before planning"));
             }
             let mut request = policy.draft.request;
-            let acquired = self.acquire(&mut request).await?;
-            self.capture(&request).await?.plan(&request, acquired)
+            let acquired = self.preview.acquire(&mut request).await?;
+            self.preview
+                .capture(&request)
+                .await?
+                .plan(&request, Some(acquired))
         })
         .await;
         let plan = match plan {

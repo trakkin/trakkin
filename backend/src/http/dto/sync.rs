@@ -4,10 +4,11 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::catalog::{FieldValue, ProgressCounter, Selection};
+use super::catalog::{FieldValue, MutationContract, ProgressCounter, Selection};
 use crate::{
     models::{catalog::Field, schedule, sync},
-    storage::sync::{self as runs, Run, WriteStatus},
+    services::sync::{self as service, FindingSummary, Findings},
+    storage::sync::{self as runs, ReviewImpact, Run, WriteStatus},
 };
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize, ToSchema)]
@@ -25,7 +26,7 @@ pub(crate) enum ProgressCounting {
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schema(
-    description = "The libraries to compare. Source and destination lists must be nonempty and cannot overlap.",
+    description = "The route and rules to evaluate. Source and destination lists must be nonempty and cannot overlap.",
     examples(
         json!({
             "sources": ["3b9384a5-65f5-4486-adde-dac0bc95177a"],
@@ -34,7 +35,7 @@ pub(crate) enum ProgressCounting {
         })
     )
 )]
-pub(crate) struct SyncRequest {
+pub(crate) struct PreviewRequest {
     #[doc = "Distinct source UUIDs in precedence order."]
     #[schema(min_items = 1)]
     pub sources: Vec<Uuid>,
@@ -43,6 +44,8 @@ pub(crate) struct SyncRequest {
     pub destinations: Vec<Uuid>,
     #[serde(default)]
     pub progress_counting: ProgressCounting,
+    #[serde(default)]
+    pub rules: Rules,
     #[serde(default = "default_selections")]
     #[doc = "Defaults to progress with the union resolver."]
     pub selections: Vec<Selected>,
@@ -69,7 +72,9 @@ pub(crate) struct Contributor {
     description = "The changes planned for one destination item. A proposal is not proof that the provider applied it."
 )]
 pub(crate) struct ProposedWrite {
+    pub mutation: Option<MutationContract>,
     pub interpretation: String,
+    pub references: BTreeSet<String>,
     #[doc = "ID of the library to update."]
     pub destination: Uuid,
     #[doc = "The provider key in that destination."]
@@ -94,10 +99,10 @@ pub(crate) struct PolicyDraft {
     pub name: String,
     #[doc = "Allow Trakkin to start runs on the configured timer."]
     pub enabled: bool,
-    #[doc = "Require approval before delivery."]
+    #[doc = "Require approval before delivery. Some writes require review even when this is false."]
     pub review: bool,
     pub schedule: Schedule,
-    pub request: SyncRequest,
+    pub request: PreviewRequest,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -133,6 +138,18 @@ pub(crate) struct Selected {
     pub resolver: Resolver,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+#[schema(
+    description = "Permissions for automatic changes. Omitted options default to false. Progress never decreases."
+)]
+pub(crate) struct Rules {
+    #[doc = "Allow clearing a completed flag."]
+    pub remove_completion: bool,
+    #[doc = "Allow adding a matched item to the destination library."]
+    pub create_entries: bool,
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize, ToSchema)]
 #[serde(
     tag = "kind",
@@ -154,8 +171,19 @@ pub(crate) enum Schedule {
 
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(description = "An unsaved plan based on local observations. No writes have been queued.")]
+pub(crate) struct Preview {
+    pub writes: Vec<ProposedWrite>,
+    #[doc = "Counts grouped by reason and library."]
+    #[schema(value_type = Vec<FindingSummary>)]
+    pub findings: Findings,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 #[schema(description = "A run with the first page of writes.")]
 pub(crate) struct RunDetail {
+    pub impact: ReviewImpact,
     pub run: Run,
     pub writes: Vec<WriteDetail>,
     #[doc = "Pass as `cursor` to the run's writes endpoint."]
@@ -213,23 +241,25 @@ impl From<ProgressCounting> for sync::ProgressCounting {
     }
 }
 
-impl From<sync::SyncRequest> for SyncRequest {
-    fn from(source: sync::SyncRequest) -> Self {
+impl From<sync::PreviewRequest> for PreviewRequest {
+    fn from(source: sync::PreviewRequest) -> Self {
         Self {
             sources: source.sources,
             destinations: source.destinations,
             progress_counting: source.progress_counting.into(),
+            rules: source.rules.into(),
             selections: source.selections.into_iter().map(Into::into).collect(),
         }
     }
 }
 
-impl From<SyncRequest> for sync::SyncRequest {
-    fn from(source: SyncRequest) -> Self {
+impl From<PreviewRequest> for sync::PreviewRequest {
+    fn from(source: PreviewRequest) -> Self {
         Self {
             sources: source.sources,
             destinations: source.destinations,
             progress_counting: source.progress_counting.into(),
+            rules: source.rules.into(),
             selections: source.selections.into_iter().map(Into::into).collect(),
         }
     }
@@ -253,7 +283,9 @@ impl From<sync::Contributor> for Contributor {
 impl From<sync::ProposedWrite> for ProposedWrite {
     fn from(source: sync::ProposedWrite) -> Self {
         Self {
+            mutation: source.mutation.map(Into::into),
             interpretation: source.interpretation,
+            references: source.references,
             destination: source.destination,
             item_key: source.item_key,
             title: source.title,
@@ -345,6 +377,24 @@ impl From<Selected> for sync::Selected {
     }
 }
 
+impl From<sync::Rules> for Rules {
+    fn from(source: sync::Rules) -> Self {
+        Self {
+            remove_completion: source.remove_completion,
+            create_entries: source.create_entries,
+        }
+    }
+}
+
+impl From<Rules> for sync::Rules {
+    fn from(source: Rules) -> Self {
+        Self {
+            remove_completion: source.remove_completion,
+            create_entries: source.create_entries,
+        }
+    }
+}
+
 impl From<schedule::Schedule> for Schedule {
     fn from(source: schedule::Schedule) -> Self {
         match source {
@@ -363,9 +413,19 @@ impl From<Schedule> for schedule::Schedule {
     }
 }
 
+impl From<service::Preview> for Preview {
+    fn from(source: service::Preview) -> Self {
+        Self {
+            writes: source.writes.into_iter().map(Into::into).collect(),
+            findings: source.findings,
+        }
+    }
+}
+
 impl From<runs::RunDetail> for RunDetail {
     fn from(source: runs::RunDetail) -> Self {
         Self {
+            impact: source.impact,
             run: source.run,
             writes: source.writes.into_iter().map(Into::into).collect(),
             next_write_cursor: source.next_write_cursor,

@@ -310,6 +310,8 @@ export const FindingKind = {
   conflict: "conflict",
   precedence_fallback: "precedence_fallback",
   unsupported_direction: "unsupported_direction",
+  safeguard: "safeguard",
+  entry_creation_disabled: "entry_creation_disabled",
   unsupported_field: "unsupported_field",
   destination_unavailable: "destination_unavailable",
   lookup_failed: "lookup_failed",
@@ -339,6 +341,12 @@ export interface FindingItem {
 export interface FindingItemsPage {
   items: FindingItem[];
   nextCursor?: number | null;
+}
+
+export interface FindingSummary {
+  count: number;
+  kind: FindingKind;
+  sourceId?: string | null;
 }
 
 export interface FindingsPage {
@@ -437,6 +445,11 @@ export const ProgressCounting = {
   cumulative: "cumulative",
 } as const;
 
+export interface Rules {
+  createEntries?: boolean;
+  removeCompletion?: boolean;
+}
+
 export type Selection = (typeof Selection)[keyof typeof Selection];
 
 export const Selection = {
@@ -456,9 +469,10 @@ export interface Selected {
   resolver: Resolver;
 }
 
-export interface SyncRequest {
+export interface PreviewRequest {
   destinations: string[];
   progressCounting?: ProgressCounting;
+  rules?: Rules;
   selections?: Selected[];
   sources: string[];
 }
@@ -475,7 +489,7 @@ export type Schedule =
 export interface PolicyDraft {
   enabled: boolean;
   name: string;
-  request: SyncRequest;
+  request: PreviewRequest;
   review: boolean;
   schedule: Schedule;
 }
@@ -487,14 +501,6 @@ export interface Policy {
   revision: number;
 }
 
-export interface Profile {
-  capabilityProfiles: CapabilityProfile[];
-  identityNamespaces?: string[];
-  lookupNamespaces: string[];
-  maximumWrites: number;
-  mutation?: null | MutationContract;
-}
-
 export interface ProposedWrite {
   before: FieldValue[];
   contributors: Contributor[];
@@ -502,9 +508,24 @@ export interface ProposedWrite {
   fields: FieldValue[];
   interpretation: string;
   itemKey: string;
+  mutation?: null | MutationContract;
   operation: Operation;
   progressCounters?: ProgressCounter[];
+  references: string[];
   title: string;
+}
+
+export interface Preview {
+  findings: FindingSummary[];
+  writes: ProposedWrite[];
+}
+
+export interface Profile {
+  capabilityProfiles: CapabilityProfile[];
+  identityNamespaces?: string[];
+  lookupNamespaces: string[];
+  maximumWrites: number;
+  mutation?: null | MutationContract;
 }
 
 export interface ProviderResponse {
@@ -534,11 +555,18 @@ export interface Review {
   writes?: string[] | null;
 }
 
+export interface ReviewImpact {
+  completionChanges: number;
+  entries: number;
+  pending: number;
+}
+
 export type RunStatus = (typeof RunStatus)[keyof typeof RunStatus];
 
 export const RunStatus = {
   queued: "queued",
   planning: "planning",
+  previewed: "previewed",
   awaiting_review: "awaiting_review",
   applying: "applying",
   completed: "completed",
@@ -588,6 +616,7 @@ export interface WriteDetail {
 }
 
 export interface RunDetail {
+  impact: ReviewImpact;
   nextWriteCursor?: string | null;
   run: Run;
   writes: WriteDetail[];
@@ -630,6 +659,10 @@ export interface Scan {
 export interface SetMappingSourceEnabledRequest {
   enabled: boolean;
   expectedFingerprint: string;
+}
+
+export interface Start {
+  preview: boolean;
 }
 
 export interface UpdatePolicy {
@@ -1321,10 +1354,60 @@ export const getStartUrl = (id: string) => {
   return `/api/v1/sync/policies/${encodeURIComponent(String(id))}/runs`;
 };
 
-export const start = async (id: string, options?: Parameters<typeof generatedFetch>[1]): Promise<RunDetail> => {
+export const start = async (
+  id: string,
+  startBody: Start,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<RunDetail> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
   return generatedFetch<RunDetail>(getStartUrl(id), {
     ...options,
     method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(startBody),
+  });
+};
+
+export const getPreviewUrl = () => {
+  return `/api/v1/sync/preview`;
+};
+
+export const preview = async (
+  previewRequest: PreviewRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<Preview> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<Preview>(getPreviewUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(previewRequest),
   });
 };
 

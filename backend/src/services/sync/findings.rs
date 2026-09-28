@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -20,6 +20,8 @@ pub enum FindingKind {
     Conflict,
     PrecedenceFallback,
     UnsupportedDirection,
+    Safeguard,
+    EntryCreationDisabled,
     UnsupportedField,
     DestinationUnavailable,
     LookupFailed,
@@ -27,7 +29,9 @@ pub enum FindingKind {
     PlanningFailed,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "A count for one reason, optionally limited to a particular library.")]
 pub struct FindingSummary {
     pub kind: FindingKind,
     pub source_id: Option<Uuid>,
@@ -46,6 +50,10 @@ pub(crate) struct FindingRecord {
 pub struct Findings(BTreeMap<(FindingKind, Option<Uuid>), Vec<FindingRecord>>);
 
 impl Findings {
+    pub fn summaries(&self) -> impl Iterator<Item = FindingSummary> {
+        self.groups().map(|(summary, _)| summary)
+    }
+
     pub(crate) fn groups(&self) -> impl Iterator<Item = (FindingSummary, &[FindingRecord])> {
         self.0.iter().map(|(&(kind, source_id), records)| {
             (
@@ -106,5 +114,11 @@ impl Findings {
         for (key, mut records) in other.0 {
             self.0.entry(key).or_default().append(&mut records);
         }
+    }
+}
+
+impl Serialize for Findings {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.summaries())
     }
 }

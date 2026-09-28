@@ -19,14 +19,14 @@ use trakkin::{
     models::{
         catalog::{
             CapabilityProfile, ContentAddress, Field, FieldProfile, FieldValue, Item, ItemValue,
-            Profile, State,
+            MutationContract, Profile, State,
         },
         schedule::Schedule,
         sync::ReviewDecision,
     },
     services::sync::{
-        FindingKind, Policy, PolicyDraft, ProgressCounting, Resolver, Selected, Selection,
-        SyncRequest, SyncService,
+        FindingKind, Policy, PolicyDraft, PreviewRequest, ProgressCounting, Resolver, Rules,
+        Selected, Selection, SyncService,
     },
     storage::{
         catalog::ScanStatus,
@@ -49,7 +49,10 @@ struct Fixture {
     reads: Mutex<Vec<Vec<String>>>,
     scan_gap: Mutex<bool>,
     omit: Mutex<bool>,
+    drift: Mutex<bool>,
     unavailable: Mutex<bool>,
+    descriptions: std::sync::atomic::AtomicUsize,
+    lookups: Mutex<Vec<String>>,
 }
 
 struct Harness {
@@ -120,12 +123,19 @@ impl Gateway for Fixture {
     }
 
     async fn describe(&self, target: &SourceTarget) -> Result<Profile, Error> {
+        self.descriptions
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if target.id == SOURCE && *self.unavailable.lock().unwrap() {
             return Err(Error::Admission("input offline".into()));
         }
         Ok(Profile {
             identity_namespaces: ["example.tracker".into()].into(),
             maximum_writes: 1,
+            mutation: self.drift.lock().unwrap().then_some(MutationContract {
+                checks_revision: true,
+                atomic: true,
+                deduplicates_operations: false,
+            }),
             capability_profiles: vec![CapabilityProfile {
                 id: "anime".into(),
                 creatable: false,
@@ -138,7 +148,8 @@ impl Gateway for Fixture {
         })
     }
 
-    async fn lookup(&self, _: &SourceTarget, _: Vec<String>) -> Result<Vec<Lookup>, Error> {
+    async fn lookup(&self, _: &SourceTarget, keys: Vec<String>) -> Result<Vec<Lookup>, Error> {
+        self.lookups.lock().unwrap().extend(keys);
         Ok(Vec::new())
     }
 
@@ -210,9 +221,9 @@ async fn reclaims_planning_but_fences_a_stale_lease_and_a_cancelled_plan() {
     let harness = Harness::start().await;
     let store = &harness.service.store;
     let policy = harness.save(policy(false)).await;
-    let queued = harness.service.start(policy.id).await.unwrap();
+    let queued = harness.service.start(policy.id, true).await.unwrap();
     assert_eq!(queued.run.status, RunStatus::Queued);
-    assert!(harness.service.start(policy.id).await.is_err());
+    assert!(harness.service.start(policy.id, false).await.is_err());
     let first = store.claim_plan().await.unwrap().unwrap();
     assert_eq!(first.id, queued.run.id);
     assert!(store.claim_plan().await.unwrap().is_none());
@@ -244,7 +255,7 @@ WHERE id = $1
     let cancelled = store.run(successor.id).await.unwrap();
     assert_eq!(cancelled.run.status, RunStatus::Cancelled);
     assert_eq!(cancelled.run.finding_count, 0);
-    assert!(harness.service.start(policy.id).await.is_ok());
+    assert!(harness.service.start(policy.id, false).await.is_ok());
 }
 
 #[tokio::test]
@@ -253,12 +264,16 @@ async fn findings_group_thousands_of_items_and_page_their_evidence() {
     let store = &harness.service.store;
     let draft = policy(false);
     let policy = harness.save(draft.clone()).await;
-    let queued = harness.service.start(policy.id).await.unwrap();
+    let queued = harness.service.start(policy.id, true).await.unwrap();
     let claim = store.claim_plan().await.unwrap().unwrap();
     let library = (1..=2051)
         .map(|key| (SOURCE, item(&key.to_string(), 1)))
         .collect::<Vec<_>>();
     let plan = trakkin::services::sync::plan(&draft.request, &library, []);
+    let preview = serde_json::to_value(&plan).unwrap();
+    assert_eq!(preview["findings"].as_array().unwrap().len(), 1);
+    assert_eq!(preview["findings"][0]["count"], 2051);
+    assert!(preview.to_string().len() < 512);
     store.finish_plan(&claim, Ok(plan)).await.unwrap();
     let run = store.run(queued.run.id).await.unwrap();
     assert_eq!(run.run.finding_count, 2051);
@@ -286,7 +301,7 @@ async fn findings_group_thousands_of_items_and_page_their_evidence() {
     assert_eq!(last.items[0].position, 2051);
     assert!(last.next_cursor.is_none());
 
-    harness.service.start(policy.id).await.unwrap();
+    harness.service.start(policy.id, true).await.unwrap();
     assert_eq!(store.findings(None, None).await.unwrap().groups.len(), 1);
     let claim = store.claim_plan().await.unwrap().unwrap();
     store
@@ -355,7 +370,7 @@ async fn a_lost_response_postpones_the_run_and_the_write_is_not_sent_twice() {
     let harness = Harness::scanned().await;
     let service = &harness.service;
     let policy = harness.save(policy(false)).await;
-    let run = service.start(policy.id).await.unwrap().run.id;
+    let run = service.start(policy.id, false).await.unwrap().run.id;
     assert!(service.plan_next().await.unwrap());
     assert!(service.execute_next().await.unwrap());
     assert!(!service.execute_next().await.unwrap());
@@ -536,18 +551,116 @@ async fn unavailable_input_does_not_authorize_an_automatic_plan() {
     let service = &harness.service;
     let progress = harness.save(policy(true)).await;
     *harness.gateway.unavailable.lock().unwrap() = true;
+    let descriptions = || {
+        harness
+            .gateway
+            .descriptions
+            .load(std::sync::atomic::Ordering::Relaxed)
+    };
+    let before = descriptions();
+    let offline = service
+        .preview_request(&progress.draft.request)
+        .await
+        .unwrap();
+    assert_eq!(offline.writes.len(), 4);
+    assert_eq!(before, descriptions());
+    assert!(harness.gateway.lookups.lock().unwrap().is_empty());
     assert!(
         service
             .save_policy(Some((progress.id, progress.revision)), policy(true))
             .await
             .is_err()
     );
-    let queued = service.start(progress.id).await.unwrap();
+    let queued = service.start(progress.id, false).await.unwrap();
     assert!(service.plan_next().await.unwrap());
     assert!(!service.execute_next().await.unwrap());
     let result = service.store.run(queued.run.id).await.unwrap();
     assert!(result.writes.is_empty());
     assert!(result.run.finding_count > 0);
+}
+
+#[tokio::test]
+async fn review_impact_counts_unseen_pages_and_excludes_decided_writes() {
+    let harness = Harness::scanned().await;
+    let service = &harness.service;
+    let saved = harness.save(policy(true)).await;
+    let run = service.start(saved.id, true).await.unwrap().run.id;
+    let store = &service.store;
+    let claim = store.claim_plan().await.unwrap().unwrap();
+    let mut plan = service.preview_request(&saved.draft.request).await.unwrap();
+    let mut example = plan.writes.pop().unwrap();
+    example.fields.push(FieldValue {
+        field: Field::Completed,
+        value: ItemValue::Flag(false),
+        changed_at: None,
+    });
+    plan.writes = (0..30)
+        .map(|n| {
+            let mut write = example.clone();
+            write.item_key = n.to_string();
+            write
+        })
+        .collect();
+    store.finish_plan(&claim, Ok(plan)).await.unwrap();
+    let first = store.run(run).await.unwrap();
+    assert!(first.next_write_cursor.is_some());
+    assert!(first.writes.len() < 30);
+    assert_eq!(first.impact.pending, 30);
+    assert_eq!(first.impact.completion_changes, 30);
+    let remaining = store
+        .review(
+            run,
+            first.run.review_token,
+            Some(&[first.writes[0].id]),
+            ReviewDecision::Skip,
+        )
+        .await
+        .unwrap();
+    assert_eq!(remaining.impact.pending, 29);
+    let next = store
+        .run_writes(run, first.next_write_cursor)
+        .await
+        .unwrap();
+    assert!(next.next_cursor.is_none());
+    let pending = first
+        .writes
+        .iter()
+        .skip(1)
+        .chain(&next.writes)
+        .map(|write| write.id)
+        .collect::<Vec<_>>();
+    let done = store
+        .review(
+            run,
+            remaining.run.review_token,
+            Some(&pending),
+            ReviewDecision::Skip,
+        )
+        .await
+        .unwrap();
+    assert_eq!(done.impact.pending, 0);
+    assert_eq!(done.impact.completion_changes, 0);
+    assert!(harness.gateway.sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_changed_mutation_contract_prevents_delivery() {
+    let harness = Harness::scanned().await;
+    let service = &harness.service;
+    let policy = harness.save(policy(false)).await;
+    let queued = service.start(policy.id, false).await.unwrap();
+    assert!(service.plan_next().await.unwrap());
+    *harness.gateway.drift.lock().unwrap() = true;
+    while service.execute_next().await.unwrap() {}
+    let result = service.store.run(queued.run.id).await.unwrap();
+    assert_eq!(result.writes.len(), 4);
+    assert!(
+        result
+            .writes
+            .iter()
+            .all(|w| w.status == WriteStatus::Blocked)
+    );
+    assert!(harness.gateway.sent.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -642,10 +755,11 @@ fn policy(enabled: bool) -> PolicyDraft {
         enabled,
         review: false,
         schedule: Schedule::Manual,
-        request: SyncRequest {
+        request: PreviewRequest {
             sources: vec![SOURCE],
             destinations: vec![DESTINATION],
             progress_counting: ProgressCounting::Contiguous,
+            rules: Rules::default(),
             selections: vec![Selected {
                 data: Selection::Progress,
                 resolver: Resolver::Union,

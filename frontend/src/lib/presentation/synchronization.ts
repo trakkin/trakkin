@@ -18,6 +18,8 @@ export function runTone(status: RunStatus) {
       return "danger";
     case "awaiting_review":
       return "warning";
+    case "previewed":
+      return "accent";
     case "queued":
     case "planning":
     case "applying":
@@ -39,6 +41,8 @@ export const findingLabels: Record<FindingKind, string> = {
   conflict: "Conflicting observations",
   precedence_fallback: "Used source order instead of timestamps",
   unsupported_direction: "Unsupported direction",
+  safeguard: "Blocked by safeguards",
+  entry_creation_disabled: "Entry creation disabled",
   unsupported_field: "Unsupported changes",
   destination_unavailable: "Destination unavailable",
   lookup_failed: "Destination lookup failed",

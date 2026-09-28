@@ -6,8 +6,11 @@ use uuid::Uuid;
 
 use super::{Error, RunDetail, RunStatus, SyncStore, WriteStatus, findings::insert_findings};
 use crate::{
-    models::sync::{Policy, ProposedWrite},
-    services::sync::{FindingKind, Findings, Plan},
+    models::{
+        catalog::{Field, ItemValue},
+        sync::{Operation, Policy, ProposedWrite},
+    },
+    services::sync::{FindingKind, Findings, Preview},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema, sqlx::Type)]
@@ -19,12 +22,21 @@ pub enum RunTrigger {
     Schedule,
 }
 
+#[derive(Clone, Copy, Debug, sqlx::Type)]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+enum PlanMode {
+    Preview,
+    Review,
+    Apply,
+}
+
 #[derive(FromRow)]
 pub struct PlanningRun {
     pub id: Uuid,
     pub policy_id: Option<Uuid>,
     pub policy_revision: i64,
     lease: Uuid,
+    mode: PlanMode,
 }
 
 #[derive(Serialize)]
@@ -32,11 +44,31 @@ struct WriteEntry<'a> {
     destination: Uuid,
     item_key: &'a str,
     title: &'a str,
+    impact: Vec<&'static str>,
     document: &'a ProposedWrite,
 }
 
+impl PlanMode {
+    fn new(preview: bool, review: bool) -> Self {
+        match (preview, review) {
+            (true, _) => Self::Preview,
+            (false, true) => Self::Review,
+            (false, false) => Self::Apply,
+        }
+    }
+
+    fn status(self, empty: bool) -> RunStatus {
+        match (self, empty) {
+            (Self::Preview, _) => RunStatus::Previewed,
+            (_, true) => RunStatus::Completed,
+            (Self::Review, false) => RunStatus::AwaitingReview,
+            (Self::Apply, false) => RunStatus::Applying,
+        }
+    }
+}
+
 impl SyncStore {
-    pub async fn queue_run(&self, policy_id: Uuid) -> Result<RunDetail, Error> {
+    pub async fn queue_run(&self, policy_id: Uuid, preview: bool) -> Result<RunDetail, Error> {
         let mut tx = self.0.begin().await?;
         let policy = sqlx::query_as(
             r#"
@@ -50,7 +82,7 @@ FOR UPDATE
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(Error::Changed)?;
-        let run = enqueue(&mut tx, &policy, RunTrigger::Manual).await?;
+        let run = enqueue(&mut tx, &policy, RunTrigger::Manual, preview).await?;
         tx.commit().await?;
         self.run(run).await
     }
@@ -89,7 +121,7 @@ LIMIT 1
             .schedule
             .next(now)
             .map_err(|error| Error::Invalid(error.to_string()))?;
-        enqueue(&mut tx, &policy, RunTrigger::Schedule).await?;
+        enqueue(&mut tx, &policy, RunTrigger::Schedule, false).await?;
         sqlx::query("UPDATE sync_policies SET next_run_at = $2 WHERE id = $1")
             .bind(policy.id)
             .bind(next)
@@ -123,7 +155,7 @@ RETURNING
     r.id,
     r.policy_id,
     COALESCE(r.policy_revision, 0) AS policy_revision,
-    r.planning_lease AS lease
+    r.planning_lease AS lease, r.plan_mode AS mode
 "#,
         )
         .fetch_optional(&self.0)
@@ -133,14 +165,17 @@ RETURNING
     pub async fn finish_plan(
         &self,
         run: &PlanningRun,
-        plan: Result<Plan, String>,
+        plan: Result<Preview, String>,
     ) -> Result<(), Error> {
         let mut tx = self.0.begin().await?;
-        let policy: Option<(i64, bool)> =
-            sqlx::query_as("SELECT revision, review FROM sync_policies WHERE id = $1 FOR SHARE")
-                .bind(run.policy_id)
-                .fetch_optional(&mut *tx)
-                .await?;
+        let live_revision: Option<i64> = sqlx::query_scalar(
+            r#"
+SELECT revision FROM sync_policies WHERE id = $1 FOR SHARE
+"#,
+        )
+        .bind(run.policy_id)
+        .fetch_optional(&mut *tx)
+        .await?;
         let claimed: Option<Uuid> = sqlx::query_scalar(
             r#"
 SELECT id
@@ -158,26 +193,30 @@ FOR UPDATE
         if claimed.is_none() {
             return Ok(());
         }
-        let review = policy
-            .filter(|(revision, _)| *revision == run.policy_revision)
-            .map(|(_, review)| review)
-            .ok_or("The policy changed before planning finished".to_owned());
-        let (status, writes, findings) = match review.and_then(|review| Ok((review, plan?))) {
-            Ok((review, plan)) => {
-                let status = if plan.writes.is_empty() {
-                    RunStatus::Completed
-                } else if review {
-                    RunStatus::AwaitingReview
-                } else {
-                    RunStatus::Applying
-                };
-                (status, plan.writes, plan.findings)
-            }
+        let plan = if live_revision != Some(run.policy_revision) {
+            Err("The policy changed before planning finished".into())
+        } else {
+            plan
+        };
+        let (status, writes, findings) = match plan {
+            Ok(plan) => (
+                run.mode.status(plan.writes.is_empty()),
+                plan.writes,
+                plan.findings,
+            ),
             Err(message) => {
                 let mut findings = Findings::default();
                 findings.note(FindingKind::PlanningFailed, None, message);
                 (RunStatus::Failed, Vec::new(), findings)
             }
+        };
+        let status = if status == RunStatus::Applying
+            && !writes.is_empty()
+            && writes.iter().any(ProposedWrite::needs_review)
+        {
+            RunStatus::AwaitingReview
+        } else {
+            status
         };
         insert_writes(&mut tx, run.id, status, &writes).await?;
         insert_findings(&mut tx, run.id, &findings).await?;
@@ -205,23 +244,42 @@ async fn enqueue(
     tx: &mut PgConnection,
     policy: &Policy,
     trigger: RunTrigger,
+    preview: bool,
 ) -> Result<Uuid, Error> {
     let id = crate::random_uuid()?;
     sqlx::query(
         r#"
 INSERT INTO sync_runs (
-    id, policy_id, policy_revision, name, status, trigger
-) VALUES ($1, $2, $3, $4, 'queued', $5)
+    id, policy_id, policy_revision, name, rules,
+    status, plan_mode, trigger
+) VALUES ($1, $2, $3, $4, $5, 'queued', $6, $7)
 "#,
     )
     .bind(id)
     .bind(policy.id)
     .bind(policy.revision)
     .bind(&policy.draft.name)
+    .bind(Json(&policy.draft.request.rules))
+    .bind(PlanMode::new(preview, policy.draft.review))
     .bind(trigger)
     .execute(tx)
     .await?;
     Ok(id)
+}
+
+pub(super) fn review_impact(write: &ProposedWrite) -> Vec<&'static str> {
+    [
+        ("entry", write.operation == Operation::Create),
+        (
+            "completions",
+            write.fields.iter().any(|field| {
+                field.field == Field::Completed && field.value == ItemValue::Flag(false)
+            }),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(name, applies)| applies.then_some(name))
+    .collect()
 }
 
 async fn insert_writes(
@@ -242,6 +300,7 @@ async fn insert_writes(
                 destination: write.destination,
                 item_key: &write.item_key,
                 title: &write.title,
+                impact: review_impact(write),
                 document: write,
             })
             .collect();
@@ -253,6 +312,7 @@ INSERT INTO sync_writes (
     source_id,
     item_key,
     title,
+    impact,
     document,
     status
 )
@@ -260,12 +320,14 @@ SELECT
     gen_random_uuid() AS id, $1 AS run_id, entries.destination,
     entries.item_key,
     entries.title,
+    entries.impact,
     entries.document,
     $2 AS status
 FROM jsonb_to_recordset($3) AS entries (
     destination uuid,
     item_key text,
     title text,
+    impact text[],
     document jsonb
 )
 "#,

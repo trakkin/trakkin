@@ -21,14 +21,19 @@ test("refreshing synchronization reloads policies and runs", async ({ page }) =>
   await expect.poll(() => [policies, runs]).toEqual([2, 2]);
 });
 
-test("shows proposed progress and approves the run explicitly", async ({ page }) => {
-  const planned: RunDetail = {
+test("previews proposed progress and approves the run explicitly", async ({ page }) => {
+  const preview: RunDetail = {
+    impact: {
+      pending: 9,
+      entries: 2,
+      completionChanges: 0,
+    },
     run: {
       id: runId,
       name: policy.draft.name,
       trigger: "manual",
       reviewToken: "review-token",
-      status: "awaiting_review",
+      status: "previewed",
       createdAt: 0,
       findingCount: 0,
       writeCount: 9,
@@ -43,6 +48,7 @@ test("shows proposed progress and approves the run explicitly", async ({ page })
         document: {
           destination,
           itemKey: "42",
+          references: ["example.tracker://media/42"],
           interpretation: "fixture",
           title: "Sparse show",
           progressCounters: [
@@ -66,16 +72,17 @@ test("shows proposed progress and approves the run explicitly", async ({ page })
       ]);
     if (path === "/api/v1/sync/policies") return json(route, [policy]);
     if (path === `/api/v1/sync/policies/${policy.id}/runs`) {
-      return json(route, { run: { ...planned.run, status: "queued", writeCount: 0 }, writes: [] });
+      expect(route.request().postDataJSON()).toEqual({ preview: true });
+      return json(route, { run: { ...preview.run, status: "queued", writeCount: 0 }, writes: [] });
     }
     if (path === `/api/v1/sync/runs/${runId}`) {
-      if (applied) return json(route, { ...planned, run: { ...planned.run, status: "completed" } });
-      if (++polls === 1) return json(route, { run: { ...planned.run, status: "planning", writeCount: 0 }, writes: [] });
-      return json(route, planned);
+      if (applied) return json(route, { ...preview, run: { ...preview.run, status: "completed" } });
+      if (++polls === 1) return json(route, { run: { ...preview.run, status: "planning", writeCount: 0 }, writes: [] });
+      return json(route, preview);
     }
     if (path === `/api/v1/sync/runs/${runId}/writes`) {
       expect(new URL(route.request().url()).searchParams.get("cursor")).toBe("next-writes");
-      const [first] = planned.writes;
+      const [first] = preview.writes;
       return json(route, {
         writes: Array.from({ length: 8 }, (_, index) => ({
           ...first,
@@ -87,7 +94,7 @@ test("shows proposed progress and approves the run explicitly", async ({ page })
     if (path === `/api/v1/sync/runs/${runId}/review`) {
       expect(route.request().postDataJSON()).toEqual({ reviewToken: "review-token", decision: { action: "approve" } });
       applied = true;
-      return json(route, { ...planned, run: { ...planned.run, status: "applying" } });
+      return json(route, { ...preview, run: { ...preview.run, status: "applying" } });
     }
     return fallback(route);
   });
@@ -96,7 +103,7 @@ test("shows proposed progress and approves the run explicitly", async ({ page })
   await expect(policiesRegion.getByRole("heading", { name: policy.draft.name })).toBeVisible();
   await expect(policiesRegion.getByRole("button", { name: "Create policy" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Refresh synchronization" })).toBeEnabled();
-  await page.getByRole("button", { name: "Run sync", exact: true }).click();
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
   const details = page.getByRole("region", { name: "Run details" });
   await expect(details.getByText("Planning changes\u2026")).toBeVisible();
   await expect(details.getByText("Sparse show", { exact: true })).toBeVisible();
@@ -109,6 +116,8 @@ test("shows proposed progress and approves the run explicitly", async ({ page })
     "Before: 2/3 episode (2 ticks)",
     "After: 5/3 episode (5 ticks)",
   ]);
+  await expect(details.getByText(/Across all pages: 9 pending/)).toBeVisible();
+  await expect(details.getByText(/2 new entries/)).toBeVisible();
   await details.getByRole("button", { name: "Load more changes" }).click();
   const last = changes.getByRole("heading", { name: "Item 9" });
   await last.scrollIntoViewIfNeeded();
@@ -122,7 +131,7 @@ test("shows proposed progress and approves the run explicitly", async ({ page })
   await expect.poll(() => applied).toBe(true);
 });
 
-test("reviewing a later change keeps that page visible", async ({ page }) => {
+test("reviewing a later change keeps that page visible and refreshes the remaining impact", async ({ page }) => {
   let skipped = false;
   const change = {
     id: "first",
@@ -135,6 +144,7 @@ test("reviewing a later change keeps that page visible", async ({ page }) => {
       fields: [{ field: { kind: "completed" }, value: { kind: "flag", value: true } }],
       before: [],
       contributors: [],
+      operation: "create",
     },
   };
   const detail = () => ({
@@ -150,6 +160,7 @@ test("reviewing a later change keeps that page visible", async ({ page }) => {
     },
     writes: [change],
     nextWriteCursor: "first",
+    impact: { pending: skipped ? 1 : 2, entries: skipped ? 1 : 2 },
   });
   await mockApi(page, async (route) => {
     const url = new URL(route.request().url());
@@ -182,8 +193,10 @@ test("reviewing a later change keeps that page visible", async ({ page }) => {
   const dialog = page.getByRole("dialog", { name: "Two pages" });
   await dialog.getByRole("button", { name: "Load more changes" }).click();
   const later = dialog.getByRole("listitem").filter({ hasText: "Later title" });
+  await expect(later).toContainText("The provider may set defaults for the new entry.");
   await later.getByRole("button", { name: "Skip", exact: true }).click();
   await expect(later).toContainText("Skipped");
   await expect(later.getByRole("button", { name: "Approve" })).toHaveCount(0);
+  await expect(dialog.getByText("Across all pages: 1 pending change")).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Approve all changes" })).toBeEnabled();
 });

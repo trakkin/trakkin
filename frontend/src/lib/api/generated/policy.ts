@@ -20,6 +20,10 @@ export const policy = {
       write: "progress",
     },
   ],
+  rules: {
+    createEntries: false,
+    removeCompletion: false,
+  },
   selections: [
     {
       data: "progress",
