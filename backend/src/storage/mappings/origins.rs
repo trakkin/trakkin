@@ -10,8 +10,8 @@ pub(super) async fn rebuild(
 ) -> Result<(), ApplicationError> {
     let mut after = String::new();
     loop {
-        let rows = sqlx::query_as::<_, (String, String)>(
-            "SELECT claim_id, canonical_record
+        let rows = sqlx::query_as::<_, (String, String, bool, Option<String>)>(
+            "SELECT claim_id, canonical_record, blocked, displaced_record
 FROM mapping_origins
 WHERE source_id = $1 AND claim_id > $2
 ORDER BY claim_id LIMIT 128",
@@ -25,9 +25,13 @@ ORDER BY claim_id LIMIT 128",
             return Ok(());
         }
         let mut entries = Vec::with_capacity(rows.len());
-        for (id, text) in rows {
+        for (id, text, blocked, displaced) in rows {
             let (record, meaning) = super::records::evaluate_stored(&text)?;
-            let entry = Entry::new(&record, &meaning);
+            let entry = if blocked {
+                Entry::exclusion(&record, &meaning, displaced)
+            } else {
+                Entry::new(&record, &meaning)
+            };
             if id != entry.claim_id {
                 return Err(super::invalid_request(
                     "Mapping identity changed during re-evaluation",
@@ -46,6 +50,43 @@ ORDER BY claim_id LIMIT 128",
     }
 }
 
+pub(super) async fn upsert(
+    connection: &mut PgConnection,
+    source: &str,
+    entries: &[Entry],
+) -> Result<(), ApplicationError> {
+    prepare(connection).await?;
+    stage(connection, entries).await?;
+    merge(connection, source).await
+}
+
+pub(super) async fn remove(
+    connection: &mut PgConnection,
+    source: &str,
+    claims: &[String],
+) -> Result<u64, ApplicationError> {
+    let removed: i64 = sqlx::query_scalar(
+        "WITH removed AS (
+    DELETE FROM mapping_origins WHERE source_id = $1 AND claim_id = ANY($2)
+    RETURNING claim_id
+),
+
+invalidated AS (
+    INSERT INTO mapping_invalidations (claim_id)
+    SELECT claim_id FROM removed ON CONFLICT DO NOTHING
+)
+
+SELECT COUNT(*) FROM removed
+",
+    )
+    .bind(source)
+    .bind(claims)
+    .fetch_one(connection)
+    .await
+    .map_err(database_error)?;
+    Ok(removed as u64)
+}
+
 pub(super) async fn prepare(connection: &mut PgConnection) -> Result<(), ApplicationError> {
     for statement in [
         "CREATE TEMP TABLE IF NOT EXISTS staged_origins (
@@ -56,6 +97,9 @@ pub(super) async fn prepare(connection: &mut PgConnection) -> Result<(), Applica
     operator TEXT NOT NULL,
     metadata TEXT [] NOT NULL,
     semantic_revision TEXT NOT NULL,
+    rejected BOOLEAN NOT NULL,
+    blocked BOOLEAN NOT NULL,
+    displaced_record TEXT,
     endpoints TEXT [] NOT NULL
 ) ON COMMIT DROP
 ",
@@ -179,7 +223,10 @@ ON CONFLICT DO NOTHING
         canonical_record,
         operator,
         metadata,
-        semantic_revision
+        semantic_revision,
+        rejected,
+        blocked,
+        displaced_record
     )
     SELECT
         $1,
@@ -189,7 +236,10 @@ ON CONFLICT DO NOTHING
         canonical_record,
         operator,
         metadata,
-        semantic_revision
+        semantic_revision,
+        rejected,
+        blocked,
+        displaced_record
     FROM staged_origins
     ORDER BY claim_id
     ON CONFLICT (source_id, claim_id) DO UPDATE SET
@@ -198,13 +248,22 @@ ON CONFLICT DO NOTHING
         canonical_record = excluded.canonical_record,
         operator = excluded.operator,
         metadata = excluded.metadata,
-        semantic_revision = excluded.semantic_revision
+        semantic_revision = excluded.semantic_revision,
+        rejected = excluded.rejected,
+        blocked = excluded.blocked,
+        displaced_record = excluded.displaced_record
     WHERE (
         mapping_origins.record_revision,
-        mapping_origins.semantic_revision
+        mapping_origins.semantic_revision,
+        mapping_origins.rejected,
+        mapping_origins.blocked,
+        mapping_origins.displaced_record
     ) IS DISTINCT FROM (
         excluded.record_revision,
-        excluded.semantic_revision
+        excluded.semantic_revision,
+        excluded.rejected,
+        excluded.blocked,
+        excluded.displaced_record
     )
     RETURNING claim_id
 ),

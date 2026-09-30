@@ -65,7 +65,7 @@ async function request(path: string, options: RequestInit = {}) {
       isErrorBody(payload) ? payload : unexpectedBody(`Request failed with status ${response.status}`),
     );
   }
-  return { response, signal, isJson };
+  return { response, signal, mediaType, isJson };
 }
 
 function unexpectedBody(message: string): ErrorResponse {
@@ -90,4 +90,12 @@ export async function generatedEmptyFetch<_T>(path: string, options?: RequestIni
   const expectedEmpty = !(await response.arrayBuffer()).byteLength;
   signal?.throwIfAborted();
   if (!expectedEmpty) throw new ApiRequestError(response.status, unexpectedBody("Expected an empty response"));
+}
+
+export async function generatedTextFetch<_T>(path: string, options?: RequestInit): Promise<Response> {
+  const { response, mediaType } = await request(path, options);
+  if (!response.body || mediaType !== "text/plain") {
+    throw new ApiRequestError(response.status, unexpectedBody("Expected a text response"));
+  }
+  return response;
 }

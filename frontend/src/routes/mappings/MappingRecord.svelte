@@ -1,25 +1,35 @@
 <script lang="ts">
 import type { MappingResult, MappingSourceResponse as MappingSource } from "$/lib/api/generated/client";
 import MappingOperator from "$/lib/components/mappings/MappingOperator.svelte";
-import { ChevronRight, Library } from "@lucide/svelte";
-import { MetadataGrid } from "@trakkin/svelte";
+import { Ban, ChevronRight, Library, Pencil, RotateCcw, Trash, Undo2 } from "@lucide/svelte";
+import { Chip, IconButton, MetadataGrid } from "@trakkin/svelte";
 
 type Props = {
   claim: MappingResult;
   sources: MappingSource[];
+  busy: boolean;
+  onedit: () => void;
+  ondecision: () => void;
+  onremove: (action: "delete" | "revert") => void;
 };
 
-let { claim, sources }: Props = $props();
+let { claim, sources, busy, onedit, ondecision, onremove }: Props = $props();
 
+const upstream = $derived(claim.sources.some((source) => source !== "local"));
 const label = (id: string) => sources.find((source) => source.id === id)?.displayName ?? id;
 const origins = $derived(claim.sources.map(label).join(", "));
 const selected = $derived(claim.selectedSource ? label(claim.selectedSource) : undefined);
+const statusId = $props.id();
 </script>
 
-<li class="page-gutter interactive-row min-w-0">
+<li
+  class="page-gutter interactive-row relative min-w-0"
+  data-rejected={claim.rejected}
+>
   <details class="group/record min-w-0">
     <summary
       aria-label={`Details for ${claim.canonicalStatement}`}
+      aria-describedby={statusId}
       class="mapping-claim-grid min-h-11 cursor-pointer list-none rounded-control py-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent [&::-webkit-details-marker]:hidden"
     >
       <span class="col-span-full flex min-w-0 items-center gap-2 sm:col-auto">
@@ -31,6 +41,7 @@ const selected = $derived(claim.selectedSource ? label(claim.selectedSource) : u
         <span
           title={claim.canonicalStatement}
           class="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] font-mono text-meta text-text-secondary sm:block sm:truncate sm:text-label"
+          class:opacity-65={claim.rejected}
         >
           <span class="truncate">{claim.left}</span>{" "}<MappingOperator value={claim.operator} />{" "}<span
             class="col-span-full truncate">{claim.right}</span
@@ -48,8 +59,15 @@ const selected = $derived(claim.selectedSource ? label(claim.selectedSource) : u
         {/if}
       </span>
       <span
-        class="truncate text-meta text-text-muted sm:hidden xl:block"
+        class="order-last truncate text-meta text-text-muted sm:order-0 sm:hidden xl:block"
         title={origins}>{selected ?? origins}</span
+      >
+      <Chip
+        id={statusId}
+        class="justify-self-start max-sm:ml-5"
+        size="inline"
+        tone={claim.rejected ? "neutral" : "success"}
+        status>{claim.rejected ? "Excluded" : "Valid"}</Chip
       >
     </summary>
     <div class="@container mb-3 min-w-0 space-y-3 rounded-panel border border-border-subtle bg-surface-panel p-3">
@@ -76,4 +94,34 @@ const selected = $derived(claim.selectedSource ? label(claim.selectedSource) : u
       {/if}
     </div>
   </details>
+  <div class="control-group absolute top-3.5 right-(--page-gutter) sm:top-2.5">
+    <IconButton
+      disabled={busy}
+      label={upstream ? "Replace mapping" : "Edit mapping"}
+      onclick={onedit}
+      size="xs"
+      icon={Pencil}
+    />
+    {#if claim.rejected || upstream}<IconButton
+        disabled={busy}
+        label={claim.rejected ? "Restore mapping" : "Suppress mapping"}
+        onclick={ondecision}
+        size="xs"
+        icon={claim.rejected ? Undo2 : Ban}
+      />{/if}
+    {#if !upstream}<IconButton
+        disabled={busy}
+        label="Delete mapping"
+        onclick={() => onremove("delete")}
+        size="xs"
+        icon={Trash}
+      />{/if}
+    {#if upstream && claim.sources.includes("local")}<IconButton
+        disabled={busy}
+        label="Revert to upstream"
+        onclick={() => onremove("revert")}
+        size="xs"
+        icon={RotateCcw}
+      />{/if}
+  </div>
 </li>

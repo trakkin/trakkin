@@ -44,8 +44,10 @@ const first = {
   reference: "example.library://episode/start",
 } satisfies FindingItem;
 
-test("loads grouped findings on demand and links to the library and the mappings", async ({ page }) => {
+test("loads grouped findings on demand and saves an explicit item mapping", async ({ page }) => {
   const reads: (string | null)[] = [];
+  let searches = 0;
+  let saved = 0;
   const sourceItem = catalogEntry(first.title, first.itemKey);
   sourceItem.item.addresses = [];
   await mockApi(page, async (route) => {
@@ -76,6 +78,26 @@ test("loads grouped findings on demand and links to the library and the mappings
     }
     if (pathname === `/api/v1/sources/${sourceId}/items`) return json(route, catalogPage([sourceItem]));
     if (pathname === `/api/v1/sources/${sourceId}/items/${utf8Hex(first.itemKey)}`) return json(route, sourceItem.item);
+    if (pathname === `/api/v1/sources/${destination}/items`) {
+      expect(searchParams.get("search")).toBe("First light");
+      searches++;
+      return json(
+        route,
+        catalogPage([
+          catalogEntry("First light in destination", "episode/42"),
+          catalogEntry("First light collection", "collection/42", true),
+        ]),
+      );
+    }
+    if (pathname === "/api/v1/mappings/state") return json(route, { fingerprint: "reviewed" });
+    if (pathname === "/api/v1/mappings" && route.request().method() === "POST") {
+      expect(route.request().postDataJSON()).toEqual({
+        expectedFingerprint: "reviewed",
+        record: "example.library://episode/start <=> dev.trakkin.fixture://episode/42",
+      });
+      saved++;
+      return json(route, { fingerprint: "updated" });
+    }
     return fallback(route);
   });
 
@@ -106,6 +128,17 @@ test("loads grouped findings on demand and links to the library and the mappings
   await expect(detailsList.getByText("Second light", { exact: true })).toBeVisible();
   await expect(latest.getByText("2 of 2,051", { exact: true })).toBeVisible();
   expect(reads).toEqual([null, "1"]);
+  await latest.getByRole("button", { name: "Map item" }).click();
+  const mapping = latest.getByRole("region", { name: "Create item mapping" });
+  expect(searches).toBe(0);
+  await mapping.getByRole("button", { name: "Search", exact: true }).click();
+  await mapping.getByRole("button", { name: "Matching destination item" }).click();
+  await expect(page.getByRole("option", { name: /First light collection/ })).toBeVisible();
+  await page.getByRole("option", { name: /First light in destination/ }).click();
+  expect(saved).toBe(0);
+  await mapping.getByRole("button", { name: "Save mapping" }).click();
+  await expect(mapping.getByRole("status")).toHaveText("Mapping saved. Preview the policy again to check the match.");
+  expect(saved).toBe(1);
   await latest.getByRole("button", { name: "Open run" }).click();
   const drawer = page.getByRole("dialog", { name: run.name });
   const runFindings = drawer.getByRole("region", { name: "Run findings" });

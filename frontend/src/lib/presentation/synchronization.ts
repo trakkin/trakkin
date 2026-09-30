@@ -50,6 +50,8 @@ export const findingLabels: Record<FindingKind, string> = {
   planning_failed: "Planning failed",
 };
 
+export const isSimpleReference = (value: string) => /^[a-z\d][a-z\d._-]*:\/\/[\w./~%+-]+$/i.test(value);
+
 export function fieldLabel(field: Field): string {
   if (field.kind === "progress") return `${sentenceLabel(field.axis)} progress`;
   return sentenceLabel(field.kind);

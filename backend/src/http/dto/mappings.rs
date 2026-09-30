@@ -22,13 +22,16 @@ pub(crate) struct MappingResult {
     pub claim_id: String,
     #[doc = "Normalized statement without annotations."]
     pub canonical_statement: String,
+    #[doc = "Full mapping text, including annotations."]
+    pub canonical_record: String,
     #[doc = "Left side of the canonical statement."]
     pub left: String,
     pub operator: String,
     #[doc = "Right side of the canonical statement."]
     pub right: String,
     pub metadata: Vec<String>,
-    #[doc = "IDs of sources that contain the claim. `local` stands for `mappings.trk` in the data directory."]
+    pub rejected: bool,
+    #[doc = "IDs of sources that contain the claim."]
     pub sources: Vec<String>,
     #[doc = "Source that supplied the returned record."]
     pub selected_source: Option<String>,
@@ -44,6 +47,28 @@ pub(crate) struct MappingPage {
     pub items: Vec<MappingResult>,
     #[doc = "Pass this opaque value as `cursor` without changing the filters."]
     pub next_cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(description = "A mapping document to save in the local source.")]
+pub(crate) struct SaveMapping {
+    #[doc = "Copy `fingerprint` from the last mapping page or state you read."]
+    pub expected_fingerprint: String,
+    #[doc = "Up to 1,000 distinct mapping records in a single document."]
+    pub record: String,
+    #[doc = "Claim ID to replace. Supply only one record when replacing a claim."]
+    pub replaces: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(
+    description = "`local` holds edits made on this instance. `git` tracks a branch of a remote repository."
+)]
+pub(crate) enum MappingSourceKind {
+    Local,
+    Git,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, ToSchema)]
@@ -66,6 +91,10 @@ pub struct MappingQueryParameters {
     pub source: Option<String>,
     #[doc = "Case-insensitive literal text to find in the canonical record, including its notes."]
     pub search: Option<String>,
+    #[doc = "Match the complete canonical statement without its notes or metadata."]
+    pub canonical_statement: Option<String>,
+    #[doc = "Look up a claim by its exact ID."]
+    pub claim_id: Option<String>,
     #[doc = "Match a relation and its negative form."]
     pub operator: Option<MappingOperator>,
     #[doc = "Exact media reference on either side of a claim."]
@@ -87,23 +116,27 @@ pub struct MappingStateResponse {
     #[doc = "Identifies the current records and source settings. Use it to guard the next edit."]
     pub fingerprint: String,
     pub records: Unsigned64,
+    #[doc = "Claims that are not rejected. An active claim may still conflict with another claim."]
+    pub active: Unsigned64,
+    pub rejected: Unsigned64,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-#[schema(description = "A Git branch checked on a schedule.")]
+#[schema(description = "A local collection or a Git branch checked on a schedule.")]
 pub struct MappingSourceResponse {
     pub id: String,
-    #[doc = "Lower numbers take precedence."]
+    #[doc = "Lower numbers take precedence, starting at zero."]
     pub priority: u32,
     pub display_name: String,
-    pub url: String,
-    pub branch: String,
-    pub interval_minutes: i32,
+    pub kind: MappingSourceKind,
+    pub url: Option<String>,
+    pub branch: Option<String>,
+    pub interval_minutes: Option<i32>,
     pub enabled: bool,
     #[doc = "Records kept locally, including those from a disabled source."]
     pub cached_records: Unsigned64,
-    #[doc = "Last imported Git commit."]
+    #[doc = "Last imported Git commit or local edit ID."]
     pub revision: Option<String>,
     #[schema(format = DateTime)]
     pub last_checked_at: Option<String>,
@@ -155,6 +188,16 @@ pub struct SetMappingSourceEnabledRequest {
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(description = "Applies or removes a local exclusion for a claim.")]
+pub struct DecideMappingRequest {
+    #[doc = "Copy `fingerprint` from the last mapping page or state you read."]
+    pub expected_fingerprint: String,
+    #[doc = "Set to true to exclude this claim, or false to remove an exclusion."]
+    pub rejected: bool,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schema(
     description = "Protects an edit against intervening changes to mapping data or source settings."
 )]
@@ -177,10 +220,12 @@ impl From<mappings::MappingResult> for MappingResult {
         Self {
             claim_id: source.claim_id,
             canonical_statement: source.canonical_statement,
+            canonical_record: source.canonical_record,
             left: source.left,
             operator: source.operator,
             right: source.right,
             metadata: source.metadata,
+            rejected: source.rejected,
             sources: source.sources,
             selected_source: source.selected_source,
             in_catalog: source.in_catalog,
@@ -194,6 +239,25 @@ impl From<mappings::MappingPage> for MappingPage {
             fingerprint: source.fingerprint,
             items: source.items.into_iter().map(Into::into).collect(),
             next_cursor: source.next_cursor,
+        }
+    }
+}
+
+impl From<SaveMapping> for mappings::SaveMapping {
+    fn from(source: SaveMapping) -> Self {
+        Self {
+            expected_fingerprint: source.expected_fingerprint,
+            record: source.record,
+            replaces: source.replaces,
+        }
+    }
+}
+
+impl From<mappings::MappingSourceKind> for MappingSourceKind {
+    fn from(source: mappings::MappingSourceKind) -> Self {
+        match source {
+            mappings::MappingSourceKind::Local => Self::Local,
+            mappings::MappingSourceKind::Git => Self::Git,
         }
     }
 }
@@ -212,6 +276,8 @@ impl From<MappingStateSnapshot> for MappingStateResponse {
         Self {
             fingerprint: snapshot.fingerprint,
             records: Unsigned64(snapshot.records),
+            active: Unsigned64(snapshot.active),
+            rejected: Unsigned64(snapshot.rejected),
         }
     }
 }
@@ -227,6 +293,7 @@ impl TryFrom<MappingSource> for MappingSourceResponse {
             id: status.id,
             priority: status.priority,
             display_name: status.display_name,
+            kind: status.kind.into(),
             url: status.url,
             branch: status.branch,
             interval_minutes: status.interval_minutes,

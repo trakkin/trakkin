@@ -57,7 +57,7 @@ impl Component {
                 r#"
 SELECT c.claim_id, o.canonical_record
 FROM mapping_claims c JOIN mapping_origins o USING (source_id, claim_id)
-WHERE c.claim_id = any($1)
+WHERE c.claim_id = any($1) AND NOT o.blocked
 "#,
             )
             .bind(batch)

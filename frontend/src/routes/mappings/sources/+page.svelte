@@ -3,6 +3,7 @@ import { ApiRequestError, getErrorMessage } from "$/lib/api/client";
 import {
   createMappingSource,
   deleteMappingSource,
+  exportLocalMappings,
   type MappingSourceResponse as MappingSource,
   type SaveMappingSourceRequest as SaveMappingSourceInput,
   mappingSources as getMappingSources,
@@ -31,6 +32,7 @@ let removeTarget = $state<MappingSource>();
 let removeOpen = $state(false);
 let removeError = $state("");
 let pollTimer: ReturnType<typeof setInterval>;
+let exportUrl: string | undefined;
 let returnFocus: HTMLElement | undefined;
 const loads = latestRequest();
 const lifecycle = new AbortController();
@@ -44,6 +46,7 @@ onMount(() => {
 onDestroy(() => {
   clearInterval(pollTimer);
   lifecycle.abort();
+  if (exportUrl) URL.revokeObjectURL(exportUrl);
 });
 
 function message(error: unknown): string {
@@ -137,6 +140,26 @@ async function refresh(source: MappingSource): Promise<void> {
     await load();
   } catch (error) {
     await reportFailure(error);
+  } finally {
+    busy = false;
+  }
+}
+
+async function exportLocal(): Promise<void> {
+  if (busy) return;
+  busy = true;
+  errorMessage = "";
+  try {
+    const response = await exportLocalMappings({ signal: lifecycle.signal });
+    const content = await response.blob();
+    if (exportUrl) URL.revokeObjectURL(exportUrl);
+    exportUrl = URL.createObjectURL(content);
+    const anchor = document.createElement("a");
+    anchor.href = exportUrl;
+    anchor.download = "local.trk";
+    anchor.click();
+  } catch (error) {
+    if (!lifecycle.signal.aborted) errorMessage = getErrorMessage(error, "Local mappings could not be exported");
   } finally {
     busy = false;
   }
@@ -249,13 +272,15 @@ async function remove(): Promise<void> {
               onRefresh={() => void refresh(source)}
               onEdit={() => edit(source)}
               onRemove={() => confirmRemove(source)}
+              onExport={() => void exportLocal()}
             />
           {/each}
         </ul>
-        {#if !sources.length}
+        {#if !sources.some((source) => source.kind === "git")}
           <EmptyState
+            class="border-t border-border-subtle"
             icon={GitFork}
-            title="No mapping sources"
+            title="No shared mapping sources"
             description="Add a Git repository to follow a branch. Trakkin will check it for new mappings."
           >
             {#snippet actions()}<Button
@@ -294,6 +319,6 @@ async function remove(): Promise<void> {
     onconfirm={remove}
     onCloseAutoFocus={restoreFocus}
   >
-    Trakkin will remove the mappings it imported from this source.
+    Trakkin will remove mappings it imported from this source and keep your local edits.
   </AlertDialog.Confirm>
 </AlertDialog.Root>

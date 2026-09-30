@@ -31,7 +31,9 @@ struct PageHeader {
 struct ResultRow {
     claim_id: String,
     source_id: String,
+    rejected: bool,
     canonical_statement: String,
+    canonical_record: String,
     operator: String,
     metadata: Vec<String>,
     sources: Vec<String>,
@@ -58,10 +60,12 @@ impl TryFrom<ResultRow> for MappingResult {
         Ok(Self {
             claim_id: row.claim_id,
             canonical_statement: row.canonical_statement,
+            canonical_record: row.canonical_record,
             left,
             operator: row.operator,
             right,
             metadata: row.metadata,
+            rejected: row.rejected,
             sources: row.sources,
             selected_source: Some(row.source_id),
             in_catalog: row.in_catalog,
@@ -124,6 +128,8 @@ async fn resume(
         &serde_json::to_vec(&serde_json::json!([
             query.source,
             query.search,
+            query.canonical_statement,
+            query.claim_id,
             operator_token(query.operator),
             query.endpoint,
             query.catalog_only
@@ -188,7 +194,8 @@ fn matching_claims(query: QueryMappings, after: String) -> QueryBuilder<Postgres
         "SELECT
     claim.claim_id,
     (
-        octet_length(origin.canonical_statement)
+        octet_length(origin.canonical_record)
+        + octet_length(origin.canonical_statement)
         + octet_length(origin.metadata::text)
         + 2048
     )::bigint AS estimated_bytes
@@ -207,6 +214,17 @@ WHERE claim.claim_id > ",
     if let Some(search) = query.search.filter(|value| !value.is_empty()) {
         sql.push(" AND origin.canonical_record ILIKE ")
             .push_bind(format!("%{}%", escape_like(&search)));
+    }
+    if let Some(id) = query.claim_id {
+        sql.push(" AND claim.claim_id = ").push_bind(id);
+    }
+    if let Some(statement) = query.canonical_statement {
+        sql.push(
+            " AND mapping_reference_hash(origin.canonical_statement) = mapping_reference_hash(",
+        )
+        .push_bind(statement.clone())
+        .push(") AND origin.canonical_statement = ")
+        .push_bind(statement);
     }
     if let Some(operator) = operator_token(query.operator) {
         sql.push(" AND origin.operator IN (")
@@ -258,8 +276,9 @@ async fn load_records(
     let records = sqlx::query_as::<_, ResultRow>(
         r#"
         SELECT
-            claim.claim_id, claim.source_id,
+            claim.claim_id, claim.source_id, claim.rejected,
             origin.canonical_statement,
+            origin.canonical_record,
             origin.operator,
             origin.metadata,
             ARRAY(

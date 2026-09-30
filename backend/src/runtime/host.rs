@@ -123,7 +123,7 @@ impl Host {
     ) -> Result<HostRuntime, HostError> {
         let pool = self.database.pool();
         let mappings = Arc::new(
-            MappingStore::open(pool.clone(), &data_directory)
+            MappingStore::open(pool.clone(), &data_directory.join("mapping-repositories"))
                 .await
                 .map_err(HostError::Mappings)?,
         );

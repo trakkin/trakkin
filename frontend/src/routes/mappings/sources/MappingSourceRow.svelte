@@ -3,8 +3,21 @@ import type { MappingSourceResponse as MappingSource } from "$/lib/api/generated
 import DirectoryRow from "$/lib/components/DirectoryRow.svelte";
 import { formatInterval, formatTimestamp } from "$/lib/presentation/format";
 import { sourceStatus } from "$/routes/mappings/sources/source-status";
+import { goto } from "$app/navigation";
 import { resolve } from "$app/paths";
-import { ArrowDown, ArrowUp, Ellipsis, GitBranch, GitFork, Pencil, RefreshCw, Trash } from "@lucide/svelte";
+import {
+  ArrowDown,
+  ArrowRight,
+  ArrowUp,
+  Database,
+  Download,
+  Ellipsis,
+  GitBranch,
+  GitFork,
+  Pencil,
+  RefreshCw,
+  Trash,
+} from "@lucide/svelte";
 import { DropdownMenu, IconButton, MetadataGrid, Notice, Switch } from "@trakkin/svelte";
 
 type Props = {
@@ -17,26 +30,30 @@ type Props = {
   onRefresh: () => void;
   onEdit: () => void;
   onRemove: () => void;
+  onExport: () => void;
 };
 
-let { source, busy, priority, last, onToggle, onMove, onRefresh, onEdit, onRemove }: Props = $props();
+let { source, busy, priority, last, onToggle, onMove, onRefresh, onEdit, onRemove, onExport }: Props = $props();
 
 const health = $derived(sourceStatus(source));
+const local = $derived(source.kind === "local");
 const records = $derived(BigInt(source.cachedRecords));
 const href = $derived(resolve(`/mappings?source=${encodeURIComponent(source.id)}`));
 
 const fields = $derived.by(() => {
-  const rows: [string, string, boolean?][] = [
-    ["Repository", source.url],
-    ["Branch", source.branch],
-    ["Check interval", `Every ${formatInterval(source.intervalMinutes)}`],
-    ["Last check", formatTimestamp(source.lastCheckedAt, "Never")],
-    ["Last successful check", formatTimestamp(source.lastSuccessfulCheckAt, "Never")],
-    ["Mappings updated", formatTimestamp(source.lastUpdatedAt, "Never")],
-  ];
+  const rows: [string, string, boolean?][] = local
+    ? [["Storage", "Application database"]]
+    : [
+        ["Repository", source.url ?? "\u2014"],
+        ["Branch", source.branch ?? "main"],
+        ["Check interval", source.intervalMinutes ? `Every ${formatInterval(source.intervalMinutes)}` : "\u2014"],
+        ["Last check", formatTimestamp(source.lastCheckedAt, "Never")],
+        ["Last successful check", formatTimestamp(source.lastSuccessfulCheckAt, "Never")],
+      ];
+  rows.push(["Mappings updated", formatTimestamp(source.lastUpdatedAt, "Never")]);
   if (source.enabled && source.nextCheckAt)
     rows.push([source.lastError ? "Next retry" : "Next check", formatTimestamp(source.nextCheckAt)]);
-  rows.push(["Revision", source.revision ?? "Not downloaded", !!source.revision]);
+  rows.push(["Revision", source.revision ?? (local ? "No local edits" : "Not downloaded"), !!source.revision]);
   return rows;
 });
 </script>
@@ -44,7 +61,7 @@ const fields = $derived.by(() => {
 <DirectoryRow
   name={source.displayName}
   {href}
-  icon={GitFork}
+  icon={local ? Database : GitFork}
   status={health}
 >
   {#snippet leading()}
@@ -58,20 +75,26 @@ const fields = $derived.by(() => {
   {#snippet metadata()}
     <span class="shrink-0 tabular-nums">{records.toLocaleString()} {records === 1n ? "mapping" : "mappings"}</span>
     <span aria-hidden="true">&middot;</span>
-    <span
-      class="truncate"
-      title={source.url}>{source.url}</span
-    >
-    <span
-      class="hidden min-w-0 max-w-1/3 items-center gap-1 font-mono @xl:flex"
-      title={source.branch}
-    >
-      <GitBranch
-        size={12}
-        aria-hidden="true"
-        class="shrink-0"
-      /><span class="truncate">{source.branch}</span>
-    </span>
+    {#if local}
+      <span class="truncate">Your own mappings</span>
+    {:else}
+      <span
+        class="truncate"
+        title={source.url ?? undefined}>{source.url}</span
+      >
+      {#if source.branch}
+        <span
+          class="hidden min-w-0 max-w-1/3 items-center gap-1 font-mono @xl:flex"
+          title={source.branch}
+        >
+          <GitBranch
+            size={12}
+            aria-hidden="true"
+            class="shrink-0"
+          /><span class="truncate">{source.branch}</span>
+        </span>
+      {/if}
+    {/if}
   {/snippet}
   {#snippet actions()}
     <Switch
@@ -111,28 +134,45 @@ const fields = $derived.by(() => {
             />Move down</DropdownMenu.Item
           >
         {/if}
-        <DropdownMenu.Item
-          disabled={busy || !source.enabled || health.pending}
-          onSelect={onRefresh}
-          ><RefreshCw
-            aria-hidden="true"
-            size={14}
-          />Check for updates</DropdownMenu.Item
-        >
-        <DropdownMenu.Item onSelect={onEdit}
-          ><Pencil
-            aria-hidden="true"
-            size={14}
-          />Edit source</DropdownMenu.Item
-        >
-        <DropdownMenu.Item
-          tone="danger"
-          onSelect={onRemove}
-          ><Trash
-            aria-hidden="true"
-            size={14}
-          />Remove source</DropdownMenu.Item
-        >
+        {#if local}
+          <DropdownMenu.Item onSelect={() => void goto(href)}
+            ><ArrowRight
+              aria-hidden="true"
+              size={14}
+            />View local changes</DropdownMenu.Item
+          >
+          <DropdownMenu.Item
+            disabled={busy}
+            onSelect={onExport}
+            ><Download
+              aria-hidden="true"
+              size={14}
+            />Export mappings</DropdownMenu.Item
+          >
+        {:else}
+          <DropdownMenu.Item
+            disabled={busy || !source.enabled || health.pending}
+            onSelect={onRefresh}
+            ><RefreshCw
+              aria-hidden="true"
+              size={14}
+            />Check for updates</DropdownMenu.Item
+          >
+          <DropdownMenu.Item onSelect={onEdit}
+            ><Pencil
+              aria-hidden="true"
+              size={14}
+            />Edit source</DropdownMenu.Item
+          >
+          <DropdownMenu.Item
+            tone="danger"
+            onSelect={onRemove}
+            ><Trash
+              aria-hidden="true"
+              size={14}
+            />Remove source</DropdownMenu.Item
+          >
+        {/if}
       </DropdownMenu.Content>
     </DropdownMenu.Root>
   {/snippet}

@@ -6,14 +6,15 @@ export const connectionId = "22222222-2222-2222-2222-222222222222";
 export const sourceId = "33333333-3333-3333-3333-333333333333";
 export const runId = "44444444-4444-4444-4444-444444444444";
 export const timestamp = "2030-01-02T03:04:05Z";
-export const mappingSource = {
-  id: "community",
+export const localMappingSource = {
+  id: "local",
   priority: 0,
-  displayName: "Community mappings",
+  displayName: "Local",
+  kind: "local" as const,
   enabled: true,
-  url: "https://example.com/community.git",
-  branch: "main",
-  intervalMinutes: 60,
+  url: null,
+  branch: null,
+  intervalMinutes: null,
   cachedRecords: "2",
   revision: "a".repeat(40),
   lastCheckedAt: null,
@@ -68,7 +69,7 @@ export async function fallback(route: Route) {
   if (url.pathname === "/api/v1/sync/policies") return json(route, []);
   if (/^\/api\/v1\/sources\/[^/]+\/scans\/latest$/.test(url.pathname)) return json(route, null);
   if (url.pathname === "/api/v1/mappings/sources") {
-    return json(route, { fingerprint: "e".repeat(64), sources: [mappingSource] });
+    return json(route, { fingerprint: "e".repeat(64), sources: [localMappingSource] });
   }
   if (url.pathname === "/api/v1/providers") {
     return json(route, [{ providerId: connection.providerId }]);

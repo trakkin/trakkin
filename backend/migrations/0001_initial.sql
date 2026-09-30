@@ -194,7 +194,12 @@ CREATE TABLE mapping_origins (
     operator TEXT NOT NULL,
     metadata TEXT [] NOT NULL,
     semantic_revision TEXT NOT NULL,
-    PRIMARY KEY (source_id, claim_id)
+    rejected BOOLEAN NOT NULL,
+    blocked BOOLEAN NOT NULL,
+    displaced_record TEXT,
+    PRIMARY KEY (source_id, claim_id),
+    CHECK (NOT blocked OR (rejected AND source_id = 'local')),
+    CHECK (blocked OR displaced_record IS NULL)
 );
 
 CREATE INDEX mapping_origins_claim_idx ON mapping_origins (claim_id, source_id);
@@ -249,11 +254,15 @@ CREATE TABLE mapping_endpoints (
 
 CREATE TABLE mapping_claims (
     claim_id TEXT PRIMARY KEY,
-    source_id TEXT NOT NULL
+    source_id TEXT NOT NULL,
+    rejected BOOLEAN NOT NULL
 );
 CREATE INDEX mapping_claims_source_idx ON mapping_claims (source_id, claim_id);
 CREATE INDEX mapping_endpoints_claim_idx ON mapping_endpoints (
     claim_id, source_id, reference_hash
+);
+CREATE INDEX mapping_origins_statement_idx ON mapping_origins (
+    mapping_reference_hash(canonical_statement)
 );
 CREATE INDEX mapping_origins_operator_idx ON mapping_origins (
     operator, claim_id, source_id

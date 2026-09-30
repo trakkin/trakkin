@@ -1,24 +1,31 @@
 <script lang="ts">
 import { ApiRequestError, getErrorMessage } from "$/lib/api/client";
 import {
+  decideMapping,
+  deleteMapping,
   mappingSources as getMappingSources,
   mappingState as getMappingState,
   type MappingPage,
+  type MappingResult,
   type MappingSourceResponse as MappingSource,
   type MappingStateResponse as MappingState,
   queryMappings,
   type QueryMappingsParams,
+  revertMapping,
+  saveMapping,
 } from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
 import { mappingFilters } from "$/lib/api/mappings";
+import MappingEditor from "$/routes/mappings/MappingEditor.svelte";
 import MappingNavigation from "$/routes/mappings/MappingNavigation.svelte";
 import MappingRecord from "$/routes/mappings/MappingRecord.svelte";
 import MappingSearch from "$/routes/mappings/MappingSearch.svelte";
 import { goto } from "$app/navigation";
 import { resolve } from "$app/paths";
 import { page as routePage } from "$app/state";
-import { ArrowRight, Waypoints } from "@lucide/svelte";
+import { ArrowRight, Plus, Waypoints } from "@lucide/svelte";
 import {
+  AlertDialog,
   Button,
   EmptyState,
   LoadingState,
@@ -40,7 +47,15 @@ let pages = $state<MappingPage[]>([]);
 let pageIndex = $state(0);
 let queryLoading = $state(false);
 let queryError = $state("");
+let busy = $state(false);
+let editorOpen = $state(false);
+let editing = $state<MappingResult>();
 const filtered = $derived(Object.values(filters).some(Boolean));
+let removeOpen = $state(false);
+let removeError = $state("");
+let removeTarget = $state<MappingResult>();
+let removeAction = $state<"delete" | "revert">("delete");
+let returnFocus: HTMLElement | undefined;
 const stateRequest = latestRequest();
 const pageRequest = latestRequest();
 const lifecycle = new AbortController();
@@ -123,11 +138,94 @@ function handleQueryError(error: unknown): void {
 function message(error: unknown): string {
   return getErrorMessage(error, "Mappings are unavailable");
 }
+
+function rememberFocus(): void {
+  returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+}
+
+function restoreFocus(event: Event): void {
+  event.preventDefault();
+  (returnFocus?.isConnected && returnFocus !== document.body
+    ? returnFocus
+    : document.getElementById("new-mapping")
+  )?.focus();
+}
+
+function openEditor(claim?: MappingResult): void {
+  if (!mappingState || busy) return;
+  editing = claim;
+  editorOpen = true;
+}
+
+async function submitEditor(record: string): Promise<void> {
+  if (!mappingState) return;
+  busy = true;
+  try {
+    mappingState = await saveMapping(
+      {
+        expectedFingerprint: mappingState.fingerprint,
+        record,
+        replaces: editing?.claimId,
+      },
+      { signal: lifecycle.signal },
+    );
+  } catch (error) {
+    if (error instanceof ApiRequestError && error.code === "mappings_changed") await loadState();
+    throw error;
+  } finally {
+    busy = false;
+  }
+}
+
+async function changeDecision(claim: MappingResult): Promise<void> {
+  if (!mappingState || busy) return;
+  busy = true;
+  queryError = "";
+  try {
+    mappingState = await decideMapping(
+      claim.claimId,
+      { expectedFingerprint: mappingState.fingerprint, rejected: !claim.rejected },
+      { signal: lifecycle.signal },
+    );
+  } catch (error) {
+    handleQueryError(error);
+  } finally {
+    busy = false;
+  }
+}
+
+function confirmRemove(claim: MappingResult, action: "delete" | "revert" = "delete"): void {
+  if (busy) return;
+  rememberFocus();
+  removeTarget = claim;
+  removeAction = action;
+  removeError = "";
+  removeOpen = true;
+}
+
+async function removeMapping(): Promise<void> {
+  if (!mappingState || !removeTarget || busy) return;
+  busy = true;
+  removeError = "";
+  try {
+    mappingState = await (removeAction === "revert" ? revertMapping : deleteMapping)(
+      removeTarget.claimId,
+      { expectedFingerprint: mappingState.fingerprint },
+      { signal: lifecycle.signal },
+    );
+    removeOpen = false;
+  } catch (error) {
+    removeError = message(error);
+    if (error instanceof ApiRequestError && error.code === "mappings_changed") void loadState();
+  } finally {
+    busy = false;
+  }
+}
 </script>
 
 <PageFrame
   title="Mappings"
-  refresh={{ label: "Refresh mappings", busy: loading, onclick: loadState }}
+  refresh={{ label: "Refresh mappings", busy: loading, disabled: busy, onclick: loadState }}
 >
   <MappingNavigation />
   {#if errorMessage && mappingState}<Notice banner>{errorMessage}</Notice>{/if}
@@ -143,7 +241,14 @@ function message(error: unknown): string {
     <MappingSearch
       sources={mappingSources}
       {filters}
-    />
+    >
+      <Button
+        id="new-mapping"
+        disabled={busy}
+        onclick={() => openEditor()}
+        icon={Plus}>New mapping</Button
+      >
+    </MappingSearch>
     {#if queryError && currentPage?.items.length}<Notice banner>{queryError}</Notice>{/if}
     {#if queryLoading && !currentPage}
       <LoadingState label="Loading mappings&hellip;" />
@@ -165,7 +270,7 @@ function message(error: unknown): string {
         role="status"
         icon={Waypoints}
         title="No mappings found"
-        description="Import mappings from a Git repository."
+        description="Link two titles yourself or import mappings from a Git repository."
       >
         {#snippet actions()}
           <Button
@@ -183,7 +288,9 @@ function message(error: unknown): string {
           <div class="mapping-claim-grid">
             <span class="pl-5">Mapping</span>
             <span class="hidden xl:block">Source</span>
+            <span>Status</span>
           </div>
+          <span class="absolute top-2 right-(--page-gutter)">Actions</span>
         </div>
         <ul
           aria-label="Mapping claims"
@@ -193,6 +300,10 @@ function message(error: unknown): string {
             <MappingRecord
               {claim}
               sources={mappingSources}
+              {busy}
+              onedit={() => openEditor(claim)}
+              ondecision={() => void changeDecision(claim)}
+              onremove={(action) => confirmRemove(claim, action)}
             />
           {/each}
         </ul>
@@ -203,10 +314,20 @@ function message(error: unknown): string {
     >
       <dl
         aria-label="Mapping records"
-        class="flex items-baseline gap-1.5 whitespace-nowrap"
+        class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1"
       >
-        <dt class="order-2">{mappingState.records === "1" ? "record" : "records"}</dt>
-        <dd class="tabular-nums text-text-secondary">{BigInt(mappingState.records).toLocaleString()}</dd>
+        <div class="flex items-baseline gap-1.5 whitespace-nowrap">
+          <dt class="order-2">{mappingState.records === "1" ? "record" : "records"}</dt>
+          <dd class="tabular-nums text-text-secondary">{BigInt(mappingState.records).toLocaleString()}</dd>
+        </div>
+        <div class="flex items-baseline gap-1.5 whitespace-nowrap">
+          <dt class="order-2">included</dt>
+          <dd class="tabular-nums text-text-secondary">{BigInt(mappingState.active).toLocaleString()}</dd>
+        </div>
+        <div class="flex items-baseline gap-1.5 whitespace-nowrap">
+          <dt class="order-2">excluded</dt>
+          <dd class="tabular-nums text-text-secondary">{BigInt(mappingState.rejected).toLocaleString()}</dd>
+        </div>
       </dl>
       <Pagination
         label="Mapping pagination"
@@ -220,3 +341,29 @@ function message(error: unknown): string {
     </footer>
   {/if}
 </PageFrame>
+
+<MappingEditor
+  bind:open={editorOpen}
+  record={editing?.canonicalRecord ?? ""}
+  editing={!!editing}
+  onsave={submitEditor}
+/>
+
+<AlertDialog.Root bind:open={removeOpen}>
+  <AlertDialog.Confirm
+    onCloseAutoFocus={restoreFocus}
+    title={removeAction === "revert" ? "Revert local decision?" : "Delete mapping?"}
+    variant={removeAction === "revert" ? "primary" : "danger"}
+    confirmLabel={removeAction === "revert" ? "Revert" : "Delete"}
+    {busy}
+    error={removeError}
+    onconfirm={removeMapping}
+  >
+    {#if removeAction === "revert"}
+      <span class="block">Undo your local change to this mapping.</span>
+    {/if}
+    <span class="block wrap-anywhere border-l-2 border-border-strong pl-3 font-mono text-text-secondary">
+      {removeTarget?.canonicalStatement}
+    </span>
+  </AlertDialog.Confirm>
+</AlertDialog.Root>

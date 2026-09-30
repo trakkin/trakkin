@@ -70,29 +70,53 @@ async fn external_host_starts_and_stops_cleanly() {
     let mappings = request(&address, "GET", "/api/v1/mappings/state", None).await;
     assert_eq!(mappings.0, 200);
     assert_eq!(mappings.1["records"], "0");
+    assert_eq!(mappings.1["active"], "0");
     let page = request(&address, "GET", "/api/v1/mappings", None).await;
     assert_eq!(page.0, 200);
     assert_eq!(page.1["items"], json!([]));
     assert_eq!(page.1["fingerprint"], mappings.1["fingerprint"]);
-    let mutation = request(&address, "POST", "/api/v1/mappings/sources", None).await;
+    let mutation = request(&address, "POST", "/api/v1/mappings", None).await;
     assert_eq!(mutation.0, 400);
     assert_eq!(mutation.1["message"], "mapping request body is invalid");
+    let record = "example.identities://title/tt0133093 <=> example.registry://movie/603";
+    let saved = request(
+        &address,
+        "POST",
+        "/api/v1/mappings",
+        Some(json!({"expectedFingerprint": mappings.1["fingerprint"], "record": record})),
+    )
+    .await;
+    assert_eq!(saved.0, 200);
+    assert_eq!(saved.1["records"], "1");
+    assert_eq!(saved.1["active"], "1");
+    let page = request(&address, "GET", "/api/v1/mappings", None).await;
+    assert_eq!(page.0, 200);
+    assert_eq!(page.1["fingerprint"], saved.1["fingerprint"]);
+    assert_eq!(page.1["items"][0]["canonicalStatement"], record);
     let stale = request(
         &address,
         "POST",
-        "/api/v1/mappings/sources",
-        Some(json!({
-            "expectedFingerprint": "",
-            "displayName": "Fixture repository",
-            "url": "https://fixture.example/mappings.git",
-            "branch": "main",
-            "intervalMinutes": 60,
-            "enabled": true,
-        })),
+        "/api/v1/mappings",
+        Some(json!({"expectedFingerprint": mappings.1["fingerprint"], "record": record})),
     )
     .await;
     assert_eq!(stale.0, 409);
     assert_eq!(stale.1["code"], "mappings_changed");
+    assert_eq!(
+        request(
+            &address,
+            "GET",
+            "/api/v1/mappings/sources/local/export",
+            None
+        )
+        .await,
+        (200, Value::String(format!("{record}\n")))
+    );
+    let source_status = request(&address, "GET", "/api/v1/mappings/sources", None).await;
+    assert_eq!(
+        mapping_source(&source_status.1, "local")["cachedRecords"],
+        "1"
+    );
     let unavailable = request(
         &address,
         "POST",
@@ -121,10 +145,6 @@ async fn independent_instances_keep_private_mappings_and_keys_separate_across_re
 
     let first_directory = tempdir().unwrap();
     let second_directory = tempdir().unwrap();
-    let first_record = "example.identities://title/tt0133093 <=> example.registry://movie/603";
-    let second_record = "example.identities://title/tt0133093 <=> example.registry://movie/604";
-    std::fs::write(first_directory.path().join("mappings.trk"), first_record).unwrap();
-    std::fs::write(second_directory.path().join("mappings.trk"), second_record).unwrap();
     let first_address = available_address();
     let first = host_command(first_directory.path(), &first_address)
         .spawn()
@@ -150,6 +170,26 @@ async fn independent_instances_keep_private_mappings_and_keys_separate_across_re
                 & 0o777,
             0o600
         );
+    }
+
+    let first_record = "example.identities://title/tt0133093 <=> example.registry://movie/603";
+    let second_record = "example.identities://title/tt0133093 <=> example.registry://movie/604";
+    for (address, record) in [
+        (&first_address, first_record),
+        (&second_address, second_record),
+    ] {
+        let state = request(address, "GET", "/api/v1/mappings/state", None).await;
+        assert_eq!(state.0, 200);
+        assert_eq!(state.1["records"], "0");
+        let saved = request(
+            address,
+            "POST",
+            "/api/v1/mappings",
+            Some(json!({"expectedFingerprint": state.1["fingerprint"], "record": record})),
+        )
+        .await;
+        assert_eq!(saved.0, 200);
+        assert_eq!(saved.1["records"], "1");
     }
 
     let first_page = request(&first_address, "GET", "/api/v1/mappings", None).await;
@@ -208,11 +248,6 @@ async fn external_database_survives_host_process_kill_and_recovery() {
         .to_url_lossy()
         .to_string();
     let directory = tempdir().unwrap();
-    std::fs::write(
-        directory.path().join("mappings.trk"),
-        "example.identities://title/tt0133093 <=> example.registry://movie/603",
-    )
-    .unwrap();
     let address = available_address();
     let mut child = host_command(directory.path(), &address)
         .env("TRAKKIN_APP_DATABASE_URL", &database_url)
@@ -223,9 +258,21 @@ async fn external_database_survives_host_process_kill_and_recovery() {
         status = child.wait() => panic!("external host exited before readiness: {status:?}"),
     }
 
+    let state = request(&address, "GET", "/api/v1/mappings/state", None).await;
+    assert_eq!(state.0, 200);
+    let saved = request(
+        &address,
+        "POST",
+        "/api/v1/mappings",
+        Some(json!({
+            "expectedFingerprint": state.1["fingerprint"],
+            "record": "example.identities://title/tt0133093 <=> example.registry://movie/603"
+        })),
+    )
+    .await;
+    assert_eq!(saved.0, 200);
     let page = request(&address, "GET", "/api/v1/mappings", None).await;
     assert_eq!(page.0, 200);
-    assert_eq!(page.1["items"].as_array().unwrap().len(), 1);
     let key = std::fs::read(directory.path().join("master.key")).unwrap();
 
     child.start_kill().unwrap();
@@ -367,17 +414,36 @@ async fn user_managed_git_sources_fetch_without_a_browser_and_control_activation
     )
     .await;
     assert_eq!(disabled_refresh.0, 400);
+    let saved = request(
+        &address,
+        "POST",
+        "/api/v1/mappings",
+        Some(json!({"expectedFingerprint":disabled.1["fingerprint"], "record":record})),
+    )
+    .await;
+    assert_eq!(saved.0, 200);
+    assert_eq!(saved.1["records"], "1");
+    let sources = request(&address, "GET", "/api/v1/mappings/sources", None).await;
+    let local = mapping_source(&sources.1, "local");
+    assert_eq!(local["cachedRecords"], "1");
+    assert!(local["revision"].is_string());
+    let local_refresh = request(
+        &address,
+        "POST",
+        "/api/v1/mappings/sources/local/refresh",
+        Some(json!({"expectedFingerprint":saved.1["fingerprint"]})),
+    )
+    .await;
+    assert_eq!(local_refresh.0, 400);
     let removed = request(
         &address,
         "DELETE",
         &source_path,
-        Some(json!({"expectedFingerprint":disabled.1["fingerprint"]})),
+        Some(json!({"expectedFingerprint":saved.1["fingerprint"]})),
     )
     .await;
     assert_eq!(removed.0, 200);
-    let sources = request(&address, "GET", "/api/v1/mappings/sources", None).await;
-    let remaining = sources.1["sources"].as_array().unwrap();
-    assert!(remaining.iter().all(|source| source["id"] != source_id));
+    assert_eq!(removed.1["records"], "1");
     stop_host(child).await;
 }
 

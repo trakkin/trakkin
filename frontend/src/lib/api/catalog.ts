@@ -5,6 +5,11 @@ import { resolve } from "$app/paths";
 
 export type { Entry as CatalogEntry, Page as CatalogPage } from "$/lib/api/generated/client";
 
+export const itemReferences = (item: Api.Item) =>
+  [...item.addresses, ...item.alternates].flatMap((address) =>
+    address.kind === "reference" ? [address.reference] : [],
+  );
+
 export function catalogHref(connectionId: string, sourceId?: string) {
   const params = new URLSearchParams({ connection: connectionId });
   if (sourceId) params.set("source", sourceId);

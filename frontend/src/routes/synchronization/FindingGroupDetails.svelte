@@ -5,7 +5,9 @@ import { mappingHref } from "$/lib/api/mappings";
 import { PagedResults } from "$/lib/api/paged-results.svelte";
 import type { SourceDirectory } from "$/lib/api/source-directory";
 import ResultsFooter from "$/lib/components/ResultsFooter.svelte";
+import { isSimpleReference } from "$/lib/presentation/synchronization";
 import FindingItemActions from "$/routes/synchronization/FindingItemActions.svelte";
+import FindingMapping from "$/routes/synchronization/FindingMapping.svelte";
 import { resolve } from "$app/paths";
 import { Button } from "@trakkin/svelte";
 
@@ -19,6 +21,7 @@ type Props = {
 
 let { id, finding, directory, policy, onedit }: Props = $props();
 const results = new PagedResults<FindingItem, number>("Could not load affected items.");
+let mapping = $state<number>();
 const library = $derived(directory.sources.find(({ source }) => source.id === finding.sourceId));
 const libraryUrl = $derived(library && catalogHref(library.connection.id, library.source.id));
 const editPolicy = new Set<Finding["kind"]>([
@@ -41,7 +44,7 @@ $effect(() => {
   {#if finding.kind === "no_destination_match"}
     <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
       <p class="min-w-0 flex-[1_1_15rem] text-meta text-text-muted">
-        No mapping links these items to a title in the destination library. Check your mapping sources.
+        Match an item below to a title in the destination library, or check your mapping sources.
       </p>
       <Button
         size="sm"
@@ -63,7 +66,7 @@ $effect(() => {
     >
   {:else if finding.kind === "mapping_diagnostic"}
     <p class="text-meta text-text-muted">
-      Mappings contradict each other for these items. Approving a run can't override a conflict.
+      Fix the conflicting references in Mappings before you preview again. Approving a run can't override a conflict.
     </p>
     <Button
       size="sm"
@@ -93,15 +96,25 @@ $effect(() => {
           {@const mappingUrl =
             finding.kind === "no_destination_match" && item.reference ? mappingHref(item.reference) : undefined}
           {@const title = item.title || item.detail || item.reference || item.itemKey || "Untitled finding"}
-          <li class="py-2.5">
+          <li class="space-y-2 py-2.5">
             <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2.5">
               <p class="wrap-anywhere text-label font-medium">{title}</p>
               {#if libraryUrl || mappingUrl}
-                <FindingItemActions
-                  {libraryUrl}
-                  {mappingUrl}
-                  {title}
-                />
+                <div class="col-start-2 flex items-center gap-1">
+                  {#if mappingUrl && item.reference && isSimpleReference(item.reference)}
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      aria-expanded={mapping === item.position}
+                      onclick={() => (mapping = mapping === item.position ? undefined : item.position)}>Map item</Button
+                    >
+                  {/if}
+                  <FindingItemActions
+                    {libraryUrl}
+                    {mappingUrl}
+                    {title}
+                  />
+                </div>
               {/if}
               {#if item.detail && item.detail !== title}
                 <p class="col-span-full wrap-anywhere text-meta text-text-muted">{item.detail}</p>
@@ -109,6 +122,16 @@ $effect(() => {
                 <p class="col-span-full wrap-anywhere font-mono text-meta text-text-muted">{item.reference}</p>
               {/if}
             </div>
+            {#if mapping === item.position && item.reference}
+              <FindingMapping
+                reference={item.reference}
+                sourceId={finding.sourceId}
+                title={item.title}
+                {directory}
+                destinations={policy?.draft.request.destinations}
+                onclose={() => (mapping = undefined)}
+              />
+            {/if}
           </li>
         {/each}
       </ul>

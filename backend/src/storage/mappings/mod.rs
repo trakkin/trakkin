@@ -13,7 +13,7 @@ mod updates;
 pub use resolution::ContentMappings;
 pub use updates::MappingUpdates;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgConnection, PgPool, Postgres, Transaction};
@@ -34,7 +34,6 @@ const FORMAT: &str = "trakkin:mappings:v1";
 pub struct MappingStore {
     pool: PgPool,
     git: GitCache,
-    local: PathBuf,
 }
 
 #[derive(serde::Serialize, FromRow)]
@@ -50,11 +49,10 @@ struct SourceConfiguration {
 }
 
 impl MappingStore {
-    pub async fn open(pool: PgPool, data_directory: &Path) -> Result<Self, ApplicationError> {
+    pub async fn open(pool: PgPool, repositories: &Path) -> Result<Self, ApplicationError> {
         let store = Self {
             pool,
-            git: GitCache::open(data_directory.join("mapping-repositories")).await?,
-            local: data_directory.join("mappings.trk"),
+            git: GitCache::open(repositories.to_owned()).await?,
         };
         let current: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM mapping_evaluation WHERE evaluator = $1)",
@@ -70,7 +68,6 @@ impl MappingStore {
             }
             store.commit_write(transaction).await?;
         }
-        store.refresh_local().await?;
         Ok(store)
     }
 

@@ -31,10 +31,11 @@ pub(super) async fn snapshot(
 ) -> Result<MappingStateSnapshot, ApplicationError> {
     let fingerprint =
         sha256(&serde_json::to_vec(&(super::FORMAT, configuration)).map_err(json_error)?);
-    let (records, evaluation_revision): (i64, String) = sqlx::query_as(
+    let (records, rejected, evaluation_revision): (i64, i64, String) = sqlx::query_as(
         r#"
 SELECT
     (SELECT count(*) FROM mapping_claims) AS records,
+    (SELECT count(*) FROM mapping_claims WHERE rejected) AS rejected,
     revision
 FROM mapping_evaluation
 "#,
@@ -46,6 +47,8 @@ FROM mapping_evaluation
         fingerprint,
         evaluation_revision,
         records: records as u64,
+        active: (records - rejected) as u64,
+        rejected: rejected as u64,
     })
 }
 
@@ -54,18 +57,24 @@ async fn select_claims(
     ids: &[String],
 ) -> Result<(), ApplicationError> {
     sqlx::query(
-        "INSERT INTO mapping_claims (claim_id, source_id)
-SELECT DISTINCT ON (origin.claim_id) origin.claim_id, origin.source_id
+        "INSERT INTO mapping_claims (claim_id, source_id, rejected)
+SELECT DISTINCT ON (origin.claim_id)
+    origin.claim_id, origin.source_id, origin.rejected
 FROM mapping_origins origin
 JOIN mapping_sources source ON source.id = origin.source_id
 WHERE origin.claim_id = ANY($1) AND source.enabled
 ORDER BY
     origin.claim_id,
-    source.priority,
-    source.id
-ON CONFLICT (
-    claim_id) DO UPDATE SET source_id = excluded.source_id
-WHERE mapping_claims.source_id <> excluded.source_id
+    origin.blocked DESC,
+    source.priority, source.id ON CONFLICT (
+    claim_id
+) DO UPDATE SET
+    source_id
+    = excluded.source_id,
+    rejected
+    = excluded.rejected
+WHERE mapping_claims.source_id IS DISTINCT FROM excluded.source_id
+OR mapping_claims.rejected IS DISTINCT FROM excluded.rejected
 ",
     )
     .bind(ids)
@@ -143,7 +152,7 @@ pub(super) async fn semantic_revision(
                 coalesce(
                     string_agg(
                         jsonb_build_array(
-                            source_id, claim_id, semantic_revision
+                            source_id, claim_id, semantic_revision, rejected
                         )::text,
                         chr(10) ORDER BY
                             claim_id COLLATE \"C\", source_id COLLATE \"C\"

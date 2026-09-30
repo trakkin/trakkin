@@ -1,15 +1,15 @@
 import type { MappingResult } from "$/lib/api/generated/client";
 import { claim, corrected, fingerprint, original, state } from "$tests/e2e/mappings/fixtures";
-import { fallback, json, mappingSource, mockApi } from "$tests/support/api";
+import { fallback, json, localMappingSource, mockApi } from "$tests/support/api";
 import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
 
 test("filters combine source, relationship and text", async ({ page }) => {
   const requests: URL[] = [];
-  const items = [claim("known", original), claim("unmatched", corrected)];
+  const items = [claim("known", original, ["local"]), claim("unmatched", corrected, ["local"])];
   await mockApi(page, async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/v1/mappings/state") return json(route, state(items));
-    if (url.pathname === "/api/v1/mappings/sources") return json(route, { fingerprint, sources: [mappingSource] });
+    if (url.pathname === "/api/v1/mappings/sources") return json(route, { fingerprint, sources: [localMappingSource] });
     if (url.pathname === "/api/v1/mappings") {
       requests.push(url);
       return json(route, { fingerprint, items });
@@ -19,27 +19,27 @@ test("filters combine source, relationship and text", async ({ page }) => {
   await page.goto("/mappings");
   const search = page.getByRole("textbox", { name: "Search mappings" });
   for (const [field, value] of [
-    ["Source", "Community mappings"],
+    ["Source", "Local changes"],
     ["Relationship", "Equivalence"],
   ]) {
     await page.getByRole("button", { name: field, exact: true }).click();
     await page.getByRole("option", { name: value, exact: true }).click();
   }
   await expect.poll(() => requests.at(-1)?.searchParams.get("operator")).toBe("equivalence");
-  expect(requests.at(-1)?.searchParams.get("source")).toBe("community");
+  expect(requests.at(-1)?.searchParams.get("source")).toBe("local");
   await search.fill("Matrix & notes");
   await expect.poll(() => requests.at(-1)?.searchParams.get("search")).toBe("Matrix & notes");
   await page.reload();
   await expect(search).toHaveValue("Matrix & notes");
   await page.getByRole("button", { name: "Clear search" }).click();
-  await expect(page).toHaveURL(/\/mappings\?source=community&operator=equivalence$/);
+  await expect(page).toHaveURL(/\/mappings\?source=local&operator=equivalence$/);
   await expectNoHorizontalOverflow(page);
 });
 
-test("mapping records show where they come from and which source was selected", async ({ page }) => {
+test("mapping records show authored validity and selected origins without runtime outcomes", async ({ page }) => {
   const effective = { ...claim("effective", original), selectedSource: "community" };
-  const shadowed = { ...claim("shadowed", corrected, ["community", "regional"]), selectedSource: "regional" };
-  const partial = claim("partial", "[a://1,a://2] <=> [b://1,b://2]", ["regional"]);
+  const shadowed = { ...claim("shadowed", corrected, ["local"]), selectedSource: "local" };
+  const partial = claim("partial", "[a://1,a://2] <=> [b://1,b://2]", ["local"]);
   const items = [effective, shadowed, partial];
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -48,58 +48,65 @@ test("mapping records show where they come from and which source was selected", 
     if (path === "/api/v1/mappings/sources")
       return json(route, {
         fingerprint,
-        sources: [mappingSource, { ...mappingSource, id: "regional", displayName: "Regional mappings", priority: 1 }],
+        sources: [
+          { ...localMappingSource, id: "community", displayName: "Community mappings", kind: "git", priority: 0 },
+          { ...localMappingSource, priority: 1 },
+        ],
       });
     return fallback(route);
   });
   await page.goto("/mappings");
   const rows = page.getByRole("list", { name: "Mapping claims" }).getByRole("listitem");
+  await expect(rows.nth(1).getByText("Valid", { exact: true })).toBeVisible();
+  await expect(rows.nth(2).getByText("Valid", { exact: true })).toBeVisible();
   await rows.nth(1).locator("summary").click();
   await expect(rows.nth(1).getByText("Selected source", { exact: true })).toBeVisible();
-  await expect(rows.nth(1).getByText("Community mappings, Regional mappings", { exact: true })).toBeVisible();
+
+  await expect(page.getByRole("region", { name: "Local overrides" })).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
 });
 
-test("mapping views navigate to the pages of a source and preserve other filters", async ({ page }) => {
-  const first = claim("first", corrected);
-  const second = claim("second", "a://1 <=> b://1");
+test("mapping views navigate to paginated local changes and preserve other filters", async ({ page }) => {
+  const local = claim("local-one", corrected, ["local"]);
+  const second = claim("local-two", "a://1 <=> b://1", ["local"]);
   const requests: URL[] = [];
   await mockApi(page, async (route) => {
     const url = new URL(route.request().url());
-    if (url.pathname === "/api/v1/mappings/state") return json(route, state([first, second]));
+    if (url.pathname === "/api/v1/mappings/state") return json(route, state([local, second]));
     if (url.pathname === "/api/v1/mappings") {
       requests.push(url);
       return json(route, {
         fingerprint,
-        items: [url.searchParams.has("cursor") ? second : first],
+        items: [url.searchParams.has("cursor") ? second : local],
         nextCursor: url.searchParams.has("cursor") ? null : "next",
       });
     }
     return fallback(route);
   });
   await page.goto("/mappings/sources");
-  await page.getByRole("link", { name: "Community mappings", exact: true }).click();
-  await expect(page).toHaveURL(/\/mappings\?source=community$/);
+  await page.getByRole("button", { name: "Actions for Local", exact: true }).click();
+  await page.getByRole("menuitem", { name: "View local changes", exact: true }).click();
+  await expect(page).toHaveURL(/\/mappings\?source=local$/);
   await expect(
     page.getByRole("navigation", { name: "Mapping views" }).getByRole("link", { name: "Records", exact: true }),
   ).toHaveAttribute("aria-current", "page");
   await expect(page.getByText(corrected, { exact: true })).toBeVisible();
-  expect(requests.at(-1)?.searchParams.get("source")).toBe("community");
+  expect(requests.at(-1)?.searchParams.get("source")).toBe("local");
   await page.getByRole("button", { name: "Next page", exact: true }).click();
   await expect(page.getByText(second.canonicalStatement, { exact: true })).toBeVisible();
-  expect(requests.at(-1)?.searchParams.get("source")).toBe("community");
+  expect(requests.at(-1)?.searchParams.get("source")).toBe("local");
   expect(requests.at(-1)?.searchParams.get("cursor")).toBe("next");
-  await page.goto("/mappings?source=community&endpoint=a%3A%2F%2F1");
+  await page.goto("/mappings?source=local&endpoint=a%3A%2F%2F1");
   await page.getByRole("button", { name: "Source", exact: true }).click();
   await page.getByRole("option", { name: "All sources", exact: true }).click();
   await expect(page).toHaveURL(/\/mappings\?endpoint=a%3A%2F%2F1$/);
   await expect.poll(() => requests.at(-1)?.searchParams.has("source")).toBe(false);
   expect(requests.at(-1)?.searchParams.get("endpoint")).toBe("a://1");
-  await page.goto("/mappings?source=community&endpoint=a%3A%2F%2F1");
+  await page.goto("/mappings?source=local&endpoint=a%3A%2F%2F1");
   await page.getByRole("button", { name: "Remove reference a://1", exact: true }).click();
-  await expect(page).toHaveURL(/\/mappings\?source=community$/);
+  await expect(page).toHaveURL(/\/mappings\?source=local$/);
   await expect.poll(() => requests.at(-1)?.searchParams.has("endpoint")).toBe(false);
-  expect(requests.at(-1)?.searchParams.get("source")).toBe("community");
+  expect(requests.at(-1)?.searchParams.get("source")).toBe("local");
   await page
     .getByRole("navigation", { name: "Mapping views" })
     .getByRole("link", { name: "Sources", exact: true })
@@ -110,7 +117,7 @@ test("mapping views navigate to the pages of a source and preserve other filters
   await expectNoHorizontalOverflow(page);
 });
 
-test("claims remain searchable and paginated", async ({ page }) => {
+test("claims remain searchable and paginated with visible decisions", async ({ page }) => {
   const queries: URL[] = [];
   await mockApi(page, async (route) => {
     const url = new URL(route.request().url());
@@ -129,6 +136,8 @@ test("claims remain searchable and paginated", async ({ page }) => {
   await page.goto("/mappings");
   const list = page.getByRole("list", { name: "Mapping claims" });
   await expect(list).toContainText("movie/603");
+  await expect(page.getByRole("button", { name: "New mapping", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Delete mapping" })).toHaveCount(0);
   await expect(list.getByText("Claim ID", { exact: true })).not.toBeVisible();
   await list.locator("summary").click();
   await expect(list.getByText("Claim ID", { exact: true })).toBeVisible();
@@ -143,9 +152,11 @@ test("claims remain searchable and paginated", async ({ page }) => {
   await expectNoHorizontalOverflow(page);
 });
 
-test("mapping rows show annotations and keep technical details out of the main scan", async ({ page }) => {
+test("mapping rows distinguish decisions and keep technical details out of the main scan", async ({ page }) => {
   const items: MappingResult[] = [
-    claim("a".repeat(64), original, ["community", "mirror"], ["#@note Verified against both catalogs"]),
+    {
+      ...claim("a".repeat(64), original, ["local", "mirror"], ["#@note Verified against both catalogs"]),
+    },
     claim("b".repeat(64), corrected, ["mirror"]),
     claim(
       "c".repeat(64),
@@ -153,6 +164,11 @@ test("mapping rows show annotations and keep technical details out of the main s
       ["mirror"],
       ["#@note Episode boundaries need review"],
     ),
+    {
+      ...claim("d".repeat(64), "example.identities://title/tt0234215 <=> example.registry://movie/604", ["local"]),
+      rejected: true,
+      metadata: ["#@note Different editions; keep separate"],
+    },
   ];
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -162,12 +178,15 @@ test("mapping rows show annotations and keep technical details out of the main s
       return json(route, {
         fingerprint,
         sources: [
-          mappingSource,
+          localMappingSource,
           {
-            ...mappingSource,
+            ...localMappingSource,
             id: "mirror",
+            kind: "git",
             displayName: "Community review and alternate editions",
             url: "https://example.com/mappings.git",
+            branch: "main",
+            intervalMinutes: 60,
           },
         ],
       });
@@ -176,14 +195,28 @@ test("mapping rows show annotations and keep technical details out of the main s
   });
   await page.goto("/mappings");
   const rows = page.getByRole("list", { name: "Mapping claims" }).getByRole("listitem");
-  await expect(rows).toHaveCount(3);
+  await expect(rows).toHaveCount(4);
   await expect(rows.nth(0)).toContainText("Verified against both catalogs");
+  await expect(rows.nth(1)).toContainText("Valid");
   await expect(rows.nth(2)).toContainText("Episode boundaries need review");
+  await expect(rows.nth(3)).toContainText("Excluded");
   await expect(rows.nth(0).getByText("a".repeat(64), { exact: true })).not.toBeVisible();
   await expectNoHorizontalOverflow(page);
   await rows.nth(0).locator("summary").click();
   await expect(rows.nth(0).getByText("a".repeat(64), { exact: true })).toBeVisible();
   await expectNoHorizontalOverflow(page);
+  await rows.nth(0).locator("summary").click();
+  const remove = rows.nth(3).getByRole("button", { name: "Delete mapping", exact: true });
+  await remove.click();
+  const confirmation = page.getByRole("alertdialog", { name: "Delete mapping?" });
+  await expect(confirmation).toBeVisible();
+  await expect(confirmation).toHaveAccessibleDescription(items[3].canonicalStatement);
+  await expect(confirmation).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(confirmation.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(confirmation).toHaveCount(0);
+  await expect(remove).toBeFocused();
 });
 
 test("record changes discard stale queries and reload status", async ({ page }) => {
@@ -213,7 +246,7 @@ test("the corpus includes off-catalog hierarchies and catalog membership is an o
   await mockApi(page, async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/v1/mappings/state") return json(route, state(items));
-    if (url.pathname === "/api/v1/mappings/sources") return json(route, { fingerprint, sources: [mappingSource] });
+    if (url.pathname === "/api/v1/mappings/sources") return json(route, { fingerprint, sources: [localMappingSource] });
     if (url.pathname === "/api/v1/mappings") {
       const filtered = url.searchParams.get("catalogOnly") === "true";
       filters.push(filtered);
@@ -229,6 +262,7 @@ test("the corpus includes off-catalog hierarchies and catalog membership is an o
   const rows = page.getByRole("list", { name: "Mapping claims" }).getByRole("listitem");
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0)).toContainText("In catalog");
+  await expect(rows.nth(1)).toContainText("Valid");
   await expect(rows.nth(1)).not.toContainText("In catalog");
   const filter = page.getByRole("switch", { name: "In catalog", exact: true });
   await expect(filter).not.toBeChecked();
@@ -242,13 +276,17 @@ test("the corpus includes off-catalog hierarchies and catalog membership is an o
   await expectNoHorizontalOverflow(page);
 });
 
-test("catalog refresh reloads indicators at the same corpus revision", async ({ page }) => {
-  const item = claim("item", original);
+test("catalog refresh reloads indicators and preserves drafts at the same corpus revision", async ({ page }) => {
+  const item = claim("item", original, ["local"]);
   let inCatalog = false;
+  const reload = Promise.withResolvers<void>();
   await mockApi(page, async (route) => {
     const url = new URL(route.request().url());
-    if (url.pathname === "/api/v1/mappings/state") return json(route, state([item]));
-    if (url.pathname === "/api/v1/mappings/sources") return json(route, { fingerprint, sources: [mappingSource] });
+    if (url.pathname === "/api/v1/mappings/state") {
+      if (inCatalog) await reload.promise;
+      return json(route, state([item]));
+    }
+    if (url.pathname === "/api/v1/mappings/sources") return json(route, { fingerprint, sources: [localMappingSource] });
     if (url.pathname === "/api/v1/mappings")
       return json(route, { fingerprint, items: [{ ...item, inCatalog }], nextCursor: null });
     return fallback(route);
@@ -258,7 +296,13 @@ test("catalog refresh reloads indicators at the same corpus revision", async ({ 
   await expect(row).not.toContainText("In catalog");
   inCatalog = true;
   await page.getByRole("button", { name: "Refresh mappings", exact: true }).click();
-  await expect(row).toContainText("In catalog");
+  await page.getByRole("button", { name: "Edit mapping", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit mapping", exact: true });
+  const editor = dialog.getByRole("textbox", { name: "Mapping DSL", exact: true });
+  await editor.fill(corrected);
+  reload.resolve();
+  await expect(page.getByRole("list", { name: "Mapping claims", includeHidden: true })).toContainText("In catalog");
+  await expect(editor).toHaveValue(corrected);
 });
 
 test("search cancels the pending continuation for the previous mapping query", async ({ page }) => {
@@ -302,7 +346,7 @@ test("a catalog-filter cursor conflict restarts its query even when the corpus r
   await mockApi(page, async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/v1/mappings/state") return json(route, state([first, fresh]));
-    if (url.pathname === "/api/v1/mappings/sources") return json(route, { fingerprint, sources: [mappingSource] });
+    if (url.pathname === "/api/v1/mappings/sources") return json(route, { fingerprint, sources: [localMappingSource] });
     if (url.pathname === "/api/v1/mappings") {
       expect(url.searchParams.get("catalogOnly")).toBe("true");
       if (url.searchParams.has("cursor")) {

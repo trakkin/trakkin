@@ -5,20 +5,22 @@ mod mappings;
 
 use std::sync::Arc;
 
-use mappings::{add_git_source, mapping_query, mapping_source, save_local};
+use mappings::{add_git_source, mapping_query, mapping_source};
 use tokio::process::Command;
 use trakkin::{
-    models::mappings::{QueryMappings, TargetMappingSource},
+    models::mappings::{
+        DecideMapping, QueryMappings, SaveMapping, TargetMapping, TargetMappingSource,
+    },
     storage::mappings::{MappingStore, MappingUpdates},
 };
 use trakkin_fixtures::git::GitServer;
 
 #[tokio::test]
-async fn third_party_axes_accept_an_own_denial_and_independent_removal() {
+async fn third_party_axes_accept_a_local_veto_and_independent_removal() {
     let directory = tempfile::tempdir().unwrap();
     let database = mappings::isolated_database(directory.path()).await;
     let store = Arc::new(
-        MappingStore::open(database.pool(), directory.path())
+        MappingStore::open(database.pool(), &directory.path().join("mappings"))
             .await
             .unwrap(),
     );
@@ -53,32 +55,40 @@ async fn third_party_axes_accept_an_own_denial_and_independent_removal() {
     let claim = &page.items[0];
     assert!(claim.canonical_statement.contains("pick(pick=1..3)"));
     assert_eq!(claim.selected_source.as_ref(), Some(&source.id));
-    let denial = claim.canonical_statement.replace("<=>", "!<=>");
-    save_local(
-        &store,
-        directory.path(),
-        &format!("# Different works\n{denial}"),
-    )
-    .await;
-    let denied = store.state().await.unwrap();
-    assert_eq!(denied.records, 2);
+    let veto = store
+        .decide(DecideMapping {
+            expected_fingerprint: page.fingerprint,
+            claim_id: claim.claim_id.clone(),
+            rejected: true,
+        })
+        .await
+        .unwrap();
+    assert_eq!(veto.rejected, 1);
+    let reverted = store
+        .revert(TargetMapping {
+            expected_fingerprint: veto.fingerprint,
+            claim_id: claim.claim_id.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(reverted.active, 1);
     store
         .delete_source(TargetMappingSource {
-            expected_fingerprint: denied.fingerprint,
+            expected_fingerprint: reverted.fingerprint,
             id: source.id,
         })
         .await
         .unwrap();
-    assert_eq!(store.state().await.unwrap().records, 1);
+    assert_eq!(store.state().await.unwrap().records, 0);
     database.shutdown().await.unwrap();
 }
 
 #[tokio::test]
-async fn removing_and_restoring_a_source_preserves_own_mappings() {
+async fn removing_and_restoring_a_source_preserves_local_mappings() {
     let directory = tempfile::tempdir().unwrap();
     let database = mappings::isolated_database(directory.path()).await;
     let store = Arc::new(
-        MappingStore::open(database.pool(), directory.path())
+        MappingStore::open(database.pool(), &directory.path().join("mappings"))
             .await
             .unwrap(),
     );
@@ -92,12 +102,14 @@ fixture.a://item/2 => fixture.b://item/2
 fixture.a://item/3 !<=> fixture.b://item/3",
         )
         .await;
-    save_local(
-        &store,
-        directory.path(),
-        "fixture.e://item/1 <=> fixture.f://item/1",
-    )
-    .await;
+    store
+        .save(SaveMapping {
+            expected_fingerprint: store.state().await.unwrap().fingerprint,
+            record: "fixture.e://item/1 <=> fixture.f://item/1".into(),
+            replaces: None,
+        })
+        .await
+        .unwrap();
     let local = store.query(mapping_query()).await.unwrap().items;
     let endpoint = |key: &str| QueryMappings {
         endpoint: Some(key.into()),
@@ -110,7 +122,7 @@ fixture.a://item/3 !<=> fixture.b://item/3",
     let mut now = time::OffsetDateTime::now_utc() + time::Duration::seconds(1);
     updates.poll_due(now).await.unwrap();
     let state = store.state().await.unwrap();
-    assert_eq!(state.records, 4);
+    assert_eq!((state.records, state.rejected), (4, 1));
     let page = store.query(secondary.clone()).await.unwrap();
     assert_eq!(page.items[0].selected_source.as_ref(), Some(&source));
 
@@ -124,7 +136,7 @@ fixture.c://item/1 <=> fixture.d://item/1",
     now += time::Duration::seconds(61);
     updates.poll_due(now).await.unwrap();
     let state = store.state().await.unwrap();
-    assert_eq!(state.records, 4);
+    assert_eq!((state.records, state.rejected), (4, 0));
     assert!(store.query(secondary).await.unwrap().items.is_empty());
     assert_eq!(
         store.query(replacement.clone()).await.unwrap().items.len(),

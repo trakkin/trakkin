@@ -1,26 +1,29 @@
 use axum::{
     Json, Router,
     extract::{
-        Path, Query, State,
+        DefaultBodyLimit, Path, Query, State,
         rejection::{JsonRejection, QueryRejection},
     },
-    routing::{get, post, put},
+    http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE},
+    response::{IntoResponse, Response},
+    routing::{delete, get, post, put},
 };
 
 use crate::{
     error::ApplicationError,
     http::{
         dto::mappings::{
-            ExpectedFingerprintRequest, MappingPage, MappingQueryParameters, MappingSourceResponse,
-            MappingSourcesResponse, MappingStateResponse, OrderMappingSources,
-            SaveMappingSourceRequest, SetMappingSourceEnabledRequest,
+            DecideMappingRequest, ExpectedFingerprintRequest, MappingPage, MappingQueryParameters,
+            MappingSourceResponse, MappingSourcesResponse, MappingStateResponse,
+            OrderMappingSources, SaveMapping, SaveMappingSourceRequest,
+            SetMappingSourceEnabledRequest,
         },
         error::{ErrorResponse, HttpError},
         state::HttpState,
     },
     models::mappings::{
-        MappingStateSnapshot, QueryMappings, SaveMappingSource, SetMappingSourceEnabled,
-        TargetMappingSource,
+        DecideMapping, MappingStateSnapshot, QueryMappings, SaveMappingSource,
+        SetMappingSourceEnabled, TargetMapping, TargetMappingSource,
     },
 };
 
@@ -32,13 +35,20 @@ type StateResult = Result<Json<MappingStateResponse>, HttpError>;
 
 pub(super) fn router() -> Router<HttpState> {
     Router::new()
-        .route("/api/v1/mappings", get(query_mappings))
+        .route("/api/v1/mappings", get(query_mappings).post(save_mapping))
         .route("/api/v1/mappings/state", get(mapping_state))
         .route(
             "/api/v1/mappings/sources",
             get(mapping_sources).post(create_mapping_source),
         )
+        .route("/api/v1/mappings/{claim_id}", delete(delete_mapping))
+        .route("/api/v1/mappings/{claim_id}/decision", post(decide_mapping))
+        .route("/api/v1/mappings/{claim_id}/revert", post(revert_mapping))
         .route("/api/v1/mappings/sources/order", put(order_mapping_sources))
+        .route(
+            "/api/v1/mappings/sources/local/export",
+            get(export_local_mappings),
+        )
         .route(
             "/api/v1/mappings/sources/{source_id}",
             put(update_mapping_source).delete(delete_mapping_source),
@@ -51,6 +61,7 @@ pub(super) fn router() -> Router<HttpState> {
             "/api/v1/mappings/sources/{source_id}/refresh",
             post(refresh_mapping_source),
         )
+        .layer(DefaultBodyLimit::max(3 * 1024 * 1024))
 }
 
 fn state_response(result: Result<MappingStateSnapshot, ApplicationError>) -> StateResult {
@@ -69,7 +80,8 @@ fn invalid_query(_: QueryRejection) -> HttpError {
     get, path = "/api/v1/mappings/state",
     tag = "mappings",
     summary = "Get the mapping fingerprint",
-    description = "Pass `fingerprint` as `expectedFingerprint` when editing mapping sources.",
+    description = "Pass `fingerprint` as `expectedFingerprint` when editing mappings or their sources. \
+        If a change conflicts, reload the affected records before trying again.",
     responses(
         (status = 200, description = "The current fingerprint and record counts.", body = MappingStateResponse),
         (status = 500, description = "Trakkin could not read the stored mappings.", body = ErrorResponse)
@@ -113,6 +125,8 @@ pub(super) async fn query_mappings(
             expected_fingerprint: parameters.expected_fingerprint,
             source: parameters.source,
             search: parameters.search,
+            canonical_statement: parameters.canonical_statement,
+            claim_id: parameters.claim_id,
             operator: parameters.operator.map(Into::into),
             endpoint: parameters.endpoint,
             catalog_only: parameters.catalog_only,
@@ -124,16 +138,138 @@ pub(super) async fn query_mappings(
 }
 
 #[utoipa::path(
+    post, path = "/api/v1/mappings",
+    tag = "mappings",
+    summary = "Save local mappings",
+    description = "Submit one or more records in a single document. If any record fails validation, \
+        none are saved. To replace a claim, supply `replaces` with exactly one record.",
+    request_body = SaveMapping,
+    responses(
+        (status = 200, description = "Mapping counts and the new fingerprint.", body = MappingStateResponse),
+        (status = 400, description = "The document or replacement is invalid.", body = ErrorResponse),
+        (status = 409, description = STALE_FINGERPRINT, body = ErrorResponse)
+    )
+)]
+pub(super) async fn save_mapping(
+    State(state): State<HttpState>,
+    body: JsonBody<SaveMapping>,
+) -> StateResult {
+    let Json(body) = body.map_err(invalid_body)?;
+    state_response(state.application.mappings.save(body.into()).await)
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/mappings/{claim_id}/decision",
+    tag = "mappings",
+    summary = "Reject or reinstate a mapping",
+    description = "Rejecting a claim adds a local exclusion. Reinstating it removes the exclusion and \
+        restores any local record it displaced. Edit an authored negative assertion instead of \
+        reinstating it.",
+    params(("claim_id" = String, Path, description = "Claim ID from a mapping search result.")),
+    request_body = DecideMappingRequest,
+    responses(
+        (status = 200, description = "The mapping state after the decision.", body = MappingStateResponse),
+        (
+            status = 400,
+            description = "The claim does not exist or the decision cannot be applied.",
+            body = ErrorResponse
+        ),
+        (status = 409, description = STALE_FINGERPRINT, body = ErrorResponse)
+    )
+)]
+pub(super) async fn decide_mapping(
+    State(state): State<HttpState>,
+    Path(claim_id): Path<String>,
+    body: JsonBody<DecideMappingRequest>,
+) -> StateResult {
+    let Json(body) = body.map_err(invalid_body)?;
+    state_response(
+        state
+            .application
+            .mappings
+            .decide(DecideMapping {
+                expected_fingerprint: body.expected_fingerprint,
+                claim_id,
+                rejected: body.rejected,
+            })
+            .await,
+    )
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/mappings/{claim_id}/revert",
+    tag = "mappings",
+    summary = "Revert a local mapping change",
+    description = "If a local exclusion replaced an authored record, this restores that record. \
+        Otherwise it removes the local override.",
+    params(("claim_id" = String, Path, description = "Claim ID from a mapping search result.")),
+    request_body = ExpectedFingerprintRequest,
+    responses(
+        (status = 200, description = "The mapping state after the revert.", body = MappingStateResponse),
+        (status = 400, description = "There is no local change to revert.", body = ErrorResponse),
+        (status = 409, description = STALE_FINGERPRINT, body = ErrorResponse)
+    )
+)]
+pub(super) async fn revert_mapping(
+    State(state): State<HttpState>,
+    Path(claim_id): Path<String>,
+    body: JsonBody<ExpectedFingerprintRequest>,
+) -> StateResult {
+    let Json(body) = body.map_err(invalid_body)?;
+    state_response(
+        state
+            .application
+            .mappings
+            .revert(TargetMapping {
+                expected_fingerprint: body.expected_fingerprint,
+                claim_id,
+            })
+            .await,
+    )
+}
+
+#[utoipa::path(
+    delete, path = "/api/v1/mappings/{claim_id}",
+    tag = "mappings",
+    summary = "Delete a local mapping",
+    description = "Removes the local record for this claim. A copy from another enabled source can \
+        become visible again.",
+    params(("claim_id" = String, Path, description = "Claim ID from a mapping search result.")),
+    request_body = ExpectedFingerprintRequest,
+    responses(
+        (status = 200, description = "The mapping state after deletion.", body = MappingStateResponse),
+        (status = 400, description = "The claim has no local record.", body = ErrorResponse),
+        (status = 409, description = STALE_FINGERPRINT, body = ErrorResponse)
+    )
+)]
+pub(super) async fn delete_mapping(
+    State(state): State<HttpState>,
+    Path(claim_id): Path<String>,
+    body: JsonBody<ExpectedFingerprintRequest>,
+) -> StateResult {
+    let Json(body) = body.map_err(invalid_body)?;
+    state_response(
+        state
+            .application
+            .mappings
+            .delete(TargetMapping {
+                expected_fingerprint: body.expected_fingerprint,
+                claim_id,
+            })
+            .await,
+    )
+}
+
+#[utoipa::path(
     get, path = "/api/v1/mappings/sources",
     tag = "mappings",
     summary = "List mapping sources",
-    description = "Sources appear in priority order. The file `mappings.trk` in the data directory comes \
-        before all of them. Check `revision` and `lastError` to distinguish a successful import from a \
-        failed refresh.",
+    description = "Sources appear in priority order. Check `revision` and `lastError` to distinguish a \
+        successful import from a failed refresh.",
     responses(
         (
             status = 200,
-            description = "Git sources with their shared fingerprint.",
+            description = "Local and Git sources with their shared fingerprint.",
             body = MappingSourcesResponse
         ),
         (status = 500, description = "Trakkin could not read the stored mappings.", body = ErrorResponse)
@@ -153,6 +289,32 @@ pub(super) async fn mapping_sources(
         fingerprint: snapshot.fingerprint,
         sources,
     }))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/mappings/sources/local/export",
+    tag = "mappings",
+    summary = "Export local mappings",
+    description = "Downloads authored records in claim ID order. Local exclusions and records fetched \
+        from Git are omitted.",
+    responses(
+        (status = 200, description = "A plain-text mapping document.", body = String, content_type = "text/plain"),
+        (status = 500, description = "Trakkin could not read the stored mappings.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn export_local_mappings(
+    State(state): State<HttpState>,
+) -> Result<Response, HttpError> {
+    let document = state.application.mappings.export_local().await?;
+    Ok((
+        [
+            (CONTENT_TYPE, "text/plain; charset=utf-8"),
+            (CONTENT_DISPOSITION, "attachment; filename=\"local.trk\""),
+            (CACHE_CONTROL, "no-store"),
+        ],
+        document,
+    )
+        .into_response())
 }
 
 fn source_command(id: Option<String>, body: SaveMappingSourceRequest) -> SaveMappingSource {
@@ -214,7 +376,7 @@ pub(super) async fn create_mapping_source(
         (status = 200, description = "The mapping state after saving the settings.", body = MappingStateResponse),
         (
             status = 400,
-            description = "The source does not exist or its settings are invalid.",
+            description = "The source is not a Git source or its settings are invalid.",
             body = ErrorResponse
         ),
         (status = 409, description = STALE_FINGERPRINT, body = ErrorResponse)
@@ -244,7 +406,7 @@ pub(super) async fn update_mapping_source(
     request_body = ExpectedFingerprintRequest,
     responses(
         (status = 200, description = "The mapping state without this source.", body = MappingStateResponse),
-        (status = 400, description = "The source does not exist.", body = ErrorResponse),
+        (status = 400, description = "The source is unknown or local.", body = ErrorResponse),
         (status = 409, description = STALE_FINGERPRINT, body = ErrorResponse)
     )
 )]
@@ -303,8 +465,8 @@ pub(super) async fn set_mapping_source_enabled(
     put, path = "/api/v1/mappings/sources/order",
     tag = "mappings",
     summary = "Set mapping source priority",
-    description = "List every source ID exactly once, including disabled sources. The first ID \
-        has the highest priority.",
+    description = "List every source ID exactly once, including disabled sources and `local`. The first \
+        ID has the highest priority.",
     request_body = OrderMappingSources,
     responses(
         (status = 200, description = "The mapping state after reordering.", body = MappingStateResponse),
@@ -334,7 +496,7 @@ pub(super) async fn order_mapping_sources(
     request_body = ExpectedFingerprintRequest,
     responses(
         (status = 200, description = "The mapping state when the check was scheduled.", body = MappingStateResponse),
-        (status = 400, description = "Only enabled sources can be refreshed.", body = ErrorResponse),
+        (status = 400, description = "Only enabled Git sources can be refreshed.", body = ErrorResponse),
         (status = 409, description = STALE_FINGERPRINT, body = ErrorResponse)
     )
 )]

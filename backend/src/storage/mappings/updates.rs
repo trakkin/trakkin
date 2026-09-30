@@ -38,7 +38,6 @@ impl MappingUpdates {
         now: OffsetDateTime,
         shutdown: Option<&watch::Receiver<bool>>,
     ) -> Result<(), ApplicationError> {
-        self.store.refresh_local().await?;
         let ids = sqlx::query_scalar::<_, String>(
             "SELECT id
 FROM mapping_sources

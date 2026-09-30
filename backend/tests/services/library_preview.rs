@@ -22,6 +22,7 @@ use trakkin::{
             CapabilityProfile, ContentAddress, Extent, Field, FieldProfile, FieldValue, Item,
             ItemValue, Profile, State,
         },
+        mappings::SaveMapping,
         schedule::Schedule,
         sync::ReviewDecision,
     },
@@ -231,13 +232,16 @@ async fn resolves_private_structural_addresses_and_writes_the_reviewed_change_on
     assert_eq!(catalog.store.items(&[FIRST]).await.unwrap().len(), 6);
 
     let mappings = &service.preview.mappings;
-    std::fs::write(
-        directory.path().join("mappings.trk"),
-        format!("{BOOK} :: sheet(order=published, sheet=1..10) <=> {COUNTER} :: step(step=1..10)"),
-    )
-    .unwrap();
-    mappings.refresh_local().await.unwrap();
-    let saved = mappings.state().await.unwrap();
+    let saved = mappings
+        .save(SaveMapping {
+            expected_fingerprint: mappings.state().await.unwrap().fingerprint,
+            record: format!(
+                "{BOOK} :: sheet(order=published, sheet=1..10) <=> {COUNTER} :: step(step=1..10)"
+            ),
+            replaces: None,
+        })
+        .await
+        .unwrap();
 
     for (counting, expected) in [
         (ProgressCounting::Contiguous, 2),

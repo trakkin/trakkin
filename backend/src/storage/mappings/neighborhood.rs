@@ -50,9 +50,10 @@ JOIN mapping_claims USING (source_id, claim_id)
 SELECT
     c.claim_id, s.priority, e.reference
 FROM mapping_claims c
+JOIN mapping_origins o USING (source_id, claim_id)
 JOIN mapping_endpoints e USING (source_id, claim_id)
 JOIN mapping_sources s ON s.id = c.source_id
-WHERE c.claim_id = any($1)
+WHERE c.claim_id = any($1) AND NOT o.blocked
 "#,
                 )
                 .bind(ids)

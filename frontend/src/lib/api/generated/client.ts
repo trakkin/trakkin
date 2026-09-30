@@ -1,5 +1,6 @@
 import { generatedFetch } from "../client.ts";
 import { generatedEmptyFetch } from "../client.ts";
+import { generatedTextFetch } from "../client.ts";
 export type Signed64 = string;
 
 export type HexBytes = string;
@@ -217,6 +218,11 @@ export interface CreateConnectionRequest {
   settings: AdapterSettingRequest[];
 }
 
+export interface DecideMappingRequest {
+  expectedFingerprint: string;
+  rejected: boolean;
+}
+
 export interface Extent {
   axis: string;
   complete: boolean;
@@ -362,12 +368,14 @@ export const MappingOperator = {
 } as const;
 
 export interface MappingResult {
+  canonicalRecord: string;
   canonicalStatement: string;
   claimId: string;
   inCatalog: boolean;
   left: string;
   metadata: string[];
   operator: string;
+  rejected: boolean;
   right: string;
   selectedSource?: string | null;
   sources: string[];
@@ -379,17 +387,25 @@ export interface MappingPage {
   nextCursor?: string | null;
 }
 
+export type MappingSourceKind = (typeof MappingSourceKind)[keyof typeof MappingSourceKind];
+
+export const MappingSourceKind = {
+  local: "local",
+  git: "git",
+} as const;
+
 export type Unsigned64 = string;
 
 export interface MappingSourceResponse {
-  branch: string;
+  branch?: string | null;
   cachedRecords: Unsigned64;
   checkStartedAt?: string | null;
   consecutiveFailures: number;
   displayName: string;
   enabled: boolean;
   id: string;
-  intervalMinutes: number;
+  intervalMinutes?: number | null;
+  kind: MappingSourceKind;
   lastCheckedAt?: string | null;
   lastError?: string | null;
   lastSuccessfulCheckAt?: string | null;
@@ -397,7 +413,7 @@ export interface MappingSourceResponse {
   nextCheckAt?: string | null;
   priority: number;
   revision?: string | null;
-  url: string;
+  url?: string | null;
 }
 
 export interface MappingSourcesResponse {
@@ -406,8 +422,10 @@ export interface MappingSourcesResponse {
 }
 
 export interface MappingStateResponse {
+  active: Unsigned64;
   fingerprint: string;
   records: Unsigned64;
+  rejected: Unsigned64;
 }
 
 export interface MutationContract {
@@ -627,6 +645,12 @@ export interface RunsPage {
   runs: Run[];
 }
 
+export interface SaveMapping {
+  expectedFingerprint: string;
+  record: string;
+  replaces?: string | null;
+}
+
 export interface SaveMappingSourceRequest {
   branch: string;
   displayName: string;
@@ -679,6 +703,8 @@ export type QueryMappingsParams = {
   expectedFingerprint?: string;
   source?: string;
   search?: string;
+  canonicalStatement?: string;
+  claimId?: string;
   operator?: MappingOperator;
   endpoint?: string;
   catalogOnly?: boolean;
@@ -908,6 +934,36 @@ export const queryMappings = async (
   });
 };
 
+export const getSaveMappingUrl = () => {
+  return `/api/v1/mappings`;
+};
+
+export const saveMapping = async (
+  saveMappingBody: SaveMapping,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<MappingStateResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<MappingStateResponse>(getSaveMappingUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(saveMappingBody),
+  });
+};
+
 export const getMappingSourcesUrl = () => {
   return `/api/v1/mappings/sources`;
 };
@@ -948,6 +1004,17 @@ export const createMappingSource = async (
     method: "POST",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(saveMappingSourceRequest),
+  });
+};
+
+export const getExportLocalMappingsUrl = () => {
+  return `/api/v1/mappings/sources/local/export`;
+};
+
+export const exportLocalMappings = (options?: Parameters<typeof generatedTextFetch>[1]) => {
+  return generatedTextFetch<string>(getExportLocalMappingsUrl(), {
+    ...options,
+    method: "GET",
   });
 };
 
@@ -1113,6 +1180,99 @@ export const mappingState = async (options?: Parameters<typeof generatedFetch>[1
   return generatedFetch<MappingStateResponse>(getMappingStateUrl(), {
     ...options,
     method: "GET",
+  });
+};
+
+export const getDeleteMappingUrl = (claimId: string) => {
+  return `/api/v1/mappings/${encodeURIComponent(String(claimId))}`;
+};
+
+export const deleteMapping = async (
+  claimId: string,
+  expectedFingerprintRequest: ExpectedFingerprintRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<MappingStateResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<MappingStateResponse>(getDeleteMappingUrl(claimId), {
+    ...options,
+    method: "DELETE",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(expectedFingerprintRequest),
+  });
+};
+
+export const getDecideMappingUrl = (claimId: string) => {
+  return `/api/v1/mappings/${encodeURIComponent(String(claimId))}/decision`;
+};
+
+export const decideMapping = async (
+  claimId: string,
+  decideMappingRequest: DecideMappingRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<MappingStateResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<MappingStateResponse>(getDecideMappingUrl(claimId), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(decideMappingRequest),
+  });
+};
+
+export const getRevertMappingUrl = (claimId: string) => {
+  return `/api/v1/mappings/${encodeURIComponent(String(claimId))}/revert`;
+};
+
+export const revertMapping = async (
+  claimId: string,
+  expectedFingerprintRequest: ExpectedFingerprintRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<MappingStateResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<MappingStateResponse>(getRevertMappingUrl(claimId), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(expectedFingerprintRequest),
   });
 };
 

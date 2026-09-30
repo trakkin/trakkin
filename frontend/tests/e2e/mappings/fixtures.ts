@@ -13,10 +13,12 @@ export const claim = (
   return {
     claimId: id,
     canonicalStatement: statement,
+    canonicalRecord: `${[...metadata, statement].join("\n")}\n`,
     left,
     operator: "<=>",
     right,
     metadata,
+    rejected: false,
     sources,
     selectedSource: sources[0] ?? null,
     inCatalog: false,
@@ -25,4 +27,6 @@ export const claim = (
 export const state = (items: MappingResult[], revision = fingerprint) => ({
   fingerprint: revision,
   records: String(items.length),
+  active: String(items.filter((item) => !item.rejected).length),
+  rejected: String(items.filter((item) => item.rejected).length),
 });

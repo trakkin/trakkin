@@ -14,11 +14,6 @@ pub async fn isolated_database(path: &Path) -> DatabaseRuntime {
     database
 }
 
-pub async fn save_local(store: &MappingStore, directory: &Path, text: &str) {
-    std::fs::write(directory.join("mappings.trk"), text).unwrap();
-    store.refresh_local().await.unwrap();
-}
-
 pub async fn add_git_source(store: &MappingStore, url: &str) -> String {
     store
         .save_source(SaveMappingSource {
@@ -38,7 +33,7 @@ pub async fn add_git_source(store: &MappingStore, url: &str) -> String {
         .unwrap()
         .sources
         .into_iter()
-        .find(|source| source.url == url)
+        .find(|source| source.url.as_deref() == Some(url))
         .unwrap()
         .id
 }
@@ -59,6 +54,8 @@ pub fn mapping_query() -> QueryMappings {
         expected_fingerprint: None,
         source: None,
         search: None,
+        canonical_statement: None,
+        claim_id: None,
         operator: None,
         endpoint: None,
         catalog_only: false,

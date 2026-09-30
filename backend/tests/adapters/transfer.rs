@@ -1,7 +1,6 @@
 #[allow(dead_code)]
 #[path = "../support/launch.rs"]
 mod launch;
-#[allow(dead_code)]
 #[path = "../support/mappings.rs"]
 mod mappings;
 #[path = "../support/sync.rs"]
@@ -356,7 +355,7 @@ async fn transfer(case: Case, provider: ListProvider) {
     )
     .await;
     let gateway = Arc::new(ProcessGateway::new(sessions.clone()));
-    let service = sync::open(&db, dir.path(), gateway).await;
+    let service = sync::open(&db, &dir.path().join("mappings"), gateway).await;
     let mappings = &service.preview.mappings;
     let remote = tempfile::tempdir().unwrap();
     let git = GitServer::open(remote.path()).await;
@@ -373,6 +372,7 @@ async fn transfer(case: Case, provider: ListProvider) {
         .unwrap();
     let state = mappings.state().await.unwrap();
     assert_eq!(state.records, 1);
+    assert_eq!(state.active, 1);
     assert_eq!(
         mapping_source(mappings, &git_source).await.revision,
         Some(revision)

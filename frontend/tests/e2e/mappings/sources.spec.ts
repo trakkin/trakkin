@@ -1,10 +1,10 @@
 import type { MappingSourceResponse as MappingSource } from "$/lib/api/generated/client";
 import { fingerprint, state } from "$tests/e2e/mappings/fixtures";
-import { fallback, json, mappingSource, mockApi } from "$tests/support/api";
+import { fallback, json, localMappingSource, mockApi } from "$tests/support/api";
 import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
 
-test("mapping sources are user-managed Git repositories", async ({ page }) => {
-  let sources: MappingSource[] = [];
+test("mapping sources contain local mappings and user-managed Git repositories", async ({ page }) => {
+  let sources: MappingSource[] = [localMappingSource];
   const longBranch = `review/${"changes".repeat(15)}`;
   let revision = fingerprint;
   let stateReads = 0;
@@ -29,9 +29,10 @@ test("mapping sources are user-managed Git repositories", async ({ page }) => {
       sources = [
         ...sources,
         {
-          ...mappingSource,
+          ...localMappingSource,
           id: "mirror",
           displayName: body.displayName,
+          kind: "git",
           url: body.url,
           branch: body.branch,
           intervalMinutes: body.intervalMinutes,
@@ -50,7 +51,7 @@ test("mapping sources are user-managed Git repositories", async ({ page }) => {
     }
     if (path === "/api/v1/mappings/sources/mirror") {
       expect(request.postDataJSON().expectedFingerprint).toBe(revision);
-      if (request.method() === "DELETE") sources = [];
+      if (request.method() === "DELETE") sources = [localMappingSource];
       else {
         const body = request.postDataJSON();
         expect(body.branch).toBe(body.displayName === "My mirror" ? "review/community" : longBranch);
@@ -70,6 +71,13 @@ test("mapping sources are user-managed Git repositories", async ({ page }) => {
       revision += "-updated";
       return json(route, state([], revision));
     }
+    if (path === "/api/v1/mappings/sources/local/export") {
+      return route.fulfill({
+        status: 200,
+        contentType: "text/plain; charset=utf-8",
+        body: "# Same work\nexample.identities://title/tt0133093 <=> example.registry://movie/603\n",
+      });
+    }
     if (path === "/api/v1/mappings/sources/mirror/refresh") {
       expect(request.postDataJSON()).toEqual({ expectedFingerprint: revision });
       revision += "-refresh";
@@ -78,8 +86,24 @@ test("mapping sources are user-managed Git repositories", async ({ page }) => {
     return fallback(route);
   });
   await page.goto("/mappings/sources");
-  const empty = page.getByRole("heading", { name: "No mapping sources" });
+  const localSection = page
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("heading", { name: "Local", exact: true }) });
+  await expect(localSection).toBeVisible();
+  const empty = page.getByRole("heading", { name: "No shared mapping sources" });
   await expect(empty).toBeVisible();
+  await expect(page.getByRole("list", { name: "Mapping sources" }).getByRole("listitem")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Remove Local", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Mapping packages", exact: true })).toHaveCount(0);
+  await localSection.getByRole("button", { name: "Details", exact: true }).click();
+  await expect(localSection).toContainText("Application database");
+  await expect(page.getByRole("button", { name: /Export/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Actions for Local", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "View local changes", exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Check for updates", exact: true })).toHaveCount(0);
+  const download = page.waitForEvent("download");
+  await page.getByRole("menuitem", { name: "Export mappings", exact: true }).click();
+  expect((await download).suggestedFilename()).toBe("local.trk");
   const add = page.getByRole("button", { name: "Add source", exact: true }).first();
   await add.click();
   await page.getByLabel("Name", { exact: true }).fill("My mirror");
@@ -126,16 +150,24 @@ test("mapping sources are user-managed Git repositories", async ({ page }) => {
   await page.getByRole("button", { name: "Actions for Updated mirror", exact: true }).click();
   await page.getByRole("menuitem", { name: "Remove source", exact: true }).click();
   await page.getByRole("button", { name: "Remove", exact: true }).click();
-  await expect(list.getByRole("listitem")).toHaveCount(0);
+  await expect(list.getByRole("listitem")).toHaveCount(1);
   await expect(page.getByRole("button", { name: "Add source", exact: true }).first()).toBeFocused();
   expect(stateReads).toBe(0);
 });
 
-test("source precedence persists reordering", async ({ page }) => {
-  const regional: MappingSource = { ...mappingSource, id: "regional", displayName: "Regional mappings" };
-  const community: MappingSource = { ...mappingSource, priority: 1 };
-  const personal: MappingSource = { ...mappingSource, id: "personal", priority: 2, displayName: "Personal mappings" };
-  let sources = [regional, community, personal];
+test("source precedence persists reordering and treats editable mappings as an ordinary source", async ({ page }) => {
+  const community: MappingSource = {
+    ...localMappingSource,
+    id: "community",
+    priority: 1,
+    displayName: "Community mappings",
+    kind: "git",
+    url: "https://example.com/community.git",
+    branch: "main",
+    intervalMinutes: 60,
+  };
+  const personal: MappingSource = { ...community, id: "personal", priority: 2, displayName: "Personal mappings" };
+  let sources = [localMappingSource, community, personal];
   let revision = fingerprint;
   let stale = false;
   let orders = 0;
@@ -147,8 +179,8 @@ test("source precedence persists reordering", async ({ page }) => {
       expect(body.expectedFingerprint).toBe(revision);
       expect([...body.sourceIds].sort((first, second) => first.localeCompare(second))).toEqual([
         "community",
+        "local",
         "personal",
-        "regional",
       ]);
       orders += 1;
       if (stale) {
@@ -162,9 +194,9 @@ test("source precedence persists reordering", async ({ page }) => {
       revision += "-ordered";
       return json(route, state([], revision));
     }
-    if (path === "/api/v1/mappings/sources/regional/enabled") {
+    if (path === "/api/v1/mappings/sources/local/enabled") {
       expect(route.request().postDataJSON()).toEqual({ expectedFingerprint: revision, enabled: false });
-      sources = sources.map((source) => (source.id === "regional" ? { ...source, enabled: false } : source));
+      sources = sources.map((source) => (source.id === "local" ? { ...source, enabled: false } : source));
       revision += "-disabled";
       return json(route, state([], revision));
     }
@@ -172,26 +204,24 @@ test("source precedence persists reordering", async ({ page }) => {
   });
   await page.goto("/mappings/sources");
   const rows = page.getByRole("list", { name: "Mapping sources" }).getByRole("listitem");
-  await expect(rows.getByRole("heading")).toHaveText(["Regional mappings", "Community mappings", "Personal mappings"]);
+  await expect(rows.getByRole("heading")).toHaveText(["Local", "Community mappings", "Personal mappings"]);
   const move = async (name: string, action: string) => {
     await page.getByRole("button", { name: `Actions for ${name}`, exact: true }).click();
     await page.getByRole("menuitem", { name: action, exact: true }).click();
   };
   await move("Community mappings", "Move up");
-  await expect(rows.getByRole("heading")).toHaveText(["Community mappings", "Regional mappings", "Personal mappings"]);
+  await expect(rows.getByRole("heading")).toHaveText(["Community mappings", "Local", "Personal mappings"]);
   await expect.poll(() => orders).toBe(1);
   await page.reload();
-  await expect(rows.getByRole("heading")).toHaveText(["Community mappings", "Regional mappings", "Personal mappings"]);
-  await page.getByRole("switch", { name: "Use mappings from Regional mappings", exact: true }).click();
-  await expect(
-    page.getByRole("switch", { name: "Use mappings from Regional mappings", exact: true }),
-  ).not.toBeChecked();
+  await expect(rows.getByRole("heading")).toHaveText(["Community mappings", "Local", "Personal mappings"]);
+  await page.getByRole("switch", { name: "Use mappings from Local", exact: true }).click();
+  await expect(page.getByRole("switch", { name: "Use mappings from Local", exact: true })).not.toBeChecked();
   stale = true;
-  await move("Regional mappings", "Move down");
+  await move("Local", "Move down");
   await expect(page.getByRole("alert").filter({ hasText: "Mapping sources changed" })).toHaveText(
     "Mapping sources changed",
   );
-  await expect(rows.getByRole("heading")).toHaveText(["Community mappings", "Regional mappings", "Personal mappings"]);
+  await expect(rows.getByRole("heading")).toHaveText(["Community mappings", "Local", "Personal mappings"]);
   expect(orders).toBe(2);
   await expectNoHorizontalOverflow(page);
 });
@@ -199,7 +229,13 @@ test("source precedence persists reordering", async ({ page }) => {
 test("source health updates preserve cached mappings, expanded details, and unsaved drafts", async ({ page }) => {
   const now = "2030-01-02T03:04:05Z";
   let source: MappingSource = {
-    ...mappingSource,
+    ...localMappingSource,
+    id: "community",
+    displayName: "Community mappings",
+    kind: "git",
+    url: "https://example.com/community.git",
+    branch: "main",
+    intervalMinutes: 60,
     lastCheckedAt: now,
     lastSuccessfulCheckAt: now,
     nextCheckAt: "2030-01-02T04:04:05Z",
@@ -218,7 +254,7 @@ test("source health updates preserve cached mappings, expanded details, and unsa
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/v1/mappings/sources") {
-      return json(route, { fingerprint, sources: [source, waiting, paused] });
+      return json(route, { fingerprint, sources: [localMappingSource, source, waiting, paused] });
     }
     if (path === "/api/v1/mappings/sources/community/refresh") {
       source = { ...source, nextCheckAt: now };
@@ -329,7 +365,7 @@ test("source errors keep the draft and stale source writes can be retried explic
     const path = new URL(request.url()).pathname;
     if (path === "/api/v1/mappings/state") return json(route, state([], revision));
     if (path === "/api/v1/mappings/sources" && request.method() === "GET")
-      return json(route, { fingerprint: revision, sources: [mappingSource] });
+      return json(route, { fingerprint: revision, sources: [localMappingSource] });
     if (path === "/api/v1/mappings/sources" && request.method() === "POST") {
       writes += 1;
       expect(request.postDataJSON().expectedFingerprint).toBe(writes === 1 ? fingerprint : "fresh");
@@ -367,12 +403,15 @@ test("a failed enable change rolls back its switch and reports the error", async
       return json(route, {
         fingerprint,
         sources: [
-          mappingSource,
+          localMappingSource,
           {
-            ...mappingSource,
+            ...localMappingSource,
             id: "mirror",
             displayName: "My mirror",
+            kind: "git",
             url: "https://example.com/mappings.git",
+            branch: "main",
+            intervalMinutes: 60,
           },
         ],
       });

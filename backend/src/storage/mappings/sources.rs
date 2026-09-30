@@ -2,12 +2,13 @@ use std::collections::BTreeSet;
 
 use sqlx::{FromRow, PgConnection};
 
-use super::{MappingStore, database_error, git, invalid_request};
+use super::{MappingStore, database_error, git, invalid_request, load_configuration};
 use crate::{
     error::ApplicationError,
     models::mappings::{
-        MappingSource, MappingSourcesSnapshot, MappingStateSnapshot, OrderMappingSources,
-        SaveMappingSource, SetMappingSourceEnabled, TargetMappingSource,
+        LOCAL_SOURCE, MappingSource, MappingSourceKind, MappingSourcesSnapshot,
+        MappingStateSnapshot, OrderMappingSources, SaveMappingSource, SetMappingSourceEnabled,
+        TargetMappingSource,
     },
 };
 
@@ -19,10 +20,11 @@ struct SourceRow {
     id: String,
     priority: i64,
     display_name: String,
+    kind: MappingSourceKind,
     enabled: bool,
-    url: String,
-    branch: String,
-    check_interval_minutes: i32,
+    url: Option<String>,
+    branch: Option<String>,
+    check_interval_minutes: Option<i32>,
     revision: Option<String>,
     last_checked_at: Option<time::OffsetDateTime>,
     check_started_at: Option<time::OffsetDateTime>,
@@ -40,6 +42,7 @@ impl From<SourceRow> for MappingSource {
             id: row.id,
             priority: row.priority as u32,
             display_name: row.display_name,
+            kind: row.kind,
             enabled: row.enabled,
             url: row.url,
             branch: row.branch,
@@ -66,6 +69,7 @@ impl MappingStore {
     id,
     priority,
     display_name,
+    kind,
     enabled,
     url,
     branch,
@@ -83,7 +87,6 @@ impl MappingStore {
         WHERE source_id = mapping_sources.id
     ) AS cached_records
 FROM mapping_sources
-WHERE kind = 'git'
 ORDER BY priority, id
 ",
         )
@@ -135,8 +138,8 @@ ORDER BY priority, id
     enabled = $2,
     generation = generation + 1,
     check_started_at = NULL,
-    next_check_at = now()
-WHERE id = $1 AND kind = 'git'
+    next_check_at = CASE WHEN kind = 'git' THEN now() END
+WHERE id = $1
 ",
         )
         .bind(&command.id)
@@ -157,21 +160,19 @@ WHERE id = $1 AND kind = 'git'
         let mut transaction = self
             .begin_write(Some(&command.expected_fingerprint))
             .await?;
-        let sources =
-            sqlx::query_scalar::<_, String>("SELECT id FROM mapping_sources WHERE kind = 'git'")
-                .fetch_all(&mut *transaction)
-                .await
-                .map_err(database_error)?;
+        let sources = load_configuration(&mut transaction).await?;
         let incoming = command.source_ids.iter().collect::<BTreeSet<_>>();
-        if incoming.len() != command.source_ids.len() || incoming != sources.iter().collect() {
+        if incoming.len() != command.source_ids.len()
+            || incoming != sources.iter().map(|source| &source.id).collect()
+        {
             return Err(invalid_request(
                 "source order must contain every source exactly once",
             ));
         }
         sqlx::query(
-            "UPDATE mapping_sources source SET priority = ordered.priority
+            "UPDATE mapping_sources source SET priority = ordered.priority - 1
 FROM unnest($1::text[]) WITH ORDINALITY ordered (id, priority)
-WHERE source.id = ordered.id AND source.priority <> ordered.priority
+WHERE source.id = ordered.id AND source.priority <> ordered.priority - 1
 ",
         )
         .bind(&command.source_ids)
@@ -371,14 +372,18 @@ WHERE id = $1
 }
 
 async fn require_git(connection: &mut PgConnection, id: &str) -> Result<(), ApplicationError> {
-    let exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM mapping_sources WHERE id = $1 AND kind = 'git')",
-    )
-    .bind(id)
-    .fetch_one(connection)
-    .await
-    .map_err(database_error)?;
-    if !exists {
+    if id == LOCAL_SOURCE {
+        return Err(invalid_request(
+            "The local source cannot be changed this way",
+        ));
+    }
+    let kind: Option<MappingSourceKind> =
+        sqlx::query_scalar("SELECT kind FROM mapping_sources WHERE id = $1")
+            .bind(id)
+            .fetch_optional(connection)
+            .await
+            .map_err(database_error)?;
+    if kind != Some(MappingSourceKind::Git) {
         return Err(invalid_request("mapping source does not exist"));
     }
     Ok(())

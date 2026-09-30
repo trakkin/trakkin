@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { ApiRequestError, generatedFetch, getErrorMessage } from "$/lib/api/client";
 import {
   createConnection,
+  exportLocalMappings,
   getGetItemUrl,
   getQueryMappingsUrl,
   getSourceDiscovery,
@@ -54,6 +55,17 @@ test("generated operations distinguish empty bodies and JSON null", async (conte
   context.mock.method(globalThis, "fetch", async () => new Response(null, { status: 204 }));
   assert.equal(await removePolicy("policy"), undefined);
   await assert.rejects(inspectConnection("connection"), { code: "unexpected_response" });
+});
+
+test("generated text operations leave the body unconsumed", async (context) => {
+  const text = "a://1 <=> b://1\n";
+  const response = new Response(text, { headers: { "content-type": "text/plain; charset=utf-8" } });
+  context.mock.method(globalThis, "fetch", async () => response);
+  assert.equal(await exportLocalMappings(), response);
+  assert.equal(response.bodyUsed, false);
+  assert.equal(await response.text(), text);
+  context.mock.method(globalThis, "fetch", async () => Response.json({ fallback: true }));
+  await assert.rejects(exportLocalMappings(), { code: "unexpected_response" });
 });
 
 test("generated JSON operations reject malformed data and unrelated media types", async (context) => {

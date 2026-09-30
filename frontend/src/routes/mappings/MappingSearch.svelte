@@ -5,13 +5,15 @@ import { goto } from "$app/navigation";
 import { page } from "$app/state";
 import { X } from "@lucide/svelte";
 import { Button, FilterSwitch, SearchToolbar, Select } from "@trakkin/svelte";
+import type { Snippet } from "svelte";
 
 type Props = {
   sources: MappingSourceResponse[];
   filters: MappingFilters;
+  children: Snippet;
 };
 
-let { sources, filters: applied }: Props = $props();
+let { sources, filters: applied, children }: Props = $props();
 const appliedText = $derived(page.url.searchParams.get("q") ?? "");
 let text = $derived(appliedText);
 
@@ -22,7 +24,7 @@ const relationships = [
 ];
 const origins = $derived([
   { value: "all", label: "All sources" },
-  ...sources.map(({ id, displayName }) => ({ value: id, label: displayName })),
+  ...sources.map(({ id, displayName }) => ({ value: id, label: id === "local" ? "Local changes" : displayName })),
 ]);
 
 function filter(name: "source" | "operator" | "endpoint" | "catalog" | "q", value = "", replaceState = false) {
@@ -75,4 +77,5 @@ $effect(() => {
       >
     {/if}
   {/snippet}
+  {#snippet actions()}{@render children()}{/snippet}
 </SearchToolbar>
