@@ -1,7 +1,8 @@
 <script lang="ts">
-import { scanSource } from "$/lib/api/catalog";
+import { waitForScan, requireCompletedScan } from "$/lib/api/catalog";
 import { getErrorMessage } from "$/lib/api/client";
 import type { ConnectionSource } from "$/lib/api/connections";
+import { startScan } from "$/lib/api/generated/client";
 import { sourceSummary } from "$/lib/presentation/connections";
 import { sentenceLabel } from "$/lib/presentation/format";
 import { ScanLine } from "@lucide/svelte";
@@ -24,7 +25,9 @@ async function scan() {
   scanning = true;
   error = "";
   try {
-    await scanSource(source.id, controller.signal);
+    const signal = controller.signal;
+    const result = await waitForScan(await startScan(source.id, { signal }), signal);
+    requireCompletedScan(result);
   } catch (cause) {
     if (!controller.signal.aborted) error = getErrorMessage(cause, "The source scan failed");
   } finally {

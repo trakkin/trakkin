@@ -1,4 +1,5 @@
 <script lang="ts">
+import { catalogHref } from "$/lib/api/catalog";
 import { findingItems, type Finding, type FindingItem, type Policy } from "$/lib/api/generated/client";
 import { mappingHref } from "$/lib/api/mappings";
 import { PagedResults } from "$/lib/api/paged-results.svelte";
@@ -19,7 +20,7 @@ type Props = {
 let { id, finding, directory, policy, onedit }: Props = $props();
 const results = new PagedResults<FindingItem, number>("Could not load affected items.");
 const library = $derived(directory.sources.find(({ source }) => source.id === finding.sourceId));
-const libraryUrl = $derived(library && resolve("/catalog/[source]", { source: library.source.id }));
+const libraryUrl = $derived(library && catalogHref(library.connection.id, library.source.id));
 const editPolicy = new Set<Finding["kind"]>([
   "progress_gap",
   "safeguard",

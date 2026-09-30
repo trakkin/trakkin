@@ -1,6 +1,8 @@
 import type { Finding, FindingItem, Policy, Run } from "$/lib/api/generated/client";
+import { utf8Hex } from "$/lib/api/scalars";
 import { connection, fallback, json, mockApi, runId, source, sourceId, timestamp } from "$tests/support/api";
 import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
+import { catalogEntry, catalogPage } from "$tests/support/catalog";
 
 const destination = "22222222-3333-4444-5555-666666666666";
 const policy: Policy = {
@@ -44,6 +46,8 @@ const first = {
 
 test("loads grouped findings on demand and links to the library and the mappings", async ({ page }) => {
   const reads: (string | null)[] = [];
+  const sourceItem = catalogEntry(first.title, first.itemKey);
+  sourceItem.item.addresses = [];
   await mockApi(page, async (route) => {
     const { pathname, searchParams } = new URL(route.request().url());
     if (pathname === "/api/v1/connections")
@@ -70,8 +74,8 @@ test("loads grouped findings on demand and links to the library and the mappings
         nextCursor: cursor ? null : 1,
       });
     }
-    if (pathname === `/api/v1/sources/${sourceId}`) return json(route, source);
-    if (pathname === `/api/v1/sources/${sourceId}/items`) return json(route, { items: [], nextCursor: null });
+    if (pathname === `/api/v1/sources/${sourceId}/items`) return json(route, catalogPage([sourceItem]));
+    if (pathname === `/api/v1/sources/${sourceId}/items/${utf8Hex(first.itemKey)}`) return json(route, sourceItem.item);
     return fallback(route);
   });
 
@@ -94,7 +98,7 @@ test("loads grouped findings on demand and links to the library and the mappings
   await expect(menu.getByRole("menuitem", { name: "Find mappings" })).toHaveAttribute("href", /endpoint=example/);
   await expect(menu.getByRole("menuitem", { name: "Open library" })).toHaveAttribute(
     "href",
-    new RegExp(`/catalog/${sourceId}$`),
+    new RegExp(`source=${sourceId}`),
   );
   await page.keyboard.press("Escape");
   await expect(itemActions).toBeFocused();
@@ -119,7 +123,7 @@ test("loads grouped findings on demand and links to the library and the mappings
   await actions.press("ArrowDown");
   await expect(openLibrary).toBeFocused();
   await openLibrary.press("Enter");
-  await expect(page).toHaveURL(new RegExp(`/catalog/${sourceId}$`));
+  await expect(page).toHaveURL(new RegExp(`source=${sourceId}`));
 });
 
 test("run history pages and cancels requests for an abandoned filter", async ({ page }) => {

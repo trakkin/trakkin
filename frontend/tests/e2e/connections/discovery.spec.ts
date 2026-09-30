@@ -159,7 +159,7 @@ test("native scopes track scan busy state independently", async ({ page }) => {
         firstScanRequested = true;
         await firstScanGate;
       }
-      return json(route, refreshScan(), 202);
+      return json(route, { ...refreshScan(), sourceId: path.split("/")[4] }, 202);
     }
     return fallback(route);
   });

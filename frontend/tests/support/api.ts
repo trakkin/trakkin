@@ -80,14 +80,8 @@ export async function apiError(route: Route, status: number, code: string, messa
   await json(route, { code, message, fieldProblems: [] }, status);
 }
 
-export function refreshScan(status: Scan["status"] = "complete"): Scan {
-  return {
-    id: runId,
-    sourceId,
-    status,
-    itemCount: status === "complete" ? 1 : 0,
-    lastCompleteAt: status === "complete" ? Date.parse(timestamp) : null,
-  };
+export function refreshScan(status: Scan["status"] = "complete", nativeSource = sourceId): Scan {
+  return { id: runId, sourceId: nativeSource, status, itemCount: status === "complete" ? 1 : 0 };
 }
 
 export function discovery(status: ConnectionDiscovery["status"], terminal: boolean): ConnectionDiscovery {

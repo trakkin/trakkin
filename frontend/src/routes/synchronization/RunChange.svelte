@@ -1,10 +1,10 @@
 <script lang="ts">
+import { catalogHref } from "$/lib/api/catalog";
 import type { ReviewDecision, WriteDetail, WriteStatus } from "$/lib/api/generated/client";
 import type { SourceDirectoryEntry } from "$/lib/api/source-directory";
 import ValueChanges from "$/lib/components/ValueChanges.svelte";
 import { sentenceLabel } from "$/lib/presentation/format";
 import { writeChanges } from "$/lib/presentation/synchronization";
-import { resolve } from "$app/paths";
 import { ArrowRight, ArrowUpRight, Check, Library } from "@lucide/svelte";
 import { Button, Chip, type ChipTone } from "@trakkin/svelte";
 
@@ -53,7 +53,7 @@ const changes = $derived(writeChanges(document));
           <a
             class="inline-flex min-w-0 items-center gap-1 font-medium text-text-secondary hover:text-accent"
             title={`Open in ${destination.connection.displayName}`}
-            href={resolve("/catalog/[source]", { source: document.destination })}
+            href={catalogHref(destination.connection.id, document.destination)}
           >
             {destination.source.displayName}<ArrowUpRight
               size={12}

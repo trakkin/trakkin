@@ -1,0 +1,395 @@
+<script lang="ts">
+import type { CatalogEntry, CatalogPage } from "$/lib/api/catalog";
+import { getErrorMessage } from "$/lib/api/client";
+import { getCatalog } from "$/lib/api/generated/client";
+import { latestRequest } from "$/lib/api/latest-request";
+import type { SourceDirectory } from "$/lib/api/source-directory";
+import { catalogScan } from "$/routes/catalog/catalog-scan.svelte";
+import CatalogDetails from "$/routes/catalog/CatalogDetails.svelte";
+import CatalogListing from "$/routes/catalog/CatalogListing.svelte";
+import CatalogScanButton from "$/routes/catalog/CatalogScanButton.svelte";
+import CatalogTrail from "$/routes/catalog/CatalogTrail.svelte";
+import { connectionRows, entryName, entryRow, sourceRows, type CatalogRow } from "$/routes/catalog/listing";
+import { catalogUrl, readCatalogLocation, type CatalogLocation } from "$/routes/catalog/location";
+import { goto } from "$app/navigation";
+import { resolve } from "$app/paths";
+import { page } from "$app/state";
+import { ArrowRight, Database, Layers, ScanLine } from "@lucide/svelte";
+import {
+  Button,
+  Chip,
+  EmptyState,
+  LoadingState,
+  NoResults,
+  Notice,
+  PageToolbar,
+  Pagination,
+  SearchToolbar,
+  UnavailableState,
+} from "@trakkin/svelte";
+import { untrack } from "svelte";
+
+type Props = { data: SourceDirectory; onreload: () => Promise<void> };
+
+let { data, onreload }: Props = $props();
+const pageSize = 60;
+const location = $derived(readCatalogLocation(page.url));
+const connectionId = $derived(location.connection);
+const sourceId = $derived(location.source);
+const parent = $derived(location.path.at(-1)?.key);
+const appliedSearch = $derived(location.search);
+const filters = $derived({ parent, search: appliedSearch.trim() || undefined });
+const connections = $derived(connectionRows(data.sources));
+const connection = $derived(connections.find((row) => row.id === connectionId));
+const libraries = $derived(data.sources.filter((entry) => entry.connection.id === connectionId));
+const sources = $derived(sourceRows(libraries));
+const source = $derived(libraries.find((entry) => entry.source.id === sourceId)?.source);
+const crumbs = $derived([
+  { label: "Connections", name: "Connections", select: showConnections },
+  ...(connection ? [{ label: connection.name, name: `Sources in ${connection.label}`, select: showSources }] : []),
+  ...(source
+    ? [{ label: source.displayName, name: `Catalog for ${source.displayName}`, select: () => setDepth(0) }]
+    : []),
+  ...location.path.map(({ title }, index) => ({ label: title, name: title, select: () => setDepth(index + 1) })),
+]);
+
+let query = $state("");
+let pendingSearch: string | undefined;
+let currentPage = $state.raw<CatalogPage>();
+let cursors = $state.raw<string[]>([]);
+const browse = $derived({ library: source, filters });
+let activeBrowse: typeof browse | undefined;
+let inspected = $state.raw<CatalogEntry>();
+let results = $state<HTMLDivElement>();
+let loading = $state(false);
+let paging = $state(false);
+let errorMessage = $state("");
+let viewport = $state<HTMLElement>();
+let toolbar = $state<HTMLDivElement>();
+let inspector = $state<HTMLElement>();
+let inspectionTrigger: HTMLButtonElement | undefined;
+const pageRequest = latestRequest();
+const entries = $derived(currentPage?.entries ?? []);
+const focusedEntry = $derived(
+  inspected?.item.key === location.entry ? inspected : entries.find(({ item }) => item.key === location.entry),
+);
+const rows = $derived(source ? entries.map(entryRow) : connection ? sources : connections);
+const scan = catalogScan({
+  sourceId: () => source?.id,
+  reload: () => onreload(),
+  report: (message) => (errorMessage = message),
+});
+
+$effect(() => {
+  if (connectionId && !connection) untrack(() => void openSource("", "", true));
+  else if (sourceId && !source) untrack(() => void openSource(connectionId, "", true));
+});
+
+$effect(() => {
+  void sourceId;
+  if (pendingSearch !== appliedSearch) query = appliedSearch;
+});
+
+$effect(() => {
+  const text = query;
+  if (!sourceId || text === appliedSearch) return;
+  const timer = setTimeout(() => void submitSearch(text), 250);
+  return () => clearTimeout(timer);
+});
+
+async function submitSearch(text: string) {
+  pendingSearch = text;
+  try {
+    await navigate({ search: text, entry: "" }, true);
+  } finally {
+    if (pendingSearch === text) pendingSearch = undefined;
+  }
+}
+
+$effect(() => {
+  const next = browse;
+  untrack(() => {
+    const refresh = activeBrowse?.library?.id === next.library?.id && activeBrowse?.filters === next.filters;
+    activeBrowse = next;
+    inspected = undefined;
+    if (!refresh) currentPage = undefined;
+    errorMessage = "";
+    if (next.library?.availability === "available") void loadPage([]);
+  });
+  return pageRequest.cancel;
+});
+
+async function loadPage(previous: string[]) {
+  const { library, filters } = browse;
+  if (!library) return;
+  const signal = pageRequest.start();
+  loading = !currentPage;
+  paging = !!currentPage;
+  errorMessage = "";
+  try {
+    const result = await getCatalog(library.id, { ...filters, cursor: previous.at(-1), limit: pageSize }, { signal });
+    if (signal.aborted) return;
+    cursors = previous;
+    currentPage = result;
+    if (results) results.scrollTop = 0;
+  } catch (cause) {
+    if (!signal.aborted) errorMessage = getErrorMessage(cause, "Catalog could not be loaded");
+  } finally {
+    if (!signal.aborted) {
+      loading = false;
+      paging = false;
+    }
+  }
+}
+
+function turnPage(previous: string[]) {
+  inspected = focusedEntry;
+  return loadPage(previous);
+}
+
+function navigate(change: Partial<CatalogLocation>, replaceState = false) {
+  return goto(catalogUrl(page.url, { ...location, ...change }), { keepFocus: true, noScroll: true, replaceState });
+}
+
+function clearSearch() {
+  query = "";
+  void navigate({ search: "", entry: "" }, true);
+}
+
+function openSource(connection: string, source = "", replace = false) {
+  return navigate({ connection, source, path: [], search: "", entry: "" }, replace);
+}
+
+function focusChoice(kind: "connection" | "source", id?: string) {
+  const buttons = [...(viewport?.querySelectorAll<HTMLButtonElement>(`button[data-${kind}-id]`) ?? [])];
+  (buttons.find((button) => button.getAttribute(`data-${kind}-id`) === id) ?? buttons[0])?.focus();
+}
+
+async function showConnections() {
+  const previousId = connectionId;
+  await openSource("");
+  focusChoice("connection", previousId);
+}
+
+async function showSources() {
+  const previousId = sourceId;
+  await openSource(connectionId);
+  focusChoice("source", previousId);
+}
+
+async function openRow(row: CatalogRow, trigger: HTMLButtonElement) {
+  if (row.type === "entry") {
+    inspectionTrigger = trigger;
+    inspected = row.entry;
+    await navigate({ entry: row.id });
+  } else if (row.type === "connection") {
+    await openSource(row.id);
+    focusChoice("source");
+  } else {
+    await openSource(connectionId, row.id);
+    toolbar?.querySelector<HTMLElement>('[aria-current="page"]')?.focus();
+  }
+}
+
+$effect(() => {
+  if (!entries.length || !location.entry) return;
+  const selected = viewport?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
+  if (selected) {
+    inspectionTrigger = selected;
+    selected.scrollIntoView({ block: "nearest" });
+  }
+});
+
+async function closeDetails() {
+  await navigate({ entry: "" }, true);
+  inspected = undefined;
+  if (inspectionTrigger?.isConnected) inspectionTrigger.focus();
+  else results?.querySelector<HTMLButtonElement>("button[aria-pressed]")?.focus();
+}
+
+function escapeDetails(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.key !== "Escape" || !focusedEntry) return;
+  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+  if (event.target === inspectionTrigger || inspector?.contains(event.target as Node)) void closeDetails();
+}
+
+function drillInto(entry: CatalogEntry) {
+  if (!entry.hasChildren) return;
+  void navigate({ path: [...location.path, { key: entry.item.key, title: entryName(entry) }], entry: "" });
+}
+
+function setDepth(length: number) {
+  void navigate({ path: location.path.slice(0, length), entry: "" });
+}
+</script>
+
+<svelte:window onkeydown={escapeDetails} />
+
+{#if !data.sources.length}
+  <EmptyState
+    fill
+    icon={Database}
+    title="No sources yet"
+    description="In Connections, discover the libraries of an account and scan them."
+  >
+    {#snippet actions()}<Button
+        href={resolve("/integrations/connections")}
+        size="sm"
+        >Manage connections<ArrowRight
+          aria-hidden="true"
+          size={14}
+        /></Button
+      >{/snippet}
+  </EmptyState>
+{:else}
+  <PageToolbar label="Catalog navigation">
+    <div
+      bind:this={toolbar}
+      class="flex min-h-8 min-w-0 items-center gap-2"
+    >
+      {#if connection}
+        <CatalogTrail
+          {crumbs}
+          onback={() => crumbs.at(-2)?.select()}
+        />
+      {:else}
+        <h2 class="control-group flex-1 text-label font-semibold">
+          <Layers
+            size={15}
+            class="text-text-muted"
+            aria-hidden="true"
+          />Connections <Chip size="inline">{connections.length}</Chip>
+        </h2>
+      {/if}
+      {#if source}
+        <CatalogScanButton
+          name={source.displayName}
+          scan={scan.active}
+          busy={scan.busy}
+          disabled={source.availability !== "available"}
+          onscan={scan.start}
+        />
+      {/if}
+    </div>
+  </PageToolbar>
+  {#if source}
+    <SearchToolbar
+      label="Catalog filters"
+      searchLabel="Search catalog"
+      placeholder="Search titles"
+      bind:value={query}
+    />
+  {/if}
+  {#if errorMessage && (currentPage || !source)}
+    <Notice
+      banner
+      dismiss={{ label: "Dismiss catalog error", onclick: () => (errorMessage = "") }}>{errorMessage}</Notice
+    >
+  {/if}
+  <div
+    class={[
+      "grid min-h-0 flex-1 grid-cols-1",
+      focusedEntry
+        ? "grid-rows-[minmax(min(20rem,60%),1fr)_minmax(0,1.3fr)] lg:grid-cols-[minmax(0,1fr)_min(46%,30rem)] lg:grid-rows-1"
+        : "grid-rows-1",
+    ]}
+  >
+    <section
+      bind:this={viewport}
+      class="page-gutter @container flex min-h-0 min-w-0 flex-col overflow-y-auto py-4 sm:py-5"
+    >
+      {#if !source}
+        <CatalogListing
+          {rows}
+          selected={location.entry}
+          onopen={openRow}
+          onbrowse={drillInto}
+        />
+      {:else if source.availability !== "available"}
+        <EmptyState
+          icon={Layers}
+          role="alert"
+          title="Library unavailable"
+          description="Check whether this library is still listed in Connections."
+        >
+          {#snippet actions()}<Button
+              href={resolve("/integrations/connections")}
+              size="sm">Manage connections</Button
+            >{/snippet}
+        </EmptyState>
+      {:else}
+        <div
+          bind:this={results}
+          class="-m-1 min-h-0 min-w-0 flex-1 overflow-y-auto p-1"
+        >
+          {#if loading}
+            <LoadingState label="Loading catalog&hellip;" />
+          {:else if !currentPage && errorMessage}
+            <UnavailableState
+              title="Catalog unavailable"
+              message={errorMessage}
+              retry={() => void loadPage([])}
+            />
+          {:else if !rows.length && filters.search}
+            <NoResults
+              title="No matching entries"
+              clearLabel="Clear search"
+              onclear={clearSearch}
+            />
+          {:else if !rows.length}
+            <EmptyState
+              description="Scan this library to load entries."
+              icon={Layers}
+              title="No catalog entries"
+            >
+              {#snippet actions()}<Button
+                  size="sm"
+                  loading={scan.busy}
+                  onclick={scan.start}
+                  icon={ScanLine}>Scan library</Button
+                >{/snippet}
+            </EmptyState>
+          {:else}
+            <CatalogListing
+              {rows}
+              selected={location.entry}
+              onopen={openRow}
+              onbrowse={drillInto}
+            />
+          {/if}
+        </div>
+        <div class="mt-4 h-(--control-height-sm) shrink-0">
+          {#if cursors.length || currentPage?.nextCursor}
+            {@const nextCursor = currentPage?.nextCursor}
+            <Pagination
+              label="Catalog pages"
+              pageIndex={cursors.length}
+              hasNext={!!nextCursor}
+              loading={paging}
+              onprevious={() => turnPage(cursors.slice(0, -1))}
+              onnext={() => nextCursor && turnPage([...cursors, nextCursor])}
+            />
+          {/if}
+        </div>
+      {/if}
+    </section>
+    {#if focusedEntry && source}
+      <aside
+        bind:this={inspector}
+        class="m-2 min-h-0 min-w-0 overflow-y-auto rounded-overlay border border-border-strong bg-surface-overlay shadow-xl sm:m-3 lg:ml-0"
+      >
+        {#key `${sourceId}:${location.entry}`}
+          <CatalogDetails
+            entry={focusedEntry}
+            {sourceId}
+            sourceName={source.displayName}
+            onclose={closeDetails}
+            onbrowse={() => drillInto(focusedEntry)}
+            onscan={scan.start}
+            scanning={scan.busy}
+          />
+        {/key}
+      </aside>
+    {/if}
+  </div>
+{/if}

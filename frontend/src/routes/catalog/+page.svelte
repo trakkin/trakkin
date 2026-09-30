@@ -1,39 +1,55 @@
 <script lang="ts">
 import { getErrorMessage } from "$/lib/api/client";
-import { listConnections } from "$/lib/api/generated/client";
-import Sources from "$/routes/catalog/Sources.svelte";
-import { resolve } from "$app/paths";
-import { Cable } from "@lucide/svelte";
-import { Button, EmptyState, LoadingState, PageFrame, UnavailableState } from "@trakkin/svelte";
+import { latestRequest } from "$/lib/api/latest-request";
+import { loadSourceDirectory, type SourceDirectory } from "$/lib/api/source-directory";
+import CatalogBrowser from "$/routes/catalog/CatalogBrowser.svelte";
+import { LoadingState, Notice, PageFrame, UnavailableState } from "@trakkin/svelte";
+import { onMount } from "svelte";
 
-let connections = $state.raw(listConnections());
+let data = $state<SourceDirectory | null>(null);
+let loading = $state(true);
+let errorMessage = $state("");
+const request = latestRequest();
+onMount(() => {
+  void refresh();
+  return request.cancel;
+});
+
+async function refresh() {
+  const signal = request.start();
+  loading = true;
+  errorMessage = "";
+  try {
+    const snapshot = await loadSourceDirectory(signal);
+    if (!signal.aborted) data = snapshot;
+  } catch (cause) {
+    if (!signal.aborted) errorMessage = getErrorMessage(cause, "Catalog could not be loaded");
+  } finally {
+    if (!signal.aborted) loading = false;
+  }
+}
 </script>
 
-<PageFrame title="Catalog">
-  {#await connections}
-    <LoadingState />
-  {:then list}
-    {#if list.length}
-      <div class="page-gutter grid min-h-0 flex-1 content-start gap-6 overflow-y-auto py-4">
-        {#each list as connection (connection.id)}
-          <section><Sources {connection} /></section>
-        {/each}
-      </div>
-    {:else}
-      <EmptyState
-        fill
-        icon={Cable}
-        title="No libraries yet"
-        description="Connect an account to see what is in its libraries."
-      >
-        {#snippet actions()}<Button href={resolve("/integrations/connections")}>Add a connection</Button>{/snippet}
-      </EmptyState>
-    {/if}
-  {:catch error}
+<PageFrame
+  title="Catalog"
+  refresh={{ label: "Refresh Catalog", busy: loading, disabled: !data, onclick: refresh }}
+>
+  {#if loading && !data}
+    <LoadingState label="Loading catalog&hellip;" />
+  {:else if !data}
     <UnavailableState
-      title="Could not load the libraries"
-      message={getErrorMessage(error, "The connections could not be loaded")}
-      retry={() => (connections = listConnections())}
+      title="Catalog unavailable"
+      message={errorMessage}
+      retry={refresh}
     />
-  {/await}
+  {:else}
+    {#if errorMessage}<Notice
+        banner
+        dismiss={{ label: "Dismiss refresh error", onclick: () => (errorMessage = "") }}>{errorMessage}</Notice
+      >{/if}
+    <CatalogBrowser
+      {data}
+      onreload={refresh}
+    />
+  {/if}
 </PageFrame>

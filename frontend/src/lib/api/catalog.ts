@@ -1,15 +1,35 @@
-import { latestScan, startScan } from "$/lib/api/generated/client";
+import * as Api from "$/lib/api/generated/client";
 import { pollTask } from "$/lib/api/polling";
+import { utf8Hex } from "$/lib/api/scalars";
+import { resolve } from "$app/paths";
 
-export async function scanSource(source: string, signal: AbortSignal) {
-  const scan = await pollTask(
-    await startScan(source, { signal }),
-    async (id) => {
-      const latest = await latestScan(source, { signal });
-      if (latest?.id !== id) throw new Error("This scan is no longer current.");
+export type { Entry as CatalogEntry, Page as CatalogPage } from "$/lib/api/generated/client";
+
+export function catalogHref(connectionId: string, sourceId?: string) {
+  const params = new URLSearchParams({ connection: connectionId });
+  if (sourceId) params.set("source", sourceId);
+  return resolve(`/catalog?${params}`);
+}
+
+export const getCatalogItem = (source: string, key: string, signal?: AbortSignal) =>
+  Api.getItem(source, utf8Hex(key), { signal });
+
+export function activeScan(scan?: Api.Scan | null): boolean {
+  return scan?.status === "queued" || scan?.status === "running";
+}
+
+export async function waitForScan(scan: Api.Scan, signal: AbortSignal, onProgress?: (value: Api.Scan) => void) {
+  return pollTask(
+    scan,
+    async () => {
+      const latest = await Api.latestScan(scan.sourceId, { signal });
+      if (!latest || latest.id !== scan.id) throw new Error("This scan is no longer current.");
       return latest;
     },
-    { interval: 700, finished: ({ status }) => status !== "queued" && status !== "running", signal },
+    { interval: 700, finished: (value) => !activeScan(value), signal, onProgress },
   );
-  if (scan.status !== "complete") throw new Error(scan.error || "The source scan failed.");
+}
+
+export function requireCompletedScan(scan: Api.Scan) {
+  if (scan.status !== "complete" && scan.status !== "partial") throw new Error(scan.error || "The source scan failed.");
 }
