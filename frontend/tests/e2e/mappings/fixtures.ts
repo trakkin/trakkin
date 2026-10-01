@@ -22,6 +22,7 @@ export const claim = (
     sources,
     selectedSource: sources[0] ?? null,
     inCatalog: false,
+    catalogItems: [],
   };
 };
 export const state = (items: MappingResult[], revision = fingerprint) => ({

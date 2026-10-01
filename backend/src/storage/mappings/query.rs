@@ -8,7 +8,8 @@ use super::{
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::mappings::{
-        MappingOperator, MappingPage, MappingResult, MappingStateSnapshot, QueryMappings,
+        MappingCatalogItem, MappingOperator, MappingPage, MappingResult, MappingStateSnapshot,
+        QueryMappings,
     },
 };
 
@@ -37,7 +38,8 @@ struct ResultRow {
     operator: String,
     metadata: Vec<String>,
     sources: Vec<String>,
-    in_catalog: bool,
+    #[sqlx(json)]
+    catalog_items: Vec<MappingCatalogItem>,
 }
 
 fn query_error(error: sqlx::Error) -> ApplicationError {
@@ -68,7 +70,8 @@ impl TryFrom<ResultRow> for MappingResult {
             rejected: row.rejected,
             sources: row.sources,
             selected_source: Some(row.source_id),
-            in_catalog: row.in_catalog,
+            in_catalog: !row.catalog_items.is_empty(),
+            catalog_items: row.catalog_items,
         })
     }
 }
@@ -285,18 +288,47 @@ async fn load_records(
                 SELECT other.source_id FROM mapping_origins other
                 WHERE other.claim_id = claim.claim_id ORDER BY other.source_id
             ) AS sources,
-            EXISTS(
-                    SELECT 1
+            COALESCE((
+                SELECT
+                    JSONB_AGG(matches ORDER BY matches.direct DESC, matches.reference)
+                FROM (
+                    SELECT endpoint.reference, matched.*
+                    FROM (
+                        SELECT DISTINCT e.reference
                         FROM mapping_endpoints e
-                        JOIN mapping_sources selected
-                    ON selected.id = e.source_id AND selected.enabled
-                        JOIN catalog_items i ON i.address_roots @> ARRAY[e.reference]
-                            JOIN sources s ON s.id = i.source_id AND s.removed_at IS NULL
-                            JOIN connections c ON c.id = s.connection_id
+                        JOIN mapping_sources s ON s.id = e.source_id AND s.enabled
+                        WHERE e.claim_id = claim.claim_id
+                    ) endpoint
+                    CROSS JOIN
+                        LATERAL (
+                            SELECT
+                                i.source_id AS "sourceId",
+                                s.display_name AS "sourceName",
+                                s.connection_id AS "connectionId",
+                                c.display_name AS "connectionName",
+                                i.item_key AS "itemKey", i.title,
+                                endpoint.reference = ANY(i.item_references) AS direct
+                            FROM catalog_items i
+                            JOIN
+                                sources s
+                                ON s.id = i.source_id AND s.removed_at IS NULL
+                            JOIN
+                                connections c
+                                ON c.id = s.connection_id
                             WHERE
-                                e.claim_id = claim.claim_id
-                    AND i.removed_at IS NULL AND i.tracked
-                                ) AS in_catalog
+                                i.removed_at IS NULL AND i.tracked
+                                AND i.address_roots @> ARRAY[endpoint.reference]
+                            ORDER BY
+                                direct DESC,
+                                i.parent_key IS NOT NULL,
+                                i.source_id,
+                                i.item_key
+                            LIMIT 1
+                        ) matched
+                    ORDER BY endpoint.reference
+                    LIMIT 4
+                ) matches
+            ), '[]'::jsonb) AS catalog_items
         FROM mapping_claims claim
         JOIN mapping_origins origin USING (source_id, claim_id)
         WHERE claim.claim_id = ANY($1)

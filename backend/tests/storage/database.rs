@@ -16,11 +16,12 @@ use tempfile::tempdir;
 use trakkin::{
     error::ApplicationErrorCode,
     models::{
-        catalog::{ContentAddress, Item},
+        catalog::{ContentAddress, Item, MetadataField},
         mappings::{
-            DecideMapping, LOCAL_SOURCE, OrderMappingSources, QueryMappings, SaveMapping,
-            SaveMappingSource, TargetMapping, TargetMappingSource,
+            DecideMapping, LOCAL_SOURCE, OrderMappingSources, QueryMappings, ResolveMappingUnits,
+            SaveMapping, SaveMappingSource, TargetMapping, TargetMappingSource,
         },
+        value::ScalarValue,
     },
     storage::{
         catalog::CatalogStore,
@@ -151,10 +152,14 @@ async fn mapping_readers_catch_up_other_instances_without_taking_the_writer_lock
     .unwrap()
     .unwrap();
     assert_eq!(reader.state().await.unwrap(), saved);
-    assert_eq!(
-        resolved(&reader, "example.identities://title/tt0133093").await,
-        1
-    );
+    let resolved = reader
+        .resolve_units(ResolveMappingUnits {
+            expected_fingerprint: Some(saved.fingerprint.clone()),
+            unit_keys: vec!["example.identities://title/tt0133093".into()],
+        })
+        .await
+        .unwrap();
+    assert_eq!(resolved.units[0].claim_ids.len(), 1);
     assert_eq!(
         reader.sources().await.unwrap().fingerprint,
         saved.fingerprint
@@ -307,7 +312,7 @@ async fn persistent_mapping_queries_keep_literal_search_and_cursor_scope() {
 }
 
 #[tokio::test]
-async fn catalog_membership_follows_tracked_items() {
+async fn catalog_examples_prefer_direct_identifiers_and_follow_tracking() {
     let (directory, database) = catalog::seeded_database().await;
     let pool = database.pool();
     let store = MappingStore::open(pool.clone(), &directory.path().join("mappings"))
@@ -321,25 +326,72 @@ async fn catalog_membership_follows_tracked_items() {
         })
         .await
         .unwrap();
+    let reference = "example.registry://movie/603";
     let catalog = CatalogStore::new(pool.clone());
     let source = catalog.target(catalog::SOURCE).await.unwrap();
+    let destination = catalog.target(catalog::DESTINATION).await.unwrap();
     let sequence = Item {
         key: "part".into(),
         title: "Sequence".into(),
-        addresses: vec![ContentAddress::counter(
-            "example.registry://movie/603",
-            "part",
-            "position",
-        )],
+        addresses: vec![ContentAddress::counter(reference, "part", "position")],
         ..Default::default()
     };
     catalog.record(&source, &sequence).await.unwrap();
+    let mut movie = Item {
+        key: "603".into(),
+        title: "The Matrix".into(),
+        addresses: vec![ContentAddress::reference(reference)],
+        metadata: [(
+            "genres".into(),
+            MetadataField {
+                label: "Genres".into(),
+                values: vec![
+                    ScalarValue::Text("Action".into()),
+                    ScalarValue::Text("Sci-Fi".into()),
+                ],
+            },
+        )]
+        .into(),
+        ..Default::default()
+    };
+    catalog.record(&destination, &movie).await.unwrap();
+    let result = store.query(mapping_query()).await.unwrap().items.remove(0);
+    assert!(result.in_catalog);
+    assert_eq!(result.catalog_items.len(), 1);
+    let item = &result.catalog_items[0];
+    assert!(item.direct);
+    assert_eq!(item.reference, reference);
+    assert_eq!(item.title, "The Matrix");
+    let details = catalog.item(item.source_id, &item.item_key).await.unwrap();
+    assert_eq!(details.metadata, movie.metadata);
+    assert_eq!(
+        item.connection_id,
+        catalog::connection_id(catalog::DESTINATION)
+    );
+    movie.metadata.clear();
+    catalog.record(&destination, &movie).await.unwrap();
+    let updated = catalog.item(item.source_id, &item.item_key).await.unwrap();
+    assert!(updated.metadata.is_empty());
+
+    sqlx::query("UPDATE catalog_items SET tracked = FALSE WHERE source_id = $1")
+        .bind(catalog::DESTINATION)
+        .execute(&pool)
+        .await
+        .unwrap();
     let filtered = QueryMappings {
         catalog_only: true,
         ..mapping_query()
     };
-    let result = store.query(filtered.clone()).await.unwrap().items.remove(0);
-    assert!(result.in_catalog);
+    let sequence = store
+        .query(filtered.clone())
+        .await
+        .unwrap()
+        .items
+        .remove(0)
+        .catalog_items
+        .remove(0);
+    assert!(!sequence.direct);
+    assert_eq!(sequence.item_key, "part");
     sqlx::query("UPDATE catalog_items SET removed_at = CURRENT_TIMESTAMP WHERE source_id = $1")
         .bind(catalog::SOURCE)
         .execute(&pool)
@@ -348,6 +400,7 @@ async fn catalog_membership_follows_tracked_items() {
     assert!(store.query(filtered).await.unwrap().items.is_empty());
     let hidden = store.query(mapping_query()).await.unwrap().items.remove(0);
     assert!(!hidden.in_catalog);
+    assert!(hidden.catalog_items.is_empty());
 }
 
 #[tokio::test]
@@ -492,9 +545,17 @@ async fn reviewed_corpus_import_retains_last_good_commit_and_local_exclusions() 
         .await
         .unwrap();
     assert_eq!((blocked.active, blocked.rejected), (0, 1));
-    assert_eq!(
-        resolved(&store, "example.identities://title/tt0133093").await,
-        0
+    assert!(
+        store
+            .resolve_units(ResolveMappingUnits {
+                expected_fingerprint: None,
+                unit_keys: vec!["example.identities://title/tt0133093".into()]
+            })
+            .await
+            .unwrap()
+            .units[0]
+            .claim_ids
+            .is_empty()
     );
 
     server
@@ -522,10 +583,17 @@ async fn reviewed_corpus_import_retains_last_good_commit_and_local_exclusions() 
     let refreshed = mapping_source(&store, &source).await;
     assert_eq!(refreshed.revision.as_deref(), Some(updated.as_str()));
     assert_eq!(refreshed.consecutive_failures, 0);
-    assert_eq!(resolved(&store, "archive.private://collection/17").await, 1);
+    let units = store
+        .resolve_units(ResolveMappingUnits {
+            expected_fingerprint: None,
+            unit_keys: vec!["archive.private://collection/17".into()],
+        })
+        .await
+        .unwrap();
+    assert_eq!(units.units[0].claim_ids.len(), 1);
     let after = store
         .revert(TargetMapping {
-            expected_fingerprint: store.state().await.unwrap().fingerprint,
+            expected_fingerprint: units.fingerprint,
             claim_id: id,
         })
         .await
@@ -617,8 +685,18 @@ async fn lost_cache_can_fast_forward_but_rewritten_history_requires_an_explicit_
     );
     let reset = store.state().await.unwrap();
     assert_eq!(reset.records, initial.records);
-    assert_eq!(resolved(&store, "example.registry://movie/603").await, 1);
-    assert_eq!(resolved(&store, "example.registry://movie/604").await, 0);
+    let units = store
+        .resolve_units(ResolveMappingUnits {
+            expected_fingerprint: None,
+            unit_keys: vec![
+                "example.registry://movie/603".into(),
+                "example.registry://movie/604".into(),
+            ],
+        })
+        .await
+        .unwrap();
+    assert_eq!(units.units[0].claim_ids.len(), 1);
+    assert!(units.units[1].claim_ids.is_empty());
     db.shutdown().await.unwrap();
 }
 
@@ -648,8 +726,19 @@ async fn approved_denials_use_source_precedence_in_both_directions() {
         .await
         .unwrap();
     assert_eq!((before.active, before.rejected), (1, 1));
-    assert_eq!(resolved(&store, "a://1").await, 0);
-    assert_eq!(resolved(&store, "b://1").await, 0);
+    let request = || ResolveMappingUnits {
+        expected_fingerprint: None,
+        unit_keys: vec!["a://1".into(), "b://1".into()],
+    };
+    assert!(
+        store
+            .resolve_units(request())
+            .await
+            .unwrap()
+            .units
+            .iter()
+            .all(|unit| unit.claim_ids.is_empty())
+    );
     let after = store
         .order_sources(OrderMappingSources {
             expected_fingerprint: before.fingerprint,
@@ -657,8 +746,15 @@ async fn approved_denials_use_source_precedence_in_both_directions() {
         })
         .await
         .unwrap();
-    assert_eq!(resolved(&store, "a://1").await, 1);
-    assert_eq!(resolved(&store, "b://1").await, 1);
+    assert!(
+        store
+            .resolve_units(request())
+            .await
+            .unwrap()
+            .units
+            .iter()
+            .all(|unit| unit.claim_ids.len() == 1)
+    );
     let removed = store
         .delete_source(TargetMappingSource {
             expected_fingerprint: after.fingerprint,
@@ -768,15 +864,23 @@ async fn imports_after_a_restart_match_a_fresh_catalog_with_local_overrides() {
         .await
         .unwrap();
     overlay(&rebuilt).await;
-    let roots = (1..=5)
-        .flat_map(|id| [format!("a://{id}"), format!("b://{id}")])
-        .collect::<Vec<_>>();
-    let incremental = restarted.resolve_content(&roots).await.unwrap();
-    let full = rebuilt.resolve_content(&roots).await.unwrap();
-    assert_eq!(incremental.meanings, full.meanings);
+    let keys = ResolveMappingUnits {
+        expected_fingerprint: None,
+        unit_keys: (1..=5)
+            .flat_map(|id| [format!("a://{id}"), format!("b://{id}")])
+            .collect(),
+    };
+    let incremental = restarted.resolve_units(keys.clone()).await.unwrap();
+    let full = rebuilt.resolve_units(keys).await.unwrap();
+    let selected = full
+        .units
+        .iter()
+        .flat_map(|unit| &unit.claim_ids)
+        .collect::<BTreeSet<_>>();
+    assert!(selected.contains(&claim_id("a://1 <=> b://5")));
+    assert!(!selected.contains(&kept));
+    assert_eq!(incremental.units, full.units);
     assert_eq!(incremental.diagnostics, full.diagnostics);
-    assert_eq!(resolved(&restarted, "b://5").await, 1);
-    assert_eq!(resolved(&restarted, "b://1").await, 0);
     assert_eq!(restarted.state().await.unwrap().records, 4);
     cold.shutdown().await.unwrap();
     database.shutdown().await.unwrap();
@@ -1067,17 +1171,15 @@ WHERE claim_id = $1
     .await
     .unwrap();
     let resolved = store
-        .resolve_content(&["a://1".into(), "d://1".into()])
+        .resolve_units(ResolveMappingUnits {
+            expected_fingerprint: None,
+            unit_keys: vec!["a://1".into(), "d://1".into()],
+        })
         .await
         .unwrap();
-    assert_eq!(resolved.meanings.len(), 1);
-    assert_eq!(resolved.meanings[0].left[0].domain.root().as_str(), "d://1");
+    assert!(resolved.units[0].claim_ids.is_empty());
+    assert_eq!(resolved.units[1].claim_ids[0], claim_id("d://1 <=> e://1"));
     assert_eq!(resolved.diagnostics.len(), 1);
     assert!(resolved.diagnostics[0].contains("a://1"));
     database.shutdown().await.unwrap();
-}
-
-async fn resolved(store: &MappingStore, reference: &str) -> usize {
-    let mappings = store.resolve_content(&[reference.into()]).await.unwrap();
-    mappings.meanings.len()
 }

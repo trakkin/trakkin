@@ -292,6 +292,7 @@ CREATE TABLE catalog_items (
     parent_key TEXT,
     sort_order BIGINT [] NOT NULL,
     title TEXT NOT NULL,
+    item_references TEXT [] NOT NULL,
     address_roots TEXT [] NOT NULL,
     revision BIGINT NOT NULL DEFAULT 0,
     document JSONB NOT NULL,

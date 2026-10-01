@@ -393,12 +393,27 @@ async fn transfer(case: Case, provider: ListProvider) {
         })
         .await
         .unwrap();
-    assert!(visible.items[0].in_catalog);
+    let record = &visible.items[0];
+    assert!(record.in_catalog);
+    assert!(!record.catalog_items.is_empty());
+    assert!(
+        record.catalog_items.iter().all(|item| {
+            [source, destination].contains(&item.source_id) && !item.title.is_empty()
+        })
+    );
     if case == Case::Reviewed {
+        let matched = record
+            .catalog_items
+            .iter()
+            .find(|item| item.source_id == destination)
+            .unwrap();
+        assert!(matched.direct);
+        assert_eq!(matched.reference, format!("{namespace}://{resource}/16021"));
+        assert_eq!(matched.item_key, "16021");
         let item = service
             .catalog
             .store
-            .item(destination, "16021")
+            .item(matched.source_id, &matched.item_key)
             .await
             .unwrap();
         let expected = match provider {

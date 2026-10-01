@@ -12,6 +12,7 @@ use crate::{
         error::{ApiPath, ApiQuery, ErrorResponse, HttpError},
         state::HttpState,
     },
+    models::mappings::{ItemMapping, ResolveMappingUnits},
     storage::catalog::{Browse, Scan},
 };
 
@@ -27,6 +28,10 @@ pub(super) struct ItemPath {
 pub(super) fn router() -> Router<HttpState> {
     Router::new()
         .route("/api/v1/sources/{source_id}/items", get(get_catalog))
+        .route(
+            "/api/v1/sources/{source_id}/items/{key}/mappings",
+            get(item_mappings),
+        )
         .route("/api/v1/sources/{source_id}/items/{key}", get(get_item))
         .route("/api/v1/sources/{source_id}/scans", post(start_scan))
         .route("/api/v1/sources/{source_id}/scans/latest", get(latest_scan))
@@ -181,6 +186,42 @@ pub(super) async fn profile(
     let catalog = &state.application.catalog;
     let target = catalog.target(source).await?;
     Ok(Json(catalog.profile(&target).await?.into()))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/sources/{source_id}/items/{key}/mappings",
+    tag = "catalog",
+    summary = "Find mappings for an item",
+    description = "Looks up the item's content addresses in the current mapping sources. Use the \
+        returned claim IDs to inspect the corresponding records.",
+    params(ItemPath),
+    responses(
+        (status = 200, description = "Mapping claims grouped by content address.", body = [ItemMapping]),
+        (status = 400, description = "The source ID or item key is invalid.", body = ErrorResponse),
+        (status = 404, description = "The library or item is unavailable.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn item_mappings(
+    State(state): State<HttpState>,
+    ApiPath(path): ApiPath<ItemPath>,
+) -> Result<Json<Vec<ItemMapping>>, HttpError> {
+    let key = decode_hex_namespace(&path.key, "itemKey")?;
+    let item = state
+        .application
+        .catalog
+        .store
+        .item(path.source_id, &key)
+        .await
+        .map_err(crate::error::ApplicationError::from)?;
+    let mappings = state
+        .application
+        .mappings
+        .resolve_units(ResolveMappingUnits {
+            expected_fingerprint: None,
+            unit_keys: item.address_roots().into_iter().collect(),
+        })
+        .await?;
+    Ok(Json(mappings.units))
 }
 
 fn decode_hex_namespace(value: &str, path: &str) -> Result<String, HttpError> {

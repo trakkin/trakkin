@@ -36,6 +36,7 @@ struct Document<'a> {
     title: &'a str,
     document: &'a Item,
     sort_order: &'a [i64],
+    item_references: Vec<&'a str>,
     address_roots: BTreeSet<String>,
     tracked: bool,
     changed: bool,
@@ -141,6 +142,7 @@ WHERE source_id = $1 AND item_key = any($2)
             title: &item.title,
             document: item,
             sort_order: &item.order,
+            item_references: item.references().collect(),
             address_roots: item.address_roots(),
             tracked,
             changed: state_changed || addresses_changed,
@@ -158,13 +160,13 @@ WHERE source_id = $1 AND item_key = any($2)
         sqlx::query(
             r#"
 INSERT INTO catalog_items (
-    source_id, item_key, parent_key, sort_order, title,
+    source_id, item_key, parent_key, sort_order, title, item_references,
     document, tracked, address_roots,
     revision
 )
 SELECT
     $1 AS source_id, entry.item_key, entry.parent_key, entry.sort_order,
-    entry.title,
+    entry.title, entry.item_references,
     entry.document,
     entry.tracked,
     entry.address_roots,
@@ -175,12 +177,13 @@ FROM
             item_key text, parent_key text, title text,
             document jsonb,
             sort_order bigint[],
+            item_references text[],
             address_roots text[],
             tracked boolean, changed boolean
         )
 ON CONFLICT (source_id, item_key) DO UPDATE SET
     parent_key = excluded.parent_key, sort_order = excluded.sort_order,
-    title = excluded.title,
+    title = excluded.title, item_references = excluded.item_references,
     document = excluded.document, tracked = excluded.tracked,
     address_roots = excluded.address_roots,
     revision = greatest(catalog_items.revision, excluded.revision),

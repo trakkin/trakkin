@@ -360,6 +360,22 @@ export interface FindingsPage {
   nextCursor?: string | null;
 }
 
+export interface ItemMapping {
+  claimIds: string[];
+  unitKey: string;
+}
+
+export interface MappingCatalogItem {
+  connectionId: string;
+  connectionName: string;
+  direct: boolean;
+  itemKey: string;
+  reference: string;
+  sourceId: string;
+  sourceName: string;
+  title: string;
+}
+
 export type MappingOperator = (typeof MappingOperator)[keyof typeof MappingOperator];
 
 export const MappingOperator = {
@@ -370,6 +386,7 @@ export const MappingOperator = {
 export interface MappingResult {
   canonicalRecord: string;
   canonicalStatement: string;
+  catalogItems: MappingCatalogItem[];
   claimId: string;
   inCatalog: boolean;
   left: string;
@@ -1335,6 +1352,21 @@ export const getItem = async (
   options?: Parameters<typeof generatedFetch>[1],
 ): Promise<Item> => {
   return generatedFetch<Item>(getGetItemUrl(sourceId, key), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getItemMappingsUrl = (sourceId: string, key: string) => {
+  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items/${encodeURIComponent(String(key))}/mappings`;
+};
+
+export const itemMappings = async (
+  sourceId: string,
+  key: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ItemMapping[]> => {
+  return generatedFetch<ItemMapping[]>(getItemMappingsUrl(sourceId, key), {
     ...options,
     method: "GET",
   });

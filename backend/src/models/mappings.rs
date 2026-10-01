@@ -46,6 +46,20 @@ pub struct MappingResult {
     pub sources: Vec<String>,
     pub selected_source: Option<String>,
     pub in_catalog: bool,
+    pub catalog_items: Vec<MappingCatalogItem>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MappingCatalogItem {
+    pub reference: String,
+    pub direct: bool,
+    pub connection_id: uuid::Uuid,
+    pub connection_name: String,
+    pub source_id: uuid::Uuid,
+    pub source_name: String,
+    pub item_key: String,
+    pub title: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -141,4 +155,26 @@ pub struct SetMappingSourceEnabled {
 pub struct OrderMappingSources {
     pub expected_fingerprint: String,
     pub source_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ResolveMappingUnits {
+    pub expected_fingerprint: Option<String>,
+    pub unit_keys: Vec<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "Mapping claims that relate to one of the item's addresses.")]
+pub struct ItemMapping {
+    pub unit_key: String,
+    #[doc = "Use each ID as `claimId` in a mapping query to get the record."]
+    pub claim_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ResolvedMappings {
+    pub fingerprint: String,
+    pub units: Vec<ItemMapping>,
+    pub diagnostics: Vec<String>,
 }

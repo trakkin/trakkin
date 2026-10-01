@@ -96,7 +96,7 @@ pub(super) async fn mapping_state(State(state): State<HttpState>) -> StateResult
     tag = "mappings",
     summary = "Search mappings",
     description = "Returns one record per claim in claim ID order. The selected source supplies the \
-        text. Catalog filtering and membership are limited to your catalog.",
+        text. Catalog filtering, membership and example items are limited to your catalog.",
     params(MappingQueryParameters),
     responses(
         (

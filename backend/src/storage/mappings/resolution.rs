@@ -11,16 +11,23 @@ use super::{
     neighborhood::{self, Group},
     records,
 };
+use crate::models::mappings::{ItemMapping, ResolvedMappings};
 
 const MAX_COMPARISONS: usize = 200_000;
 const MAX_DIAGNOSTICS: usize = 100;
 
 #[derive(Default)]
 pub(super) struct Component {
-    meanings: BTreeMap<String, Arc<Meaning>>,
+    matches: BTreeMap<String, Vec<MappingMatch>>,
     denials: Vec<Meaning>,
     diagnostics: Vec<String>,
     unavailable: BTreeSet<String>,
+}
+
+#[derive(Clone)]
+struct MappingMatch {
+    claim_id: String,
+    meaning: Arc<Meaning>,
 }
 
 pub struct ContentMappings {
@@ -101,9 +108,17 @@ WHERE c.claim_id = any($1) AND NOT o.blocked
                 component.denials.push(meaning);
                 continue;
             }
-            component
-                .meanings
-                .insert(claim.id.clone(), Arc::new(meaning));
+            let relation = MappingMatch {
+                claim_id: claim.id.clone(),
+                meaning: Arc::new(meaning),
+            };
+            for reference in &claim.endpoints {
+                component
+                    .matches
+                    .entry(reference.clone())
+                    .or_default()
+                    .push(relation.clone());
+            }
         }
         Some(component)
     }
@@ -129,7 +144,7 @@ WHERE c.claim_id = any($1) AND NOT o.blocked
                 .take(MAX_DIAGNOSTICS.saturating_sub(self.diagnostics.len())),
         );
         self.denials.extend(component.denials);
-        self.meanings.extend(component.meanings);
+        self.matches.extend(component.matches);
     }
 
     pub(super) async fn content(
@@ -141,12 +156,40 @@ WHERE c.claim_id = any($1) AND NOT o.blocked
             .await
             .map_err(database_error)?;
         let component = Self::load(connection, roots).await?;
+        let meanings = component
+            .matches
+            .into_values()
+            .flatten()
+            .map(|matched| (matched.claim_id, matched.meaning))
+            .collect::<BTreeMap<_, _>>()
+            .into_values()
+            .collect();
         Ok(ContentMappings {
             revision,
-            meanings: component.meanings.into_values().collect(),
+            meanings,
             denials: component.denials,
             diagnostics: component.diagnostics,
             unavailable: component.unavailable,
         })
+    }
+
+    pub(super) fn units(self, references: Vec<String>, fingerprint: String) -> ResolvedMappings {
+        ResolvedMappings {
+            fingerprint,
+            units: references
+                .into_iter()
+                .map(|unit_key| ItemMapping {
+                    claim_ids: self
+                        .matches
+                        .get(&unit_key)
+                        .into_iter()
+                        .flatten()
+                        .map(|matched| matched.claim_id.clone())
+                        .collect(),
+                    unit_key,
+                })
+                .collect(),
+            diagnostics: self.diagnostics,
+        }
     }
 }

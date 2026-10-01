@@ -13,7 +13,7 @@ mod updates;
 pub use resolution::ContentMappings;
 pub use updates::MappingUpdates;
 
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgConnection, PgPool, Postgres, Transaction};
@@ -21,7 +21,9 @@ use trakkin_mappings_language::EVALUATION_REVISION;
 
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
-    models::mappings::{MappingPage, MappingStateSnapshot, QueryMappings},
+    models::mappings::{
+        MappingPage, MappingStateSnapshot, QueryMappings, ResolveMappingUnits, ResolvedMappings,
+    },
 };
 use git::GitCache;
 use resolution::Component;
@@ -93,6 +95,43 @@ impl MappingStore {
         let mappings = Component::content(&mut transaction, roots).await?;
         transaction.commit().await.map_err(database_error)?;
         Ok(mappings)
+    }
+
+    pub async fn resolve_units(
+        &self,
+        command: ResolveMappingUnits,
+    ) -> Result<ResolvedMappings, ApplicationError> {
+        let mut transaction = self.begin_read().await?;
+        let state = projection::state(&mut transaction).await?;
+        state.check_fingerprint(command.expected_fingerprint.as_deref())?;
+        let component = Component::load(&mut transaction, &command.unit_keys).await?;
+        transaction.commit().await.map_err(database_error)?;
+        Ok(component.units(command.unit_keys, state.fingerprint))
+    }
+
+    pub async fn mapped(
+        &self,
+        references: &[String],
+    ) -> Result<BTreeSet<String>, ApplicationError> {
+        let mapped: Vec<String> = sqlx::query_scalar(
+            r#"
+SELECT reference
+FROM unnest($1::TEXT[]) AS reference
+WHERE EXISTS (
+    SELECT 1
+    FROM mapping_endpoints e
+    JOIN mapping_claims USING (source_id, claim_id)
+    WHERE
+        e.reference_hash = mapping_reference_hash(reference)
+        AND e.reference = reference
+)
+"#,
+        )
+        .bind(references)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(database_error)?;
+        Ok(mapped.into_iter().collect())
     }
 
     async fn begin_read(&self) -> Result<Transaction<'_, Postgres>, ApplicationError> {

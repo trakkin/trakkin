@@ -37,6 +37,23 @@ pub(crate) struct MappingResult {
     pub selected_source: Option<String>,
     #[doc = "Whether an endpoint is present in your catalog."]
     pub in_catalog: bool,
+    #[doc = "One tracked item per matching reference, up to four references. Direct identifiers take precedence over positions in a sequence."]
+    pub catalog_items: Vec<MappingCatalogItem>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "An example from your catalog, not evidence that a mapping is correct.")]
+pub(crate) struct MappingCatalogItem {
+    pub reference: String,
+    #[doc = "True for a direct item identifier. Otherwise the reference identifies a sequence used by this item."]
+    pub direct: bool,
+    pub connection_id: uuid::Uuid,
+    pub connection_name: String,
+    pub source_id: uuid::Uuid,
+    pub source_name: String,
+    pub item_key: String,
+    pub title: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
@@ -229,6 +246,22 @@ impl From<mappings::MappingResult> for MappingResult {
             sources: source.sources,
             selected_source: source.selected_source,
             in_catalog: source.in_catalog,
+            catalog_items: source.catalog_items.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<mappings::MappingCatalogItem> for MappingCatalogItem {
+    fn from(source: mappings::MappingCatalogItem) -> Self {
+        Self {
+            reference: source.reference,
+            direct: source.direct,
+            connection_id: source.connection_id,
+            connection_name: source.connection_name,
+            source_id: source.source_id,
+            source_name: source.source_name,
+            item_key: source.item_key,
+            title: source.title,
         }
     }
 }

@@ -9,7 +9,8 @@ use mappings::{add_git_source, mapping_query, mapping_source};
 use tokio::process::Command;
 use trakkin::{
     models::mappings::{
-        DecideMapping, QueryMappings, SaveMapping, TargetMapping, TargetMappingSource,
+        DecideMapping, QueryMappings, ResolveMappingUnits, SaveMapping, TargetMapping,
+        TargetMappingSource,
     },
     storage::mappings::{MappingStore, MappingUpdates},
 };
@@ -143,10 +144,14 @@ fixture.c://item/1 <=> fixture.d://item/1",
         1
     );
 
-    let roots = ["a://item/1", "a://item/2", "c://item/1", "e://item/1"]
-        .map(|reference| format!("fixture.{reference}"));
-    let before = store.resolve_content(&roots).await.unwrap();
-    assert_eq!(before.meanings.len(), 4);
+    let keys = ResolveMappingUnits {
+        expected_fingerprint: None,
+        unit_keys: ["a://item/1", "a://item/2", "c://item/1", "e://item/1"]
+            .map(|key| format!("fixture.{key}"))
+            .into(),
+    };
+    let before = store.resolve_units(keys.clone()).await.unwrap();
+    assert!(before.units.iter().all(|unit| unit.claim_ids.len() == 1));
     store
         .delete_source(TargetMappingSource {
             expected_fingerprint: state.fingerprint,
@@ -156,8 +161,13 @@ fixture.c://item/1 <=> fixture.d://item/1",
         .unwrap();
     assert_eq!(store.query(mapping_query()).await.unwrap().items, local);
     assert!(store.query(replacement).await.unwrap().items.is_empty());
-    let removed = store.resolve_content(&roots).await.unwrap();
-    assert_eq!(removed.meanings.len(), 1);
+    let removed = store.resolve_units(keys.clone()).await.unwrap();
+    assert!(
+        removed.units[..3]
+            .iter()
+            .all(|unit| unit.claim_ids.is_empty())
+    );
+    assert_eq!(removed.units[3], before.units[3]);
 
     let restored = add_git_source(&store, &repository.remote).await;
     now += time::Duration::seconds(61);
@@ -175,8 +185,8 @@ fixture.c://item/1 <=> fixture.d://item/1",
             .iter()
             .all(|row| row.sources == std::slice::from_ref(&restored))
     );
-    let after = store.resolve_content(&roots).await.unwrap();
-    assert_eq!(after.meanings, before.meanings);
+    let after = store.resolve_units(keys).await.unwrap();
+    assert_eq!(after.units, before.units);
     assert_eq!(after.diagnostics, before.diagnostics);
     database.shutdown().await.unwrap();
 }
