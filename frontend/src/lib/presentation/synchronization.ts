@@ -47,6 +47,7 @@ export const findingLabels: Record<FindingKind, string> = {
   destination_unavailable: "Destination unavailable",
   lookup_failed: "Destination lookup failed",
   mapping_diagnostic: "Mapping issues",
+  identifier_conflict: "Conflicting identifiers",
   planning_failed: "Planning failed",
 };
 

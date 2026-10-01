@@ -32,6 +32,7 @@ struct Authority<'a> {
     request: &'a PreviewRequest,
     destination: Uuid,
     item: &'a Item,
+    anchored: &'a BTreeMap<(Uuid, &'a str), &'a Item>,
     profile: Option<&'a Profile>,
     create: bool,
 }
@@ -285,6 +286,10 @@ impl Authority<'_> {
             .map(|decision| {
                 contributors.extend(decision.contributors.into_iter().map(|mut contributor| {
                     contributor.destination_field = Some(decision.value.field.clone());
+                    contributor.matched_via = self
+                        .anchored
+                        .get(&(contributor.source, contributor.item_key.as_str()))
+                        .and_then(|item| item.matched_via(&self.destination));
                     contributor
                 }));
                 decision.value
@@ -293,7 +298,7 @@ impl Authority<'_> {
         Some(ProposedWrite {
             mutation: self.profile.and_then(|p| p.mutation.clone()),
             interpretation: self.item.interpretation(),
-            references: self.item.address_roots(),
+            references: self.item.identity_roots(),
             destination: self.destination,
             item_key: self.item.key.clone(),
             title: self.item.title.clone(),
@@ -336,6 +341,11 @@ pub(super) fn plan_with_graph(
     profiles: Option<&BTreeMap<Uuid, Profile>>,
 ) -> Result<Preview, Incomplete> {
     let facts = Facts::capture(request, items, graph)?;
+    let anchored = items
+        .iter()
+        .filter(|(_, item)| !item.anchors.is_empty())
+        .map(|(library, item)| ((*library, item.key.as_str()), item))
+        .collect::<BTreeMap<_, _>>();
     let mut matched_sources = BTreeSet::new();
     let mut findings = Findings::default();
     let mut writes = Vec::new();
@@ -358,6 +368,7 @@ pub(super) fn plan_with_graph(
             request,
             destination: *destination,
             item,
+            anchored: &anchored,
             profile,
             create: item.state.as_ref().is_some_and(|state| !state.tracked),
         };

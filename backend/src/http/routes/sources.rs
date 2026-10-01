@@ -8,11 +8,14 @@ use uuid::Uuid;
 
 use crate::{
     http::{
-        dto::catalog::{Item, Page, Profile},
+        dto::catalog::{Item, ItemIdentifier, ItemIdentifiers, Page, Profile},
         error::{ApiPath, ApiQuery, ErrorResponse, HttpError},
         state::HttpState,
     },
-    models::mappings::{ItemMapping, ResolveMappingUnits},
+    models::{
+        catalog::ContentAddress,
+        mappings::{ItemMapping, ResolveMappingUnits},
+    },
     storage::catalog::{Browse, Scan},
 };
 
@@ -31,6 +34,10 @@ pub(super) fn router() -> Router<HttpState> {
         .route(
             "/api/v1/sources/{source_id}/items/{key}/mappings",
             get(item_mappings),
+        )
+        .route(
+            "/api/v1/sources/{source_id}/items/{key}/identifiers",
+            get(item_identifiers),
         )
         .route("/api/v1/sources/{source_id}/items/{key}", get(get_item))
         .route("/api/v1/sources/{source_id}/scans", post(start_scan))
@@ -186,6 +193,73 @@ pub(super) async fn profile(
     let catalog = &state.application.catalog;
     let target = catalog.target(source).await?;
     Ok(Json(catalog.profile(&target).await?.into()))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/sources/{source_id}/items/{key}/identifiers",
+    tag = "catalog",
+    summary = "Get the identifiers of a catalog item",
+    description = "Lists the item's own references and its alternates in the order synchronization \
+        tries them, and whether active mappings use each one.",
+    params(ItemPath),
+    responses(
+        (status = 200, description = "The item's identifiers.", body = ItemIdentifiers),
+        (status = 400, description = "The source ID or item key is invalid.", body = ErrorResponse),
+        (status = 404, description = "The library or item is unavailable.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn item_identifiers(
+    State(state): State<HttpState>,
+    ApiPath(path): ApiPath<ItemPath>,
+) -> Result<Json<ItemIdentifiers>, HttpError> {
+    let key = decode_hex_namespace(&path.key, "itemKey")?;
+    let item = state
+        .application
+        .catalog
+        .store
+        .item(path.source_id, &key)
+        .await
+        .map_err(crate::error::ApplicationError::from)?;
+    let located = |addresses: Vec<&ContentAddress>| {
+        addresses
+            .into_iter()
+            .filter_map(|address| {
+                Some((address.location().to_owned(), address.root()?.into_owned()))
+            })
+            .collect::<Vec<_>>()
+    };
+    let own = located(
+        item.addresses
+            .iter()
+            .filter(|address| matches!(address, ContentAddress::Reference { .. }))
+            .collect(),
+    );
+    let alternates = located(
+        item.alternates
+            .iter()
+            .filter(|address| !matches!(address, ContentAddress::Counter(_)))
+            .collect(),
+    );
+    let roots = own
+        .iter()
+        .chain(&alternates)
+        .map(|(_, root)| root.clone())
+        .collect::<Vec<_>>();
+    let mapped = state.application.mappings.mapped(&roots).await?;
+    let identifiers = |located: Vec<(String, String)>| {
+        located
+            .into_iter()
+            .map(|(address, root)| ItemIdentifier {
+                mapped: mapped.contains(&root),
+                address,
+                root,
+            })
+            .collect()
+    };
+    Ok(Json(ItemIdentifiers {
+        own: identifiers(own),
+        alternates: identifiers(alternates),
+    }))
 }
 
 #[utoipa::path(

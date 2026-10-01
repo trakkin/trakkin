@@ -102,12 +102,14 @@ impl SyncService {
     async fn deliver(&self, write: &ClaimedWrite) -> Result<Settlement, ApplicationError> {
         let target = self.catalog.target(write.source_id).await?;
         let profile = self.catalog.profile(&target).await?;
-        let current = self.read_item(&target, &write.document.item_key).await?;
+        let current = self
+            .read_item(&target, &profile, &write.document.item_key)
+            .await?;
         let request = match self.prepare(&target, write, current, &profile).await? {
             Prepared::Dispatch(request) => request,
             Prepared::Settle(settlement) => return Ok(settlement),
         };
-        let outcome = self
+        let mut outcome = self
             .catalog
             .gateway
             .write_batch(&target, vec![request])
@@ -118,8 +120,9 @@ impl SyncService {
             WriteOutcome::Applied(item)
             | WriteOutcome::Unchanged(item)
             | WriteOutcome::Conflicted(item),
-        ) = &outcome
+        ) = &mut outcome
         {
+            profile.apply_to(item);
             self.catalog.store.record(&target, item).await?;
         }
         match outcome {
@@ -228,6 +231,7 @@ impl SyncService {
     async fn read_item(
         &self,
         target: &SourceTarget,
+        profile: &Profile,
         key: &str,
     ) -> Result<Option<Item>, ApplicationError> {
         let mut items = self
@@ -237,7 +241,10 @@ impl SyncService {
             .await
             .map_err(provider_error)?;
         match items.remove(key) {
-            Some(ItemResult::Found(item)) if item.key == key => Ok(Some(*item)),
+            Some(ItemResult::Found(mut item)) if item.key == key => {
+                profile.apply_to(&mut item);
+                Ok(Some(*item))
+            }
             Some(ItemResult::Found(_)) => Err(ApplicationError::new(
                 ApplicationErrorCode::InvalidProviderData,
                 "The provider returned a different item",

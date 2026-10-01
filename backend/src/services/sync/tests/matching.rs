@@ -12,6 +12,16 @@ use crate::{
     },
 };
 
+#[cfg(feature = "embedded-database")]
+use crate::{
+    models::mappings::SaveMapping,
+    services::sync::{
+        FindingKind,
+        content::{self, Matching},
+    },
+    storage::{database::DatabaseRuntime, mappings::MappingStore},
+};
+
 #[test]
 fn preview_merges_partial_libraries_through_an_explicit_mapping() {
     let episodes = (1..=12)
@@ -101,15 +111,25 @@ fn preview_merges_partial_libraries_through_an_explicit_mapping() {
     }
 }
 
-#[test]
-fn coordinate_only_content_matches_without_a_corpus() {
-    let item = |edition, completed| Item {
+#[tokio::test]
+#[cfg(feature = "embedded-database")]
+async fn coordinate_only_content_matches_without_a_corpus_and_denials_block_shared_aliases() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = DatabaseRuntime::start(directory.path()).await.unwrap();
+    let store = MappingStore::open(database.pool(), directory.path())
+        .await
+        .unwrap();
+    let item = |reference: Option<&str>, edition, completed| Item {
         key: "recording".into(),
-        addresses: vec![ContentAddress::Selection {
-            selection: format!(
-                "music.private://release/52 :: track(edition={edition}, disc=2, track=4)"
-            ),
-        }],
+        addresses: reference
+            .into_iter()
+            .map(ContentAddress::reference)
+            .chain([ContentAddress::Selection {
+                selection: format!(
+                    "music.private://release/52 :: track(edition={edition}, disc=2, track=4)"
+                ),
+            }])
+            .collect(),
         state: Some(State {
             tracked: true,
             fields: vec![FieldValue {
@@ -128,13 +148,70 @@ fn coordinate_only_content_matches_without_a_corpus() {
         rules: Rules::default(),
         selections: policy::selections(),
     };
-    let mut items = [(A, item("original", true)), (B, item("original", false))];
+    let state = store.state().await.unwrap();
+    assert_eq!(state.records, 0);
+    let mut items = [
+        (A, item(None, "original", true)),
+        (B, item(None, "original", false)),
+    ];
+    let mappings = store
+        .resolve_content(&content::roots(&items))
+        .await
+        .unwrap();
+    assert_eq!(mappings.revision, state.evaluation_revision);
+    let profiles = Default::default();
+    let matching = Matching::new(&request, &profiles);
+    let (relations, _) = content::apply(mappings, &mut items, &matching).unwrap();
+    assert!(relations.is_empty());
     assert_eq!(
         plan(&request, &items, []).writes[0].fields[0].value,
         Value::Flag(true)
     );
-    items[1].1 = item("remaster", false);
+    items[1].1 = item(None, "remaster", false);
     assert!(plan(&request, &items, []).writes.is_empty());
+    items[0]
+        .1
+        .alternates
+        .push(ContentAddress::reference("other.example://1"));
+    items[1]
+        .1
+        .addresses
+        .push(ContentAddress::reference("other.example://1"));
+    assert!(!items[0].1.identity_roots().contains("other.example://1"));
+    assert!(plan(&request, &items, []).writes.is_empty());
+
+    let state = store
+        .save(SaveMapping {
+            expected_fingerprint: state.fingerprint,
+            record: "# Distinct recordings\nlocal.private://entry/a !<=> local.private://entry/b"
+                .into(),
+            replaces: None,
+        })
+        .await
+        .unwrap();
+    let mut items = [
+        (A, item(Some("local.private://entry/a"), "original", true)),
+        (B, item(Some("local.private://entry/b"), "original", false)),
+    ];
+    let mappings = store
+        .resolve_content(&content::roots(&items))
+        .await
+        .unwrap();
+    assert_eq!(mappings.revision, state.evaluation_revision);
+    let (relations, findings) = content::apply(mappings, &mut items, &matching).unwrap();
+    assert!(
+        plan(&request, &items, relations.iter().map(AsRef::as_ref))
+            .writes
+            .is_empty()
+    );
+    assert_eq!(
+        findings
+            .groups()
+            .filter(|(group, _)| group.kind == FindingKind::MappingDiagnostic)
+            .count(),
+        2
+    );
+    database.shutdown().await.unwrap();
 }
 
 #[test]

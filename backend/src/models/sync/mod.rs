@@ -45,6 +45,7 @@ pub struct Contributor {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress_counter: Option<Box<ProgressCounter>>,
     pub destination_field: Option<Field>,
+    pub matched_via: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, utoipa::ToSchema)]
@@ -89,6 +90,7 @@ impl Contributor {
             observation: Some(value.clone()),
             progress_counter: item.scaled_counter(&value.field).cloned().map(Box::new),
             destination_field: None,
+            matched_via: None,
         }
     }
 }

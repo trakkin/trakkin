@@ -39,6 +39,10 @@ pub struct Item {
     pub alternates: Vec<ContentAddress>,
     pub extents: Vec<Extent>,
     pub state: Option<State>,
+    #[serde(skip)]
+    pub anchors: BTreeMap<Uuid, ContentAddress>,
+    #[serde(skip)]
+    pub trusted: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
@@ -141,13 +145,20 @@ pub struct FieldProfile {
 impl Item {
     pub fn interpretation(&self) -> String {
         let addresses = self.identity_addresses();
+        let alternates = &self.alternates;
         let mut extents = self
             .extents
             .iter()
             .map(|e| (&e.axis, e.complete, e.count))
             .collect::<Vec<_>>();
         extents.sort_unstable();
-        let identity = (&self.key, &self.capability_profile, addresses, extents);
+        let identity = (
+            &self.key,
+            &self.capability_profile,
+            addresses,
+            alternates,
+            extents,
+        );
         hex::encode(Sha256::digest(
             serde_json::to_vec(&identity).expect("item identity serializes"),
         ))
@@ -183,9 +194,21 @@ impl Item {
     }
 
     pub fn address_roots(&self) -> BTreeSet<String> {
-        self.addresses
-            .iter()
-            .chain(&self.alternates)
+        Self::roots(self.addresses.iter().chain(&self.alternates))
+    }
+
+    pub fn identity_roots(&self) -> BTreeSet<String> {
+        Self::roots(self.addresses.iter().chain(self.anchors.values()))
+    }
+
+    pub fn matched_via(&self, counterpart: &Uuid) -> Option<String> {
+        self.anchors
+            .get(counterpart)
+            .map(|anchor| anchor.location().to_owned())
+    }
+
+    fn roots<'a>(addresses: impl Iterator<Item = &'a ContentAddress>) -> BTreeSet<String> {
+        addresses
             .filter_map(ContentAddress::root)
             .map(std::borrow::Cow::into_owned)
             .collect()
@@ -224,7 +247,20 @@ impl Item {
     }
 
     pub fn counters(&self) -> impl Iterator<Item = &ProgressCounter> {
-        self.addresses.iter().filter_map(|address| match address {
+        Self::counters_in(&self.addresses)
+    }
+
+    pub fn aligned_counters(&self) -> impl Iterator<Item = (&ProgressCounter, &ProgressCounter)> {
+        Self::counters_in(&self.alternates)
+            .filter(move |alternate| self.trusted.contains(&alternate.reference))
+            .filter_map(move |alternate| {
+                let own = self.counters().find(|own| own.field == alternate.field)?;
+                Some((own, alternate))
+            })
+    }
+
+    fn counters_in(addresses: &[ContentAddress]) -> impl Iterator<Item = &ProgressCounter> {
+        addresses.iter().filter_map(|address| match address {
             ContentAddress::Counter(counter) => Some(counter),
             _ => None,
         })
@@ -239,6 +275,14 @@ impl ContentAddress {
             Self::Selection { selection } => trakkin_mappings_language::parse_selection(selection)
                 .ok()
                 .map(|s| std::borrow::Cow::Owned(s.root.into())),
+        }
+    }
+
+    pub fn location(&self) -> &str {
+        match self {
+            Self::Reference { reference } => reference,
+            Self::Selection { selection } => selection,
+            Self::Counter(counter) => &counter.reference,
         }
     }
 
@@ -263,11 +307,12 @@ impl ContentAddress {
 }
 
 impl State {
+    pub(crate) fn observation(&self, field: &Field) -> Option<&FieldValue> {
+        self.fields.iter().find(|value| &value.field == field)
+    }
+
     pub fn value(&self, field: &Field) -> Option<&ItemValue> {
-        self.fields
-            .iter()
-            .find(|value| value.field == *field)
-            .map(|value| &value.value)
+        self.observation(field).map(|value| &value.value)
     }
 }
 
@@ -284,6 +329,12 @@ impl CapabilityProfile {
 }
 
 impl Profile {
+    pub(crate) fn capabilities_for(&self, item: &Item) -> Option<&CapabilityProfile> {
+        self.capability_profiles
+            .iter()
+            .find(|profile| profile.id == item.capability_profile)
+    }
+
     pub(crate) fn acquires(&self, namespace: &str) -> bool {
         self.lookup_namespaces.contains(namespace) && self.identity_namespaces.contains(namespace)
     }
@@ -304,12 +355,6 @@ impl Profile {
                 ContentAddress::Counter(counter) => ContentAddress::reference(counter.reference),
                 address => address,
             }));
-    }
-
-    pub(crate) fn capabilities_for(&self, item: &Item) -> Option<&CapabilityProfile> {
-        self.capability_profiles
-            .iter()
-            .find(|profile| profile.id == item.capability_profile)
     }
 
     pub(crate) fn semantic_profile(&self) -> String {
@@ -357,6 +402,7 @@ mod tests {
         let mut reordered = item.clone();
         reordered.alternates.reverse();
         assert!(!item.same_content(&reordered));
+        assert_ne!(item.interpretation(), reordered.interpretation());
     }
 
     #[test]

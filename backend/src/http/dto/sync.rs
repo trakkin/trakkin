@@ -64,6 +64,8 @@ pub(crate) struct Contributor {
     pub progress_counter: Option<Box<ProgressCounter>>,
     #[doc = "The field this observation helped determine."]
     pub destination_field: Option<Field>,
+    #[doc = "The identifier from another namespace that matched the source item to this destination, when its own identifiers did not."]
+    pub matched_via: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -276,6 +278,7 @@ impl From<sync::Contributor> for Contributor {
                 .progress_counter
                 .map(|value| Box::new((*value).into())),
             destination_field: source.destination_field,
+            matched_via: source.matched_via,
         }
     }
 }

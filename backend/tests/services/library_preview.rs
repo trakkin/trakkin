@@ -27,7 +27,8 @@ use trakkin::{
         sync::ReviewDecision,
     },
     services::sync::{
-        PolicyDraft, PreviewRequest, ProgressCounting, Resolver, Rules, Selected, Selection,
+        FindingKind, PolicyDraft, PreviewRequest, ProgressCounting, Resolver, Rules, Selected,
+        Selection,
     },
     storage::{
         catalog::{Browse, CatalogStore},
@@ -46,6 +47,8 @@ const COUNTER: &str = "tracker.private://instance-b/counter/42";
 struct Fixture {
     partial: AtomicBool,
     extra_sheet: AtomicBool,
+    conflicting_address: AtomicBool,
+    shared_address: AtomicBool,
     tracker_progress: Mutex<u32>,
     writes: AtomicUsize,
 }
@@ -59,12 +62,17 @@ impl Gateway for Fixture {
         _: u32,
     ) -> Result<ItemPage, Error> {
         let partial = target.id == FIRST && self.partial.load(Ordering::SeqCst);
-        let items = match target.id {
+        let mut items = match target.id {
             FIRST if partial => vec![sheet(1)],
             FIRST => {
                 let mut sheets: Vec<_> = [1, 2, 4, 5, 6, 8].into_iter().map(sheet).collect();
                 if self.extra_sheet.load(Ordering::SeqCst) {
                     sheets.push(sheet(3));
+                }
+                if self.conflicting_address.load(Ordering::SeqCst) {
+                    sheets[1].addresses.push(ContentAddress::reference(
+                        "library.private://different-sheet",
+                    ));
                 }
                 sheets
             }
@@ -72,6 +80,14 @@ impl Gateway for Fixture {
             TRACKER => vec![counter(*self.tracker_progress.lock().unwrap())],
             _ => Vec::new(),
         };
+        if self.shared_address.load(Ordering::SeqCst)
+            && let Some(item) = items
+                .iter_mut()
+                .find(|item| matches!((target.id, item.key.as_str()), (FIRST, "2") | (SECOND, "9")))
+        {
+            item.addresses
+                .push(ContentAddress::reference("library.private://shared-id"));
+        }
         Ok(ItemPage {
             items,
             cursor: None,
@@ -95,6 +111,7 @@ impl Gateway for Fixture {
     async fn describe(&self, target: &SourceTarget) -> Result<Profile, Error> {
         if target.id != TRACKER {
             return Ok(Profile {
+                identity_namespaces: ["reader.private".into(), "library.private".into()].into(),
                 capability_profiles: vec![CapabilityProfile {
                     id: "sheet".into(),
                     fields: vec![FieldProfile {
@@ -103,11 +120,11 @@ impl Gateway for Fixture {
                     }],
                     creatable: false,
                 }],
-                identity_namespaces: ["reader.private".into()].into(),
                 ..Default::default()
             });
         }
         Ok(Profile {
+            identity_namespaces: ["tracker.private".into()].into(),
             capability_profiles: vec![CapabilityProfile {
                 id: "collection".into(),
                 fields: vec![FieldProfile {
@@ -116,7 +133,6 @@ impl Gateway for Fixture {
                 }],
                 creatable: true,
             }],
-            identity_namespaces: ["tracker.private".into()].into(),
             maximum_writes: 1,
             ..Default::default()
         })
@@ -366,6 +382,52 @@ async fn resolves_private_structural_addresses_and_writes_the_reviewed_change_on
         saved.evaluation_revision
     );
 
+    service
+        .preview
+        .mappings
+        .save(SaveMapping {
+            expected_fingerprint: saved.fingerprint,
+            record: format!(
+                "library.private://different-sheet <=> {BOOK} :: sheet(order=published, sheet=9)"
+            ),
+            replaces: None,
+        })
+        .await
+        .unwrap();
+    gateway.conflicting_address.store(true, Ordering::SeqCst);
+    service.catalog.store.queue(FIRST).await.unwrap();
+    assert!(service.catalog.scan_next().await.unwrap());
+    let conflict = service
+        .preview
+        .preview(&request(ProgressCounting::Contiguous))
+        .await
+        .unwrap();
+    assert!(conflict.writes.is_empty());
+    assert!(
+        conflict
+            .findings
+            .summaries()
+            .any(|finding| finding.kind == FindingKind::MappingDiagnostic
+                && finding.source_id == Some(FIRST))
+    );
+    gateway.conflicting_address.store(false, Ordering::SeqCst);
+    gateway.shared_address.store(true, Ordering::SeqCst);
+    sync::scan(catalog, [FIRST, SECOND]).await;
+    let shared = service
+        .preview
+        .preview(&request(ProgressCounting::Contiguous))
+        .await
+        .unwrap();
+    assert!(shared.writes.is_empty());
+    for source in [FIRST, SECOND] {
+        assert!(
+            shared
+                .findings
+                .summaries()
+                .any(|finding| finding.kind == FindingKind::MappingDiagnostic
+                    && finding.source_id == Some(source))
+        );
+    }
     database.shutdown().await.unwrap();
 }
 

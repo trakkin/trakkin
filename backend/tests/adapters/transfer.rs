@@ -75,6 +75,9 @@ enum Case {
     Unknown,
     Gap,
     Creation,
+    Alias,
+    Renumbered,
+    Denied,
 }
 
 impl ListProvider {
@@ -97,6 +100,9 @@ async fn native_transfers() {
         Case::Unknown,
         Case::Gap,
         Case::Creation,
+        Case::Alias,
+        Case::Renumbered,
+        Case::Denied,
     ] {
         transfer(case, ListProvider::AniList).await;
     }
@@ -249,7 +255,7 @@ async fn anilist(server: &MockServer, progress: Arc<AtomicU32>, case: Case) {
             let body = request.body_json::<serde_json::Value>().unwrap();
             let operation = body["operationName"].as_str().unwrap();
             if operation == "SaveState" {
-                assert!(matches!(case, Case::Reviewed | Case::Automatic));
+                assert!(matches!(case, Case::Reviewed | Case::Automatic | Case::Alias));
                 assert_eq!(body["variables"], json!({"id": 10, "progress": 1, "status": "CURRENT"}));
                 assert_eq!(progress.swap(1, Ordering::SeqCst), 0);
             }
@@ -364,6 +370,16 @@ async fn transfer(case: Case, provider: ListProvider) {
         "{namespace}://{resource}/16021 :: episode(episode=1..{episodes}) <=> \
          org.themoviedb://tv/290154 :: episode(episode=1..{episodes}, season=1)"
     );
+    let alias = matches!(case, Case::Alias | Case::Renumbered | Case::Denied);
+    let bridge = if alias {
+        let operator = if case == Case::Denied { "!<=>" } else { "<=>" };
+        let episode = if case == Case::Renumbered { 2 } else { 1 };
+        format!(
+            "{bridge}\n\n# Reviewed Plex recording identity\n\"dev.trakkin.plex://server/example/item/21\" {operator} org.themoviedb://tv/290154 :: episode(episode={episode}, season=1)"
+        )
+    } else {
+        bridge
+    };
     let revision = git.commit(&bridge).await;
     let git_source = add_git_source(mappings, &git.remote).await;
     MappingUpdates::new(mappings.clone())
@@ -371,8 +387,11 @@ async fn transfer(case: Case, provider: ListProvider) {
         .await
         .unwrap();
     let state = mappings.state().await.unwrap();
-    assert_eq!(state.records, 1);
-    assert_eq!(state.active, 1);
+    assert_eq!(state.records, if alias { 2 } else { 1 });
+    assert_eq!(
+        state.active,
+        if alias && case != Case::Denied { 2 } else { 1 }
+    );
     assert_eq!(
         mapping_source(mappings, &git_source).await.revision,
         Some(revision)
@@ -381,8 +400,11 @@ async fn transfer(case: Case, provider: ListProvider) {
         .resolve_content(&["org.themoviedb://tv/290154".into()])
         .await
         .unwrap();
-    assert_eq!(context.meanings.len(), 1);
-    assert!(context.denials.is_empty());
+    assert_eq!(
+        context.meanings.len(),
+        if alias && case != Case::Denied { 2 } else { 1 }
+    );
+    assert_eq!(context.denials.len(), usize::from(case == Case::Denied));
     let scan = || sync::scan(&service.catalog, [source, destination]);
     scan().await;
     let visible = mappings
@@ -459,19 +481,30 @@ async fn transfer(case: Case, provider: ListProvider) {
         .id;
     assert!(service.plan_next().await.unwrap());
     let planned = service.store.run(run).await.unwrap();
-    if case.gap() || case == Case::Unknown {
+    if case.gap() || matches!(case, Case::Unknown | Case::Renumbered | Case::Denied) {
         assert!(planned.writes.is_empty());
         let preview = service.preview_request(&request).await.unwrap();
         assert!(preview.writes.is_empty());
-        assert_eq!(
+        let has = |kind| {
             preview
                 .findings
                 .summaries()
-                .any(|finding| finding.kind == FindingKind::ProgressGap),
-            case != Case::Unknown,
-            "{:?}",
-            preview.findings
-        );
+                .any(|finding| finding.kind == kind)
+        };
+        if case == Case::Denied {
+            assert!(
+                has(FindingKind::MappingDiagnostic),
+                "{:?}",
+                preview.findings
+            );
+        } else {
+            assert_eq!(
+                has(FindingKind::ProgressGap),
+                case != Case::Unknown,
+                "{:?}",
+                preview.findings
+            );
+        }
         assert!(!service.execute_next().await.unwrap());
         assert!(
             !list_server

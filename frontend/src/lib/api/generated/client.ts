@@ -206,6 +206,7 @@ export interface Contributor {
   changedAt?: number | null;
   destinationField?: null | Field;
   itemKey: string;
+  matchedVia?: string | null;
   observation?: null | FieldValue;
   progressCounter?: null | ProgressCounter;
   source: string;
@@ -322,6 +323,7 @@ export const FindingKind = {
   destination_unavailable: "destination_unavailable",
   lookup_failed: "lookup_failed",
   mapping_diagnostic: "mapping_diagnostic",
+  identifier_conflict: "identifier_conflict",
   planning_failed: "planning_failed",
 } as const;
 
@@ -358,6 +360,17 @@ export interface FindingSummary {
 export interface FindingsPage {
   groups: Finding[];
   nextCursor?: string | null;
+}
+
+export interface ItemIdentifier {
+  address: string;
+  mapped: boolean;
+  root: string;
+}
+
+export interface ItemIdentifiers {
+  alternates: ItemIdentifier[];
+  own: ItemIdentifier[];
 }
 
 export interface ItemMapping {
@@ -1352,6 +1365,21 @@ export const getItem = async (
   options?: Parameters<typeof generatedFetch>[1],
 ): Promise<Item> => {
   return generatedFetch<Item>(getGetItemUrl(sourceId, key), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getItemIdentifiersUrl = (sourceId: string, key: string) => {
+  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items/${encodeURIComponent(String(key))}/identifiers`;
+};
+
+export const itemIdentifiers = async (
+  sourceId: string,
+  key: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ItemIdentifiers> => {
+  return generatedFetch<ItemIdentifiers>(getItemIdentifiersUrl(sourceId, key), {
     ...options,
     method: "GET",
   });

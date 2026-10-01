@@ -50,6 +50,27 @@ pub(crate) struct Item {
     pub state: Option<State>,
 }
 
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "How synchronization identifies a catalog item.")]
+pub(crate) struct ItemIdentifiers {
+    #[doc = "References in the namespaces the library is authoritative for."]
+    pub own: Vec<ItemIdentifier>,
+    #[doc = "Equivalents in other namespaces, in the order synchronization tries them when the item's own references do not connect to the other libraries."]
+    pub alternates: Vec<ItemIdentifier>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "A reference or selection that can identify a catalog item.")]
+pub(crate) struct ItemIdentifier {
+    pub address: String,
+    #[doc = "The reference the address belongs to."]
+    pub root: String,
+    #[doc = "An active mapping uses the root reference."]
+    pub mapped: bool,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[schema(

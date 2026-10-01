@@ -326,6 +326,8 @@ fn item(value: wire::Item) -> Result<Item, Error> {
             })
             .collect(),
         state: value.state.map(state).transpose()?,
+        anchors: Default::default(),
+        trusted: Default::default(),
     })
 }
 

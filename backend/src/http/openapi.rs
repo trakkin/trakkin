@@ -63,6 +63,7 @@ use crate::{
         sources::get_catalog,
         sources::get_item,
         sources::item_mappings,
+        sources::item_identifiers,
         sources::start_scan,
         sources::latest_scan,
         sources::profile,

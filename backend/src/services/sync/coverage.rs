@@ -187,8 +187,31 @@ impl Graph {
         }
     }
 
+    pub(super) fn check_item(&mut self, item: &Item) {
+        let units = item_units(item);
+        if let Some(first) = units.first() {
+            for alias in &units[1..] {
+                self.equivalence(&Fragment {
+                    origin: first.clone(),
+                    target: alias.clone(),
+                    slope: BigRational::from_integer(1.into()),
+                });
+            }
+        }
+    }
+
     pub(super) fn equivalent_units(&self, units: Vec<Interval>) -> BTreeSet<UnitKey> {
         self.positions(units)
+    }
+
+    pub(super) fn identity_component(&self, unit: Interval) -> (BTreeSet<UnitKey>, bool) {
+        let units = self.positions(vec![unit]);
+        let mut scopes = BTreeSet::new();
+        let conflicting = units
+            .iter()
+            .filter_map(|(domain, _)| position_scope(domain))
+            .any(|scope| !scopes.insert(scope));
+        (units, conflicting)
     }
 
     #[cfg(test)]
@@ -796,7 +819,12 @@ pub(super) fn address_unit(address: &ContentAddress) -> Option<Interval> {
 }
 
 pub(super) fn item_units(item: &Item) -> Vec<Interval> {
-    item.addresses.iter().filter_map(address_unit).collect()
+    let anchors = item.anchors.values().collect::<BTreeSet<_>>();
+    item.addresses
+        .iter()
+        .chain(anchors)
+        .filter_map(address_unit)
+        .collect()
 }
 
 fn completion_units(item: &Item) -> Vec<Interval> {

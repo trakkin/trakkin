@@ -107,9 +107,13 @@ impl PreviewService {
         if request.rules.create_entries {
             let input = self.capture(request).await?;
             for (destination, refs) in input.required(request)? {
-                let profile = &input.snapshot.profiles[&destination];
                 acquired
-                    .lookup(&self.catalog, destination, profile, refs)
+                    .lookup(
+                        &self.catalog,
+                        destination,
+                        &input.snapshot.profiles[&destination],
+                        refs,
+                    )
                     .await?;
             }
         }

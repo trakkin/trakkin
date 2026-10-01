@@ -1,9 +1,16 @@
-use trakkin::{models::mappings::SaveMappingSource, storage::mappings::MappingUpdates};
+use trakkin::{
+    models::mappings::{SaveMapping, SaveMappingSource},
+    storage::mappings::MappingUpdates,
+};
 
 use super::*;
 
 const RULES: &str = "
 a://show :: episode(order=aired, episode=1..12) <=> b://show :: episode(order=aired, episode=1..12)
+
+a://7 <=> a://show :: episode(order=aired, episode=7)
+
+a://7 <=> a://show :: episode(order=dvd, episode=4)
 
 a://show :: episode(order=dvd, episode=4) <=> b://show :: episode(order=aired, episode=7)
 
@@ -124,7 +131,7 @@ impl Gateway for Episodes {
 }
 
 #[tokio::test]
-async fn partial_episode_creates_survive_restart() {
+async fn partial_episode_creates_survive_restart_without_bypassing_an_id_denial() {
     let dir = tempfile::tempdir().unwrap();
     let db = DatabaseRuntime::start(dir.path()).await.unwrap();
     sqlx::query("DELETE FROM mapping_sources WHERE kind = 'git'")
@@ -154,6 +161,14 @@ async fn partial_episode_creates_survive_restart() {
         .poll_due(time::OffsetDateTime::now_utc() + time::Duration::SECOND)
         .await
         .unwrap();
+    mappings
+        .save(SaveMapping {
+            expected_fingerprint: mappings.state().await.unwrap().fingerprint,
+            record: "# Different cuts\na://7 !<=> b://7".into(),
+            replaces: None,
+        })
+        .await
+        .unwrap();
     sync::scan(&service.catalog, [SOURCE, DESTINATION]).await;
     let mut draft = policy(true);
     draft.request.rules.create_entries = true;
@@ -163,7 +178,7 @@ async fn partial_episode_creates_survive_restart() {
     let plan = service.store.run(run).await.unwrap();
     assert_eq!(
         plan.writes.len(),
-        3,
+        2,
         "{}",
         serde_json::to_string(&plan).unwrap()
     );
@@ -178,10 +193,11 @@ async fn partial_episode_creates_survive_restart() {
     db.shutdown().await.unwrap();
     let db = DatabaseRuntime::start(dir.path()).await.unwrap();
     let service = sync::open(&db, dir.path(), gateway.clone()).await;
-    while service.execute_next().await.unwrap() {}
+    assert!(service.execute_next().await.unwrap());
+    assert!(!service.execute_next().await.unwrap());
     let mut created = gateway.0.lock().unwrap().clone();
     created.sort();
-    assert_eq!(created, ["2", "7", "8"]);
+    assert_eq!(created, ["2", "8"]);
     let result = service.store.run(run).await.unwrap();
     assert!(
         result

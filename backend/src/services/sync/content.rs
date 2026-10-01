@@ -1,0 +1,472 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+use num_rational::BigRational;
+use trakkin_mappings_language::{
+    Alignment, Domain, Fragment, Interval, Meaning, NativeRef, Operator, Polarity, Relation,
+    contradicts,
+};
+use uuid::Uuid;
+
+use super::{
+    FindingKind, Findings, PreviewRequest,
+    coverage::{Graph, UnitKey, address_unit, item_units},
+};
+use crate::{
+    error::ApplicationError,
+    models::catalog::{ContentAddress, Item, Profile},
+    storage::mappings::ContentMappings,
+};
+
+pub(super) struct Matching<'a> {
+    counterparts: BTreeMap<Uuid, BTreeSet<Uuid>>,
+    profiles: &'a BTreeMap<Uuid, Profile>,
+}
+
+#[derive(Default)]
+struct Components {
+    nodes: BTreeMap<String, usize>,
+    parents: Vec<usize>,
+}
+
+#[derive(Default)]
+struct Reach {
+    holders: BTreeSet<Uuid>,
+    namespaces: BTreeSet<String>,
+}
+
+impl<'a> Matching<'a> {
+    pub(super) fn new(request: &PreviewRequest, profiles: &'a BTreeMap<Uuid, Profile>) -> Self {
+        let mut counterparts = BTreeMap::<Uuid, BTreeSet<Uuid>>::new();
+        let routes = request
+            .sources
+            .iter()
+            .flat_map(|&source| request.destinations.iter().map(move |&d| (source, d)));
+        for (source, destination) in routes {
+            counterparts.entry(source).or_default().insert(destination);
+            counterparts.entry(destination).or_default().insert(source);
+        }
+        Self {
+            counterparts,
+            profiles,
+        }
+    }
+
+    fn acquires(&self, library: &Uuid, namespace: &str) -> bool {
+        self.profiles
+            .get(library)
+            .is_some_and(|profile| profile.acquires(namespace))
+    }
+}
+
+impl Components {
+    fn new<'a>(meanings: &[Arc<Meaning>], held: impl Iterator<Item = &'a String>) -> Self {
+        let mut components = Self::default();
+        for meaning in meanings
+            .iter()
+            .filter(|meaning| meaning.operator.polarity == Polarity::Assert)
+        {
+            let roots = meaning
+                .left
+                .iter()
+                .chain(&meaning.right)
+                .map(|interval| components.node(interval.domain.root().as_str()))
+                .collect::<Vec<_>>();
+            for pair in roots.windows(2) {
+                components.join(pair[0], pair[1]);
+            }
+        }
+        for root in held {
+            components.node(root);
+        }
+        for node in 0..components.parents.len() {
+            components.parents[node] = components.find(node);
+        }
+        components
+    }
+
+    fn node(&mut self, root: &str) -> usize {
+        if let Some(&node) = self.nodes.get(root) {
+            return node;
+        }
+        let node = self.parents.len();
+        self.parents.push(node);
+        self.nodes.insert(root.to_owned(), node);
+        node
+    }
+
+    fn find(&mut self, mut node: usize) -> usize {
+        while self.parents[node] != node {
+            self.parents[node] = self.parents[self.parents[node]];
+            node = self.parents[node];
+        }
+        node
+    }
+
+    fn join(&mut self, left: usize, right: usize) {
+        let (left, right) = (self.find(left), self.find(right));
+        self.parents[left] = right;
+    }
+
+    fn component(&self, root: &str) -> Option<usize> {
+        self.nodes.get(root).map(|&node| self.parents[node])
+    }
+}
+
+pub(super) fn roots(items: &[(Uuid, Item)]) -> Vec<String> {
+    items
+        .iter()
+        .flat_map(|(_, item)| item.address_roots())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+pub(super) fn apply(
+    context: ContentMappings,
+    items: &mut [(Uuid, Item)],
+    matching: &Matching<'_>,
+) -> Result<(Vec<Arc<Meaning>>, Findings), ApplicationError> {
+    let mut findings = Findings::default();
+    for (source, item) in &mut *items {
+        if !context.unavailable.is_empty()
+            && !context.unavailable.is_disjoint(&item.identity_roots())
+        {
+            quarantine(
+                &mut findings,
+                *source,
+                item,
+                "Trakkin couldn't resolve the mappings for this item.",
+            );
+            continue;
+        }
+        let mut counters = BTreeSet::new();
+        let invalid = item.addresses.iter().any(|address| match address {
+            ContentAddress::Counter(counter) => {
+                counter.interval(1).is_none()
+                    || counter.field.is_empty()
+                    || !counters.insert(&counter.field)
+            }
+            _ => address_unit(address).is_none(),
+        });
+        if invalid {
+            quarantine(
+                &mut findings,
+                *source,
+                item,
+                "The provider's references don't identify a unique position or progress counter.",
+            );
+        }
+    }
+    for message in context.diagnostics {
+        findings.note(FindingKind::MappingDiagnostic, None, message);
+    }
+    tracing::trace!(
+        items = items.len(),
+        relations = context.meanings.len(),
+        "building identity graph"
+    );
+    let mut graph = Graph::default();
+    for meaning in &context.meanings {
+        graph.mapping(meaning);
+    }
+    anchor(
+        &graph,
+        &context.meanings,
+        items,
+        matching,
+        &context.unavailable,
+        &mut findings,
+    );
+    for (source, item) in &mut *items {
+        let units = item_units(item);
+        if units.iter().enumerate().any(|(index, left)| {
+            units[..index]
+                .iter()
+                .any(|right| rejected_alias(left, right, &context.denials))
+        }) {
+            quarantine(
+                &mut findings,
+                *source,
+                item,
+                "The provider treats these references as the same item, but an active mapping says they differ.",
+            );
+        } else {
+            graph.check_item(item);
+        }
+    }
+    let aligned = alignments(items, &context.meanings, &context.denials);
+    for meaning in &aligned {
+        graph.mapping(meaning);
+    }
+    let mut rejected = BTreeMap::<UnitKey, Vec<UnitKey>>::new();
+    for denial in &context.denials {
+        if let ([left], [right]) = (denial.left.as_slice(), denial.right.as_slice())
+            && let (Some(a), Some(b)) = (whole_key(left), whole_key(right))
+            && rejected_alias(left, right, std::slice::from_ref(denial))
+        {
+            rejected.entry(a).or_default().push(b);
+        }
+    }
+    let mut checked = BTreeMap::<UnitKey, bool>::new();
+    for (source, item) in items {
+        let Some(unit) = item_units(item).into_iter().next() else {
+            continue;
+        };
+        let key = (unit.domain.clone(), unit.lower.clone());
+        let conflicting = if let Some(&conflicting) = checked.get(&key) {
+            conflicting
+        } else {
+            let (component, incompatible) = graph.identity_component(unit);
+            let conflicting = incompatible
+                || component.iter().any(|key| {
+                    rejected
+                        .get(key)
+                        .into_iter()
+                        .flatten()
+                        .any(|opponent| component.contains(opponent))
+                });
+            checked.extend(component.into_iter().map(|key| (key, conflicting)));
+            conflicting
+        };
+        if conflicting {
+            quarantine(
+                &mut findings,
+                *source,
+                item,
+                "These references link conflicting positions or contradict an active mapping.",
+            );
+        }
+    }
+    graph.checked()?;
+    let mut meanings = context.meanings;
+    meanings.extend(aligned.into_iter().map(Arc::new));
+    Ok((meanings, findings))
+}
+
+fn anchor(
+    graph: &Graph,
+    meanings: &[Arc<Meaning>],
+    items: &mut [(Uuid, Item)],
+    matching: &Matching<'_>,
+    unavailable: &BTreeSet<String>,
+    findings: &mut Findings,
+) {
+    let mut index = BTreeMap::<UnitKey, Vec<(Uuid, usize)>>::new();
+    let mut held = BTreeMap::<String, BTreeSet<Uuid>>::new();
+    for (position, (library, item)) in items.iter().enumerate() {
+        for unit in item
+            .addresses
+            .iter()
+            .chain(&item.alternates)
+            .filter_map(address_unit)
+        {
+            held.entry(unit.domain.root().to_string())
+                .or_default()
+                .insert(*library);
+            index
+                .entry((unit.domain, unit.lower))
+                .or_default()
+                .push((*library, position));
+        }
+    }
+    let components = Components::new(meanings, held.keys());
+    let mut reaches = BTreeMap::<usize, Reach>::new();
+    for (root, &node) in &components.nodes {
+        let reach = reaches.entry(components.parents[node]).or_default();
+        reach.holders.extend(held.get(root).into_iter().flatten());
+        if let Some((namespace, _)) = root.split_once("://") {
+            reach.namespaces.insert(namespace.to_owned());
+        }
+    }
+    let connects = |counterpart: &Uuid, root: &str| {
+        components
+            .component(root)
+            .and_then(|component| reaches.get(&component))
+            .is_some_and(|reach| {
+                reach.holders.contains(counterpart)
+                    || reach
+                        .namespaces
+                        .iter()
+                        .any(|namespace| matching.acquires(counterpart, namespace))
+            })
+    };
+    let reached = |counterparts: &BTreeSet<Uuid>, units: Vec<Interval>| {
+        let mut entries = BTreeMap::<Uuid, BTreeSet<usize>>::new();
+        for &(other, position) in graph
+            .equivalent_units(units)
+            .iter()
+            .flat_map(|key| index.get(key).into_iter().flatten())
+        {
+            if counterparts.contains(&other) {
+                entries.entry(other).or_default().insert(position);
+            }
+        }
+        entries
+    };
+    let mut anchored = Vec::new();
+    for (position, (library, item)) in items.iter().enumerate() {
+        let Some(counterparts) = matching.counterparts.get(library) else {
+            continue;
+        };
+        let mut own = reached(
+            counterparts,
+            item.addresses.iter().filter_map(address_unit).collect(),
+        );
+        let mut decided = counterparts
+            .iter()
+            .filter(|counterpart| {
+                item.addresses
+                    .iter()
+                    .filter_map(ContentAddress::root)
+                    .any(|root| connects(counterpart, &root))
+            })
+            .map(|counterpart| {
+                let entries = own.remove(counterpart).unwrap_or_default();
+                (*counterpart, (None, entries))
+            })
+            .collect::<BTreeMap<_, (Option<&ContentAddress>, _)>>();
+        let mut anchors = BTreeMap::new();
+        let mut trusted = BTreeSet::new();
+        for (candidate, unit) in item
+            .alternates
+            .iter()
+            .filter_map(|candidate| Some((candidate, address_unit(candidate)?)))
+            .take_while(|(_, unit)| !unavailable.contains(unit.domain.root().as_str()))
+        {
+            let root = unit.domain.root().to_string();
+            let mut entries = reached(counterparts, vec![unit]);
+            if let Some((_, (decider, _))) = decided.iter().find(|(counterpart, (_, matched))| {
+                entries
+                    .get(counterpart)
+                    .is_some_and(|lower| !lower.is_subset(matched))
+            }) {
+                findings.item(
+                    FindingKind::IdentifierConflict,
+                    *library,
+                    item,
+                    Some(format!(
+                        "{} points to a different entry than {}, which Trakkin used to match this item.",
+                        candidate.location(),
+                        decider.map_or("the item's own identifier", ContentAddress::location),
+                    )),
+                );
+                continue;
+            }
+            for counterpart in counterparts {
+                if !decided.contains_key(counterpart) && connects(counterpart, &root) {
+                    let matched = entries.remove(counterpart).unwrap_or_default();
+                    decided.insert(*counterpart, (Some(candidate), matched));
+                    anchors.insert(*counterpart, candidate.clone());
+                }
+            }
+            trusted.insert(root);
+        }
+        anchored.push((position, anchors, trusted));
+    }
+    for (position, anchors, trusted) in anchored {
+        let item = &mut items[position].1;
+        item.anchors = anchors;
+        item.trusted = trusted;
+    }
+}
+
+fn alignments(
+    items: &[(Uuid, Item)],
+    meanings: &[Arc<Meaning>],
+    denials: &[Meaning],
+) -> Vec<Meaning> {
+    let explicit = meanings
+        .iter()
+        .map(Arc::as_ref)
+        .chain(denials)
+        .collect::<Vec<_>>();
+    let mut alignments = Vec::new();
+    for (own, alternate) in items
+        .iter()
+        .flat_map(|(_, item)| item.aligned_counters())
+        .collect::<BTreeSet<_>>()
+    {
+        let (Some(origin), Some(target)) = (own.domain(), alternate.domain()) else {
+            continue;
+        };
+        if explicit
+            .iter()
+            .any(|meaning| relates(meaning, origin.root(), target.root()))
+        {
+            continue;
+        }
+        let open = |domain| Interval {
+            domain,
+            lower: BigRational::from_integer(1.into()),
+            upper: None,
+        };
+        alignments.push(identity(
+            open(origin),
+            open(target),
+            BigRational::new(
+                own.ticks_per_unit.get().into(),
+                alternate.ticks_per_unit.get().into(),
+            ),
+        ));
+    }
+    alignments
+}
+
+fn relates(meaning: &Meaning, own: &NativeRef, alternate: &NativeRef) -> bool {
+    let holds = |side: &[Interval], root: &NativeRef| {
+        side.iter().any(|interval| {
+            !matches!(interval.domain, Domain::Id(_)) && interval.domain.root() == root
+        })
+    };
+    (holds(&meaning.left, own) && holds(&meaning.right, alternate))
+        || (holds(&meaning.left, alternate) && holds(&meaning.right, own))
+}
+
+fn identity(left: Interval, right: Interval, slope: BigRational) -> Meaning {
+    Meaning {
+        operator: Operator {
+            relation: Relation::Eq,
+            polarity: Polarity::Assert,
+        },
+        left: vec![left.clone()],
+        right: vec![right.clone()],
+        alignment: Alignment::Positional(vec![Fragment {
+            origin: left,
+            target: right,
+            slope,
+        }]),
+    }
+}
+
+fn whole_key(unit: &Interval) -> Option<UnitKey> {
+    unit.is_whole_position()
+        .then(|| (unit.domain.clone(), unit.lower.clone()))
+}
+
+fn rejected_alias(left: &Interval, right: &Interval, denials: &[Meaning]) -> bool {
+    if left == right || denials.is_empty() {
+        return false;
+    }
+    let alias = identity(
+        left.clone(),
+        right.clone(),
+        BigRational::from_integer(1.into()),
+    );
+    denials.iter().any(|denied| contradicts(&alias, denied))
+}
+
+fn quarantine(findings: &mut Findings, source: Uuid, item: &mut Item, detail: &str) {
+    findings.item(
+        FindingKind::MappingDiagnostic,
+        source,
+        item,
+        Some(detail.into()),
+    );
+    item.addresses.clear();
+    item.alternates.clear();
+    item.anchors.clear();
+    item.trusted.clear();
+}

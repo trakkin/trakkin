@@ -8,6 +8,7 @@ use uuid::Uuid;
 use super::{
     FindingKind, Findings, Preview, PreviewRequest,
     acquire::{self, Acquisition},
+    content::{self, Matching},
     coverage::Graph,
     planner::{build_graph, plan_with_graph},
     policy::validate_request,
@@ -46,6 +47,7 @@ fn interpret(
         let Some(profile) = profiles.get(source) else {
             continue;
         };
+        profile.apply_to(item);
         let capabilities = profile.capabilities_for(item);
         if request.sources.contains(source)
             && let Some(state) = &mut item.state
@@ -80,14 +82,9 @@ impl PreviewService {
     ) -> Result<Inputs, ApplicationError> {
         validate_request(request)?;
         let snapshot = self.catalog.store.capture(&libraries(request)).await?;
-        let roots: BTreeSet<_> = snapshot
-            .items
-            .iter()
-            .flat_map(|(_, item)| item.address_roots())
-            .collect();
         let mappings = self
             .mappings
-            .resolve_content(&Vec::from_iter(roots))
+            .resolve_content(&content::roots(&snapshot.items))
             .await?;
         Inputs::new(request, snapshot, mappings)
     }
@@ -100,11 +97,9 @@ impl Inputs {
         mappings: ContentMappings,
     ) -> Result<Self, ApplicationError> {
         interpret(request, &mut snapshot.items, &snapshot.profiles)?;
-        let mut findings = Findings::default();
-        for message in mappings.diagnostics {
-            findings.note(FindingKind::MappingDiagnostic, None, message);
-        }
-        let graph = build_graph(&snapshot.items, mappings.meanings.iter().map(Arc::as_ref));
+        let matching = Matching::new(request, &snapshot.profiles);
+        let (relations, findings) = content::apply(mappings, &mut snapshot.items, &matching)?;
+        let graph = build_graph(&snapshot.items, relations.iter().map(Arc::as_ref));
         Ok(Self {
             snapshot,
             graph,
