@@ -57,7 +57,7 @@ impl CatalogStore {
     }
 }
 
-async fn record_observation(
+pub(crate) async fn record_observation(
     tx: &mut PgConnection,
     target: &SourceTarget,
     item: &Item,

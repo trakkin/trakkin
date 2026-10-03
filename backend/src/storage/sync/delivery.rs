@@ -1,10 +1,17 @@
-use std::time::Duration;
+use std::collections::BTreeMap;
 
 use sqlx::{FromRow, types::Json};
 use uuid::Uuid;
 
-use super::{Error, SyncStore, WriteStatus, planning::review_impact, review::settle};
+use super::{Error, RunStatus, SyncStore, WriteStatus};
 use crate::models::sync::{ProposedWrite, Rules};
+
+#[derive(FromRow)]
+pub struct Delivery {
+    pub source_id: Uuid,
+    run_id: Uuid,
+    lease: Uuid,
+}
 
 #[derive(FromRow)]
 pub struct ClaimedWrite {
@@ -15,118 +22,231 @@ pub struct ClaimedWrite {
     pub document: ProposedWrite,
     #[sqlx(json)]
     pub rules: Rules,
+    pub status: WriteStatus,
     pub attempts: i32,
+    pub(super) lease: Uuid,
+}
+
+#[derive(FromRow)]
+struct Candidate {
+    source_id: Uuid,
+    catalog: String,
+    run_id: Uuid,
 }
 
 impl SyncStore {
-    // An interrupted write becomes due again. Trakkin reads the item before it sends anything.
-    pub async fn claim_write(&self) -> Result<Option<ClaimedWrite>, Error> {
+    pub async fn claim_delivery(&self) -> Result<Option<Delivery>, Error> {
+        let mut tx = self.0.begin().await?;
+        let candidate: Option<Candidate> = sqlx::query_as(
+            r#"
+SELECT s.id AS source_id, s.catalog, work.run_id
+FROM sync_catalogs s
+CROSS JOIN
+    LATERAL (
+        SELECT w.run_id, r.created_at
+        FROM sync_writes w
+        JOIN sync_runs r ON r.id = w.run_id
+        WHERE
+            w.source_id = s.id
+            AND (
+                w.status IN ('dispatching', 'reading_back')
+                OR (
+                    w.status = 'queued' AND r.status = 'applying'
+                )
+            )
+        ORDER BY w.status = 'queued', r.created_at, w.id
+        LIMIT 1
+    ) work
+WHERE
+    NOT EXISTS (
+        SELECT 1 FROM sync_deliveries d
+        WHERE
+            (d.source_id = s.id OR d.catalog = s.catalog)
+            AND d.expires_at > CURRENT_TIMESTAMP
+    )
+ORDER BY work.created_at, s.id
+FOR NO KEY UPDATE OF s SKIP LOCKED
+LIMIT 1
+"#,
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(Candidate {
+            source_id,
+            catalog,
+            run_id,
+        }) = candidate
+        else {
+            return Ok(None);
+        };
+        let lease = crate::random_uuid()?;
+        sqlx::query(
+            r#"
+DELETE FROM sync_deliveries
+WHERE (source_id = $1 OR catalog = $2) AND expires_at <= current_timestamp
+"#,
+        )
+        .bind(source_id)
+        .bind(&catalog)
+        .execute(&mut *tx)
+        .await?;
+        let acquired = sqlx::query(
+            r#"
+INSERT INTO sync_deliveries (source_id, lease, catalog, expires_at)
+VALUES ($1, $2, $3, CURRENT_TIMESTAMP + INTERVAL '5 minutes')
+ON CONFLICT DO NOTHING
+"#,
+        )
+        .bind(source_id)
+        .bind(lease)
+        .bind(catalog)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok((acquired.rows_affected() == 1).then_some(Delivery {
+            source_id,
+            run_id,
+            lease,
+        }))
+    }
+
+    pub async fn claim_writes(
+        &self,
+        delivery: &Delivery,
+        limit: usize,
+    ) -> Result<Vec<ClaimedWrite>, Error> {
         Ok(sqlx::query_as(
             r#"
-WITH next AS (
-    SELECT w.id
+WITH per_item AS (
+    SELECT DISTINCT ON (w.item_key) w.id, w.status
     FROM sync_writes w
     JOIN sync_runs r ON r.id = w.run_id
+    JOIN sync_deliveries d ON d.source_id = w.source_id
     WHERE
-        r.status = 'applying'
-        AND w.status IN ('queued', 'dispatching')
-        AND w.next_attempt_at <= CURRENT_TIMESTAMP
-    ORDER BY r.created_at, w.id
-    FOR UPDATE OF w SKIP LOCKED
-    LIMIT 1
+        w.source_id = $1 AND w.run_id = $2 AND d.lease = $3
+        AND d.expires_at > CURRENT_TIMESTAMP
+        AND (
+            w.status IN ('dispatching', 'reading_back')
+            OR (
+                w.status = 'queued' AND r.status = 'applying'
+            )
+        )
+    ORDER BY w.item_key, w.status = 'queued', w.id
+),
+
+next AS (
+    SELECT id
+    FROM per_item
+    ORDER BY status = 'queued', id
+    LIMIT $4
 )
 
 UPDATE sync_writes w
 SET
-    status = 'dispatching',
-    attempts = w.attempts + 1,
-    next_attempt_at = CURRENT_TIMESTAMP + INTERVAL '5 minutes'
+    delivery_lease = $3,
+    status
+    = CASE WHEN w.status = 'dispatching' THEN 'reading_back' ELSE w.status END
 FROM next, sync_runs r
-WHERE w.id = next.id AND r.id = w.run_id
-RETURNING w.id, w.run_id, w.source_id, w.document, r.rules, w.attempts
+WHERE
+    w.id = next.id AND r.id = w.run_id
+    AND w.status IN ('queued', 'dispatching', 'reading_back')
+RETURNING
+    w.id, w.run_id, w.source_id, w.document, r.rules,
+    w.status, w.attempts, w.delivery_lease AS lease
 "#,
         )
-        .fetch_optional(&self.0)
+        .bind(delivery.source_id)
+        .bind(delivery.run_id)
+        .bind(delivery.lease)
+        .bind(i64::try_from(limit).expect("a delivery batch is bounded"))
+        .fetch_all(&self.0)
         .await?)
     }
 
-    // The service that refused this write would refuse the others in the run too.
-    pub async fn postpone_writes(
+    pub async fn mark_dispatched(
         &self,
-        write: &ClaimedWrite,
-        delay: Duration,
-        error: &str,
-    ) -> Result<(), Error> {
-        sqlx::query(
+        delivery: &Delivery,
+        ids: &[Uuid],
+    ) -> Result<BTreeMap<Uuid, i32>, Error> {
+        if ids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let mut tx = self.0.begin().await?;
+        let current: Option<RunStatus> = sqlx::query_scalar(
             r#"
-UPDATE sync_writes
-SET
-    status = 'queued',
-    next_attempt_at = CURRENT_TIMESTAMP + MAKE_INTERVAL(secs => $4),
-    error = CASE WHEN id = $1 THEN $5 ELSE error END
-WHERE
-    run_id = $2 AND source_id = $3
-    AND (status = 'queued' OR (id = $1 AND status = 'dispatching'))
+SELECT status
+FROM sync_runs
+WHERE id = $1
+FOR UPDATE
 "#,
         )
-        .bind(write.id)
-        .bind(write.run_id)
-        .bind(write.source_id)
-        .bind(delay.as_secs_f64())
-        .bind(error)
-        .execute(&self.0)
+        .bind(delivery.run_id)
+        .fetch_optional(&mut *tx)
         .await?;
+        if current != Some(RunStatus::Applying) {
+            return Ok(BTreeMap::new());
+        }
+        let marked: Vec<(Uuid, i32)> = sqlx::query_as(
+            r#"
+UPDATE sync_writes w
+SET
+    status = 'dispatching',
+    attempts = w.attempts + 1,
+    before_revision = (
+        SELECT revision FROM catalog_items i
+        WHERE i.source_id = w.source_id AND i.item_key = w.item_key
+    ),
+    dispatch_catalog = d.catalog
+FROM sync_deliveries d
+JOIN sync_catalogs s ON d.source_id = s.id AND d.catalog = s.catalog
+WHERE
+    w.id = ANY($1) AND w.status = 'queued' AND w.delivery_lease = $2
+    AND d.source_id = w.source_id AND d.lease = $2
+    AND d.expires_at > CURRENT_TIMESTAMP
+RETURNING w.id, w.attempts
+"#,
+        )
+        .bind(ids)
+        .bind(delivery.lease)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(marked.into_iter().collect())
+    }
+
+    pub async fn release_delivery(&self, delivery: &Delivery) -> Result<(), Error> {
+        sqlx::query("DELETE FROM sync_deliveries WHERE source_id = $1 AND lease = $2")
+            .bind(delivery.source_id)
+            .bind(delivery.lease)
+            .execute(&self.0)
+            .await?;
         Ok(())
     }
 
-    pub async fn finish_write(
-        &self,
-        write: &ClaimedWrite,
-        status: WriteStatus,
-        outcome: Option<&str>,
-        error: Option<&str>,
-        revised: Option<&ProposedWrite>,
-    ) -> Result<(), Error> {
-        let mut tx = self.0.begin().await?;
-        sqlx::query("SELECT id FROM sync_runs WHERE id = $1 FOR UPDATE")
-            .bind(write.run_id)
-            .execute(&mut *tx)
-            .await?;
-        let updated = sqlx::query(
+    pub async fn has_unconfirmed_write(&self, write: &ClaimedWrite) -> Result<bool, Error> {
+        let previous: Vec<Json<ProposedWrite>> = sqlx::query_scalar(
             r#"
-UPDATE sync_writes
-SET
-    status = $2,
-    outcome = $3,
-    error = $4,
-    impact = COALESCE($6, impact),
-    title = COALESCE($7, title),
-    document = COALESCE($5, document),
-    next_attempt_at = CURRENT_TIMESTAMP
-WHERE id = $1 AND status = 'dispatching' AND attempts = $8
+SELECT previous.document
+FROM sync_writes previous
+JOIN sync_catalogs s ON previous.dispatch_catalog = s.catalog
+WHERE
+    s.id = $1 AND previous.id <> $2
+    AND previous.status IN ('uncertain', 'dispatching', 'reading_back')
+    AND previous.attempts > 0
+    AND previous.item_key = $3
 "#,
         )
+        .bind(write.source_id)
         .bind(write.id)
-        .bind(status)
-        .bind(outcome)
-        .bind(error)
-        .bind(revised.map(Json))
-        .bind(revised.map(review_impact))
-        .bind(revised.map(|write| &write.title))
-        .bind(write.attempts)
-        .execute(&mut *tx)
+        .bind(&write.document.item_key)
+        .fetch_all(&self.0)
         .await?;
-        if updated.rows_affected() == 0 {
-            return Ok(());
-        }
-        if revised.is_some() {
-            sqlx::query("UPDATE sync_runs SET review_token = gen_random_uuid() WHERE id = $1")
-                .bind(write.run_id)
-                .execute(&mut *tx)
-                .await?;
-        }
-        settle(&mut tx, write.run_id).await?;
-        tx.commit().await?;
-        Ok(())
+        Ok(previous.iter().any(|old| {
+            old.fields.iter().any(|field| {
+                write.document.fields.iter().any(|requested| {
+                    requested.field == field.field && requested.value == field.value
+                })
+            })
+        }))
     }
 }

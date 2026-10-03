@@ -1,8 +1,11 @@
-use sqlx::PgConnection;
+use sqlx::{PgConnection, types::Json};
 use uuid::Uuid;
 
-use super::{Error, RunDetail, RunStatus, SyncStore, WriteStatus};
-use crate::models::sync::ReviewDecision;
+use super::{ClaimedWrite, Error, RunDetail, RunStatus, SyncStore, WriteStatus};
+use crate::models::{
+    catalog::{Item, SourceTarget},
+    sync::{AttemptAction, ProposedWrite, ReviewDecision},
+};
 
 impl SyncStore {
     pub async fn review(
@@ -99,9 +102,168 @@ WHERE
         tx.commit().await?;
         Ok(())
     }
+
+    pub async fn resolve_attempt(
+        &self,
+        run: Uuid,
+        write: Uuid,
+        attempt: i32,
+        action: AttemptAction,
+    ) -> Result<RunDetail, Error> {
+        let mut tx = self.0.begin().await?;
+        sqlx::query("SELECT id FROM sync_runs WHERE id = $1 FOR UPDATE")
+            .bind(run)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(Error::Changed)?;
+        let updated = sqlx::query(
+            r#"
+UPDATE sync_writes
+SET
+    status = CASE WHEN $4 THEN 'reading_back' ELSE status END,
+    acknowledged_at
+    = CASE WHEN $4 THEN acknowledged_at ELSE current_timestamp END,
+    resolution
+    = CASE
+        WHEN $4 THEN 'Checking the destination without resending' ELSE
+            'Unknown outcome acknowledged. No retry authorized.'
+    END
+WHERE
+    run_id = $1 AND id = $2 AND attempts = $3 AND attempts > 0
+    AND status = 'uncertain' AND ($4 OR acknowledged_at IS NULL)
+"#,
+        )
+        .bind(run)
+        .bind(write)
+        .bind(attempt)
+        .bind(matches!(action, AttemptAction::CheckAgain))
+        .execute(&mut *tx)
+        .await?;
+        if updated.rows_affected() != 1 {
+            return Err(Error::Changed);
+        }
+        settle(&mut tx, run).await?;
+        tx.commit().await?;
+        self.run(run).await
+    }
+
+    pub async fn complete_write(
+        &self,
+        write: &ClaimedWrite,
+        status: WriteStatus,
+        error: Option<&str>,
+        revised: Option<&ProposedWrite>,
+        receipts: &[super::EffectReceipt],
+        observed: Option<&(SourceTarget, Item, bool)>,
+    ) -> Result<(), Error> {
+        let mut tx = self.0.begin().await?;
+        sqlx::query("SELECT id FROM sync_runs WHERE id = $1 FOR UPDATE")
+            .bind(write.run_id)
+            .execute(&mut *tx)
+            .await?;
+        let updated = sqlx::query(
+            r#"
+UPDATE sync_writes
+SET
+    resolution = CASE
+        WHEN $2 = 'applied' AND $3::text IS NOT NULL THEN $3
+        WHEN
+            $2 = 'applied' AND status = 'queued'
+            THEN 'The values already matched. No change was sent.'
+        WHEN
+            $2 = 'applied' AND status = 'reading_back'
+            THEN 'The values match. Trakkin may not have made the change.'
+        WHEN
+            $2 = 'uncertain' AND acknowledged_at IS NOT NULL
+            THEN 'Unknown outcome acknowledged. No retry authorized.'
+        ELSE NULL
+    END,
+    status = $2,
+    error = CASE WHEN $2 <> 'applied' THEN $3 END,
+    outcome = CASE
+        WHEN $2 = 'uncertain' THEN 'unknown'
+        WHEN $2 = 'failed' THEN 'rejected'
+        WHEN $2 = 'applied' THEN 'unchanged'
+    END,
+    effect_receipts = $8,
+    impact = COALESCE($9, impact),
+    title = COALESCE($10, title),
+    delivery_lease = NULL,
+    document = COALESCE(
+        $4,
+        document
+    )
+WHERE
+    id = $1
+    AND status = $6
+    AND attempts = $5
+    AND delivery_lease = $7
+    AND EXISTS (
+        SELECT 1 FROM sync_deliveries d
+        WHERE
+            d.source_id = sync_writes.source_id AND d.lease = $7
+            AND d.expires_at > CURRENT_TIMESTAMP
+    )
+"#,
+        )
+        .bind(write.id)
+        .bind(status)
+        .bind(error)
+        .bind(revised.map(Json))
+        .bind(write.attempts)
+        .bind(write.status)
+        .bind(write.lease)
+        .bind(Json(receipts))
+        .bind(revised.map(super::planning::review_impact))
+        .bind(revised.map(|write| &write.title))
+        .execute(&mut *tx)
+        .await?;
+        if updated.rows_affected() == 0 {
+            return Ok(());
+        }
+        if revised.is_some() {
+            sqlx::query("UPDATE sync_runs SET review_token = gen_random_uuid() WHERE id = $1")
+                .bind(write.run_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        if let Some((target, item, mutated)) = observed {
+            let proven: bool = sqlx::query_scalar(
+                "SELECT coalesce(before_revision = i.revision, false)
+                FROM sync_writes w JOIN catalog_items i USING (source_id, item_key)
+                WHERE w.id = $1 FOR UPDATE OF i",
+            )
+            .bind(write.id)
+            .fetch_one(&mut *tx)
+            .await?;
+            let changed = *mutated && proven && write.status == WriteStatus::Dispatching;
+            crate::storage::catalog::record_observation(&mut tx, target, item).await?;
+            sqlx::query(
+                r#"
+UPDATE sync_writes w SET
+    outcome = CASE
+        WHEN $2 AND w.before_revision <> i.revision THEN 'changed'
+        WHEN w.status = 'uncertain' THEN 'unknown'
+        WHEN $3 THEN 'observed'
+        ELSE 'unchanged'
+    END
+FROM catalog_items i
+WHERE w.id = $1 AND w.source_id = i.source_id AND w.item_key = i.item_key
+"#,
+            )
+            .bind(write.id)
+            .bind(changed)
+            .bind(write.status == WriteStatus::ReadingBack || error.is_some() || *mutated)
+            .execute(&mut *tx)
+            .await?;
+        }
+        settle(&mut tx, write.run_id).await?;
+        tx.commit().await?;
+        Ok(())
+    }
 }
 
-pub(super) async fn settle(tx: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
+async fn settle(tx: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"
 UPDATE sync_runs
@@ -114,7 +276,10 @@ SET
                 FROM sync_writes
                 WHERE
                     run_id = $1
-                    AND status IN ('queued', 'dispatching')
+                    AND status IN (
+                        'queued', 'dispatching',
+                        'reading_back'
+                    )
             ) THEN 'applying'
         WHEN
             EXISTS
@@ -132,7 +297,7 @@ SET
                 FROM sync_writes
                 WHERE
                     run_id = $1
-                    AND status IN ('failed', 'blocked')
+                    AND status IN ('failed', 'uncertain', 'blocked')
             ) THEN 'failed'
         ELSE 'completed'
     END

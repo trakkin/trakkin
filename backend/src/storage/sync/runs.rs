@@ -118,7 +118,8 @@ WHERE r.id = $1
     pub async fn run_writes(&self, run: Uuid, cursor: Option<Uuid>) -> Result<WritesPage, Error> {
         let mut rows: Vec<WriteDetail> = sqlx::query_as(
             r#"
-SELECT id, document, status, outcome, error, attempts
+SELECT
+    id, document, status, error, attempts, outcome, resolution, effect_receipts
 FROM sync_writes
 WHERE run_id = $1 AND ($2 IS NULL OR id > $2)
 ORDER BY id

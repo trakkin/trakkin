@@ -79,6 +79,13 @@ export interface AdapterSettingResponse {
   value: ScalarValueDto;
 }
 
+export type AttemptAction = (typeof AttemptAction)[keyof typeof AttemptAction];
+
+export const AttemptAction = {
+  check_again: "check_again",
+  acknowledge: "acknowledge",
+} as const;
+
 export type Field =
   | {
       kind: "completed";
@@ -222,6 +229,11 @@ export interface CreateConnectionRequest {
 export interface DecideMappingRequest {
   expectedFingerprint: string;
   rejected: boolean;
+}
+
+export interface EffectReceipt {
+  confirmed: boolean;
+  field: Field;
 }
 
 export interface Extent {
@@ -589,6 +601,12 @@ export interface RenameConnectionRequest {
   displayName: string;
 }
 
+export interface ResolveAttempt {
+  action: AttemptAction;
+  attempt: number;
+  write: string;
+}
+
 export type ReviewDecision =
   | {
       action: "approve";
@@ -647,8 +665,10 @@ export const WriteStatus = {
   review: "review",
   queued: "queued",
   dispatching: "dispatching",
+  reading_back: "reading_back",
   applied: "applied",
   failed: "failed",
+  uncertain: "uncertain",
   skipped: "skipped",
   blocked: "blocked",
   cancelled: "cancelled",
@@ -657,9 +677,11 @@ export const WriteStatus = {
 export interface WriteDetail {
   attempts: number;
   document: ProposedWrite;
+  effectReceipts?: EffectReceipt[];
   error?: string | null;
   id: string;
   outcome?: string | null;
+  resolution?: string | null;
   status: WriteStatus;
 }
 
@@ -1671,6 +1693,37 @@ export const cancel = (id: string, options?: Parameters<typeof generatedEmptyFet
   return generatedEmptyFetch<void>(getCancelUrl(id), {
     ...options,
     method: "POST",
+  });
+};
+
+export const getResolveAttemptUrl = (id: string) => {
+  return `/api/v1/sync/runs/${encodeURIComponent(String(id))}/resolve`;
+};
+
+export const resolveAttempt = async (
+  id: string,
+  resolveAttemptBody: ResolveAttempt,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<RunDetail> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<RunDetail>(getResolveAttemptUrl(id), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(resolveAttemptBody),
   });
 };
 

@@ -4,7 +4,9 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{Error, RunDetail, RunStatus, SyncStore, WriteStatus, findings::insert_findings};
+use super::{
+    EffectReceipt, Error, RunDetail, RunStatus, SyncStore, WriteStatus, findings::insert_findings,
+};
 use crate::{
     models::{
         catalog::{Field, ItemValue},
@@ -314,7 +316,8 @@ INSERT INTO sync_writes (
     title,
     impact,
     document,
-    status
+    status,
+    effect_receipts
 )
 SELECT
     gen_random_uuid() AS id, $1 AS run_id, entries.destination,
@@ -322,7 +325,8 @@ SELECT
     entries.title,
     entries.impact,
     entries.document,
-    $2 AS status
+    $2 AS status,
+    $4 AS effect_receipts
 FROM jsonb_to_recordset($3) AS entries (
     destination uuid,
     item_key text,
@@ -335,6 +339,7 @@ FROM jsonb_to_recordset($3) AS entries (
         .bind(run)
         .bind(status)
         .bind(Json(entries))
+        .bind(Json(Vec::<EffectReceipt>::new()))
         .execute(&mut *tx)
         .await?;
     }

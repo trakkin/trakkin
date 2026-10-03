@@ -3,6 +3,7 @@ mod observations;
 mod snapshot;
 
 pub use browse::{Browse, Entry, Page};
+pub(crate) use observations::record_observation;
 pub(crate) use snapshot::Snapshot;
 
 use serde::Serialize;

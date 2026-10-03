@@ -22,7 +22,7 @@ use trakkin::{
             MutationContract, Profile, State,
         },
         schedule::Schedule,
-        sync::ReviewDecision,
+        sync::{AttemptAction, ReviewDecision},
     },
     services::sync::{
         FindingKind, Policy, PolicyDraft, PreviewRequest, ProgressCounting, Resolver, Rules,
@@ -45,12 +45,14 @@ const ALIAS: Uuid = Uuid::from_u128(23);
 #[derive(Default)]
 struct Fixture {
     progress: Mutex<BTreeMap<String, u32>>,
-    sent: Mutex<Vec<String>>,
+    received_batches: Mutex<Vec<Vec<String>>>,
     reads: Mutex<Vec<Vec<String>>>,
     scan_gap: Mutex<bool>,
     omit: Mutex<bool>,
+    partial: Mutex<bool>,
     drift: Mutex<bool>,
     unavailable: Mutex<bool>,
+    reassigned: Mutex<Option<String>>,
     descriptions: std::sync::atomic::AtomicUsize,
     lookups: Mutex<Vec<String>>,
 }
@@ -113,7 +115,12 @@ impl Gateway for Fixture {
                         trakkin_provider_sdk::library::Failure::unsupported(),
                     ),
                     _ => {
-                        let current = item(&key, progress.get(&key).copied().unwrap_or(0));
+                        let mut current = item(&key, progress.get(&key).copied().unwrap_or(0));
+                        if self.reassigned.lock().unwrap().as_ref() == Some(&key) {
+                            current.addresses = vec![ContentAddress::reference(
+                                "example.tracker://media/replacement",
+                            )];
+                        }
                         ItemResult::Found(Box::new(current))
                     }
                 };
@@ -130,7 +137,7 @@ impl Gateway for Fixture {
         }
         Ok(Profile {
             identity_namespaces: ["example.tracker".into()].into(),
-            maximum_writes: 1,
+            maximum_writes: 2,
             mutation: self.drift.lock().unwrap().then_some(MutationContract {
                 checks_revision: true,
                 atomic: true,
@@ -159,32 +166,49 @@ impl Gateway for Fixture {
         writes: Vec<Write>,
     ) -> Result<BTreeMap<String, WriteOutcome>, Error> {
         assert_eq!(target.id, DESTINATION);
-        let [write] = writes
-            .try_into()
-            .unwrap_or_else(|_: Vec<_>| panic!("expected one write"));
-        let mut progress = self.progress.lock().unwrap();
-        let count = progress.get(&write.item).copied().unwrap_or_default();
-        assert_eq!(write.expected_revision, Some(format!("rev-{count}")));
-        let [
-            FieldValue {
-                value: ItemValue::Count(count),
-                ..
-            },
-        ] = write.fields.as_slice()
-        else {
-            panic!("unexpected write")
-        };
-        progress.insert(write.item.clone(), *count);
-        let mut sent = self.sent.lock().unwrap();
-        sent.push(write.item.clone());
-        if sent.len() == 1 {
-            return Err(Error::Admission("Fixture lost the first response".into()));
+        assert!((1..=2).contains(&writes.len()));
+        for write in &writes {
+            let count = self
+                .progress
+                .lock()
+                .unwrap()
+                .get(&write.item)
+                .copied()
+                .unwrap_or_default();
+            assert_eq!(write.expected_revision, Some(format!("rev-{count}")));
         }
-        let observed = item(&write.item, *count);
-        Ok(BTreeMap::from([(
-            write.item,
-            WriteOutcome::Applied(Box::new(observed)),
-        )]))
+        let mut batches = self.received_batches.lock().unwrap();
+        batches.push(writes.iter().map(|write| write.item.clone()).collect());
+        let mut progress = self.progress.lock().unwrap();
+        if batches.len() == 1 {
+            progress.insert(writes[0].item.clone(), 5);
+            if *self.partial.lock().unwrap() {
+                let key = &writes[0].item;
+                return Ok(BTreeMap::from([(
+                    key.clone(),
+                    WriteOutcome::Applied(Box::new(item(key, 5))),
+                )]));
+            }
+            return Err(Error::Invalid(
+                "Fixture lost the response after its first item",
+            ));
+        }
+        Ok(writes
+            .into_iter()
+            .map(|write| {
+                let count = write
+                    .fields
+                    .iter()
+                    .find_map(|f| match f.value {
+                        ItemValue::Count(n) => Some(n),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                progress.insert(write.item.clone(), count);
+                let observed = item(&write.item, count);
+                (write.item, WriteOutcome::Applied(Box::new(observed)))
+            })
+            .collect())
     }
 }
 
@@ -366,33 +390,220 @@ WHERE id = $1
 }
 
 #[tokio::test]
-async fn a_lost_response_postpones_the_run_and_the_write_is_not_sent_twice() {
+async fn delivery_batches_distinct_items_and_reads_back_a_lost_response_without_replaying() {
     let harness = Harness::scanned().await;
     let service = &harness.service;
     let policy = harness.save(policy(false)).await;
-    let run = service.start(policy.id, false).await.unwrap().run.id;
+    let queued = service.start(policy.id, false).await.unwrap();
     assert!(service.plan_next().await.unwrap());
+    let source_lease = service.store.claim_delivery().await.unwrap().unwrap();
+    assert!(service.store.claim_delivery().await.unwrap().is_none());
+    let preflight = service.store.claim_writes(&source_lease, 2).await.unwrap();
+    assert_eq!(preflight.len(), 2);
+    assert!(
+        preflight
+            .iter()
+            .all(|write| write.attempts == 0 && write.status == WriteStatus::Queued)
+    );
+    sqlx::query(
+        r#"
+UPDATE sync_deliveries SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second'
+WHERE source_id = $1
+"#,
+    )
+    .bind(DESTINATION)
+    .execute(&harness.database.pool())
+    .await
+    .unwrap();
+    assert!(service.execute_next().await.unwrap());
     assert!(service.execute_next().await.unwrap());
     assert!(!service.execute_next().await.unwrap());
-    let waiting = service.store.run(run).await.unwrap();
-    assert_eq!(waiting.run.status, RunStatus::Applying);
-    let lost = waiting
+    let result = service.store.run(queued.run.id).await.unwrap();
+    assert_eq!(result.run.status, RunStatus::Failed);
+    assert_eq!(
+        result
+            .writes
+            .iter()
+            .filter(|write| write.status == WriteStatus::Applied)
+            .count(),
+        3
+    );
+    assert_eq!(
+        result
+            .writes
+            .iter()
+            .filter(|write| write.status == WriteStatus::Uncertain)
+            .count(),
+        1
+    );
+    let batches = harness.gateway.received_batches.lock().unwrap().clone();
+    assert_eq!(batches.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2]);
+    let mut lost = batches[0].clone();
+    lost.sort();
+    assert!(
+        harness
+            .gateway
+            .reads
+            .lock()
+            .unwrap()
+            .windows(2)
+            .any(|last| last == [lost.clone(), lost.clone()])
+    );
+    let later = service.start(policy.id, false).await.unwrap();
+    assert!(service.plan_next().await.unwrap());
+    assert!(service.execute_next().await.unwrap());
+    let later = service.store.run(later.run.id).await.unwrap();
+    assert_eq!(later.writes.len(), 1);
+    assert_eq!(later.writes[0].status, WriteStatus::Uncertain);
+    assert_eq!(*harness.gateway.received_batches.lock().unwrap(), batches);
+    let lost = result
         .writes
         .iter()
-        .find(|write| write.error.is_some())
+        .find(|write| write.status == WriteStatus::Uncertain)
         .unwrap();
-    assert_eq!((lost.status, lost.attempts), (WriteStatus::Queued, 1));
-    sqlx::query("UPDATE sync_writes SET next_attempt_at = CURRENT_TIMESTAMP")
-        .execute(&harness.database.pool())
+    let lost_key = lost.document.item_key.clone();
+    assert!(
+        service
+            .store
+            .resolve_attempt(queued.run.id, lost.id, 2, AttemptAction::CheckAgain)
+            .await
+            .is_err()
+    );
+    service
+        .store
+        .resolve_attempt(queued.run.id, lost.id, 1, AttemptAction::Acknowledge)
         .await
         .unwrap();
-    while service.execute_next().await.unwrap() {}
-    let result = service.store.run(run).await.unwrap();
-    assert_eq!(result.run.status, RunStatus::Completed);
-    let mut sent = harness.gateway.sent.lock().unwrap().clone();
-    assert_eq!(sent[0], lost.document.item_key);
-    sent.sort();
-    assert_eq!(sent, ["10", "20", "30", "40"]);
+    assert!(!service.execute_next().await.unwrap());
+    harness
+        .gateway
+        .progress
+        .lock()
+        .unwrap()
+        .insert(lost_key.clone(), 5);
+    service
+        .store
+        .resolve_attempt(queued.run.id, lost.id, 1, AttemptAction::CheckAgain)
+        .await
+        .unwrap();
+    assert!(service.execute_next().await.unwrap());
+    let confirmed = service.store.run(queued.run.id).await.unwrap();
+    assert_eq!(confirmed.run.status, RunStatus::Completed);
+    assert_eq!(*harness.gateway.received_batches.lock().unwrap(), batches);
+    harness
+        .gateway
+        .progress
+        .lock()
+        .unwrap()
+        .insert(lost_key.clone(), 0);
+    let target = service.catalog.store.target(DESTINATION).await.unwrap();
+    service
+        .catalog
+        .store
+        .record(&target, &item(&lost_key, 0))
+        .await
+        .unwrap();
+    let independent = service.start(policy.id, false).await.unwrap();
+    assert!(service.plan_next().await.unwrap());
+    assert!(service.execute_next().await.unwrap());
+    assert_eq!(
+        service
+            .store
+            .run(independent.run.id)
+            .await
+            .unwrap()
+            .run
+            .status,
+        RunStatus::Completed
+    );
+    assert_eq!(
+        harness.gateway.received_batches.lock().unwrap()[2],
+        vec![lost_key]
+    );
+    assert_eq!(
+        result
+            .writes
+            .iter()
+            .filter(|w| w.outcome.as_deref() == Some("observed"))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn reassigned_item_cannot_confirm_an_earlier_dispatch_even_when_values_match() {
+    recover_dispatch(true).await;
+}
+
+#[tokio::test]
+async fn expired_dispatch_lease_is_recovered_by_reading_without_replaying() {
+    recover_dispatch(false).await;
+}
+
+async fn recover_dispatch(reassign: bool) {
+    let harness = Harness::scanned().await;
+    let service = &harness.service;
+    let policy = harness.save(policy(false)).await;
+    let queued = service.start(policy.id, false).await.unwrap();
+    assert!(service.plan_next().await.unwrap());
+    let lease = service.store.claim_delivery().await.unwrap().unwrap();
+    let writes = service.store.claim_writes(&lease, 2).await.unwrap();
+    let ids: Vec<_> = writes.iter().map(|write| write.id).collect();
+    let started = service.store.mark_dispatched(&lease, &ids).await.unwrap();
+    assert_eq!(started.len(), 2);
+    if reassign {
+        let key = &writes[0].document.item_key;
+        *harness.gateway.reassigned.lock().unwrap() = Some(key.clone());
+        let target = service.catalog.store.target(DESTINATION).await.unwrap();
+        let mut replacement = item(key, 5);
+        replacement.addresses = vec![ContentAddress::reference(
+            "example.tracker://media/replacement",
+        )];
+        service
+            .catalog
+            .store
+            .record(&target, &replacement)
+            .await
+            .unwrap();
+    }
+    for write in &writes {
+        harness
+            .gateway
+            .progress
+            .lock()
+            .unwrap()
+            .insert(write.document.item_key.clone(), 5);
+    }
+    sqlx::query(
+        r#"
+UPDATE sync_deliveries SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second'
+WHERE source_id = $1
+"#,
+    )
+    .bind(DESTINATION)
+    .execute(&harness.database.pool())
+    .await
+    .unwrap();
+    assert!(service.execute_next().await.unwrap());
+    let result = service.store.run(queued.run.id).await.unwrap();
+    assert_eq!(result.run.status, RunStatus::Applying);
+    assert_eq!(
+        result
+            .writes
+            .iter()
+            .filter(|write| write.status == WriteStatus::Applied)
+            .count(),
+        if reassign { 1 } else { 2 }
+    );
+    assert_eq!(
+        result
+            .writes
+            .iter()
+            .filter(|w| w.status == WriteStatus::Uncertain)
+            .count(),
+        usize::from(reassign)
+    );
+    assert!(harness.gateway.received_batches.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -640,7 +851,7 @@ async fn review_impact_counts_unseen_pages_and_excludes_decided_writes() {
         .unwrap();
     assert_eq!(done.impact.pending, 0);
     assert_eq!(done.impact.completion_changes, 0);
-    assert!(harness.gateway.sent.lock().unwrap().is_empty());
+    assert!(harness.gateway.received_batches.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -651,16 +862,50 @@ async fn a_changed_mutation_contract_prevents_delivery() {
     let queued = service.start(policy.id, false).await.unwrap();
     assert!(service.plan_next().await.unwrap());
     *harness.gateway.drift.lock().unwrap() = true;
-    while service.execute_next().await.unwrap() {}
+    assert!(service.execute_next().await.unwrap());
+    assert!(service.execute_next().await.unwrap());
     let result = service.store.run(queued.run.id).await.unwrap();
     assert_eq!(result.writes.len(), 4);
     assert!(
         result
             .writes
             .iter()
-            .all(|w| w.status == WriteStatus::Blocked)
+            .all(|w| w.status == WriteStatus::Blocked && w.attempts == 0)
     );
-    assert!(harness.gateway.sent.lock().unwrap().is_empty());
+    assert!(harness.gateway.received_batches.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn partial_native_reply_reads_back_only_the_omission() {
+    let harness = Harness::scanned().await;
+    *harness.gateway.partial.lock().unwrap() = true;
+    let service = &harness.service;
+    let policy = harness.save(policy(false)).await;
+    let queued = service.start(policy.id, false).await.unwrap();
+    assert!(service.plan_next().await.unwrap());
+    assert!(service.execute_next().await.unwrap());
+    let result = service.store.run(queued.run.id).await.unwrap();
+    assert_eq!(
+        result
+            .writes
+            .iter()
+            .filter(|w| w.status == WriteStatus::Applied)
+            .count(),
+        1
+    );
+    assert_eq!(
+        result
+            .writes
+            .iter()
+            .filter(|w| w.status == WriteStatus::Uncertain)
+            .count(),
+        1
+    );
+    let batches = harness.gateway.received_batches.lock().unwrap();
+    assert_eq!(batches.len(), 1);
+    let reads = harness.gateway.reads.lock().unwrap();
+    assert_eq!(reads.len(), 2);
+    assert_eq!(reads[1], batches[0][1..]);
 }
 
 #[tokio::test]
@@ -739,6 +984,58 @@ async fn aliased_destinations() -> Harness {
     catalog.store.queue(ALIAS).await.unwrap();
     assert!(catalog.scan_next().await.unwrap());
     harness
+}
+
+async fn queue_alias(service: &SyncService, target: Uuid) {
+    let mut draft = policy(false);
+    draft.request.destinations = vec![target];
+    let saved = service.save_policy(None, draft).await.unwrap();
+    service.start(saved.id, false).await.unwrap();
+    assert!(service.plan_next().await.unwrap());
+}
+
+#[tokio::test]
+async fn alias_delivery_leases_exclude_a_second_native_writer() {
+    let harness = aliased_destinations().await;
+    let service = &harness.service;
+    queue_alias(service, DESTINATION).await;
+    queue_alias(service, ALIAS).await;
+    let store = &service.store;
+    let (a, b) = tokio::try_join!(store.claim_delivery(), store.claim_delivery()).unwrap();
+    assert_ne!(a.is_some(), b.is_some());
+    let lease = a.or(b).unwrap();
+    assert!(store.claim_delivery().await.unwrap().is_none());
+    sqlx::query("UPDATE sync_deliveries SET expires_at = current_timestamp")
+        .execute(&harness.database.pool())
+        .await
+        .unwrap();
+    let next = store.claim_delivery().await.unwrap().unwrap();
+    store.release_delivery(&lease).await.unwrap();
+    assert!(store.claim_delivery().await.unwrap().is_none());
+    assert_eq!(store.claim_writes(&next, 4).await.unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn alias_delivery_cannot_replay_an_unresolved_effect() {
+    let harness = aliased_destinations().await;
+    let service = &harness.service;
+    queue_alias(service, DESTINATION).await;
+    assert!(service.execute_next().await.unwrap());
+    assert!(service.execute_next().await.unwrap());
+    queue_alias(service, ALIAS).await;
+    let store = &service.store;
+    let next = store.claim_delivery().await.unwrap().unwrap();
+    assert_eq!(next.source_id, ALIAS);
+    let mut unresolved = Vec::new();
+    for write in store.claim_writes(&next, 4).await.unwrap() {
+        if store.has_unconfirmed_write(&write).await.unwrap() {
+            unresolved.push(write.document.item_key.clone());
+        }
+    }
+    assert_eq!(
+        unresolved,
+        harness.gateway.received_batches.lock().unwrap()[0][1..]
+    );
 }
 
 #[tokio::test]

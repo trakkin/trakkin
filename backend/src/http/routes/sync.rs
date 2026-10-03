@@ -11,7 +11,9 @@ use uuid::Uuid;
 use crate::{
     error::ApplicationError,
     http::{
-        dto::sync::{Policy, PolicyDraft, Preview, PreviewRequest, RunDetail, WritesPage},
+        dto::sync::{
+            AttemptAction, Policy, PolicyDraft, Preview, PreviewRequest, RunDetail, WritesPage,
+        },
         error::{ApiPath, ApiQuery, ErrorResponse, HttpError, JsonBody},
         state::HttpState,
     },
@@ -38,6 +40,26 @@ pub(super) struct UpdatePolicy {
 pub(super) struct Start {
     #[doc = "Set to true to stop after planning. False follows the policy's review rules."]
     preview: bool,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[schema(
+    description = "A decision about a particular delivery attempt. A later attempt cannot be resolved using an earlier attempt number.",
+    examples(
+        json!({
+            "write": "3b9384a5-65f5-4486-adde-dac0bc95177a",
+            "attempt": 1,
+            "action": "check_again"
+        })
+    )
+)]
+pub(super) struct ResolveAttempt {
+    #[doc = "The ID of the uncertain write."]
+    write: Uuid,
+    #[doc = "The `attempts` count on the write you reviewed."]
+    #[schema(minimum = 1)]
+    attempt: i32,
+    action: AttemptAction,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -112,6 +134,7 @@ pub(super) fn router() -> Router<HttpState> {
         .route("/api/v1/sync/findings", get(findings))
         .route("/api/v1/sync/findings/{id}/items", get(finding_items))
         .route("/api/v1/sync/runs/{id}/review", post(review))
+        .route("/api/v1/sync/runs/{id}/resolve", post(resolve_attempt))
         .route("/api/v1/sync/runs/{id}/cancel", post(cancel))
 }
 
@@ -425,6 +448,37 @@ pub(super) async fn finding_items(
 }
 
 #[utoipa::path(
+    post, path = "/api/v1/sync/runs/{id}/resolve",
+    tag = "synchronization",
+    summary = "Resolve an uncertain write",
+    description = "Choose `check_again` to read the provider's current state or `acknowledge` to record \
+        that the outcome is unknown. Neither action resends the write.",
+    params(("id" = Uuid, Path, description = "Synchronization run ID.")),
+    request_body = ResolveAttempt,
+    responses(
+        (status = 200, description = "The run after recording the decision.", body = RunDetail),
+        (status = 400, description = "The run ID or attempt details are invalid.", body = ErrorResponse),
+        (status = 409, description = "The attempt number or write status has changed.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn resolve_attempt(
+    State(state): State<HttpState>,
+    ApiPath(id): ApiPath<Uuid>,
+    JsonBody(request): JsonBody<ResolveAttempt>,
+) -> Result<Json<RunDetail>, HttpError> {
+    Ok(Json(
+        state
+            .application
+            .sync
+            .store
+            .resolve_attempt(id, request.write, request.attempt, request.action.into())
+            .await
+            .map_err(ApplicationError::from)?
+            .into(),
+    ))
+}
+
+#[utoipa::path(
     post, path = "/api/v1/sync/runs/{id}/review",
     tag = "synchronization",
     summary = "Review selected writes",
@@ -467,7 +521,7 @@ pub(super) async fn review(
     post, path = "/api/v1/sync/runs/{id}/cancel",
     tag = "synchronization",
     summary = "Cancel a run",
-    description = "Stops planning and cancels unsent writes. A request already sent to a provider may \
+    description = "Stops planning and cancels unsent writes. Requests already sent to providers may \
         still take effect.",
     params(("id" = Uuid, Path, description = "Synchronization run ID.")),
     responses(

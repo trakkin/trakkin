@@ -167,7 +167,7 @@ impl Gateway for Fixture {
         *self.tracker_progress.lock().unwrap() = *progress;
         Ok(BTreeMap::from([(
             write.item,
-            WriteOutcome::Applied(Box::new(counter(*progress))),
+            WriteOutcome::Uncertain("response lost after applying".into()),
         )]))
     }
 }
@@ -235,7 +235,7 @@ async fn browsing_a_branch_stays_in_its_library_across_pages() {
 }
 
 #[tokio::test]
-async fn resolves_private_structural_addresses_and_writes_the_reviewed_change_once() {
+async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_once() {
     let (directory, database) = support::seeded_database().await;
     support::seed_source(&database.pool(), SECOND).await;
     let gateway = Arc::new(Fixture::default());

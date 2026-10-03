@@ -78,6 +78,7 @@ use crate::{
         sync::run_writes,
         sync::findings,
         sync::finding_items,
+        sync::resolve_attempt,
         sync::review,
         sync::cancel,
         get_openapi

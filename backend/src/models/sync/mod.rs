@@ -56,6 +56,13 @@ pub enum ReviewDecision {
     Skip,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttemptAction {
+    CheckAgain,
+    Acknowledge,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[schema(description = "The provider operation.")]

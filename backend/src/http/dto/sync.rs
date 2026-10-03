@@ -68,6 +68,16 @@ pub(crate) struct Contributor {
     pub matched_via: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(
+    description = "`check_again` requests another read of the destination. `acknowledge` leaves the outcome unknown. Neither authorizes a retry."
+)]
+pub(crate) enum AttemptAction {
+    CheckAgain,
+    Acknowledge,
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 #[schema(
@@ -197,13 +207,29 @@ pub(crate) struct RunDetail {
 #[schema(description = "Delivery status for one proposed write.")]
 pub(crate) struct WriteDetail {
     pub id: Uuid,
-    #[doc = "How often Trakkin tried to send this write."]
+
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[doc = "What Trakkin has confirmed for each field of the write."]
+    pub effect_receipts: Vec<EffectReceipt>,
+    #[doc = "Use the current attempt number to resolve an uncertain outcome."]
     pub attempts: i32,
+    #[doc = "How Trakkin determined or recorded the outcome."]
+    pub resolution: Option<String>,
+    pub outcome: Option<String>,
+
     pub document: ProposedWrite,
     pub status: WriteStatus,
-    #[doc = "Whether the write changed the destination or it already matched."]
-    pub outcome: Option<String>,
     pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(
+    description = "Whether one field change was confirmed. Other fields of the same write can still be unknown."
+)]
+pub(crate) struct EffectReceipt {
+    pub field: Field,
+    pub confirmed: bool,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -279,6 +305,15 @@ impl From<sync::Contributor> for Contributor {
                 .map(|value| Box::new((*value).into())),
             destination_field: source.destination_field,
             matched_via: source.matched_via,
+        }
+    }
+}
+
+impl From<AttemptAction> for sync::AttemptAction {
+    fn from(source: AttemptAction) -> Self {
+        match source {
+            AttemptAction::CheckAgain => Self::CheckAgain,
+            AttemptAction::Acknowledge => Self::Acknowledge,
         }
     }
 }
@@ -440,11 +475,22 @@ impl From<runs::WriteDetail> for WriteDetail {
     fn from(source: runs::WriteDetail) -> Self {
         Self {
             id: source.id,
+            effect_receipts: source.effect_receipts.into_iter().map(Into::into).collect(),
             attempts: source.attempts,
+            resolution: source.resolution,
+            outcome: source.outcome,
             document: source.document.into(),
             status: source.status,
-            outcome: source.outcome,
             error: source.error,
+        }
+    }
+}
+
+impl From<runs::EffectReceipt> for EffectReceipt {
+    fn from(source: runs::EffectReceipt) -> Self {
+        Self {
+            field: source.field,
+            confirmed: source.confirmed,
         }
     }
 }

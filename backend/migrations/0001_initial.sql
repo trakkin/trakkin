@@ -432,14 +432,23 @@ CREATE TABLE sync_writes (
     impact TEXT [] NOT NULL,
     document JSONB NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
-    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
-    outcome TEXT CHECK (outcome IN ('changed', 'unchanged')),
+    resolution TEXT,
+    acknowledged_at TIMESTAMPTZ,
+    delivery_lease UUID,
+    dispatch_catalog TEXT,
+    before_revision BIGINT,
+    outcome TEXT CHECK (
+        outcome IN ('changed', 'unchanged', 'observed', 'unknown', 'rejected')
+    ),
+    effect_receipts JSONB NOT NULL,
     status TEXT NOT NULL CHECK (status IN (
         'review',
         'queued',
         'dispatching',
+        'reading_back',
         'applied',
         'failed',
+        'uncertain',
         'skipped',
         'blocked',
         'cancelled'
@@ -447,9 +456,21 @@ CREATE TABLE sync_writes (
     error TEXT,
     UNIQUE (run_id, source_id, id)
 );
-CREATE INDEX sync_writes_queue ON sync_writes (next_attempt_at)
-WHERE status IN ('queued', 'dispatching');
+CREATE INDEX sync_writes_queue ON sync_writes (status, run_id, id);
 CREATE INDEX sync_writes_by_run ON sync_writes (run_id, id);
+CREATE INDEX sync_source_write_queue ON sync_writes (source_id, run_id, id)
+WHERE status IN ('queued', 'dispatching', 'reading_back');
+CREATE INDEX sync_unconfirmed_item ON sync_writes (
+    dispatch_catalog, item_key
+)
+WHERE status IN ('uncertain', 'dispatching', 'reading_back') AND attempts > 0;
+
+CREATE TABLE sync_deliveries (
+    source_id UUID PRIMARY KEY REFERENCES sources (id) ON DELETE CASCADE,
+    catalog TEXT NOT NULL UNIQUE,
+    lease UUID NOT NULL UNIQUE,
+    expires_at TIMESTAMPTZ NOT NULL
+);
 
 CREATE FUNCTION clear_removed_item() RETURNS TRIGGER
 LANGUAGE plpgsql AS $$

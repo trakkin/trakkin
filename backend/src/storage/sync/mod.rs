@@ -5,7 +5,7 @@ mod policies;
 mod review;
 mod runs;
 
-pub use delivery::ClaimedWrite;
+pub use delivery::{ClaimedWrite, Delivery};
 pub use findings::{Finding, FindingItem, FindingItemsPage, FindingsPage};
 pub use planning::RunTrigger;
 pub use runs::{RunsPage, WritesPage};
@@ -59,14 +59,16 @@ pub enum RunStatus {
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 #[schema(
-    description = "A `queued` write may wait for the provider. A `blocked` write no longer fits the destination."
+    description = "An `uncertain` write may already have taken effect. `reading_back` checks the destination without resending the operation."
 )]
 pub enum WriteStatus {
     Review,
     Queued,
     Dispatching,
+    ReadingBack,
     Applied,
     Failed,
+    Uncertain,
     Skipped,
     Blocked,
     Cancelled,
@@ -115,12 +117,23 @@ pub struct ReviewImpact {
 #[serde(rename_all = "camelCase")]
 pub struct WriteDetail {
     pub id: Uuid,
+    #[sqlx(json)]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub effect_receipts: Vec<EffectReceipt>,
     pub attempts: i32,
+    pub resolution: Option<String>,
+    pub outcome: Option<String>,
     #[sqlx(json)]
     pub document: ProposedWrite,
     pub status: WriteStatus,
-    pub outcome: Option<String>,
     pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectReceipt {
+    pub field: crate::models::catalog::Field,
+    pub confirmed: bool,
 }
 
 impl From<catalog::Error> for Error {
