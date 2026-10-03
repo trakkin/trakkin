@@ -4,6 +4,7 @@ use trakkin_mappings_language::{Digest, Limits, Namespace, Record};
 
 use crate::{Error, Manifest, NamespaceDefinition, Result};
 
+pub(crate) const MAX_ANCILLARY: usize = 8 * 1024 * 1024;
 pub(crate) const MAX_SHARD: usize = 768 * 1024;
 pub const SHARD_LIMITS: Limits = Limits {
     bytes: MAX_SHARD,

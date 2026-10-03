@@ -8,7 +8,7 @@ use super::{
 use crate::{
     Commit, Error, GitRepository, Manifest, Result,
     git::Blob,
-    layout::{Layout, MAX_SHARD, PathKind},
+    layout::{Layout, MAX_ANCILLARY, MAX_SHARD, PathKind},
 };
 
 const BATCH_SHARDS: usize = 256;
@@ -220,6 +220,7 @@ fn check_entry(layout: Layout<'_>, path: &str, blob: Option<&Blob>) -> Result<bo
     match layout.classify(path)? {
         PathKind::Shard if size > MAX_SHARD => Err(Error::Limit("Git shard bytes")),
         PathKind::Shard => Ok(true),
+        PathKind::Other if size > MAX_ANCILLARY => Err(Error::Limit("ancillary blob size")),
         PathKind::Manifest | PathKind::Other => Ok(false),
     }
 }

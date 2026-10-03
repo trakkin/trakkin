@@ -1,12 +1,21 @@
 use std::{
     fmt, fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     process::{Command, ExitStatus, Stdio},
     str::FromStr,
+    time::Duration,
 };
 
+use fs2::FileExt;
+use wait_timeout::ChildExt;
+
 use crate::{Error, Result, layout::check_path, location::short_branch};
+
+const MAX_LIST: usize = 256 * 1024 * 1024;
+const MAX_DIFF: usize = 16 * 1024 * 1024;
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
+const FETCH_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd, serde::Deserialize)]
 #[serde(try_from = "String")]
@@ -33,6 +42,11 @@ pub struct GitRepository {
 pub(crate) struct Blob {
     pub(crate) oid: String,
     pub(crate) size: usize,
+}
+
+struct Identity {
+    name: String,
+    email: String,
 }
 
 impl Commit {
@@ -128,7 +142,7 @@ impl GitRepository {
         let repository = Self {
             path: fs::canonicalize(path)?,
         };
-        repository.run(&["rev-parse", "--git-dir"])?;
+        repository.run(&["rev-parse", "--git-dir"], 4096)?;
         Ok(repository)
     }
 
@@ -144,7 +158,12 @@ impl GitRepository {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        Self::init_cache(path)
+        match Self::init_cache(path) {
+            Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                Self::open(path)
+            }
+            result => result,
+        }
     }
 
     pub fn init_cache(path: impl AsRef<Path>) -> Result<Self> {
@@ -152,7 +171,7 @@ impl GitRepository {
         let repository = Self {
             path: fs::canonicalize(path)?,
         };
-        repository.run(&["init", "--bare", "--template="])?;
+        repository.run(&["init", "--bare", "--template="], 4096)?;
         Ok(repository)
     }
 
@@ -173,9 +192,15 @@ impl GitRepository {
     }
 
     fn fetch_remote(&self, remote: &RemoteBranch, snapshot: bool) -> Result<Commit> {
-        if self.run(&["rev-parse", "--is-bare-repository"])? != b"true\n" {
+        if self.run(&["rev-parse", "--is-bare-repository"], 64)? != b"true\n" {
             return Err(Error::Git("fetch requires a dedicated bare cache".into()));
         }
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.path.join("trakkin-fetch.lock"))?;
+        FileExt::lock_exclusive(&lock)?;
         let destination = format!(
             "refs/trakkin/corpus/{}",
             trakkin_mappings_language::Digest::of_bytes(
@@ -196,12 +221,12 @@ impl GitRepository {
                 args.push("--depth=1");
             }
             args.extend(["--", remote.url(), &refspec]);
-            self.status(&args)
+            self.command_configured(&args, 4096, &[], remote.url.scheme(), None, FETCH_TIMEOUT)
         };
-        let mut status = fetch(snapshot)?;
+        let (mut status, _) = fetch(snapshot)?;
         if snapshot && !status.success() {
             // Static HTTP repositories do not support shallow fetches.
-            status = fetch(false)?;
+            (status, _) = fetch(false)?;
         }
         if !status.success() {
             return Err(Error::Fetch {
@@ -219,7 +244,7 @@ impl GitRepository {
 
     pub(crate) fn tree_id(&self, commit: &Commit) -> Result<String> {
         let object = format!("{commit}^{{tree}}");
-        let bytes = self.run(&["rev-parse", "--verify", "--end-of-options", &object])?;
+        let bytes = self.run(&["rev-parse", "--verify", "--end-of-options", &object], 256)?;
         let oid = utf8(&bytes)?.trim_end();
         if !valid_oid(oid) {
             return Err(Error::Git("expected a full tree object ID".into()));
@@ -229,7 +254,7 @@ impl GitRepository {
 
     fn resolve(&self, reference: &str) -> Result<Commit> {
         let object = format!("{reference}^{{commit}}");
-        let bytes = self.run(&["rev-parse", "--verify", "--end-of-options", &object])?;
+        let bytes = self.run(&["rev-parse", "--verify", "--end-of-options", &object], 256)?;
         utf8(&bytes)?.trim_end().parse()
     }
 
@@ -242,13 +267,18 @@ impl GitRepository {
 
     pub(crate) fn contains(&self, commit: &Commit) -> Result<bool> {
         let object = format!("{}^{{commit}}", commit.as_str());
-        Ok(self.status(&["cat-file", "-e", &object])?.success())
+        let (status, _) = self.command(&["cat-file", "-e", &object], 0, &[])?;
+        Ok(status.success())
     }
 
     pub fn is_ancestor(&self, base: &Commit, next: &Commit) -> Result<bool> {
         self.verify_commit(base)?;
         self.verify_commit(next)?;
-        let status = self.status(&["merge-base", "--is-ancestor", base.as_str(), next.as_str()])?;
+        let (status, _) = self.command(
+            &["merge-base", "--is-ancestor", base.as_str(), next.as_str()],
+            0,
+            &[],
+        )?;
         match status.code() {
             Some(0) => Ok(true),
             Some(1) => Ok(false),
@@ -268,7 +298,7 @@ impl GitRepository {
             "--",
         ];
         args.extend(paths.iter().map(String::as_str));
-        let bytes = self.run(&args)?;
+        let bytes = self.run(&args, MAX_LIST)?;
         nul(&bytes)
             .map(|item| {
                 let (info, path) = utf8(item)?
@@ -299,17 +329,20 @@ impl GitRepository {
     pub(crate) fn changes(&self, base: &Commit, next: &Commit) -> Result<Vec<String>> {
         self.verify_commit(base)?;
         self.verify_commit(next)?;
-        let bytes = self.run(&[
-            "diff-tree",
-            "--no-renames",
-            "--no-commit-id",
-            "--name-only",
-            "-r",
-            "-z",
-            base.as_str(),
-            next.as_str(),
-            "--",
-        ])?;
+        let bytes = self.run(
+            &[
+                "diff-tree",
+                "--no-renames",
+                "--no-commit-id",
+                "--name-only",
+                "-r",
+                "-z",
+                base.as_str(),
+                next.as_str(),
+                "--",
+            ],
+            MAX_DIFF,
+        )?;
         nul(&bytes)
             .map(|path| {
                 let path = utf8(path)?;
@@ -324,7 +357,11 @@ impl GitRepository {
             return Ok(Vec::new());
         }
         let input: String = blobs.iter().map(|blob| format!("{}\n", blob.oid)).collect();
-        let bytes = self.run_with_index(&["cat-file", "--batch"], input.as_bytes(), None)?;
+        let cap = blobs
+            .iter()
+            .try_fold(0usize, |sum, blob| sum.checked_add(blob.size + 128))
+            .ok_or(Error::Limit("blob batch bytes"))?;
+        let bytes = self.run_with_index(&["cat-file", "--batch"], cap, input.as_bytes(), None)?;
         let mut rest = bytes.as_slice();
         blobs
             .iter()
@@ -359,10 +396,12 @@ impl GitRepository {
         if files.is_empty() {
             return Ok(None);
         }
+        let identity = self.identity()?;
         let directory = tempfile::tempdir()?;
         let index = directory.path().join("index");
-        let run = |args: &[&str], input: &[u8]| self.run_with_index(args, input, Some(&index));
-        run(&["read-tree", base.as_str()], &[])?;
+        let run =
+            |args: &[&str], cap, input: &[u8]| self.run_with_index(args, cap, input, Some(&index));
+        run(&["read-tree", base.as_str()], 2048, &[])?;
         let mut paths = Vec::new();
         for (i, file) in files.iter().enumerate() {
             check_path(&file.path)?;
@@ -379,8 +418,13 @@ impl GitRepository {
         let hashes = if paths.is_empty() {
             Vec::new()
         } else {
+            let cap = files
+                .len()
+                .checked_mul(66)
+                .ok_or(Error::Limit("Git object list"))?;
             run(
                 &["hash-object", "-w", "--no-filters", "--stdin-paths"],
+                cap,
                 &paths,
             )?
         };
@@ -401,11 +445,12 @@ impl GitRepository {
         if hashes.next().is_some() {
             return Err(Error::Git("unexpected written blob".into()));
         }
-        run(&["update-index", "-z", "--index-info"], &entries)?;
-        let tree = run(&["write-tree"], &[])?;
+        run(&["update-index", "-z", "--index-info"], 2048, &entries)?;
+        let tree = run(&["write-tree"], 2048, &[])?;
         let tree = utf8(&tree)?.trim_end();
         let commit = run(
-            &["commit-tree", tree, "-p", base.as_str(), "-F", "-"],
+            &identity.args(&["commit-tree", tree, "-p", base.as_str(), "-F", "-"]),
+            2048,
             message.as_bytes(),
         )?;
         let commit: Commit = utf8(&commit)?.trim_end().parse()?;
@@ -416,9 +461,14 @@ impl GitRepository {
         if self.head(branch)? != *base {
             return Err(Error::Conflict("the local branch moved".into()));
         }
+        let identity = self.identity()?;
         if let Some(worktree) = self.worktree_of(branch)? {
             let checkout = Self { path: worktree };
-            let status = checkout.status(&["merge", "--ff-only", "--quiet", commit.as_str()])?;
+            let (status, _) = checkout.command(
+                &identity.args(&["merge", "--ff-only", "--quiet", commit.as_str()]),
+                4096,
+                &[],
+            )?;
             if !status.success() {
                 return Err(Error::Conflict(format!(
                     "could not fast-forward {}; commit or stash local changes to assertions first",
@@ -427,13 +477,17 @@ impl GitRepository {
             }
             return Ok(());
         }
-        let status = self.status(&[
-            "update-ref",
-            "--no-deref",
-            branch,
-            commit.as_str(),
-            base.as_str(),
-        ])?;
+        let (status, _) = self.command(
+            &[
+                "update-ref",
+                "--no-deref",
+                branch,
+                commit.as_str(),
+                base.as_str(),
+            ],
+            1024,
+            &[],
+        )?;
         if !status.success() {
             return Err(Error::Conflict(
                 "could not advance the local branch from the planned head".into(),
@@ -443,7 +497,7 @@ impl GitRepository {
     }
 
     fn worktree_of(&self, branch: &str) -> Result<Option<PathBuf>> {
-        let listing = self.run(&["worktree", "list", "--porcelain", "-z"])?;
+        let listing = self.run(&["worktree", "list", "--porcelain", "-z"], 1024 * 1024)?;
         let checked_out = format!("branch {branch}");
         let mut current = None;
         for field in nul(&listing) {
@@ -457,52 +511,163 @@ impl GitRepository {
         Ok(None)
     }
 
-    fn run(&self, args: &[&str]) -> Result<Vec<u8>> {
-        self.run_with_index(args, &[], None)
-    }
-
-    fn run_with_index(&self, args: &[&str], input: &[u8], index: Option<&Path>) -> Result<Vec<u8>> {
-        let mut command = self.command(args);
-        if let Some(index) = index {
-            command.env("GIT_INDEX_FILE", index);
+    fn identity(&self) -> Result<Identity> {
+        let unknown = || Error::Git("set user.name and user.email in Git to record commits".into());
+        let output = Command::new("git")
+            .current_dir(&self.path)
+            .args(["var", "GIT_COMMITTER_IDENT"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()?;
+        if !output.status.success() {
+            return Err(unknown());
         }
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
-        let mut stdin = child.stdin.take().expect("piped stdin");
-        std::thread::scope(|scope| {
-            let writer = scope.spawn(move || stdin.write_all(input));
-            let output = child.wait_with_output()?;
-            if !output.status.success() {
-                return Err(Error::Git(format!(
-                    "{} failed ({})",
-                    args[0], output.status
-                )));
-            }
-            writer.join().expect("input thread")?;
-            Ok(output.stdout)
+        let ident = String::from_utf8(output.stdout).map_err(|_| unknown())?;
+        let (name, rest) = ident.split_once(" <").ok_or_else(unknown)?;
+        let (email, _) = rest.split_once('>').ok_or_else(unknown)?;
+        if [name, email]
+            .iter()
+            .any(|part| part.trim().is_empty() || part.chars().any(char::is_control))
+        {
+            return Err(unknown());
+        }
+        Ok(Identity {
+            name: format!("user.name={name}"),
+            email: format!("user.email={email}"),
         })
     }
 
-    fn status(&self, args: &[&str]) -> Result<ExitStatus> {
-        Ok(self
-            .command(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .status()?)
+    fn run(&self, args: &[&str], cap: usize) -> Result<Vec<u8>> {
+        self.run_with_index(args, cap, &[], None)
     }
 
-    fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new("git");
-        command
-            .current_dir(&self.path)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .arg("--literal-pathspecs")
-            .args(args)
-            .stderr(Stdio::null());
-        command
+    fn run_with_index(
+        &self,
+        args: &[&str],
+        cap: usize,
+        input: &[u8],
+        index: Option<&Path>,
+    ) -> Result<Vec<u8>> {
+        let (status, bytes) =
+            self.command_configured(args, cap, input, "https", index, COMMAND_TIMEOUT)?;
+        if !status.success() {
+            let command = subcommand(args);
+            return Err(Error::Git(format!("{command} failed ({status})")));
+        }
+        Ok(bytes)
     }
+
+    fn command(&self, args: &[&str], cap: usize, input: &[u8]) -> Result<(ExitStatus, Vec<u8>)> {
+        self.command_configured(args, cap, input, "https", None, COMMAND_TIMEOUT)
+    }
+
+    fn command_configured(
+        &self,
+        args: &[&str],
+        cap: usize,
+        input: &[u8],
+        protocol: &str,
+        index: Option<&Path>,
+        timeout: Duration,
+    ) -> Result<(ExitStatus, Vec<u8>)> {
+        let mut command = Command::new("git");
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        for (key, _) in std::env::vars_os() {
+            let name = key.to_string_lossy();
+            if name.starts_with("GIT_")
+                || (protocol == "http" && name.to_ascii_lowercase().ends_with("_proxy"))
+            {
+                command.env_remove(key);
+            }
+        }
+        if let Some(index) = index {
+            command.env("GIT_INDEX_FILE", index);
+        }
+        if protocol == "http" {
+            command.args(["-c", "http.followRedirects=false", "-c", "http.proxy="]);
+        }
+        let mut child = command
+            .current_dir(&self.path)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_ALLOW_PROTOCOL", protocol)
+            .args([
+                "--no-replace-objects",
+                "--literal-pathspecs",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "fetch.fsckObjects=true",
+                "-c",
+                "credential.helper=",
+                "-c",
+                "http.lowSpeedLimit=1",
+                "-c",
+                "http.lowSpeedTime=30",
+            ])
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let pipe = child.stdout.take().expect("piped stdout");
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(move || {
+                let mut bytes = Vec::new();
+                pipe.take(cap as u64 + 1).read_to_end(&mut bytes)?;
+                Ok::<_, std::io::Error>(bytes)
+            });
+            let writer = scope.spawn(move || stdin.write_all(input));
+            let status = child.wait_timeout(timeout);
+            if !matches!(status, Ok(Some(_))) {
+                #[cfg(unix)]
+                if let Ok(group) = i32::try_from(child.id()) {
+                    #[allow(unsafe_code)]
+                    unsafe {
+                        libc::killpg(group, libc::SIGKILL)
+                    };
+                }
+                let _ = child.kill();
+                child.wait()?;
+            }
+            let status = status?;
+            let bytes = reader.join().expect("read thread")?;
+            if bytes.len() > cap {
+                return Err(Error::Limit("Git output bytes"));
+            }
+            let status = status.ok_or(Error::Limit("Git command duration"))?;
+            if status.success() {
+                writer.join().expect("input thread")?;
+            }
+            Ok((status, bytes))
+        })
+    }
+}
+
+impl Identity {
+    fn args<'a>(&'a self, command: &[&'a str]) -> Vec<&'a str> {
+        let mut args = vec!["-c", &self.name, "-c", &self.email, "-c", "gc.auto=0"];
+        args.extend_from_slice(command);
+        args
+    }
+}
+
+fn subcommand<'a>(args: &[&'a str]) -> &'a str {
+    let mut args = args.iter();
+    while let Some(&arg) = args.next() {
+        if arg != "-c" {
+            return arg;
+        }
+        args.next();
+    }
+    "git"
 }
 
 pub(crate) fn check_branch(reference: &str) -> Result<()> {

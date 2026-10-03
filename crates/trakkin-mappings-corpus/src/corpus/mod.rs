@@ -20,7 +20,7 @@ use trakkin_mappings_language::{
 use crate::{
     Commit, Error, GitRepository, GitTransport, Manifest, RemoteBranch, Result,
     git::Blob,
-    layout::{MAX_SHARD, PathKind, SHARD_LIMITS},
+    layout::{MAX_ANCILLARY, MAX_SHARD, PathKind, SHARD_LIMITS},
     location::{Location, short_branch},
 };
 
@@ -811,6 +811,9 @@ impl Corpus {
             match layout.classify(path)? {
                 PathKind::Shard if blob.size <= MAX_SHARD => (),
                 PathKind::Shard => return Err(Error::Limit("Git shard bytes")),
+                PathKind::Other if blob.size > MAX_ANCILLARY => {
+                    return Err(Error::Limit("ancillary blob size"));
+                }
                 _ => continue,
             }
             if !batch.is_empty() && (batch.len() == 256 || bytes + blob.size > 8 * 1024 * 1024) {

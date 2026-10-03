@@ -148,7 +148,9 @@ impl DumbGitServer {
                     }
                 }
                 assert!(!path.contains(".."));
-                if let Ok(body) = fs::read(repository.join(path)) {
+                if path == "redirect/info/refs" {
+                    write!(stream, "HTTP/1.1 302 Found\r\nLocation: /info/refs\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                } else if let Ok(body) = fs::read(repository.join(path)) {
                     write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
                     stream.write_all(&body).unwrap();
                 } else {
@@ -257,6 +259,9 @@ fn remote_corpus_refreshes_incrementally_and_rejects_replaced_history_even_when_
     assert!(empty.resume(&next).is_err());
     assert_eq!(empty.refresh().unwrap().commit(), &replacement);
     assert_eq!(corpus.visible().unwrap().commit(), &next);
+
+    let redirect = RemoteBranch::new(&format!("{url}/redirect"), branch, transport).unwrap();
+    assert!(git.fetch_branch(&redirect).is_err());
 }
 
 #[test]
