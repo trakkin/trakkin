@@ -1,5 +1,6 @@
 import { utf8Hex } from "$/lib/api/scalars";
-import { connection, fallback, json, mockApi, refreshScan, source, sourceId } from "$tests/support/api";
+import { claim, fingerprint, original } from "$tests/e2e/mappings/fixtures";
+import { connection, connectionId, fallback, json, mockApi, refreshScan, source, sourceId } from "$tests/support/api";
 import { expect, test } from "$tests/support/app";
 import { catalogEntry, catalogPage, rootCatalog } from "$tests/support/catalog";
 
@@ -30,6 +31,53 @@ test("catalog list navigation preserves the selected row and keyboard focus on t
   await expect(library).toBeFocused();
   await back.click();
   await expect(account).toBeFocused();
+});
+
+test("mapping pages load on demand, deduplicate claims, and reject mixed revisions", async ({ page }) => {
+  const entry = catalogEntry("Northstar", "movie/1");
+  entry.item.alternates.push({ kind: "reference", reference: "other.example://42" });
+  const items = `/api/v1/sources/${sourceId}/items`;
+  const requests: URLSearchParams[] = [];
+  await mockApi(page, async (route) => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    if (pathname === "/api/v1/connections") return json(route, [{ ...connection, sources: [source] }]);
+    if (pathname === items) return json(route, catalogPage([entry]));
+    if (pathname === `${items}/${utf8Hex(entry.item.key)}`) return json(route, entry.item);
+    if (pathname === `${items}/${utf8Hex(entry.item.key)}/identifiers`)
+      return json(route, {
+        own: [{ address: "dev.trakkin.fixture://movie/1", root: "dev.trakkin.fixture://movie/1", mapped: true }],
+        alternates: [{ address: "other.example://42", root: "other.example://42", mapped: false }],
+      });
+    if (pathname === "/api/v1/mappings" && searchParams.has("endpoint")) {
+      requests.push(searchParams);
+      if (searchParams.has("cursor"))
+        return json(route, { fingerprint: "b".repeat(64), items: [claim("two", "New rule")] });
+      return json(route, {
+        fingerprint,
+        items: [claim("one", original)],
+        nextCursor: searchParams.get("endpoint") === "other.example://42" ? "next" : null,
+      });
+    }
+    return fallback(route);
+  });
+  await page.goto(`/catalog?connection=${connectionId}&source=${sourceId}`);
+  await page.getByRole("button", { name: "Inspect Northstar" }).click();
+  const panel = page.getByRole("region", { name: "Catalog details for Northstar" });
+  await expect(panel.getByText("movie/1")).toBeVisible();
+  expect(requests).toHaveLength(0);
+  await panel.getByRole("tab", { name: "Mappings" }).click();
+  await expect(panel.getByText(original, { exact: true })).toBeVisible();
+  expect(requests).toHaveLength(2);
+  await panel.getByRole("tab", { name: "Overview" }).click();
+  await panel.getByRole("tab", { name: "Mappings" }).click();
+  await panel.getByRole("button", { name: "More mappings" }).click();
+  await expect(panel.getByRole("alert")).toContainText("Mappings changed while this page was loading.");
+  expect(requests).toHaveLength(3);
+  expect(requests[2].get("expectedFingerprint")).toBe(fingerprint);
+  await expect(panel.getByText("New rule")).toHaveCount(0);
+  await panel.getByRole("button", { name: "Retry mappings" }).click();
+  await expect(panel.getByRole("button", { name: "More mappings" })).toBeVisible();
+  expect(requests).toHaveLength(5);
 });
 
 test("browses sparse hierarchy, inspects an item, and refreshes through scans", async ({ page }) => {

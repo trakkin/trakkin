@@ -19,6 +19,9 @@ export function catalogHref(connectionId: string, sourceId?: string) {
 export const getCatalogItem = (source: string, key: string, signal?: AbortSignal) =>
   Api.getItem(source, utf8Hex(key), { signal });
 
+export const getItemIdentifiers = (source: string, key: string, signal?: AbortSignal) =>
+  Api.itemIdentifiers(source, utf8Hex(key), { signal });
+
 export function activeScan(scan?: Api.Scan | null): boolean {
   return scan?.status === "queued" || scan?.status === "running";
 }

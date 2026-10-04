@@ -1,5 +1,6 @@
 <script lang="ts">
 import type { MappingResult, MappingSourceResponse as MappingSource } from "$/lib/api/generated/client";
+import CatalogMatches from "$/lib/components/mappings/CatalogMatches.svelte";
 import MappingOperator from "$/lib/components/mappings/MappingOperator.svelte";
 import { Ban, ChevronRight, Library, Pencil, RotateCcw, Trash, Undo2 } from "@lucide/svelte";
 import { Chip, IconButton, MetadataGrid } from "@trakkin/svelte";
@@ -19,14 +20,19 @@ const upstream = $derived(claim.sources.some((source) => source !== "local"));
 const label = (id: string) => sources.find((source) => source.id === id)?.displayName ?? id;
 const origins = $derived(claim.sources.map(label).join(", "));
 const selected = $derived(claim.selectedSource ? label(claim.selectedSource) : undefined);
+let open = $state(false);
 const statusId = $props.id();
+const hasMatches = $derived(!!claim.catalogItems?.length);
 </script>
 
 <li
   class="page-gutter interactive-row relative min-w-0"
   data-rejected={claim.rejected}
 >
-  <details class="group/record min-w-0">
+  <details
+    bind:open
+    class="group/record min-w-0"
+  >
     <summary
       aria-label={`Details for ${claim.canonicalStatement}`}
       aria-describedby={statusId}
@@ -38,16 +44,29 @@ const statusId = $props.id();
           size={12}
           class="shrink-0 text-text-muted transition-transform group-open/record:rotate-90 group-open/record:text-accent"
         />
-        <span
-          title={claim.canonicalStatement}
-          class="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] font-mono text-meta text-text-secondary sm:block sm:truncate sm:text-label"
-          class:opacity-65={claim.rejected}
-        >
-          <span class="truncate">{claim.left}</span>{" "}<MappingOperator value={claim.operator} />{" "}<span
-            class="col-span-full truncate">{claim.right}</span
+        <span class="grid min-w-0 flex-1 sm:flex sm:items-center sm:gap-3">
+          {#if hasMatches}
+            <CatalogMatches
+              items={claim.catalogItems}
+              mode="summary"
+            />
+          {/if}
+          <span
+            title={claim.canonicalStatement}
+            class={[
+              "min-w-0 flex-1 font-mono text-meta",
+              hasMatches
+                ? "flex items-center gap-1 text-text-muted"
+                : "grid grid-cols-[minmax(0,1fr)_auto] text-text-secondary sm:block sm:truncate sm:text-label",
+            ]}
+            class:opacity-65={claim.rejected}
           >
+            <span class="truncate">{claim.left}</span>{" "}<MappingOperator value={claim.operator} />{" "}<span
+              class="col-span-full truncate">{claim.right}</span
+            >
+          </span>
         </span>
-        {#if claim.inCatalog}
+        {#if claim.inCatalog && !hasMatches}
           <span
             title="In catalog"
             class="shrink-0 text-text-muted"
@@ -71,6 +90,10 @@ const statusId = $props.id();
       >
     </summary>
     <div class="@container mb-3 min-w-0 space-y-3 rounded-panel border border-border-subtle bg-surface-panel p-3">
+      {#if open && hasMatches}<CatalogMatches
+          items={claim.catalogItems}
+          mode="details"
+        />{/if}
       <div class="grid min-w-0 gap-3 text-meta @lg:grid-cols-2">
         {#each [claim.left, claim.right] as side, index}
           <div class="min-w-0">

@@ -4,7 +4,7 @@ import { ApiRequestError, generatedFetch, getErrorMessage } from "$/lib/api/clie
 import {
   createConnection,
   exportLocalMappings,
-  getGetItemUrl,
+  getItemIdentifiersUrl,
   getQueryMappingsUrl,
   getSourceDiscovery,
   getUpdateMappingSourceUrl,
@@ -14,7 +14,7 @@ import {
 
 test("generated URLs encode each path segment and preserve query values", () => {
   assert.equal(getUpdateMappingSourceUrl("personal/source"), "/api/v1/mappings/sources/personal%2Fsource");
-  assert.equal(getGetItemUrl("source/%", "6d61"), "/api/v1/sources/source%2F%25/items/6d61");
+  assert.equal(getItemIdentifiersUrl("source/%", "6d61"), "/api/v1/sources/source%2F%25/items/6d61/identifiers");
   const url = new URL(
     getQueryMappingsUrl({ search: "title & date", cursor: "cursor/%", expectedFingerprint: "revision" }),
     "http://localhost",

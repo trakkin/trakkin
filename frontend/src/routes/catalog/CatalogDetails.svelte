@@ -3,10 +3,12 @@ import { type CatalogEntry, getCatalogItem } from "$/lib/api/catalog";
 import { getErrorMessage } from "$/lib/api/client";
 import { latestRequest } from "$/lib/api/latest-request";
 import CatalogMetadata from "$/lib/components/catalog/CatalogMetadata.svelte";
+import CatalogMappings from "$/routes/catalog/CatalogMappings.svelte";
 import CatalogState from "$/routes/catalog/CatalogState.svelte";
 import { entryName } from "$/routes/catalog/listing";
 import { FolderOpen, ScanLine, X } from "@lucide/svelte";
 import { Button, IconButton, LoadingState, Notice, Tabs } from "@trakkin/svelte";
+import { SvelteSet } from "svelte/reactivity";
 
 type Props = {
   entry: CatalogEntry;
@@ -20,6 +22,7 @@ type Props = {
 
 let { entry, sourceId, sourceName, onclose, onbrowse, onscan, scanning = false }: Props = $props();
 
+const visited = new SvelteSet<string>();
 const request = latestRequest();
 const title = $derived(entryName(entry));
 let item = $derived(entry.item);
@@ -82,11 +85,18 @@ async function refresh() {
       >
     </div>
   {/if}
-  <Tabs.Root value="overview">
+  <Tabs.Root
+    value="overview"
+    onValueChange={(tab) => visited.add(tab)}
+  >
     <div class="sticky top-0 z-10 border-b border-border-subtle bg-surface-overlay px-5">
-      <Tabs.List aria-label="Catalog detail sections">
+      <Tabs.List
+        aria-label="Catalog detail sections"
+        class="w-full justify-between"
+      >
         <Tabs.Trigger value="overview">Overview</Tabs.Trigger>
         <Tabs.Trigger value="state">State</Tabs.Trigger>
+        <Tabs.Trigger value="mappings">Mappings</Tabs.Trigger>
       </Tabs.List>
     </div>
     <div class="px-5 pb-6">
@@ -119,14 +129,22 @@ async function refresh() {
         </dl>
       </Tabs.Content>
       <Tabs.Content value="state">
-        {#if loading}
-          <LoadingState
-            inline
-            label="Loading state&hellip;"
-          />
-        {:else if !error}
-          <CatalogState {item} />
+        {#if visited.has("state")}
+          {#if loading}
+            <LoadingState
+              inline
+              label="Loading state&hellip;"
+            />
+          {:else if !error}
+            <CatalogState {item} />
+          {/if}
         {/if}
+      </Tabs.Content>
+      <Tabs.Content value="mappings">
+        {#if visited.has("mappings")}<CatalogMappings
+            {sourceId}
+            item={entry.item}
+          />{/if}
       </Tabs.Content>
     </div>
   </Tabs.Root>

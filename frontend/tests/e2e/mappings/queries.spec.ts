@@ -1,11 +1,37 @@
 import type { MappingResult } from "$/lib/api/generated/client";
+import { utf8Hex } from "$/lib/api/scalars";
 import { claim, corrected, fingerprint, original, state } from "$tests/e2e/mappings/fixtures";
 import { fallback, json, localMappingSource, mockApi } from "$tests/support/api";
 import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
+import { catalogEntry } from "$tests/support/catalog";
 
-test("filters combine source, relationship and text", async ({ page }) => {
+test("filters combine source, relationship and text with catalog context", async ({ page }) => {
   const requests: URL[] = [];
-  const items = [claim("known", original, ["local"]), claim("unmatched", corrected, ["local"])];
+  const example = {
+    reference: "example.registry://movie/603",
+    direct: true,
+    connectionId: "cinema",
+    sourceId: "films",
+    connectionName: "Home",
+    sourceName: "Films",
+    itemKey: "movie/42",
+    title: "The Matrix",
+  };
+  const item: MappingResult = { ...claim("known", original, ["local"]), inCatalog: true, catalogItems: [example] };
+  const items = [item, claim("unmatched", corrected, ["local"])];
+  const details = catalogEntry(example.title, example.itemKey).item;
+  details.metadata = {
+    genres: {
+      label: "Genres",
+      values: [
+        { kind: "text", value: "Action" },
+        { kind: "text", value: "Sci-Fi" },
+      ],
+    },
+    edition: { label: "", values: [{ kind: "integer", value: 0 }] },
+    dubbed: { label: "Dubbed", values: [{ kind: "boolean", value: false }] },
+  };
+  let inspections = 0;
   await mockApi(page, async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/v1/mappings/state") return json(route, state(items));
@@ -14,9 +40,29 @@ test("filters combine source, relationship and text", async ({ page }) => {
       requests.push(url);
       return json(route, { fingerprint, items });
     }
+    if (url.pathname === `/api/v1/sources/${example.sourceId}/items/${utf8Hex(example.itemKey)}`) {
+      inspections++;
+      return json(route, details);
+    }
     return fallback(route);
   });
   await page.goto("/mappings");
+  const row = page.getByRole("listitem").filter({ hasText: original });
+  await expect(row.locator("summary")).toContainText("The Matrix");
+  expect(inspections).toBe(0);
+  await expect(row.locator("summary")).not.toContainText("Films");
+  await row.locator("summary").click();
+  const link = row.getByRole("link", { name: /The Matrix/ });
+  await expect(link).toContainText("Home \u00b7 Films");
+  const match = row.getByRole("region", { name: "In catalog" });
+  await expect(match).toContainText("Genres: Action, Sci-Fi");
+  await expect(match).toContainText("edition: 0");
+  await expect(match).toContainText("Dubbed: false");
+  expect(inspections).toBe(1);
+  await expectNoHorizontalOverflow(page);
+  const url = new URL((await link.getAttribute("href"))!, page.url());
+  expect(url.pathname).toBe("/catalog");
+  expect(url.searchParams.get("source")).toBe("films");
   const search = page.getByRole("textbox", { name: "Search mappings" });
   for (const [field, value] of [
     ["Source", "Local changes"],
