@@ -40,6 +40,8 @@ test("previews proposed progress and approves the run explicitly", async ({ page
       policyId: policy.id,
     },
     nextWriteCursor: "next-writes",
+    mappingRevision: "example-revision",
+    request: { ...policy.draft.request, selections: [{ data: "progress", resolver: "union" }] },
     writes: [
       {
         id: "write",
@@ -56,7 +58,19 @@ test("previews proposed progress and approves the run explicitly", async ({ page
           ],
           fields: [{ field: { kind: "progress", axis: "episode" }, value: { kind: "count", value: 5 } }],
           before: [{ field: { kind: "progress", axis: "episode" }, value: { kind: "count", value: 2 } }],
-          contributors: [{ source: sourceId, itemKey: "episode/5" }],
+          contributors: [
+            {
+              source: sourceId,
+              itemKey: "episode/5",
+              observation: { field: { kind: "progress", axis: "position" }, value: { kind: "count", value: 10 } },
+              progressCounter: {
+                reference: "example.source://item/5",
+                field: "position",
+                axis: "episode",
+                ticksPerUnit: 6,
+              },
+            },
+          ],
           operation: "update",
         },
       },
@@ -118,6 +132,13 @@ test("previews proposed progress and approves the run explicitly", async ({ page
   ]);
   await expect(details.getByText(/Across all pages: 9 pending/)).toBeVisible();
   await expect(details.getByText(/2 new entries/)).toBeVisible();
+  await details.getByText("Rules used for this run").click();
+  await expect(details.getByText("Mapping revision: example-revision")).toBeVisible();
+  await expect(details.getByText(/Combine progress/)).toBeVisible();
+  await changes.getByText("How Trakkin chose these values").click();
+  await expect(changes.getByText("Destination key: 42")).toBeVisible();
+  await expect(changes.getByText(/Position progress: 5\/3 episode \(10 ticks\)/)).toBeVisible();
+  await expect(changes.getByText("example.tracker://media/42")).toBeVisible();
   await details.getByRole("button", { name: "Load more changes" }).click();
   const last = changes.getByRole("heading", { name: "Item 9" });
   await last.scrollIntoViewIfNeeded();
@@ -141,6 +162,8 @@ test("reviewing a later change keeps that page visible and refreshes the remaini
       destination,
       itemKey: "42",
       title: "First title",
+      references: [],
+      interpretation: "fixture",
       fields: [{ field: { kind: "completed" }, value: { kind: "flag", value: true } }],
       before: [],
       contributors: [],

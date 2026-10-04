@@ -59,7 +59,9 @@ function updateField(index: number, value: string) {
       />
       <span>
         <span class="block text-label font-medium">Enable automatic runs</span>
-        <span class="block text-meta text-text-muted">Run on the schedule below.</span>
+        <span class="block text-meta text-text-muted"
+          >Run when a source or mapping changes, or on the schedule below.</span
+        >
       </span>
     </label>
     <label class="flex items-start gap-2.5 border-b border-border-subtle px-4 py-3.5">

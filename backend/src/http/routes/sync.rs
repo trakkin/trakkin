@@ -482,14 +482,15 @@ pub(super) async fn resolve_attempt(
     post, path = "/api/v1/sync/runs/{id}/review",
     tag = "synchronization",
     summary = "Review selected writes",
-    description = "Review up to 1,000 writes together.",
+    description = "Review up to 1,000 writes together. Approval fails for the \
+        entire selection if any target is missing or has changed since planning.",
     params(("id" = Uuid, Path, description = "Synchronization run ID.")),
     request_body = Review,
     responses(
         (status = 200, description = "The updated run. Approved writes are queued for delivery.", body = RunDetail),
         (
             status = 400,
-            description = "The selection is invalid.",
+            description = "The selection is invalid or the plan needs a fresh review.",
             body = ErrorResponse
         ),
         (status = 409, description = "The run is no longer open for review.", body = ErrorResponse)

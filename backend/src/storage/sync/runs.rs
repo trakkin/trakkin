@@ -3,6 +3,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::{Error, ReviewImpact, Run, RunDetail, RunStatus, SyncStore, WriteDetail};
+use crate::models::sync::ContentEvidence;
 
 const RUN_PAGE: usize = 25;
 const WRITE_PAGE: usize = 25;
@@ -28,6 +29,8 @@ struct Details {
     run: Run,
     #[sqlx(flatten)]
     impact: ReviewImpact,
+    #[sqlx(json(nullable))]
+    content_evidence: Option<ContentEvidence>,
 }
 
 impl SyncStore {
@@ -82,7 +85,8 @@ SELECT
     coalesce(
         (SELECT sum(g.count) FROM sync_finding_groups g WHERE g.run_id = r.id),
         0
-    )::bigint AS finding_count
+    )::bigint AS finding_count,
+    r.content_evidence
 FROM sync_runs r
 CROSS JOIN
     LATERAL (
@@ -107,8 +111,21 @@ WHERE r.id = $1
         .await?
         .ok_or(Error::Changed)?;
         let page = self.run_writes(id, None).await?;
+        let (coverage, mapping_revision, request) = details
+            .content_evidence
+            .map(|evidence| {
+                (
+                    evidence.coverage,
+                    (!evidence.mapping_revision.is_empty()).then_some(evidence.mapping_revision),
+                    evidence.request,
+                )
+            })
+            .unwrap_or_default();
         Ok(RunDetail {
             impact: details.impact,
+            coverage,
+            mapping_revision,
+            request,
             run: details.run,
             writes: page.writes,
             next_write_cursor: page.next_cursor,

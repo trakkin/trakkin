@@ -1,6 +1,7 @@
 #![cfg(feature = "embedded-database")]
 
 mod episodes;
+mod stale;
 #[path = "../support/catalog.rs"]
 mod support;
 #[path = "../support/sync.rs"]
@@ -238,6 +239,12 @@ impl Harness {
     async fn save(&self, draft: PolicyDraft) -> Policy {
         self.service.save_policy(None, draft).await.unwrap()
     }
+
+    async fn plan(&self, policy: &Policy, preview: bool) -> Uuid {
+        let run = self.service.start(policy.id, preview).await.unwrap();
+        assert!(self.service.plan_next().await.unwrap());
+        run.run.id
+    }
 }
 
 #[tokio::test]
@@ -363,13 +370,13 @@ async fn a_policy_with_an_impossible_timer_reports_the_expression_field() {
 }
 
 #[tokio::test]
-async fn a_due_policy_queues_one_run_before_a_planner_starts() {
+async fn a_due_trigger_materializes_once_before_a_planner_runs() {
     let harness = Harness::start().await;
     let policy = harness.save(policy(true)).await;
     sqlx::query(
         r#"
 UPDATE sync_policies
-SET next_run_at = CURRENT_TIMESTAMP - INTERVAL '1 second'
+SET pending_at = CURRENT_TIMESTAMP - INTERVAL '1 second'
 WHERE id = $1
 "#,
     )
@@ -385,8 +392,60 @@ WHERE id = $1
         panic!("expected one durable scheduled run")
     };
     assert_eq!(run.status, RunStatus::Queued);
-    assert_eq!(run.trigger, RunTrigger::Schedule);
+    assert_eq!(run.trigger, RunTrigger::PolicySave);
     assert!(store.policy(policy.id).await.unwrap().next_run_at.is_none());
+}
+
+#[tokio::test]
+async fn uncommitted_observation_cannot_hide_behind_an_earlier_timestamp() {
+    let harness = Harness::scanned().await;
+    let service = &harness.service;
+    let policy = harness.save(policy(false)).await;
+    let run = service.start(policy.id, true).await.unwrap().run.id;
+    let pool = harness.database.pool();
+    let mut writer = pool.begin().await.unwrap();
+    sqlx::query(
+        r#"UPDATE catalog_items
+SET document = jsonb_set(document, '{state,fields,0,value,value}', '9')
+WHERE source_id = $1
+"#,
+    )
+    .bind(SOURCE)
+    .execute(&mut *writer)
+    .await
+    .unwrap();
+    assert_eq!(
+        sqlx::query(
+            r#"UPDATE catalog_source_updates
+SET revision = revision + 1
+WHERE source_id = $1
+"#
+        )
+        .bind(SOURCE)
+        .execute(&mut *writer)
+        .await
+        .unwrap()
+        .rows_affected(),
+        1
+    );
+    assert!(service.plan_next().await.unwrap());
+    let preview = service.store.run(run).await.unwrap();
+    assert!(!preview.writes.is_empty());
+    assert!(
+        preview
+            .writes
+            .iter()
+            .all(|write| write.document.fields[0].value != ItemValue::Count(9))
+    );
+    writer.commit().await.unwrap();
+    assert!(
+        service
+            .store
+            .review(run, preview.run.review_token, None, ReviewDecision::Approve)
+            .await
+            .is_err()
+    );
+    assert!(!service.execute_next().await.unwrap());
 }
 
 #[tokio::test]
@@ -550,7 +609,7 @@ async fn recover_dispatch(reassign: bool) {
     let writes = service.store.claim_writes(&lease, 2).await.unwrap();
     let ids: Vec<_> = writes.iter().map(|write| write.id).collect();
     let started = service.store.mark_dispatched(&lease, &ids).await.unwrap();
-    assert_eq!(started.len(), 2);
+    assert_eq!(started.attempts.len(), 2);
     if reassign {
         let key = &writes[0].document.item_key;
         *harness.gateway.reassigned.lock().unwrap() = Some(key.clone());

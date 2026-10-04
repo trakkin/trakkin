@@ -1,10 +1,11 @@
 <script lang="ts">
 import { catalogHref } from "$/lib/api/catalog";
-import type { ReviewDecision, WriteDetail, WriteStatus } from "$/lib/api/generated/client";
+import type { AttemptAction, ReviewDecision, WriteDetail, WriteStatus } from "$/lib/api/generated/client";
 import type { SourceDirectoryEntry } from "$/lib/api/source-directory";
 import ValueChanges from "$/lib/components/ValueChanges.svelte";
 import { sentenceLabel } from "$/lib/presentation/format";
 import { writeChanges } from "$/lib/presentation/synchronization";
+import WriteEvidence from "$/routes/synchronization/WriteEvidence.svelte";
 import { ArrowRight, ArrowUpRight, Check, Library } from "@lucide/svelte";
 import { Button, Chip, type ChipTone } from "@trakkin/svelte";
 
@@ -12,17 +13,20 @@ type Props = {
   write: WriteDetail;
   libraries: Map<string, SourceDirectoryEntry>;
   busy: boolean;
+  onresolve: (action: AttemptAction) => void;
   onreview: (decision: ReviewDecision) => void;
 };
 
-let { write, libraries, busy, onreview }: Props = $props();
+let { write, libraries, busy, onreview, onresolve }: Props = $props();
 
 const tones: Partial<Record<WriteStatus, ChipTone>> = {
   review: "warning",
   queued: "info",
   dispatching: "info",
+  reading_back: "info",
   applied: "success",
   failed: "danger",
+  uncertain: "warning",
   blocked: "warning",
 };
 const document = $derived(write.document);
@@ -81,20 +85,50 @@ const changes = $derived(writeChanges(document));
     </p>
   {/if}
   {#if write.error}<p class="wrap-anywhere text-meta text-warning">{write.error}</p>{/if}
-  {#if write.status === "review"}
-    <div class="control-group flex-wrap justify-end">
+  {#if write.resolution}<p class="text-meta text-text-secondary">{write.resolution}</p>{/if}
+  {#if write.status === "uncertain" && write.attempts > 0}
+    <p class="text-meta text-text-secondary">
+      The provider may have applied this change on attempt {write.attempts}. Checking again or acknowledging the result
+      won't resend it.
+    </p>
+    <div class="flex flex-wrap gap-2">
       <Button
         size="sm"
-        variant="ghost"
+        variant="secondary"
         disabled={busy}
-        onclick={() => onreview({ action: "skip" })}>Skip</Button
+        onclick={() => onresolve("check_again")}>Check again</Button
       >
-      <Button
-        size="sm"
-        icon={Check}
-        disabled={busy}
-        onclick={() => onreview({ action: "approve" })}>Approve</Button
-      >
+      {#if !write.resolution}
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy}
+          onclick={() => onresolve("acknowledge")}>Acknowledge unknown outcome</Button
+        >
+      {/if}
     </div>
   {/if}
+
+  <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+    <WriteEvidence
+      {write}
+      {libraries}
+    />
+    {#if write.status === "review"}
+      <div class="control-group ml-auto flex-wrap justify-end">
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy}
+          onclick={() => onreview({ action: "skip" })}>Skip</Button
+        >
+        <Button
+          size="sm"
+          icon={Check}
+          disabled={busy}
+          onclick={() => onreview({ action: "approve" })}>Approve</Button
+        >
+      </div>
+    {/if}
+  </div>
 </li>

@@ -497,6 +497,10 @@ export interface Page {
   nextCursor?: string | null;
 }
 
+export interface PlanCoverage {
+  items: number;
+}
+
 export type ProgressCounting = (typeof ProgressCounting)[keyof typeof ProgressCounting];
 
 export const ProgressCounting = {
@@ -645,6 +649,9 @@ export type RunTrigger = (typeof RunTrigger)[keyof typeof RunTrigger];
 export const RunTrigger = {
   manual: "manual",
   schedule: "schedule",
+  source_change: "source_change",
+  mapping_update: "mapping_update",
+  policy_save: "policy_save",
 } as const;
 
 export interface Run {
@@ -686,8 +693,11 @@ export interface WriteDetail {
 }
 
 export interface RunDetail {
+  coverage?: null | PlanCoverage;
   impact: ReviewImpact;
+  mappingRevision?: string | null;
   nextWriteCursor?: string | null;
+  request?: null | PreviewRequest;
   run: Run;
   writes: WriteDetail[];
 }

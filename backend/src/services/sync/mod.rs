@@ -9,8 +9,8 @@ mod planner;
 mod preview;
 
 pub use crate::models::sync::{
-    Contributor, Policy, PolicyDraft, PreviewRequest, ProgressCounting, ProposedWrite, Resolver,
-    Rules, Selected, Selection, policy_contract, validate_routes,
+    ContentEvidence, Contributor, Policy, PolicyDraft, PreviewRequest, ProgressCounting,
+    ProposedWrite, Resolver, Rules, Selected, Selection, policy_contract, validate_routes,
 };
 pub use engine::SyncService;
 pub use findings::{FindingKind, FindingSummary, Findings};
@@ -26,6 +26,8 @@ use crate::models::sync::{policy, same_values};
 pub struct Preview {
     pub writes: Vec<ProposedWrite>,
     pub findings: Findings,
+    #[serde(skip)]
+    pub(crate) evidence: Option<ContentEvidence>,
 }
 
 #[cfg(test)]

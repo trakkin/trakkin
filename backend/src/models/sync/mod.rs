@@ -13,6 +13,10 @@ use uuid::Uuid;
 
 use crate::models::catalog::{Field, FieldValue, Item, ProgressCounter};
 
+// Bump this when the planner would choose different writes for the same libraries. Saved plans can
+// wait days for a review, and nobody should be approving a decision the planner no longer makes.
+const PLANNER_REVISION: u32 = 1;
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProgressCounting {
@@ -88,6 +92,30 @@ pub struct ProposedWrite {
     pub operation: Operation,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, sqlx::FromRow)]
+pub(crate) struct LibraryRevision {
+    pub id: Uuid,
+    pub(crate) identity: String,
+    pub profile: Option<String>,
+    pub(crate) observations: i64,
+    pub incomplete: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct PlanCoverage {
+    pub items: usize,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ContentEvidence {
+    pub(crate) request: Option<PreviewRequest>,
+    pub(crate) basis: Vec<LibraryRevision>,
+    pub(crate) inputs: Vec<Uuid>,
+    pub(crate) mapping_revision: String,
+    pub(crate) coverage: Option<PlanCoverage>,
+    pub(crate) planner_revision: u32,
+}
+
 impl Contributor {
     pub(crate) fn observed(source: Uuid, item: &Item, value: &FieldValue) -> Self {
         Self {
@@ -107,6 +135,37 @@ impl ProposedWrite {
         self.mutation
             .as_ref()
             .is_some_and(|m| !m.checks_revision || (!m.atomic && self.fields.len() > 1))
+    }
+}
+
+impl LibraryRevision {
+    pub fn same_catalog(&self, other: &Self) -> bool {
+        self.id == other.id && self.identity == other.identity && self.profile == other.profile
+    }
+
+    pub fn compatible(&self, other: &Self) -> bool {
+        self.same_catalog(other) && self.incomplete == other.incomplete
+    }
+}
+
+impl ContentEvidence {
+    pub(crate) fn for_preview(
+        basis: Vec<LibraryRevision>,
+        request: &PreviewRequest,
+        mapping_revision: String,
+    ) -> Self {
+        Self {
+            request: Some(request.clone()),
+            basis,
+            inputs: request.sources.clone(),
+            mapping_revision,
+            coverage: None,
+            planner_revision: PLANNER_REVISION,
+        }
+    }
+
+    pub(crate) fn compatible(&self) -> bool {
+        self.planner_revision == PLANNER_REVISION && !self.basis.is_empty()
     }
 }
 

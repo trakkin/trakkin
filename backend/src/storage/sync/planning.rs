@@ -22,6 +22,9 @@ use crate::{
 pub enum RunTrigger {
     Manual,
     Schedule,
+    SourceChange,
+    MappingUpdate,
+    PolicySave,
 }
 
 #[derive(Clone, Copy, Debug, sqlx::Type)]
@@ -39,6 +42,16 @@ pub struct PlanningRun {
     pub policy_revision: i64,
     lease: Uuid,
     mode: PlanMode,
+}
+
+#[derive(FromRow)]
+struct DuePolicy {
+    #[sqlx(flatten)]
+    policy: Policy,
+    scheduled_at: Option<OffsetDateTime>,
+    pending_at: Option<OffsetDateTime>,
+    pending_trigger: Option<RunTrigger>,
+    pending_review: bool,
 }
 
 #[derive(Serialize)]
@@ -92,14 +105,16 @@ FOR UPDATE
     pub async fn queue_due(&self) -> Result<bool, Error> {
         let mut tx = self.0.begin().await?;
         let now = OffsetDateTime::now_utc();
-        let due: Option<Policy> = sqlx::query_as(
+        let due: Option<DuePolicy> = sqlx::query_as(
             r#"
 SELECT
     p.id, p.revision, p.name, p.enabled, p.review,
-    p.schedule, p.request, p.next_run_at
+    p.schedule, p.request, p.next_run_at AS scheduled_at,
+    p.pending_at, p.pending_trigger, p.pending_review
 FROM sync_policies p
 WHERE
-    p.enabled AND p.next_run_at <= $1
+    p.enabled AND LEAST(p.next_run_at, p.pending_at) <= $1
+    AND (NOT p.pending_review OR p.pending_at <= $1)
     AND NOT EXISTS (
         SELECT 1
         FROM sync_runs r
@@ -109,7 +124,7 @@ WHERE
                 'queued', 'planning', 'awaiting_review', 'applying'
             )
     )
-ORDER BY p.next_run_at, p.id
+ORDER BY LEAST(p.next_run_at, p.pending_at), p.id
 FOR UPDATE OF p SKIP LOCKED
 LIMIT 1
 "#,
@@ -117,18 +132,43 @@ LIMIT 1
         .bind(now)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some(policy) = due else { return Ok(false) };
-        let next = policy
-            .draft
-            .schedule
-            .next(now)
-            .map_err(|error| Error::Invalid(error.to_string()))?;
-        enqueue(&mut tx, &policy, RunTrigger::Schedule, false).await?;
-        sqlx::query("UPDATE sync_policies SET next_run_at = $2 WHERE id = $1")
-            .bind(policy.id)
-            .bind(next)
-            .execute(&mut *tx)
-            .await?;
+        let Some(due) = due else { return Ok(false) };
+        let mut policy = due.policy;
+        let schedule_due = due.scheduled_at.filter(|next| *next <= now);
+        let pending_due = due.pending_at.filter(|next| *next <= now);
+        let trigger = match (schedule_due, pending_due) {
+            (Some(scheduled), Some(pending)) if scheduled <= pending => RunTrigger::Schedule,
+            (_, Some(_)) => due.pending_trigger.unwrap_or(RunTrigger::PolicySave),
+            (_, None) => RunTrigger::Schedule,
+        };
+        let next = if schedule_due.is_some() {
+            policy
+                .draft
+                .schedule
+                .next(now)
+                .map_err(|error| Error::Invalid(error.to_string()))?
+        } else {
+            due.scheduled_at
+        };
+        policy.draft.review |= due.pending_review;
+        enqueue(&mut tx, &policy, trigger, false).await?;
+        sqlx::query(
+            r#"
+UPDATE sync_policies
+SET
+    next_run_at = $2,
+    pending_review = FALSE,
+    pending_at = CASE WHEN pending_at <= $3 THEN NULL ELSE pending_at END,
+    pending_trigger
+    = CASE WHEN pending_at <= $3 THEN NULL ELSE pending_trigger END
+WHERE id = $1
+"#,
+        )
+        .bind(policy.id)
+        .bind(next)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok(true)
     }
@@ -197,19 +237,34 @@ FOR UPDATE
         }
         let plan = if live_revision != Some(run.policy_revision) {
             Err("The policy changed before planning finished".into())
+        } else if plan
+            .as_ref()
+            .is_ok_and(|preview| preview.evidence.is_none() && !preview.writes.is_empty())
+        {
+            Err("Missing synchronization evidence".into())
+        } else if matches!(run.mode, PlanMode::Apply)
+            && plan.as_ref().is_ok_and(|preview| {
+                preview
+                    .evidence
+                    .as_ref()
+                    .is_some_and(|basis| basis.basis.iter().any(|library| library.incomplete))
+            })
+        {
+            Err("Refresh incomplete sources before unattended synchronization".into())
         } else {
             plan
         };
-        let (status, writes, findings) = match plan {
+        let (status, writes, findings, evidence) = match plan {
             Ok(plan) => (
                 run.mode.status(plan.writes.is_empty()),
                 plan.writes,
                 plan.findings,
+                plan.evidence,
             ),
             Err(message) => {
                 let mut findings = Findings::default();
                 findings.note(FindingKind::PlanningFailed, None, message);
-                (RunStatus::Failed, Vec::new(), findings)
+                (RunStatus::Failed, Vec::new(), findings, None)
             }
         };
         let status = if status == RunStatus::Applying
@@ -229,12 +284,14 @@ SET
     status = $2,
     review_token = GEN_RANDOM_UUID(),
     planning_lease = NULL,
-    planning_until = NULL
+    planning_until = NULL,
+    content_evidence = $3
 WHERE id = $1
 "#,
         )
         .bind(run.id)
         .bind(status)
+        .bind(evidence.map(Json))
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;

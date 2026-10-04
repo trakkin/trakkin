@@ -361,10 +361,30 @@ async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_o
             .writes
             .is_empty()
     );
+    let stale_addresses = service.start(policy.id, true).await.unwrap();
+    assert!(service.plan_next().await.unwrap());
     gateway.partial.store(false, Ordering::SeqCst);
     gateway.extra_sheet.store(true, Ordering::SeqCst);
     service.catalog.store.queue(FIRST).await.unwrap();
     assert!(service.catalog.scan_next().await.unwrap());
+    assert!(
+        service
+            .store
+            .review(
+                stale_addresses.run.id,
+                service
+                    .store
+                    .run(stale_addresses.run.id)
+                    .await
+                    .unwrap()
+                    .run
+                    .review_token,
+                None,
+                ReviewDecision::Approve
+            )
+            .await
+            .is_err()
+    );
     let extended = service
         .preview
         .preview(&request(ProgressCounting::Contiguous))
@@ -382,6 +402,8 @@ async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_o
         saved.evaluation_revision
     );
 
+    let stale_mappings = service.start(policy.id, true).await.unwrap();
+    assert!(service.plan_next().await.unwrap());
     service
         .preview
         .mappings
@@ -394,6 +416,24 @@ async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_o
         })
         .await
         .unwrap();
+    assert!(
+        service
+            .store
+            .review(
+                stale_mappings.run.id,
+                service
+                    .store
+                    .run(stale_mappings.run.id)
+                    .await
+                    .unwrap()
+                    .run
+                    .review_token,
+                None,
+                ReviewDecision::Approve
+            )
+            .await
+            .is_err()
+    );
     gateway.conflicting_address.store(true, Ordering::SeqCst);
     service.catalog.store.queue(FIRST).await.unwrap();
     assert!(service.catalog.scan_next().await.unwrap());

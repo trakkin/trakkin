@@ -32,6 +32,9 @@ export function runTone(status: RunStatus) {
 const runTriggers: Record<RunTrigger, string> = {
   manual: "Manual",
   schedule: "Scheduled",
+  source_change: "Library changed",
+  mapping_update: "Mappings changed",
+  policy_save: "Policy saved",
 };
 export const triggerLabel = (trigger: RunTrigger) => runTriggers[trigger];
 

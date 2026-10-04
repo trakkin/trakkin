@@ -330,6 +330,7 @@ pub fn plan<'a>(
         Preview {
             writes: Vec::new(),
             findings,
+            evidence: None,
         }
     })
 }
@@ -386,7 +387,11 @@ pub(super) fn plan_with_graph(
         findings.item(FindingKind::NoDestinationMatch, *source, item, None);
     }
     graph.checked()?;
-    Ok(Preview { writes, findings })
+    Ok(Preview {
+        writes,
+        findings,
+        evidence: None,
+    })
 }
 
 pub(super) fn field_name(field: &Field) -> String {

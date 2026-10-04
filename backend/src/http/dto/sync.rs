@@ -98,9 +98,15 @@ pub(crate) struct ProposedWrite {
     #[doc = "Requested field values."]
     pub fields: Vec<FieldValue>,
     pub contributors: BTreeSet<Contributor>,
-    #[doc = "Observed values that must still match when the write is sent."]
+    #[doc = "Observed values that must still match when the write is approved."]
     pub before: Vec<FieldValue>,
     pub operation: sync::Operation,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[schema(description = "The number of catalog items evaluated.")]
+pub(crate) struct PlanCoverage {
+    pub items: usize,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
@@ -109,7 +115,7 @@ pub(crate) struct ProposedWrite {
 pub(crate) struct PolicyDraft {
     #[doc = "A nonblank name of at most 160 UTF-8 bytes."]
     pub name: String,
-    #[doc = "Allow Trakkin to start runs on the configured timer."]
+    #[doc = "Allow Trakkin to start runs in response to changes or the configured timer."]
     pub enabled: bool,
     #[doc = "Require approval before delivery. Some writes require review even when this is false."]
     pub review: bool,
@@ -125,7 +131,7 @@ pub(crate) struct Policy {
     #[doc = "Supply this revision when replacing the policy."]
     #[schema(minimum = 1)]
     pub revision: i64,
-    #[doc = "Next scheduled run time in Unix milliseconds, if known."]
+    #[doc = "Next pending or scheduled run time in Unix milliseconds, if known."]
     pub next_run_at: Option<i64>,
     pub draft: PolicyDraft,
 }
@@ -193,9 +199,13 @@ pub(crate) struct Preview {
 
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-#[schema(description = "A run with the first page of writes.")]
+#[schema(description = "A run with the first page of writes and the inputs used to plan them.")]
 pub(crate) struct RunDetail {
     pub impact: ReviewImpact,
+    pub coverage: Option<PlanCoverage>,
+    #[doc = "Revision of the mapping data used for planning, when recorded."]
+    pub mapping_revision: Option<String>,
+    pub request: Option<PreviewRequest>,
     pub run: Run,
     pub writes: Vec<WriteDetail>,
     #[doc = "Pass as `cursor` to the run's writes endpoint."]
@@ -340,6 +350,14 @@ impl From<sync::ProposedWrite> for ProposedWrite {
     }
 }
 
+impl From<sync::PlanCoverage> for PlanCoverage {
+    fn from(source: sync::PlanCoverage) -> Self {
+        Self {
+            items: source.items,
+        }
+    }
+}
+
 impl From<sync::PolicyDraft> for PolicyDraft {
     fn from(source: sync::PolicyDraft) -> Self {
         Self {
@@ -464,6 +482,9 @@ impl From<runs::RunDetail> for RunDetail {
     fn from(source: runs::RunDetail) -> Self {
         Self {
             impact: source.impact,
+            coverage: source.coverage.map(Into::into),
+            mapping_revision: source.mapping_revision,
+            request: source.request.map(Into::into),
             run: source.run,
             writes: source.writes.into_iter().map(Into::into).collect(),
             next_write_cursor: source.next_write_cursor,

@@ -6,7 +6,7 @@ use std::{
 use uuid::Uuid;
 
 use super::{
-    FindingKind, Findings, Preview, PreviewRequest,
+    ContentEvidence, FindingKind, Findings, Preview, PreviewRequest,
     acquire::{self, Acquisition},
     content::{self, Matching},
     coverage::Graph,
@@ -33,6 +33,7 @@ pub(super) struct Inputs {
     pub snapshot: Snapshot,
     pub(super) graph: Graph,
     findings: Findings,
+    pub(super) mapping_revision: String,
 }
 
 fn interpret(
@@ -81,7 +82,11 @@ impl PreviewService {
         request: &PreviewRequest,
     ) -> Result<Inputs, ApplicationError> {
         validate_request(request)?;
-        let snapshot = self.catalog.store.capture(&libraries(request)).await?;
+        let snapshot = self
+            .catalog
+            .store
+            .capture(&libraries(request), &request.sources)
+            .await?;
         let mappings = self
             .mappings
             .resolve_content(&content::roots(&snapshot.items))
@@ -96,6 +101,7 @@ impl Inputs {
         mut snapshot: Snapshot,
         mappings: ContentMappings,
     ) -> Result<Self, ApplicationError> {
+        let mapping_revision = mappings.revision.clone();
         interpret(request, &mut snapshot.items, &snapshot.profiles)?;
         let matching = Matching::new(request, &snapshot.profiles);
         let (relations, findings) = content::apply(mappings, &mut snapshot.items, &matching)?;
@@ -104,6 +110,7 @@ impl Inputs {
             snapshot,
             graph,
             findings,
+            mapping_revision,
         })
     }
 
@@ -152,13 +159,26 @@ impl Inputs {
                 }
             }
         }
-        let mut preview = plan_with_graph(
-            request,
-            &self.snapshot.items,
-            &self.graph,
-            Some(&self.snapshot.profiles),
-        )?;
-        preview.findings.merge(self.findings);
+        let Snapshot {
+            items,
+            profiles,
+            basis,
+            ..
+        } = self.snapshot;
+        let mut findings = self.findings;
+        for library in basis.iter().filter(|row| row.incomplete) {
+            findings.note(
+                FindingKind::Safeguard,
+                Some(library.id),
+                "The last scan was incomplete. Check the saved values before approving changes.",
+            );
+        }
+        let mut preview = plan_with_graph(request, &items, &self.graph, Some(&profiles))?;
+        let mut evidence = ContentEvidence::for_preview(basis, request, self.mapping_revision);
+        evidence.coverage = Some(crate::models::sync::PlanCoverage { items: items.len() });
+        self.graph.checked()?;
+        preview.findings.merge(findings);
+        preview.evidence = Some(evidence);
         Ok(preview)
     }
 }

@@ -4,9 +4,13 @@ use sqlx::{PgConnection, QueryBuilder, types::Json};
 use uuid::Uuid;
 
 use super::{CatalogStore, Error};
-use crate::models::catalog::{Item, Profile};
+use crate::models::{
+    catalog::{Item, Profile},
+    sync::LibraryRevision,
+};
 
 pub(crate) struct Snapshot {
+    pub basis: Vec<LibraryRevision>,
     pub items: Vec<(Uuid, Item)>,
     pub profiles: BTreeMap<Uuid, Profile>,
 }
@@ -38,11 +42,27 @@ WHERE source_id = $1 AND profile IS DISTINCT FROM $2
         Ok(())
     }
 
-    pub(crate) async fn capture(&self, sources: &[Uuid]) -> Result<Snapshot, Error> {
+    pub(crate) async fn capture(
+        &self,
+        sources: &[Uuid],
+        inputs: &[Uuid],
+    ) -> Result<Snapshot, Error> {
         let mut tx = self.0.begin().await?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             .execute(&mut *tx)
             .await?;
+        let snapshot = Snapshot::read(&mut tx, sources, inputs).await?;
+        tx.commit().await?;
+        Ok(snapshot)
+    }
+}
+
+impl Snapshot {
+    async fn read(tx: &mut PgConnection, sources: &[Uuid], inputs: &[Uuid]) -> Result<Self, Error> {
+        let basis = revisions(tx, sources, inputs, false).await?;
+        if basis.len() != sources.len() {
+            return Err(Error::Unavailable);
+        }
         let profiles = sqlx::query_as::<_, (Uuid, Json<Profile>)>(
             r#"
 SELECT source_id, profile FROM catalog_source_updates
@@ -55,10 +75,74 @@ WHERE source_id = any($1) AND profile IS NOT NULL
         .into_iter()
         .map(|(id, Json(profile))| (id, profile))
         .collect();
-        let items = items(&mut tx, sources).await?;
-        tx.commit().await?;
-        Ok(Snapshot { items, profiles })
+        let items = items(tx, sources).await?;
+
+        Ok(Snapshot {
+            profiles,
+            basis,
+            items,
+        })
     }
+}
+
+pub(crate) async fn revisions(
+    tx: &mut PgConnection,
+    sources: &[Uuid],
+    inputs: &[Uuid],
+    lock: bool,
+) -> Result<Vec<LibraryRevision>, sqlx::Error> {
+    if lock {
+        sqlx::query(
+            r#"
+SELECT s.id
+FROM sources s
+JOIN accounts a ON a.id = s.account_id
+JOIN connections c ON c.id = s.connection_id
+JOIN catalog_source_updates u ON u.source_id = s.id
+WHERE s.id = ANY($1)
+ORDER BY s.id
+FOR SHARE OF s, a, c, u
+"#,
+        )
+        .bind(sources)
+        .fetch_all(&mut *tx)
+        .await?;
+    }
+    sqlx::query_as(
+        r#"
+SELECT
+    s.id,
+    encode(sha256(convert_to(jsonb_build_array(
+        c.provider_id, c.id, c.execution_revision,
+        a.id, a.provider_key_namespace,
+        a.provider_key_value, s.provider_key_namespace, s.provider_key_value,
+        s.kind_namespace, s.kind_name
+    )::text, 'UTF8')), 'hex') AS identity,
+    u.profile_fingerprint AS profile,
+    exists(
+        SELECT 1 FROM (
+            SELECT status FROM catalog_scans
+            WHERE source_id = s.id AND s.id = any($2) AND status <> 'queued'
+            ORDER BY revision DESC LIMIT 1
+        ) scan WHERE status IN ('running', 'partial', 'failed')
+    ) AS incomplete,
+    u.revision AS observations
+FROM sources s
+JOIN accounts a ON a.id = s.account_id
+JOIN connections c ON c.id = s.connection_id
+JOIN catalog_source_updates u ON u.source_id = s.id
+WHERE
+    s.id = any($1)
+    AND s.availability = 'available'
+    AND c.status = 'ready'
+    AND a.removed_at IS NULL AND s.removed_at IS NULL
+ORDER BY s.id
+"#,
+    )
+    .bind(sources)
+    .bind(inputs)
+    .fetch_all(tx)
+    .await
 }
 
 pub(super) async fn items(

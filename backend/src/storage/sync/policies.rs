@@ -4,7 +4,7 @@ use sqlx::{FromRow, PgConnection, types::Json};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{Error, SyncStore};
+use super::{Error, RunTrigger, SyncStore};
 use crate::models::{
     catalog::Profile,
     sync::{Policy, PolicyDraft, validate_routes},
@@ -21,7 +21,8 @@ impl SyncStore {
         Ok(sqlx::query_as(
             r#"
 SELECT
-    id, revision, name, enabled, review, schedule, request, next_run_at
+    id, revision, name, enabled, review, schedule, request,
+    LEAST(next_run_at, pending_at) AS next_run_at
 FROM sync_policies
 ORDER BY LOWER(name), id
 "#,
@@ -34,7 +35,8 @@ ORDER BY LOWER(name), id
         sqlx::query_as(
             r#"
 SELECT
-    id, revision, name, enabled, review, schedule, request, next_run_at
+    id, revision, name, enabled, review, schedule, request,
+    LEAST(next_run_at, pending_at) AS next_run_at
 FROM sync_policies
 WHERE id = $1
 "#,
@@ -53,6 +55,7 @@ WHERE id = $1
     ) -> Result<Policy, Error> {
         let now = OffsetDateTime::now_utc();
         let next = draft.schedule.next(now)?.filter(|_| draft.enabled);
+        let pending = draft.enabled.then(|| now + time::Duration::seconds(30));
         let mut tx = self.0.begin().await?;
         sqlx::query("SELECT pg_advisory_xact_lock(34122)")
             .execute(&mut *tx)
@@ -70,7 +73,10 @@ SET
     review = $5,
     schedule = $6,
     request = $7,
-    next_run_at = $8
+    next_run_at = $8,
+    pending_at = $9,
+    pending_review = FALSE,
+    pending_trigger = $10
 WHERE id = $1 AND revision = $2
 RETURNING revision
 "#,
@@ -83,6 +89,8 @@ RETURNING revision
             .bind(Json(&draft.schedule))
             .bind(Json(&draft.request))
             .bind(next)
+            .bind(pending)
+            .bind(draft.enabled.then_some(RunTrigger::PolicySave))
             .fetch_optional(&mut *tx)
             .await?
             .ok_or(Error::Changed)?;
@@ -92,9 +100,10 @@ RETURNING revision
             sqlx::query(
                 r#"
 INSERT INTO sync_policies (
-    id, name, enabled, review, schedule, request, next_run_at
+    id, name, enabled, review, schedule, request,
+    next_run_at, pending_at, pending_trigger
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 "#,
             )
             .bind(id)
@@ -104,6 +113,8 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)
             .bind(Json(&draft.schedule))
             .bind(Json(&draft.request))
             .bind(next)
+            .bind(pending)
+            .bind(draft.enabled.then_some(RunTrigger::PolicySave))
             .execute(&mut *tx)
             .await?;
             (id, 1)
@@ -138,7 +149,7 @@ FROM
         Ok(Policy {
             id,
             revision,
-            next_run_at: next,
+            next_run_at: next.into_iter().chain(pending).min(),
             draft,
         })
     }
@@ -150,9 +161,57 @@ FROM
             .await?;
         Ok(())
     }
+
+    pub async fn schedule_mapping_changes(&self) -> Result<(), Error> {
+        sqlx::query(
+            r#"
+UPDATE sync_policies
+SET
+    pending_at = CASE
+        WHEN mapping_revision IS NULL THEN pending_at
+        ELSE COALESCE(pending_at, CURRENT_TIMESTAMP + INTERVAL '30 seconds')
+    END, pending_trigger = CASE
+        WHEN mapping_revision IS NULL THEN pending_trigger
+        ELSE 'mapping_update'
+    END, mapping_revision = evaluation.revision
+FROM mapping_evaluation evaluation
+WHERE enabled AND mapping_revision IS DISTINCT FROM evaluation.revision
+"#,
+        )
+        .execute(&self.0)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn schedule_source_changes(&self) -> Result<(), Error> {
+        sqlx::query(
+            r#"
+WITH changed AS (
+    UPDATE sync_policy_sources members
+    SET input_revision = updates.revision
+    FROM catalog_source_updates updates
+    WHERE
+        members.role = 'source'
+        AND updates.source_id = members.source_id
+        AND members.input_revision < updates.revision
+    RETURNING members.policy_id
+)
+
+UPDATE sync_policies p
+SET
+    pending_at
+    = COALESCE(p.pending_at, CURRENT_TIMESTAMP + INTERVAL '30 seconds'),
+    pending_trigger = 'source_change'
+WHERE p.enabled AND p.id IN (SELECT policy_id FROM changed)
+"#,
+        )
+        .execute(&self.0)
+        .await?;
+        Ok(())
+    }
 }
 
-async fn check_routes(
+pub(super) async fn check_routes(
     tx: &mut PgConnection,
     existing: Option<Uuid>,
     draft: &PolicyDraft,

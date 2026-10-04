@@ -4,7 +4,10 @@ use sqlx::{FromRow, types::Json};
 use uuid::Uuid;
 
 use super::{Error, RunStatus, SyncStore, WriteStatus};
-use crate::models::sync::{ProposedWrite, Rules};
+use crate::models::{
+    catalog::Item,
+    sync::{ContentEvidence, ProposedWrite, Rules},
+};
 
 #[derive(FromRow)]
 pub struct Delivery {
@@ -25,6 +28,12 @@ pub struct ClaimedWrite {
     pub status: WriteStatus,
     pub attempts: i32,
     pub(super) lease: Uuid,
+}
+
+#[derive(Default)]
+pub struct Dispatch {
+    pub attempts: BTreeMap<Uuid, i32>,
+    pub stale_content: bool,
 }
 
 #[derive(FromRow)]
@@ -167,9 +176,9 @@ RETURNING
         &self,
         delivery: &Delivery,
         ids: &[Uuid],
-    ) -> Result<BTreeMap<Uuid, i32>, Error> {
+    ) -> Result<Dispatch, Error> {
         if ids.is_empty() {
-            return Ok(BTreeMap::new());
+            return Ok(Dispatch::default());
         }
         let mut tx = self.0.begin().await?;
         let current: Option<RunStatus> = sqlx::query_scalar(
@@ -184,7 +193,40 @@ FOR UPDATE
         .fetch_optional(&mut *tx)
         .await?;
         if current != Some(RunStatus::Applying) {
-            return Ok(BTreeMap::new());
+            return Ok(Dispatch::default());
+        }
+        if !super::evidence::content_current(&mut tx, delivery.run_id).await? {
+            let valid = sqlx::query_scalar::<_, Uuid>(
+                r#"
+SELECT source_id
+FROM sync_deliveries
+WHERE source_id = $1 AND lease = $2 AND expires_at > current_timestamp
+FOR SHARE
+"#,
+            )
+            .bind(delivery.source_id)
+            .bind(delivery.lease)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if valid.is_some() {
+                super::supersede(&mut tx, delivery.run_id).await?;
+                tx.commit().await?;
+            }
+            return Ok(Dispatch::default());
+        }
+        let permitted = super::evidence::permitted_writes(
+            &mut tx,
+            delivery.run_id,
+            Some(ids),
+            WriteStatus::Queued,
+        )
+        .await?
+        .into_iter()
+        .map(|write| write.id)
+        .collect::<Vec<_>>();
+        let stale_content = permitted.len() != ids.len();
+        if stale_content {
+            super::evidence::request_review(&mut tx, delivery.run_id).await?;
         }
         let marked: Vec<(Uuid, i32)> = sqlx::query_as(
             r#"
@@ -206,12 +248,15 @@ WHERE
 RETURNING w.id, w.attempts
 "#,
         )
-        .bind(ids)
+        .bind(&permitted)
         .bind(delivery.lease)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(marked.into_iter().collect())
+        Ok(Dispatch {
+            attempts: marked.into_iter().collect(),
+            stale_content,
+        })
     }
 
     pub async fn release_delivery(&self, delivery: &Delivery) -> Result<(), Error> {
@@ -221,6 +266,37 @@ RETURNING w.id, w.attempts
             .execute(&self.0)
             .await?;
         Ok(())
+    }
+
+    pub async fn same_destination(&self, write: &ClaimedWrite) -> Result<bool, Error> {
+        let mut tx = self.0.begin().await?;
+        let evidence: Option<Json<ContentEvidence>> =
+            sqlx::query_scalar("SELECT content_evidence FROM sync_runs WHERE id = $1")
+                .bind(write.run_id)
+                .fetch_one(&mut *tx)
+                .await?;
+        let live =
+            crate::storage::catalog::revisions(&mut tx, &[write.source_id], &[], false).await?;
+        let cached: Option<Json<Item>> = sqlx::query_scalar(
+            r#"
+SELECT document FROM catalog_items
+WHERE source_id = $1 AND item_key = $2 AND removed_at IS NULL
+"#,
+        )
+        .bind(write.source_id)
+        .bind(&write.document.item_key)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if cached.is_none_or(|item| item.interpretation() != write.document.interpretation) {
+            return Ok(false);
+        }
+        Ok(live.first().is_some_and(|current| {
+            evidence.is_some_and(|old| {
+                old.basis
+                    .iter()
+                    .any(|library| library.same_catalog(current))
+            })
+        }))
     }
 
     pub async fn has_unconfirmed_write(&self, write: &ClaimedWrite) -> Result<bool, Error> {

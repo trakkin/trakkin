@@ -105,6 +105,8 @@ impl SyncService {
     }
 
     pub async fn schedule_next(&self) -> Result<bool, ApplicationError> {
+        self.store.schedule_mapping_changes().await?;
+        self.store.schedule_source_changes().await?;
         Ok(self.store.queue_due().await?)
     }
 }

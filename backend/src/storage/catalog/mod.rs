@@ -4,7 +4,7 @@ mod snapshot;
 
 pub use browse::{Browse, Entry, Page};
 pub(crate) use observations::record_observation;
-pub(crate) use snapshot::Snapshot;
+pub(crate) use snapshot::{Snapshot, revisions};
 
 use serde::Serialize;
 use sqlx::{FromRow, PgPool};

@@ -1,4 +1,5 @@
 mod delivery;
+mod evidence;
 mod findings;
 mod planning;
 mod policies;
@@ -20,6 +21,7 @@ use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::{schedule::ScheduleError, sync::ProposedWrite},
 };
+use evidence::supersede;
 
 #[derive(Clone)]
 pub struct SyncStore(PgPool);
@@ -96,6 +98,9 @@ pub struct Run {
 #[serde(rename_all = "camelCase")]
 pub struct RunDetail {
     pub impact: ReviewImpact,
+    pub coverage: Option<crate::models::sync::PlanCoverage>,
+    pub mapping_revision: Option<String>,
+    pub request: Option<crate::models::sync::PreviewRequest>,
     pub run: Run,
     pub writes: Vec<WriteDetail>,
     pub next_write_cursor: Option<Uuid>,

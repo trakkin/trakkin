@@ -4,11 +4,12 @@ import * as Api from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
 import { abortableDelay } from "$/lib/api/polling";
 import type { SourceDirectory } from "$/lib/api/source-directory";
-import { countLabel } from "$/lib/presentation/format";
+import { countLabel, sentenceLabel } from "$/lib/presentation/format";
+import { strategies } from "$/lib/presentation/policy";
 import FindingsPanel from "$/routes/synchronization/FindingsPanel.svelte";
 import RunChange from "$/routes/synchronization/RunChange.svelte";
-import { CheckCheck, GitCompare } from "@lucide/svelte";
-import { Button, Dialog, EmptyState, LoadingState, Notice, Tabs } from "@trakkin/svelte";
+import { CheckCheck, GitCompare, ListFilter } from "@lucide/svelte";
+import { Button, Chip, Dialog, Disclosure, EmptyState, LoadingState, Notice, Tabs } from "@trakkin/svelte";
 import { onDestroy } from "svelte";
 
 type Props = {
@@ -169,6 +170,28 @@ function review(decision: Api.ReviewDecision, write?: string) {
             Review {countLabel(detail.run.findingCount, "finding")}. Approving changes won't resolve findings.
           </button>
         {/if}
+        {#if detail.mappingRevision && detail.request}
+          <Disclosure
+            icon={ListFilter}
+            label="Rules used for this run"
+            class="space-y-2 border-b border-border-subtle bg-white/2 px-(--dialog-padding) py-2.5 text-meta wrap-anywhere text-text-muted"
+          >
+            {#if detail.coverage}
+              <p>
+                {countLabel(detail.coverage.items, "item")} evaluated
+              </p>
+            {/if}
+            <div class="flex flex-wrap gap-1.5">
+              {#each detail.request.selections ?? [] as selected (selected.data)}
+                <Chip size="xs"
+                  >{sentenceLabel(selected.data)}: {strategies[selected.resolver].label} &middot;
+                  {sentenceLabel(detail.request.progressCounting ?? "contiguous")}</Chip
+                >
+              {/each}
+            </div>
+            <p>Mapping revision: {detail.mappingRevision}</p>
+          </Disclosure>
+        {/if}
         {#if writes.length}
           <ul
             aria-label="Run changes"
@@ -179,6 +202,10 @@ function review(decision: Api.ReviewDecision, write?: string) {
                 {write}
                 {libraries}
                 busy={busy || paging}
+                onresolve={(action) =>
+                  void perform((signal) =>
+                    Api.resolveAttempt(detail.run.id, { action, write: write.id, attempt: write.attempts }, { signal }),
+                  )}
                 onreview={(decision) => void review(decision, write.id)}
               />
             {/each}

@@ -345,7 +345,13 @@ CREATE TABLE sync_policies (
     review BOOLEAN NOT NULL,
     schedule JSONB NOT NULL,
     request JSONB NOT NULL,
-    next_run_at TIMESTAMPTZ
+    next_run_at TIMESTAMPTZ,
+    pending_at TIMESTAMPTZ,
+    pending_review BOOLEAN NOT NULL DEFAULT FALSE,
+    pending_trigger TEXT CHECK (
+        pending_trigger IN ('source_change', 'mapping_update', 'policy_save')
+    ),
+    mapping_revision TEXT
 );
 CREATE INDEX sync_policy_schedule ON sync_policies (next_run_at) WHERE enabled;
 
@@ -354,6 +360,7 @@ CREATE TABLE sync_policy_sources (
     source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
     role TEXT NOT NULL CHECK (role IN ('source', 'destination')),
     position INTEGER NOT NULL,
+    input_revision BIGINT NOT NULL DEFAULT 0 CHECK (input_revision >= 0),
     PRIMARY KEY (policy_id, source_id),
     UNIQUE (policy_id, role, position)
 );
@@ -368,12 +375,17 @@ CREATE TABLE sync_runs (
         'queued', 'planning', 'previewed', 'awaiting_review', 'applying',
         'completed', 'failed', 'cancelled'
     )),
-    trigger TEXT NOT NULL DEFAULT 'manual' CHECK (
-        trigger IN ('manual', 'schedule')
-    ),
+    trigger TEXT NOT NULL DEFAULT 'manual' CHECK (trigger IN (
+        'manual',
+        'schedule',
+        'source_change',
+        'mapping_update',
+        'policy_save'
+    )),
     plan_mode TEXT CHECK (plan_mode IN ('preview', 'review', 'apply')),
     planning_lease UUID,
     planning_until TIMESTAMPTZ,
+    content_evidence JSONB,
     review_token UUID NOT NULL DEFAULT gen_random_uuid(),
     rules JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,

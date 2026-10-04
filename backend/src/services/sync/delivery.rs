@@ -186,14 +186,14 @@ impl SyncService {
     ) -> Result<(), ApplicationError> {
         let ids = ready.keys().copied().collect::<Vec<_>>();
         let marked = self.store.mark_dispatched(delivery, &ids).await?;
-        let mut requests = Vec::with_capacity(marked.len());
-        let mut dispatched = Vec::with_capacity(marked.len());
+        let mut requests = Vec::with_capacity(marked.attempts.len());
+        let mut dispatched = Vec::with_capacity(marked.attempts.len());
         let mut waiting = Vec::new();
         for mut write in writes {
             let Some(request) = ready.remove(&write.id) else {
                 continue;
             };
-            if let Some(&attempts) = marked.get(&write.id) {
+            if let Some(&attempts) = marked.attempts.get(&write.id) {
                 write.status = WriteStatus::Dispatching;
                 write.attempts = attempts;
                 requests.push(request);
@@ -210,7 +210,11 @@ impl SyncService {
         for write in waiting {
             let settlement = Settlement::report(
                 WriteStatus::Blocked,
-                "The run changed before Trakkin could send this update.",
+                if marked.stale_content {
+                    "The plan no longer matches the current setup or library data. Preview the policy again."
+                } else {
+                    "The policy or run changed before Trakkin could send this update."
+                },
             );
             self.settle(&write, settlement).await?;
         }
@@ -346,6 +350,17 @@ impl SyncService {
             {
                 profile.apply_to(item);
             }
+            if !self.store.same_destination(&write).await? {
+                self.settle(
+                    &write,
+                    Settlement::report(
+                        WriteStatus::Uncertain,
+                        "The destination changed after Trakkin sent the update. Check the original account.",
+                    ),
+                )
+                .await?;
+                continue;
+            }
             let settlement = match outcome {
                 Some(WriteOutcome::Applied(item) | WriteOutcome::Unchanged(item))
                     if item.key == write.document.item_key
@@ -411,6 +426,12 @@ impl SyncService {
         item: Option<Item>,
         message: &str,
     ) -> Result<Settlement, ApplicationError> {
+        if !self.store.same_destination(write).await? {
+            return Ok(Settlement::report(
+                WriteStatus::Uncertain,
+                "The destination changed after Trakkin sent the update. Check the original account.",
+            ));
+        }
         if let Some(item) = item {
             let cached = self.catalog.store.item(target.id, &item.key).await?;
             if item.interpretation() == write.document.interpretation

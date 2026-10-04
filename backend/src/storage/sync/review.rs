@@ -1,7 +1,10 @@
 use sqlx::{PgConnection, types::Json};
 use uuid::Uuid;
 
-use super::{ClaimedWrite, Error, RunDetail, RunStatus, SyncStore, WriteStatus};
+use super::{
+    ClaimedWrite, Error, RunDetail, RunStatus, SyncStore, WriteStatus,
+    evidence::{content_current, permitted_writes, supersede},
+};
 use crate::models::{
     catalog::{Item, SourceTarget},
     sync::{AttemptAction, ProposedWrite, ReviewDecision},
@@ -22,6 +25,7 @@ impl SyncStore {
         if !valid_selection {
             return Err(Error::Invalid("Select writes to review.".into()));
         }
+        let requires_evidence = matches!(decision, ReviewDecision::Approve);
         let mut tx = self.0.begin().await?;
         let status: RunStatus = sqlx::query_scalar(
             r#"
@@ -42,7 +46,17 @@ FOR UPDATE
         ) {
             return Err(Error::Changed);
         }
-        sqlx::query(
+        if requires_evidence && !content_current(&mut tx, run).await? {
+            supersede(&mut tx, run).await?;
+            tx.commit().await?;
+            return Err(Error::Invalid("The plan is out of date. Trakkin blocked the remaining changes. Preview the policy again.".into()));
+        }
+        let permitted = if requires_evidence {
+            permitted_writes(&mut tx, run, writes, WriteStatus::Review).await?
+        } else {
+            Vec::new()
+        };
+        let updated = sqlx::query(
             r#"
 UPDATE sync_writes
 SET status = $3, error = NULL
@@ -62,7 +76,16 @@ WHERE
             ReviewDecision::Skip => WriteStatus::Skipped,
         })
         .execute(&mut *tx)
-        .await?;
+        .await?
+        .rows_affected();
+        if requires_evidence
+            && (updated != permitted.len() as u64
+                || writes.is_some_and(|ids| ids.len() != permitted.len()))
+        {
+            return Err(Error::Invalid(
+                "A destination has changed. Cancel this run and preview the policy again.".into(),
+            ));
+        }
         settle(&mut tx, run).await?;
         tx.commit().await?;
         self.run(run).await
@@ -263,7 +286,7 @@ WHERE w.id = $1 AND w.source_id = i.source_id AND w.item_key = i.item_key
     }
 }
 
-async fn settle(tx: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
+pub(super) async fn settle(tx: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"
 UPDATE sync_runs
