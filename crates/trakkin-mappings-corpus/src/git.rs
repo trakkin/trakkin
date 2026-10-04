@@ -265,6 +265,17 @@ impl GitRepository {
         Ok(())
     }
 
+    pub(crate) fn retain_rebuild(&self, target: &Commit, retain: bool) -> Result<()> {
+        let reference = format!("refs/trakkin/rebuild/{}", target.as_str());
+        if retain {
+            self.verify_commit(target)?;
+            self.run(&["update-ref", &reference, target.as_str()], 1024)?;
+        } else {
+            self.run(&["update-ref", "-d", &reference], 1024)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn contains(&self, commit: &Commit) -> Result<bool> {
         let object = format!("{}^{{commit}}", commit.as_str());
         let (status, _) = self.command(&["cat-file", "-e", &object], 0, &[])?;

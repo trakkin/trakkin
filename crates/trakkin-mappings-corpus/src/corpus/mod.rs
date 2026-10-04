@@ -1,6 +1,8 @@
 mod changes;
+pub(crate) mod compact;
 
 pub use changes::{Changes, ShardChange};
+pub use compact::{CompactEdits, CompactRevision, MetadataEdit};
 
 use std::{
     cell::LazyCell,
@@ -514,6 +516,12 @@ impl Corpus {
         self.tree_id(expected)
     }
 
+    pub fn observe_revision(&mut self) -> Result<Commit> {
+        let tip = self.observe_head()?;
+        self.read_manifest(&tip)?;
+        Ok(tip)
+    }
+
     pub fn local_inferred(git: GitRepository, branch: &str) -> Result<Self> {
         let commit = git.head(branch)?;
         let manifest = read_manifest(&git, &commit)?;
@@ -663,6 +671,10 @@ impl Corpus {
             ));
         }
         Ok(())
+    }
+
+    pub fn retain_rebuild(&self, target: &Commit, retain: bool) -> Result<()> {
+        self.git.retain_rebuild(target, retain)
     }
 
     fn observe_head(&mut self) -> Result<Commit> {
