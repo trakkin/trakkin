@@ -265,7 +265,7 @@ async fn approving_a_batch_requires_every_destination_item_to_still_exist() {
 #[tokio::test]
 async fn stale_observations_block_review_and_dispatch() {
     for change in [
-        "profile", "state", "extent", "account", "mapping", "planner",
+        "profile", "state", "extent", "account", "excluded", "mapping", "planner",
     ] {
         for approve_first in [false, true] {
             let harness = Harness::scanned().await;
@@ -300,6 +300,13 @@ async fn stale_observations_block_review_and_dispatch() {
                 "account" => {
                     sqlx::query("UPDATE accounts SET provider_key_value = 'another' WHERE id = $1")
                         .bind(support::account_id(SOURCE))
+                        .execute(&pool)
+                        .await
+                        .unwrap();
+                }
+                "excluded" => {
+                    sqlx::query("UPDATE sources SET included = FALSE WHERE id = $1")
+                        .bind(SOURCE)
                         .execute(&pool)
                         .await
                         .unwrap();

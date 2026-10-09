@@ -15,5 +15,11 @@ export function connectionSummary(connection: Connection, ...details: string[]) 
 }
 
 export function sourceSummary(source: ConnectionSource) {
-  return `${source.accountDisplayName} \u00b7 ${sentenceLabel(source.availability)}`;
+  return [
+    source.accountDisplayName,
+    !source.included && "Not included",
+    (source.included || source.availability !== "available") && sentenceLabel(source.availability),
+  ]
+    .filter(Boolean)
+    .join(" \u00b7 ");
 }

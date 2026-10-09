@@ -73,6 +73,25 @@ pub struct RenameConnectionRequest {
     pub display_name: String,
 }
 
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(
+    description = "The complete selection for this connection.",
+    examples(
+        json!({
+            "sourceIds": ["3b9384a5-65f5-4486-adde-dac0bc95177a"],
+            "confirmSynchronizationImpact": false
+        })
+    )
+)]
+pub struct SelectConnectionSourcesRequest {
+    #[doc = "Libraries to include. An empty list deselects every library on this connection."]
+    pub source_ids: Vec<uuid::Uuid>,
+    #[serde(default)]
+    #[doc = "Set only after the user accepts the effect on synchronization policies."]
+    pub confirm_synchronization_impact: bool,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 #[schema(description = "The configuration reported by the installed provider.")]
@@ -173,6 +192,8 @@ pub enum ConnectionStatusResponse {
 pub struct ConnectionSourceResponse {
     #[doc = "The source UUID used in catalog paths and synchronization policies."]
     pub id: String,
+    #[doc = "Whether the user has selected this library. Availability is reported separately."]
+    pub included: bool,
     #[doc = "Trakkin's ID for the account that owns the library."]
     pub account_id: String,
     pub account_display_name: String,
@@ -295,6 +316,7 @@ impl ConnectionSourceResponse {
     pub(in crate::http) fn from_summary(summary: ConnectionSourceSummary) -> Self {
         Self {
             id: summary.source_id.to_string(),
+            included: summary.included,
             account_id: summary.account_id.to_string(),
             account_display_name: summary.account_display_name,
             display_name: summary.display_name,

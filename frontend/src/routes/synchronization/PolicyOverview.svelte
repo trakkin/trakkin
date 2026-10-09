@@ -141,7 +141,7 @@ function describe(ids: string[]) {
         icon={GitMerge}
         title="No policies yet"
         description={directory.sources.length < 2
-          ? "Connect at least two libraries before creating a policy."
+          ? "Select at least two libraries in Connections before creating a policy."
           : "A policy sets which libraries to read from and what to update in each destination."}
       >
         {#snippet actions()}{#if directory.sources.length < 2}<Button

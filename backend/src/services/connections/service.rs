@@ -134,6 +134,33 @@ impl ConnectionService {
             .map_err(IntoApplicationError::into_application_error)
     }
 
+    pub async fn select_connection_sources(
+        &self,
+        connection_id: Uuid,
+        source_ids: Vec<Uuid>,
+        confirm_synchronization_impact: bool,
+    ) -> Result<Vec<ConnectionSourceSummary>, ApplicationError> {
+        let _transition = self
+            .sessions
+            .transition(connection_id)
+            .await
+            .map_err(IntoApplicationError::into_application_error)?;
+        self.connections
+            .select_connection_sources(connection_id, source_ids, confirm_synchronization_impact)
+            .await
+            .map_err(IntoApplicationError::into_application_error)?;
+        let sources = self
+            .connections
+            .list_connection_sources(connection_id)
+            .await
+            .map_err(IntoApplicationError::into_application_error)?;
+        tracing::info!(event.name = "connection.sources_selected", connection.id = %connection_id, source.count = sources.len(), source.included_count = sources.iter().filter(|source| source.included).count(), "Connection source selection updated");
+        for source in &sources {
+            tracing::info!(event.name = "connection.source", connection.id = %connection_id, source.id = %source.source_id, source.included = source.included, source.availability = ?source.availability, "Connection source status");
+        }
+        Ok(sources)
+    }
+
     pub async fn delete_connection(&self, connection_id: Uuid) -> Result<(), ApplicationError> {
         let transition = self
             .sessions

@@ -1,9 +1,11 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use sqlx::{FromRow, Postgres, QueryBuilder};
 use uuid::Uuid;
 
-use super::{ConnectionPersistenceError, ConnectionSummaryRow, PostgresConnectionRepository};
+use super::{
+    ConnectionPersistenceError, ConnectionSummaryRow, PostgresConnectionRepository, lock_connection,
+};
 use crate::{
     adapters::contract::{AdapterSourceAvailability, AdapterTerm},
     services::connections::{ConnectionDirectoryEntry, ConnectionSourceSummary},
@@ -13,6 +15,7 @@ use crate::{
 struct ConnectionSourceSummaryRow {
     connection_id: Uuid,
     source_id: Uuid,
+    included: bool,
     account_id: Uuid,
     account_display_name: String,
     display_name: String,
@@ -94,11 +97,165 @@ ORDER BY created_at, id
             .map(ConnectionSourceSummaryRow::into_summary)
             .collect()
     }
+
+    pub async fn select_connection_sources(
+        &self,
+        connection_id: Uuid,
+        source_ids: Vec<Uuid>,
+        confirm_synchronization_impact: bool,
+    ) -> Result<(), ConnectionPersistenceError> {
+        let mut transaction = self.pool.begin().await?;
+        lock_connection(&mut transaction, connection_id).await?;
+        let active: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+    SELECT 1 FROM connection_discoveries
+    WHERE connection_id = $1 AND status = 'running'
+)
+",
+        )
+        .bind(connection_id)
+        .fetch_one(&mut *transaction)
+        .await?;
+        if active {
+            return Err(ConnectionPersistenceError::ConnectionBusy);
+        }
+        let available_ids: HashSet<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM sources
+WHERE connection_id = $1 AND removed_at IS NULL
+FOR UPDATE
+",
+        )
+        .bind(connection_id)
+        .fetch_all(&mut *transaction)
+        .await?
+        .into_iter()
+        .collect();
+        let selected: HashSet<_> = source_ids.iter().copied().collect();
+        if selected.len() != source_ids.len() || !selected.is_subset(&available_ids) {
+            return Err(ConnectionPersistenceError::InvalidSourceSelection);
+        }
+        let removed = sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM sources
+WHERE connection_id = $1 AND included AND NOT (id = any($2))",
+        )
+        .bind(connection_id)
+        .bind(&source_ids)
+        .fetch_all(&mut *transaction)
+        .await?;
+        suspend(&mut transaction, &removed, confirm_synchronization_impact).await?;
+        let changed = sqlx::query(
+            "UPDATE sources SET included = (id = ANY($2))
+WHERE
+    connection_id = $1
+    AND removed_at IS NULL
+    AND included IS DISTINCT FROM (id = ANY($2))
+",
+        )
+        .bind(connection_id)
+        .bind(source_ids)
+        .execute(&mut *transaction)
+        .await?;
+        if changed.rows_affected() > 0 {
+            sqlx::query(
+                "UPDATE connections SET
+    updated_at = CLOCK_TIMESTAMP(), execution_revision = execution_revision + 1
+WHERE id = $1
+",
+            )
+            .bind(connection_id)
+            .execute(&mut *transaction)
+            .await?;
+        }
+        transaction.commit().await?;
+        Ok(())
+    }
+}
+
+async fn suspend(
+    tx: &mut sqlx::PgConnection,
+    libraries: &[Uuid],
+    confirmed: bool,
+) -> Result<(), ConnectionPersistenceError> {
+    if libraries.is_empty() {
+        return Ok(());
+    }
+    let policies: Vec<(Uuid, String, bool)> = sqlx::query_as(
+        r#"
+SELECT id, name, enabled FROM sync_policies
+WHERE
+    id IN (SELECT policy_id FROM sync_policy_sources WHERE source_id = any($1))
+ORDER BY id FOR UPDATE
+"#,
+    )
+    .bind(libraries)
+    .fetch_all(&mut *tx)
+    .await?;
+    let names = policies
+        .iter()
+        .filter(|p| p.2)
+        .map(|p| p.1.clone())
+        .collect::<Vec<_>>();
+    if !confirmed && !names.is_empty() {
+        return Err(ConnectionPersistenceError::SynchronizationImpactConfirmation(names));
+    }
+    let ids = policies.iter().map(|p| p.0).collect::<Vec<_>>();
+    sqlx::query(
+        r#"
+UPDATE sync_policies SET
+    enabled = false, revision = revision + 1,
+    next_run_at = null, pending_at = null, pending_trigger = null
+WHERE id = any($1) AND enabled
+"#,
+    )
+    .bind(&ids)
+    .execute(&mut *tx)
+    .await?;
+    let runs = sqlx::query_scalar::<_, Uuid>(
+        r#"
+UPDATE sync_runs SET
+    status = 'failed', planning_lease = NULL, planning_until = NULL
+WHERE
+    status IN ('queued', 'planning', 'applying', 'awaiting_review', 'previewed')
+    AND (policy_id = any($1) OR id IN (
+        SELECT run_id FROM sync_writes WHERE source_id = any($2)
+    ))
+RETURNING id
+"#,
+    )
+    .bind(&ids)
+    .bind(libraries)
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query(
+        r#"
+UPDATE sync_writes SET
+    status = CASE WHEN attempts > 0 THEN 'uncertain' ELSE 'blocked' END,
+    error = 'Library deselected', delivery_lease = NULL
+WHERE run_id = any($1) AND status IN (
+    'queued', 'review', 'dispatching', 'reading_back'
+)
+"#,
+    )
+    .bind(runs)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        r#"
+UPDATE catalog_scans SET
+    status = 'failed', finished_at = current_timestamp,
+    error = 'Library deselected'
+WHERE source_id = any($1) AND status IN ('queued', 'running')
+"#,
+    )
+    .bind(libraries)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 fn source_query(connection: Option<Uuid>) -> QueryBuilder<Postgres> {
     let mut query = QueryBuilder::new(
         "SELECT s.connection_id, s.id AS source_id, s.account_id, a.display_name AS account_display_name,
-    s.display_name, s.kind_namespace, s.kind_name, s.availability
+    s.display_name, s.kind_namespace, s.kind_name, s.availability, s.included
 FROM sources s
 JOIN accounts a ON a.id = s.account_id
 WHERE s.removed_at IS NULL AND a.removed_at IS NULL",
@@ -114,6 +271,7 @@ impl ConnectionSourceSummaryRow {
     fn into_summary(self) -> Result<ConnectionSourceSummary, ConnectionPersistenceError> {
         Ok(ConnectionSourceSummary {
             source_id: self.source_id,
+            included: self.included,
             account_id: self.account_id,
             account_display_name: self.account_display_name,
             display_name: self.display_name,

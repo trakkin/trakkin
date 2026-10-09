@@ -81,6 +81,7 @@ pub enum ConnectionConfigurationError {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConnectionSourceSummary {
     pub source_id: Uuid,
+    pub included: bool,
     pub account_id: Uuid,
     pub account_display_name: String,
     pub display_name: String,

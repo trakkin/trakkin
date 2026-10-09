@@ -104,7 +104,7 @@ async fn invalid_configuration_changes_preserve_ready_connections() {
 }
 
 #[tokio::test]
-async fn discovery_keeps_known_sources_and_removes_missing_ones() {
+async fn discovery_preserves_source_choices_and_leaves_new_sources_unselected() {
     use trakkin::services::connections::{CreateConnection, PublishConnectionSnapshot};
     use trakkin_provider_sdk::control::model::{
         AccountSnapshot, DiscoverSourcesResult, Key, OpenConnectionResult, SourceAvailability,
@@ -161,7 +161,12 @@ async fn discovery_keeps_known_sources_and_removes_missing_ones() {
         .await
         .unwrap();
     assert_eq!(initial.len(), 1);
+    assert!(!initial[0].included);
     let anime_id = initial[0].source_id;
+    repository
+        .select_connection_sources(CONNECTION_ID, vec![anime_id], false)
+        .await
+        .unwrap();
     let mut movies = anime;
     movies.key.value = "movies".into();
     movies.display_name = "Movies".into();
@@ -180,20 +185,17 @@ async fn discovery_keeps_known_sources_and_removes_missing_ones() {
     assert!(
         rediscovered
             .iter()
-            .any(|source| source.source_id == anime_id && source.display_name == "Anime renamed")
+            .any(|source| source.source_id == anime_id
+                && source.included
+                && source.display_name == "Anime renamed")
     );
-    let movies_id = rediscovered
-        .iter()
-        .find(|source| source.display_name == "Movies")
-        .unwrap()
-        .source_id;
-    let mut without_movies = snapshot.clone();
-    without_movies
-        .discovered
-        .sources
-        .retain(|source| source.display_name != "Movies");
+    assert!(
+        rediscovered
+            .iter()
+            .any(|source| source.display_name == "Movies" && !source.included)
+    );
     repository
-        .publish_connection_snapshot(without_movies)
+        .select_connection_sources(CONNECTION_ID, Vec::new(), false)
         .await
         .unwrap();
     repository
@@ -206,7 +208,41 @@ async fn discovery_keeps_known_sources_and_removes_missing_ones() {
             .await
             .unwrap()
             .iter()
-            .any(|source| source.source_id == movies_id)
+            .all(|source| !source.included)
+    );
+    let movies_id = rediscovered
+        .iter()
+        .find(|source| source.display_name == "Movies")
+        .unwrap()
+        .source_id;
+    repository
+        .select_connection_sources(CONNECTION_ID, vec![movies_id], false)
+        .await
+        .unwrap();
+    let mut without_movies = snapshot.clone();
+    without_movies
+        .discovered
+        .sources
+        .retain(|source| source.display_name != "Movies");
+    repository
+        .publish_connection_snapshot(without_movies)
+        .await
+        .unwrap();
+    repository
+        .select_connection_sources(CONNECTION_ID, vec![anime_id], false)
+        .await
+        .unwrap();
+    repository
+        .publish_connection_snapshot(snapshot.clone())
+        .await
+        .unwrap();
+    assert!(
+        repository
+            .list_connection_sources(CONNECTION_ID)
+            .await
+            .unwrap()
+            .iter()
+            .any(|source| source.source_id == movies_id && source.included)
     );
     let old_ids = rediscovered
         .iter()
@@ -229,7 +265,7 @@ async fn discovery_keeps_known_sources_and_removes_missing_ones() {
     assert!(
         rebound
             .iter()
-            .all(|source| !old_ids.contains(&source.source_id))
+            .all(|source| !source.included && !old_ids.contains(&source.source_id))
     );
     let removed: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM sources WHERE id = any($1) AND availability = 'removed'

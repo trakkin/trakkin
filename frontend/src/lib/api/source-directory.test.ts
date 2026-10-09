@@ -2,19 +2,21 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loadSourceDirectory } from "$/lib/api/source-directory";
 
-test("loads one snapshot and separates selectable libraries from retained ones", async (context) => {
+test("loads one workspace snapshot and separates selectable libraries from retained ones", async (context) => {
+  const providerId = "Opaque/Provider?Case=YES";
   const requests: string[] = [];
   context.mock.method(globalThis, "fetch", async (path: string) => {
     requests.push(path);
+    assert.equal(path, "/api/v1/connections");
     return Response.json([
       {
-        id: "connection",
-        providerId: "dev.trakkin.fixture",
+        id: "ready",
+        providerId,
         status: "ready",
         sources: [
-          { id: "available", availability: "available" },
-          { id: "missing", availability: "unavailable" },
-          { id: "removed", availability: "removed" },
+          { id: "included", included: true, availability: "available" },
+          { id: "missing", included: true, availability: "unavailable" },
+          { id: "excluded", included: false, availability: "available" },
         ],
       },
     ]);
@@ -23,11 +25,11 @@ test("loads one snapshot and separates selectable libraries from retained ones",
   assert.deepEqual(requests, ["/api/v1/connections"]);
   assert.deepEqual(
     directory.sources.map(({ source }) => source.id),
-    ["available", "missing"],
+    ["included", "missing"],
   );
   assert.deepEqual(
     directory.unavailable.map(({ source }) => source.id),
-    ["removed"],
+    ["excluded"],
   );
-  assert.equal(directory.sources[0].connection.id, "connection");
+  assert.equal(directory.sources[0].connection.providerId, providerId);
 });

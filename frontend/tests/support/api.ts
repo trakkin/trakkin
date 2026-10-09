@@ -36,6 +36,7 @@ export const connection = {
 
 export const source = {
   id: sourceId,
+  included: true,
   accountId: "55555555-5555-5555-5555-555555555555",
   accountDisplayName: "Alex",
   displayName: "Fixture Catalog",

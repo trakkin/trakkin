@@ -133,7 +133,7 @@ JOIN connections c ON c.id = s.connection_id
 JOIN catalog_source_updates u ON u.source_id = s.id
 WHERE
     s.id = any($1)
-    AND s.availability = 'available'
+    AND s.included AND s.availability = 'available'
     AND c.status = 'ready'
     AND a.removed_at IS NULL AND s.removed_at IS NULL
 ORDER BY s.id

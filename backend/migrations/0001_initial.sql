@@ -72,6 +72,7 @@ CREATE TABLE sources (
     availability TEXT NOT NULL CHECK (
         availability IN ('available', 'unavailable', 'removed')
     ),
+    included BOOLEAN NOT NULL DEFAULT FALSE,
     first_seen_at TIMESTAMPTZ NOT NULL,
     last_seen_at TIMESTAMPTZ NOT NULL,
     removed_at TIMESTAMPTZ,

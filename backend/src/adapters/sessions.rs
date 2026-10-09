@@ -204,7 +204,7 @@ SELECT EXISTS(
     WHERE
         s.id = $1 AND s.connection_id = $2
         AND s.provider_key_namespace = $3 AND s.provider_key_value = $4
-        AND s.removed_at IS NULL AND s.availability = 'available'
+        AND s.included AND s.removed_at IS NULL AND s.availability = 'available'
         AND c.status = 'ready'
         AND c.provider_id = $5 AND c.execution_revision = $6
 )

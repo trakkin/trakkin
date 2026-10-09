@@ -100,8 +100,8 @@ async function remove({ id, displayName }: Connection) {
   entries = entries.filter((entry) => entry.id !== id);
 }
 
-function updateSources(id: string, sources: ConnectionSource[]) {
-  updateEntry(id, (entry) => ({ ...entry, sources, status: "ready" }));
+function updateSources(id: string, sources: ConnectionSource[], discovered = false) {
+  updateEntry(id, (entry) => ({ ...entry, sources, status: discovered ? "ready" : entry.status }));
 }
 
 function startRename(connection: Connection, trigger: HTMLElement) {
@@ -148,7 +148,7 @@ function startRename(connection: Connection, trigger: HTMLElement) {
         <EmptyState
           icon={Server}
           title="No connections"
-          description="Create a connection to read the libraries of a service."
+          description="Create a connection to link a service and choose your libraries."
         >
           {#snippet actions()}
             <Button
@@ -172,7 +172,7 @@ function startRename(connection: Connection, trigger: HTMLElement) {
               onrename={(trigger) => startRename(entry, trigger)}
               onremove={() => remove(entry)}
               onconfigured={configured}
-              onsources={(sources) => updateSources(entry.id, sources)}
+              onsources={(sources, discovered) => updateSources(entry.id, sources, discovered)}
             />
           {/each}
         </ul>

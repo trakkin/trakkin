@@ -42,6 +42,7 @@ use crate::{
         connections::delete_connection,
         connections::reconfigure_connection,
         connections::list_connection_sources,
+        connections::select_connection_sources,
         connections::inspect_connection,
         connections::start_source_discovery,
         connections::get_source_discovery,

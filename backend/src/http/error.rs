@@ -260,6 +260,7 @@ fn status(code: ApplicationErrorCode) -> StatusCode {
         | ApplicationErrorCode::SourceNotFound
         | ApplicationErrorCode::StreamNotFound => StatusCode::NOT_FOUND,
         ApplicationErrorCode::ConnectionBusy
+        | ApplicationErrorCode::SourceSelectionConfirmationRequired
         | ApplicationErrorCode::ConnectionUnavailable
         | ApplicationErrorCode::CatalogCursorExpired => StatusCode::CONFLICT,
         ApplicationErrorCode::SynchronizationChanged | ApplicationErrorCode::MappingsChanged => {

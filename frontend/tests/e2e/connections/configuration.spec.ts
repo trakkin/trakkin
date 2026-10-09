@@ -237,8 +237,9 @@ test("saving protects stored secrets and restores scanning", async ({ page }) =>
   await expect(page.getByLabel("API token")).toHaveValue("");
   await expect.poll(() => rediscovered).toBe(true);
   await page.getByRole("tab", { name: /Libraries/ }).click();
-  await page.getByRole("button", { name: "Scan", exact: true }).click();
+  await page.getByRole("button", { name: "Save and scan", exact: true }).click();
   await expect.poll(() => scans).toBe(1);
+  await expect(page.getByText("Selection saved. Scanned 1 library.", { exact: true })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });
 

@@ -6,22 +6,24 @@ import { startScan } from "$/lib/api/generated/client";
 import { sourceSummary } from "$/lib/presentation/connections";
 import { sentenceLabel } from "$/lib/presentation/format";
 import { ScanLine } from "@lucide/svelte";
-import { Button, Notice } from "@trakkin/svelte";
+import { Button, Checkbox, Notice } from "@trakkin/svelte";
 import { onDestroy } from "svelte";
 
 type Props = {
   source: ConnectionSource;
+  selected: boolean;
   disabled: boolean;
+  onselect: (included: boolean) => void;
 };
 
-let { source, disabled }: Props = $props();
+let { source, selected, disabled, onselect }: Props = $props();
 let scanning = $state(false);
 let error = $state("");
 const controller = new AbortController();
 onDestroy(() => controller.abort());
 
 async function scan() {
-  if (scanning || source.availability !== "available") return;
+  if (scanning || !source.included || source.availability !== "available") return;
   scanning = true;
   error = "";
   try {
@@ -37,16 +39,24 @@ async function scan() {
 </script>
 
 <div class="page-gutter interactive-row grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-2.5">
-  <div class="min-w-0">
-    <p class="wrap-anywhere text-label font-medium text-text-secondary">{source.displayName}</p>
-    <p class="mt-0.5 wrap-anywhere text-meta text-text-muted">
-      {sentenceLabel(source.kind.name)} &middot; {sourceSummary(source)}
-    </p>
-  </div>
+  <label class="flex min-w-0 cursor-pointer items-center gap-2.5">
+    <Checkbox
+      checked={selected}
+      {disabled}
+      onCheckedChange={onselect}
+      aria-label={`Include ${source.displayName} (${source.accountDisplayName})`}
+    />
+    <span class="min-w-0">
+      <span class="block wrap-anywhere text-label font-medium text-text-secondary">{source.displayName}</span>
+      <span class="mt-0.5 block wrap-anywhere text-meta text-text-muted">
+        {sentenceLabel(source.kind.name)} &middot; {sourceSummary(source)}
+      </span>
+    </span>
+  </label>
   <Button
     loading={scanning}
     icon={ScanLine}
-    disabled={disabled || source.availability !== "available"}
+    disabled={disabled || !source.included || source.availability !== "available"}
     onclick={scan}
     size="sm"
     variant="ghost"

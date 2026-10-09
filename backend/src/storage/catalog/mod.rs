@@ -114,7 +114,7 @@ impl CatalogStore {
 SELECT EXISTS(
     SELECT 1
     FROM sources
-    WHERE id = $1 AND removed_at IS NULL
+    WHERE id = $1 AND included AND removed_at IS NULL
 )
 "#,
         )
@@ -135,7 +135,7 @@ FROM sources s
 JOIN connections c ON c.id = s.connection_id
 WHERE
     s.id = $1
-    AND s.removed_at IS NULL
+    AND s.included AND s.removed_at IS NULL
     AND s.availability = 'available'
     AND c.status = 'ready'
 "#,
@@ -197,7 +197,8 @@ SELECT gen_random_uuid() AS scan_id, s.id, 'queued' AS status
 FROM sources s
 JOIN connections c ON c.id = s.connection_id
 WHERE
-    s.availability = 'available'
+    s.included
+    AND s.availability = 'available'
     AND c.status = 'ready'
     AND NOT EXISTS
     (
@@ -484,7 +485,7 @@ WHERE
     AND s.provider_key_namespace = $2
     AND s.provider_key_value = $3
     AND c.execution_revision = $4
-    AND s.removed_at IS NULL
+    AND s.included AND s.removed_at IS NULL
     AND s.availability = 'available'
     AND c.status = 'ready'
 FOR NO KEY

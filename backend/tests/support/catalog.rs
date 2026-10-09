@@ -71,6 +71,7 @@ pub async fn seed_source(pool: &PgPool, source: Uuid) {
     kind_namespace,
     kind_name,
     availability,
+    included,
     first_seen_at,
     last_seen_at
 ) VALUES (
@@ -83,6 +84,7 @@ pub async fn seed_source(pool: &PgPool, source: Uuid) {
     'fixture',
     'library',
     'available',
+    TRUE,
     current_timestamp,
     current_timestamp
 )

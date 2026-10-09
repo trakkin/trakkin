@@ -9,8 +9,14 @@ use crate::{
 pub enum ConnectionPersistenceError {
     #[error("connection does not exist")]
     ConnectionNotFound,
+    #[error("connection has active durable tasks")]
+    ConnectionBusy,
     #[error("connection configuration is invalid")]
     InvalidConnection,
+    #[error("source selection contains duplicate, removed, or unknown sources")]
+    InvalidSourceSelection,
+    #[error("confirm the selection to disable the affected sync policies")]
+    SynchronizationImpactConfirmation(Vec<String>),
     #[error("connection {0} key is empty")]
     EmptyKey(&'static str),
     #[error("connection {0} key is duplicated")]
@@ -50,6 +56,18 @@ impl IntoApplicationError for ConnectionPersistenceError {
             Self::ConnectionNotFound => ApplicationError::new(
                 ApplicationErrorCode::ConnectionNotFound,
                 "connection was not found",
+            ),
+            Self::ConnectionBusy => ApplicationError::new(
+                ApplicationErrorCode::ConnectionBusy,
+                "connection has active tasks",
+            ),
+            Self::InvalidSourceSelection => ApplicationError::new(
+                ApplicationErrorCode::InvalidRequest,
+                "source selection contains duplicate, removed, or unknown sources",
+            ),
+            Self::SynchronizationImpactConfirmation(policies) => ApplicationError::new(
+                ApplicationErrorCode::SourceSelectionConfirmationRequired,
+                format!("Affected policies: {}.", policies.join(", ")),
             ),
             Self::InvalidConnection | Self::EmptyKey(_) | Self::DuplicateKey(_) => {
                 ApplicationError::new(

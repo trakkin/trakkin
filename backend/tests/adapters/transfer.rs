@@ -178,8 +178,10 @@ async fn connect(
             .unwrap();
     assert!(failure.is_none(), "{id}: {failure:?}");
     sqlx::query_scalar(
-        r#"SELECT id FROM sources
+        r#"UPDATE sources
+SET included = TRUE
 WHERE connection_id = $1 AND provider_key_value = $2
+RETURNING id
 "#,
     )
     .bind(connection)

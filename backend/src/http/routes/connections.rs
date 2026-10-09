@@ -17,7 +17,7 @@ use crate::{
         dto::connections::{
             ConnectionDirectoryResponse, ConnectionInspectionResponse, ConnectionResponse,
             ConnectionSourceResponse, CreateConnectionRequest, ReconfigureConnectionRequest,
-            RenameConnectionRequest,
+            RenameConnectionRequest, SelectConnectionSourcesRequest,
         },
         error::{ErrorResponse, HttpError},
         state::HttpState,
@@ -51,7 +51,7 @@ pub(super) fn router() -> Router<HttpState> {
         )
         .route(
             "/api/v1/connections/{connection_id}/sources",
-            get(list_connection_sources),
+            get(list_connection_sources).put(select_connection_sources),
         )
         .route(
             "/api/v1/connections/{connection_id}/inspection",
@@ -292,6 +292,55 @@ pub(super) async fn list_connection_sources(
         .application
         .connections
         .list_connection_sources(path.connection_id)
+        .await?;
+    Ok(Json(
+        sources
+            .into_iter()
+            .map(ConnectionSourceResponse::from_summary)
+            .collect(),
+    ))
+}
+
+#[utoipa::path(
+    put, path = "/api/v1/connections/{connection_id}/sources",
+    tag = "connections",
+    summary = "Choose which libraries to include",
+    description = "Send the full set of source IDs to keep. If removing a source would interrupt \
+        synchronization, review the impact before resubmitting with `confirmSynchronizationImpact` set \
+        to `true`.",
+    params(ConnectionPath),
+    request_body = SelectConnectionSourcesRequest,
+    responses(
+        (
+            status = 200,
+            description = "Sources with their updated selection state.",
+            body = [ConnectionSourceResponse]
+        ),
+        (status = 400, description = "The selection contains an invalid source.", body = ErrorResponse),
+        (status = 404, description = "The connection was not found.", body = ErrorResponse),
+        (
+            status = 409,
+            description = "The selection needs confirmation or the connection is busy.",
+            body = ErrorResponse
+        )
+    )
+)]
+pub(super) async fn select_connection_sources(
+    State(state): State<HttpState>,
+    path: Result<Path<ConnectionPath>, PathRejection>,
+    payload: Result<Json<SelectConnectionSourcesRequest>, JsonRejection>,
+) -> Result<Json<Vec<ConnectionSourceResponse>>, HttpError> {
+    let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
+    let Json(payload) =
+        payload.map_err(|_| HttpError::invalid_request("request body is invalid"))?;
+    let sources = state
+        .application
+        .connections
+        .select_connection_sources(
+            path.connection_id,
+            payload.source_ids,
+            payload.confirm_synchronization_impact,
+        )
         .await?;
     Ok(Json(
         sources

@@ -1,5 +1,6 @@
 import { configurationInspection } from "$tests/e2e/connections/fixtures";
 import {
+  apiError,
   connection,
   connectionId,
   fallback,
@@ -178,25 +179,155 @@ test("native scopes track scan busy state independently", async ({ page }) => {
   await expect(first).toBeEnabled();
 });
 
-test("discovery lists new sources beside the known ones", async ({ page }) => {
-  let sources = [{ ...source, displayName: "Anime" }];
+test("selects only chosen sources, scans them, and retains choices through rediscovery", async ({ page }) => {
+  const movieId = "33333333-3333-3333-3333-444444444444";
+  const televisionId = "33333333-3333-3333-3333-555555555555";
+  let sources = [
+    { ...source, displayName: "Anime", included: false },
+    { ...source, id: movieId, displayName: "Movies", included: false },
+  ];
+  const scanned: string[] = [];
+  const selections: string[][] = [];
+  let failSave = false;
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
+    const method = route.request().method();
     if (path === "/api/v1/connections") return json(route, [{ ...connection, sources }]);
-    if (path.endsWith("/inspection")) return json(route, configurationInspection("v1"));
-    if (path === `/api/v1/connections/${connectionId}/sources`) return json(route, sources);
+    if (path.endsWith("/inspection"))
+      return json(route, {
+        fields: [],
+        settings: [],
+        configuredSecretKeys: [],
+        fieldProblems: [],
+        authenticationMethods: [],
+      });
+    if (path === `/api/v1/connections/${connectionId}/sources`) {
+      if (method === "PUT") {
+        if (failSave) return apiError(route, 503, "selection_failed", "Source selection could not be saved");
+        const ids = route.request().postDataJSON().sourceIds as string[];
+        selections.push(ids);
+        sources = sources.map((entry) => ({ ...entry, included: ids.includes(entry.id) }));
+      }
+      return json(route, sources);
+    }
+    if (path.endsWith("/scans")) {
+      scanned.push(path.split("/")[4]);
+      expect(route.request().postData()).toBeNull();
+      return json(route, refreshScan(), 202);
+    }
     if (path.endsWith("/discovery") && route.request().method() === "POST") {
-      sources = [...sources, { ...source, id: "33333333-3333-3333-3333-555555555555", displayName: "Television" }];
-      return json(route, discovery("succeeded", true), 202);
+      sources = [...sources, { ...source, id: televisionId, displayName: "Television", included: false }];
+      return json(route, { ...discovery("succeeded", true), kind: "sourceDiscovery" }, 202);
     }
     return fallback(route);
   });
   await page.goto("/integrations/connections");
   await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
   const section = page.getByRole("region", { name: "Connection sources" });
-  await expect(section.getByText("Television", { exact: true })).toHaveCount(0);
+  const anime = section.getByRole("checkbox", { name: "Include Anime (Alex)", exact: true });
+  await expect(anime).not.toBeChecked();
+  await expect(section.getByRole("button", { name: "Scan", exact: true }).first()).toBeDisabled();
+  expect(scanned).toEqual([]);
+  await anime.focus();
+  await page.keyboard.press("Space");
+  await expect(anime).toBeChecked();
+  await section.getByRole("button", { name: "Save and scan" }).click();
+  await expect.poll(() => scanned).toEqual([sourceId]);
+  await expect(section.getByRole("button", { name: "Save and scan" })).toBeEnabled();
+  expect(selections).toEqual([[sourceId]]);
+  await expect(section.getByRole("checkbox", { name: "Include Movies (Alex)", exact: true })).not.toBeChecked();
   await section.getByRole("button", { name: "Discover", exact: true }).click();
-  await expect(section.getByText("Television", { exact: true })).toBeVisible();
-  await expect(section.getByRole("button", { name: "Scan", exact: true })).toHaveCount(2);
+  await expect(section.getByRole("checkbox", { name: "Include Television (Alex)", exact: true })).not.toBeChecked();
+  await expect(anime).toBeChecked();
+  await page.reload();
+  await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
+  await expect(anime).toBeChecked();
+  await section.getByRole("checkbox", { name: "Select all", exact: true }).click();
+  await expect(section.getByRole("checkbox", { name: "Select all", exact: true })).toBeChecked();
+  const refreshed = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/v1/connections");
+  await page.getByRole("button", { name: "Refresh connections", exact: true }).click();
+  await refreshed;
+  await expect(section.getByRole("checkbox", { name: "Select all", exact: true })).toBeChecked();
+  failSave = true;
+  await section.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(section.getByRole("alert")).toHaveText("Source selection could not be saved");
+  await expect(section.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+  failSave = false;
+  await section.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(section.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  expect(selections.at(-1)).toEqual([sourceId, movieId, televisionId]);
+  expect(scanned).toEqual([sourceId]);
   await expectNoHorizontalOverflow(page);
+});
+
+test("confirms synchronization impact before excluding a source", async ({ page }) => {
+  let included = true;
+  let saves = 0;
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/connections") return json(route, [{ ...connection, sources: [{ ...source, included }] }]);
+    if (path.endsWith("/inspection"))
+      return json(route, {
+        fields: [],
+        settings: [],
+        configuredSecretKeys: [],
+        fieldProblems: [],
+        authenticationMethods: [],
+      });
+    if (path === `/api/v1/connections/${connectionId}/sources` && route.request().method() === "PUT") {
+      const { sourceIds, confirmSynchronizationImpact } = route.request().postDataJSON();
+      expect(sourceIds).toEqual([]);
+      if (!confirmSynchronizationImpact) {
+        return apiError(route, 409, "source_selection_confirmation_required", "Affected policies: Anime progress.");
+      }
+      saves += 1;
+      included = false;
+      return json(route, [{ ...source, included }]);
+    }
+    return fallback(route);
+  });
+  await page.goto("/integrations/connections");
+  await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
+  const section = page.getByRole("region", { name: "Connection sources" });
+  await section.getByRole("checkbox", { name: "Include Fixture Catalog (Alex)", exact: true }).click();
+  const save = section.getByRole("button", { name: "Save", exact: true });
+  await save.click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText("disable the policies listed below and stop their current runs");
+  await expect(dialog).toContainText("Anime progress");
+  expect(saves).toBe(0);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(save).toBeFocused();
+  expect(included).toBe(true);
+  await save.click();
+  await dialog.getByRole("button", { name: "Save selection" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(
+    section.getByRole("checkbox", { name: "Include Fixture Catalog (Alex)", exact: true }),
+  ).not.toBeChecked();
+  await expect(section.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  expect(saves).toBe(1);
+});
+
+test("save and scan reports the refresh failure reason for its source", async ({ page }) => {
+  let refreshes = 0;
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/connections") return json(route, [{ ...connection, sources: [source] }]);
+    if (path.endsWith("/inspection")) return json(route, configurationInspection("v1"));
+    if (path === `/api/v1/connections/${connectionId}/sources`) return json(route, [source]);
+    if (path === `/api/v1/sources/${sourceId}/scans`) {
+      refreshes += 1;
+      return json(route, { ...refreshScan("failed"), error: "Tracker rate limit requires waiting 60 seconds" }, 202);
+    }
+    return fallback(route);
+  });
+  await page.goto("/integrations/connections");
+  await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
+  const sources = page.getByRole("region", { name: "Connection sources" });
+  await sources.getByRole("button", { name: "Save and scan", exact: true }).click();
+  await expect(sources.getByRole("alert")).toContainText(
+    "Fixture Catalog: Tracker rate limit requires waiting 60 seconds",
+  );
+  expect(refreshes).toBe(1);
 });

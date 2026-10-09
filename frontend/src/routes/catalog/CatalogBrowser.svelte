@@ -229,8 +229,8 @@ function setDepth(length: number) {
   <EmptyState
     fill
     icon={Database}
-    title="No sources yet"
-    description="In Connections, discover the libraries of an account and scan them."
+    title="No sources selected"
+    description="In Connections, select a library and choose Save and scan."
   >
     {#snippet actions()}<Button
         href={resolve("/integrations/connections")}

@@ -31,6 +31,7 @@ use trakkin::{
     },
     storage::{
         catalog::ScanStatus,
+        connections::{ConnectionMasterKey, PostgresConnectionRepository},
         database::DatabaseRuntime,
         sync::{RunStatus, RunTrigger, WriteStatus},
     },
@@ -847,6 +848,53 @@ async fn unavailable_input_does_not_authorize_an_automatic_plan() {
     let result = service.store.run(queued.run.id).await.unwrap();
     assert!(result.writes.is_empty());
     assert!(result.run.finding_count > 0);
+}
+
+#[tokio::test]
+async fn deselection_pauses_routes_and_keeps_possible_dispatches() {
+    let h = Harness::scanned().await;
+    let service = &h.service;
+    let policy = h.save(policy(true)).await;
+    let run = service.start(policy.id, false).await.unwrap().run.id;
+    service.plan_next().await.unwrap();
+    let delivery = service.store.claim_delivery().await.unwrap().unwrap();
+    let write = service
+        .store
+        .claim_writes(&delivery, 1)
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    service
+        .store
+        .mark_dispatched(&delivery, &[write.id])
+        .await
+        .unwrap();
+    let repo =
+        PostgresConnectionRepository::new(h.database.pool(), ConnectionMasterKey::new([7; 32]));
+    let connection = support::connection_id(DESTINATION);
+    assert!(
+        repo.select_connection_sources(connection, vec![], false)
+            .await
+            .is_err()
+    );
+    repo.select_connection_sources(connection, vec![], true)
+        .await
+        .unwrap();
+    assert!(!service.store.policy(policy.id).await.unwrap().draft.enabled);
+    let result = service.store.run(run).await.unwrap();
+    assert_eq!(result.writes.len(), 4);
+    for stored in result.writes {
+        assert_eq!(
+            stored.status,
+            if stored.id == write.id {
+                WriteStatus::Uncertain
+            } else {
+                WriteStatus::Blocked
+            }
+        );
+    }
+    h.database.shutdown().await.unwrap();
 }
 
 #[tokio::test]

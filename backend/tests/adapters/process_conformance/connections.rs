@@ -92,11 +92,13 @@ pub(super) async fn exercise_connection() {
     assert_eq!(inspection.configured_secret_keys, ["credential"]);
     assert_eq!(sessions.len(), 1);
 
-    let source: Uuid = sqlx::query_scalar("SELECT id FROM sources WHERE connection_id = $1")
-        .bind(connection)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let source: Uuid = sqlx::query_scalar(
+        "UPDATE sources SET included = TRUE WHERE connection_id = $1 RETURNING id",
+    )
+    .bind(connection)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     let revision = || {
         sqlx::query_scalar::<_, i64>("SELECT execution_revision FROM connections WHERE id = $1")
             .bind(connection)

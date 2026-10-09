@@ -26,7 +26,7 @@ type Props = {
   onrename: (trigger: HTMLElement) => void;
   onremove: () => Promise<void>;
   onconfigured: (connection: Connection) => void;
-  onsources: (sources: ConnectionSource[]) => void;
+  onsources: (sources: ConnectionSource[], discovered?: boolean) => void;
 };
 
 let { connection, sources, expanded, ontoggle, onrename, onremove, onconfigured, onsources }: Props = $props();
@@ -112,7 +112,7 @@ async function discover() {
     const started = await startSourceDiscovery(connection.id, { signal: connectionSignal });
     const next = await waitForDiscovery(connection.id, started, connectionSignal);
     if (connectionSignal.aborted) return;
-    onsources(next);
+    onsources(next, true);
   } catch (cause) {
     report(cause);
     return;
@@ -231,9 +231,11 @@ async function discover() {
         flush
       >
         <ConnectionSources
+          connectionId={connection.id}
           {sources}
           {discovering}
           ondiscover={discover}
+          onsaved={(next) => onsources(next)}
         />
       </Tabs.Content>
     </Tabs.Root>
