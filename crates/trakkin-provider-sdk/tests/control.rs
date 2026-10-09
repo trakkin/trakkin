@@ -28,6 +28,7 @@ const INSTANCE: &str = "control-fixture";
 
 #[derive(Default)]
 struct State {
+    credentials: Mutex<Option<Credentials>>,
     validate_calls: AtomicUsize,
     started: Notify,
     cancelled: Notify,
@@ -111,7 +112,7 @@ fn account_key() -> Key {
     Key::new("fixture", "account")
 }
 
-fn configuration(server: &str) -> ConnectionConfiguration {
+fn configuration(server: &str) -> ConnectionConfiguration<Secrets> {
     ConnectionConfiguration {
         settings: vec![ConfigurationValue {
             key: "server".into(),
@@ -157,7 +158,10 @@ impl ProviderControl for Fixture {
             }
             Some(ScalarValue::Text(mode)) if mode == "limited" => Err(failure()),
             _ => {
-                assert_eq!(configuration.secrets[0].value, vec![0, 128, 255]);
+                assert_eq!(
+                    configuration.credentials.current().values[0].value,
+                    vec![0, 128, 255]
+                );
                 Ok(failure().field_problems)
             }
         }
@@ -165,8 +169,9 @@ impl ProviderControl for Fixture {
 
     async fn open_connection(
         &self,
-        _: ConnectionConfiguration,
+        configuration: ConnectionConfiguration,
     ) -> ControlResult<OpenConnectionResult> {
+        *self.0.credentials.lock().unwrap() = Some(configuration.credentials);
         Ok(OpenConnectionResult {
             accounts: vec![AccountSnapshot {
                 key: account_key(),
@@ -258,6 +263,18 @@ impl Running {
         Client::new(self.channel.clone(), self.token.clone(), TIMEOUT).unwrap()
     }
 
+    async fn open_credentials(&self) -> (Client, control::Session, Credentials) {
+        let mut client = self.client();
+        client.handshake(INSTANCE).await.unwrap();
+        let session = client.session().await.unwrap();
+        client
+            .open_connection(ConnectionConfiguration::default())
+            .await
+            .unwrap();
+        let credentials = self.state.credentials.lock().unwrap().clone().unwrap();
+        (client, session, credentials)
+    }
+
     fn request<T>(&self, value: T) -> Request<T> {
         let mut request = Request::new(value);
         self.token.apply(&mut request);
@@ -295,16 +312,20 @@ async fn provider_control_shares_bootstrap_and_typed_boundaries() {
     );
     assert_eq!(client.health().await.unwrap(), Health::Degraded(failure()));
 
+    let _session = client.session().await.unwrap();
     let rejected = client.validate_connection(configuration("limited")).await;
     assert!(matches!(rejected, Err(ClientError::Provider(found)) if found == failure()));
     assert_eq!(
         client
             .validate_connection(ConnectionConfiguration {
                 settings: Vec::new(),
-                secrets: vec![SecretValue {
-                    key: "token".into(),
-                    value: vec![0, 128, 255]
-                }]
+                credentials: Secrets {
+                    revision: 1,
+                    values: vec![SecretValue {
+                        key: "token".into(),
+                        value: vec![0, 128, 255]
+                    }]
+                }
             })
             .await
             .unwrap(),
@@ -321,6 +342,107 @@ async fn provider_control_shares_bootstrap_and_typed_boundaries() {
         *running.state.grace_period.lock().unwrap(),
         Some(Duration::new(2, 7))
     );
+}
+
+#[tokio::test]
+async fn credentials_follow_the_host_even_when_refreshes_race() {
+    let running = Running::start().await;
+    let (mut client, mut session, credentials) = running.open_credentials().await;
+    let patch = || {
+        vec![SecretPatch::Set {
+            key: "token".into(),
+            value: vec![42],
+        }]
+    };
+    let snapshot = |revision| Secrets {
+        revision,
+        values: vec![SecretValue {
+            key: "token".into(),
+            value: vec![revision as u8],
+        }],
+    };
+    let (result, ()) = tokio::join!(credentials.update(patch()), async {
+        let request = session.next_update().await.unwrap().unwrap();
+        assert_eq!(request.base_revision, 0);
+        assert_eq!(credentials.current(), Secrets::default());
+        session
+            .stale(request.request_id, snapshot(1))
+            .await
+            .unwrap();
+    });
+    assert!(matches!(result, Err(CredentialsError::Stale { current }) if current == snapshot(1)));
+    let calls = AtomicUsize::new(0);
+    let renew = |current: Secrets| async move {
+        assert_eq!(current.revision, 1);
+        Ok::<_, CredentialsError>(vec![SecretPatch::Remove {
+            key: "token".into(),
+        }])
+    };
+    let refresh = |current| {
+        calls.fetch_add(1, Ordering::Relaxed);
+        renew(current)
+    };
+    let (first, second, ()) = tokio::join!(
+        credentials.refresh_with(1, refresh),
+        credentials.refresh_with(1, refresh),
+        async {
+            let request = session.next_update().await.unwrap().unwrap();
+            assert_eq!(request.base_revision, 1);
+            session.changed(snapshot(3)).await.unwrap();
+            session
+                .stale(request.request_id, snapshot(2))
+                .await
+                .unwrap();
+        }
+    );
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert_eq!(first.unwrap(), snapshot(3));
+    assert_eq!(second.unwrap(), snapshot(3));
+    client
+        .open_connection(ConnectionConfiguration::default())
+        .await
+        .unwrap();
+    assert_eq!(credentials.current(), snapshot(3));
+    assert_eq!(
+        credentials.refresh_with(1, refresh).await.unwrap(),
+        snapshot(3)
+    );
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert!(matches!(
+        credentials.update_if_current(1, patch()).await,
+        Err(CredentialsError::Stale { current }) if current == snapshot(3)
+    ));
+    drop(session);
+    assert!(matches!(
+        tokio::time::timeout(TIMEOUT, credentials.update(patch()))
+            .await
+            .unwrap(),
+        Err(CredentialsError::Disconnected)
+    ));
+}
+
+#[tokio::test]
+async fn a_mismatched_acknowledgment_cannot_publish_credentials() {
+    for (request_offset, revision) in [(1, 1), (0, 0), (0, 2)] {
+        let running = Running::start().await;
+        let (_, mut session, credentials) = running.open_credentials().await;
+        let update = credentials.update(vec![SecretPatch::Set {
+            key: "token".into(),
+            value: vec![42],
+        }]);
+        let (result, ()) = tokio::join!(tokio::time::timeout(TIMEOUT, update), async {
+            let sent = session.next_update().await.unwrap().unwrap();
+            session
+                .ack(sent.request_id + request_offset, revision)
+                .await
+                .unwrap();
+        });
+        assert!(matches!(
+            result.unwrap(),
+            Err(CredentialsError::Disconnected)
+        ));
+        assert_eq!(credentials.current(), Secrets::default());
+    }
 }
 
 #[tokio::test]
@@ -341,6 +463,16 @@ async fn control_rejects_bad_requests_and_results() {
     assert_eq!(malformed.code(), Code::InvalidArgument);
     assert_eq!(running.state.validate_calls.load(Ordering::SeqCst), 0);
     let mut client = running.client();
+    assert!(matches!(
+        client.session().await,
+        Err(ClientError::Transport(status)) if status.code() == Code::FailedPrecondition
+    ));
+    client.handshake(INSTANCE).await.unwrap();
+    let _session = client.session().await.unwrap();
+    assert!(matches!(
+        client.session().await,
+        Err(ClientError::Transport(status)) if status.code() == Code::AlreadyExists
+    ));
     let setting = ConfigurationValue {
         key: "server".into(),
         value: ScalarValue::Text("example".into()),
@@ -349,12 +481,25 @@ async fn control_rejects_bad_requests_and_results() {
         client
             .open_connection(ConnectionConfiguration {
                 settings: vec![setting.clone(), setting],
-                secrets: Vec::new(),
+                credentials: Secrets::default(),
             })
             .await,
         Err(ClientError::Request(ValidationError::Duplicate(
             "configuration key"
         )))
+    ));
+    let invalid = Secrets {
+        revision: -1,
+        values: vec![],
+    };
+    assert!(matches!(
+        client
+            .open_connection(ConnectionConfiguration {
+                credentials: invalid,
+                settings: vec![]
+            })
+            .await,
+        Err(ClientError::Request(_))
     ));
     let malformed = raw
         .open_connection(running.request(control_wire::OpenConnectionRequest {
@@ -393,6 +538,8 @@ async fn control_rejects_bad_requests_and_results() {
 async fn dropping_control_client_call_cancels_dispatched_provider_future() {
     let running = Running::start().await;
     let mut client = running.client();
+    client.handshake(INSTANCE).await.unwrap();
+    let _session = client.session().await.unwrap();
     let call =
         tokio::spawn(async move { client.validate_connection(configuration("blocked")).await });
     tokio::time::timeout(TIMEOUT, running.state.started.notified())

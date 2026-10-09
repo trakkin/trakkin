@@ -8,7 +8,7 @@ use tokio::{
 };
 use trakkin_provider_sdk::{
     BOOTSTRAP_VERSION, LaunchRequest, LaunchToken, MAXIMUM_BOOTSTRAP_MESSAGE_BYTES,
-    control::{Client as ControlClient, ClientError},
+    control::{Client as ControlClient, ClientError, Session},
     library::Client as LibraryClient,
     parse_ready_message,
 };
@@ -25,6 +25,7 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 const MAXIMUM_PROVIDER_LOG_LINE_BYTES: usize = 64 * 1024;
 
 pub(super) struct ProviderProcess {
+    session: Option<Session>,
     child: Child,
     control: ControlClient<ProviderChannel>,
     library: LibraryClient<ProviderChannel>,
@@ -89,7 +90,7 @@ impl ProviderProcess {
             launch.process_instance_id.clone(),
         )));
         let initialized = initialize_child(&mut child, &launch, command.provider_id).await;
-        let (control, library, identity) = match initialized {
+        let (control, library, identity, session) = match initialized {
             Ok(initialized) => initialized,
             Err(error) => {
                 tracing::warn!(
@@ -107,12 +108,19 @@ impl ProviderProcess {
             }
         };
         Ok(Self {
+            session: Some(session),
             child,
             control,
             library,
             identity,
             stderr_task: Some(stderr_task),
         })
+    }
+
+    pub(super) fn take_session(&mut self) -> Session {
+        self.session
+            .take()
+            .expect("a process belongs to one connection")
     }
 
     pub(super) fn identity(&self) -> &AdapterIdentity {
@@ -230,6 +238,7 @@ async fn initialize_child(
         ControlClient<ProviderChannel>,
         LibraryClient<ProviderChannel>,
         AdapterIdentity,
+        Session,
     ),
     AdapterProcessError,
 > {
@@ -282,6 +291,10 @@ async fn initialize_child(
             }
             error => AdapterProcessError::control("Handshake", error),
         })?;
+    let session = control
+        .session()
+        .await
+        .map_err(|error| AdapterProcessError::control("Session", error))?;
     Ok((
         control,
         library,
@@ -289,6 +302,7 @@ async fn initialize_child(
             provider_id,
             process_instance_id: handshake.process_instance_id,
         },
+        session,
     ))
 }
 

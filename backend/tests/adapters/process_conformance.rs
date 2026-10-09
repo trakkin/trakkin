@@ -15,7 +15,7 @@ const PROVIDER: &str = "dev.trakkin.process-test";
 
 struct Fixture {
     validation_disabled: bool,
-    secrets: std::sync::OnceLock<Vec<model::SecretValue>>,
+    credentials: std::sync::OnceLock<model::Credentials>,
 }
 
 fn rate_limit() -> library::Failure {
@@ -50,8 +50,19 @@ impl library::LibraryProvider for Fixture {
         if source != library::Key::new("fixture", "library") {
             return Err(library::Failure::invalid("unexpected source"));
         }
-        if cursor.as_deref() == Some("verify") {
-            assert_eq!(self.secrets.get().unwrap()[0].value, b"original");
+        let credentials = self.credentials.get().unwrap();
+        if cursor.as_deref() == Some("refresh") {
+            credentials
+                .refresh_with(credentials.current().revision, |_| async {
+                    Ok::<_, library::Failure>(vec![model::SecretPatch::Set {
+                        key: "credential".into(),
+                        value: b"refreshed".to_vec(),
+                    }])
+                })
+                .await?;
+        } else if cursor.as_deref() == Some("verify") {
+            let current = credentials.current();
+            assert_eq!(current.values[0].value, b"refreshed");
         }
         Ok(library::ItemPage {
             items: vec![library::Item {
@@ -88,7 +99,7 @@ impl ProviderControl for Fixture {
         &self,
         config: model::ConnectionConfiguration,
     ) -> ControlResult<model::OpenConnectionResult> {
-        self.secrets.set(config.secrets).unwrap();
+        self.credentials.set(config.credentials).unwrap();
         Ok(model::OpenConnectionResult {
             accounts: vec![model::AccountSnapshot {
                 key: model::Key::new("fixture", "account"),
@@ -118,7 +129,7 @@ async fn main() {
     if std::env::args_os().nth(1).as_deref() == Some("--provider".as_ref()) {
         let launch = read_launch_request(io::stdin().lock()).expect("host bootstrap");
         let fixture = Fixture {
-            secrets: Default::default(),
+            credentials: Default::default(),
             validation_disabled: launch.process_instance_id == "inspect-ready",
         };
         serve_provider(&launch, fixture, io::stdout())
@@ -162,7 +173,16 @@ async fn exercise_process() {
         library.describe(source.clone(), "describe").await,
         Err(library::ClientError::Provider(failure)) if failure == rate_limit()
     ));
-    let page = library.list_items(source, "list", None, 1).await.unwrap();
+    let (page, ()) = tokio::join!(
+        library.list_items(source, "list", Some("refresh".into()), 1),
+        async {
+            let update = provider.session.next_update().await.unwrap().unwrap();
+            assert_eq!(update.base_revision, 0);
+            assert_eq!(update.patches.len(), 1);
+            provider.session.ack(update.request_id, 1).await.unwrap();
+        }
+    );
+    let page = page.unwrap();
     assert!(page.complete);
     assert_eq!(
         page.items[0].addresses,

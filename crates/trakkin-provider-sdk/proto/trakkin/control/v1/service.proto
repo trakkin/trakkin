@@ -4,10 +4,14 @@ package trakkin.control.v1;
 
 import "trakkin/control/v1/connection.proto";
 import "trakkin/control/v1/lifecycle.proto";
+import "trakkin/control/v1/session.proto";
 import "trakkin/control/v1/sources.proto";
 
 service ControlService {
   rpc Handshake(HandshakeRequest) returns (HandshakeResponse);
+  // buf:lint:ignore RPC_REQUEST_STANDARD_NAME
+  // buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
+  rpc Session(stream HostMessage) returns (stream ProviderMessage);
   rpc Health(HealthRequest) returns (HealthResponse);
   rpc DescribeConnection(DescribeConnectionRequest) returns (DescribeConnectionResponse);
   rpc ValidateConnection(ValidateConnectionRequest) returns (ValidateConnectionResponse);

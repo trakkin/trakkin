@@ -1,4 +1,5 @@
 mod codec;
+mod credentials;
 mod error;
 mod secrets;
 mod snapshot;
@@ -28,10 +29,12 @@ pub struct ConnectionMasterKey([u8; 32]);
 pub struct PostgresConnectionRepository {
     pool: PgPool,
     master_key: ConnectionMasterKey,
+    credential_changes: tokio::sync::broadcast::Sender<(Uuid, i64)>,
 }
 
 #[derive(FromRow)]
 struct StoredConnectionRow {
+    secret_revision: i64,
     provider_id: String,
     status: String,
 }
@@ -70,7 +73,11 @@ impl ConnectionMasterKey {
 
 impl PostgresConnectionRepository {
     pub fn new(pool: PgPool, master_key: ConnectionMasterKey) -> Self {
-        Self { pool, master_key }
+        Self {
+            pool,
+            master_key,
+            credential_changes: tokio::sync::broadcast::Sender::new(128),
+        }
     }
 
     pub(crate) async fn require_connection(
@@ -95,6 +102,7 @@ impl PostgresConnectionRepository {
 ) VALUES ($1, $2, $3, 'pending', $4, $4)
 ON CONFLICT (id) DO UPDATE SET
     provider_id = excluded.provider_id,
+    secret_revision = connections.secret_revision + 1,
     display_name = excluded.display_name,
     status = 'pending',
     updated_at = excluded.updated_at
@@ -149,7 +157,7 @@ ON CONFLICT (id) DO UPDATE SET
     ) -> Result<Option<StoredConnection>, ConnectionPersistenceError> {
         let mut transaction = self.pool.begin().await?;
         let Some(connection) = sqlx::query_as::<_, StoredConnectionRow>(
-            "SELECT provider_id, status
+            "SELECT provider_id, status, secret_revision
 FROM connections
 WHERE id = $1
 FOR SHARE
@@ -185,6 +193,7 @@ ORDER BY setting_key
             connection_id,
             provider_id: connection.provider_id,
             status: parse_connection_status(&connection.status)?,
+            secret_revision: connection.secret_revision,
             settings,
             secrets,
         };
@@ -327,14 +336,16 @@ RETURNING
             .execute(&mut *transaction)
             .await?;
         }
-        apply_secret_patches(
-            &mut transaction,
-            &self.master_key,
-            command.connection_id,
-            command.secret_patches,
-            command.reconfigured_at,
-        )
-        .await?;
+        if !command.secret_patches.is_empty() {
+            apply_secret_patches(
+                &mut transaction,
+                &self.master_key,
+                command.connection_id,
+                command.secret_patches,
+                command.reconfigured_at,
+            )
+            .await?;
+        }
         let summary = sqlx::query_as::<_, ConnectionSummaryRow>(
             "UPDATE connections
 SET

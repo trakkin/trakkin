@@ -8,6 +8,7 @@ pub use service::ConnectionService;
 use std::collections::HashSet;
 
 use time::OffsetDateTime;
+use trakkin_provider_sdk::control::model::Secrets;
 use uuid::Uuid;
 
 use crate::{
@@ -31,6 +32,7 @@ pub struct CreateConnection {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StoredConnection {
+    pub secret_revision: i64,
     pub connection_id: Uuid,
     pub provider_id: String,
     pub status: ConnectionStatus,
@@ -141,7 +143,14 @@ impl StoredConnection {
     pub(crate) fn configuration(&self) -> AdapterConfiguration {
         AdapterConfiguration {
             settings: self.settings.clone(),
-            secrets: self.secrets.clone(),
+            credentials: self.credentials(),
+        }
+    }
+
+    fn credentials(&self) -> Secrets {
+        Secrets {
+            revision: self.secret_revision,
+            values: self.secrets.clone(),
         }
     }
 }

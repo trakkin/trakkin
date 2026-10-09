@@ -51,14 +51,10 @@ macro_rules! call {
     }};
 }
 
-fn encode_configuration(
-    configuration: ConnectionConfiguration,
-) -> Result<(Vec<wire::ConfigurationValue>, Vec<wire::SecretValue>), ClientError> {
-    let settings = encode_many(configuration.settings);
-    validation::configuration_values(&settings).map_err(ClientError::Request)?;
-    let secrets = encode_many(configuration.secrets);
-    validation::secrets(&secrets).map_err(ClientError::Request)?;
-    Ok((settings, secrets))
+fn encode_secrets(credentials: Secrets) -> Result<Vec<wire::SecretValue>, ClientError> {
+    let secrets = encode_many(credentials.values);
+    validation::secrets(credentials.revision, &secrets).map_err(ClientError::Request)?;
+    Ok(secrets)
 }
 
 fn finish<T>(result: Result<ControlResult<T>, ValidationError>) -> Result<T, ClientError> {
@@ -123,6 +119,14 @@ where
         })
     }
 
+    pub async fn session(&mut self) -> Result<super::Session, ClientError> {
+        let (outgoing, messages) = tokio::sync::mpsc::channel(8);
+        let mut request = Request::new(tokio_stream::wrappers::ReceiverStream::new(messages));
+        self.token.apply(&mut request);
+        let incoming = await_response(self.timeout, self.client.session(request)).await?;
+        Ok(super::Session { outgoing, incoming })
+    }
+
     pub async fn health(&mut self) -> Result<Health, ClientError> {
         let response = call!(self, health, wire::HealthRequest {});
         decode_health(response).map_err(ClientError::Response)
@@ -145,13 +149,20 @@ where
 
     pub async fn validate_connection(
         &mut self,
-        configuration: ConnectionConfiguration,
+        configuration: ConnectionConfiguration<Secrets>,
     ) -> Result<Vec<FieldProblem>, ClientError> {
-        let (settings, secrets) = encode_configuration(configuration)?;
+        let settings = encode_many(configuration.settings);
+        validation::configuration_values(&settings).map_err(ClientError::Request)?;
+        let revision = configuration.credentials.revision;
+        let secrets = encode_secrets(configuration.credentials)?;
         let response = call!(
             self,
             validate_connection,
-            wire::ValidateConnectionRequest { settings, secrets }
+            wire::ValidateConnectionRequest {
+                settings,
+                secrets,
+                revision
+            }
         );
         finish(decode_outcome(response, |value| {
             validation::field_problems(&value.field_problems)?;
@@ -161,13 +172,20 @@ where
 
     pub async fn open_connection(
         &mut self,
-        configuration: ConnectionConfiguration,
+        configuration: ConnectionConfiguration<Secrets>,
     ) -> Result<OpenConnectionResult, ClientError> {
-        let (settings, secrets) = encode_configuration(configuration)?;
+        let settings = encode_many(configuration.settings);
+        validation::configuration_values(&settings).map_err(ClientError::Request)?;
+        let revision = configuration.credentials.revision;
+        let secrets = encode_secrets(configuration.credentials)?;
         let response = call!(
             self,
             open_connection,
-            wire::OpenConnectionRequest { settings, secrets }
+            wire::OpenConnectionRequest {
+                settings,
+                secrets,
+                revision
+            }
         );
         finish(decode_outcome(response, |value| {
             validation::open_connection_result(&value)?;

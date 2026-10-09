@@ -104,7 +104,7 @@ pub(super) async fn exercise_connection() {
             .bind(connection)
             .fetch_one(&pool)
     };
-    let library = SourceTarget {
+    let mut library = SourceTarget {
         id: source,
         connection,
         provider: PROVIDER.into(),
@@ -114,12 +114,25 @@ pub(super) async fn exercise_connection() {
     };
     let gateway = ProcessGateway::new(sessions.clone());
     gateway
+        .list_items(&library, Some("refresh".into()), 1)
+        .await
+        .unwrap();
+    assert_eq!(revision().await.unwrap(), library.revision);
+    let restarted =
+        PostgresConnectionRepository::new(pool.clone(), ConnectionMasterKey::new([7; 32]));
+    let saved = restarted
+        .load_connection(connection)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.secret_revision, 1);
+    assert_eq!(saved.secrets[0].value, b"refreshed");
+    discover().await;
+    library.revision = revision().await.unwrap();
+    gateway
         .list_items(&library, Some("verify".into()), 1)
         .await
         .unwrap();
-    discover().await;
-    assert!(revision().await.unwrap() > library.revision);
-    assert!(gateway.list_items(&library, None, 1).await.is_err());
     sessions.retire_all().await.unwrap();
     database.shutdown().await.unwrap();
 }

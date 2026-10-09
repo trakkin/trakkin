@@ -13,7 +13,7 @@ use crate::{
     codec::Wire,
     control::{
         self,
-        model::{Handshake, Health},
+        model::{Handshake, Health, Secrets},
     },
     library::{self, library_service_client::LibraryServiceClient, list_items_response::Outcome},
     parse_ready_message,
@@ -29,6 +29,7 @@ pub struct Provider {
     pub handshake: Handshake,
     pub control: control::Client,
     pub library: library::Client,
+    pub session: control::Session,
 }
 
 impl Provider {
@@ -85,6 +86,7 @@ impl Provider {
         if handshake.provider_id != expected_id {
             return Err("unexpected provider identity".into());
         }
+        let session = control.session().await?;
         if control.health().await? != Health::Ready {
             return Err("provider is not ready".into());
         }
@@ -96,6 +98,7 @@ impl Provider {
             handshake,
             control,
             library,
+            session,
         })
     }
 
@@ -133,6 +136,13 @@ pub async fn check(command: &mut Command, expected_id: &str, expected_version: &
     if provider.handshake.provider_version != expected_version {
         return Err("unexpected provider version".into());
     }
+    provider
+        .session
+        .changed(Secrets {
+            revision: 1,
+            values: vec![],
+        })
+        .await?;
     let source = library::Key::new("fixture", "unopened");
     match provider.library.describe(source.clone(), "describe").await {
         Ok(_) | Err(library::ClientError::Provider(_)) => (),

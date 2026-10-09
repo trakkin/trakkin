@@ -1,9 +1,15 @@
+pub use super::credentials::{Credentials, CredentialsError, Revision, Secrets};
 pub use crate::common::{FailureKind, FieldProblem, Key, ScalarValue};
 pub use wire::Term;
 
 use semver::Version;
 
-use super::{Failure, validation::ValidationError, wire};
+use super::{
+    Failure,
+    validation::ValidationError,
+    wire::{self, secret_patch::Patch},
+};
+use crate::codec::Wire;
 
 crate::codec::identity!(Term);
 
@@ -62,10 +68,16 @@ record! {
     }
 }
 
+#[derive(Clone, Eq, PartialEq)]
+pub enum SecretPatch {
+    Set { key: String, value: Vec<u8> },
+    Remove { key: String },
+}
+
 #[derive(Clone, Debug, Default)]
-pub struct ConnectionConfiguration {
+pub struct ConnectionConfiguration<C = Credentials> {
     pub settings: Vec<ConfigurationValue>,
-    pub secrets: Vec<SecretValue>,
+    pub credentials: C,
 }
 
 record! {
@@ -140,6 +152,49 @@ impl ConfigurationField {
             default_value: None,
             placeholder: String::new(),
             options_only: false,
+        }
+    }
+}
+
+impl SecretPatch {
+    pub fn key(&self) -> &str {
+        match self {
+            Self::Set { key, .. } | Self::Remove { key } => key,
+        }
+    }
+}
+
+impl Wire for SecretPatch {
+    type Proto = wire::SecretPatch;
+
+    fn into_wire(self) -> Self::Proto {
+        let (key, patch) = match self {
+            Self::Set { key, value } => (key, Patch::Set(value)),
+            Self::Remove { key } => (key, Patch::Remove(wire::RemoveSecret {})),
+        };
+        Self::Proto {
+            key,
+            patch: Some(patch),
+        }
+    }
+
+    fn from_wire(value: Self::Proto) -> Result<Self, crate::common::Failure> {
+        let key = value.key;
+        Ok(match value.patch.ok_or_else(crate::codec::missing)? {
+            Patch::Set(value) => Self::Set { key, value },
+            Patch::Remove(_) => Self::Remove { key },
+        })
+    }
+}
+
+impl std::fmt::Debug for SecretPatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Set { key, .. } => f
+                .debug_struct("Set")
+                .field("key", key)
+                .finish_non_exhaustive(),
+            Self::Remove { key } => f.debug_struct("Remove").field("key", key).finish(),
         }
     }
 }

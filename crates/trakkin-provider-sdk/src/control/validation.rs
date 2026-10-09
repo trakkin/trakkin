@@ -59,7 +59,10 @@ pub(super) fn configuration_values(values: &[ConfigurationValue]) -> Result<(), 
     Ok(())
 }
 
-pub(super) fn secrets(secrets: &[SecretValue]) -> Result<(), ValidationError> {
+pub(super) fn secrets(revision: i64, secrets: &[SecretValue]) -> Result<(), ValidationError> {
+    if revision < 0 {
+        return Err(ValidationError::Invalid("secret revision"));
+    }
     let mut keys = HashSet::new();
     for secret in secrets {
         non_empty_text(&secret.key, "secret key")?;
@@ -109,6 +112,20 @@ pub(super) fn configuration_fields(fields: &[ConfigurationField]) -> Result<(), 
             if !option.value.as_ref().is_some_and(matches_kind) {
                 return Err(ValidationError::Invalid("configuration option value"));
             }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn secret_patches(patches: &[SecretPatch]) -> Result<(), ValidationError> {
+    let mut keys = HashSet::new();
+    for patch in patches {
+        non_empty_text(&patch.key, "secret patch key")?;
+        if patch.patch.is_none() {
+            return Err(ValidationError::Missing("secret patch action"));
+        }
+        if !keys.insert(&patch.key) {
+            return Err(ValidationError::Duplicate("secret patch key"));
         }
     }
     Ok(())

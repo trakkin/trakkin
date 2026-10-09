@@ -4,8 +4,8 @@ pub use trakkin_provider_sdk::{
         ConfigurationValue as AdapterSetting, DiscoverSourcesResult as DiscoveredAdapterSources,
         FailureKind as AdapterFailureCategory, FieldProblem as AdapterFieldProblem,
         Key as AdapterKey, OpenConnectionResult as OpenedAdapterConnection,
-        SecretValue as AdapterSecret, SourceAvailability as AdapterSourceAvailability,
-        Term as AdapterTerm,
+        SecretPatch as AdapterSecretPatch, SecretValue as AdapterSecret,
+        SourceAvailability as AdapterSourceAvailability, Term as AdapterTerm,
     },
 };
 
@@ -19,15 +19,9 @@ use crate::error::{
 
 pub type AdapterOperationResult<T> = Result<T, AdapterCallError>;
 
-pub type AdapterConfiguration = model::ConnectionConfiguration;
+pub type AdapterConfiguration = model::ConnectionConfiguration<model::Secrets>;
 pub type AdapterConnectionDescription = Vec<model::ConfigurationField>;
 pub type AdapterConnectionValidation = Vec<AdapterFieldProblem>;
-
-#[derive(Clone, Eq, PartialEq)]
-pub enum AdapterSecretPatch {
-    Set { key: String, value: Vec<u8> },
-    Remove { key: String },
-}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LaunchAdapter {
@@ -61,6 +55,8 @@ pub trait AdapterSession {
 
     fn identity(&self) -> &AdapterIdentity;
 
+    fn take_session(&mut self) -> trakkin_provider_sdk::control::Session;
+
     async fn health(&mut self) -> Result<model::Health, Self::Error>;
 
     fn describe_connection(
@@ -84,26 +80,6 @@ pub trait AdapterSession {
     async fn retire(self) -> Result<AdapterRetirement, Self::Error>
     where
         Self: Sized;
-}
-
-impl AdapterSecretPatch {
-    pub fn key(&self) -> &str {
-        match self {
-            Self::Set { key, .. } | Self::Remove { key } => key,
-        }
-    }
-}
-
-impl std::fmt::Debug for AdapterSecretPatch {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Set { key, .. } => f
-                .debug_struct("Set")
-                .field("key", key)
-                .finish_non_exhaustive(),
-            Self::Remove { key } => f.debug_struct("Remove").field("key", key).finish(),
-        }
-    }
 }
 
 impl IntoApplicationError for AdapterCallError {

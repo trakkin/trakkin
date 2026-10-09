@@ -45,6 +45,10 @@ impl AdapterProcess {
 impl AdapterSession for AdapterProcess {
     type Error = AdapterProcessError;
 
+    fn take_session(&mut self) -> trakkin_provider_sdk::control::Session {
+        self.process.take_session()
+    }
+
     fn identity(&self) -> &AdapterIdentity {
         self.process.identity()
     }

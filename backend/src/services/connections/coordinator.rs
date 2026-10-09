@@ -105,6 +105,8 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
             let mut session = self
                 .launch_admitted(&stored.provider_id, command.process_instance_id)
                 .await?;
+            self.repository
+                .bind_credentials(session.take_session(), &stored);
             let inspection = async {
                 let validation =
                     adapter_response(session.validate_connection(stored.configuration()).await)?;
@@ -227,9 +229,11 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
         process_instance_id: String,
     ) -> Result<(StoredConnection, L::Session), ConnectionCoordinatorError<L::Error>> {
         let stored = self.stored_connection(connection_id).await?;
-        let session = self
+        let mut session = self
             .launch_admitted(&stored.provider_id, process_instance_id)
             .await?;
+        self.repository
+            .bind_credentials(session.take_session(), &stored);
         Ok((stored, session))
     }
 

@@ -1,23 +1,58 @@
-use std::sync::Arc;
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
 
 use prost::Message;
 use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status};
 
 use super::{
-    ControlResult, ProviderControl, async_trait, codec::*, model::ConnectionConfiguration,
-    validation, validation::ValidationError, wire,
+    ControlResult, ProviderControl, async_trait,
+    codec::*,
+    model::{ConnectionConfiguration, Credentials, Secrets},
+    validation,
+    validation::ValidationError,
+    wire,
 };
 use crate::{PROTOCOL_VERSION, codec::Wire};
 use wire::control_service_server::ControlService;
 
 pub struct Service<T> {
     provider: Arc<T>,
+    handshaken: AtomicBool,
+    credentials: OnceLock<Credentials>,
     process_instance_id: String,
     shutdown: CancellationToken,
 }
 
 impl<T> Service<T> {
+    fn configuration(
+        &self,
+        settings: Vec<wire::ConfigurationValue>,
+        revision: i64,
+        secrets: Vec<wire::SecretValue>,
+    ) -> Result<ConnectionConfiguration, Status> {
+        validation::configuration_values(&settings).map_err(request_error)?;
+        Ok(ConnectionConfiguration {
+            settings: decode_many(settings).map_err(request_error)?,
+            credentials: self.credentials(revision, secrets)?,
+        })
+    }
+
+    fn credentials(
+        &self,
+        revision: i64,
+        secrets: Vec<wire::SecretValue>,
+    ) -> Result<Credentials, Status> {
+        let handle = self
+            .credentials
+            .get()
+            .ok_or_else(|| Status::failed_precondition("session required"))?;
+        handle.install(Secrets::decode(revision, secrets).map_err(request_error)?);
+        Ok(handle.clone())
+    }
+
     pub fn new(provider: Arc<T>, process_instance_id: impl Into<String>) -> Self {
         Self::with_shutdown(provider, process_instance_id, CancellationToken::new())
     }
@@ -29,6 +64,8 @@ impl<T> Service<T> {
     ) -> Self {
         Self {
             provider,
+            handshaken: AtomicBool::new(false),
+            credentials: OnceLock::new(),
             process_instance_id: process_instance_id.into(),
             shutdown,
         }
@@ -39,18 +76,6 @@ fn request<T: Message>(request: Request<T>) -> Result<T, Status> {
     check_message_size(request.get_ref(), MAXIMUM_MESSAGE_BYTES)
         .map_err(|_| Status::resource_exhausted("control request exceeds its byte budget"))?;
     Ok(request.into_inner())
-}
-
-fn configuration(
-    settings: Vec<wire::ConfigurationValue>,
-    secrets: Vec<wire::SecretValue>,
-) -> Result<ConnectionConfiguration, Status> {
-    validation::configuration_values(&settings).map_err(request_error)?;
-    validation::secrets(&secrets).map_err(request_error)?;
-    Ok(ConnectionConfiguration {
-        settings: decode_many(settings).map_err(request_error)?,
-        secrets: decode_many(secrets).map_err(request_error)?,
-    })
 }
 
 fn request_error(error: ValidationError) -> Status {
@@ -85,12 +110,30 @@ impl<T: ProviderControl> ControlService for Service<T> {
         validation::non_empty_text(T::PROVIDER_ID, "provider ID").map_err(response_error)?;
         validation::non_empty_text(T::PROVIDER_VERSION, "provider version")
             .map_err(response_error)?;
+        self.handshaken.store(true, Ordering::Relaxed);
         Ok(Response::new(wire::HandshakeResponse {
             provider_id: T::PROVIDER_ID.into(),
             provider_version: T::PROVIDER_VERSION.into(),
             process_instance_id: self.process_instance_id.clone(),
             protocol_version: PROTOCOL_VERSION.to_string(),
         }))
+    }
+
+    type SessionStream =
+        tokio_stream::wrappers::ReceiverStream<Result<wire::ProviderMessage, Status>>;
+
+    async fn session(
+        &self,
+        request: Request<tonic::Streaming<wire::HostMessage>>,
+    ) -> Result<Response<Self::SessionStream>, Status> {
+        if !self.handshaken.load(Ordering::Relaxed) {
+            return Err(Status::failed_precondition("handshake required"));
+        }
+        let (handle, messages) = Credentials::connect(request.into_inner(), self.shutdown.clone());
+        self.credentials
+            .set(handle)
+            .map_err(|_| Status::already_exists("session already open"))?;
+        Ok(Response::new(messages))
     }
 
     async fn health(
@@ -120,7 +163,8 @@ impl<T: ProviderControl> ControlService for Service<T> {
         envelope: Request<wire::ValidateConnectionRequest>,
     ) -> Result<Response<wire::ValidateConnectionResponse>, Status> {
         let request = request(envelope)?;
-        let configuration = configuration(request.settings, request.secrets)?;
+        let configuration =
+            self.configuration(request.settings, request.revision, request.secrets)?;
         respond(
             self.provider.validate_connection(configuration).await,
             |field_problems| {
@@ -136,7 +180,8 @@ impl<T: ProviderControl> ControlService for Service<T> {
         envelope: Request<wire::OpenConnectionRequest>,
     ) -> Result<Response<wire::OpenConnectionResponse>, Status> {
         let request = request(envelope)?;
-        let configuration = configuration(request.settings, request.secrets)?;
+        let configuration =
+            self.configuration(request.settings, request.revision, request.secrets)?;
         respond(
             self.provider.open_connection(configuration).await,
             |value| checked(value.into_wire(), validation::open_connection_result),

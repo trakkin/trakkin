@@ -91,7 +91,18 @@ pub(super) async fn apply_secret_patches(
     connection_id: Uuid,
     patches: Vec<AdapterSecretPatch>,
     updated_at: OffsetDateTime,
-) -> Result<(), ConnectionPersistenceError> {
+) -> Result<i64, ConnectionPersistenceError> {
+    let revision = sqlx::query_scalar(
+        r#"
+UPDATE connections
+SET secret_revision = secret_revision + 1
+WHERE id = $1
+RETURNING secret_revision
+"#,
+    )
+    .bind(connection_id)
+    .fetch_one(&mut **transaction)
+    .await?;
     for patch in patches {
         match patch {
             AdapterSecretPatch::Set { key, value } => {
@@ -128,7 +139,7 @@ RETURNING secret_id
             }
         }
     }
-    Ok(())
+    Ok(revision)
 }
 
 pub(super) async fn set_secret(
