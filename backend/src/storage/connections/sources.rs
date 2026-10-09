@@ -109,7 +109,8 @@ ORDER BY created_at, id
         let active: bool = sqlx::query_scalar(
             "SELECT EXISTS(
     SELECT 1 FROM connection_discoveries
-    WHERE connection_id = $1 AND status = 'running'
+    WHERE connection_id = $1 AND status IN ('running', 'cancelling')
+
 )
 ",
         )

@@ -12,6 +12,7 @@ use trakkin::{
     storage::{
         connections::{ConnectionMasterKey, PostgresConnectionRepository},
         database::DatabaseRuntime,
+        discovery::ConnectionDiscoveryStore,
     },
 };
 use uuid::Uuid;
@@ -141,6 +142,7 @@ async fn discovery_preserves_source_choices_and_leaves_new_sources_unselected() 
     };
     let mut snapshot = PublishConnectionSnapshot {
         connection_id: CONNECTION_ID,
+        discovery_id: None,
         opened: OpenConnectionResult {
             accounts: vec![AccountSnapshot {
                 key: account_key,
@@ -173,10 +175,35 @@ async fn discovery_preserves_source_choices_and_leaves_new_sources_unselected() 
     snapshot.discovered.sources[0].display_name = "Anime renamed".into();
     snapshot.discovered.sources.push(movies);
     snapshot.published_at = timestamp(2);
+    let store = ConnectionDiscoveryStore::new(database.pool());
+    let cancelled = uuid::Uuid::new_v4();
+    store.enqueue(CONNECTION_ID, cancelled, None).await.unwrap();
+    assert_eq!(store.claim().await.unwrap().unwrap().id, cancelled);
+    store.cancel(CONNECTION_ID, cancelled).await.unwrap();
+    snapshot.discovery_id = Some(cancelled);
+    assert!(matches!(
+        repository
+            .publish_connection_snapshot(snapshot.clone())
+            .await,
+        Err(trakkin::storage::connections::ConnectionPersistenceError::DiscoveryOwnershipLost)
+    ));
+    store.finish(cancelled, None).await.unwrap();
+    let successor = uuid::Uuid::new_v4();
+    store.enqueue(CONNECTION_ID, successor, None).await.unwrap();
+    assert_eq!(store.claim().await.unwrap().unwrap().id, successor);
+    assert!(matches!(
+        repository
+            .publish_connection_snapshot(snapshot.clone())
+            .await,
+        Err(trakkin::storage::connections::ConnectionPersistenceError::DiscoveryOwnershipLost)
+    ));
+    snapshot.discovery_id = Some(successor);
     repository
         .publish_connection_snapshot(snapshot.clone())
         .await
         .unwrap();
+    store.finish(successor, None).await.unwrap();
+    snapshot.discovery_id = None;
     let rediscovered = repository
         .list_connection_sources(CONNECTION_ID)
         .await

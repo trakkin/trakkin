@@ -34,24 +34,50 @@ where
             let Ok(transition) = self.coordinator.transition(job.connection_id).await else {
                 return Ok(false);
             };
-            let opened = self
-                .coordinator
-                .open(
-                    &transition,
-                    OpenConnection {
+            let mut error = None;
+            let current = loop {
+                match self.store.get(job.connection_id).await {
+                    Ok(current) => break current,
+                    Err(_) => tokio::time::sleep(Duration::from_millis(250)).await,
+                }
+            };
+            let cancelled = match current {
+                Some(current) => current.id != job.id || current.status != "running" || current.cancel_requested,
+                None => return Ok(true),
+            };
+            if !cancelled {
+                let cancellation = async {
+                    loop {
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                        match self.store.get(job.connection_id).await {
+                            Ok(Some(current)) if current.id == job.id && current.status == "running" && !current.cancel_requested => {},
+                            Ok(_) => break,
+                            Err(_) => {},
+                        }
+                    }
+                };
+                tokio::select! {
+                    result = self.coordinator.open(&transition, OpenConnection {
                         discovery_id: job.id,
                         opened_at: OffsetDateTime::now_utc(),
+                    }) => {
+                        if let Err(failure) = result { error = Some(discovery_failure_message(failure)); }
                     },
-                )
-                .await;
-            let error = opened.err().map(discovery_failure_message);
-            while self.store.finish(job.id, error.as_deref()).await.is_err() {
-                tokio::time::sleep(Duration::from_millis(250)).await;
+                    () = cancellation => {},
+                }
             }
-            tracing::info!(succeeded = error.is_none(), "source discovery completed");
+            let finished = loop {
+                match self.store.finish(job.id, error.as_deref()).await {
+                    Ok(finished) => break finished,
+                    Err(DiscoveryError::NotFound) => return Ok(true),
+                    Err(_) => tokio::time::sleep(Duration::from_millis(250)).await,
+                }
+            };
+            if finished.cancel_requested && !cancelled {
+                let _ = self.coordinator.stop(&transition, OffsetDateTime::now_utc()).await;
+            }
+            tracing::info!(status=%finished.status,"source discovery completed");
             Ok(true)
-        })
-        .instrument(span)
-        .await
+        }).instrument(span).await
     }
 }

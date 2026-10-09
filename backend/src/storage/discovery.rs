@@ -16,6 +16,8 @@ pub struct ConnectionDiscovery {
     pub status: String,
     #[doc = "When true, no more status updates are expected for this job."]
     pub terminal: bool,
+    #[doc = "A cancellation request can precede the final status."]
+    pub cancel_requested: bool,
     pub error: Option<String>,
     #[serde(with = "time::serde::timestamp::milliseconds")]
     #[schema(value_type = i64)]
@@ -42,6 +44,8 @@ pub enum DiscoveryError {
     Database(#[from] sqlx::Error),
     #[error("connection was not found")]
     ConnectionNotFound,
+    #[error("source discovery was not found")]
+    NotFound,
 }
 
 impl ConnectionDiscoveryStore {
@@ -78,6 +82,7 @@ ON CONFLICT (connection_id) DO UPDATE
     SET
         id = excluded.id,
         status = 'queued',
+        cancel_requested = FALSE,
         error = NULL,
         created_at = excluded.created_at,
         started_at = NULL,
@@ -146,29 +151,68 @@ WHERE discovery.connection_id = next.connection_id RETURNING discovery.*
         .await?)
     }
 
-    pub async fn finish(&self, id: Uuid, error: Option<&str>) -> Result<(), DiscoveryError> {
-        sqlx::query(
+    pub async fn cancel(
+        &self,
+        connection: Uuid,
+        id: Uuid,
+    ) -> Result<ConnectionDiscovery, DiscoveryError> {
+        sqlx::query_as(
             "UPDATE connection_discoveries SET
-    status = CASE WHEN $2::text IS NULL THEN 'succeeded' ELSE 'failed' END,
-    error = $2,
+    cancel_requested = CASE WHEN terminal THEN cancel_requested ELSE TRUE END,
+    finished_at
+    = CASE WHEN status = 'queued' THEN current_timestamp ELSE finished_at END,
+    status
+    = CASE
+        WHEN status = 'queued' THEN 'cancelled' WHEN
+            status = 'running'
+            THEN 'cancelling'
+        ELSE status
+    END
+WHERE
+    connection_id = $1 AND id = $2
+RETURNING *
+",
+        )
+        .bind(connection)
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(DiscoveryError::NotFound)
+    }
+
+    pub async fn finish(
+        &self,
+        id: Uuid,
+        error: Option<&str>,
+    ) -> Result<ConnectionDiscovery, DiscoveryError> {
+        sqlx::query_as(
+            "UPDATE connection_discoveries SET
+    status
+    = CASE
+        WHEN cancel_requested THEN 'cancelled' WHEN
+            $2::text IS NULL
+            THEN 'succeeded'
+        ELSE 'failed'
+    END,
+    error = CASE WHEN cancel_requested THEN NULL ELSE $2 END,
     finished_at = current_timestamp
-WHERE id = $1 AND NOT terminal
+WHERE id = $1 AND NOT terminal RETURNING *
 ",
         )
         .bind(id)
         .bind(error)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(DiscoveryError::NotFound)
     }
 
-    pub async fn fail_interrupted(&self) -> Result<(), DiscoveryError> {
+    pub async fn recover(&self) -> Result<(), DiscoveryError> {
         sqlx::query(
             "UPDATE connection_discoveries SET
-    status = 'failed',
-    error = 'Trakkin stopped before the sources were discovered. Try again.',
-    finished_at = current_timestamp
-WHERE NOT terminal
+    status = CASE WHEN cancel_requested THEN 'cancelled' ELSE 'queued' END,
+    started_at = NULL,
+    finished_at = CASE WHEN cancel_requested THEN current_timestamp END
+WHERE status IN ('running', 'cancelling')
 ",
         )
         .execute(&self.pool)
@@ -183,6 +227,10 @@ impl IntoApplicationError for DiscoveryError {
             Self::ConnectionNotFound => ApplicationError::new(
                 ApplicationErrorCode::ConnectionNotFound,
                 "connection was not found",
+            ),
+            Self::NotFound => ApplicationError::new(
+                ApplicationErrorCode::DiscoveryNotFound,
+                "source discovery was not found",
             ),
             Self::Database(_) => ApplicationError::new(
                 ApplicationErrorCode::Internal,

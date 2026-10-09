@@ -1,11 +1,14 @@
 #![cfg(feature = "embedded-database")]
 
 use tempfile::tempdir;
-use trakkin::storage::{database::DatabaseRuntime, discovery::ConnectionDiscoveryStore};
+use trakkin::storage::{
+    database::DatabaseRuntime,
+    discovery::{ConnectionDiscoveryStore, DiscoveryError},
+};
 use uuid::Uuid;
 
 #[tokio::test]
-async fn requests_coalesce_and_claims_are_exclusive() {
+async fn requests_coalesce_claims_are_exclusive_and_cancellation_is_scoped() {
     let directory = tempdir().unwrap();
     let database = DatabaseRuntime::start(directory.path()).await.unwrap();
     let store = ConnectionDiscoveryStore::new(database.pool());
@@ -39,18 +42,34 @@ async fn requests_coalesce_and_claims_are_exclusive() {
     let (one, two) = tokio::join!(store.claim(), store.claim());
     assert_ne!(one.unwrap().unwrap().id, two.unwrap().unwrap().id);
     assert!(store.claim().await.unwrap().is_none());
-    store.finish(first.id, None).await.unwrap();
-    store
+    assert!(matches!(
+        store.cancel(b, first.id).await,
+        Err(DiscoveryError::NotFound)
+    ));
+    assert_eq!(
+        store.cancel(a, first.id).await.unwrap().status,
+        "cancelling"
+    );
+    let cancelled = store.finish(first.id, None).await.unwrap();
+    assert_eq!(cancelled.status, "cancelled");
+    assert!(cancelled.terminal);
+    let failed = store
         .finish(second.id, Some("safe provider failure"))
         .await
         .unwrap();
-    let latest = async |connection| store.latest(connection).await.unwrap().unwrap();
-    assert_eq!(latest(a).await.status, "succeeded");
-    let failed = latest(b).await;
     assert_eq!(failed.status, "failed");
     assert_eq!(failed.error.as_deref(), Some("safe provider failure"));
     let replacement = store.enqueue(a, Uuid::new_v4(), None).await.unwrap();
     assert_ne!(replacement.id, first.id);
+    assert!(matches!(
+        store.cancel(a, first.id).await,
+        Err(DiscoveryError::NotFound)
+    ));
+    assert_eq!(
+        store.cancel(a, replacement.id).await.unwrap().status,
+        "cancelled"
+    );
+    assert!(store.claim().await.unwrap().is_none());
     database.shutdown().await.unwrap();
 }
 

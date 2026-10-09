@@ -30,6 +30,25 @@ impl PostgresConnectionRepository {
         validate_snapshot(&command)?;
         let mut transaction = self.pool.begin().await?;
         lock_connection(&mut transaction, command.connection_id).await?;
+        if let Some(discovery_id) = command.discovery_id {
+            let discovery: Option<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM connection_discoveries
+WHERE
+    connection_id = $1
+    AND id = $2
+    AND status = 'running'
+    AND NOT cancel_requested
+FOR SHARE
+",
+            )
+            .bind(command.connection_id)
+            .bind(discovery_id)
+            .fetch_optional(&mut *transaction)
+            .await?;
+            if discovery.is_none() {
+                return Err(ConnectionPersistenceError::DiscoveryOwnershipLost);
+            }
+        }
         sqlx::query(
             "UPDATE connections
 SET

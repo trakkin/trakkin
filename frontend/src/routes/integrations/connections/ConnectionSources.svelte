@@ -14,10 +14,11 @@ type Props = {
   sources: ConnectionSource[];
   discovering: boolean;
   ondiscover: () => void;
+  oncancel?: () => void;
   onsaved: (sources: ConnectionSource[]) => void;
 };
 
-let { connectionId, sources, discovering, ondiscover, onsaved }: Props = $props();
+let { connectionId, sources, discovering, ondiscover, oncancel, onsaved }: Props = $props();
 
 let edits = $state<Map<string, boolean>>(new Map());
 const selectedIds = $derived(
@@ -128,20 +129,28 @@ async function confirm() {
       <h3 class="text-label font-medium text-text-primary">Sources</h3>
       <p class="mt-0.5 text-meta text-text-muted">{selectedIds.size} selected / {sources.length} discovered</p>
     </div>
-    {#if discovering}
-      <LoadingState
-        inline
-        label="Discovering sources"
-      />
-    {:else}
-      <Button
-        disabled={busy}
-        onclick={ondiscover}
-        size="sm"
-        variant="ghost"
-        icon={RefreshCw}>Discover</Button
-      >
-    {/if}
+    <div class="flex items-center gap-2">
+      {#if discovering}
+        <LoadingState
+          inline
+          label="Discovering sources"
+        />
+        <Button
+          disabled={!oncancel}
+          onclick={oncancel}
+          size="sm"
+          variant="ghost">Cancel</Button
+        >
+      {:else}
+        <Button
+          disabled={busy}
+          onclick={ondiscover}
+          size="sm"
+          variant="ghost"
+          icon={RefreshCw}>Discover</Button
+        >
+      {/if}
+    </div>
   </header>
   {#if sources.length === 0}
     {#if !discovering}

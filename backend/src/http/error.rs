@@ -258,7 +258,8 @@ fn status(code: ApplicationErrorCode) -> StatusCode {
         ApplicationErrorCode::ConnectionNotFound
         | ApplicationErrorCode::ProviderNotFound
         | ApplicationErrorCode::SourceNotFound
-        | ApplicationErrorCode::StreamNotFound => StatusCode::NOT_FOUND,
+        | ApplicationErrorCode::StreamNotFound
+        | ApplicationErrorCode::DiscoveryNotFound => StatusCode::NOT_FOUND,
         ApplicationErrorCode::ConnectionBusy
         | ApplicationErrorCode::SourceSelectionConfirmationRequired
         | ApplicationErrorCode::ConnectionUnavailable

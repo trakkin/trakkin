@@ -5,6 +5,7 @@ import type { Page, Route } from "@playwright/test";
 export const connectionId = "22222222-2222-2222-2222-222222222222";
 export const sourceId = "33333333-3333-3333-3333-333333333333";
 export const runId = "44444444-4444-4444-4444-444444444444";
+export const discoveryId = "99999999-9999-4999-8999-999999999999";
 export const timestamp = "2030-01-02T03:04:05Z";
 export const localMappingSource = {
   id: "local",
@@ -65,6 +66,7 @@ export async function fallback(route: Route) {
       maximumWrites: 0,
       lookupNamespaces: [],
     });
+  if (/^\/api\/v1\/connections\/[^/]+\/discovery$/.test(url.pathname)) return json(route, null);
   if (url.pathname === "/api/v1/sync/runs") return json(route, { runs: [], nextCursor: null });
   if (url.pathname === "/api/v1/sync/findings") return json(route, { groups: [], nextCursor: null });
   if (url.pathname === "/api/v1/sync/policies") return json(route, []);
@@ -88,10 +90,11 @@ export function refreshScan(status: Scan["status"] = "complete", nativeSource = 
 
 export function discovery(status: ConnectionDiscovery["status"], terminal: boolean): ConnectionDiscovery {
   return {
-    id: "99999999-9999-4999-8999-999999999999",
+    id: discoveryId,
     connectionId,
     status,
     terminal,
+    cancelRequested: false,
     createdAt: Date.parse(timestamp),
     startedAt: terminal ? Date.parse(timestamp) : null,
     finishedAt: terminal ? Date.parse(timestamp) : null,

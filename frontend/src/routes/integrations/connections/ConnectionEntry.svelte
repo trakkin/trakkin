@@ -2,11 +2,18 @@
 import { getErrorMessage } from "$/lib/api/client";
 import {
   type Connection,
+  type ConnectionDiscovery,
   type ConnectionInspection,
   type ConnectionSource,
   waitForDiscovery,
 } from "$/lib/api/connections";
-import { inspectConnection, reconfigureConnection, startSourceDiscovery } from "$/lib/api/generated/client";
+import {
+  cancelSourceDiscovery,
+  getSourceDiscovery,
+  inspectConnection,
+  reconfigureConnection,
+  startSourceDiscovery,
+} from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
 import DirectoryRow from "$/lib/components/DirectoryRow.svelte";
 import { connectionStatuses, connectionSummary } from "$/lib/presentation/connections";
@@ -38,7 +45,8 @@ let configuration = $state<FieldDrafts>({});
 let configurationMissing = $state<string[]>([]);
 let loading = $state(false);
 let saving = $state(false);
-let discovering = $state(false);
+let discovery = $state<{ id?: string }>();
+const discovering = $derived(discovery !== undefined);
 let error = $state("");
 let settingsError = $state("");
 const settingsRequest = latestRequest();
@@ -53,7 +61,10 @@ const summary = $derived(
 );
 
 $effect(() => {
-  if (expanded && untrack(() => !inspection && !loading)) void refreshInspection();
+  if (expanded)
+    untrack(() => {
+      void load();
+    });
 });
 onDestroy(() => controller.abort());
 
@@ -76,6 +87,17 @@ async function refreshInspection() {
     if (!signal.aborted) settingsError = getErrorMessage(cause, "Connection settings could not be loaded.");
   } finally {
     if (!signal.aborted) loading = false;
+  }
+}
+
+async function load() {
+  if (inspection || loading) return;
+  void refreshInspection();
+  try {
+    const pending = await getSourceDiscovery(connection.id, { signal: connectionSignal });
+    if (!connectionSignal.aborted && pending && !pending.terminal) void discover(pending);
+  } catch (cause) {
+    report(cause);
   }
 }
 
@@ -104,12 +126,14 @@ async function saveConfiguration() {
   }
 }
 
-async function discover() {
-  if (discovering) return;
-  discovering = true;
+async function discover(current?: ConnectionDiscovery) {
+  if (discovery) return;
+  discovery = {};
   error = "";
   try {
-    const started = await startSourceDiscovery(connection.id, { signal: connectionSignal });
+    const started = current ?? (await startSourceDiscovery(connection.id, { signal: connectionSignal }));
+    if (connectionSignal.aborted) return;
+    if (!started.terminal) discovery.id = started.id;
     const next = await waitForDiscovery(connection.id, started, connectionSignal);
     if (connectionSignal.aborted) return;
     onsources(next, true);
@@ -117,9 +141,14 @@ async function discover() {
     report(cause);
     return;
   } finally {
-    if (!connectionSignal.aborted) discovering = false;
+    if (!connectionSignal.aborted) discovery = undefined;
   }
   await refreshInspection();
+}
+
+function cancelDiscovery() {
+  if (discovery?.id)
+    void cancelSourceDiscovery(connection.id, discovery.id, { signal: connectionSignal }).catch(report);
 }
 </script>
 
@@ -234,7 +263,8 @@ async function discover() {
           connectionId={connection.id}
           {sources}
           {discovering}
-          ondiscover={discover}
+          oncancel={discovery?.id ? cancelDiscovery : undefined}
+          ondiscover={() => discover()}
           onsaved={(next) => onsources(next)}
         />
       </Tabs.Content>

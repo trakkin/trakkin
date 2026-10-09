@@ -46,6 +46,7 @@ use crate::{
         connections::inspect_connection,
         connections::start_source_discovery,
         connections::get_source_discovery,
+        connections::cancel_source_discovery,
         mappings::mapping_state,
         mappings::order_mapping_sources,
         mappings::set_mapping_source_enabled,

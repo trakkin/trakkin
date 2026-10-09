@@ -9,6 +9,7 @@ import {
   source,
   sourceId,
   refreshScan,
+  discoveryId,
   discovery,
 } from "$tests/support/api";
 import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
@@ -52,6 +53,8 @@ test("explains failed source discovery during connection setup", async ({ page }
         route,
         {
           ...discovery("failed", true),
+          kind: "sourceDiscovery",
+          sourceId: null,
           error: "Sources could not be discovered. Check the connection and try again.",
         },
         202,
@@ -330,4 +333,43 @@ test("save and scan reports the refresh failure reason for its source", async ({
     "Fixture Catalog: Tracker rate limit requires waiting 60 seconds",
   );
   expect(refreshes).toBe(1);
+});
+
+test("resumes active discovery beside its connection and cancels that task directly", async ({ page }) => {
+  let cancelled = false;
+  let starts = 0;
+  let awaitingCancellation = false;
+  let releasePolling = () => {};
+  const cancellation = new Promise<void>((resolve) => {
+    releasePolling = resolve;
+  });
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const method = route.request().method();
+    if (path === "/api/v1/connections") return json(route, [{ ...connection, sources: [] }]);
+    if (path.endsWith("/inspection")) return json(route, configurationInspection("v1"));
+    if (path.endsWith("/sources")) return json(route, [source]);
+    if (path === `/api/v1/connections/${connectionId}/discovery`) {
+      if (method === "POST") starts += 1;
+      else if (awaitingCancellation && !cancelled) await cancellation;
+      return json(route, discovery(cancelled ? "cancelled" : "running", cancelled));
+    }
+    if (path.endsWith(`/discovery/${discoveryId}/cancellation`)) {
+      cancelled = true;
+      releasePolling();
+      return json(route, discovery("cancelled", true));
+    }
+    return fallback(route);
+  });
+  await page.goto("/integrations/connections");
+  await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
+  await page.getByRole("tab", { name: /^Libraries/ }).click();
+  const sources = page.getByRole("region", { name: "Connection sources" });
+  await expect(sources.getByRole("status")).toHaveText("Discovering sources");
+  awaitingCancellation = true;
+  await sources.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Source discovery was cancelled.");
+  await expect(sources.getByRole("button", { name: "Discover", exact: true })).toBeEnabled();
+  expect(cancelled).toBe(true);
+  expect(starts).toBe(0);
 });

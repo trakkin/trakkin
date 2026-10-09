@@ -151,6 +151,7 @@ export type ConnectionDirectoryResponse = ConnectionResponse & {
 };
 
 export interface ConnectionDiscovery {
+  cancelRequested: boolean;
   connectionId: string;
   createdAt: number;
   error?: string | null;
@@ -945,6 +946,21 @@ export const startSourceDiscovery = async (
   options?: Parameters<typeof generatedFetch>[1],
 ): Promise<ConnectionDiscovery> => {
   return generatedFetch<ConnectionDiscovery>(getStartSourceDiscoveryUrl(connectionId), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getCancelSourceDiscoveryUrl = (connectionId: string, discoveryId: string) => {
+  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/discovery/${encodeURIComponent(String(discoveryId))}/cancellation`;
+};
+
+export const cancelSourceDiscovery = async (
+  connectionId: string,
+  discoveryId: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ConnectionDiscovery> => {
+  return generatedFetch<ConnectionDiscovery>(getCancelSourceDiscoveryUrl(connectionId, discoveryId), {
     ...options,
     method: "POST",
   });

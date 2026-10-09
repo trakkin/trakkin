@@ -35,6 +35,15 @@ pub(super) struct ConnectionPath {
     connection_id: Uuid,
 }
 
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Path)]
+pub(super) struct DiscoveryPath {
+    #[doc = "Connection that owns the discovery job."]
+    connection_id: Uuid,
+    #[doc = "ID returned when discovery started."]
+    discovery_id: Uuid,
+}
+
 pub(super) fn router() -> Router<HttpState> {
     Router::new()
         .route(
@@ -60,6 +69,10 @@ pub(super) fn router() -> Router<HttpState> {
         .route(
             "/api/v1/connections/{connection_id}/discovery",
             post(start_source_discovery).get(get_source_discovery),
+        )
+        .route(
+            "/api/v1/connections/{connection_id}/discovery/{discovery_id}/cancellation",
+            post(cancel_source_discovery),
         )
 }
 
@@ -452,6 +465,37 @@ pub(super) async fn get_source_discovery(
             .application
             .discovery
             .latest(path.connection_id)
+            .await?,
+    ))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/connections/{connection_id}/discovery/{discovery_id}/cancellation",
+    tag = "connections",
+    summary = "Request cancellation of source discovery",
+    description = "A running job may still be stopping when this request returns. Check `terminal` \
+        before starting a replacement.",
+    params(DiscoveryPath),
+    responses(
+        (
+            status = 200,
+            description = "The discovery job after the cancellation request.",
+            body = ConnectionDiscovery
+        ),
+        (status = 400, description = "A path parameter is invalid.", body = ErrorResponse),
+        (status = 404, description = "The connection or discovery job was not found.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn cancel_source_discovery(
+    State(state): State<HttpState>,
+    path: Result<Path<DiscoveryPath>, PathRejection>,
+) -> Result<Json<ConnectionDiscovery>, HttpError> {
+    let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
+    Ok(Json(
+        state
+            .application
+            .discovery
+            .cancel(path.connection_id, path.discovery_id)
             .await?,
     ))
 }

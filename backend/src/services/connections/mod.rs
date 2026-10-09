@@ -97,6 +97,7 @@ pub struct ConnectionDirectoryEntry {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PublishConnectionSnapshot {
     pub connection_id: Uuid,
+    pub discovery_id: Option<Uuid>,
     pub opened: OpenedAdapterConnection,
     pub discovered: DiscoveredAdapterSources,
     pub published_at: OffsetDateTime,

@@ -7,6 +7,7 @@ const discoveryTask: ConnectionDiscovery = {
   id: "discovery",
   connectionId: "connection",
   terminal: false,
+  cancelRequested: false,
   createdAt: 0,
   status: "running",
 };
@@ -25,16 +26,16 @@ test("discovery polls only the task already started by the workflow", async (con
   assert.deepEqual(paths, ["/api/v1/connections/connection/discovery", "/api/v1/connections/connection/sources"]);
 });
 
-test("a failed discovery is reported without listing sources", async (context) => {
+test("discovery preserves failed and cancelled messages without listing sources", async (context) => {
   context.mock.method(globalThis, "fetch", () => assert.fail("Terminal tasks must not fetch"));
-  await assert.rejects(
-    waitForDiscovery(
-      "connection",
-      { ...discoveryTask, terminal: true, status: "failed" },
-      new AbortController().signal,
-    ),
-    { message: "Sources could not be discovered." },
-  );
+  for (const status of ["failed", "cancelled"]) {
+    await assert.rejects(
+      waitForDiscovery("connection", { ...discoveryTask, terminal: true, status }, new AbortController().signal),
+      {
+        message: status === "cancelled" ? "Source discovery was cancelled." : "Sources could not be discovered.",
+      },
+    );
+  }
 });
 
 test("a replaced discovery cannot satisfy a wait for the original task", async (context) => {

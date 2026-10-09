@@ -8,11 +8,11 @@ use trakkin::{
 use uuid::Uuid;
 
 #[tokio::test]
-async fn startup_fails_interrupted_discovery() {
+async fn startup_requeues_interrupted_discovery_and_preserves_cancellation() {
     let directory = tempdir().unwrap();
     let database = DatabaseRuntime::start(directory.path()).await.unwrap();
     let store = ConnectionDiscoveryStore::new(database.pool());
-    let connections = [Uuid::from_u128(1), Uuid::from_u128(2)];
+    let connections = [Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3)];
     for connection in connections {
         sqlx::query(
             "INSERT INTO connections (
@@ -36,14 +36,32 @@ async fn startup_fails_interrupted_discovery() {
             .await
             .unwrap();
     }
-    store.claim().await.unwrap().unwrap();
+    let first = store.claim().await.unwrap().unwrap();
+    let second = store.claim().await.unwrap().unwrap();
+    store.cancel(second.connection_id, second.id).await.unwrap();
     database.shutdown().await.unwrap();
     let host = Host::start(directory.path()).await.unwrap();
-    for connection in connections {
-        let interrupted = host.discovery().latest(connection).await.unwrap().unwrap();
-        assert_eq!(interrupted.status, "failed");
-        assert!(interrupted.error.is_some());
-    }
-    assert!(host.discovery().claim().await.unwrap().is_none());
+    assert_eq!(
+        host.discovery()
+            .latest(first.connection_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        "queued"
+    );
+    assert_eq!(
+        host.discovery()
+            .latest(second.connection_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        "cancelled"
+    );
+    assert_eq!(
+        host.discovery().claim().await.unwrap().unwrap().id,
+        first.id
+    );
     host.shutdown().await.unwrap();
 }

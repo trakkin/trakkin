@@ -262,7 +262,7 @@ impl Host {
 
     async fn from_database(database: DatabaseRuntime) -> Result<Self, HostError> {
         let discovery = ConnectionDiscoveryStore::new(database.pool());
-        if let Err(error) = discovery.fail_interrupted().await {
+        if let Err(error) = discovery.recover().await {
             let _ = database.shutdown().await.inspect_err(|error| {
                 tracing::error!(%error, "database cleanup after startup failure failed");
             });
@@ -294,6 +294,9 @@ impl RunningHost {
             .workers
             .finish(WORKER_SHUTDOWN_GRACE_PERIOD)
             .await;
+        let discovery = self.host.discovery.recover().await.inspect_err(|error| {
+            tracing::error!(%error, "interrupted discoveries could not be requeued");
+        });
         let retirement = self
             .runtime
             .sessions
@@ -305,6 +308,7 @@ impl RunningHost {
         let database = self.host.shutdown().await.inspect_err(|error| {
             tracing::error!(%error, "database shutdown failed");
         });
+        discovery?;
         retirement?;
         database?;
         tracing::info!(worker_count, session_count, "host runtime stopped");
@@ -314,7 +318,7 @@ impl RunningHost {
 
 #[cfg(all(test, feature = "embedded-database"))]
 mod tests {
-    use super::{ConnectionMasterKey, Host, PublicUrl};
+    use super::{ConnectionMasterKey, Host, HostError, PublicUrl};
 
     async fn remove_remote_sources(pool: &sqlx::PgPool) {
         sqlx::query("DELETE FROM mapping_sources WHERE kind = 'git'")
@@ -425,5 +429,33 @@ WHERE connection_id = $1
         .expect("one stalled connection must not prevent another worker from handling a failure");
         assert!(discovery.get(pending).await.unwrap().is_none());
         runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn shutdown_closes_database_even_when_discovery_cleanup_fails() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut host = Host::start(directory.path()).await.unwrap();
+        let pool = host.database.pool();
+        remove_remote_sources(&pool).await;
+        let failing_discovery_pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://localhost/trakkin")
+            .unwrap();
+        failing_discovery_pool.close().await;
+        host.discovery = super::ConnectionDiscoveryStore::new(failing_discovery_pool);
+        let runtime = host
+            .into_runtime(
+                directory.path(),
+                directory.path().join("providers"),
+                ConnectionMasterKey::new([0; 32]),
+                PublicUrl::default(),
+            )
+            .await
+            .unwrap();
+        assert!(!pool.is_closed());
+        assert!(matches!(
+            runtime.shutdown().await,
+            Err(HostError::Discovery(_))
+        ));
+        assert!(pool.is_closed());
     }
 }

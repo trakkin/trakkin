@@ -25,6 +25,12 @@ export async function waitForDiscovery(
     },
     { signal, interval: 250, finished: (task) => task.terminal },
   );
-  if (discovery.status !== "succeeded") throw new Error(discovery.error ?? "Sources could not be discovered.");
+  if (discovery.status !== "succeeded") {
+    throw new Error(
+      discovery.status === "cancelled"
+        ? "Source discovery was cancelled."
+        : (discovery.error ?? "Sources could not be discovered."),
+    );
+  }
   return Api.listConnectionSources(connectionId, { signal });
 }

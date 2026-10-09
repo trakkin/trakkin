@@ -109,20 +109,24 @@ CREATE TABLE connection_discoveries (
         status IN (
             'queued',
             'running',
+            'cancelling',
             'succeeded',
-            'failed'
+            'failed',
+            'cancelled'
         )
     ),
     terminal BOOLEAN GENERATED ALWAYS AS (
-        status IN ('succeeded', 'failed')
+        status IN ('succeeded', 'failed', 'cancelled')
     ) STORED,
+    cancel_requested BOOLEAN NOT NULL DEFAULT FALSE,
     error TEXT,
     request_id UUID,
     created_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
     started_at TIMESTAMPTZ,
     finished_at TIMESTAMPTZ,
     CHECK (
-        (status IN ('succeeded', 'failed')) = (finished_at IS NOT NULL)
+        (status IN ('succeeded', 'failed', 'cancelled'))
+        = (finished_at IS NOT NULL)
     ),
     CHECK (status <> 'failed' OR error IS NOT NULL)
 );

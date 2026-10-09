@@ -9,7 +9,10 @@ use super::{
 use crate::{
     adapters::{
         contract::{AdapterCallError, AdapterLauncher, AdapterSession, LaunchAdapter},
-        sessions::{ConnectionTransition, ProcessSessionRegistry, SessionAdmissionError},
+        sessions::{
+            ConnectionSessionRetirementError, ConnectionTransition, ProcessSessionRegistry,
+            SessionAdmissionError,
+        },
     },
     error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
     storage::connections::{ConnectionPersistenceError, PostgresConnectionRepository},
@@ -26,6 +29,7 @@ pub(crate) enum ConnectionCoordinatorError<AdapterError> {
     ConnectionNotFound,
     AdapterIdentityMismatch,
     Admission(SessionAdmissionError),
+    Retirement(ConnectionSessionRetirementError),
     AdapterNotReady(AdapterCallError),
     Rejected(AdapterCallError),
     ConcurrentSession,
@@ -150,6 +154,7 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
                 self.repository
                     .publish_connection_snapshot(PublishConnectionSnapshot {
                         connection_id,
+                        discovery_id: Some(command.discovery_id),
                         opened,
                         discovered,
                         published_at: command.opened_at,
@@ -187,6 +192,17 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
                 .await;
         }
         result
+    }
+
+    pub(crate) async fn stop(
+        &self,
+        transition: &ConnectionTransition<'_, L::Session>,
+        stopped_at: OffsetDateTime,
+    ) -> Result<(), ConnectionCoordinatorError<L::Error>> {
+        let retirement = transition.retire().await;
+        self.mark_unavailable(transition.connection, stopped_at)
+            .await?;
+        retirement.map_err(ConnectionCoordinatorError::Retirement)
     }
 
     async fn mark_unavailable(
@@ -314,6 +330,7 @@ where
                 "connection already has an active operation",
             ),
             Self::Admission(error) => error.into_application_error(),
+            Self::Retirement(error) => error.into_application_error(),
             Self::Repository(error) => error.into_application_error(),
             Self::Adapter(error) => error.into_application_error(),
             Self::AdapterIdentityMismatch => {
