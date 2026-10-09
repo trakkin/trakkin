@@ -2297,6 +2297,10 @@ name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
+dependencies = [
+ "serde",
+ "serde_core",
+]
 
 [[package]]
 name = "serde"
@@ -2944,6 +2948,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "futures-util",
  "libc",
  "pin-project-lite",
  "tokio",
@@ -3307,16 +3312,19 @@ dependencies = [
 name = "trakkin-provider-sdk"
 version = "0.0.0"
 dependencies = [
+ "getrandom 0.4.3",
  "hex",
  "prost",
  "prost-types",
  "protoc-bin-vendored",
+ "semver",
  "serde",
  "serde_json",
  "thiserror",
  "time",
  "tokio",
  "tokio-stream",
+ "tokio-util",
  "tonic",
  "tonic-prost",
  "tonic-prost-build",

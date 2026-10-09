@@ -8,14 +8,16 @@ use tokio::{
 };
 use trakkin_provider_sdk::{
     BOOTSTRAP_VERSION, LaunchRequest, LaunchToken, MAXIMUM_BOOTSTRAP_MESSAGE_BYTES,
-    control::Client as ControlClient, library::Client as LibraryClient, parse_ready_message,
+    control::{Client as ControlClient, ClientError},
+    library::Client as LibraryClient,
+    parse_ready_message,
 };
 
 use super::{
     AdapterProcessError,
     transport::{self, ProviderChannel},
 };
-use crate::adapters::contract::LaunchAdapter;
+use crate::adapters::contract::{AdapterIdentity, AdapterRetirement, LaunchAdapter};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(5);
 const RPC_TIMEOUT: Duration = Duration::from_secs(5);
@@ -26,9 +28,8 @@ pub(super) struct ProviderProcess {
     child: Child,
     control: ControlClient<ProviderChannel>,
     library: LibraryClient<ProviderChannel>,
-    provider_id: String,
-    process_instance_id: String,
-    stderr_task: ProviderStderrTask,
+    identity: AdapterIdentity,
+    stderr_task: Option<ProviderStderrTask>,
 }
 
 struct ProviderStderrTask(JoinHandle<()>);
@@ -87,8 +88,8 @@ impl ProviderProcess {
             command.provider_id.clone(),
             launch.process_instance_id.clone(),
         )));
-        let initialized = initialize_child(&mut child, &launch, &command.provider_id).await;
-        let (control, library) = match initialized {
+        let initialized = initialize_child(&mut child, &launch, command.provider_id).await;
+        let (control, library, identity) = match initialized {
             Ok(initialized) => initialized,
             Err(error) => {
                 tracing::warn!(
@@ -109,10 +110,13 @@ impl ProviderProcess {
             child,
             control,
             library,
-            provider_id: command.provider_id,
-            process_instance_id: launch.process_instance_id,
-            stderr_task,
+            identity,
+            stderr_task: Some(stderr_task),
         })
+    }
+
+    pub(super) fn identity(&self) -> &AdapterIdentity {
+        &self.identity
     }
 
     pub(super) fn client(&mut self) -> &mut ControlClient<ProviderChannel> {
@@ -127,20 +131,84 @@ impl ProviderProcess {
         self.library.clone()
     }
 
+    async fn force_stop(&mut self) -> Result<(), AdapterProcessError> {
+        let stopped = force_stop(&mut self.child, SHUTDOWN_TIMEOUT).await;
+        self.finish_stderr().await;
+        stopped
+    }
+
     #[tracing::instrument(
         name = "provider.retire",
         skip_all,
         fields(
-            provider.id = %self.provider_id,
-            process.instance.id = %self.process_instance_id
+            provider.id = %self.identity.provider_id,
+            process.instance.id = %self.identity.process_instance_id
         )
     )]
-    pub(super) async fn retire(mut self) -> Result<(), AdapterProcessError> {
-        let stopped = force_stop(&mut self.child, SHUTDOWN_TIMEOUT).await;
-        self.stderr_task.finish(SHUTDOWN_TIMEOUT).await;
-        stopped?;
-        tracing::info!("provider retired");
-        Ok(())
+    pub(super) async fn retire(mut self) -> Result<AdapterRetirement, AdapterProcessError> {
+        let shutdown = self
+            .control
+            .shutdown(None)
+            .await
+            .map_err(|error| AdapterProcessError::control("Shutdown", error));
+        match shutdown {
+            Ok(_) => {
+                let retirement = match timeout(SHUTDOWN_TIMEOUT, self.child.wait()).await {
+                    Ok(Ok(status)) if status.success() => {
+                        tracing::info!(retirement.mode = "graceful", "provider retired");
+                        Ok(AdapterRetirement::Graceful)
+                    }
+                    Ok(Ok(status)) => {
+                        tracing::warn!(
+                            retirement.mode = "unexpected_exit",
+                            process.exit_code = status.code(),
+                            "provider retirement failed"
+                        );
+                        Err(AdapterProcessError::UnexpectedExit(status.code()))
+                    }
+                    Ok(Err(error)) => {
+                        let _ = self.force_stop().await;
+                        tracing::warn!(
+                            retirement.mode = "wait_failed",
+                            error.message = %error,
+                            "provider retirement failed"
+                        );
+                        Err(error.into())
+                    }
+                    Err(_) => {
+                        self.force_stop().await?;
+                        tracing::warn!(
+                            retirement.mode = "forced",
+                            retirement.reason = "exit_timeout",
+                            "provider was forcefully retired"
+                        );
+                        Ok(AdapterRetirement::Forced)
+                    }
+                };
+                self.finish_stderr().await;
+                retirement
+            }
+            Err(error) => {
+                let reason = if matches!(error, AdapterProcessError::RpcTimeout(_)) {
+                    "rpc_timeout"
+                } else {
+                    "rpc_failed"
+                };
+                self.force_stop().await?;
+                tracing::warn!(
+                    retirement.mode = "forced",
+                    retirement.reason = reason,
+                    "provider was forcefully retired"
+                );
+                Ok(AdapterRetirement::Forced)
+            }
+        }
+    }
+
+    async fn finish_stderr(&mut self) {
+        if let Some(task) = self.stderr_task.take() {
+            task.finish(SHUTDOWN_TIMEOUT).await;
+        }
     }
 }
 
@@ -156,11 +224,12 @@ pub(super) fn validate_process_instance_id(
 async fn initialize_child(
     child: &mut Child,
     launch: &LaunchRequest,
-    provider_id: &str,
+    provider_id: String,
 ) -> Result<
     (
         ControlClient<ProviderChannel>,
         LibraryClient<ProviderChannel>,
+        AdapterIdentity,
     ),
     AdapterProcessError,
 > {
@@ -194,17 +263,33 @@ async fn initialize_child(
     let channel = transport::connect(
         address,
         RPC_TIMEOUT,
-        provider_id,
+        &provider_id,
         &launch.process_instance_id,
     )
     .await?;
     let token = LaunchToken::new(&launch.launch_token)
         .map_err(|_| AdapterProcessError::InvalidLaunchToken)?;
-    let control = ControlClient::new(channel.clone(), token.clone(), RPC_TIMEOUT)
+    let mut control = ControlClient::new(channel.clone(), token.clone(), RPC_TIMEOUT)
         .map_err(|_| AdapterProcessError::InvalidControlConfiguration)?;
     let library = LibraryClient::new(channel, token, RPC_TIMEOUT)
         .with_budgets(Duration::from_secs(20), Duration::from_secs(30));
-    Ok((control, library))
+    let handshake = control
+        .handshake(&launch.process_instance_id)
+        .await
+        .map_err(|error| match error {
+            ClientError::Request(_) | ClientError::Response(_) => {
+                AdapterProcessError::InvalidHandshake
+            }
+            error => AdapterProcessError::control("Handshake", error),
+        })?;
+    Ok((
+        control,
+        library,
+        AdapterIdentity {
+            provider_id,
+            process_instance_id: handshake.process_instance_id,
+        },
+    ))
 }
 
 fn spawn_child(executable: &Path) -> Result<Child, AdapterProcessError> {
@@ -311,7 +396,6 @@ mod tests {
 
     use tonic::transport::Channel;
     use tracing_subscriber::fmt::MakeWriter;
-    use trakkin_provider_sdk::control::ClientError;
 
     use super::{super::transport::instrument_channel, *};
 
@@ -364,7 +448,7 @@ mod tests {
             .with_writer(output.clone())
             .finish();
         let router = Router::new().route(
-            "/trakkin.control.v1.ControlService/DescribeConnection",
+            "/trakkin.control.v1.ControlService/Health",
             post(|| async {
                 let mut trailers = axum::http::HeaderMap::new();
                 trailers.insert("grpc-status", "14".parse().unwrap());
@@ -391,7 +475,7 @@ mod tests {
                 Duration::from_secs(2),
             ).unwrap();
             assert!(matches!(
-                client.describe_connection().await,
+                client.health().await,
                 Err(ClientError::Transport(status))
                     if status.code() == tonic::Code::Unavailable && status.message() == "upstream unavailable"
             ));
@@ -449,7 +533,7 @@ mod tests {
         use axum::{Router, routing::post};
 
         let router = Router::new().route(
-            "/trakkin.control.v1.ControlService/DescribeConnection",
+            "/trakkin.control.v1.ControlService/Health",
             post(std::future::pending::<()>),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -466,12 +550,9 @@ mod tests {
             Duration::from_millis(100),
         )
         .unwrap();
-        let error = AdapterProcessError::control(
-            "DescribeConnection",
-            control.describe_connection().await.unwrap_err(),
-        );
+        let error = AdapterProcessError::control("Health", control.health().await.unwrap_err());
         assert!(
-            matches!(error, AdapterProcessError::RpcTimeout("DescribeConnection")),
+            matches!(error, AdapterProcessError::RpcTimeout("Health")),
             "{error:?}"
         );
         server.abort();

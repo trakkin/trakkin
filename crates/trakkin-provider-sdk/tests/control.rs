@@ -2,7 +2,7 @@ use std::{
     future::pending,
     io::{self, Write},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
@@ -24,12 +24,14 @@ use trakkin_provider_sdk::{
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);
+const INSTANCE: &str = "control-fixture";
 
 #[derive(Default)]
 struct State {
     validate_calls: AtomicUsize,
     started: Notify,
     cancelled: Notify,
+    grace_period: Mutex<Option<Duration>>,
 }
 
 struct NotifyOnDrop<'a>(&'a Notify);
@@ -135,6 +137,13 @@ fn failure() -> Failure {
 
 #[control::async_trait]
 impl ProviderControl for Fixture {
+    const PROVIDER_ID: &'static str = "fixture";
+    const PROVIDER_VERSION: &'static str = "0.0.0";
+
+    async fn health(&self) -> Health {
+        Health::Degraded(failure())
+    }
+
     async fn validate_connection(
         &self,
         configuration: ConnectionConfiguration,
@@ -180,6 +189,10 @@ impl ProviderControl for Fixture {
             }],
         })
     }
+
+    async fn shutdown(&self, grace_period: Option<Duration>) {
+        *self.0.grace_period.lock().unwrap() = grace_period;
+    }
 }
 
 impl Write for ReadyWriter {
@@ -201,7 +214,7 @@ impl Running {
     async fn start() -> Self {
         let launch = LaunchRequest {
             bootstrap_version: BOOTSTRAP_VERSION,
-            process_instance_id: "control-fixture".into(),
+            process_instance_id: INSTANCE.into(),
             bind_address: "127.0.0.1:0".into(),
             launch_token: "fixture-token".into(),
         };
@@ -261,8 +274,16 @@ impl Drop for Running {
 
 #[tokio::test]
 async fn provider_control_shares_bootstrap_and_typed_boundaries() {
-    let running = Running::start().await;
+    let mut running = Running::start().await;
     let mut client = running.client();
+    let handshake = client.handshake(INSTANCE).await.unwrap();
+    assert_eq!(handshake.provider_id, Fixture::PROVIDER_ID);
+    assert_eq!(handshake.provider_version, Fixture::PROVIDER_VERSION);
+    let wrong_instance = client.handshake("wrong").await;
+    assert!(matches!(
+        wrong_instance,
+        Err(ClientError::Transport(error)) if error.code() == Code::FailedPrecondition
+    ));
     let mut unauthorized = Client::new(
         running.channel.clone(),
         LaunchToken::new("wrong-token").unwrap(),
@@ -270,8 +291,9 @@ async fn provider_control_shares_bootstrap_and_typed_boundaries() {
     )
     .unwrap();
     assert!(
-        matches!(unauthorized.describe_connection().await, Err(ClientError::Transport(error)) if error.code() == Code::Unauthenticated)
+        matches!(unauthorized.health().await, Err(ClientError::Transport(error)) if error.code() == Code::Unauthenticated)
     );
+    assert_eq!(client.health().await.unwrap(), Health::Degraded(failure()));
 
     let rejected = client.validate_connection(configuration("limited")).await;
     assert!(matches!(rejected, Err(ClientError::Provider(found)) if found == failure()));
@@ -287,6 +309,17 @@ async fn provider_control_shares_bootstrap_and_typed_boundaries() {
             .await
             .unwrap(),
         failure().field_problems
+    );
+
+    client.shutdown(Some(Duration::new(2, 7))).await.unwrap();
+    tokio::time::timeout(TIMEOUT, &mut running.task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        *running.state.grace_period.lock().unwrap(),
+        Some(Duration::new(2, 7))
     );
 }
 

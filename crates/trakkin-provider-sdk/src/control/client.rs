@@ -10,7 +10,7 @@ use tonic::{
 use super::{
     ControlResult, Failure, codec::*, model::*, validation, validation::ValidationError, wire,
 };
-use crate::LaunchToken;
+use crate::{LaunchToken, PROTOCOL_VERSION};
 use wire::control_service_client::ControlServiceClient;
 
 #[derive(Debug, thiserror::Error)]
@@ -93,6 +93,41 @@ where
         Ok(request)
     }
 
+    pub async fn handshake(&mut self, process_instance_id: &str) -> Result<Handshake, ClientError> {
+        validation::non_empty_text(process_instance_id, "process instance ID")
+            .map_err(ClientError::Request)?;
+        let response = call!(
+            self,
+            handshake,
+            wire::HandshakeRequest {
+                process_instance_id: process_instance_id.into(),
+                protocol_version: PROTOCOL_VERSION.to_string(),
+            }
+        );
+        let protocol_version = validation::protocol_version(&response.protocol_version)
+            .map_err(ClientError::Response)?;
+        if response.process_instance_id != process_instance_id {
+            return Err(ClientError::Response(ValidationError::Invalid(
+                "handshake process instance ID",
+            )));
+        }
+        validation::non_empty_text(&response.provider_id, "provider ID")
+            .map_err(ClientError::Response)?;
+        validation::non_empty_text(&response.provider_version, "provider version")
+            .map_err(ClientError::Response)?;
+        Ok(Handshake {
+            provider_id: response.provider_id,
+            provider_version: response.provider_version,
+            process_instance_id: response.process_instance_id,
+            protocol_version,
+        })
+    }
+
+    pub async fn health(&mut self) -> Result<Health, ClientError> {
+        let response = call!(self, health, wire::HealthRequest {});
+        decode_health(response).map_err(ClientError::Response)
+    }
+
     pub async fn describe_connection(&mut self) -> Result<Vec<ConfigurationField>, ClientError> {
         let response = call!(
             self,
@@ -164,6 +199,15 @@ where
             result.validate_accounts(account_keys)?;
             Ok(result)
         }))
+    }
+
+    pub async fn shutdown(&mut self, grace_period: Option<Duration>) -> Result<(), ClientError> {
+        let grace_period = grace_period
+            .map(|value| encode_duration(value, "shutdown grace period"))
+            .transpose()
+            .map_err(ClientError::Request)?;
+        call!(self, shutdown, wire::ShutdownRequest { grace_period });
+        Ok(())
     }
 }
 

@@ -1,9 +1,13 @@
-use trakkin_provider_sdk::control::{ClientError, model::Key};
+use trakkin_provider_sdk::control::{
+    ClientError,
+    model::{Health, Key},
+};
 
 use super::{AdapterProcessError, process::ProviderProcess};
 use crate::adapters::contract::{
     AdapterConfiguration, AdapterConnectionDescription, AdapterConnectionValidation,
-    AdapterOperationResult, AdapterSession, DiscoveredAdapterSources, OpenedAdapterConnection,
+    AdapterIdentity, AdapterOperationResult, AdapterRetirement, AdapterSession,
+    DiscoveredAdapterSources, OpenedAdapterConnection,
 };
 
 pub struct AdapterProcess {
@@ -40,6 +44,18 @@ impl AdapterProcess {
 
 impl AdapterSession for AdapterProcess {
     type Error = AdapterProcessError;
+
+    fn identity(&self) -> &AdapterIdentity {
+        self.process.identity()
+    }
+
+    async fn health(&mut self) -> Result<Health, Self::Error> {
+        self.process
+            .client()
+            .health()
+            .await
+            .map_err(|error| AdapterProcessError::control("Health", error))
+    }
 
     fn describe_connection(
         &self,
@@ -97,7 +113,7 @@ impl AdapterSession for AdapterProcess {
         )
     }
 
-    async fn retire(self) -> Result<(), Self::Error> {
+    async fn retire(self) -> Result<AdapterRetirement, Self::Error> {
         self.process.retire().await
     }
 }

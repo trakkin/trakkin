@@ -1,22 +1,37 @@
 use std::sync::Arc;
 
 use prost::Message;
+use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status};
 
 use super::{
     ControlResult, ProviderControl, async_trait, codec::*, model::ConnectionConfiguration,
     validation, validation::ValidationError, wire,
 };
-use crate::codec::Wire;
+use crate::{PROTOCOL_VERSION, codec::Wire};
 use wire::control_service_server::ControlService;
 
 pub struct Service<T> {
     provider: Arc<T>,
+    process_instance_id: String,
+    shutdown: CancellationToken,
 }
 
 impl<T> Service<T> {
-    pub fn new(provider: Arc<T>) -> Self {
-        Self { provider }
+    pub fn new(provider: Arc<T>, process_instance_id: impl Into<String>) -> Self {
+        Self::with_shutdown(provider, process_instance_id, CancellationToken::new())
+    }
+
+    pub(crate) fn with_shutdown(
+        provider: Arc<T>,
+        process_instance_id: impl Into<String>,
+        shutdown: CancellationToken,
+    ) -> Self {
+        Self {
+            provider,
+            process_instance_id: process_instance_id.into(),
+            shutdown,
+        }
     }
 }
 
@@ -57,6 +72,36 @@ fn respond<R: Outcome, T>(
 
 #[async_trait]
 impl<T: ProviderControl> ControlService for Service<T> {
+    async fn handshake(
+        &self,
+        envelope: Request<wire::HandshakeRequest>,
+    ) -> Result<Response<wire::HandshakeResponse>, Status> {
+        let request = request(envelope)?;
+        if request.process_instance_id != self.process_instance_id {
+            return Err(Status::failed_precondition("bootstrap instance mismatch"));
+        }
+        validation::protocol_version(&request.protocol_version)
+            .map_err(|error| Status::failed_precondition(error.to_string()))?;
+        validation::non_empty_text(T::PROVIDER_ID, "provider ID").map_err(response_error)?;
+        validation::non_empty_text(T::PROVIDER_VERSION, "provider version")
+            .map_err(response_error)?;
+        Ok(Response::new(wire::HandshakeResponse {
+            provider_id: T::PROVIDER_ID.into(),
+            provider_version: T::PROVIDER_VERSION.into(),
+            process_instance_id: self.process_instance_id.clone(),
+            protocol_version: PROTOCOL_VERSION.to_string(),
+        }))
+    }
+
+    async fn health(
+        &self,
+        _: Request<wire::HealthRequest>,
+    ) -> Result<Response<wire::HealthResponse>, Status> {
+        encode_health(self.provider.health().await)
+            .map(Response::new)
+            .map_err(response_error)
+    }
+
     async fn describe_connection(
         &self,
         _: Request<wire::DescribeConnectionRequest>,
@@ -105,5 +150,21 @@ impl<T: ProviderControl> ControlService for Service<T> {
         respond(self.provider.discover_sources().await, |value| {
             checked(value.into_wire(), validation::discover_sources_result)
         })
+    }
+
+    async fn shutdown(
+        &self,
+        envelope: Request<wire::ShutdownRequest>,
+    ) -> Result<Response<wire::ShutdownResponse>, Status> {
+        let request = request(envelope)?;
+        let grace_period = request
+            .grace_period
+            .as_ref()
+            .map(|period| decode_duration(period, "shutdown grace period"))
+            .transpose()
+            .map_err(request_error)?;
+        self.shutdown.cancel();
+        self.provider.shutdown(grace_period).await;
+        Ok(Response::new(wire::ShutdownResponse {}))
     }
 }

@@ -35,6 +35,18 @@ pub struct LaunchAdapter {
     pub process_instance_id: String,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdapterIdentity {
+    pub provider_id: String,
+    pub process_instance_id: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AdapterRetirement {
+    Graceful,
+    Forced,
+}
+
 #[trait_variant::make(Send)]
 pub trait AdapterLauncher: Sync {
     type Session: AdapterSession<Error = Self::Error>;
@@ -46,6 +58,10 @@ pub trait AdapterLauncher: Sync {
 #[trait_variant::make(Send)]
 pub trait AdapterSession {
     type Error;
+
+    fn identity(&self) -> &AdapterIdentity;
+
+    async fn health(&mut self) -> Result<model::Health, Self::Error>;
 
     fn describe_connection(
         &self,
@@ -65,7 +81,7 @@ pub trait AdapterSession {
         &mut self,
     ) -> Result<AdapterOperationResult<DiscoveredAdapterSources>, Self::Error>;
 
-    async fn retire(self) -> Result<(), Self::Error>
+    async fn retire(self) -> Result<AdapterRetirement, Self::Error>
     where
         Self: Sized;
 }

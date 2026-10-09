@@ -6,9 +6,12 @@ pub mod control;
 pub mod http;
 pub mod library;
 pub mod runtime;
+#[cfg(feature = "testing")]
+pub mod testing;
 pub mod wire;
 
 pub use prost_types::{Duration, Timestamp};
+pub use semver::Version;
 pub use trakkin_identifiers::{Namespace, NativeRef};
 
 pub use bootstrap::{
@@ -22,3 +25,5 @@ pub use runtime::{
     serve_provider,
 };
 pub use wire::FILE_DESCRIPTOR_SET;
+
+pub const PROTOCOL_VERSION: Version = Version::new(1, 0, 0);

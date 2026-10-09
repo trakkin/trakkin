@@ -1,11 +1,14 @@
+#[cfg(feature = "embedded-database")]
 #[path = "process_conformance/connections.rs"]
 mod connections;
 
 use std::{io, time::Duration};
 
+use tokio::process::Command;
 use trakkin_provider_sdk::{
     control::{self, ControlResult, ProviderControl, model},
     library, read_launch_request, serve_provider,
+    testing::Provider,
 };
 
 const PROVIDER: &str = "dev.trakkin.process-test";
@@ -15,8 +18,29 @@ struct Fixture {
     secrets: std::sync::OnceLock<Vec<model::SecretValue>>,
 }
 
+fn rate_limit() -> library::Failure {
+    let mut failure = library::Failure::coded(
+        library::FailureKind::RateLimited,
+        "fixture_budget",
+        "The fixture request budget is exhausted",
+    )
+    .with_retry_after(Duration::new(4, 123));
+    failure
+        .field_problems
+        .push(trakkin_provider_sdk::common::FieldProblem {
+            path: "source".into(),
+            code: "slow_down".into(),
+            message: "This library is temporarily rate limited".into(),
+        });
+    failure
+}
+
 #[tonic::async_trait]
 impl library::LibraryProvider for Fixture {
+    async fn describe(&self, _: library::Key) -> library::Result<library::Profile> {
+        Err(rate_limit())
+    }
+
     async fn list_items(
         &self,
         source: library::Key,
@@ -47,6 +71,9 @@ impl library::LibraryProvider for Fixture {
 
 #[control::async_trait]
 impl ProviderControl for Fixture {
+    const PROVIDER_ID: &'static str = PROVIDER;
+    const PROVIDER_VERSION: &'static str = env!("CARGO_PKG_VERSION");
+
     async fn validate_connection(
         &self,
         _: model::ConnectionConfiguration,
@@ -98,8 +125,50 @@ async fn main() {
             .await
             .expect("fixture server");
     } else {
+        tokio::time::timeout(Duration::from_secs(30), exercise_process())
+            .await
+            .expect("process conformance timed out");
+        #[cfg(feature = "embedded-database")]
         tokio::time::timeout(Duration::from_secs(30), connections::exercise_connection())
             .await
             .expect("connection conformance timed out");
     }
+}
+
+async fn exercise_process() {
+    let mut provider = Provider::launch(
+        Command::new(std::env::current_exe().unwrap()).arg("--provider"),
+        PROVIDER,
+    )
+    .await
+    .unwrap();
+    let control = &mut provider.control;
+    let opened = control
+        .open_connection(model::ConnectionConfiguration::default())
+        .await
+        .unwrap();
+    let discovered = control
+        .discover_sources(&[opened.accounts[0].key.clone()])
+        .await
+        .unwrap();
+    assert_eq!(
+        discovered.sources[0].key,
+        model::Key::new("fixture", "library")
+    );
+
+    let library = &mut provider.library;
+    let source = library::Key::new("fixture", "library");
+    assert!(matches!(
+        library.describe(source.clone(), "describe").await,
+        Err(library::ClientError::Provider(failure)) if failure == rate_limit()
+    ));
+    let page = library.list_items(source, "list", None, 1).await.unwrap();
+    assert!(page.complete);
+    assert_eq!(
+        page.items[0].addresses,
+        [library::ContentAddress::reference(
+            "bindery.example://Shelf / Opaque edition"
+        )]
+    );
+    provider.shutdown().await.unwrap();
 }

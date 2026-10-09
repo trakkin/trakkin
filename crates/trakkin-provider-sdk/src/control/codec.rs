@@ -1,7 +1,14 @@
+use std::time::Duration;
+
 use prost::Message;
 
-use super::{ControlResult, Failure, common_wire, validation::ValidationError, wire};
-use crate::codec::Wire;
+use super::{
+    ControlResult, Failure, common_wire,
+    model::Health,
+    validation::ValidationError,
+    wire::{self, HealthStatus},
+};
+use crate::{codec::Wire, common::time};
 
 pub(super) const MAXIMUM_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
 
@@ -107,10 +114,56 @@ pub(super) fn checked<T>(
     Ok(value)
 }
 
+pub(super) fn decode_duration(
+    value: &prost_types::Duration,
+    field: &'static str,
+) -> Result<Duration, ValidationError> {
+    time::nonnegative_duration(value).ok_or(ValidationError::Invalid(field))
+}
+
+pub(super) fn encode_duration(
+    value: Duration,
+    field: &'static str,
+) -> Result<prost_types::Duration, ValidationError> {
+    if value.as_secs() > time::MAX_DURATION_SECONDS {
+        return Err(ValidationError::Invalid(field));
+    }
+    Ok(prost_types::Duration {
+        seconds: value.as_secs() as i64,
+        nanos: value.subsec_nanos() as i32,
+    })
+}
+
+pub(super) fn encode_health(value: Health) -> Result<wire::HealthResponse, ValidationError> {
+    let (status, error) = match value {
+        Health::Ready => (HealthStatus::Ready, None),
+        Health::Degraded(failure) => (HealthStatus::Degraded, Some(encode_failure(failure)?)),
+        Health::NotReady(failure) => (HealthStatus::NotReady, Some(encode_failure(failure)?)),
+    };
+    Ok(wire::HealthResponse {
+        status: status as i32,
+        failure: error,
+    })
+}
+
+pub(super) fn decode_health(value: wire::HealthResponse) -> Result<Health, ValidationError> {
+    let Ok(status) = HealthStatus::try_from(value.status) else {
+        return Ok(Health::NotReady(Failure::unsupported()));
+    };
+    match (status, value.failure) {
+        (HealthStatus::Ready, None) => Ok(Health::Ready),
+        (HealthStatus::Ready, Some(_)) => Err(ValidationError::ErrorWithPayload),
+        (HealthStatus::Degraded, Some(failure)) => Ok(Health::Degraded(decode_failure(failure)?)),
+        (HealthStatus::NotReady, Some(failure)) => Ok(Health::NotReady(decode_failure(failure)?)),
+        (HealthStatus::Degraded | HealthStatus::NotReady, None) => {
+            Err(ValidationError::Missing("health error"))
+        }
+        (HealthStatus::Unspecified, _) => Err(ValidationError::Invalid("health status")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
     use crate::common::{FailureKind, FieldProblem};
 

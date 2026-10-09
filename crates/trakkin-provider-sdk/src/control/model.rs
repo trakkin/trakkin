@@ -1,7 +1,9 @@
 pub use crate::common::{FailureKind, FieldProblem, Key, ScalarValue};
 pub use wire::Term;
 
-use super::{validation::ValidationError, wire};
+use semver::Version;
+
+use super::{Failure, validation::ValidationError, wire};
 
 crate::codec::identity!(Term);
 
@@ -105,6 +107,21 @@ record! {
     DiscoverSourcesResult {
         sources: Vec<SourceSnapshot> => many,
     }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Health {
+    Ready,
+    Degraded(Failure),
+    NotReady(Failure),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Handshake {
+    pub provider_id: String,
+    pub provider_version: String,
+    pub process_instance_id: String,
+    pub protocol_version: Version,
 }
 
 impl ConfigurationField {

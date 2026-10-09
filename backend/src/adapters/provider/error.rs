@@ -42,6 +42,8 @@ pub enum AdapterProcessError {
     InvalidControlConfiguration,
     #[error("adapter control request {0} failed validation")]
     InvalidControlRequest(&'static str),
+    #[error("adapter handshake failed validation")]
+    InvalidHandshake,
     #[error("adapter could not be killed and reaped before the deadline")]
     ShutdownTimeout,
     #[error("adapter response failed validation: {0}")]
@@ -50,6 +52,8 @@ pub enum AdapterProcessError {
     Adapter(#[source] Box<AdapterCallError>),
     #[error("adapter connection is not open")]
     ConnectionNotOpen,
+    #[error("adapter exited unsuccessfully with status {0:?}")]
+    UnexpectedExit(Option<i32>),
 }
 
 impl AdapterProcessError {
@@ -120,12 +124,12 @@ mod tests {
     fn local_deadline_is_distinct_from_peer_cancellation() {
         let local = tonic::Status::from_error(Box::new(tonic::TimeoutExpired(())));
         assert!(matches!(
-            AdapterProcessError::control("OpenConnection", ClientError::Transport(local)),
-            AdapterProcessError::RpcTimeout("OpenConnection")
+            AdapterProcessError::control("Health", ClientError::Transport(local)),
+            AdapterProcessError::RpcTimeout("Health")
         ));
         let cancelled = tonic::Status::cancelled("Timeout expired");
         assert!(matches!(
-            AdapterProcessError::control("OpenConnection", ClientError::Transport(cancelled)),
+            AdapterProcessError::control("Health", ClientError::Transport(cancelled)),
             AdapterProcessError::Rpc(status) if status.code() == tonic::Code::Cancelled
         ));
     }

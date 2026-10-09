@@ -1,7 +1,12 @@
 use std::collections::HashSet;
 
+use semver::Version;
+
 use super::{common_wire, wire::*};
-use crate::wire::trakkin::common::v1::{Key, Scalar, scalar};
+use crate::{
+    PROTOCOL_VERSION,
+    wire::trakkin::common::v1::{Key, Scalar, scalar},
+};
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ValidationError {
@@ -11,10 +16,19 @@ pub enum ValidationError {
     Empty(&'static str),
     #[error("{0} is invalid")]
     Invalid(&'static str),
+    #[error("provider error response contains successful payload data")]
+    ErrorWithPayload,
     #[error("duplicate {0}")]
     Duplicate(&'static str),
     #[error("source refers to an account not returned by the open connection")]
     UnknownAccount,
+}
+
+pub(super) fn protocol_version(value: &str) -> Result<Version, ValidationError> {
+    Version::parse(value)
+        .ok()
+        .filter(|version| version.major == PROTOCOL_VERSION.major)
+        .ok_or(ValidationError::Invalid("provider protocol version"))
 }
 
 pub(super) fn key(key: &Key, field: &'static str) -> Result<(), ValidationError> {
@@ -198,5 +212,20 @@ pub(super) fn non_empty_text(value: &str, field: &'static str) -> Result<(), Val
         Err(ValidationError::Invalid(field))
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peers_only_need_to_share_a_major_protocol_version() {
+        for version in ["1.0.0", "1.7.0"] {
+            assert_eq!(protocol_version(version).unwrap().to_string(), version);
+        }
+        for version in ["", "1", "2.0.0"] {
+            assert!(protocol_version(version).is_err(), "{version}");
+        }
     }
 }

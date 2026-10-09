@@ -1,4 +1,5 @@
 use time::OffsetDateTime;
+use trakkin_provider_sdk::control::model::Health;
 use uuid::Uuid;
 
 use super::{
@@ -23,7 +24,9 @@ pub struct ConnectionCoordinator<L: AdapterLauncher> {
 #[derive(Debug)]
 pub(crate) enum ConnectionCoordinatorError<AdapterError> {
     ConnectionNotFound,
+    AdapterIdentityMismatch,
     Admission(SessionAdmissionError),
+    AdapterNotReady(AdapterCallError),
     Rejected(AdapterCallError),
     ConcurrentSession,
     Repository(ConnectionPersistenceError),
@@ -34,7 +37,8 @@ pub(super) fn discovery_failure_message<AdapterError>(
     error: ConnectionCoordinatorError<AdapterError>,
 ) -> String {
     match error {
-        ConnectionCoordinatorError::Rejected(error) => error.message,
+        ConnectionCoordinatorError::Rejected(error)
+        | ConnectionCoordinatorError::AdapterNotReady(error) => error.message,
         _ => "Sources could not be discovered. Check the connection and try again.".to_owned(),
     }
 }
@@ -95,7 +99,7 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
             (description, Vec::new())
         } else {
             let mut session = self
-                .launch(&stored.provider_id, command.process_instance_id)
+                .launch_admitted(&stored.provider_id, command.process_instance_id)
                 .await?;
             let inspection = async {
                 let validation =
@@ -128,7 +132,8 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
             let replaced_session = transition
                 .retire_ready()
                 .await
-                .map_err(ConnectionCoordinatorError::Adapter)?;
+                .map_err(ConnectionCoordinatorError::Adapter)?
+                .is_some();
             let (stored, mut session) = self
                 .launch_stored(connection_id, format!("discovery-{}", command.discovery_id))
                 .await?;
@@ -207,7 +212,7 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
     ) -> Result<(StoredConnection, L::Session), ConnectionCoordinatorError<L::Error>> {
         let stored = self.stored_connection(connection_id).await?;
         let session = self
-            .launch(&stored.provider_id, process_instance_id)
+            .launch_admitted(&stored.provider_id, process_instance_id)
             .await?;
         Ok((stored, session))
     }
@@ -223,18 +228,42 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
             .ok_or(ConnectionCoordinatorError::ConnectionNotFound)
     }
 
-    async fn launch(
+    async fn launch_admitted(
         &self,
         provider: &str,
         process_instance_id: String,
     ) -> Result<L::Session, ConnectionCoordinatorError<L::Error>> {
-        self.launcher
+        let mut session = self
+            .launcher
             .launch(LaunchAdapter {
                 provider_id: provider.to_owned(),
-                process_instance_id,
+                process_instance_id: process_instance_id.clone(),
             })
             .await
-            .map_err(ConnectionCoordinatorError::Adapter)
+            .map_err(ConnectionCoordinatorError::Adapter)?;
+        let admitted = async {
+            if session.identity().provider_id != provider
+                || session.identity().process_instance_id != process_instance_id
+            {
+                return Err(ConnectionCoordinatorError::AdapterIdentityMismatch);
+            }
+            match session
+                .health()
+                .await
+                .map_err(ConnectionCoordinatorError::Adapter)?
+            {
+                Health::Ready => Ok(()),
+                Health::Degraded(failure) | Health::NotReady(failure) => {
+                    Err(ConnectionCoordinatorError::AdapterNotReady(failure))
+                }
+            }
+        }
+        .await;
+        if let Err(error) = admitted {
+            let _ = session.retire().await;
+            return Err(error);
+        }
+        Ok(session)
     }
 }
 
@@ -279,7 +308,7 @@ where
                 ApplicationErrorCode::ConnectionNotFound,
                 "connection was not found",
             ),
-            Self::Rejected(error) => error.into_application_error(),
+            Self::AdapterNotReady(error) | Self::Rejected(error) => error.into_application_error(),
             Self::ConcurrentSession => ApplicationError::new(
                 ApplicationErrorCode::ConnectionBusy,
                 "connection already has an active operation",
@@ -287,6 +316,9 @@ where
             Self::Admission(error) => error.into_application_error(),
             Self::Repository(error) => error.into_application_error(),
             Self::Adapter(error) => error.into_application_error(),
+            Self::AdapterIdentityMismatch => {
+                ApplicationError::internal("connection adapter operation failed")
+            }
         }
     }
 }

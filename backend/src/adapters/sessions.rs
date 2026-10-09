@@ -11,7 +11,7 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 use uuid::Uuid;
 
 use crate::{
-    adapters::contract::AdapterSession,
+    adapters::contract::{AdapterRetirement, AdapterSession},
     error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
 };
 
@@ -260,10 +260,10 @@ impl<S> ConnectionTransition<'_, S> {
 }
 
 impl<S: AdapterSession> ConnectionTransition<'_, S> {
-    pub(crate) async fn retire_ready(&self) -> Result<bool, S::Error> {
+    pub(crate) async fn retire_ready(&self) -> Result<Option<AdapterRetirement>, S::Error> {
         match self.take_ready() {
-            Some(session) => session.retire().await.map(|()| true),
-            None => Ok(false),
+            Some(session) => session.retire().await.map(Some),
+            None => Ok(None),
         }
     }
 

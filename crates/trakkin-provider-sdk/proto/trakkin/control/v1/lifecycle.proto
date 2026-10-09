@@ -1,0 +1,38 @@
+syntax = "proto3";
+
+package trakkin.control.v1;
+
+import "google/protobuf/duration.proto";
+import "trakkin/common/v1/error.proto";
+
+message HandshakeRequest {
+  string process_instance_id = 1;
+  string protocol_version = 2;
+}
+
+message HandshakeResponse {
+  string provider_id = 1;
+  string provider_version = 2;
+  string process_instance_id = 3;
+  string protocol_version = 4;
+}
+
+message HealthRequest {}
+
+enum HealthStatus {
+  HEALTH_STATUS_UNSPECIFIED = 0;
+  HEALTH_STATUS_READY = 1;
+  HEALTH_STATUS_DEGRADED = 2;
+  HEALTH_STATUS_NOT_READY = 3;
+}
+
+message HealthResponse {
+  HealthStatus status = 1;
+  trakkin.common.v1.Failure failure = 2;
+}
+
+message ShutdownRequest {
+  google.protobuf.Duration grace_period = 1;
+}
+
+message ShutdownResponse {}
