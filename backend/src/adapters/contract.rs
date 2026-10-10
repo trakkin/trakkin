@@ -1,11 +1,13 @@
 pub use trakkin_provider_sdk::{
     common::Failure as AdapterCallError,
     control::model::{
-        ConfigurationValue as AdapterSetting, DiscoverSourcesResult as DiscoveredAdapterSources,
-        FailureKind as AdapterFailureCategory, FieldProblem as AdapterFieldProblem,
-        Key as AdapterKey, OpenConnectionResult as OpenedAdapterConnection,
-        SecretPatch as AdapterSecretPatch, SecretValue as AdapterSecret,
-        SourceAvailability as AdapterSourceAvailability, Term as AdapterTerm,
+        AuthenticationMethod as AdapterAuthenticationMethod,
+        AuthenticationProgress as AdapterAuthenticationStep, ConfigurationValue as AdapterSetting,
+        DiscoverSourcesResult as DiscoveredAdapterSources, FailureKind as AdapterFailureCategory,
+        FieldProblem as AdapterFieldProblem, Key as AdapterKey,
+        OpenConnectionResult as OpenedAdapterConnection, SecretPatch as AdapterSecretPatch,
+        SecretValue as AdapterSecret, SourceAvailability as AdapterSourceAvailability,
+        Term as AdapterTerm,
     },
 };
 
@@ -22,6 +24,15 @@ pub type AdapterOperationResult<T> = Result<T, AdapterCallError>;
 pub type AdapterConfiguration = model::ConnectionConfiguration<model::Secrets>;
 pub type AdapterConnectionDescription = Vec<model::ConfigurationField>;
 pub type AdapterConnectionValidation = Vec<AdapterFieldProblem>;
+
+pub type StartAdapterAuthentication = model::StartAuthenticationRequest<model::Secrets>;
+pub type ContinueAdapterAuthentication = model::ContinueAuthenticationRequest<model::Secrets>;
+pub type CancelAdapterAuthentication = model::CancelAuthenticationRequest<model::Secrets>;
+
+pub struct AdapterConnectionSchema {
+    pub description: AdapterConnectionDescription,
+    pub authentication_methods: Vec<AdapterAuthenticationMethod>,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LaunchAdapter {
@@ -59,14 +70,29 @@ pub trait AdapterSession {
 
     async fn health(&mut self) -> Result<model::Health, Self::Error>;
 
-    fn describe_connection(
+    fn connection_schema(
         &self,
-    ) -> BoxFuture<'static, Result<AdapterOperationResult<AdapterConnectionDescription>, Self::Error>>;
+    ) -> BoxFuture<'static, Result<AdapterOperationResult<AdapterConnectionSchema>, Self::Error>>;
 
     async fn validate_connection(
         &mut self,
         configuration: AdapterConfiguration,
     ) -> Result<AdapterOperationResult<AdapterConnectionValidation>, Self::Error>;
+
+    async fn start_authentication(
+        &mut self,
+        command: StartAdapterAuthentication,
+    ) -> Result<AdapterOperationResult<AdapterAuthenticationStep>, Self::Error>;
+
+    async fn continue_authentication(
+        &mut self,
+        command: ContinueAdapterAuthentication,
+    ) -> Result<AdapterOperationResult<AdapterAuthenticationStep>, Self::Error>;
+
+    async fn cancel_authentication(
+        &mut self,
+        command: CancelAdapterAuthentication,
+    ) -> Result<AdapterOperationResult<()>, Self::Error>;
 
     async fn open_connection(
         &mut self,

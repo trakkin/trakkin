@@ -170,6 +170,80 @@ where
         }))
     }
 
+    pub async fn list_authentication_methods(
+        &mut self,
+    ) -> Result<Vec<AuthenticationMethod>, ClientError> {
+        let response = call!(
+            self,
+            list_authentication_methods,
+            wire::ListAuthenticationMethodsRequest {}
+        );
+        finish(decode_outcome(response, |mut value| {
+            value.methods.retain(|method| known_fields(&method.fields));
+            validation::authentication_methods(&value.methods)?;
+            decode_many(value.methods)
+        }))
+    }
+
+    pub async fn start_authentication(
+        &mut self,
+        request: StartAuthenticationRequest<Secrets>,
+    ) -> Result<AuthenticationProgress, ClientError> {
+        let message = checked(
+            wire::StartAuthenticationRequest {
+                method: request.method,
+                values: encode_many(request.values),
+                revision: request.credentials.revision,
+                secrets: encode_secrets(request.credentials)?,
+            },
+            start_authentication_request,
+        )
+        .map_err(ClientError::Request)?;
+        let response = call!(self, start_authentication, message);
+        finish(decode_outcome(response, |value| {
+            decode_authentication(value, None)
+        }))
+    }
+
+    pub async fn continue_authentication(
+        &mut self,
+        request: ContinueAuthenticationRequest<Secrets>,
+    ) -> Result<AuthenticationProgress, ClientError> {
+        let authentication_id = request.authentication_id.clone();
+        let message = checked(
+            wire::ContinueAuthenticationRequest {
+                authentication_id: request.authentication_id,
+                values: encode_many(request.values),
+                revision: request.credentials.revision,
+                secrets: encode_secrets(request.credentials)?,
+            },
+            continue_authentication_request,
+        )
+        .map_err(ClientError::Request)?;
+        let response = call!(self, continue_authentication, message);
+        finish(decode_outcome(response, |value| {
+            decode_authentication(value, Some(&authentication_id))
+        }))
+    }
+
+    pub async fn cancel_authentication(
+        &mut self,
+        command: CancelAuthenticationRequest<Secrets>,
+    ) -> Result<(), ClientError> {
+        validation::non_empty_text(&command.authentication_id, "authentication ID")
+            .map_err(ClientError::Request)?;
+        let response = call!(
+            self,
+            cancel_authentication,
+            wire::CancelAuthenticationRequest {
+                authentication_id: command.authentication_id,
+                revision: command.credentials.revision,
+                secrets: encode_secrets(command.credentials)?,
+            }
+        );
+        finish(decode_outcome(response, Ok))
+    }
+
     pub async fn open_connection(
         &mut self,
         configuration: ConnectionConfiguration<Secrets>,
@@ -241,5 +315,70 @@ mod tests {
         )
         .await;
         assert_eq!(result.unwrap_err().code(), tonic::Code::DeadlineExceeded);
+    }
+
+    #[test]
+    fn malformed_wire_authentication_is_not_a_provider_rejection() {
+        use wire::{AuthenticationStatus as State, start_authentication_response::Outcome};
+        let pending = wire::AuthenticationProgress {
+            authentication_id: "attempt".into(),
+            status: State::InputRequired as i32,
+            prompt: Some(wire::AuthenticationPrompt::default()),
+            ..Default::default()
+        };
+        let cancelled = wire::AuthenticationProgress {
+            authentication_id: pending.authentication_id.clone(),
+            status: State::Cancelled as i32,
+            ..Default::default()
+        };
+        for value in [
+            wire::AuthenticationProgress {
+                prompt: None,
+                ..pending.clone()
+            },
+            wire::AuthenticationProgress {
+                retry_after: Some(prost_types::Duration {
+                    seconds: 0,
+                    nanos: -1,
+                }),
+                ..pending
+            },
+            wire::AuthenticationProgress {
+                status: State::Unspecified as i32,
+                ..cancelled.clone()
+            },
+            wire::AuthenticationProgress {
+                prompt: Some(wire::AuthenticationPrompt::default()),
+                ..cancelled
+            },
+        ] {
+            assert!(matches!(
+                finish(decode_outcome(
+                    wire::StartAuthenticationResponse {
+                        outcome: Some(Outcome::Result(value))
+                    },
+                    |value| decode_authentication(value, None)
+                )),
+                Err(ClientError::Response(_))
+            ));
+        }
+        let unknown = wire::AuthenticationProgress {
+            status: i32::MAX,
+            authentication_id: "attempt".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            decode_authentication(unknown, None).unwrap().state,
+            AuthenticationState::Unsupported
+        );
+        for outcome in [None, Some(Outcome::Failure(Default::default()))] {
+            assert!(matches!(
+                finish(decode_outcome(
+                    wire::StartAuthenticationResponse { outcome },
+                    |value| decode_authentication(value, None)
+                )),
+                Err(ClientError::Response(_))
+            ));
+        }
     }
 }

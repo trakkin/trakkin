@@ -105,7 +105,7 @@ impl ConnectionService {
             .await
             .map_err(IntoApplicationError::into_application_error)?;
         transition
-            .retire()
+            .retire_all()
             .await
             .map_err(IntoApplicationError::into_application_error)?;
         let connection = self
@@ -172,7 +172,7 @@ impl ConnectionService {
             .await
             .map_err(IntoApplicationError::into_application_error)?;
         transition
-            .retire()
+            .retire_all()
             .await
             .map_err(IntoApplicationError::into_application_error)?;
         self.connections

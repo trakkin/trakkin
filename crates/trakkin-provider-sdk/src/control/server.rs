@@ -10,7 +10,10 @@ use tonic::{Request, Response, Status};
 use super::{
     ControlResult, ProviderControl, async_trait,
     codec::*,
-    model::{ConnectionConfiguration, Credentials, Secrets},
+    model::{
+        CancelAuthenticationRequest, ConnectionConfiguration, ContinueAuthenticationRequest,
+        Credentials, Secrets, StartAuthenticationRequest,
+    },
     validation,
     validation::ValidationError,
     wire,
@@ -172,6 +175,75 @@ impl<T: ProviderControl> ControlService for Service<T> {
                 validation::field_problems(&field_problems)?;
                 Ok(wire::ValidateConnectionResult { field_problems })
             },
+        )
+    }
+
+    async fn list_authentication_methods(
+        &self,
+        _: Request<wire::ListAuthenticationMethodsRequest>,
+    ) -> Result<Response<wire::ListAuthenticationMethodsResponse>, Status> {
+        respond(
+            self.provider.list_authentication_methods().await,
+            |methods| {
+                Ok(wire::ListAuthenticationMethodsResult {
+                    methods: checked(encode_many(methods), |methods| {
+                        validation::authentication_methods(methods)
+                    })?,
+                })
+            },
+        )
+    }
+
+    async fn start_authentication(
+        &self,
+        envelope: Request<wire::StartAuthenticationRequest>,
+    ) -> Result<Response<wire::StartAuthenticationResponse>, Status> {
+        let request =
+            checked(request(envelope)?, start_authentication_request).map_err(request_error)?;
+        let request = StartAuthenticationRequest {
+            method: request.method,
+            values: decode_many(request.values).map_err(request_error)?,
+            credentials: self.credentials(request.revision, request.secrets)?,
+        };
+        respond(
+            self.provider.start_authentication(request).await,
+            |progress| encode_authentication(progress, None),
+        )
+    }
+
+    async fn continue_authentication(
+        &self,
+        envelope: Request<wire::ContinueAuthenticationRequest>,
+    ) -> Result<Response<wire::ContinueAuthenticationResponse>, Status> {
+        let request =
+            checked(request(envelope)?, continue_authentication_request).map_err(request_error)?;
+        let request = ContinueAuthenticationRequest {
+            authentication_id: request.authentication_id,
+            values: decode_many(request.values).map_err(request_error)?,
+            credentials: self.credentials(request.revision, request.secrets)?,
+        };
+        let authentication_id = request.authentication_id.clone();
+        respond(
+            self.provider.continue_authentication(request).await,
+            |progress| encode_authentication(progress, Some(&authentication_id)),
+        )
+    }
+
+    async fn cancel_authentication(
+        &self,
+        envelope: Request<wire::CancelAuthenticationRequest>,
+    ) -> Result<Response<wire::CancelAuthenticationResponse>, Status> {
+        let request = request(envelope)?;
+        validation::non_empty_text(&request.authentication_id, "authentication ID")
+            .map_err(request_error)?;
+        respond(
+            self.provider
+                .cancel_authentication(CancelAuthenticationRequest {
+                    authentication_id: request.authentication_id,
+                    credentials: self.credentials(request.revision, request.secrets)?,
+                })
+                .await,
+            Ok,
         )
     }
 

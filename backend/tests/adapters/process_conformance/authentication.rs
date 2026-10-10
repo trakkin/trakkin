@@ -1,0 +1,409 @@
+#[path = "../../support/launch.rs"]
+mod launch;
+
+use std::time::Duration;
+
+use sqlx::PgPool;
+use time::OffsetDateTime;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::UnixListener,
+};
+use trakkin::{
+    adapters::{
+        contract::AdapterSecret,
+        provider::{
+            AdapterProcessLauncher,
+            library::{Gateway, ProcessGateway, SourceTarget},
+        },
+        sessions::ProcessSessionRegistry,
+    },
+    error::ApplicationErrorCode,
+    services::connections::{
+        CancelConnectionAuthentication, ConnectionCoordinator, ConnectionInteraction,
+        ConnectionStatus, ContinueConnectionAuthentication, CreateConnection, InspectConnection,
+        StartConnectionAuthentication, discovery::DiscoveryWorker,
+    },
+    services::providers::Providers,
+    storage::{
+        connections::{ConnectionMasterKey, PostgresConnectionRepository},
+        database::DatabaseRuntime,
+        discovery::ConnectionDiscoveryStore,
+    },
+};
+use trakkin_provider_sdk::control::model::{ConfigurationValue, ScalarValue};
+use uuid::Uuid;
+
+use super::PROVIDER;
+
+pub(super) async fn exercise_authentication_admission() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = DatabaseRuntime::start(directory.path()).await.unwrap();
+    let pool = database.pool();
+    launch::install_provider(
+        directory.path(),
+        PROVIDER,
+        &format!("{} --provider", std::env::current_exe().unwrap().display()),
+    );
+    let launcher = AdapterProcessLauncher::new(Providers::new(directory.path().to_owned()));
+    let connection = Uuid::new_v4();
+    let repository =
+        PostgresConnectionRepository::new(pool.clone(), ConnectionMasterKey::new([7; 32]));
+    repository
+        .store_connection(CreateConnection {
+            connection_id: connection,
+            provider_id: PROVIDER.into(),
+            display_name: "Authentication fixture".into(),
+            settings: vec![],
+            secrets: vec![AdapterSecret {
+                key: "credential".into(),
+                value: b"original".to_vec(),
+            }],
+            created_at: OffsetDateTime::now_utc(),
+        })
+        .await
+        .unwrap();
+    let sessions = ProcessSessionRegistry::for_scope(pool.clone());
+    let coordinator =
+        ConnectionCoordinator::new(repository.clone(), launcher.clone(), sessions.clone());
+    let start = || {
+        let id = Uuid::new_v4();
+        let at = OffsetDateTime::now_utc();
+        StartConnectionAuthentication {
+            authentication_id: id,
+            connection_id: connection,
+            process_instance_id: id.to_string(),
+            method: "fixture".into(),
+            values: vec![],
+            expires_at: at + time::Duration::MINUTE,
+            started_at: at,
+        }
+    };
+    let continue_auth = |id, mode: &str| {
+        let at = OffsetDateTime::now_utc();
+        ContinueConnectionAuthentication {
+            authentication_id: id,
+            connection_id: connection,
+            values: vec![ConfigurationValue {
+                key: mode.into(),
+                value: ScalarValue::Text("fixture".into()),
+            }],
+            expires_at: at + time::Duration::MINUTE,
+            continued_at: at,
+        }
+    };
+    let first = coordinator
+        .start_connection_authentication(start())
+        .await
+        .unwrap();
+    assert!(first.step.state.is_active());
+    let cancel = CancelConnectionAuthentication {
+        authentication_id: first.authentication_id,
+        connection_id: connection,
+        cancelled_at: OffsetDateTime::now_utc(),
+    };
+    assert_eq!(
+        coordinator
+            .start_connection_authentication(start())
+            .await
+            .unwrap_err()
+            .code,
+        ApplicationErrorCode::ConnectionBusy,
+    );
+
+    assert_eq!(
+        coordinator
+            .continue_connection_authentication(continue_auth(first.authentication_id, "reject"))
+            .await
+            .unwrap_err()
+            .code,
+        ApplicationErrorCode::ProviderRateLimited,
+    );
+    let continued = coordinator
+        .continue_connection_authentication(continue_auth(first.authentication_id, "poll"))
+        .await
+        .unwrap();
+    assert_eq!(continued, first.step);
+    coordinator
+        .cancel_connection_authentication(cancel)
+        .await
+        .unwrap();
+    assert!(sessions.is_empty());
+    assert!(
+        !repository
+            .load_authentication_session(first.authentication_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .active
+    );
+
+    let interrupted = coordinator
+        .start_connection_authentication(start())
+        .await
+        .unwrap()
+        .authentication_id;
+    let dispatched =
+        UnixListener::bind(directory.path().join("authentication-dispatched")).unwrap();
+    tokio::select! {
+        result = coordinator.continue_connection_authentication(continue_auth(interrupted, "interrupt")) => {
+            panic!("provider withholds the dispatched authentication reply: {result:?}");
+        }
+        result = dispatched.accept() => { result.unwrap(); }
+    }
+    assert!(
+        sessions.is_empty(),
+        "uncertain authentication must not be reused"
+    );
+    coordinator
+        .start_connection_authentication(start())
+        .await
+        .unwrap();
+    assert_eq!(
+        coordinator
+            .continue_connection_authentication(continue_auth(interrupted, "poll"))
+            .await
+            .unwrap_err()
+            .code,
+        ApplicationErrorCode::AuthenticationSessionUnavailable,
+    );
+    assert_eq!(
+        sessions.len(),
+        1,
+        "an old authentication cannot take its replacement"
+    );
+
+    let discovery = ConnectionDiscoveryStore::new(pool.clone());
+    let worker = DiscoveryWorker::new(
+        discovery.clone(),
+        ConnectionCoordinator::new(repository.clone(), launcher.clone(), sessions.clone()),
+    );
+    discovery
+        .enqueue(connection, Uuid::new_v4(), None)
+        .await
+        .unwrap();
+    assert!(worker.cycle().await.unwrap());
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(
+        repository.list_connections().await.unwrap()[0].status,
+        ConnectionStatus::Ready
+    );
+    let inspection = coordinator
+        .inspect_connection(InspectConnection {
+            connection_id: connection,
+            process_instance_id: "inspect-ready".into(),
+        })
+        .await
+        .unwrap();
+    assert!(inspection.validation.is_empty());
+    assert_eq!(inspection.configured_secret_keys, ["credential"]);
+    assert_eq!(sessions.len(), 1);
+
+    let authentication = coordinator
+        .start_connection_authentication(start())
+        .await
+        .unwrap();
+    let mut blocker = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE connection_secret_bindings IN SHARE MODE")
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let continuing = coordinator.continue_connection_authentication(continue_auth(
+        authentication.authentication_id,
+        "complete",
+    ));
+    let (result, ()) = tokio::join!(continuing, async {
+        let pid = wait_for_table_lock(&pool, "connection_secret_bindings").await;
+        assert_eq!(
+            repository.list_connections().await.unwrap()[0].status,
+            ConnectionStatus::Ready,
+        );
+        let cancelled: bool = sqlx::query_scalar("SELECT pg_cancel_backend($1)")
+            .bind(pid)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(cancelled);
+    });
+    result.unwrap_err();
+    blocker.rollback().await.unwrap();
+    assert_eq!(sessions.len(), 2);
+    assert_eq!(
+        repository.list_connections().await.unwrap()[0].status,
+        ConnectionStatus::Ready
+    );
+    assert_eq!(
+        repository
+            .load_connection(connection)
+            .await
+            .unwrap()
+            .unwrap()
+            .secrets[0]
+            .value,
+        b"original"
+    );
+    assert!(
+        repository
+            .load_authentication_session(authentication.authentication_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .active
+    );
+
+    let recovered = discovery
+        .enqueue(connection, Uuid::new_v4(), None)
+        .await
+        .unwrap();
+    assert!(worker.cycle().await.unwrap());
+    assert_eq!(
+        repository.list_connections().await.unwrap()[0].status,
+        ConnectionStatus::Ready
+    );
+    assert_eq!(sessions.len(), 1);
+
+    let authentication = coordinator
+        .start_connection_authentication(start())
+        .await
+        .unwrap();
+    let failed_retirements = [
+        directory
+            .path()
+            .join(format!("fail-retirement-discovery-{}", recovered.id)),
+        directory.path().join(format!(
+            "fail-retirement-{}",
+            authentication.authentication_id
+        )),
+    ]
+    .map(|path| UnixListener::bind(path).unwrap());
+    let completed = coordinator
+        .continue_connection_authentication(continue_auth(
+            authentication.authentication_id,
+            "complete",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(completed.state.name(), "completed");
+    for failure in failed_retirements {
+        tokio::time::timeout(Duration::from_secs(1), failure.accept())
+            .await
+            .expect("fixture did not fail retirement")
+            .unwrap();
+    }
+    assert!(sessions.is_empty());
+    assert_eq!(
+        repository
+            .load_connection(connection)
+            .await
+            .unwrap()
+            .unwrap()
+            .secrets[0]
+            .value,
+        b"replacement"
+    );
+    discovery
+        .enqueue(connection, Uuid::new_v4(), None)
+        .await
+        .unwrap();
+    assert!(worker.cycle().await.unwrap());
+    assert_eq!(
+        repository.list_connections().await.unwrap()[0].status,
+        ConnectionStatus::Ready
+    );
+    assert_eq!(sessions.len(), 1);
+    let source: Uuid = sqlx::query_scalar(
+        "UPDATE sources SET included = TRUE WHERE connection_id = $1 RETURNING id",
+    )
+    .bind(connection)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let revision = || {
+        sqlx::query_scalar::<_, i64>("SELECT execution_revision FROM connections WHERE id = $1")
+            .bind(connection)
+            .fetch_one(&pool)
+    };
+    let mut library = SourceTarget {
+        id: source,
+        connection,
+        provider: PROVIDER.into(),
+        namespace: "fixture".into(),
+        key: "library".into(),
+        revision: revision().await.unwrap(),
+    };
+    let gateway = ProcessGateway::new(sessions.clone());
+    let barrier = UnixListener::bind(directory.path().join("refresh-race")).unwrap();
+    coordinator
+        .start_connection_authentication(StartConnectionAuthentication {
+            method: "race".into(),
+            ..start()
+        })
+        .await
+        .unwrap();
+    let (mut auth, _) = barrier.accept().await.unwrap();
+    let (read, ()) = tokio::join!(
+        gateway.list_items(&library, Some("race".into()), 1),
+        async {
+            let (mut ready, _) = barrier.accept().await.unwrap();
+            assert_eq!(auth.read_u8().await.unwrap(), 1);
+            assert_eq!(ready.read_u8().await.unwrap(), 1);
+            auth.write_u8(1).await.unwrap();
+            ready.write_u8(1).await.unwrap();
+            assert_eq!(auth.read_u8().await.unwrap(), 2);
+            assert_eq!(ready.read_u8().await.unwrap(), 2);
+        }
+    );
+    read.unwrap();
+    assert_eq!(
+        repository
+            .load_connection(connection)
+            .await
+            .unwrap()
+            .unwrap()
+            .secret_revision,
+        2
+    );
+    gateway
+        .list_items(&library, Some("refresh".into()), 1)
+        .await
+        .unwrap();
+    assert_eq!(revision().await.unwrap(), library.revision);
+    let restarted =
+        PostgresConnectionRepository::new(pool.clone(), ConnectionMasterKey::new([7; 32]));
+    let saved = restarted
+        .load_connection(connection)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(auth.read_u8().await.unwrap(), 3);
+    assert_eq!(saved.secret_revision, 3);
+    assert_eq!(saved.secrets[0].value, b"refreshed");
+    discovery
+        .enqueue(connection, Uuid::new_v4(), None)
+        .await
+        .unwrap();
+    assert!(worker.cycle().await.unwrap());
+    library.revision = revision().await.unwrap();
+    gateway
+        .list_items(&library, Some("verify".into()), 1)
+        .await
+        .unwrap();
+    sessions.retire_all().await.unwrap();
+    database.shutdown().await.unwrap();
+}
+
+async fn wait_for_table_lock(pool: &PgPool, table: &str) -> i32 {
+    loop {
+        let waiting: Option<i32> = sqlx::query_scalar(
+            "SELECT pid FROM pg_locks WHERE relation = $1::regclass AND NOT granted",
+        )
+        .bind(table)
+        .fetch_optional(pool)
+        .await
+        .unwrap();
+        if let Some(pid) = waiting {
+            return pid;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}

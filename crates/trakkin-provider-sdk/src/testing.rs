@@ -91,6 +91,7 @@ impl Provider {
             return Err("provider is not ready".into());
         }
         control.describe_connection().await?;
+        control.list_authentication_methods().await?;
         check_page_bounds(channel.clone(), &token).await?;
         let library = library::Client::new(channel, token, TIMEOUT);
         Ok(Self {
@@ -130,7 +131,7 @@ async fn check_page_bounds(channel: Channel, token: &LaunchToken) -> Result<()> 
     Ok(())
 }
 
-/// Check the contract without opening a real account.
+/// Check the pre-authentication contract without opening a real account.
 pub async fn check(command: &mut Command, expected_id: &str, expected_version: &str) -> Result<()> {
     let mut provider = Provider::launch(command, expected_id).await?;
     if provider.handshake.provider_version != expected_version {

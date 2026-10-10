@@ -5,7 +5,7 @@ mod service;
 pub use coordinator::ConnectionCoordinator;
 pub use service::ConnectionService;
 
-use std::collections::HashSet;
+use std::{collections::HashSet, future::Future, pin::Pin};
 
 use time::OffsetDateTime;
 use trakkin_provider_sdk::control::model::Secrets;
@@ -13,12 +13,15 @@ use uuid::Uuid;
 
 use crate::{
     adapters::contract::{
-        AdapterConfiguration, AdapterConnectionDescription, AdapterConnectionValidation,
-        AdapterSecret, AdapterSecretPatch, AdapterSetting, AdapterSourceAvailability, AdapterTerm,
+        AdapterAuthenticationMethod, AdapterAuthenticationStep, AdapterConfiguration,
+        AdapterConnectionDescription, AdapterConnectionValidation, AdapterSecret,
+        AdapterSecretPatch, AdapterSetting, AdapterSourceAvailability, AdapterTerm,
         DiscoveredAdapterSources, OpenedAdapterConnection,
     },
     error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
 };
+
+pub type ConnectionFuture<'a, T, E> = Pin<Box<dyn Future<Output = Result<T, E>> + Send + 'a>>;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CreateConnection {
@@ -111,6 +114,33 @@ pub struct MarkConnectionUnavailable {
     pub updated_at: OffsetDateTime,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct SaveAuthenticationStep {
+    pub authentication_id: Uuid,
+    pub connection_id: Uuid,
+    pub method: String,
+    pub step: AdapterAuthenticationStep,
+    pub expires_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StoredAuthenticationSession {
+    pub authentication_id: Uuid,
+    pub connection_id: Uuid,
+    pub provider_authentication_id: String,
+    pub method: String,
+    pub active: bool,
+    pub expires_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MarkAuthenticationCancelled {
+    pub authentication_id: Uuid,
+    pub connection_id: Uuid,
+    pub cancelled_at: OffsetDateTime,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct OpenConnection {
     pub discovery_id: Uuid,
@@ -127,8 +157,42 @@ pub struct InspectConnection {
 pub struct ConnectionInspection {
     pub description: AdapterConnectionDescription,
     pub validation: AdapterConnectionValidation,
+    pub authentication_methods: Vec<AdapterAuthenticationMethod>,
     pub settings: Vec<AdapterSetting>,
     pub configured_secret_keys: Vec<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StartConnectionAuthentication {
+    pub authentication_id: Uuid,
+    pub connection_id: Uuid,
+    pub process_instance_id: String,
+    pub method: String,
+    pub values: Vec<AdapterSetting>,
+    pub expires_at: OffsetDateTime,
+    pub started_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct StartedConnectionAuthentication {
+    pub authentication_id: Uuid,
+    pub step: AdapterAuthenticationStep,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ContinueConnectionAuthentication {
+    pub authentication_id: Uuid,
+    pub connection_id: Uuid,
+    pub values: Vec<AdapterSetting>,
+    pub expires_at: OffsetDateTime,
+    pub continued_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CancelConnectionAuthentication {
+    pub authentication_id: Uuid,
+    pub connection_id: Uuid,
+    pub cancelled_at: OffsetDateTime,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -137,6 +201,28 @@ pub struct OpenedConnection {
     pub account_count: usize,
     pub source_count: usize,
     pub replaced_session: bool,
+}
+
+pub trait ConnectionInteraction: Send + Sync {
+    fn inspect_connection(
+        &self,
+        command: InspectConnection,
+    ) -> ConnectionFuture<'_, ConnectionInspection, ApplicationError>;
+
+    fn start_connection_authentication(
+        &self,
+        command: StartConnectionAuthentication,
+    ) -> ConnectionFuture<'_, StartedConnectionAuthentication, ApplicationError>;
+
+    fn continue_connection_authentication(
+        &self,
+        command: ContinueConnectionAuthentication,
+    ) -> ConnectionFuture<'_, AdapterAuthenticationStep, ApplicationError>;
+
+    fn cancel_connection_authentication(
+        &self,
+        command: CancelConnectionAuthentication,
+    ) -> ConnectionFuture<'_, (), ApplicationError>;
 }
 
 impl StoredConnection {

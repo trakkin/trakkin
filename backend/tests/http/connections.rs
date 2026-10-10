@@ -2,9 +2,10 @@
 
 #[path = "../support/catalog.rs"]
 mod native_support;
+#[path = "../support/http.rs"]
+pub mod support;
 
 use tempfile::tempdir;
-use time::OffsetDateTime;
 use trakkin::{
     adapters::{provider::AdapterProcess, sessions::ProcessSessionRegistry},
     models::value::ScalarValue,
@@ -15,13 +16,8 @@ use trakkin::{
         discovery::ConnectionDiscoveryStore,
     },
 };
-use uuid::Uuid;
 
-const CONNECTION_ID: Uuid = Uuid::from_u128(1);
-
-fn timestamp(second: i64) -> OffsetDateTime {
-    OffsetDateTime::from_unix_timestamp(1_900_000_000 + second).expect("test timestamp is valid")
-}
+use support::{CONNECTION_ID, timestamp};
 
 #[tokio::test]
 async fn invalid_configuration_changes_preserve_ready_connections() {
@@ -100,6 +96,107 @@ async fn invalid_configuration_changes_preserve_ready_connections() {
             key: "account".into(),
             value: ScalarValue::Text("another account".into())
         }]
+    );
+    database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn authentication_tracks_lifecycle_without_persisting_its_prompt() {
+    use trakkin::services::connections::SaveAuthenticationStep;
+    use trakkin_provider_sdk::control::model::{
+        AccountSnapshot, AuthenticationProgress, AuthenticationPrompt, AuthenticationState, Key,
+    };
+
+    let (_directory, database) = native_support::seeded_database().await;
+    let repository =
+        PostgresConnectionRepository::new(database.pool(), ConnectionMasterKey::new([7; 32]));
+    let authentication_id = uuid::Uuid::new_v4();
+    let mut command = SaveAuthenticationStep {
+        authentication_id,
+        connection_id: CONNECTION_ID,
+        method: "fixture/device".into(),
+        step: AuthenticationProgress {
+            authentication_id: "provider-authentication".into(),
+            state: AuthenticationState::InputRequired {
+                prompt: AuthenticationPrompt {
+                    user_code: "TRANSIENT-CODE".into(),
+                    ..Default::default()
+                },
+                retry_after: None,
+            },
+        },
+        expires_at: timestamp(300),
+        updated_at: timestamp(1),
+    };
+    repository
+        .save_authentication_step(command.clone())
+        .await
+        .unwrap();
+    assert!(
+        repository
+            .load_authentication_session(authentication_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .active
+    );
+    let stored: serde_json::Value = sqlx::query_scalar(
+        r#"
+SELECT to_jsonb(authentication_sessions)
+FROM authentication_sessions
+WHERE id = $1
+"#,
+    )
+    .bind(authentication_id)
+    .fetch_one(&database.pool())
+    .await
+    .unwrap();
+    assert_eq!(stored["status"], "input_required");
+    assert!(!stored.to_string().contains("TRANSIENT-CODE"));
+
+    command.step.state = AuthenticationState::Completed {
+        accounts: vec![AccountSnapshot {
+            key: Key::new("fixture", "account"),
+            display_name: "Account".into(),
+        }],
+    };
+    command.updated_at = timestamp(2);
+    repository
+        .save_authentication_step(command.clone())
+        .await
+        .unwrap();
+    let successor = uuid::Uuid::new_v4();
+    command.authentication_id = successor;
+    command.step.state = AuthenticationState::Waiting {
+        prompt: None,
+        retry_after: None,
+    };
+    repository.save_authentication_step(command).await.unwrap();
+    assert_eq!(
+        repository
+            .load_authentication_session(successor)
+            .await
+            .unwrap()
+            .unwrap()
+            .provider_authentication_id,
+        "provider-authentication"
+    );
+    assert!(
+        !repository
+            .load_authentication_session(authentication_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .active
+    );
+    assert_eq!(
+        repository
+            .load_connection(CONNECTION_ID)
+            .await
+            .unwrap()
+            .unwrap()
+            .secret_revision,
+        0
     );
     database.shutdown().await.unwrap();
 }

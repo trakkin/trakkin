@@ -6,6 +6,7 @@ use std::{
 
 use futures_util::{StreamExt, stream};
 use sqlx::PgPool;
+use time::OffsetDateTime;
 use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 use tokio_util::sync::{CancellationToken, DropGuard};
 use uuid::Uuid;
@@ -27,6 +28,7 @@ pub struct ProcessSessionRegistry<S> {
 
 struct SessionState<S> {
     ready: HashMap<Uuid, ReadySession<S>>,
+    authentication: HashMap<Uuid, AuthenticationSession<S>>,
     access: HashMap<Uuid, Weak<RwLock<()>>>,
 }
 
@@ -39,6 +41,17 @@ pub(crate) struct ConnectionRead<'a, S> {
 struct ReadySession<S> {
     retirement: DropGuard,
     session: S,
+}
+
+pub(crate) struct AuthenticationSession<S> {
+    pub id: Uuid,
+    pub expires_at: OffsetDateTime,
+    pub session: S,
+}
+
+pub(crate) struct AuthenticationBinding {
+    pub id: Uuid,
+    pub expires_at: OffsetDateTime,
 }
 
 pub(crate) struct ConnectionTransition<'a, S> {
@@ -86,6 +99,7 @@ impl<S> Default for ProcessSessionRegistry<S> {
         Self {
             state: Arc::new(Mutex::new(SessionState {
                 ready: HashMap::new(),
+                authentication: HashMap::new(),
                 access: HashMap::new(),
             })),
             shutdown: CancellationToken::new(),
@@ -176,7 +190,8 @@ impl<S> ProcessSessionRegistry<S> {
     }
 
     pub fn len(&self) -> usize {
-        self.state().ready.len()
+        let state = self.state();
+        state.ready.len() + state.authentication.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -250,6 +265,39 @@ impl<S> ConnectionTransition<'_, S> {
         Ok(())
     }
 
+    pub(crate) fn install_authentication(
+        &self,
+        session: AuthenticationSession<S>,
+    ) -> Result<(), S> {
+        let mut state = self.registry.state();
+        if self.registry.shutdown.is_cancelled() {
+            return Err(session.session);
+        }
+        let Entry::Vacant(slot) = state.authentication.entry(self.connection) else {
+            return Err(session.session);
+        };
+        slot.insert(session);
+        Ok(())
+    }
+
+    pub(crate) fn take_authentication(&self, id: Uuid) -> Option<AuthenticationSession<S>> {
+        let mut state = self.registry.state();
+        if self.registry.shutdown.is_cancelled() {
+            return None;
+        }
+        match state.authentication.entry(self.connection) {
+            Entry::Occupied(slot) if slot.get().id == id => Some(slot.remove()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn require_dispatch(&self) -> Result<(), SessionAdmissionError> {
+        if self.registry.shutdown.is_cancelled() {
+            return Err(SessionAdmissionError::Unavailable);
+        }
+        Ok(())
+    }
+
     pub(crate) fn take_ready(&self) -> Option<S> {
         self.registry
             .state()
@@ -260,6 +308,17 @@ impl<S> ConnectionTransition<'_, S> {
 }
 
 impl<S: AdapterSession> ConnectionTransition<'_, S> {
+    pub(crate) fn authentication(&self) -> Option<AuthenticationBinding> {
+        self.registry
+            .state()
+            .authentication
+            .get(&self.connection)
+            .map(|auth| AuthenticationBinding {
+                id: auth.id,
+                expires_at: auth.expires_at,
+            })
+    }
+
     pub(crate) async fn retire_ready(&self) -> Result<Option<AdapterRetirement>, S::Error> {
         match self.take_ready() {
             Some(session) => session.retire().await.map(Some),
@@ -267,20 +326,70 @@ impl<S: AdapterSession> ConnectionTransition<'_, S> {
         }
     }
 
-    pub(crate) async fn retire(&self) -> Result<(), ConnectionSessionRetirementError> {
-        self.retire_ready()
-            .await
-            .map(|_| ())
+    pub(crate) async fn retire_authentication(&self) -> Result<(), S::Error> {
+        let auth = self
+            .registry
+            .state()
+            .authentication
+            .remove(&self.connection);
+        if let Some(auth) = auth {
+            auth.session.retire().await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn retire_all(&self) -> Result<(), ConnectionSessionRetirementError> {
+        let ready = self.retire_ready().await;
+        let auth = self.retire_authentication().await;
+        ready
+            .and(auth)
             .map_err(|_| ConnectionSessionRetirementError)
     }
 }
 
 impl<S: AdapterSession> ProcessSessionRegistry<S> {
+    pub(crate) async fn retire_expired_authentications(&self, now: OffsetDateTime) {
+        let expired = self
+            .state()
+            .authentication
+            .iter()
+            .filter_map(|(connection, auth)| {
+                (auth.expires_at <= now).then_some((*connection, auth.id))
+            })
+            .collect::<Vec<_>>();
+        stream::iter(expired).for_each_concurrent(MAXIMUM_CONCURRENT_RETIREMENTS, |(connection, id)| async move {
+            let access = self.access(connection);
+            let Ok(_lifecycle) = access.try_write_owned() else { return; };
+            let auth = {
+                let mut state = self.state();
+                match state.authentication.entry(connection) {
+                    Entry::Occupied(slot) if slot.get().id == id && slot.get().expires_at <= now => Some(slot.remove()),
+                    _ => None,
+                }
+            };
+            if let Some(auth) = auth && auth.session.retire().await.is_err() {
+                tracing::warn!(connection.id = %connection, authentication.id = %id, "expired provider authentication could not be retired");
+            }
+        }).await;
+    }
+
     pub async fn retire_all(&self) -> Result<(), ConnectionSessionRetirementError> {
         self.stop_dispatch();
-        let ready = std::mem::take(&mut self.state().ready);
-        let retirement = stream::iter(ready.into_values())
-            .map(|ready| ready.session.retire())
+        let mut sessions = {
+            let mut state = self.state();
+            std::mem::take(&mut state.ready)
+                .into_values()
+                .map(|ready| ready.session)
+                .chain(
+                    std::mem::take(&mut state.authentication)
+                        .into_values()
+                        .map(|auth| auth.session),
+                )
+                .collect::<Vec<_>>()
+                .into_iter()
+        };
+        let retirement = stream::iter(&mut sessions)
+            .map(AdapterSession::retire)
             .buffer_unordered(MAXIMUM_CONCURRENT_RETIREMENTS)
             .fold(
                 false,
@@ -327,5 +436,36 @@ mod tests {
             Err(SessionAdmissionError::Unavailable)
         ));
         assert_eq!(transition.install_ready(4), Err(4));
+    }
+
+    #[tokio::test]
+    async fn authentication_can_only_take_its_own_process() {
+        let sessions = ProcessSessionRegistry::default();
+        let connection = Uuid::from_u128(1);
+        let active = Uuid::from_u128(2);
+        let stale = Uuid::from_u128(3);
+        let transition = sessions.transition(connection).await.unwrap();
+        transition.install_ready("ready").unwrap();
+        transition
+            .install_authentication(AuthenticationSession {
+                id: active,
+                expires_at: OffsetDateTime::now_utc(),
+                session: "auth",
+            })
+            .unwrap();
+        assert!(transition.take_authentication(stale).is_none());
+        let auth = transition.take_authentication(active).unwrap();
+        assert_eq!(auth.session, "auth");
+        transition.install_authentication(auth).unwrap();
+        assert_eq!(
+            sessions
+                .installed(connection, |session| *session)
+                .unwrap()
+                .0,
+            "ready"
+        );
+        sessions.stop_dispatch();
+        assert!(transition.take_authentication(active).is_none());
+        assert_eq!(sessions.len(), 2);
     }
 }

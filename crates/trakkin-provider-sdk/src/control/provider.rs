@@ -22,6 +22,31 @@ pub trait ProviderControl: Send + Sync + 'static {
         configuration: ConnectionConfiguration,
     ) -> ControlResult<Vec<FieldProblem>>;
 
+    async fn list_authentication_methods(&self) -> ControlResult<Vec<AuthenticationMethod>> {
+        Ok(Vec::new())
+    }
+
+    async fn start_authentication(
+        &self,
+        _request: StartAuthenticationRequest,
+    ) -> ControlResult<AuthenticationProgress> {
+        Err(unsupported())
+    }
+
+    async fn continue_authentication(
+        &self,
+        _request: ContinueAuthenticationRequest,
+    ) -> ControlResult<AuthenticationProgress> {
+        Err(unsupported())
+    }
+
+    async fn cancel_authentication(
+        &self,
+        _request: CancelAuthenticationRequest,
+    ) -> ControlResult<()> {
+        Err(unsupported())
+    }
+
     async fn open_connection(
         &self,
         configuration: ConnectionConfiguration,
@@ -30,4 +55,8 @@ pub trait ProviderControl: Send + Sync + 'static {
     async fn discover_sources(&self) -> ControlResult<DiscoverSourcesResult>;
 
     async fn shutdown(&self, _grace_period: Option<Duration>) {}
+}
+
+fn unsupported() -> Failure {
+    Failure::unsupported()
 }

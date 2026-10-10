@@ -29,7 +29,7 @@ const INSTANCE: &str = "control-fixture";
 #[derive(Default)]
 struct State {
     credentials: Mutex<Option<Credentials>>,
-    validate_calls: AtomicUsize,
+    start_calls: AtomicUsize,
     started: Notify,
     cancelled: Notify,
     grace_period: Mutex<Option<Duration>>,
@@ -112,16 +112,6 @@ fn account_key() -> Key {
     Key::new("fixture", "account")
 }
 
-fn configuration(server: &str) -> ConnectionConfiguration<Secrets> {
-    ConnectionConfiguration {
-        settings: vec![ConfigurationValue {
-            key: "server".into(),
-            value: ScalarValue::Text(server.into()),
-        }],
-        ..Default::default()
-    }
-}
-
 fn failure() -> Failure {
     Failure {
         kind: FailureKind::RateLimited,
@@ -149,22 +139,104 @@ impl ProviderControl for Fixture {
         &self,
         configuration: ConnectionConfiguration,
     ) -> ControlResult<Vec<FieldProblem>> {
-        self.0.validate_calls.fetch_add(1, Ordering::SeqCst);
-        match configuration.settings.first().map(|setting| &setting.value) {
-            Some(ScalarValue::Text(mode)) if mode == "blocked" => {
+        assert_eq!(
+            configuration.credentials.current().values[0].value,
+            vec![0, 128, 255]
+        );
+        Ok(failure().field_problems)
+    }
+
+    async fn list_authentication_methods(&self) -> ControlResult<Vec<AuthenticationMethod>> {
+        Ok(vec![AuthenticationMethod {
+            key: "enter".into(),
+            display_name: "Enter credentials".into(),
+            interactions: Vec::new(),
+            fields: vec![ConfigurationField::new(
+                "value",
+                "Value",
+                ConfigurationValueKind::Integer,
+            )],
+        }])
+    }
+
+    async fn start_authentication(
+        &self,
+        request: StartAuthenticationRequest,
+    ) -> ControlResult<AuthenticationProgress> {
+        self.0.start_calls.fetch_add(1, Ordering::SeqCst);
+        match request.method.as_str() {
+            "blocked" => {
                 let _cancelled = NotifyOnDrop(&self.0.cancelled);
                 self.0.started.notify_one();
                 pending().await
             }
-            Some(ScalarValue::Text(mode)) if mode == "limited" => Err(failure()),
-            _ => {
-                assert_eq!(
-                    configuration.credentials.current().values[0].value,
-                    vec![0, 128, 255]
-                );
-                Ok(failure().field_problems)
+            "enter" => {
+                assert_eq!(request.values[0].value, ScalarValue::Integer(i64::MAX));
+                Ok(AuthenticationProgress {
+                    authentication_id: "id".into(),
+                    state: AuthenticationState::InputRequired {
+                        prompt: AuthenticationPrompt {
+                            message: "Please enter credentials".into(),
+                            ..Default::default()
+                        },
+                        retry_after: Some(Duration::new(1, 27)),
+                    },
+                })
             }
+            _ => Err(failure()),
         }
+    }
+
+    async fn continue_authentication(
+        &self,
+        request: ContinueAuthenticationRequest,
+    ) -> ControlResult<AuthenticationProgress> {
+        let mut authentication_id = request.authentication_id;
+        let state = match authentication_id.as_str() {
+            "mismatch" => {
+                authentication_id = "other".into();
+                AuthenticationState::Cancelled
+            }
+            "expired" => AuthenticationState::Expired,
+            "cancelled" => AuthenticationState::Cancelled,
+            _ => {
+                request
+                    .credentials
+                    .update(vec![
+                        SecretPatch::Set {
+                            key: "token".into(),
+                            value: vec![0, 128, 255],
+                        },
+                        SecretPatch::Remove {
+                            key: "old_token".into(),
+                        },
+                    ])
+                    .await?;
+                AuthenticationState::Completed {
+                    accounts: self
+                        .open_connection(ConnectionConfiguration {
+                            settings: vec![],
+                            credentials: request.credentials,
+                        })
+                        .await?
+                        .accounts,
+                }
+            }
+        };
+        Ok(AuthenticationProgress {
+            authentication_id,
+            state,
+        })
+    }
+
+    async fn cancel_authentication(
+        &self,
+        CancelAuthenticationRequest {
+            authentication_id, ..
+        }: CancelAuthenticationRequest,
+    ) -> ControlResult<()> {
+        assert_eq!(authentication_id, "id");
+        Ok(())
     }
 
     async fn open_connection(
@@ -311,10 +383,77 @@ async fn provider_control_shares_bootstrap_and_typed_boundaries() {
         matches!(unauthorized.health().await, Err(ClientError::Transport(error)) if error.code() == Code::Unauthenticated)
     );
     assert_eq!(client.health().await.unwrap(), Health::Degraded(failure()));
+    assert_eq!(
+        client.list_authentication_methods().await.unwrap()[0].fields[0].value_kind,
+        ConfigurationValueKind::Integer
+    );
 
-    let _session = client.session().await.unwrap();
-    let rejected = client.validate_connection(configuration("limited")).await;
+    let mut session = client.session().await.unwrap();
+    let rejected = client
+        .start_authentication(StartAuthenticationRequest {
+            credentials: Secrets::default(),
+            method: "limited".into(),
+            values: Vec::new(),
+        })
+        .await;
     assert!(matches!(rejected, Err(ClientError::Provider(found)) if found == failure()));
+    let started = client
+        .start_authentication(StartAuthenticationRequest {
+            credentials: Secrets::default(),
+            method: "enter".into(),
+            values: vec![ConfigurationValue {
+                key: "value".into(),
+                value: ScalarValue::Integer(i64::MAX),
+            }],
+        })
+        .await
+        .unwrap();
+    assert_eq!(started.authentication_id, "id");
+    assert!(
+        matches!(started.state, AuthenticationState::InputRequired { prompt, retry_after }
+        if prompt.message == "Please enter credentials" && retry_after == Some(Duration::new(1, 27)))
+    );
+    for (id, expected) in [
+        ("expired", AuthenticationState::Expired),
+        ("cancelled", AuthenticationState::Cancelled),
+    ] {
+        let result = client
+            .continue_authentication(ContinueAuthenticationRequest {
+                credentials: Secrets::default(),
+                authentication_id: id.into(),
+                values: Vec::new(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(result.state, expected);
+    }
+    let completed = client.continue_authentication(ContinueAuthenticationRequest {
+        credentials: Secrets::default(),
+        authentication_id: started.authentication_id.clone(),
+        values: Vec::new(),
+    });
+    let (completed, patches) = tokio::join!(completed, async {
+        let update = session.next_update().await.unwrap().unwrap();
+        assert_eq!(update.base_revision, 0);
+        session.ack(update.request_id, 1).await.unwrap();
+        update.patches
+    });
+    let AuthenticationState::Completed { accounts } = completed.unwrap().state else {
+        panic!("authentication did not complete")
+    };
+    assert_eq!(accounts[0].key, account_key());
+    assert_eq!(
+        patches,
+        vec![
+            SecretPatch::Set {
+                key: "token".into(),
+                value: vec![0, 128, 255]
+            },
+            SecretPatch::Remove {
+                key: "old_token".into()
+            },
+        ]
+    );
     assert_eq!(
         client
             .validate_connection(ConnectionConfiguration {
@@ -331,6 +470,13 @@ async fn provider_control_shares_bootstrap_and_typed_boundaries() {
             .unwrap(),
         failure().field_problems
     );
+    client
+        .cancel_authentication(CancelAuthenticationRequest {
+            authentication_id: started.authentication_id,
+            credentials: Secrets::default(),
+        })
+        .await
+        .unwrap();
 
     client.shutdown(Some(Duration::new(2, 7))).await.unwrap();
     tokio::time::timeout(TIMEOUT, &mut running.task)
@@ -451,17 +597,19 @@ async fn control_rejects_bad_requests_and_results() {
     let mut raw =
         control_wire::control_service_client::ControlServiceClient::new(running.channel.clone());
     let malformed = raw
-        .validate_connection(running.request(control_wire::ValidateConnectionRequest {
-            settings: vec![control_wire::ConfigurationValue {
+        .start_authentication(running.request(control_wire::StartAuthenticationRequest {
+            revision: 0,
+            secrets: vec![],
+            method: "enter".into(),
+            values: vec![control_wire::ConfigurationValue {
                 key: "value".into(),
                 value: Some(trakkin_provider_sdk::wire::trakkin::common::v1::Scalar::default()),
             }],
-            ..Default::default()
         }))
         .await
         .unwrap_err();
     assert_eq!(malformed.code(), Code::InvalidArgument);
-    assert_eq!(running.state.validate_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(running.state.start_calls.load(Ordering::SeqCst), 0);
     let mut client = running.client();
     assert!(matches!(
         client.session().await,
@@ -494,6 +642,15 @@ async fn control_rejects_bad_requests_and_results() {
     };
     assert!(matches!(
         client
+            .cancel_authentication(CancelAuthenticationRequest {
+                authentication_id: "attempt".into(),
+                credentials: invalid.clone()
+            })
+            .await,
+        Err(ClientError::Request(_))
+    ));
+    assert!(matches!(
+        client
             .open_connection(ConnectionConfiguration {
                 credentials: invalid,
                 settings: vec![]
@@ -510,10 +667,24 @@ async fn control_rejects_bad_requests_and_results() {
         .unwrap_err();
     assert_eq!(malformed.code(), Code::InvalidArgument);
     let oversized = client
-        .validate_connection(configuration(&"x".repeat(4 * 1024 * 1024)))
+        .start_authentication(StartAuthenticationRequest {
+            credentials: Secrets::default(),
+            method: "x".repeat(4 * 1024 * 1024),
+            values: Vec::new(),
+        })
         .await;
     assert!(matches!(oversized, Err(ClientError::Request(_))));
-    assert_eq!(running.state.validate_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(running.state.start_calls.load(Ordering::SeqCst), 0);
+    let mismatched = client
+        .continue_authentication(ContinueAuthenticationRequest {
+            credentials: Secrets::default(),
+            authentication_id: "mismatch".into(),
+            values: Vec::new(),
+        })
+        .await;
+    assert!(
+        matches!(mismatched, Err(ClientError::Transport(error)) if error.code() == Code::DataLoss)
+    );
 
     let account = client
         .open_connection(ConnectionConfiguration::default())
@@ -540,8 +711,15 @@ async fn dropping_control_client_call_cancels_dispatched_provider_future() {
     let mut client = running.client();
     client.handshake(INSTANCE).await.unwrap();
     let _session = client.session().await.unwrap();
-    let call =
-        tokio::spawn(async move { client.validate_connection(configuration("blocked")).await });
+    let call = tokio::spawn(async move {
+        client
+            .start_authentication(StartAuthenticationRequest {
+                credentials: Secrets::default(),
+                method: "blocked".into(),
+                values: Vec::new(),
+            })
+            .await
+    });
     tokio::time::timeout(TIMEOUT, running.state.started.notified())
         .await
         .unwrap();

@@ -4,9 +4,9 @@ use prost::Message;
 
 use super::{
     ControlResult, Failure, common_wire,
-    model::Health,
-    validation::ValidationError,
-    wire::{self, HealthStatus},
+    model::{self, AuthenticationState, Health},
+    validation::{self, ValidationError},
+    wire::{self, AuthenticationStatus, HealthStatus},
 };
 use crate::{codec::Wire, common::time};
 
@@ -71,6 +71,10 @@ macro_rules! outcomes {
 outcomes! {
     DescribeConnectionResponse, describe_connection_response => wire::DescribeConnectionResult;
     ValidateConnectionResponse, validate_connection_response => wire::ValidateConnectionResult;
+    ListAuthenticationMethodsResponse, list_authentication_methods_response => wire::ListAuthenticationMethodsResult;
+    StartAuthenticationResponse, start_authentication_response => wire::AuthenticationProgress;
+    ContinueAuthenticationResponse, continue_authentication_response => wire::AuthenticationProgress;
+    CancelAuthenticationResponse, cancel_authentication_response => ();
     OpenConnectionResponse, open_connection_response => wire::OpenConnectionResult;
     DiscoverSourcesResponse, discover_sources_response => wire::DiscoverSourcesResult;
 }
@@ -160,6 +164,129 @@ pub(super) fn decode_health(value: wire::HealthResponse) -> Result<Health, Valid
         }
         (HealthStatus::Unspecified, _) => Err(ValidationError::Invalid("health status")),
     }
+}
+
+pub(super) fn start_authentication_request(
+    value: &wire::StartAuthenticationRequest,
+) -> Result<(), ValidationError> {
+    validation::non_empty_text(&value.method, "authentication method")?;
+    validation::configuration_values(&value.values)
+}
+
+pub(super) fn continue_authentication_request(
+    value: &wire::ContinueAuthenticationRequest,
+) -> Result<(), ValidationError> {
+    validation::non_empty_text(&value.authentication_id, "authentication ID")?;
+    validation::configuration_values(&value.values)
+}
+
+pub(super) fn encode_authentication(
+    progress: model::AuthenticationProgress,
+    expected_id: Option<&str>,
+) -> Result<wire::AuthenticationProgress, ValidationError> {
+    let mut value = wire::AuthenticationProgress {
+        authentication_id: progress.authentication_id,
+        ..Default::default()
+    };
+    value.status = match progress.state {
+        AuthenticationState::Waiting {
+            prompt,
+            retry_after,
+        } => {
+            value.prompt = prompt.map(Wire::into_wire);
+            value.retry_after = retry_after
+                .map(|delay| encode_duration(delay, "authentication retry delay"))
+                .transpose()?;
+            AuthenticationStatus::Waiting
+        }
+        AuthenticationState::InputRequired {
+            prompt,
+            retry_after,
+        } => {
+            value.prompt = Some(prompt.into_wire());
+            value.retry_after = retry_after
+                .map(|delay| encode_duration(delay, "authentication retry delay"))
+                .transpose()?;
+            AuthenticationStatus::InputRequired
+        }
+        AuthenticationState::Completed { accounts } => {
+            value.accounts = encode_many(accounts);
+            AuthenticationStatus::Completed
+        }
+        AuthenticationState::Cancelled => AuthenticationStatus::Cancelled,
+        AuthenticationState::Expired => AuthenticationStatus::Expired,
+        AuthenticationState::Unsupported => AuthenticationStatus::Unsupported,
+    } as i32;
+    checked(value, |value| validate_authentication(value, expected_id))
+}
+
+pub(super) fn known_fields(fields: &[wire::ConfigurationField]) -> bool {
+    fields
+        .iter()
+        .all(|field| wire::ConfigurationValueKind::try_from(field.value_kind).is_ok())
+}
+
+pub(super) fn decode_authentication(
+    value: wire::AuthenticationProgress,
+    expected_id: Option<&str>,
+) -> Result<model::AuthenticationProgress, ValidationError> {
+    let mut value = value;
+    if AuthenticationStatus::try_from(value.status).is_err()
+        || value
+            .prompt
+            .as_ref()
+            .is_some_and(|prompt| !known_fields(&prompt.fields))
+    {
+        value = wire::AuthenticationProgress {
+            authentication_id: value.authentication_id,
+            status: AuthenticationStatus::Unsupported as i32,
+            ..Default::default()
+        };
+    }
+    validate_authentication(&value, expected_id)?;
+    let retry_after = value
+        .retry_after
+        .as_ref()
+        .map(|delay| decode_duration(delay, "authentication retry delay"))
+        .transpose()?;
+    let state = match value.status() {
+        AuthenticationStatus::Waiting => AuthenticationState::Waiting {
+            prompt: value.prompt.map(decode).transpose()?,
+            retry_after,
+        },
+        AuthenticationStatus::InputRequired => AuthenticationState::InputRequired {
+            prompt: decode(
+                value
+                    .prompt
+                    .ok_or(ValidationError::Missing("authentication prompt"))?,
+            )?,
+            retry_after,
+        },
+        AuthenticationStatus::Completed => AuthenticationState::Completed {
+            accounts: decode_many(value.accounts)?,
+        },
+        AuthenticationStatus::Cancelled => AuthenticationState::Cancelled,
+        AuthenticationStatus::Expired => AuthenticationState::Expired,
+        AuthenticationStatus::Unsupported => AuthenticationState::Unsupported,
+        AuthenticationStatus::Unspecified => {
+            return Err(ValidationError::Invalid("authentication status"));
+        }
+    };
+    Ok(model::AuthenticationProgress {
+        authentication_id: value.authentication_id,
+        state,
+    })
+}
+
+fn validate_authentication(
+    value: &wire::AuthenticationProgress,
+    expected_id: Option<&str>,
+) -> Result<(), ValidationError> {
+    validation::authentication_progress(value)?;
+    if expected_id.is_some_and(|id| id != value.authentication_id) {
+        return Err(ValidationError::Invalid("authentication ID mismatch"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

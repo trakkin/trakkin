@@ -44,6 +44,32 @@ CREATE TABLE connection_secret_bindings (
 CREATE INDEX connection_secret_bindings_secret_idx
 ON connection_secret_bindings (secret_id);
 
+CREATE TABLE authentication_sessions (
+    id UUID PRIMARY KEY,
+    connection_id UUID NOT NULL REFERENCES connections (id) ON DELETE CASCADE,
+    provider_authentication_id TEXT NOT NULL CHECK (
+        provider_authentication_id <> ''
+    ),
+    method TEXT NOT NULL CHECK (method <> ''),
+    status TEXT NOT NULL CHECK (
+        status IN (
+            'waiting',
+            'input_required',
+            'completed',
+            'cancelled',
+            'expired',
+            'unsupported'
+        )
+    ),
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX authentication_sessions_active_idx
+ON authentication_sessions (connection_id, status, updated_at DESC)
+WHERE status IN ('waiting', 'input_required');
+
 CREATE TABLE accounts (
     id UUID PRIMARY KEY,
     connection_id UUID NOT NULL REFERENCES connections (id) ON DELETE CASCADE,

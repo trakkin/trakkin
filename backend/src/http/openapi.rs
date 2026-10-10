@@ -7,9 +7,11 @@ use crate::{
             connections::{
                 AdapterConfigurationFieldResponse, AdapterConfigurationOptionResponse,
                 AdapterSecretPatchRequest, AdapterSecretRequest, AdapterSettingRequest,
-                AdapterSettingResponse, ConnectionInspectionResponse, ConnectionResponse,
-                ConnectionSourceResponse, CreateConnectionRequest, ReconfigureConnectionRequest,
-                RenameConnectionRequest,
+                AdapterSettingResponse, AuthenticationAccountResponse,
+                AuthenticationMethodResponse, AuthenticationPromptResponse,
+                AuthenticationStepResponse, ConnectionInspectionResponse, ConnectionResponse,
+                ConnectionSourceResponse, ContinueAuthenticationRequest, CreateConnectionRequest,
+                ReconfigureConnectionRequest, RenameConnectionRequest, StartAuthenticationRequest,
             },
             mappings::{
                 DecideMappingRequest, ExpectedFingerprintRequest, MappingCatalogItem,
@@ -44,6 +46,9 @@ use crate::{
         connections::list_connection_sources,
         connections::select_connection_sources,
         connections::inspect_connection,
+        connections::start_authentication,
+        connections::continue_authentication,
+        connections::cancel_authentication,
         connections::start_source_discovery,
         connections::get_source_discovery,
         connections::cancel_source_discovery,
@@ -99,8 +104,14 @@ use crate::{
         ConnectionResponse,
         ConnectionSourceResponse,
         ConnectionInspectionResponse,
+        StartAuthenticationRequest,
+        ContinueAuthenticationRequest,
         AdapterConfigurationFieldResponse,
         AdapterConfigurationOptionResponse,
+        AuthenticationMethodResponse,
+        AuthenticationStepResponse,
+        AuthenticationPromptResponse,
+        AuthenticationAccountResponse,
         RetryAfterResponse,
         SaveMapping,
         DecideMappingRequest,
@@ -191,6 +202,7 @@ mod tests {
             schemas["AdapterSecretRequest"]["properties"]["value"]["$ref"],
             "#/components/schemas/HexBytes"
         );
+        assert_eq!(schemas["Key"]["properties"]["value"]["type"], "string");
     }
 
     #[test]

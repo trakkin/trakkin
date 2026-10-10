@@ -1,18 +1,25 @@
 use serde::{Deserialize, Serialize};
 use trakkin_provider_sdk::control::model::{
-    ConfigurationField, ConfigurationOption, ConfigurationValueKind, FieldProblem,
+    AuthenticationMethod, AuthenticationPrompt, AuthenticationState, ConfigurationField,
+    ConfigurationOption, ConfigurationValueKind, FieldProblem,
 };
 use utoipa::ToSchema;
 
 use crate::{
-    adapters::contract::AdapterSourceAvailability,
+    adapters::contract::{AdapterAuthenticationStep, AdapterSourceAvailability},
     error::ApplicationError,
     http::{
-        dto::{scalars::HexBytes, sources::TermResponse, timestamp, value::ScalarValueDto},
-        error::FieldProblemResponse,
+        dto::{
+            scalars::{HexBytes, Signed64},
+            sources::TermResponse,
+            timestamp,
+            value::ScalarValueDto,
+        },
+        error::{FieldProblemResponse, RetryAfterResponse},
     },
     services::connections::{
         ConnectionInspection, ConnectionSourceSummary, ConnectionStatus, ConnectionSummary,
+        StartedConnectionAuthentication,
     },
 };
 
@@ -92,13 +99,34 @@ pub struct SelectConnectionSourcesRequest {
     pub confirm_synchronization_impact: bool,
 }
 
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(description = "Starts one sign-in attempt using a method returned by inspection.")]
+pub struct StartAuthenticationRequest {
+    #[doc = "The method key, not its display name."]
+    pub method: String,
+    #[doc = "Inputs for the chosen method. Send an empty array if it takes no inputs."]
+    pub values: Vec<AdapterSettingRequest>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(
+    description = "The response to a sign-in prompt. Use an empty `values` array to poll for approval.",
+    examples(json!({"values": []}))
+)]
+pub struct ContinueAuthenticationRequest {
+    pub values: Vec<AdapterSettingRequest>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-#[schema(description = "The configuration reported by the installed provider.")]
+#[schema(description = "The configuration and sign-in options reported by the installed provider.")]
 pub struct ConnectionInspectionResponse {
     pub fields: Vec<AdapterConfigurationFieldResponse>,
     #[doc = "Problems with the currently saved settings."]
     pub field_problems: Vec<FieldProblemResponse>,
+    pub authentication_methods: Vec<AuthenticationMethodResponse>,
     pub settings: Vec<AdapterSettingResponse>,
     #[doc = "Names of secrets already stored. The values are not exposed."]
     pub configured_secret_keys: Vec<String>,
@@ -113,7 +141,7 @@ pub struct AdapterSettingResponse {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-#[schema(description = "A provider-defined configuration field.")]
+#[schema(description = "A provider-defined field for configuration or sign-in.")]
 pub struct AdapterConfigurationFieldResponse {
     #[doc = "Use this key when submitting a value."]
     pub key: String,
@@ -149,6 +177,69 @@ pub enum AdapterValueKindResponse {
 #[schema(description = "A suggested value. Display the label but submit the typed value.")]
 pub struct AdapterConfigurationOptionResponse {
     pub value: ScalarValueDto,
+    pub display_name: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "A sign-in method supported by the provider.")]
+pub struct AuthenticationMethodResponse {
+    #[doc = "Pass this value as `method` when starting authentication."]
+    pub key: String,
+    pub display_name: String,
+    pub interactions: Vec<TermResponse>,
+    #[doc = "Inputs required to start the method. Later prompts may request different fields."]
+    pub fields: Vec<AdapterConfigurationFieldResponse>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "The current step of a sign-in attempt.")]
+pub struct AuthenticationStepResponse {
+    #[doc = "Keep this attempt ID for continuation or cancellation."]
+    pub id: String,
+    pub status: AuthenticationStatusResponse,
+    pub prompt: Option<AuthenticationPromptResponse>,
+    #[doc = "Accounts returned on successful sign-in."]
+    pub accounts: Vec<AuthenticationAccountResponse>,
+    #[doc = "Wait at least this long before polling again."]
+    pub retry_after: Option<RetryAfterResponse>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(
+    description = "`waiting` allows polling. `inputRequired` asks the user to respond to the prompt. The other states end the attempt."
+)]
+pub enum AuthenticationStatusResponse {
+    Waiting,
+    InputRequired,
+    Completed,
+    Cancelled,
+    Expired,
+    Unsupported,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "Instructions for the next sign-in step.")]
+pub struct AuthenticationPromptResponse {
+    pub message: String,
+    #[doc = "Where the user can authorize access, if the provider offers browser sign-in."]
+    pub verification_url: String,
+    #[doc = "Code to enter at the verification URL, when supplied."]
+    pub user_code: String,
+    #[doc = "Values to send with the next continuation request."]
+    pub fields: Vec<AdapterConfigurationFieldResponse>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(
+    description = "An account the provider identified during sign-in. A single connection can have several accounts."
+)]
+pub struct AuthenticationAccountResponse {
+    pub key: trakkin_provider_sdk::common::Key,
     pub display_name: String,
 }
 
@@ -226,6 +317,11 @@ impl ConnectionInspectionResponse {
                 .into_iter()
                 .map(FieldProblemResponse::from)
                 .collect(),
+            authentication_methods: inspection
+                .authentication_methods
+                .into_iter()
+                .map(AuthenticationMethodResponse::from)
+                .collect(),
             settings: inspection
                 .settings
                 .into_iter()
@@ -235,6 +331,59 @@ impl ConnectionInspectionResponse {
                 })
                 .collect(),
             configured_secret_keys: inspection.configured_secret_keys,
+        }
+    }
+}
+
+impl AuthenticationStepResponse {
+    pub fn from_started(started: StartedConnectionAuthentication) -> Self {
+        Self::from_step(started.authentication_id, started.step)
+    }
+
+    pub fn from_step(authentication_id: uuid::Uuid, step: AdapterAuthenticationStep) -> Self {
+        use AuthenticationStatusResponse as Status;
+
+        let (status, prompt, accounts, retry_after) = match step.state {
+            AuthenticationState::Waiting {
+                prompt,
+                retry_after,
+            } => (Status::Waiting, prompt, Vec::new(), retry_after),
+            AuthenticationState::InputRequired {
+                prompt,
+                retry_after,
+            } => (Status::InputRequired, Some(prompt), Vec::new(), retry_after),
+            AuthenticationState::Completed { accounts, .. } => {
+                (Status::Completed, None, accounts, None)
+            }
+            AuthenticationState::Cancelled => (Status::Cancelled, None, Vec::new(), None),
+            AuthenticationState::Unsupported => (Status::Unsupported, None, Vec::new(), None),
+            AuthenticationState::Expired => (Status::Expired, None, Vec::new(), None),
+        };
+        Self {
+            id: authentication_id.to_string(),
+            status,
+            prompt: prompt.map(AuthenticationPromptResponse::from),
+            accounts: accounts
+                .into_iter()
+                .map(|account| AuthenticationAccountResponse {
+                    key: account.key,
+                    display_name: account.display_name,
+                })
+                .collect(),
+            retry_after: retry_after.map(|delay| RetryAfterResponse {
+                seconds: Signed64(delay.as_secs() as i64),
+                nanoseconds: delay.subsec_nanos() as i32,
+            }),
+        }
+    }
+
+    pub fn cancelled(authentication_id: uuid::Uuid) -> Self {
+        Self {
+            id: authentication_id.to_string(),
+            status: AuthenticationStatusResponse::Cancelled,
+            prompt: None,
+            accounts: Vec::new(),
+            retry_after: None,
         }
     }
 }
@@ -272,6 +421,43 @@ impl From<ConfigurationOption> for AdapterConfigurationOptionResponse {
         Self {
             value: option.value.into(),
             display_name: option.display_name,
+        }
+    }
+}
+
+impl From<AuthenticationMethod> for AuthenticationMethodResponse {
+    fn from(method: AuthenticationMethod) -> Self {
+        Self {
+            key: method.key,
+            display_name: method.display_name,
+            interactions: method
+                .interactions
+                .into_iter()
+                .map(|term| TermResponse {
+                    namespace: term.namespace,
+                    name: term.name,
+                })
+                .collect(),
+            fields: method
+                .fields
+                .into_iter()
+                .map(AdapterConfigurationFieldResponse::from)
+                .collect(),
+        }
+    }
+}
+
+impl From<AuthenticationPrompt> for AuthenticationPromptResponse {
+    fn from(prompt: AuthenticationPrompt) -> Self {
+        Self {
+            message: prompt.message,
+            verification_url: prompt.verification_url,
+            user_code: prompt.user_code,
+            fields: prompt
+                .fields
+                .into_iter()
+                .map(AdapterConfigurationFieldResponse::from)
+                .collect(),
         }
     }
 }

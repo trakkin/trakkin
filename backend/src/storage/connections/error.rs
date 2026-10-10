@@ -29,6 +29,12 @@ pub enum ConnectionPersistenceError {
     UnknownSourceAccount,
     #[error("stored connection setting is invalid")]
     InvalidSettingValue,
+    #[error("authentication session is invalid")]
+    InvalidAuthenticationSession,
+    #[error("authentication session belongs to another connection")]
+    AuthenticationConnectionMismatch,
+    #[error("authentication session is not active")]
+    AuthenticationNotActive,
     #[error("secret encryption failed")]
     Encryption,
     #[error("secret decryption failed")]
@@ -84,6 +90,9 @@ impl IntoApplicationError for ConnectionPersistenceError {
             Self::DuplicateProviderKey(_)
             | Self::UnknownSourceAccount
             | Self::InvalidSettingValue
+            | Self::InvalidAuthenticationSession
+            | Self::AuthenticationConnectionMismatch
+            | Self::AuthenticationNotActive
             | Self::Encryption
             | Self::Decryption
             | Self::InvalidNonceLength

@@ -2,6 +2,8 @@ pub use super::credentials::{Credentials, CredentialsError, Revision, Secrets};
 pub use crate::common::{FailureKind, FieldProblem, Key, ScalarValue};
 pub use wire::Term;
 
+use std::time::Duration;
+
 use semver::Version;
 
 use super::{
@@ -93,6 +95,70 @@ record! {
     OpenConnectionResult {
         accounts: Vec<AccountSnapshot> => many,
     }
+}
+
+record! {
+    #[derive(Debug)]
+    AuthenticationMethod {
+        key: String => same,
+        display_name: String => same,
+        interactions: Vec<Term> => many,
+        fields: Vec<ConfigurationField> => many,
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct StartAuthenticationRequest<C = Credentials> {
+    pub method: String,
+    pub values: Vec<ConfigurationValue>,
+    pub credentials: C,
+}
+
+#[derive(Clone, Debug)]
+pub struct CancelAuthenticationRequest<C = Credentials> {
+    pub authentication_id: String,
+    pub credentials: C,
+}
+
+#[derive(Clone, Debug)]
+pub struct ContinueAuthenticationRequest<C = Credentials> {
+    pub authentication_id: String,
+    pub values: Vec<ConfigurationValue>,
+    pub credentials: C,
+}
+
+record! {
+    #[derive(Default)]
+    AuthenticationPrompt {
+        message: String => same,
+        verification_url: String => same,
+        user_code: String => same,
+        fields: Vec<ConfigurationField> => many,
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AuthenticationProgress {
+    pub authentication_id: String,
+    pub state: AuthenticationState,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AuthenticationState {
+    Waiting {
+        prompt: Option<AuthenticationPrompt>,
+        retry_after: Option<Duration>,
+    },
+    InputRequired {
+        prompt: AuthenticationPrompt,
+        retry_after: Option<Duration>,
+    },
+    Completed {
+        accounts: Vec<AccountSnapshot>,
+    },
+    Cancelled,
+    Expired,
+    Unsupported,
 }
 
 crate::codec::protocol_enum! {
@@ -212,6 +278,30 @@ impl std::fmt::Debug for SecretValue {
         f.debug_struct("SecretValue")
             .field("key", &self.key)
             .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for AuthenticationPrompt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthenticationPrompt")
+            .finish_non_exhaustive()
+    }
+}
+
+impl AuthenticationState {
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Waiting { .. } => "waiting",
+            Self::InputRequired { .. } => "input_required",
+            Self::Completed { .. } => "completed",
+            Self::Cancelled => "cancelled",
+            Self::Expired => "expired",
+            Self::Unsupported => "unsupported",
+        }
+    }
+
+    pub const fn is_active(&self) -> bool {
+        matches!(self, Self::Waiting { .. } | Self::InputRequired { .. })
     }
 }
 

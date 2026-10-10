@@ -8,25 +8,29 @@ use axum::{
     routing::{get, patch, post, put},
 };
 use serde::Deserialize;
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
     adapters::contract::{AdapterSecret, AdapterSecretPatch, AdapterSetting},
     http::{
         dto::connections::{
-            ConnectionDirectoryResponse, ConnectionInspectionResponse, ConnectionResponse,
-            ConnectionSourceResponse, CreateConnectionRequest, ReconfigureConnectionRequest,
-            RenameConnectionRequest, SelectConnectionSourcesRequest,
+            AdapterSettingRequest, AuthenticationStepResponse, ConnectionDirectoryResponse,
+            ConnectionInspectionResponse, ConnectionResponse, ConnectionSourceResponse,
+            ContinueAuthenticationRequest, CreateConnectionRequest, ReconfigureConnectionRequest,
+            RenameConnectionRequest, SelectConnectionSourcesRequest, StartAuthenticationRequest,
         },
         error::{ErrorResponse, HttpError},
         state::HttpState,
     },
     services::connections::{
-        CreateConnection, InspectConnection, ReconfigureConnection, RenameConnection,
+        CancelConnectionAuthentication, ContinueConnectionAuthentication, CreateConnection,
+        InspectConnection, ReconfigureConnection, RenameConnection, StartConnectionAuthentication,
     },
     storage::discovery::ConnectionDiscovery,
 };
+
+const AUTHENTICATION_LIFETIME_MINUTES: i64 = 10;
 
 #[derive(Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Path)]
@@ -42,6 +46,15 @@ pub(super) struct DiscoveryPath {
     connection_id: Uuid,
     #[doc = "ID returned when discovery started."]
     discovery_id: Uuid,
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Path)]
+pub(super) struct ConnectionAuthenticationPath {
+    #[doc = "Connection used to start sign-in."]
+    connection_id: Uuid,
+    #[doc = "ID of the sign-in attempt, not the provider account ID."]
+    authentication_id: Uuid,
 }
 
 pub(super) fn router() -> Router<HttpState> {
@@ -65,6 +78,18 @@ pub(super) fn router() -> Router<HttpState> {
         .route(
             "/api/v1/connections/{connection_id}/inspection",
             get(inspect_connection),
+        )
+        .route(
+            "/api/v1/connections/{connection_id}/authentications",
+            post(start_authentication),
+        )
+        .route(
+            "/api/v1/connections/{connection_id}/authentications/{authentication_id}/continuation",
+            post(continue_authentication),
+        )
+        .route(
+            "/api/v1/connections/{connection_id}/authentications/{authentication_id}/cancellation",
+            post(cancel_authentication),
         )
         .route(
             "/api/v1/connections/{connection_id}/discovery",
@@ -117,7 +142,7 @@ pub(super) async fn list_connections(
     tag = "connections",
     summary = "Create a connection",
     description = "Use the ID of an installed provider. Creating the connection stores its \
-        configuration. To find out which settings it accepts, inspect the new connection.",
+        configuration. To find out how to sign in, inspect the new connection.",
     request_body = CreateConnectionRequest,
     responses(
         (status = 201, description = "The saved connection.", body = ConnectionResponse),
@@ -254,14 +279,7 @@ pub(super) async fn reconfigure_connection(
         .connections
         .reconfigure_connection(ReconfigureConnection {
             connection_id: path.connection_id,
-            settings: payload
-                .settings
-                .into_iter()
-                .map(|setting| AdapterSetting {
-                    key: setting.key,
-                    value: setting.value.into(),
-                })
-                .collect(),
+            settings: adapter_settings(payload.settings),
             secret_patches: payload
                 .secret_patches
                 .into_iter()
@@ -366,12 +384,16 @@ pub(super) async fn select_connection_sources(
 #[utoipa::path(
     get, path = "/api/v1/connections/{connection_id}/inspection",
     tag = "connections",
-    summary = "Inspect connection settings",
+    summary = "Inspect connection settings and sign-in methods",
     description = "Asks the provider which fields it accepts and checks the saved settings. Configured \
         secrets appear by key only.",
     params(ConnectionPath),
     responses(
-        (status = 200, description = "Configuration fields and validation problems.", body = ConnectionInspectionResponse),
+        (
+            status = 200,
+            description = "Configuration fields, validation problems and sign-in options.",
+            body = ConnectionInspectionResponse
+        ),
         (status = 400, description = "The connection ID or saved configuration is invalid.", body = ErrorResponse),
         (status = 404, description = "The connection was not found.", body = ErrorResponse),
         (
@@ -393,7 +415,7 @@ pub(super) async fn inspect_connection(
     let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
     let inspection = state
         .application
-        .connection_coordinator
+        .connection_interaction
         .inspect_connection(InspectConnection {
             connection_id: path.connection_id,
             process_instance_id: format!("inspection-{}", crate::random_uuid()?),
@@ -401,6 +423,149 @@ pub(super) async fn inspect_connection(
         .await?;
     Ok(Json(ConnectionInspectionResponse::from_inspection(
         inspection,
+    )))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/connections/{connection_id}/authentications",
+    tag = "connections",
+    summary = "Start signing in to a provider",
+    description = "Choose a method from the connection inspection. If sign-in does not finish \
+        immediately, keep the returned ID. Continue within 10 minutes to keep the attempt active.",
+    params(ConnectionPath),
+    request_body = StartAuthenticationRequest,
+    responses(
+        (status = 201, description = "The first step of the sign-in attempt.", body = AuthenticationStepResponse),
+        (status = 400, description = "The method or its input is invalid.", body = ErrorResponse),
+        (status = 404, description = "The connection was not found.", body = ErrorResponse),
+        (status = 409, description = "The connection is busy or cannot start a new attempt.", body = ErrorResponse),
+        (status = 422, description = "The provider rejected the request.", body = ErrorResponse),
+        (status = 429, description = "The provider is limiting requests. Check `retry` before trying again.", body = ErrorResponse),
+        (status = 500, description = "Trakkin could not complete the connection request.", body = ErrorResponse),
+        (status = 502, description = "The provider returned an invalid response.", body = ErrorResponse),
+        (status = 503, description = "The provider is unavailable.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn start_authentication(
+    State(state): State<HttpState>,
+    path: Result<Path<ConnectionPath>, PathRejection>,
+    payload: Result<Json<StartAuthenticationRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<AuthenticationStepResponse>), HttpError> {
+    let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
+    let Json(payload) =
+        payload.map_err(|_| HttpError::invalid_request("request body is invalid"))?;
+    if payload.method.trim().is_empty() {
+        return Err(HttpError::invalid_field(
+            "method",
+            "required",
+            "authentication method is required",
+        ));
+    }
+    let now = OffsetDateTime::now_utc();
+    let started = state
+        .application
+        .connection_interaction
+        .start_connection_authentication(StartConnectionAuthentication {
+            authentication_id: crate::random_uuid()?,
+            connection_id: path.connection_id,
+            process_instance_id: format!("authentication-{}", crate::random_uuid()?),
+            method: payload.method,
+            values: adapter_settings(payload.values),
+            expires_at: now + Duration::minutes(AUTHENTICATION_LIFETIME_MINUTES),
+            started_at: now,
+        })
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(AuthenticationStepResponse::from_started(started)),
+    ))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/connections/{connection_id}/authentications/{authentication_id}/continuation",
+    tag = "connections",
+    summary = "Continue a sign-in attempt",
+    description = "Supply the fields requested by the last prompt. If the provider is waiting for \
+        approval elsewhere, wait for `retryAfter` and poll with an empty `values` list.",
+    params(ConnectionAuthenticationPath),
+    request_body = ContinueAuthenticationRequest,
+    responses(
+        (status = 200, description = "The latest sign-in step.", body = AuthenticationStepResponse),
+        (status = 400, description = "The submitted fields are invalid.", body = ErrorResponse),
+        (status = 404, description = "The connection or attempt was not found.", body = ErrorResponse),
+        (
+            status = 409,
+            description = "The attempt is no longer active or its provider session is unavailable.",
+            body = ErrorResponse
+        ),
+        (status = 422, description = "The provider rejected the request.", body = ErrorResponse),
+        (status = 429, description = "The provider is limiting requests. Check `retry` before trying again.", body = ErrorResponse),
+        (status = 500, description = "Trakkin could not complete the connection request.", body = ErrorResponse),
+        (status = 502, description = "The provider returned an invalid response.", body = ErrorResponse),
+        (status = 503, description = "The provider is unavailable.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn continue_authentication(
+    State(state): State<HttpState>,
+    path: Result<Path<ConnectionAuthenticationPath>, PathRejection>,
+    payload: Result<Json<ContinueAuthenticationRequest>, JsonRejection>,
+) -> Result<Json<AuthenticationStepResponse>, HttpError> {
+    let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
+    let Json(payload) =
+        payload.map_err(|_| HttpError::invalid_request("request body is invalid"))?;
+    let now = OffsetDateTime::now_utc();
+    let step = state
+        .application
+        .connection_interaction
+        .continue_connection_authentication(ContinueConnectionAuthentication {
+            authentication_id: path.authentication_id,
+            connection_id: path.connection_id,
+            values: adapter_settings(payload.values),
+            expires_at: now + Duration::minutes(AUTHENTICATION_LIFETIME_MINUTES),
+            continued_at: now,
+        })
+        .await?;
+    Ok(Json(AuthenticationStepResponse::from_step(
+        path.authentication_id,
+        step,
+    )))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/connections/{connection_id}/authentications/{authentication_id}/cancellation",
+    tag = "connections",
+    summary = "Cancel a sign-in attempt",
+    description = "Cancels only the attempt identified in the path. To sign in again, start a new \
+        attempt.",
+    params(ConnectionAuthenticationPath),
+    responses(
+        (status = 200, description = "The cancelled sign-in step.", body = AuthenticationStepResponse),
+        (status = 400, description = "The connection or sign-in ID is invalid.", body = ErrorResponse),
+        (status = 404, description = "The connection or attempt was not found.", body = ErrorResponse),
+        (
+            status = 409,
+            description = "The attempt is no longer active or its provider session is unavailable.",
+            body = ErrorResponse
+        ),
+        (status = 500, description = "Trakkin could not complete the connection request.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn cancel_authentication(
+    State(state): State<HttpState>,
+    path: Result<Path<ConnectionAuthenticationPath>, PathRejection>,
+) -> Result<Json<AuthenticationStepResponse>, HttpError> {
+    let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
+    state
+        .application
+        .connection_interaction
+        .cancel_connection_authentication(CancelConnectionAuthentication {
+            authentication_id: path.authentication_id,
+            connection_id: path.connection_id,
+            cancelled_at: OffsetDateTime::now_utc(),
+        })
+        .await?;
+    Ok(Json(AuthenticationStepResponse::cancelled(
+        path.authentication_id,
     )))
 }
 
@@ -498,4 +663,14 @@ pub(super) async fn cancel_source_discovery(
             .cancel(path.connection_id, path.discovery_id)
             .await?,
     ))
+}
+
+fn adapter_settings(settings: Vec<AdapterSettingRequest>) -> Vec<AdapterSetting> {
+    settings
+        .into_iter()
+        .map(|setting| AdapterSetting {
+            key: setting.key,
+            value: setting.value.into(),
+        })
+        .collect()
 }

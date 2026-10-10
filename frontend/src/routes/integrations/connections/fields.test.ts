@@ -28,6 +28,7 @@ test("configuration omits blank saved secrets and never uses a secret default", 
     settings: [{ key: "name", value: { kind: "text", value: "Saved" } }],
     configuredSecretKeys: ["token"],
     fieldProblems: [],
+    authenticationMethods: [],
   };
   assert.equal(fieldValue(secret, {}), "");
   assert.deepEqual(configurationInput(inspection, inspectionDrafts(inspection)), {
@@ -66,6 +67,7 @@ test("configuration drafts preserve full-width integers, decimal precision and a
         fields: [{ ...field, valueKind: "bytes", secret: true }],
         settings: [],
         configuredSecretKeys: [],
+        authenticationMethods: [],
         fieldProblems: [],
       },
       { name: "0080FFE282" },

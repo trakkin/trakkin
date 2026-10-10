@@ -5,9 +5,10 @@ use trakkin_provider_sdk::control::{
 
 use super::{AdapterProcessError, process::ProviderProcess};
 use crate::adapters::contract::{
-    AdapterConfiguration, AdapterConnectionDescription, AdapterConnectionValidation,
-    AdapterIdentity, AdapterOperationResult, AdapterRetirement, AdapterSession,
-    DiscoveredAdapterSources, OpenedAdapterConnection,
+    AdapterAuthenticationStep, AdapterConfiguration, AdapterConnectionSchema,
+    AdapterConnectionValidation, AdapterIdentity, AdapterOperationResult, AdapterRetirement,
+    AdapterSession, CancelAdapterAuthentication, ContinueAdapterAuthentication,
+    DiscoveredAdapterSources, OpenedAdapterConnection, StartAdapterAuthentication,
 };
 
 pub struct AdapterProcess {
@@ -61,14 +62,31 @@ impl AdapterSession for AdapterProcess {
             .map_err(|error| AdapterProcessError::control("Health", error))
     }
 
-    fn describe_connection(
+    fn connection_schema(
         &self,
     ) -> futures_util::future::BoxFuture<
         'static,
-        Result<AdapterOperationResult<AdapterConnectionDescription>, Self::Error>,
+        Result<AdapterOperationResult<AdapterConnectionSchema>, Self::Error>,
     > {
         let mut client = self.process.control_client();
-        Box::pin(async move { outcome("DescribeConnection", client.describe_connection().await) })
+        Box::pin(async move {
+            let description =
+                match outcome("DescribeConnection", client.describe_connection().await)? {
+                    Ok(description) => description,
+                    Err(error) => return Ok(Err(error)),
+                };
+            let authentication_methods = match outcome(
+                "ListAuthenticationMethods",
+                client.list_authentication_methods().await,
+            )? {
+                Ok(methods) => methods,
+                Err(error) => return Ok(Err(error)),
+            };
+            Ok(Ok(AdapterConnectionSchema {
+                description,
+                authentication_methods,
+            }))
+        })
     }
 
     async fn validate_connection(
@@ -81,6 +99,36 @@ impl AdapterSession for AdapterProcess {
                 .client()
                 .validate_connection(configuration)
                 .await,
+        )
+    }
+
+    async fn start_authentication(
+        &mut self,
+        command: StartAdapterAuthentication,
+    ) -> Result<AdapterOperationResult<AdapterAuthenticationStep>, Self::Error> {
+        outcome(
+            "StartAuthentication",
+            self.process.client().start_authentication(command).await,
+        )
+    }
+
+    async fn continue_authentication(
+        &mut self,
+        command: ContinueAdapterAuthentication,
+    ) -> Result<AdapterOperationResult<AdapterAuthenticationStep>, Self::Error> {
+        outcome(
+            "ContinueAuthentication",
+            self.process.client().continue_authentication(command).await,
+        )
+    }
+
+    async fn cancel_authentication(
+        &mut self,
+        command: CancelAdapterAuthentication,
+    ) -> Result<AdapterOperationResult<()>, Self::Error> {
+        outcome(
+            "CancelAuthentication",
+            self.process.client().cancel_authentication(command).await,
         )
     }
 

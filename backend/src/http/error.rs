@@ -257,12 +257,15 @@ fn status(code: ApplicationErrorCode) -> StatusCode {
         | ApplicationErrorCode::ProviderInvalidInput => StatusCode::BAD_REQUEST,
         ApplicationErrorCode::ConnectionNotFound
         | ApplicationErrorCode::ProviderNotFound
+        | ApplicationErrorCode::AuthenticationNotFound
         | ApplicationErrorCode::SourceNotFound
         | ApplicationErrorCode::StreamNotFound
         | ApplicationErrorCode::DiscoveryNotFound => StatusCode::NOT_FOUND,
         ApplicationErrorCode::ConnectionBusy
         | ApplicationErrorCode::SourceSelectionConfirmationRequired
         | ApplicationErrorCode::ConnectionUnavailable
+        | ApplicationErrorCode::AuthenticationNotActive
+        | ApplicationErrorCode::AuthenticationSessionUnavailable
         | ApplicationErrorCode::CatalogCursorExpired => StatusCode::CONFLICT,
         ApplicationErrorCode::SynchronizationChanged | ApplicationErrorCode::MappingsChanged => {
             StatusCode::CONFLICT

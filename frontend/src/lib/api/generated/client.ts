@@ -86,6 +86,60 @@ export const AttemptAction = {
   acknowledge: "acknowledge",
 } as const;
 
+export interface Key {
+  namespace: string;
+  value: string;
+}
+
+export interface AuthenticationAccountResponse {
+  displayName: string;
+  key: Key;
+}
+
+export interface TermResponse {
+  name: string;
+  namespace: string;
+}
+
+export interface AuthenticationMethodResponse {
+  displayName: string;
+  fields: AdapterConfigurationFieldResponse[];
+  interactions: TermResponse[];
+  key: string;
+}
+
+export interface AuthenticationPromptResponse {
+  fields: AdapterConfigurationFieldResponse[];
+  message: string;
+  userCode: string;
+  verificationUrl: string;
+}
+
+export type AuthenticationStatusResponse =
+  (typeof AuthenticationStatusResponse)[keyof typeof AuthenticationStatusResponse];
+
+export const AuthenticationStatusResponse = {
+  waiting: "waiting",
+  inputRequired: "inputRequired",
+  completed: "completed",
+  cancelled: "cancelled",
+  expired: "expired",
+  unsupported: "unsupported",
+} as const;
+
+export interface RetryAfterResponse {
+  nanoseconds: number;
+  seconds: Signed64;
+}
+
+export interface AuthenticationStepResponse {
+  accounts: AuthenticationAccountResponse[];
+  id: string;
+  prompt?: null | AuthenticationPromptResponse;
+  retryAfter?: null | RetryAfterResponse;
+  status: AuthenticationStatusResponse;
+}
+
 export type Field =
   | {
       kind: "completed";
@@ -131,11 +185,6 @@ export const SourceAvailabilityResponse = {
   removed: "removed",
 } as const;
 
-export interface TermResponse {
-  name: string;
-  namespace: string;
-}
-
 export interface ConnectionSourceResponse {
   accountDisplayName: string;
   accountId: string;
@@ -169,6 +218,7 @@ export interface FieldProblemResponse {
 }
 
 export interface ConnectionInspectionResponse {
+  authenticationMethods: AuthenticationMethodResponse[];
   configuredSecretKeys: string[];
   fieldProblems: FieldProblemResponse[];
   fields: AdapterConfigurationFieldResponse[];
@@ -194,6 +244,10 @@ export type ContentAddress =
   | (ProgressCounter & {
       kind: "counter";
     });
+
+export interface ContinueAuthenticationRequest {
+  values: AdapterSettingRequest[];
+}
 
 export type ItemValue =
   | {
@@ -299,11 +353,6 @@ export interface Item {
 export interface Entry {
   hasChildren: boolean;
   item: Item;
-}
-
-export interface RetryAfterResponse {
-  nanoseconds: number;
-  seconds: Signed64;
 }
 
 export interface RetryAdviceResponse {
@@ -758,6 +807,11 @@ export interface Start {
   preview: boolean;
 }
 
+export interface StartAuthenticationRequest {
+  method: string;
+  values: AdapterSettingRequest[];
+}
+
 export interface UpdatePolicy {
   policy: PolicyDraft;
   revision: number;
@@ -889,6 +943,84 @@ export const renameConnection = async (
     method: "PATCH",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(renameConnectionRequest),
+  });
+};
+
+export const getStartAuthenticationUrl = (connectionId: string) => {
+  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/authentications`;
+};
+
+export const startAuthentication = async (
+  connectionId: string,
+  startAuthenticationRequest: StartAuthenticationRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<AuthenticationStepResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<AuthenticationStepResponse>(getStartAuthenticationUrl(connectionId), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(startAuthenticationRequest),
+  });
+};
+
+export const getCancelAuthenticationUrl = (connectionId: string, authenticationId: string) => {
+  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/authentications/${encodeURIComponent(String(authenticationId))}/cancellation`;
+};
+
+export const cancelAuthentication = async (
+  connectionId: string,
+  authenticationId: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<AuthenticationStepResponse> => {
+  return generatedFetch<AuthenticationStepResponse>(getCancelAuthenticationUrl(connectionId, authenticationId), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getContinueAuthenticationUrl = (connectionId: string, authenticationId: string) => {
+  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/authentications/${encodeURIComponent(String(authenticationId))}/continuation`;
+};
+
+export const continueAuthentication = async (
+  connectionId: string,
+  authenticationId: string,
+  continueAuthenticationRequest: ContinueAuthenticationRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<AuthenticationStepResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<AuthenticationStepResponse>(getContinueAuthenticationUrl(connectionId, authenticationId), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(continueAuthenticationRequest),
   });
 };
 

@@ -40,6 +40,47 @@ pub(super) fn term(term: &Term, field: &'static str) -> Result<(), ValidationErr
     non_empty_text(&term.name, field)
 }
 
+pub(super) fn authentication_progress(
+    progress: &AuthenticationProgress,
+) -> Result<(), ValidationError> {
+    non_empty_text(&progress.authentication_id, "authentication ID")?;
+    let status = AuthenticationStatus::try_from(progress.status)
+        .map_err(|_| ValidationError::Invalid("authentication status"))?;
+    match status {
+        AuthenticationStatus::Waiting | AuthenticationStatus::InputRequired => {
+            if !progress.accounts.is_empty() {
+                return Err(ValidationError::Invalid("pending authentication payload"));
+            }
+            if status == AuthenticationStatus::InputRequired && progress.prompt.is_none() {
+                return Err(ValidationError::Missing("authentication prompt"));
+            }
+            if let Some(prompt) = &progress.prompt {
+                configuration_fields(&prompt.fields)?;
+            }
+            if let Some(delay) = &progress.retry_after {
+                super::codec::decode_duration(delay, "authentication retry delay")?;
+            }
+            Ok(())
+        }
+        AuthenticationStatus::Completed
+        | AuthenticationStatus::Cancelled
+        | AuthenticationStatus::Expired
+        | AuthenticationStatus::Unsupported => {
+            if progress.prompt.is_some() || progress.retry_after.is_some() {
+                return Err(ValidationError::Invalid("terminal authentication payload"));
+            }
+            if status == AuthenticationStatus::Completed {
+                account_snapshots(&progress.accounts)
+            } else if !progress.accounts.is_empty() {
+                Err(ValidationError::Invalid("terminal authentication payload"))
+            } else {
+                Ok(())
+            }
+        }
+        AuthenticationStatus::Unspecified => Err(ValidationError::Invalid("authentication status")),
+    }
+}
+
 pub(super) fn configuration_values(values: &[ConfigurationValue]) -> Result<(), ValidationError> {
     let mut keys = HashSet::new();
     for value in values {
@@ -117,6 +158,24 @@ pub(super) fn configuration_fields(fields: &[ConfigurationField]) -> Result<(), 
     Ok(())
 }
 
+pub(super) fn authentication_methods(
+    methods: &[AuthenticationMethod],
+) -> Result<(), ValidationError> {
+    let mut keys = HashSet::new();
+    for method in methods {
+        non_empty_text(&method.key, "authentication method key")?;
+        if !keys.insert(&method.key) {
+            return Err(ValidationError::Duplicate("authentication method key"));
+        }
+        non_empty_text(&method.display_name, "authentication method display name")?;
+        for interaction in &method.interactions {
+            term(interaction, "authentication method interaction")?;
+        }
+        configuration_fields(&method.fields)?;
+    }
+    Ok(())
+}
+
 pub(super) fn secret_patches(patches: &[SecretPatch]) -> Result<(), ValidationError> {
     let mut keys = HashSet::new();
     for patch in patches {
@@ -142,8 +201,12 @@ pub(super) fn field_problems(
 }
 
 pub(super) fn open_connection_result(result: &OpenConnectionResult) -> Result<(), ValidationError> {
+    account_snapshots(&result.accounts)
+}
+
+fn account_snapshots(accounts: &[AccountSnapshot]) -> Result<(), ValidationError> {
     let mut account_keys = HashSet::new();
-    for account in &result.accounts {
+    for account in accounts {
         account_snapshot(account)?;
         if !account_keys.insert(account.key.as_ref().expect("validated key")) {
             return Err(ValidationError::Duplicate("account key"));

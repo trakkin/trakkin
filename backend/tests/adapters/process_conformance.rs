@@ -1,10 +1,13 @@
 #[cfg(feature = "embedded-database")]
-#[path = "process_conformance/connections.rs"]
-mod connections;
+#[path = "process_conformance/authentication.rs"]
+mod authentication;
 
 use std::{io, time::Duration};
 
-use tokio::process::Command;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    process::Command,
+};
 use trakkin_provider_sdk::{
     control::{self, ControlResult, ProviderControl, model},
     library, read_launch_request, serve_provider,
@@ -16,6 +19,38 @@ const PROVIDER: &str = "dev.trakkin.process-test";
 struct Fixture {
     validation_disabled: bool,
     credentials: std::sync::OnceLock<model::Credentials>,
+}
+
+async fn race_refresh(credentials: model::Credentials, observer: bool) {
+    let mut socket = tokio::net::UnixStream::connect("refresh-race")
+        .await
+        .unwrap();
+    let saved = credentials
+        .refresh_with(1, |snapshot| {
+            assert_eq!(snapshot.revision, 1);
+            async {
+                socket.write_all(&[1]).await.unwrap();
+                socket.read_u8().await.unwrap();
+                Ok::<_, library::Failure>(vec![model::SecretPatch::Set {
+                    key: "credential".into(),
+                    value: b"refreshed".to_vec(),
+                }])
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(saved.revision, 2);
+    assert_eq!(saved.values[0].value, b"refreshed");
+    socket.write_all(&[2]).await.unwrap();
+    if observer {
+        while credentials.current().revision == 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let pushed = credentials.current();
+        assert_eq!(pushed.revision, 3);
+        assert_eq!(pushed.values[0].value, b"refreshed");
+        socket.write_all(&[3]).await.unwrap();
+    }
 }
 
 fn rate_limit() -> library::Failure {
@@ -51,7 +86,9 @@ impl library::LibraryProvider for Fixture {
             return Err(library::Failure::invalid("unexpected source"));
         }
         let credentials = self.credentials.get().unwrap();
-        if cursor.as_deref() == Some("refresh") {
+        if cursor.as_deref() == Some("race") {
+            race_refresh(credentials.clone(), false).await;
+        } else if cursor.as_deref() == Some("refresh") {
             credentials
                 .refresh_with(credentials.current().revision, |_| async {
                     Ok::<_, library::Failure>(vec![model::SecretPatch::Set {
@@ -95,6 +132,61 @@ impl ProviderControl for Fixture {
         Ok(Vec::new())
     }
 
+    async fn start_authentication(
+        &self,
+        request: model::StartAuthenticationRequest,
+    ) -> ControlResult<model::AuthenticationProgress> {
+        if request.method == "race" {
+            tokio::spawn(race_refresh(request.credentials, true));
+        }
+        Ok(waiting_authentication())
+    }
+
+    async fn continue_authentication(
+        &self,
+        request: model::ContinueAuthenticationRequest,
+    ) -> ControlResult<model::AuthenticationProgress> {
+        let progress = waiting_authentication();
+        if request.authentication_id != progress.authentication_id {
+            return Err(library::Failure::invalid("wrong authentication process"));
+        }
+        match request.values.first().map(|value| value.key.as_str()) {
+            Some("reject") => Err(rate_limit()),
+            Some("complete") => {
+                request
+                    .credentials
+                    .update(vec![model::SecretPatch::Set {
+                        key: "credential".into(),
+                        value: b"replacement".to_vec(),
+                    }])
+                    .await?;
+                Ok(model::AuthenticationProgress {
+                    authentication_id: progress.authentication_id,
+                    state: model::AuthenticationState::Completed { accounts: vec![] },
+                })
+            }
+            Some("interrupt") => {
+                tokio::net::UnixStream::connect("authentication-dispatched")
+                    .await
+                    .unwrap();
+                std::future::pending().await
+            }
+            _ => Ok(progress),
+        }
+    }
+
+    async fn cancel_authentication(
+        &self,
+        model::CancelAuthenticationRequest {
+            authentication_id, ..
+        }: model::CancelAuthenticationRequest,
+    ) -> ControlResult<()> {
+        if authentication_id != waiting_authentication().authentication_id {
+            return Err(library::Failure::invalid("wrong authentication process"));
+        }
+        Ok(())
+    }
+
     async fn open_connection(
         &self,
         config: model::ConnectionConfiguration,
@@ -124,6 +216,16 @@ impl ProviderControl for Fixture {
     }
 }
 
+fn waiting_authentication() -> model::AuthenticationProgress {
+    model::AuthenticationProgress {
+        authentication_id: format!("fixture-authentication-{}", std::process::id()),
+        state: model::AuthenticationState::Waiting {
+            prompt: None,
+            retry_after: None,
+        },
+    }
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     if std::env::args_os().nth(1).as_deref() == Some("--provider".as_ref()) {
@@ -135,14 +237,21 @@ async fn main() {
         serve_provider(&launch, fixture, io::stdout())
             .await
             .expect("fixture server");
+        let failure = format!("fail-retirement-{}", launch.process_instance_id);
+        if tokio::net::UnixStream::connect(failure).await.is_ok() {
+            std::process::exit(1);
+        }
     } else {
         tokio::time::timeout(Duration::from_secs(30), exercise_process())
             .await
             .expect("process conformance timed out");
         #[cfg(feature = "embedded-database")]
-        tokio::time::timeout(Duration::from_secs(30), connections::exercise_connection())
-            .await
-            .expect("connection conformance timed out");
+        tokio::time::timeout(
+            Duration::from_secs(30),
+            authentication::exercise_authentication_admission(),
+        )
+        .await
+        .expect("connection authentication conformance timed out");
     }
 }
 

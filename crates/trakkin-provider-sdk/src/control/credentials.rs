@@ -148,8 +148,8 @@ impl Credentials {
             .expect("initialized before provider dispatch")
     }
 
-    /// Await host persistence before using a newly issued token. On Stale, retry
-    /// with the returned snapshot.
+    /// Await host persistence before using a newly issued token or reporting
+    /// authentication complete. On Stale, retry with the returned snapshot.
     pub async fn update(&self, patches: Vec<SecretPatch>) -> Result<Revision, CredentialsError> {
         self.save(self.current(), patches).await
     }

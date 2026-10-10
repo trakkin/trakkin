@@ -1,3 +1,4 @@
+mod authentication;
 mod codec;
 mod credentials;
 mod error;

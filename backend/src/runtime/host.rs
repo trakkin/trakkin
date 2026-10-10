@@ -3,6 +3,7 @@ use std::path::Path;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use thiserror::Error;
+use time::OffsetDateTime;
 use tokio::sync::watch;
 use trakkin_web::PublicUrl;
 
@@ -156,7 +157,7 @@ impl Host {
                 sessions.clone(),
                 providers.clone(),
             )),
-            connection_coordinator: Arc::new(ConnectionCoordinator::new(
+            connection_interaction: Arc::new(ConnectionCoordinator::new(
                 connection_repository.clone(),
                 launcher.clone(),
                 sessions.clone(),
@@ -181,6 +182,19 @@ impl Host {
                     .await;
             });
         }
+        workers.spawn({
+            let sessions = sessions.clone();
+            let shutdown = shutdown_receiver.clone();
+            async move {
+                crate::workers::runner::run_worker("authentication expiry", shutdown, || async {
+                    sessions
+                        .retire_expired_authentications(OffsetDateTime::now_utc())
+                        .await;
+                    Ok::<_, std::convert::Infallible>(false)
+                })
+                .await;
+            }
+        });
         workers.spawn(mapping_updates.run(shutdown_receiver.clone()));
         workers.spawn({
             let sync = sync.clone();
