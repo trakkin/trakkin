@@ -514,6 +514,11 @@ mod tests {
         )
         .expect("concurrent first opens share a migration ledger");
         concurrent.shutdown().await.unwrap();
+        let defaults = sqlx::query("DELETE FROM provider_sources")
+            .execute(&external.pool())
+            .await
+            .unwrap();
+        assert_eq!(defaults.rows_affected(), 1);
         let durability: (String, String, String) = sqlx::query_as(
             r#"
 SELECT
@@ -538,6 +543,11 @@ SELECT
         let reopened = DatabaseRuntime::connect(&url)
             .await
             .expect("same schema reopens");
+        let sources: i64 = sqlx::query_scalar("SELECT count(*) FROM provider_sources")
+            .fetch_one(&reopened.pool())
+            .await
+            .unwrap();
+        assert_eq!(sources, 0, "removing all sources must survive a restart");
 
         sqlx::query("UPDATE _sqlx_migrations SET checksum = $1")
             .bind(vec![0_u8; 48])
@@ -548,11 +558,11 @@ SELECT
             DatabaseRuntime::connect(&url).await,
             Err(super::DatabaseError::Migration(_))
         ));
-        let connections: i64 = sqlx::query_scalar("SELECT count(*) FROM connections")
+        let sources: i64 = sqlx::query_scalar("SELECT count(*) FROM provider_sources")
             .fetch_one(&reopened.pool())
             .await
             .unwrap();
-        assert_eq!(connections, 0, "a rejected schema keeps its data");
+        assert_eq!(sources, 0, "a rejected schema keeps its data");
         reopened.shutdown().await.unwrap();
         embedded
             .shutdown()

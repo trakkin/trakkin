@@ -44,6 +44,10 @@ path = "tests/adapters/process_conformance.rs"
 harness = false
 
 [[test]]
+name = "provider_sources"
+path = "tests/storage/providers.rs"
+
+[[test]]
 name = "sync_queues"
 path = "tests/services/sync_queues.rs"
 
@@ -61,6 +65,7 @@ futures-util = { version = "0.3.34", default-features = false, features = ["asyn
 getrandom = "0.4.3"
 hex = "0.4.3"
 num-rational = { version = "0.4.2", features = ["num-bigint"] }
+oci-client = { version = "0.18.0", default-features = false, features = ["rustls-tls"] }
 postgresql_archive = { version = "0.21.0", default-features = false, optional = true, features = [
   "theseus",
   "tls-rustls-ring",
@@ -71,6 +76,7 @@ postgresql_embedded = { version = "0.21.0", default-features = false, optional =
   "theseus",
 ] }
 rustix = { version = "1.1.5", default-features = false, features = ["fs"] }
+semver = { version = "1.0.28", features = ["serde"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = "0.11.0"
@@ -106,6 +112,7 @@ tracing-subscriber = { version = "0.3.23", features = ["json"] }
 trait-variant = "0.1.3"
 trakkin-mappings-corpus = { path = "../crates/trakkin-mappings-corpus" }
 trakkin-mappings-language = { path = "../crates/trakkin-mappings-language" }
+trakkin-provider-release = { path = "../crates/trakkin-provider-release" }
 trakkin-provider-sdk = { path = "../crates/trakkin-provider-sdk", features = ["schema"] }
 trakkin-web = { path = "../crates/trakkin-web" }
 url = { version = "2.5.8", features = ["serde"] }

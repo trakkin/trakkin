@@ -33,6 +33,7 @@ tracing = "0.1.44"
 trakkin-identifiers = { version = "0.0.0", path = "trakkin-identifiers" }
 trakkin-mappings-corpus = { path = "trakkin-mappings-corpus" }
 trakkin-mappings-language = { version = "0.0.0", path = "trakkin-mappings-language" }
+trakkin-provider-release = { path = "trakkin-provider-release" }
 url = "2.5.8"
 utoipa = "5.5.0"
 

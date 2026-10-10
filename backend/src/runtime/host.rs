@@ -19,7 +19,7 @@ use crate::{
         connections::{
             ConnectionCoordinator, ConnectionService, ConnectionStatus, discovery::DiscoveryWorker,
         },
-        providers::Providers,
+        providers::{ProviderSources, Providers},
     },
     storage::{
         catalog::CatalogStore,
@@ -163,6 +163,7 @@ impl Host {
                 sessions.clone(),
             )),
             providers,
+            provider_sources: ProviderSources::new(pool.clone()),
             mappings: mappings.clone(),
         };
         let (shutdown_sender, shutdown_receiver) = watch::channel(false);
@@ -335,6 +336,10 @@ mod tests {
     use super::{ConnectionMasterKey, Host, HostError, PublicUrl};
 
     async fn remove_remote_sources(pool: &sqlx::PgPool) {
+        sqlx::query("DELETE FROM provider_sources")
+            .execute(pool)
+            .await
+            .unwrap();
         sqlx::query("DELETE FROM mapping_sources WHERE kind = 'git'")
             .execute(pool)
             .await

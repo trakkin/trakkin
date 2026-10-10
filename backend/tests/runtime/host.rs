@@ -56,13 +56,23 @@ async fn invalid_settings_never_initialize_storage() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn external_host_starts_and_stops_cleanly() {
+async fn external_host_starts_with_user_controlled_provider_registry_and_stops_cleanly() {
     let directory = tempdir().expect("temporary data directory is created");
     let address = available_address();
     let child = host_command(directory.path(), &address)
         .spawn()
         .expect("fresh host process starts");
     wait_until_listening(&address).await;
+    let official = request(&address, "GET", "/api/v1/provider-sources", None).await;
+    assert_eq!(official.0, 200);
+    assert!(
+        official
+            .1
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|source| source["repositoryUrl"] == "https://ghcr.io/trakkin/trakkin-providers")
+    );
     assert_eq!(
         request(&address, "GET", "/api/v1/providers", None).await,
         (200, json!([]))

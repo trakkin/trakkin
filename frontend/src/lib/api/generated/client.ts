@@ -140,6 +140,11 @@ export interface AuthenticationStepResponse {
   status: AuthenticationStatusResponse;
 }
 
+export interface AvailableProviderSnapshot {
+  providerId: string;
+  versions: string[];
+}
+
 export type Field =
   | {
       kind: "completed";
@@ -158,6 +163,10 @@ export interface CapabilityProfile {
   creatable: boolean;
   fields: FieldProfile[];
   id: string;
+}
+
+export interface ChangeProviderSourceTrustRequest {
+  trusted: boolean;
 }
 
 export type ConnectionStatusResponse = (typeof ConnectionStatusResponse)[keyof typeof ConnectionStatusResponse];
@@ -647,6 +656,16 @@ export interface ProviderResponse {
   providerId: string;
 }
 
+export interface ProviderSourceResponse {
+  availableProviders: AvailableProviderSnapshot[];
+  id: string;
+  lastCheckedAt?: string | null;
+  lastError?: string | null;
+  repositoryUrl: string;
+  revokedAt?: string | null;
+  trustedAt: string;
+}
+
 export interface ReconfigureConnectionRequest {
   secretPatches: AdapterSecretPatchRequest[];
   settings: AdapterSettingRequest[];
@@ -810,6 +829,11 @@ export interface Start {
 export interface StartAuthenticationRequest {
   method: string;
   values: AdapterSettingRequest[];
+}
+
+export interface TrustProviderSourceRequest {
+  repositoryUrl: string;
+  trustExecution?: boolean;
 }
 
 export interface UpdatePolicy {
@@ -1531,6 +1555,105 @@ export const getOpenapi = async (options?: Parameters<typeof generatedFetch>[1])
   return generatedFetch<OpenApiDocumentResponse>(getGetOpenapiUrl(), {
     ...options,
     method: "GET",
+  });
+};
+
+export const getListProviderSourcesUrl = () => {
+  return `/api/v1/provider-sources`;
+};
+
+export const listProviderSources = async (
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ProviderSourceResponse[]> => {
+  return generatedFetch<ProviderSourceResponse[]>(getListProviderSourcesUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getTrustProviderSourceUrl = () => {
+  return `/api/v1/provider-sources`;
+};
+
+export const trustProviderSource = async (
+  trustProviderSourceRequest: TrustProviderSourceRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ProviderSourceResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<ProviderSourceResponse>(getTrustProviderSourceUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(trustProviderSourceRequest),
+  });
+};
+
+export const getRemoveProviderSourceUrl = (sourceId: string) => {
+  return `/api/v1/provider-sources/${encodeURIComponent(String(sourceId))}`;
+};
+
+export const removeProviderSource = (sourceId: string, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
+  return generatedEmptyFetch<void>(getRemoveProviderSourceUrl(sourceId), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
+export const getRefreshProviderSourceUrl = (sourceId: string) => {
+  return `/api/v1/provider-sources/${encodeURIComponent(String(sourceId))}/refresh`;
+};
+
+export const refreshProviderSource = async (
+  sourceId: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ProviderSourceResponse> => {
+  return generatedFetch<ProviderSourceResponse>(getRefreshProviderSourceUrl(sourceId), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getChangeProviderSourceTrustUrl = (sourceId: string) => {
+  return `/api/v1/provider-sources/${encodeURIComponent(String(sourceId))}/trust`;
+};
+
+export const changeProviderSourceTrust = async (
+  sourceId: string,
+  changeProviderSourceTrustRequest: ChangeProviderSourceTrustRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ProviderSourceResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<ProviderSourceResponse>(getChangeProviderSourceTrustUrl(sourceId), {
+    ...options,
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(changeProviderSourceTrustRequest),
   });
 };
 

@@ -1,3 +1,5 @@
+mod sources;
+
 use std::{
     fs, io,
     os::unix::fs::PermissionsExt,
@@ -5,6 +7,8 @@ use std::{
 };
 
 use crate::models::providers::ProviderLaunchError;
+
+pub use sources::ProviderSources;
 
 const EXECUTABLE_PREFIX: &str = "trakkin-provider-";
 

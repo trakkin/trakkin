@@ -1,24 +1,223 @@
-use axum::{Json, Router, extract::State, routing::get};
+use axum::{
+    Json, Router,
+    extract::{Path, State, rejection::JsonRejection},
+    http::StatusCode,
+    routing::{delete, get, post, put},
+};
+use serde::Deserialize;
+use time::OffsetDateTime;
+use uuid::Uuid;
 
 use crate::{
     error::IntoApplicationError,
     http::{
-        dto::providers::ProviderResponse,
+        dto::providers::{
+            ChangeProviderSourceTrustRequest, ProviderResponse, ProviderSourceResponse,
+            TrustProviderSourceRequest,
+        },
         error::{ErrorResponse, HttpError},
         state::HttpState,
     },
-    models::providers::ProviderLaunchError,
+    models::providers::{
+        ChangeProviderSourceTrust, ProviderLaunchError, RefreshProviderSource,
+        RemoveProviderSource, TrustProviderSource,
+    },
 };
 
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Path)]
+pub(super) struct SourcePath {
+    #[doc = "Repository ID from `GET /api/v1/provider-sources`."]
+    #[param(value_type = Uuid)]
+    source_id: String,
+}
+
 pub(super) fn router() -> Router<HttpState> {
-    Router::new().route("/api/v1/providers", get(list_providers))
+    Router::new()
+        .route(
+            "/api/v1/provider-sources",
+            get(list_provider_sources).post(trust_provider_source),
+        )
+        .route(
+            "/api/v1/provider-sources/{source_id}",
+            delete(remove_provider_source),
+        )
+        .route(
+            "/api/v1/provider-sources/{source_id}/trust",
+            put(change_provider_source_trust),
+        )
+        .route(
+            "/api/v1/provider-sources/{source_id}/refresh",
+            post(refresh_provider_source),
+        )
+        .route("/api/v1/providers", get(list_providers))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/provider-sources",
+    tag = "providers",
+    summary = "List provider registries",
+    description = "Shows the releases found on the last registry check. Listing registries does not \
+        contact them.",
+    responses(
+        (
+            status = 200,
+            description = "Registered repositories and their trust settings.",
+            body = [ProviderSourceResponse]
+        ),
+        (status = 500, description = "Trakkin could not complete the registry operation.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn list_provider_sources(
+    State(state): State<HttpState>,
+) -> Result<Json<Vec<ProviderSourceResponse>>, HttpError> {
+    Ok(Json(
+        state
+            .application
+            .provider_sources
+            .list()
+            .await?
+            .into_iter()
+            .map(ProviderSourceResponse::from_snapshot)
+            .collect::<Result<_, _>>()?,
+    ))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/provider-sources",
+    tag = "providers",
+    summary = "Register a provider repository",
+    request_body = TrustProviderSourceRequest,
+    responses(
+        (
+            status = 201,
+            description = "The registered source. Check `lastError` if the release list is empty.",
+            body = ProviderSourceResponse
+        ),
+        (status = 400, description = "The repository URL is invalid.", body = ErrorResponse),
+        (status = 409, description = "This repository is already registered.", body = ErrorResponse),
+        (status = 500, description = "Trakkin could not complete the registry operation.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn trust_provider_source(
+    State(state): State<HttpState>,
+    payload: Result<Json<TrustProviderSourceRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<ProviderSourceResponse>), HttpError> {
+    let Json(payload) =
+        payload.map_err(|_| HttpError::invalid_request("request body is invalid"))?;
+    let source = state
+        .application
+        .provider_sources
+        .trust(TrustProviderSource {
+            source_id: crate::random_uuid()?,
+            trust_execution: payload.trust_execution,
+            repository_url: payload.repository_url,
+            trusted_at: OffsetDateTime::now_utc(),
+        })
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(ProviderSourceResponse::from_snapshot(source)?),
+    ))
+}
+
+#[utoipa::path(
+    put, path = "/api/v1/provider-sources/{source_id}/trust",
+    tag = "providers",
+    summary = "Change execution trust for a repository",
+    params(SourcePath),
+    request_body = ChangeProviderSourceTrustRequest,
+    responses(
+        (status = 200, description = "The updated trust state.", body = ProviderSourceResponse),
+        (status = 400, description = "The source ID or trust setting is invalid.", body = ErrorResponse),
+        (status = 404, description = "No provider repository has this ID.", body = ErrorResponse),
+        (status = 500, description = "Trakkin could not complete the registry operation.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn change_provider_source_trust(
+    State(state): State<HttpState>,
+    Path(path): Path<SourcePath>,
+    body: Result<Json<ChangeProviderSourceTrustRequest>, JsonRejection>,
+) -> Result<Json<ProviderSourceResponse>, HttpError> {
+    let Json(body) =
+        body.map_err(|_| HttpError::invalid_request("provider trust request is invalid"))?;
+    let source = state
+        .application
+        .provider_sources
+        .change_trust(ChangeProviderSourceTrust {
+            source_id: parse_source_id(&path.source_id)?,
+            trusted: body.trusted,
+            changed_at: OffsetDateTime::now_utc(),
+        })
+        .await?;
+    Ok(Json(ProviderSourceResponse::from_snapshot(source)?))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/provider-sources/{source_id}/refresh",
+    tag = "providers",
+    summary = "Check a registry for releases",
+    description = "Refreshes the release list of a repository.",
+    params(SourcePath),
+    responses(
+        (status = 200, description = "The source after the registry check.", body = ProviderSourceResponse),
+        (status = 400, description = "Expected a registry UUID.", body = ErrorResponse),
+        (status = 404, description = "No provider repository has this ID.", body = ErrorResponse),
+        (
+            status = 502,
+            description = "The registry check failed or returned invalid release data.",
+            body = ErrorResponse
+        )
+    )
+)]
+pub(super) async fn refresh_provider_source(
+    State(state): State<HttpState>,
+    Path(path): Path<SourcePath>,
+) -> Result<Json<ProviderSourceResponse>, HttpError> {
+    let source_id = parse_source_id(&path.source_id)?;
+    let source = state
+        .application
+        .provider_sources
+        .refresh(RefreshProviderSource {
+            source_id,
+            checked_at: OffsetDateTime::now_utc(),
+        })
+        .await?;
+    Ok(Json(ProviderSourceResponse::from_snapshot(source)?))
+}
+
+#[utoipa::path(
+    delete, path = "/api/v1/provider-sources/{source_id}",
+    tag = "providers",
+    summary = "Remove a provider repository",
+    description = "Removing a source does not delete artifacts from the registry.",
+    params(SourcePath),
+    responses(
+        (status = 204, description = "The repository is no longer registered."),
+        (status = 400, description = "Expected a registry UUID.", body = ErrorResponse),
+        (status = 404, description = "No provider repository has this ID.", body = ErrorResponse),
+        (status = 500, description = "Trakkin could not complete the registry operation.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn remove_provider_source(
+    State(state): State<HttpState>,
+    Path(path): Path<SourcePath>,
+) -> Result<StatusCode, HttpError> {
+    let source_id = parse_source_id(&path.source_id)?;
+    state
+        .application
+        .provider_sources
+        .remove(RemoveProviderSource { source_id })
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[utoipa::path(
     get, path = "/api/v1/providers",
     tag = "providers",
     summary = "List installed providers",
-    description = "Shows the executables in the provider folder.",
+    description = "Shows the executables in the provider folder. To see published releases, list \
+        provider registries instead.",
     responses(
         (status = 200, description = "Installed providers.", body = [ProviderResponse]),
         (status = 500, description = "The provider folder could not be read.", body = ErrorResponse)
@@ -38,4 +237,31 @@ pub(super) async fn list_providers(
             .map(|provider_id| ProviderResponse { provider_id })
             .collect(),
     ))
+}
+
+fn parse_source_id(value: &str) -> Result<Uuid, HttpError> {
+    Uuid::parse_str(value).map_err(|_| {
+        HttpError::invalid_field(
+            "sourceId",
+            "invalid_uuid",
+            "provider source ID must be a UUID",
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::ApplicationErrorCode;
+
+    #[test]
+    fn malformed_source_id_uses_structured_field_error() {
+        let error = parse_source_id("not-a-uuid")
+            .expect_err("malformed source ID is rejected")
+            .0;
+
+        assert_eq!(error.code, ApplicationErrorCode::InvalidField);
+        assert_eq!(error.field_problems[0].path, "sourceId");
+        assert_eq!(error.field_problems[0].code, "invalid_uuid");
+    }
 }

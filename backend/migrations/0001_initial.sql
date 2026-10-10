@@ -1,5 +1,24 @@
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
+CREATE TABLE provider_sources (
+    id UUID PRIMARY KEY,
+    repository_url TEXT NOT NULL UNIQUE,
+    available_providers JSONB NOT NULL DEFAULT '[]'::JSONB CHECK (
+        jsonb_typeof(available_providers) = 'array'
+    ),
+    trusted_at TIMESTAMPTZ NOT NULL,
+    revoked_at TIMESTAMPTZ,
+    last_checked_at TIMESTAMPTZ,
+    last_error TEXT
+);
+
+INSERT INTO provider_sources (id, repository_url, trusted_at)
+VALUES (
+    '714f3570-8870-4c39-a621-27fb1307b610',
+    'https://ghcr.io/trakkin/trakkin-providers',
+    current_timestamp
+);
+
 CREATE TABLE connections (
     id UUID PRIMARY KEY,
     provider_id TEXT NOT NULL CHECK (provider_id <> ''),

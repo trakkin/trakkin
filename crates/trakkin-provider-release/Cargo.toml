@@ -1,0 +1,13 @@
+[package]
+name = "trakkin-provider-release"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Provider releases for Trakkin"
+repository.workspace = true
+license.workspace = true
+publish = true
+
+[dependencies]
+semver.workspace = true

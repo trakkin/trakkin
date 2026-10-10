@@ -18,6 +18,7 @@ pub struct Application {
     pub connections: std::sync::Arc<services::connections::ConnectionService>,
     pub connection_interaction: std::sync::Arc<dyn services::connections::ConnectionInteraction>,
     pub providers: services::providers::Providers,
+    pub provider_sources: services::providers::ProviderSources,
     pub mappings: std::sync::Arc<storage::mappings::MappingStore>,
 }
 

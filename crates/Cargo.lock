@@ -1722,6 +1722,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "trakkin-provider-release"
+version = "0.0.0"
+dependencies = [
+ "semver",
+]
+
+[[package]]
 name = "trakkin-provider-sdk"
 version = "0.0.0"
 dependencies = [
