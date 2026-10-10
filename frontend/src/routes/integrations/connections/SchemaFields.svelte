@@ -8,18 +8,18 @@ type Props = {
   id: string;
   fields: AdapterField[];
   drafts: FieldDrafts;
-  missing: string[];
-  savedSecrets: string[];
+  missing?: string[];
+  savedSecrets?: string[];
   onupdate: (key: string, value: string) => void;
 };
 
-let { id, fields, drafts, missing, savedSecrets, onupdate }: Props = $props();
+let { id, fields, drafts, missing = [], savedSecrets, onupdate }: Props = $props();
 </script>
 
 {#if fields.length > 0}
   <div class="grid gap-3 sm:grid-cols-2">
     {#each fields as field (field.key)}
-      {@const saved = field.secret && savedSecrets.includes(field.key)}
+      {@const saved = field.secret && savedSecrets?.includes(field.key)}
       {@const items = fieldItems(field)}
       <label
         class="grid min-w-0 gap-1.5 text-label text-text-secondary"
@@ -28,7 +28,7 @@ let { id, fields, drafts, missing, savedSecrets, onupdate }: Props = $props();
         <span class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <span
             >{field.displayName}
-            {#if field.valueKind === "bytes" && items.length === 0}
+            {#if field.valueKind === "bytes" && !field.optionsOnly && items.length === 0}
               <span class="text-text-secondary">(hexadecimal)</span>
             {/if}
             {#if field.required}
@@ -44,7 +44,7 @@ let { id, fields, drafts, missing, savedSecrets, onupdate }: Props = $props();
             </span>
           {/if}
         </span>
-        {#if items.length > 0}
+        {#if field.optionsOnly || items.length > 0}
           <Select
             disabled={items.length <= 1}
             ariaInvalid={missing.includes(field.key)}
@@ -53,7 +53,7 @@ let { id, fields, drafts, missing, savedSecrets, onupdate }: Props = $props();
             onValueChange={(value) => onupdate(field.key, value)}
             placeholder={field.placeholder || `Select ${field.displayName}`}
             triggerClass="w-full min-w-0"
-            value={fieldValue(field, drafts)}
+            value={fieldValue(field, drafts, savedSecrets !== undefined)}
           />
         {:else}
           <TextInput
@@ -67,7 +67,7 @@ let { id, fields, drafts, missing, savedSecrets, onupdate }: Props = $props();
             placeholder={saved ? "Enter replacement" : field.placeholder || undefined}
             required={field.required}
             type={field.secret ? "password" : "text"}
-            value={fieldValue(field, drafts)}
+            value={fieldValue(field, drafts, savedSecrets !== undefined)}
           />
         {/if}
       </label>

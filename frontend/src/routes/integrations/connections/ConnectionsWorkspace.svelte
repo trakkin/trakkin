@@ -148,7 +148,7 @@ function startRename(connection: Connection, trigger: HTMLElement) {
         <EmptyState
           icon={Server}
           title="No connections"
-          description="Create a connection to link a service and choose your libraries."
+          description="Create a connection to sign in to a service and choose your libraries."
         >
           {#snippet actions()}
             <Button

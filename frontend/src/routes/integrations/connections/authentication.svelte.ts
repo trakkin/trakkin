@@ -1,0 +1,137 @@
+import { getErrorMessage } from "$/lib/api/client";
+import type { AdapterField, AuthenticationStep } from "$/lib/api/connections";
+import { cancelAuthentication, continueAuthentication, startAuthentication } from "$/lib/api/generated/client";
+import { authenticationPolling, mergePrompt } from "$/routes/integrations/connections/authentication-polling";
+import { authenticationInput, type FieldDrafts } from "$/routes/integrations/connections/fields";
+
+type SessionOptions = {
+  connectionId: string;
+  signal: AbortSignal;
+  saving: () => boolean;
+  onMessage: (message: string) => void;
+  onComplete: () => Promise<void>;
+};
+
+export function authenticationSession({ connectionId, signal, saving, onMessage, onComplete }: SessionOptions) {
+  let step = $state<AuthenticationStep>();
+  let drafts = $state<FieldDrafts>({});
+  let missing = $state<string[]>([]);
+  let busy = $state(false);
+  let cancelling = $state(false);
+  const polling = authenticationPolling(signal, () => void advance(true));
+
+  function resetDrafts() {
+    drafts = {};
+    missing = [];
+  }
+
+  function reset() {
+    polling.clear();
+    step = undefined;
+    resetDrafts();
+  }
+
+  function update(key: string, value: string) {
+    drafts = { ...drafts, [key]: value };
+    missing = missing.filter((candidate) => candidate !== key);
+  }
+
+  function inputs(fields: AdapterField[]) {
+    const result = authenticationInput(fields, drafts);
+    missing = result.missing;
+    return result.value;
+  }
+
+  async function receive(next: AuthenticationStep) {
+    if (signal.aborted) return;
+    resetDrafts();
+    step = next;
+    polling.schedule(next);
+    if (next.status === "completed") await onComplete();
+  }
+
+  function failed(cause: unknown, current?: AuthenticationStep) {
+    if (signal.aborted || step !== current) return;
+    onMessage(getErrorMessage(cause, "The connection operation failed"));
+  }
+
+  async function start(method: string, fields: AdapterField[], configure: () => Promise<boolean>) {
+    if (busy || saving() || signal.aborted) return;
+    onMessage("");
+    busy = true;
+    try {
+      const values = inputs(fields);
+      if (!values || !(await configure()) || signal.aborted) return;
+      const next = await startAuthentication(connectionId, { method, values }, { signal });
+      await receive(next);
+    } catch (cause) {
+      failed(cause);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function advance(automatic = false) {
+    const current = step;
+    if (!current || signal.aborted || !["waiting", "inputRequired"].includes(current.status)) return;
+    if (busy || saving()) {
+      if (automatic) polling.schedule(current);
+      return;
+    }
+    if (!automatic) onMessage("");
+    busy = true;
+    try {
+      const values = automatic ? [] : inputs(current.prompt?.fields ?? []);
+      if (!values) return;
+      polling.clear();
+      const next = await continueAuthentication(connectionId, current.id, { values }, { signal });
+      await receive(mergePrompt(current, next));
+    } catch (cause) {
+      failed(cause, current);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function cancel() {
+    const current = step;
+    if (!current || busy || signal.aborted || !["waiting", "inputRequired"].includes(current.status)) return;
+    polling.clear();
+    cancelling = true;
+    busy = true;
+    onMessage("");
+    try {
+      const next = await cancelAuthentication(connectionId, current.id, { signal });
+      if (!signal.aborted) step = next;
+    } catch (cause) {
+      failed(cause, current);
+    } finally {
+      cancelling = false;
+      busy = false;
+    }
+  }
+
+  return {
+    get step() {
+      return step;
+    },
+    get busy() {
+      return busy;
+    },
+    get cancelling() {
+      return cancelling;
+    },
+    get drafts() {
+      return drafts;
+    },
+    get missing() {
+      return missing;
+    },
+    update,
+    resetDrafts,
+    reset,
+    start,
+    advance,
+    cancel,
+  };
+}

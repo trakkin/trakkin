@@ -1,5 +1,5 @@
 import { utf8Hex } from "$/lib/api/scalars";
-import { configurationInspection } from "$tests/e2e/connections/fixtures";
+import { adapterField, configurationInspection } from "$tests/e2e/connections/fixtures";
 import {
   apiError,
   connection,
@@ -83,6 +83,7 @@ test("creates and renames connections", async ({ page }) => {
         settings: [],
         configuredSecretKeys: [],
         fieldProblems: [],
+        authenticationMethods: [],
       });
     }
     if (url.pathname === `/api/v1/connections/${archiveConnectionId}/inspection`) {
@@ -91,6 +92,7 @@ test("creates and renames connections", async ({ page }) => {
         settings: [],
         configuredSecretKeys: [],
         fieldProblems: [],
+        authenticationMethods: [],
       });
     }
     if (url.pathname === `/api/v1/connections/${connectionId}/sources`) return json(route, []);
@@ -173,6 +175,101 @@ test("explains missing providers before creating a connection", async ({ page })
   await expect(page.getByRole("button", { name: "Continue", exact: true })).toBeDisabled();
   await expectNoHorizontalOverflow(page);
 });
+
+test("Library user remains a disabled selector before sign-in", async ({ page }) => {
+  await mockApi(page, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/v1/connections") return json(route, [{ ...connection, sources: [] }]);
+    if (url.pathname === `/api/v1/connections/${connectionId}/sources`) return json(route, []);
+    if (url.pathname.endsWith("/inspection"))
+      return json(route, {
+        fields: [
+          {
+            ...adapterField("user_id", "Library user"),
+            valueKind: "integer",
+            required: false,
+            optionsOnly: true,
+            placeholder: "Sign in to load Library users",
+          },
+        ],
+        settings: [],
+        configuredSecretKeys: [],
+        fieldProblems: [],
+        authenticationMethods: [],
+      });
+    return fallback(route);
+  });
+  await page.goto("/integrations/connections");
+  await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
+  const selector = page.getByRole("button", { name: "Library user", exact: true });
+  await expect(selector).toBeVisible();
+  await expect(selector).toBeDisabled();
+  await expect(selector).toContainText("Sign in to load Library users");
+  await expect(page.getByRole("spinbutton", { name: "Library user" })).toHaveCount(0);
+  await expectNoHorizontalOverflow(page);
+});
+
+for (const administrator of [true, false]) {
+  test(`${administrator ? "admins select any server user" : "non-admins have a locked signed-in user"} in connection settings`, async ({
+    page,
+  }) => {
+    let selected = administrator ? "1" : "7";
+    let saved: { settings: Array<{ key: string; value: { kind: string; value: string } }> } | undefined;
+    await mockApi(page, async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname === "/api/v1/connections") return json(route, [{ ...connection, sources: [] }]);
+      if (url.pathname === `/api/v1/connections/${connectionId}/sources`) return json(route, []);
+      if (url.pathname.endsWith("/inspection"))
+        return json(route, {
+          fields: [
+            {
+              ...adapterField("user_id", "Library user"),
+              optionsOnly: true,
+              valueKind: "integer",
+              defaultValue: { kind: "integer", value: selected },
+              options: (administrator
+                ? [
+                    ["1", "Owner"],
+                    ["7", "Managed member"],
+                    ["9", "Shared member"],
+                  ]
+                : [["7", "Member"]]
+              ).map(([value, displayName]) => ({ displayName, value: { kind: "integer", value } })),
+            },
+          ],
+          settings: [],
+          configuredSecretKeys: ["account_token"],
+          fieldProblems: [],
+          authenticationMethods: [],
+        });
+      if (url.pathname.endsWith("/configuration") && route.request().method() === "PUT") {
+        saved = route.request().postDataJSON();
+        selected = saved!.settings.find((setting) => setting.key === "user_id")!.value.value;
+        return json(route, connection);
+      }
+      if (url.pathname === `/api/v1/connections/${connectionId}/discovery` && route.request().method() === "POST")
+        return json(route, discovery("succeeded", true), 202);
+      return fallback(route);
+    });
+    await page.goto("/integrations/connections");
+    await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
+    const selector = page.getByRole("button", { name: "Library user", exact: true });
+    if (administrator) {
+      await expect(selector).toBeEnabled();
+      await selector.click();
+      await page.getByRole("option", { name: "Shared member", exact: true }).click();
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await expect
+        .poll(() => saved?.settings.find((setting) => setting.key === "user_id"))
+        .toEqual({ key: "user_id", value: { kind: "integer", value: "9" } });
+      await expect(selector).toContainText("Shared member");
+    } else {
+      await expect(selector).toBeDisabled();
+      await expect(selector).toContainText("Member");
+    }
+    await expectNoHorizontalOverflow(page);
+  });
+}
 
 test("saving protects stored secrets and restores scanning", async ({ page }) => {
   let revision = "v2";

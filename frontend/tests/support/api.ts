@@ -6,6 +6,7 @@ export const connectionId = "22222222-2222-2222-2222-222222222222";
 export const sourceId = "33333333-3333-3333-3333-333333333333";
 export const runId = "44444444-4444-4444-4444-444444444444";
 export const discoveryId = "99999999-9999-4999-8999-999999999999";
+export const authenticationId = "77777777-7777-7777-7777-777777777777";
 export const timestamp = "2030-01-02T03:04:05Z";
 export const localMappingSource = {
   id: "local",

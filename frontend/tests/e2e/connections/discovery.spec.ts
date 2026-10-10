@@ -1,4 +1,4 @@
-import { configurationInspection } from "$tests/e2e/connections/fixtures";
+import { authenticationInspection, configurationInspection } from "$tests/e2e/connections/fixtures";
 import {
   apiError,
   connection,
@@ -46,7 +46,7 @@ test("explains failed source discovery during connection setup", async ({ page }
       return json(route, [{ ...connection, sources: [] }]);
     if (url.pathname === `/api/v1/connections/${connectionId}/sources` && method === "GET") return json(route, []);
     if (url.pathname === `/api/v1/connections/${connectionId}/inspection` && method === "GET") {
-      return json(route, configurationInspection("v1"));
+      return json(route, authenticationInspection());
     }
     if (url.pathname === `/api/v1/connections/${connectionId}/discovery` && method === "POST") {
       return json(
@@ -347,7 +347,7 @@ test("resumes active discovery beside its connection and cancels that task direc
     const path = new URL(route.request().url()).pathname;
     const method = route.request().method();
     if (path === "/api/v1/connections") return json(route, [{ ...connection, sources: [] }]);
-    if (path.endsWith("/inspection")) return json(route, configurationInspection("v1"));
+    if (path.endsWith("/inspection")) return json(route, authenticationInspection());
     if (path.endsWith("/sources")) return json(route, [source]);
     if (path === `/api/v1/connections/${connectionId}/discovery`) {
       if (method === "POST") starts += 1;

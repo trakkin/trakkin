@@ -18,11 +18,12 @@ import { latestRequest } from "$/lib/api/latest-request";
 import DirectoryRow from "$/lib/components/DirectoryRow.svelte";
 import { connectionStatuses, connectionSummary } from "$/lib/presentation/connections";
 import { countLabel } from "$/lib/presentation/format";
+import { authenticationSession } from "$/routes/integrations/connections/authentication.svelte";
 import ConnectionSources from "$/routes/integrations/connections/ConnectionSources.svelte";
 import { configurationInput, type FieldDrafts, inspectionDrafts } from "$/routes/integrations/connections/fields";
 import SchemaFields from "$/routes/integrations/connections/SchemaFields.svelte";
-import { Pencil, Save, Server, Trash } from "@lucide/svelte";
-import { Button, IconButton, LoadingState, Notice, Tabs } from "@trakkin/svelte";
+import { CircleCheck, ExternalLink, KeyRound, Pencil, Save, Server, Trash } from "@lucide/svelte";
+import { Button, CopyButton, IconButton, LoadingState, Notice, Select, Spinner, Tabs } from "@trakkin/svelte";
 import { onDestroy, untrack } from "svelte";
 
 type Props = {
@@ -41,6 +42,7 @@ let { connection, sources, expanded, ontoggle, onrename, onremove, onconfigured,
 let section = $state(untrack(() => (sources.length ? "libraries" : "settings")));
 const detailsId = $props.id();
 let inspection = $state<ConnectionInspection>();
+let methodKey = $state("");
 let configuration = $state<FieldDrafts>({});
 let configurationMissing = $state<string[]>([]);
 let loading = $state(false);
@@ -52,12 +54,25 @@ let settingsError = $state("");
 const settingsRequest = latestRequest();
 const controller = new AbortController();
 const connectionSignal = controller.signal;
-const summary = $derived(
-  connectionSummary(
-    connection,
-    sources[0]?.accountDisplayName ?? "",
-    sources.length ? countLabel(sources.length, "library", "libraries") : "",
+const auth = authenticationSession({
+  connectionId: untrack(() => connection.id),
+  signal: connectionSignal,
+  saving: () => saving,
+  onMessage: (message) => (error = message),
+  onComplete: () => discover(),
+});
+const authentication = $derived(auth.step);
+let method = $derived(inspection?.authenticationMethods.find((candidate) => candidate.key === methodKey));
+let accountName = $derived(authentication?.accounts[0]?.displayName ?? sources[0]?.accountDisplayName ?? "");
+let setupPending = $derived(
+  Boolean(
+    inspection?.authenticationMethods.length &&
+    !inspection.configuredSecretKeys.length &&
+    authentication?.status !== "completed",
   ),
+);
+const summary = $derived(
+  connectionSummary(connection, accountName, sources.length ? countLabel(sources.length, "library", "libraries") : ""),
 );
 
 $effect(() => {
@@ -82,6 +97,9 @@ async function refreshInspection() {
     if (signal.aborted) return;
     inspection = next;
     configuration = inspectionDrafts(next);
+    if (!next.authenticationMethods.some((method) => method.key === methodKey)) {
+      methodKey = next.authenticationMethods[0]?.key ?? "";
+    }
     return next;
   } catch (cause) {
     if (!signal.aborted) settingsError = getErrorMessage(cause, "Connection settings could not be loaded.");
@@ -106,24 +124,56 @@ function updateConfiguration(key: string, value: string) {
   configurationMissing = configurationMissing.filter((candidate) => candidate !== key);
 }
 
+function configurationInputs() {
+  if (!inspection) return;
+  const result = configurationInput(inspection, configuration);
+  configurationMissing = result.missing;
+  return result.value;
+}
+
 async function saveConfiguration() {
-  if (!inspection || saving) return;
+  if (!inspection || saving || auth.busy) return;
   error = "";
   try {
-    const { missing, value } = configurationInput(inspection, configuration);
-    configurationMissing = missing;
-    if (!value) return;
+    const input = configurationInputs();
+    if (!input) return;
     saving = true;
-    const updated = await reconfigureConnection(connection.id, value, { signal: connectionSignal });
+    const updated = await reconfigureConnection(connection.id, input, { signal: connectionSignal });
     if (connectionSignal.aborted) return;
+    auth.reset();
     onconfigured(updated);
     const next = await refreshInspection();
-    if (next && next.fieldProblems.length === 0) await discover();
+    if (next && !setupPending && next.fieldProblems.length === 0) await discover();
   } catch (cause) {
     report(cause);
   } finally {
     if (!connectionSignal.aborted) saving = false;
   }
+}
+
+function startAuthentication() {
+  if (!method || !inspection) return;
+  return auth.start(method.key, method.fields, async () => {
+    if (!inspection) return false;
+    if (!inspection.fields.length) return true;
+    const input = configurationInputs();
+    if (!input) return false;
+    const updated = await reconfigureConnection(connection.id, input, { signal: connectionSignal });
+    if (connectionSignal.aborted) return false;
+    onconfigured(updated);
+    inspection = {
+      ...inspection,
+      configuredSecretKeys: [
+        ...new Set([...inspection.configuredSecretKeys, ...input.secretPatches.map((patch) => patch.key)]),
+      ],
+    };
+    configuration = Object.fromEntries(
+      Object.entries(configuration).filter(
+        ([key]) => !inspection?.fields.some((field) => field.key === key && field.secret),
+      ),
+    );
+    return true;
+  });
 }
 
 async function discover(current?: ConnectionDiscovery) {
@@ -199,7 +249,7 @@ function cancelDiscovery() {
           <Tabs.Trigger value="libraries"
             >Libraries <span class="ml-1 font-mono text-meta text-text-muted">{sources.length}</span></Tabs.Trigger
           >
-          <Tabs.Trigger value="settings">Settings</Tabs.Trigger>
+          <Tabs.Trigger value="settings">Settings & account</Tabs.Trigger>
         </Tabs.List>
       </div>
       <Tabs.Content
@@ -228,16 +278,18 @@ function cancelDiscovery() {
           <section class="page-gutter border-t border-border-subtle py-3">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <h3 class="text-label font-medium text-text-primary">Configuration</h3>
-              <Button
-                loading={saving}
-                disabled={loading}
-                onclick={saveConfiguration}
-                size="sm"
-                variant="ghost"
-                icon={Save}
-              >
-                Save
-              </Button>
+              {#if !setupPending}
+                <Button
+                  loading={saving}
+                  disabled={auth.busy || loading}
+                  onclick={saveConfiguration}
+                  size="sm"
+                  variant="ghost"
+                  icon={Save}
+                >
+                  Save
+                </Button>
+              {/if}
             </div>
             <div class="mt-4">
               <SchemaFields
@@ -251,6 +303,119 @@ function cancelDiscovery() {
             </div>
             {#if inspection.fields.length === 0}
               <p class="mt-3 text-label text-text-muted">This provider has no configurable fields.</p>
+            {/if}
+          </section>
+          <section class="page-gutter border-t border-border-subtle py-3">
+            <h3 class="text-label font-medium text-text-primary">Authentication</h3>
+            {#if authentication?.status === "completed"}
+              <p class="mt-3 flex items-center gap-2 text-label text-text-secondary">
+                <CircleCheck
+                  aria-hidden="true"
+                  class="text-success"
+                  size={16}
+                />Connected as {accountName || "provider account"}
+              </p>
+            {:else if authentication && ["cancelled", "expired", "unsupported"].includes(authentication.status)}
+              <div class="mt-3 flex flex-wrap items-center justify-between gap-3">
+                <p class="min-w-0 flex-[1_1_16rem] text-label text-text-muted">
+                  {authentication.status === "unsupported"
+                    ? "This version of Trakkin can't complete the provider's sign-in request. Try another method or update Trakkin."
+                    : `Authentication ${authentication.status}.`}
+                </p>
+                <Button
+                  onclick={auth.reset}
+                  size="sm">{authentication.status === "unsupported" ? "Back to sign-in" : "Try again"}</Button
+                >
+              </div>
+            {:else if authentication}
+              <div class="mt-4 grid gap-4">
+                {#if authentication.prompt?.message}
+                  <p class="text-label text-text-secondary">{authentication.prompt.message}</p>
+                {/if}
+                {#if authentication.prompt?.verificationUrl || authentication.prompt?.userCode}
+                  <div class="flex flex-wrap items-center gap-2">
+                    {#if authentication.prompt?.verificationUrl}
+                      <Button
+                        variant="primary"
+                        icon={ExternalLink}
+                        href={authentication.prompt.verificationUrl}
+                        rel="noreferrer"
+                        target="_blank">Open provider</Button
+                      >
+                    {/if}
+                    {#if authentication.prompt?.userCode}
+                      <code
+                        class="rounded-md border border-border-subtle bg-black/15 px-2.5 py-1.5 font-mono text-label text-text-primary"
+                        >{authentication.prompt.userCode}</code
+                      >
+                      <CopyButton
+                        value={authentication.prompt.userCode}
+                        label="Copy sign-in code"
+                      />
+                    {/if}
+                  </div>
+                {/if}
+                <SchemaFields
+                  drafts={auth.drafts}
+                  fields={authentication.prompt?.fields ?? []}
+                  id={`${connection.id}-authentication`}
+                  missing={auth.missing}
+                  onupdate={auth.update}
+                />
+                <div class="flex gap-2">
+                  <Button
+                    disabled={auth.busy}
+                    onclick={() => auth.advance()}
+                    size="sm"
+                    >{#if auth.busy || authentication.status === "waiting"}
+                      <Spinner size={13} />
+                    {/if}
+                    {authentication.prompt?.fields.length ? "Continue" : "Check sign-in"}</Button
+                  >
+                  <Button
+                    disabled={auth.busy}
+                    onclick={auth.cancel}
+                    size="sm"
+                    variant="ghost">{auth.cancelling ? "Cancelling\u2026" : "Cancel"}</Button
+                  >
+                </div>
+              </div>
+            {:else if inspection.authenticationMethods.length === 0}
+              <p class="mt-3 text-label text-text-muted">This provider has no separate sign-in step.</p>
+            {:else if method}
+              <div class="mt-4 grid gap-4">
+                {#if inspection.authenticationMethods.length > 1}
+                  <Select
+                    ariaLabel="Authentication method"
+                    disabled={auth.busy}
+                    items={inspection.authenticationMethods.map((method) => ({
+                      value: method.key,
+                      label: method.displayName,
+                    }))}
+                    onValueChange={(value) => {
+                      methodKey = value;
+                      auth.resetDrafts();
+                    }}
+                    triggerClass="w-full sm:w-64"
+                    value={methodKey}
+                  />
+                {/if}
+                <SchemaFields
+                  drafts={auth.drafts}
+                  fields={method.fields}
+                  id={`${connection.id}-authentication`}
+                  missing={auth.missing}
+                  onupdate={auth.update}
+                />
+                <Button
+                  class="w-fit"
+                  loading={auth.busy}
+                  disabled={saving || loading}
+                  onclick={startAuthentication}
+                  size="sm"
+                  icon={KeyRound}>Connect</Button
+                >
+              </div>
             {/if}
           </section>
         {/if}

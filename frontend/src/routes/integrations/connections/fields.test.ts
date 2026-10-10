@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { AdapterField, ConnectionInspection } from "$/lib/api/connections";
 import {
   adapterValue,
+  authenticationInput,
   configurationInput,
   fieldValue,
   inspectionDrafts,
@@ -21,6 +22,14 @@ const field: AdapterField = {
   placeholder: "",
 };
 
+test("authentication validates required fields and omits empty optional values", () => {
+  assert.deepEqual(authenticationInput([field], { name: "  " }), { missing: ["name"] });
+  assert.deepEqual(authenticationInput([field, { ...field, key: "optional", required: false }], { name: "Alex" }), {
+    missing: [],
+    value: [{ key: "name", value: { kind: "text", value: "Alex" } }],
+  });
+});
+
 test("configuration omits blank saved secrets and never uses a secret default", () => {
   const secret = { ...field, key: "token", secret: true, defaultValue: { kind: "text" as const, value: "hidden" } };
   const inspection: ConnectionInspection = {
@@ -30,7 +39,7 @@ test("configuration omits blank saved secrets and never uses a secret default", 
     fieldProblems: [],
     authenticationMethods: [],
   };
-  assert.equal(fieldValue(secret, {}), "");
+  assert.equal(fieldValue(secret, {}, true), "");
   assert.deepEqual(configurationInput(inspection, inspectionDrafts(inspection)), {
     missing: [],
     value: { settings: inspection.settings, secretPatches: [] },
