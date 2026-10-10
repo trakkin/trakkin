@@ -103,6 +103,7 @@
       "${workspaceFolder}/../trakkin-mappings/crates/Cargo.toml",
       "${workspaceFolder}/../trakkin-providers/providers/anilist/Cargo.toml",
       "${workspaceFolder}/../trakkin-providers/providers/plex/Cargo.toml",
+      "${workspaceFolder}/../trakkin-providers/release/Cargo.toml",
     ],
     "svelte.enable-ts-plugin": true,
     "tailwindCSS.lint.cssConflict": "error",
@@ -181,6 +182,37 @@
         "command": "mise",
         "group": "build",
         "label": "Build: Providers",
+        "options": {
+          "cwd": "${workspaceFolder:trakkin-providers}",
+        },
+        "problemMatcher": [],
+        "type": "process",
+      },
+      {
+        "args": ["run", "start:registry"],
+        "command": "mise",
+        "label": "Start: Registry",
+        "options": {
+          "cwd": "${workspaceFolder:trakkin-providers}",
+        },
+        "problemMatcher": [],
+        "type": "process",
+      },
+      {
+        "args": ["run", "publish:registry"],
+        "command": "mise",
+        "dependsOn": "Start: Registry",
+        "label": "Publish: Local providers",
+        "options": {
+          "cwd": "${workspaceFolder:trakkin-providers}",
+        },
+        "problemMatcher": [],
+        "type": "process",
+      },
+      {
+        "args": ["run", "stop:registry"],
+        "command": "mise",
+        "label": "Stop: Registry",
         "options": {
           "cwd": "${workspaceFolder:trakkin-providers}",
         },

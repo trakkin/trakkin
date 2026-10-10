@@ -3,6 +3,9 @@
   "name": "trakkin",
   "image": "mcr.microsoft.com/devcontainers/base:2.2.1-debian13@sha256:1f851004adcd3dff3776b4a1da86727cf52280b0fdc9d5b0568c9c7d74274286",
   "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:4.1.3": {
+      "moby": false
+    },
     "ghcr.io/devcontainers-extra/features/mise:1.0.0": {
       "version": "2026.9.10"
     }
@@ -21,8 +24,11 @@
       ]
     }
   },
-  "forwardPorts": [5173, 8725, 8888],
+  "forwardPorts": [5000, 5173, 8725, 8888],
   "portsAttributes": {
+    "5000": {
+      "label": "Registry"
+    },
     "5173": {
       "label": "Frontend"
     },
@@ -42,6 +48,7 @@
   },
   "workspaceMount": "source=${localWorkspaceFolder}/..,target=/workspaces,type=bind",
   "workspaceFolder": "/workspaces/trakkin",
+  "mounts": [],
   "init": true,
   "remoteUser": "vscode",
   "updateContentCommand": "mise install --locked && mise run setup",
