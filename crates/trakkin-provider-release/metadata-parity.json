@@ -1,0 +1,72 @@
+{
+  "base": {
+    "schema": "trakkin.provider/v1",
+    "id": "books.example",
+    "version": "1.2.3",
+    "platforms": ["linux/amd64"],
+    "protocol": "1.0"
+  },
+  "cases": [
+    {
+      "name": "unknown maintainer property",
+      "valid": false,
+      "readable": true,
+      "patch": { "maintainer": { "name": "Books", "extra": true } }
+    },
+    {
+      "name": "invalid email",
+      "valid": false,
+      "patch": { "maintainer": { "name": "Books", "email": "@example.org" } }
+    },
+    { "name": "unsupported platform", "valid": false, "readable": true, "patch": { "platforms": ["linux/other"] } },
+    { "name": "different wire version", "valid": true, "patch": { "protocol": ">=2.0, <3.0" } },
+    { "name": "invalid protocol", "valid": false, "patch": { "protocol": "latest" } },
+    { "name": "invalid numeric prerelease", "valid": false, "patch": { "version": "1.0.0-01" } },
+    {
+      "name": "oversized platform tag",
+      "valid": false,
+      "patch": {
+        "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    },
+    { "name": "prerelease", "valid": true, "patch": { "version": "1.0.0-v2.0.0" } },
+    { "name": "minimal", "valid": true, "patch": {} },
+    {
+      "name": "portable metadata for another platform",
+      "valid": true,
+      "patch": { "platforms": ["linux/arm64"] }
+    },
+    {
+      "name": "public HTTPS metadata",
+      "valid": true,
+      "patch": {
+        "repo": "https://example.invalid/book",
+        "maintainer": { "name": "Library", "url": "https://example.invalid" }
+      }
+    },
+    { "name": "invalid ID", "valid": false, "patch": { "id": "Books.Example" } },
+    {
+      "name": "duplicate platform",
+      "valid": false,
+      "patch": { "platforms": ["linux/amd64", "linux/amd64"] }
+    },
+    {
+      "name": "OCI-incompatible version",
+      "valid": false,
+      "patch": { "version": "1.2.3+metadata" }
+    },
+    {
+      "name": "non-HTTPS repository",
+      "valid": false,
+      "patch": { "repo": "http://example.invalid/book" }
+    },
+    {
+      "name": "non-HTTPS maintainer",
+      "valid": false,
+      "patch": { "maintainer": { "name": "Library", "url": "mailto:library@example.invalid" } }
+    },
+    { "name": "malformed protocol declaration", "valid": false, "patch": { "protocol": {} } },
+    { "name": "malformed platform", "valid": false, "patch": { "platforms": ["linux"] } },
+    { "name": "unknown metadata field", "valid": false, "readable": true, "patch": { "other": true } }
+  ]
+}

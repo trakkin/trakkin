@@ -3429,6 +3429,9 @@ name = "trakkin-provider-release"
 version = "0.0.0"
 dependencies = [
  "semver",
+ "serde",
+ "thiserror",
+ "url",
 ]
 
 [[package]]
