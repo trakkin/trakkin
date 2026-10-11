@@ -12,15 +12,15 @@ use crate::{
     error::IntoApplicationError,
     http::{
         dto::providers::{
-            ChangeProviderSourceTrustRequest, ProviderResponse, ProviderSourceResponse,
-            TrustProviderSourceRequest,
+            ChangeProviderSourceTrustRequest, ProviderReleaseInspectionResponse, ProviderResponse,
+            ProviderSourceResponse, TrustProviderSourceRequest,
         },
         error::{ErrorResponse, HttpError},
         state::HttpState,
     },
     models::providers::{
-        ChangeProviderSourceTrust, ProviderLaunchError, RefreshProviderSource,
-        RemoveProviderSource, TrustProviderSource,
+        ChangeProviderSourceTrust, InspectProviderRelease, ProviderLaunchError,
+        RefreshProviderSource, RemoveProviderSource, TrustProviderSource,
     },
 };
 
@@ -30,6 +30,18 @@ pub(super) struct SourcePath {
     #[doc = "Repository ID from `GET /api/v1/provider-sources`."]
     #[param(value_type = Uuid)]
     source_id: String,
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Path)]
+pub(super) struct ReleasePath {
+    #[doc = "Repository that lists the release."]
+    #[param(value_type = Uuid)]
+    source_id: String,
+    #[doc = "The `providerId` from `availableProviders`."]
+    provider_id: String,
+    #[doc = "Release version from the registry, without a leading `v`."]
+    version: String,
 }
 
 pub(super) fn router() -> Router<HttpState> {
@@ -49,6 +61,10 @@ pub(super) fn router() -> Router<HttpState> {
         .route(
             "/api/v1/provider-sources/{source_id}/refresh",
             post(refresh_provider_source),
+        )
+        .route(
+            "/api/v1/provider-sources/{source_id}/providers/{provider_id}/releases/{version}",
+            get(inspect_provider_release),
         )
         .route("/api/v1/providers", get(list_providers))
 }
@@ -210,6 +226,41 @@ pub(super) async fn remove_provider_source(
         .remove(RemoveProviderSource { source_id })
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/provider-sources/{source_id}/providers/{provider_id}/releases/{version}",
+    tag = "providers",
+    summary = "Inspect a provider release",
+    description = "Resolves the version tag and checks the release for this host.",
+    params(ReleasePath),
+    responses(
+        (
+            status = 200,
+            description = "Release metadata and the digest of the inspected index.",
+            body = ProviderReleaseInspectionResponse
+        ),
+        (status = 400, description = "The source, provider ID or version is invalid.", body = ErrorResponse),
+        (status = 404, description = "The requested source or release was not found.", body = ErrorResponse),
+        (status = 502, description = "The registry returned invalid release data.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn inspect_provider_release(
+    State(state): State<HttpState>,
+    Path(path): Path<ReleasePath>,
+) -> Result<Json<ProviderReleaseInspectionResponse>, HttpError> {
+    let inspection = state
+        .application
+        .provider_sources
+        .inspect(InspectProviderRelease {
+            source_id: parse_source_id(&path.source_id)?,
+            provider_id: path.provider_id,
+            version: path.version,
+        })
+        .await?;
+    Ok(Json(ProviderReleaseInspectionResponse::from_snapshot(
+        inspection,
+    )?))
 }
 
 #[utoipa::path(

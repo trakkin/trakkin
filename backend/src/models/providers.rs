@@ -23,6 +23,47 @@ pub struct ProviderSourceSnapshot {
     pub last_error: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderReleaseCompatibility {
+    Compatible,
+    UnsupportedPlatform,
+    IncompatibleProtocol,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ProviderMaintainerSnapshot {
+    pub name: String,
+    pub email: Option<String>,
+    pub url: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProviderReleaseInspectionSnapshot {
+    pub provider_id: String,
+    pub version: String,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub repository_url: Option<String>,
+    pub homepage_url: Option<String>,
+    pub documentation_url: Option<String>,
+    pub release_notes_url: Option<String>,
+    pub license: Option<String>,
+    pub maintainer: Option<ProviderMaintainerSnapshot>,
+    pub distributor: Option<String>,
+    pub published_at: Option<OffsetDateTime>,
+    pub revision: Option<String>,
+    pub platforms: Vec<String>,
+    pub protocol: String,
+    pub compatibility: ProviderReleaseCompatibility,
+    pub platform: String,
+    pub index_digest: String,
+    pub manifest_digest: Option<String>,
+    pub metadata_digest: Option<String>,
+    pub binary_digest: Option<String>,
+    pub binary_size: Option<usize>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TrustProviderSource {
     pub trust_execution: bool,
@@ -47,6 +88,13 @@ pub struct RefreshProviderSource {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RemoveProviderSource {
     pub source_id: Uuid,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InspectProviderRelease {
+    pub source_id: Uuid,
+    pub provider_id: String,
+    pub version: String,
 }
 
 #[derive(Debug, Error)]

@@ -6,8 +6,12 @@ use crate::{
     adapters::{oci::parse_repository_url, provider_oci::OciProviderSource},
     error::{ApplicationError, ApplicationErrorCode},
     models::providers::{
-        AvailableProviderSnapshot, ChangeProviderSourceTrust, ProviderSourceSnapshot,
-        RefreshProviderSource, RemoveProviderSource, TrustProviderSource,
+        AvailableProviderSnapshot, ChangeProviderSourceTrust, InspectProviderRelease,
+        ProviderReleaseInspectionSnapshot, ProviderSourceSnapshot, RefreshProviderSource,
+        RemoveProviderSource, TrustProviderSource,
+    },
+    services::providers::support::{
+        ensure_supported_platform, host_platform, inspection_snapshot, parse_provider_version,
     },
 };
 
@@ -241,6 +245,21 @@ RETURNING
             "provider source refreshed"
         );
         Ok(source)
+    }
+
+    pub async fn inspect(
+        &self,
+        command: InspectProviderRelease,
+    ) -> Result<ProviderReleaseInspectionSnapshot, ApplicationError> {
+        let version = parse_provider_version(&command.version)?;
+        let platform = host_platform();
+        ensure_supported_platform(&platform)?;
+        let source = self.source(command.source_id).await?;
+        let inspection = self
+            .registry
+            .inspect(&source, &command.provider_id, &version, &platform)
+            .await?;
+        inspection_snapshot(inspection, platform)
     }
 }
 

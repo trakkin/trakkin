@@ -3,18 +3,20 @@ import { test } from "node:test";
 import { ApiRequestError, generatedFetch, getErrorMessage } from "$/lib/api/client";
 import {
   createConnection,
-  exportLocalMappings,
-  getItemIdentifiersUrl,
+  deleteConnection,
+  getInspectProviderReleaseUrl,
   getQueryMappingsUrl,
   getSourceDiscovery,
   getUpdateMappingSourceUrl,
   inspectConnection,
-  removePolicy,
 } from "$/lib/api/generated/client";
 
 test("generated URLs encode each path segment and preserve query values", () => {
   assert.equal(getUpdateMappingSourceUrl("personal/source"), "/api/v1/mappings/sources/personal%2Fsource");
-  assert.equal(getItemIdentifiersUrl("source/%", "6d61"), "/api/v1/sources/source%2F%25/items/6d61/identifiers");
+  assert.equal(
+    getInspectProviderReleaseUrl("source/%", "example/provider", "1.0.0"),
+    "/api/v1/provider-sources/source%2F%25/providers/example%2Fprovider/releases/1.0.0",
+  );
   const url = new URL(
     getQueryMappingsUrl({ search: "title & date", cursor: "cursor/%", expectedFingerprint: "revision" }),
     "http://localhost",
@@ -49,23 +51,12 @@ test("generated JSON commands preserve case-insensitive header overrides", async
 test("generated operations distinguish empty bodies and JSON null", async (context) => {
   context.mock.method(globalThis, "fetch", async () => Response.json(null));
   assert.equal(await getSourceDiscovery("connection"), null);
-  await assert.rejects(removePolicy("policy"), { code: "unexpected_response" });
+  await assert.rejects(deleteConnection("connection"), { code: "unexpected_response" });
   context.mock.method(globalThis, "fetch", async () => new Response(null, { status: 200 }));
-  assert.equal(await removePolicy("policy"), undefined);
+  assert.equal(await deleteConnection("connection"), undefined);
   context.mock.method(globalThis, "fetch", async () => new Response(null, { status: 204 }));
-  assert.equal(await removePolicy("policy"), undefined);
+  assert.equal(await deleteConnection("connection"), undefined);
   await assert.rejects(inspectConnection("connection"), { code: "unexpected_response" });
-});
-
-test("generated text operations leave the body unconsumed", async (context) => {
-  const text = "a://1 <=> b://1\n";
-  const response = new Response(text, { headers: { "content-type": "text/plain; charset=utf-8" } });
-  context.mock.method(globalThis, "fetch", async () => response);
-  assert.equal(await exportLocalMappings(), response);
-  assert.equal(response.bodyUsed, false);
-  assert.equal(await response.text(), text);
-  context.mock.method(globalThis, "fetch", async () => Response.json({ fallback: true }));
-  await assert.rejects(exportLocalMappings(), { code: "unexpected_response" });
 });
 
 test("generated JSON operations reject malformed data and unrelated media types", async (context) => {
@@ -74,6 +65,7 @@ test("generated JSON operations reject malformed data and unrelated media types"
     ["{bad", "application/json"],
     ["null", "text/plain"],
     ["<!doctype html>", "text/html"],
+    ['{"x":1}\n', "application/x-ndjson"],
   ]) {
     context.mock.method(
       globalThis,

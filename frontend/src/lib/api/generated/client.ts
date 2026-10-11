@@ -652,6 +652,46 @@ export interface Profile {
   mutation?: null | MutationContract;
 }
 
+export interface ProviderMaintainerSnapshot {
+  email?: string | null;
+  name: string;
+  url?: string | null;
+}
+
+export type ProviderReleaseCompatibility =
+  (typeof ProviderReleaseCompatibility)[keyof typeof ProviderReleaseCompatibility];
+
+export const ProviderReleaseCompatibility = {
+  compatible: "compatible",
+  unsupportedPlatform: "unsupportedPlatform",
+  incompatibleProtocol: "incompatibleProtocol",
+} as const;
+
+export interface ProviderReleaseInspectionResponse {
+  binaryDigest?: string | null;
+  binarySize?: number | null;
+  compatibility: ProviderReleaseCompatibility;
+  description?: string | null;
+  distributor?: string | null;
+  documentationUrl?: string | null;
+  homepageUrl?: string | null;
+  indexDigest: string;
+  license?: string | null;
+  maintainer?: null | ProviderMaintainerSnapshot;
+  manifestDigest?: string | null;
+  metadataDigest?: string | null;
+  name?: string | null;
+  platform: string;
+  platforms: string[];
+  protocol: string;
+  providerId: string;
+  publishedAt?: string | null;
+  releaseNotesUrl?: string | null;
+  repositoryUrl?: string | null;
+  revision?: string | null;
+  version: string;
+}
+
 export interface ProviderResponse {
   providerId: string;
 }
@@ -1610,6 +1650,25 @@ export const removeProviderSource = (sourceId: string, options?: Parameters<type
     ...options,
     method: "DELETE",
   });
+};
+
+export const getInspectProviderReleaseUrl = (sourceId: string, providerId: string, version: string) => {
+  return `/api/v1/provider-sources/${encodeURIComponent(String(sourceId))}/providers/${encodeURIComponent(String(providerId))}/releases/${encodeURIComponent(String(version))}`;
+};
+
+export const inspectProviderRelease = async (
+  sourceId: string,
+  providerId: string,
+  version: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ProviderReleaseInspectionResponse> => {
+  return generatedFetch<ProviderReleaseInspectionResponse>(
+    getInspectProviderReleaseUrl(sourceId, providerId, version),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
 };
 
 export const getRefreshProviderSourceUrl = (sourceId: string) => {

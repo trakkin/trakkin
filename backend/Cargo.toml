@@ -122,6 +122,7 @@ uuid = { version = "1.26.1", features = ["serde", "v4"] }
 
 [dev-dependencies]
 http-body-util = "0.1.5"
+proptest = "1.11.0"
 prost = "0.14.4"
 trakkin-fixtures = { path = "../crates/trakkin-fixtures", features = ["services"] }
 trakkin-provider-sdk = { path = "../crates/trakkin-provider-sdk", features = ["testing"] }

@@ -1,4 +1,5 @@
 mod sources;
+mod support;
 
 use std::{
     fs, io,
