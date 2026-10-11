@@ -12,7 +12,7 @@ use trakkin::{
     adapters::sessions::ProcessSessionRegistry,
     error::ApplicationErrorCode,
     models::providers::{
-        ChangeProviderSourceTrust, ProviderLaunchResolver, ProviderRegistryApi,
+        ChangeProviderSourceTrust, ProviderLaunchResolver, ProviderRegistryApi, RemoveProvider,
         RemoveProviderSource,
     },
     services::providers::{PostgresProviderRegistry, ProbedProviderRegistry},
@@ -513,7 +513,7 @@ FROM providers WHERE provider_id = $1
 }
 
 #[tokio::test]
-async fn a_source_with_an_installed_provider_cannot_be_removed() {
+async fn source_removal_is_blocked_until_its_provider_is_removed() {
     let directory = tempdir().expect("temporary directory");
     let database = DatabaseRuntime::start(directory.path())
         .await
@@ -549,6 +549,27 @@ async fn a_source_with_an_installed_provider_cannot_be_removed() {
         error.code,
         ApplicationErrorCode::ProviderConflict,
         "{error:?}"
+    );
+    management
+        .remove_provider(RemoveProvider {
+            provider_id: qualified(source_id, "dev.example.fixture"),
+        })
+        .await
+        .expect("provider is removed");
+    management
+        .remove_provider_source(RemoveProviderSource { source_id })
+        .await
+        .expect("unused source is removed");
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM provider_sources WHERE id = $1
+"
+        )
+        .bind(source_id)
+        .fetch_one(&database.pool())
+        .await
+        .expect("source count"),
+        0
     );
     database.shutdown().await.expect("database shuts down");
 }

@@ -1773,6 +1773,17 @@ export const installProvider = async (
   });
 };
 
+export const getRemoveProviderUrl = (providerId: string) => {
+  return `/api/v1/providers/${encodeURIComponent(String(providerId))}`;
+};
+
+export const removeProvider = (providerId: string, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
+  return generatedEmptyFetch<void>(getRemoveProviderUrl(providerId), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
 export const getGetCatalogUrl = (sourceId: string, params?: GetCatalogParams) => {
   const normalizedParams = new URLSearchParams();
 

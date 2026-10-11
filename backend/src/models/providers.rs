@@ -157,6 +157,11 @@ pub struct InstallProvider {
     pub installed_at: OffsetDateTime,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RemoveProvider {
+    pub provider_id: String,
+}
+
 pub trait ProviderRegistryApi: Send + Sync {
     fn ensure_provider_installed(&self, provider_id: &str) -> ProviderApiFuture<'_, ()>;
 
@@ -188,6 +193,8 @@ pub trait ProviderRegistryApi: Send + Sync {
 
     fn install_provider(&self, command: InstallProvider)
     -> ProviderApiFuture<'_, ProviderSnapshot>;
+
+    fn remove_provider(&self, command: RemoveProvider) -> ProviderApiFuture<'_, ()>;
 }
 
 pub type SharedProviderRegistry = Arc<dyn ProviderRegistryApi>;

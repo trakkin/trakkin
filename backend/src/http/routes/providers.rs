@@ -20,9 +20,16 @@ use crate::{
     },
     models::providers::{
         ChangeProviderSourceTrust, InspectProviderRelease, InstallProvider, RefreshProviderSource,
-        RemoveProviderSource, TrustProviderSource,
+        RemoveProvider, RemoveProviderSource, TrustProviderSource,
     },
 };
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Path)]
+pub(super) struct ProviderPath {
+    #[doc = "Installed provider ID. Encode the slash between the source UUID and published ID as `%2F`."]
+    provider_id: String,
+}
 
 #[derive(Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Path)]
@@ -70,6 +77,7 @@ pub(super) fn router() -> Router<HttpState> {
             "/api/v1/providers",
             get(list_providers).post(install_provider),
         )
+        .route("/api/v1/providers/{provider_id}", delete(remove_provider))
 }
 
 #[utoipa::path(
@@ -346,6 +354,33 @@ pub(super) async fn install_provider(
         StatusCode::CREATED,
         Json(ProviderResponse::from_snapshot(provider)?),
     ))
+}
+
+#[utoipa::path(
+    delete, path = "/api/v1/providers/{provider_id}",
+    tag = "providers",
+    summary = "Uninstall a provider",
+    description = "Remove dependent connections first. The provider repository stays registered.",
+    params(ProviderPath),
+    responses(
+        (status = 204, description = "The provider is uninstalled."),
+        (status = 404, description = "The provider is not installed.", body = ErrorResponse),
+        (status = 409, description = "A connection still uses this provider.", body = ErrorResponse),
+        (status = 500, description = "Trakkin could not complete the registry operation.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn remove_provider(
+    State(state): State<HttpState>,
+    Path(path): Path<ProviderPath>,
+) -> Result<StatusCode, HttpError> {
+    state
+        .application
+        .providers
+        .remove_provider(RemoveProvider {
+            provider_id: path.provider_id,
+        })
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn parse_source_id(value: &str) -> Result<Uuid, HttpError> {

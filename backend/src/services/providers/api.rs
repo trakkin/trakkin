@@ -135,4 +135,20 @@ impl ProviderRegistryApi for ProbedProviderRegistry {
             result
         })
     }
+
+    fn remove_provider(&self, command: RemoveProvider) -> ProviderApiFuture<'_, ()> {
+        Box::pin(async move {
+            let provider_id = command.provider_id.clone();
+            let result = self.registry.remove_provider(command).await;
+            match &result {
+                Ok(()) => tracing::info!(provider.id = %provider_id, "provider removed"),
+                Err(error) => tracing::warn!(
+                    provider.id = %provider_id,
+                    error.code = error.code.as_str(),
+                    "provider removal failed"
+                ),
+            }
+            result
+        })
+    }
 }

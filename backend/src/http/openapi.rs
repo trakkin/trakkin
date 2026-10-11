@@ -78,6 +78,7 @@ use crate::{
         providers::inspect_provider_release,
         providers::list_providers,
         providers::install_provider,
+        providers::remove_provider,
         sources::get_catalog,
         sources::get_item,
         sources::item_mappings,

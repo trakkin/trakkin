@@ -14,7 +14,8 @@ use trakkin::{
     models::providers::{
         InspectProviderRelease, InstallProvider, ProviderApiFuture, ProviderRegistryApi,
         ProviderReleaseInspectionSnapshot, ProviderSnapshot, ProviderSourceSnapshot,
-        RefreshProviderSource, RemoveProviderSource, SharedProviderRegistry, TrustProviderSource,
+        RefreshProviderSource, RemoveProvider, RemoveProviderSource, SharedProviderRegistry,
+        TrustProviderSource,
     },
     services::connections::{
         CancelConnectionAuthentication, ConnectionFuture, ConnectionInspection,
@@ -87,6 +88,10 @@ impl ProviderRegistryApi for StaticProviderRegistry {
         &self,
         _command: InstallProvider,
     ) -> ProviderApiFuture<'_, ProviderSnapshot> {
+        unsupported_provider_operation()
+    }
+
+    fn remove_provider(&self, _command: RemoveProvider) -> ProviderApiFuture<'_, ()> {
         unsupported_provider_operation()
     }
 }

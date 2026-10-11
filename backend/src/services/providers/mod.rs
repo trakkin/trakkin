@@ -30,8 +30,8 @@ use crate::{
         ProviderDisplay, ProviderFuture, ProviderIdentity, ProviderLaunchError,
         ProviderLaunchResolver, ProviderLaunchTarget, ProviderMaintainerSnapshot,
         ProviderRegistryApi, ProviderReleaseCompatibility, ProviderReleaseInspectionSnapshot,
-        ProviderSnapshot, ProviderSourceSnapshot, RefreshProviderSource, RemoveProviderSource,
-        TrustProviderSource,
+        ProviderSnapshot, ProviderSourceSnapshot, RefreshProviderSource, RemoveProvider,
+        RemoveProviderSource, TrustProviderSource,
     },
 };
 use artifacts::{artifact_matches, remove_path_if_present};
@@ -242,6 +242,61 @@ FROM provider_sources WHERE id = $1 FOR SHARE
             prepared.artifact.metadata_value.clone(),
         )
         .map_err(internal_error)?;
+        Ok(())
+    }
+
+    async fn remove_provider(&self, command: RemoveProvider) -> Result<(), ApplicationError> {
+        let _lifecycle_lock = self
+            .acquire_lifecycle_lock()
+            .await
+            .map_err(internal_error)?;
+        let mut transaction = self.pool.begin().await.map_err(internal_error)?;
+        let artifact_id = sqlx::query_scalar::<_, Uuid>(
+            "SELECT artifact_id
+FROM providers
+WHERE provider_id = $1
+FOR UPDATE
+",
+        )
+        .bind(&command.provider_id)
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(internal_error)?
+        .ok_or_else(provider_not_found)?;
+        let in_use = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(
+    SELECT 1 FROM connections
+    WHERE provider_id = $1
+)
+",
+        )
+        .bind(&command.provider_id)
+        .fetch_one(&mut *transaction)
+        .await
+        .map_err(internal_error)?;
+        if in_use {
+            return Err(ApplicationError::new(
+                ApplicationErrorCode::ProviderConflict,
+                "This provider still has saved connections. To remove it, remove those connections first.",
+            ));
+        }
+        sqlx::query(
+            "DELETE FROM providers WHERE provider_id = $1
+",
+        )
+        .bind(&command.provider_id)
+        .execute(&mut *transaction)
+        .await
+        .map_err(internal_error)?;
+        transaction.commit().await.map_err(internal_error)?;
+        for path in [
+            self.artifact_directory(artifact_id),
+            self.runtime_root.join(artifact_id.to_string()),
+        ] {
+            if let Err(error) = remove_path_if_present(&path).await {
+                tracing::warn!(%artifact_id, kind = ?error.kind(), "unable to clean up uninstalled provider");
+            }
+        }
         Ok(())
     }
 }
