@@ -12,6 +12,7 @@ test("loads one workspace snapshot and separates selectable libraries from retai
       {
         id: "ready",
         providerId,
+        providerName: " Library service ",
         status: "ready",
         sources: [
           { id: "included", included: true, availability: "available" },
@@ -32,4 +33,5 @@ test("loads one workspace snapshot and separates selectable libraries from retai
     ["excluded"],
   );
   assert.equal(directory.sources[0].connection.providerId, providerId);
+  assert.equal(directory.sources[0].providerName, "Library service");
 });

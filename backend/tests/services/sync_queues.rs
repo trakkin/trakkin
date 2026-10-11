@@ -1047,10 +1047,19 @@ async fn a_finished_scan_retires_only_confirmed_absences() {
 }
 
 #[tokio::test]
-async fn a_native_catalog_cannot_fill_both_roles_through_two_connections() {
+async fn a_native_catalog_cannot_fill_both_roles_via_different_distribution_sources() {
     let harness = Harness::start().await;
     let pool = harness.database.pool();
-    for source in [SOURCE, DESTINATION] {
+    for (source, publisher) in [
+        (SOURCE, Uuid::from_u128(91)),
+        (DESTINATION, Uuid::from_u128(92)),
+    ] {
+        sqlx::query("UPDATE connections SET provider_id = $2 WHERE id = $1")
+            .bind(support::connection_id(source))
+            .bind(format!("{publisher}/org.example.library"))
+            .execute(&pool)
+            .await
+            .unwrap();
         sqlx::query("UPDATE sources SET provider_key_value = 'library:42' WHERE id = $1")
             .bind(source)
             .execute(&pool)

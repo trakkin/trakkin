@@ -20,7 +20,10 @@ fn host_command(directory: &std::path::Path, address: &str) -> Command {
         .env("TRAKKIN_APP_BIND", address)
         .env("TRAKKIN_APP_PUBLIC_URL", format!("http://{address}"))
         .env("TRAKKIN_APP_DATA_DIR", directory)
-        .env_remove("TRAKKIN_APP_PROVIDER_DIR")
+        .env(
+            "TRAKKIN_APP_PROVIDER_RUNTIME_DIR",
+            directory.join("provider-runtime"),
+        )
         .env_remove("TRAKKIN_APP_DATABASE_URL")
         .env_remove("TRAKKIN_APP_MASTER_KEY")
         .stdin(Stdio::null())

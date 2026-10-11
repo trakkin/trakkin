@@ -205,6 +205,7 @@ export interface ConnectionSourceResponse {
 }
 
 export type ConnectionDirectoryResponse = ConnectionResponse & {
+  providerName?: string | null;
   sources: ConnectionSourceResponse[];
 };
 
@@ -432,6 +433,13 @@ export interface FindingSummary {
 export interface FindingsPage {
   groups: Finding[];
   nextCursor?: string | null;
+}
+
+export interface InstallProviderRequest {
+  indexDigest: string;
+  providerId: string;
+  sourceId: string;
+  version: string;
 }
 
 export interface ItemIdentifier {
@@ -693,7 +701,15 @@ export interface ProviderReleaseInspectionResponse {
 }
 
 export interface ProviderResponse {
+  binaryDigest: string;
+  description?: string | null;
+  indexDigest: string;
+  installedAt: string;
+  name?: string | null;
+  platform: string;
   providerId: string;
+  sourceId: string;
+  version: string;
 }
 
 export interface ProviderSourceResponse {
@@ -1724,6 +1740,36 @@ export const listProviders = async (options?: Parameters<typeof generatedFetch>[
   return generatedFetch<ProviderResponse[]>(getListProvidersUrl(), {
     ...options,
     method: "GET",
+  });
+};
+
+export const getInstallProviderUrl = () => {
+  return `/api/v1/providers`;
+};
+
+export const installProvider = async (
+  installProviderRequest: InstallProviderRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ProviderResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<ProviderResponse>(getInstallProviderUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(installProviderRequest),
   });
 };
 

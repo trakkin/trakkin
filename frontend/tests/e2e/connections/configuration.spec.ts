@@ -11,6 +11,7 @@ import {
   sourceId,
   refreshScan,
   discovery,
+  timestamp,
 } from "$tests/support/api";
 import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
 
@@ -31,7 +32,7 @@ test("shows connections without per-library reads or preloading provider choices
   expect(requests).toEqual(["/api/v1/connections"]);
 });
 
-test("creates and renames connections", async ({ page }) => {
+test("creates and edits active provider connections", async ({ page }) => {
   const archiveConnectionId = "22222222-2222-2222-2222-333333333333";
   const archiveConnection = { ...connection, id: archiveConnectionId, displayName: "Archive fixture" };
   let createdDisplayName = "";
@@ -50,6 +51,14 @@ test("creates and renames connections", async ({ page }) => {
       return json(route, [
         {
           providerId: "org.example.provider",
+          sourceId: "88888888-8888-4888-8888-888888888888",
+          name: "Example provider",
+          description: "Example active provider",
+          version: "2.0.0",
+          platform: "linux/amd64",
+          indexDigest: `sha256:${"a".repeat(64)}`,
+          binaryDigest: `sha256:${"b".repeat(64)}`,
+          installedAt: timestamp,
         },
       ]);
     }
@@ -107,7 +116,7 @@ test("creates and renames connections", async ({ page }) => {
   await directoryError.getByRole("button", { name: "Retry" }).click();
   await expect.poll(() => connectionDirectoryRequests).toBe(2);
   await page.getByRole("button", { name: "New connection", exact: true }).first().click();
-  await expect(page.getByLabel("Provider")).toHaveText("org.example.provider");
+  await expect(page.getByLabel("Provider")).toHaveText("Example provider 2.0.0");
   await expect(page.getByLabel("Fixture token")).toHaveCount(0);
   await page.getByLabel("Connection name").fill("Fixture account");
   await page.getByRole("button", { name: "Continue" }).click();

@@ -51,6 +51,7 @@ pub(crate) struct AuthenticationSession<S> {
 
 pub(crate) struct AuthenticationBinding {
     pub id: Uuid,
+    pub provider_id: String,
     pub expires_at: OffsetDateTime,
 }
 
@@ -168,6 +169,40 @@ impl<S> ProcessSessionRegistry<S> {
         })
     }
 
+    pub async fn provider_active(&self, provider: &str) -> Result<bool, sqlx::Error> {
+        if self.shutdown.is_cancelled() {
+            return Ok(false);
+        }
+        let Some(pool) = &self.pool else {
+            return Ok(false);
+        };
+        let active: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+    SELECT 1
+    FROM providers provider
+    JOIN provider_sources source ON source.id = provider.source_id
+    WHERE
+        provider.provider_id = $1
+        AND source.revoked_at IS NULL
+)
+",
+        )
+        .bind(provider)
+        .fetch_one(pool)
+        .await?;
+        Ok(active && !self.shutdown.is_cancelled())
+    }
+
+    pub(crate) async fn require_provider(
+        &self,
+        provider: &str,
+    ) -> Result<(), SessionAdmissionError> {
+        match tokio::time::timeout(ADMISSION_TIMEOUT, self.provider_active(provider)).await {
+            Ok(Ok(true)) => Ok(()),
+            _ => Err(SessionAdmissionError::Unavailable),
+        }
+    }
+
     fn installed<R>(
         &self,
         connection: Uuid,
@@ -216,12 +251,15 @@ SELECT EXISTS(
     SELECT 1
     FROM sources s
     JOIN connections c ON c.id = s.connection_id
+    JOIN providers p ON p.provider_id = c.provider_id
+    JOIN provider_sources origin ON origin.id = p.source_id
     WHERE
         s.id = $1 AND s.connection_id = $2
         AND s.provider_key_namespace = $3 AND s.provider_key_value = $4
         AND s.included AND s.removed_at IS NULL AND s.availability = 'available'
         AND c.status = 'ready'
         AND c.provider_id = $5 AND c.execution_revision = $6
+        AND origin.revoked_at IS NULL
 )
 "#,
         )
@@ -241,10 +279,12 @@ SELECT EXISTS(
         }
     }
 
-    pub(crate) fn ready<R>(
+    pub(crate) async fn ready<R>(
         &self,
+        provider: &str,
         borrow: impl FnOnce(&S) -> R,
     ) -> Result<(R, CancellationToken), SessionAdmissionError> {
+        self.registry.require_provider(provider).await?;
         self.registry.installed(self.connection, borrow)
     }
 }
@@ -315,6 +355,7 @@ impl<S: AdapterSession> ConnectionTransition<'_, S> {
             .get(&self.connection)
             .map(|auth| AuthenticationBinding {
                 id: auth.id,
+                provider_id: auth.session.identity().provider_id.clone(),
                 expires_at: auth.expires_at,
             })
     }

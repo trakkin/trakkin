@@ -96,6 +96,7 @@ pub struct ConnectionSourceSummary {
 
 pub struct ConnectionDirectoryEntry {
     pub connection: ConnectionSummary,
+    pub provider_name: Option<String>,
     pub sources: Vec<ConnectionSourceSummary>,
 }
 

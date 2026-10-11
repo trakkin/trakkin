@@ -89,7 +89,7 @@ async fn run_configured(configuration: Configuration) -> Result<(), MainError> {
     let runtime = host
         .into_runtime(
             &configuration.data_directory,
-            configuration.provider_directory,
+            configuration.provider_runtime_directory.path(),
             configuration.connection_master_key,
             configuration.public_url,
         )

@@ -90,8 +90,12 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
             .await
             .map_err(ConnectionCoordinatorError::Admission)?;
         let stored = self.stored_connection(command.connection_id).await?;
+        self.require_provider(&stored.provider_id).await?;
         let ready = if stored.status == ConnectionStatus::Ready {
-            match access.ready(AdapterSession::connection_schema) {
+            match access
+                .ready(&stored.provider_id, AdapterSession::connection_schema)
+                .await
+            {
                 Ok(schema) => Some(schema),
                 Err(SessionAdmissionError::Unavailable) => None,
                 Err(error) => return Err(ConnectionCoordinatorError::Admission(error)),
@@ -120,6 +124,7 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
             let inspection = async {
                 let validation =
                     adapter_response(session.validate_connection(stored.configuration()).await)?;
+                self.require_provider(&stored.provider_id).await?;
                 let schema = adapter_response(session.connection_schema().await)?;
                 Ok((schema, validation))
             }
@@ -129,6 +134,7 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
             retirement.map_err(ConnectionCoordinatorError::Adapter)?;
             inspection
         };
+        self.require_provider(&stored.provider_id).await?;
         Ok(ConnectionInspection {
             description: schema.description,
             authentication_methods: schema.authentication_methods,
@@ -145,6 +151,7 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
         let transition = self.transition(command.connection_id).await?;
         if let Some(auth) = transition.authentication() {
             if auth.expires_at > OffsetDateTime::now_utc() {
+                self.require_provider(&auth.provider_id).await?;
                 return Err(ConnectionCoordinatorError::ConcurrentSession);
             }
             transition
@@ -156,6 +163,7 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
             .launch_stored(command.connection_id, command.process_instance_id)
             .await?;
         let result = async {
+            self.require_provider(&stored.provider_id).await?;
             adapter_response(
                 session
                     .start_authentication(StartAdapterAuthentication {
@@ -297,6 +305,7 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
             .authentication()
             .filter(|auth| auth.id == stored.authentication_id)
             .ok_or(ConnectionCoordinatorError::AuthenticationSessionUnavailable)?;
+        self.require_provider(&binding.provider_id).await?;
         if binding.expires_at.min(stored.expires_at) <= OffsetDateTime::now_utc() {
             return Err(ConnectionCoordinatorError::AuthenticationNotActive);
         }
@@ -414,8 +423,10 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
                 .launch_stored(connection_id, format!("discovery-{}", command.discovery_id))
                 .await?;
             let prepared = async {
+                self.require_provider(&stored.provider_id).await?;
                 let opened =
                     adapter_response(session.open_connection(stored.configuration()).await)?;
+                self.require_provider(&stored.provider_id).await?;
                 let discovered = adapter_response(session.discover_sources().await)?;
                 let result = OpenedConnection {
                     connection_id,
@@ -423,6 +434,7 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
                     source_count: discovered.sources.len(),
                     replaced_session,
                 };
+                self.require_provider(&stored.provider_id).await?;
                 self.repository
                     .publish_connection_snapshot(PublishConnectionSnapshot {
                         connection_id,
@@ -493,12 +505,23 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
         Ok(())
     }
 
+    async fn require_provider(
+        &self,
+        provider: &str,
+    ) -> Result<(), ConnectionCoordinatorError<L::Error>> {
+        self.sessions
+            .require_provider(provider)
+            .await
+            .map_err(ConnectionCoordinatorError::Admission)
+    }
+
     async fn launch_stored(
         &self,
         connection_id: Uuid,
         process_instance_id: String,
     ) -> Result<(StoredConnection, L::Session), ConnectionCoordinatorError<L::Error>> {
         let stored = self.stored_connection(connection_id).await?;
+        self.require_provider(&stored.provider_id).await?;
         let mut session = self
             .launch_admitted(&stored.provider_id, process_instance_id)
             .await?;
@@ -537,12 +560,13 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
             {
                 return Err(ConnectionCoordinatorError::AdapterIdentityMismatch);
             }
+            self.require_provider(provider).await?;
             match session
                 .health()
                 .await
                 .map_err(ConnectionCoordinatorError::Adapter)?
             {
-                Health::Ready => Ok(()),
+                Health::Ready => self.require_provider(provider).await,
                 Health::Degraded(failure) | Health::NotReady(failure) => {
                     Err(ConnectionCoordinatorError::AdapterNotReady(failure))
                 }

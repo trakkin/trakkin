@@ -1,0 +1,138 @@
+use super::*;
+
+impl ProviderLaunchResolver for PostgresProviderRegistry {
+    fn resolve_provider(&self, provider_id: &str) -> ProviderFuture<'_, ProviderLaunchTarget> {
+        let provider_id = provider_id.to_owned();
+        Box::pin(async move { self.resolve(&provider_id).await })
+    }
+}
+
+impl ProviderRegistryApi for ProbedProviderRegistry {
+    fn ensure_provider_installed(&self, provider_id: &str) -> ProviderApiFuture<'_, ()> {
+        let provider_id = provider_id.to_owned();
+        Box::pin(async move {
+            self.registry
+                .resolve(&provider_id)
+                .await
+                .map(|_| ())
+                .map_err(provider_launch_application_error)
+        })
+    }
+
+    fn list_provider_sources(&self) -> ProviderApiFuture<'_, Vec<ProviderSourceSnapshot>> {
+        Box::pin(self.registry.sources())
+    }
+
+    fn trust_provider_source(
+        &self,
+        command: TrustProviderSource,
+    ) -> ProviderApiFuture<'_, ProviderSourceSnapshot> {
+        Box::pin(async move {
+            let source_id = command.source_id;
+            let result = self.registry.trust_source(command).await;
+            match &result {
+                Ok(source) => tracing::info!(
+                    provider.source.id = %source_id,
+                    available_provider_count = source.available_providers.len(),
+                    execution_trusted = source.revoked_at.is_none(),
+                    "provider source added"
+                ),
+                Err(error) => tracing::warn!(
+                    provider.source.id = %source_id,
+                    error.code = error.code.as_str(),
+                    "provider source trust failed"
+                ),
+            }
+            result
+        })
+    }
+
+    fn change_provider_source_trust(
+        &self,
+        command: ChangeProviderSourceTrust,
+    ) -> ProviderApiFuture<'_, ProviderSourceSnapshot> {
+        Box::pin(self.registry.change_source_trust(command))
+    }
+
+    fn refresh_provider_source(
+        &self,
+        command: RefreshProviderSource,
+    ) -> ProviderApiFuture<'_, ProviderSourceSnapshot> {
+        Box::pin(async move {
+            let source_id = command.source_id;
+            let result = self.registry.refresh_source(command).await;
+            match &result {
+                Ok(source) => tracing::info!(
+                    provider.source.id = %source_id,
+                    available_provider_count = source.available_providers.len(),
+                    "provider source refreshed"
+                ),
+                Err(error) => tracing::warn!(
+                    provider.source.id = %source_id,
+                    error.code = error.code.as_str(),
+                    "provider source refresh failed"
+                ),
+            }
+            result
+        })
+    }
+
+    fn remove_provider_source(&self, command: RemoveProviderSource) -> ProviderApiFuture<'_, ()> {
+        Box::pin(async move {
+            let source_id = command.source_id;
+            let result = self.registry.remove_source(command).await;
+            match &result {
+                Ok(()) => tracing::info!(
+                    provider.source.id = %source_id,
+                    "provider source removed"
+                ),
+                Err(error) => tracing::warn!(
+                    provider.source.id = %source_id,
+                    error.code = error.code.as_str(),
+                    "provider source removal failed"
+                ),
+            }
+            result
+        })
+    }
+
+    fn inspect_provider_release(
+        &self,
+        command: InspectProviderRelease,
+    ) -> ProviderApiFuture<'_, ProviderReleaseInspectionSnapshot> {
+        Box::pin(self.inspect(command))
+    }
+
+    fn list_providers(&self) -> ProviderApiFuture<'_, Vec<ProviderSnapshot>> {
+        Box::pin(self.registry.providers())
+    }
+
+    fn install_provider(
+        &self,
+        command: InstallProvider,
+    ) -> ProviderApiFuture<'_, ProviderSnapshot> {
+        Box::pin(async move {
+            let source_id = command.source_id;
+            let artifact_id = command.artifact_id;
+            let provider_id = command.provider_id.clone();
+            let result = self.install(command).await;
+            match &result {
+                Ok(provider) => tracing::info!(
+                    provider.id = %provider.provider_id,
+                    provider.version = %provider.version,
+                    provider.source.id = %source_id,
+                    provider.artifact.id = %artifact_id,
+                    "provider installed"
+                ),
+                Err(error) => tracing::warn!(
+                    provider.id = %provider_id,
+                    provider.source.id = %source_id,
+                    provider.artifact.id = %artifact_id,
+                    error.code = error.code.as_str(),
+                    "provider installation failed"
+                ),
+            }
+            result
+        })
+    }
+}

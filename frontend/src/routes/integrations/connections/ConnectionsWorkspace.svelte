@@ -166,6 +166,7 @@ function startRename(connection: Connection, trigger: HTMLElement) {
           {#each entries as entry (entry.id)}
             <ConnectionEntry
               connection={entry}
+              providerName={entry.providerName?.trim() || undefined}
               expanded={expandedId === entry.id}
               sources={entry.sources}
               ontoggle={() => (expandedId = expandedId === entry.id ? "" : entry.id)}

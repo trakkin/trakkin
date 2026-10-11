@@ -8,8 +8,17 @@ use super::{
 };
 use crate::{
     adapters::contract::{AdapterSourceAvailability, AdapterTerm},
+    models::providers::ProviderDisplay,
     services::connections::{ConnectionDirectoryEntry, ConnectionSourceSummary},
 };
+
+#[derive(FromRow)]
+struct ConnectionDirectoryRow {
+    #[sqlx(flatten)]
+    connection: ConnectionSummaryRow,
+    #[sqlx(json(nullable))]
+    metadata: Option<ProviderDisplay>,
+}
 
 #[derive(FromRow)]
 struct ConnectionSourceSummaryRow {
@@ -32,16 +41,17 @@ impl PostgresConnectionRepository {
             .pool
             .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
             .await?;
-        let connections = sqlx::query_as::<_, ConnectionSummaryRow>(
+        let connections = sqlx::query_as::<_, ConnectionDirectoryRow>(
             "SELECT
-    id,
-    provider_id,
-    display_name,
-    status,
-    created_at,
-    updated_at
-FROM connections
-ORDER BY created_at, id
+    c.id,
+    c.provider_id,
+    c.display_name,
+    c.status,
+    c.created_at,
+    c.updated_at,
+    p.metadata
+FROM connections c LEFT JOIN providers p ON p.provider_id = c.provider_id
+ORDER BY c.created_at, c.id
 ",
         )
         .fetch_all(&mut *transaction)
@@ -61,11 +71,12 @@ ORDER BY created_at, id
         connections
             .into_iter()
             .map(|row| {
-                let connection = row.into_summary()?;
+                let connection = row.connection.into_summary()?;
                 Ok(ConnectionDirectoryEntry {
                     sources: sources
                         .remove(&connection.connection_id)
                         .unwrap_or_default(),
+                    provider_name: row.metadata.and_then(|metadata| metadata.name),
                     connection,
                 })
             })

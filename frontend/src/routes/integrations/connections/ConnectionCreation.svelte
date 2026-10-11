@@ -108,7 +108,7 @@ async function submit(event: SubmitEvent) {
             bind:value={providerId}
             items={providers.map((provider) => ({
               value: provider.providerId,
-              label: provider.providerId,
+              label: `${provider.name?.trim() || provider.providerId} ${provider.version}`,
             }))}
             required
             disabled={busy || loadingProviders || Boolean(providerError)}

@@ -9,7 +9,6 @@ use tempfile::tempdir;
 use trakkin::{
     adapters::{provider::AdapterProcess, sessions::ProcessSessionRegistry},
     models::value::ScalarValue,
-    services::providers::Providers,
     storage::{
         connections::{ConnectionMasterKey, PostgresConnectionRepository},
         database::DatabaseRuntime,
@@ -17,7 +16,7 @@ use trakkin::{
     },
 };
 
-use support::{CONNECTION_ID, timestamp};
+use support::{CONNECTION_ID, static_provider_registry, timestamp};
 
 #[tokio::test]
 async fn invalid_configuration_changes_preserve_ready_connections() {
@@ -26,13 +25,13 @@ async fn invalid_configuration_changes_preserve_ready_connections() {
         error::ApplicationErrorCode,
         services::connections::*,
     };
-    let (directory, database) = native_support::seeded_database().await;
+    let (_directory, database) = native_support::seeded_database().await;
     let repository =
         PostgresConnectionRepository::new(database.pool(), ConnectionMasterKey::new([7; 32]));
     let service = ConnectionService::new(
         repository.clone(),
         ProcessSessionRegistry::<AdapterProcess>::default(),
-        Providers::new(directory.path().to_owned()),
+        static_provider_registry(),
     );
     for keys in [vec![""], vec!["duplicate", "duplicate"]] {
         for secret_patches in [false, true] {

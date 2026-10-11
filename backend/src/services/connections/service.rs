@@ -7,21 +7,21 @@ use super::{
 use crate::{
     adapters::{provider::AdapterProcess, sessions::ProcessSessionRegistry},
     error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
-    services::providers::Providers,
+    models::providers::SharedProviderRegistry,
     storage::connections::PostgresConnectionRepository,
 };
 
 pub struct ConnectionService {
     connections: PostgresConnectionRepository,
     sessions: ProcessSessionRegistry<AdapterProcess>,
-    providers: Providers,
+    providers: SharedProviderRegistry,
 }
 
 impl ConnectionService {
     pub fn new(
         connections: PostgresConnectionRepository,
         sessions: ProcessSessionRegistry<AdapterProcess>,
-        providers: Providers,
+        providers: SharedProviderRegistry,
     ) -> Self {
         Self {
             connections,
@@ -39,8 +39,8 @@ impl ConnectionService {
         let setting_count = command.settings.len();
         let secret_count = command.secrets.len();
         self.providers
-            .executable(&command.provider_id)
-            .map_err(IntoApplicationError::into_application_error)?;
+            .ensure_provider_installed(&command.provider_id)
+            .await?;
         self.connections
             .store_connection(command)
             .await
@@ -186,10 +186,15 @@ impl ConnectionService {
 
 #[cfg(all(test, feature = "embedded-database"))]
 mod tests {
+    use std::sync::Arc;
+
     use time::OffsetDateTime;
 
     use super::{super::ConnectionStatus, *};
-    use crate::storage::{connections::ConnectionMasterKey, database::DatabaseRuntime};
+    use crate::{
+        services::providers::{PostgresProviderRegistry, ProbedProviderRegistry},
+        storage::{connections::ConnectionMasterKey, database::DatabaseRuntime},
+    };
 
     #[tokio::test]
     async fn reconfiguration_waits_for_admitted_connection_reads() {
@@ -217,11 +222,13 @@ mod tests {
             .await
             .unwrap();
         let sessions = ProcessSessionRegistry::for_scope(pool.clone());
-        let service = ConnectionService::new(
-            repository.clone(),
-            sessions.clone(),
-            Providers::new(directory.path().join("providers")),
-        );
+        let providers = ProbedProviderRegistry::new(PostgresProviderRegistry::new(
+            pool,
+            directory.path().join("providers"),
+            directory.path().join("runtime"),
+        ));
+        let service =
+            ConnectionService::new(repository.clone(), sessions.clone(), Arc::new(providers));
         let work = sessions.read(connection).await.unwrap();
         let reconfigure = service.reconfigure_connection(ReconfigureConnection {
             connection_id: connection,

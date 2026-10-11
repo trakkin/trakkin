@@ -46,6 +46,8 @@ pub enum AdapterProcessError {
     InvalidHandshake,
     #[error("adapter could not be killed and reaped before the deadline")]
     ShutdownTimeout,
+    #[error("adapter activation probe did not shut down gracefully")]
+    ProbeShutdown,
     #[error("adapter response failed validation: {0}")]
     InvalidResponse(&'static str),
     #[error("adapter rejected the request: {0}")]

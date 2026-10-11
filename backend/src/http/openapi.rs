@@ -21,7 +21,7 @@ use crate::{
                 SetMappingSourceEnabledRequest,
             },
             providers::{
-                AvailableProviderSnapshot, ProviderMaintainerSnapshot,
+                AvailableProviderSnapshot, InstallProviderRequest, ProviderMaintainerSnapshot,
                 ProviderReleaseCompatibility, ProviderReleaseInspectionResponse, ProviderResponse,
                 ProviderSourceResponse, TrustProviderSourceRequest,
             },
@@ -77,6 +77,7 @@ use crate::{
         providers::remove_provider_source,
         providers::inspect_provider_release,
         providers::list_providers,
+        providers::install_provider,
         sources::get_catalog,
         sources::get_item,
         sources::item_mappings,
@@ -138,6 +139,7 @@ use crate::{
         MappingPage,
         MappingOperator,
         TrustProviderSourceRequest,
+        InstallProviderRequest,
         AvailableProviderSnapshot,
         ProviderSourceResponse,
         ProviderReleaseCompatibility,
@@ -148,7 +150,7 @@ use crate::{
         ConnectionDiscovery
     )),
     tags(
-        (name = "providers", description = "The programs Trakkin runs to communicate with external services, and the registries that publish them."),
+        (name = "providers", description = "Install and manage the programs Trakkin runs to communicate with external services."),
         (name = "connections", description = "A connection stores the settings and credentials a provider uses to discover libraries."),
         (name = "catalog", description = "Browse stored library items or request changes to a provider's tracking data."),
         (name = "mappings", description = "Mappings tell Trakkin how references from different catalogs relate to the same content."),

@@ -19,12 +19,14 @@ use trakkin::{
         sessions::ProcessSessionRegistry,
     },
     error::ApplicationErrorCode,
+    models::providers::{
+        ProviderFuture, ProviderLaunchError, ProviderLaunchResolver, ProviderLaunchTarget,
+    },
     services::connections::{
         CancelConnectionAuthentication, ConnectionCoordinator, ConnectionInteraction,
         ConnectionStatus, ContinueConnectionAuthentication, CreateConnection, InspectConnection,
         StartConnectionAuthentication, discovery::DiscoveryWorker,
     },
-    services::providers::Providers,
     storage::{
         connections::{ConnectionMasterKey, PostgresConnectionRepository},
         database::DatabaseRuntime,
@@ -34,25 +36,34 @@ use trakkin::{
 use trakkin_provider_sdk::control::model::{ConfigurationValue, ScalarValue};
 use uuid::Uuid;
 
-use super::PROVIDER;
+use super::{FIXTURE_EXECUTABLE, PROVIDER};
+
+#[derive(Clone)]
+pub(super) struct FixtureResolver(pub(super) ProviderLaunchTarget);
+
+impl ProviderLaunchResolver for FixtureResolver {
+    fn resolve_provider(&self, provider: &str) -> ProviderFuture<'_, ProviderLaunchTarget> {
+        let target = if self.0.provider_id == provider {
+            Ok(self.0.clone())
+        } else {
+            Err(ProviderLaunchError::NotInstalled(provider.to_owned()))
+        };
+        Box::pin(async move { target })
+    }
+}
 
 pub(super) async fn exercise_authentication_admission() {
     let directory = tempfile::tempdir().unwrap();
     let database = DatabaseRuntime::start(directory.path()).await.unwrap();
     let pool = database.pool();
-    launch::install_provider(
-        directory.path(),
-        PROVIDER,
-        &format!("{} --provider", std::env::current_exe().unwrap().display()),
-    );
-    let launcher = AdapterProcessLauncher::new(Providers::new(directory.path().to_owned()));
+    let target = launch::seed_provider(&pool, directory.path(), PROVIDER, FIXTURE_EXECUTABLE).await;
     let connection = Uuid::new_v4();
     let repository =
         PostgresConnectionRepository::new(pool.clone(), ConnectionMasterKey::new([7; 32]));
     repository
         .store_connection(CreateConnection {
             connection_id: connection,
-            provider_id: PROVIDER.into(),
+            provider_id: target.provider_id.clone(),
             display_name: "Authentication fixture".into(),
             settings: vec![],
             secrets: vec![AdapterSecret {
@@ -64,8 +75,11 @@ pub(super) async fn exercise_authentication_admission() {
         .await
         .unwrap();
     let sessions = ProcessSessionRegistry::for_scope(pool.clone());
-    let coordinator =
-        ConnectionCoordinator::new(repository.clone(), launcher.clone(), sessions.clone());
+    let coordinator = ConnectionCoordinator::new(
+        repository.clone(),
+        AdapterProcessLauncher::new(FixtureResolver(target.clone())),
+        sessions.clone(),
+    );
     let start = || {
         let id = Uuid::new_v4();
         let at = OffsetDateTime::now_utc();
@@ -110,6 +124,24 @@ pub(super) async fn exercise_authentication_admission() {
             .code,
         ApplicationErrorCode::ConnectionBusy,
     );
+
+    let mut blocker = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE provider_sources IN ACCESS EXCLUSIVE MODE\n")
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    tokio::select! {
+        result = coordinator.cancel_connection_authentication(cancel.clone()) => {
+            panic!("authentication must wait for provider admission: {result:?}");
+        }
+        _ = wait_for_table_lock(&pool, "provider_sources") => {}
+    }
+    assert_eq!(
+        sessions.len(),
+        1,
+        "pre-dispatch cancellation lost the active process"
+    );
+    blocker.rollback().await.unwrap();
 
     assert_eq!(
         coordinator
@@ -176,7 +208,11 @@ pub(super) async fn exercise_authentication_admission() {
     let discovery = ConnectionDiscoveryStore::new(pool.clone());
     let worker = DiscoveryWorker::new(
         discovery.clone(),
-        ConnectionCoordinator::new(repository.clone(), launcher.clone(), sessions.clone()),
+        ConnectionCoordinator::new(
+            repository.clone(),
+            AdapterProcessLauncher::new(FixtureResolver(target.clone())),
+            sessions.clone(),
+        ),
     );
     discovery
         .enqueue(connection, Uuid::new_v4(), None)
@@ -326,7 +362,7 @@ pub(super) async fn exercise_authentication_admission() {
     let mut library = SourceTarget {
         id: source,
         connection,
-        provider: PROVIDER.into(),
+        provider: target.provider_id.clone(),
         namespace: "fixture".into(),
         key: "library".into(),
         revision: revision().await.unwrap(),

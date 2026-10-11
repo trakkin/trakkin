@@ -1,6 +1,13 @@
 import type { ConnectionDiscovery } from "$/lib/api/connections";
-import type { ConnectionResponse, MappingSourceResponse as MappingSource, Scan } from "$/lib/api/generated/client";
+import type {
+  ConnectionResponse,
+  MappingSourceResponse as MappingSource,
+  ProviderResponse,
+  Scan,
+} from "$/lib/api/generated/client";
 import type { Page, Route } from "@playwright/test";
+
+const providerSourceId = "88888888-8888-4888-8888-888888888888";
 
 export const connectionId = "22222222-2222-2222-2222-222222222222";
 export const sourceId = "33333333-3333-3333-3333-333333333333";
@@ -27,9 +34,21 @@ export const localMappingSource = {
   consecutiveFailures: 0,
   lastError: null,
 } satisfies MappingSource;
+export const activeFixtureProvider = {
+  providerId: `${providerSourceId}/dev.trakkin.fixture`,
+  sourceId: providerSourceId,
+  name: "Fixture",
+  description: "Deterministic provider",
+  version: "1.0.0",
+  platform: "linux/amd64",
+  indexDigest: `sha256:${"a".repeat(64)}`,
+  binaryDigest: `sha256:${"b".repeat(64)}`,
+  installedAt: timestamp,
+} satisfies ProviderResponse;
+
 export const connection = {
   id: connectionId,
-  providerId: "dev.trakkin.fixture",
+  providerId: activeFixtureProvider.providerId,
   displayName: "Fixture account",
   status: "ready",
   createdAt: timestamp,
@@ -76,7 +95,7 @@ export async function fallback(route: Route) {
     return json(route, { fingerprint: "e".repeat(64), sources: [localMappingSource] });
   }
   if (url.pathname === "/api/v1/providers") {
-    return json(route, [{ providerId: connection.providerId }]);
+    return json(route, [activeFixtureProvider]);
   }
   throw new Error(`Unexpected API request: ${request.method()} ${url.pathname}`);
 }

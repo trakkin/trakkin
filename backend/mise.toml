@@ -14,7 +14,6 @@ run = "cargo clean"
 
 [tasks.dev]
 description = "Restart the backend when Rust inputs change"
-env = { TRAKKIN_APP_PROVIDER_DIR = "../../trakkin-providers/target/debug" }
 run = '''
 watchexec --restart --stop-signal SIGTERM \
   --watch . --watch ../crates \

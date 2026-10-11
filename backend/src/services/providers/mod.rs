@@ -1,90 +1,266 @@
+mod api;
+mod artifacts;
+mod cache;
+mod lifecycle;
 mod sources;
 mod support;
 
 use std::{
-    fs, io,
-    os::unix::fs::PermissionsExt,
+    collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
-use crate::models::providers::ProviderLaunchError;
+use semver::Version;
+use sha2::{Digest, Sha256};
+use sqlx::{FromRow, PgPool};
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use uuid::Uuid;
 
-pub use sources::ProviderSources;
+use crate::{
+    adapters::{
+        oci::valid_digest,
+        provider::AdapterProcessLauncher,
+        provider_oci::{InspectedProviderArtifact, ProviderArtifactSource, PulledProviderArtifact},
+    },
+    error::{ApplicationError, ApplicationErrorCode},
+    models::providers::{
+        ChangeProviderSourceTrust, InspectProviderRelease, InstallProvider, ProviderApiFuture,
+        ProviderDisplay, ProviderFuture, ProviderIdentity, ProviderLaunchError,
+        ProviderLaunchResolver, ProviderLaunchTarget, ProviderMaintainerSnapshot,
+        ProviderRegistryApi, ProviderReleaseCompatibility, ProviderReleaseInspectionSnapshot,
+        ProviderSnapshot, ProviderSourceSnapshot, RefreshProviderSource, RemoveProviderSource,
+        TrustProviderSource,
+    },
+};
+use artifacts::{artifact_matches, remove_path_if_present};
+use sources::provider_source_revoked;
+use support::*;
 
-const EXECUTABLE_PREFIX: &str = "trakkin-provider-";
+const PROVIDER_EXECUTABLE: &str = "provider";
 
 #[derive(Clone)]
-pub struct Providers {
-    directory: PathBuf,
+pub struct PostgresProviderRegistry {
+    pool: PgPool,
+    persistent_root: PathBuf,
+    runtime_root: PathBuf,
+    artifact_source: Arc<dyn ProviderArtifactSource>,
+    platform: String,
 }
 
-impl Providers {
-    pub fn new(directory: PathBuf) -> Self {
-        Self { directory }
+#[derive(Clone)]
+pub struct ProbedProviderRegistry {
+    registry: PostgresProviderRegistry,
+    launcher: AdapterProcessLauncher<PostgresProviderRegistry>,
+}
+
+struct PreparedArtifact {
+    artifact_id: Uuid,
+    artifact: PulledProviderArtifact,
+}
+
+#[derive(FromRow)]
+struct ProviderRow {
+    provider_id: String,
+    source_id: Uuid,
+    #[sqlx(json)]
+    metadata: ProviderDisplay,
+    version: String,
+    platform: String,
+    index_digest: String,
+    binary_digest: String,
+    installed_at: OffsetDateTime,
+}
+
+impl PostgresProviderRegistry {
+    pub fn with_trusted_tls_roots(
+        mut self,
+        certificates: Vec<Vec<u8>>,
+    ) -> Result<Self, ApplicationError> {
+        let oci = crate::adapters::provider_oci::OciProviderSource::with_root_certificates(
+            certificates
+                .into_iter()
+                .map(|data| oci_client::client::Certificate {
+                    encoding: oci_client::client::CertificateEncoding::Der,
+                    data,
+                })
+                .collect(),
+        )?;
+        self.artifact_source = Arc::new(oci);
+        Ok(self)
     }
 
-    pub fn list(&self) -> io::Result<Vec<String>> {
-        let entries = match fs::read_dir(&self.directory) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            entries => entries?,
-        };
-        let mut providers = Vec::new();
-        for entry in entries {
-            let entry = entry?;
-            let name = entry.file_name();
-            if let Some(id) = name
-                .to_str()
-                .and_then(|name| name.strip_prefix(EXECUTABLE_PREFIX))
-                && is_executable(&entry.path())
-            {
-                providers.push(id.to_owned());
-            }
+    pub fn new(
+        pool: PgPool,
+        persistent_root: impl Into<PathBuf>,
+        runtime_root: impl Into<PathBuf>,
+    ) -> Self {
+        Self {
+            artifact_source: Arc::new(crate::adapters::provider_oci::OciProviderSource::default()),
+            pool,
+            persistent_root: persistent_root.into(),
+            runtime_root: runtime_root.into().join("executables"),
+            platform: host_platform(),
         }
-        providers.sort();
-        Ok(providers)
     }
 
-    pub(crate) fn executable(&self, id: &str) -> Result<PathBuf, ProviderLaunchError> {
-        if !self.list()?.iter().any(|provider| provider == id) {
-            return Err(ProviderLaunchError::NotInstalled(id.to_owned()));
+    async fn providers(&self) -> Result<Vec<ProviderSnapshot>, ApplicationError> {
+        sqlx::query_as::<_, ProviderRow>(
+            "SELECT
+    provider_id, source_id, metadata,
+    version, platform, index_digest,
+    binary_digest,
+    installed_at
+FROM providers
+",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(internal_error)?
+        .into_iter()
+        .map(ProviderRow::snapshot)
+        .collect()
+    }
+
+    async fn provider(&self, provider_id: &str) -> Result<ProviderSnapshot, ApplicationError> {
+        sqlx::query_as::<_, ProviderRow>(
+            "SELECT
+    provider_id, source_id, metadata,
+    version, platform, index_digest,
+    binary_digest,
+    installed_at
+FROM providers
+WHERE provider_id = $1
+",
+        )
+        .bind(provider_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(internal_error)?
+        .ok_or_else(provider_not_found)?
+        .snapshot()
+    }
+
+    async fn discard_candidate(&self, artifact_id: Uuid) {
+        if let Err(error) = remove_path_if_present(&self.artifact_directory(artifact_id)).await {
+            tracing::warn!(%artifact_id, kind = ?error.kind(), "unable to remove rejected provider candidate");
         }
-        Ok(self.directory.join(format!("{EXECUTABLE_PREFIX}{id}")))
+    }
+
+    async fn commit_install(
+        &self,
+        command: InstallProvider,
+        prepared: PreparedArtifact,
+    ) -> Result<ProviderSnapshot, ApplicationError> {
+        let mut transaction = self.pool.begin().await.map_err(internal_error)?;
+        if let Err(error) = self
+            .authorize_activation(
+                &mut transaction,
+                command.source_id,
+                &command.provider_id,
+                &command.version,
+                &prepared,
+            )
+            .await
+        {
+            self.discard_candidate(prepared.artifact_id).await;
+            return Err(error);
+        }
+        let result = sqlx::query(
+            "INSERT INTO providers (
+    provider_id, artifact_id, source_id, version, platform, index_digest,
+    manifest_digest, metadata_digest, binary_digest, metadata,
+    installed_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6,
+    $7, $8, $9, $10, $11
+)
+",
+        )
+        .bind(&command.provider_id)
+        .bind(prepared.artifact_id)
+        .bind(command.source_id)
+        .bind(&command.version)
+        .bind(&self.platform)
+        .bind(&prepared.artifact.index_digest)
+        .bind(&prepared.artifact.manifest_digest)
+        .bind(&prepared.artifact.metadata_digest)
+        .bind(&prepared.artifact.binary_digest)
+        .bind(&prepared.artifact.metadata_value)
+        .bind(command.installed_at)
+        .execute(&mut *transaction)
+        .await;
+        if let Err(error) = result {
+            self.discard_candidate(prepared.artifact_id).await;
+            return Err(if has_database_code(&error, "23505") {
+                ApplicationError::new(
+                    ApplicationErrorCode::ProviderAlreadyInstalled,
+                    "this provider identity is already installed",
+                )
+            } else if has_database_code(&error, "23503") {
+                provider_source_not_found()
+            } else {
+                internal_error(error)
+            });
+        }
+        transaction.commit().await.map_err(internal_error)?;
+        self.provider(&command.provider_id).await
+    }
+
+    async fn authorize_activation(
+        &self,
+        transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        source_id: Uuid,
+        provider_id: &str,
+        version: &str,
+        prepared: &PreparedArtifact,
+    ) -> Result<(), ApplicationError> {
+        ProviderIdentity::parse_for_source(provider_id, source_id).map_err(|_| {
+            ApplicationError::new(
+                ApplicationErrorCode::ProviderConflict,
+                "provider source changed during staging",
+            )
+        })?;
+        let revoked_at: Option<OffsetDateTime> = sqlx::query_scalar(
+            "SELECT revoked_at
+FROM provider_sources WHERE id = $1 FOR SHARE
+",
+        )
+        .bind(source_id)
+        .fetch_optional(&mut **transaction)
+        .await
+        .map_err(internal_error)?
+        .ok_or_else(provider_source_not_found)?;
+        if revoked_at.is_some() {
+            return Err(provider_source_revoked());
+        }
+        self.validate_artifact_metadata(
+            provider_id,
+            version,
+            &self.platform,
+            prepared.artifact.metadata_value.clone(),
+        )
+        .map_err(internal_error)?;
+        Ok(())
     }
 }
 
-fn is_executable(path: &Path) -> bool {
-    fs::metadata(path)
-        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+impl ProviderRow {
+    fn snapshot(self) -> Result<ProviderSnapshot, ApplicationError> {
+        Ok(ProviderSnapshot {
+            provider_id: self.provider_id,
+            source_id: self.source_id,
+            name: self.metadata.name,
+            description: self.metadata.description,
+            version: self.version,
+            platform: self.platform,
+            index_digest: self.index_digest,
+            binary_digest: self.binary_digest,
+            installed_at: self.installed_at,
+        })
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn executables_with_the_provider_prefix_are_installed() {
-        let directory = tempfile::tempdir().unwrap();
-        let providers = Providers::new(directory.path().join("missing"));
-        assert!(providers.list().unwrap().is_empty());
-        for (name, mode) in [
-            ("trakkin-provider-shelf", 0o755),
-            ("trakkin-provider-catalog", 0o755),
-            ("trakkin-provider-catalog.d", 0o644),
-            ("another-program", 0o755),
-        ] {
-            let path = directory.path().join(name);
-            fs::write(&path, "").unwrap();
-            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
-        }
-        let providers = Providers::new(directory.path().to_owned());
-        assert_eq!(providers.list().unwrap(), ["catalog", "shelf"]);
-        assert_eq!(
-            providers.executable("shelf").unwrap(),
-            directory.path().join("trakkin-provider-shelf")
-        );
-        assert!(matches!(
-            providers.executable("../shelf"),
-            Err(ProviderLaunchError::NotInstalled(_))
-        ));
-    }
-}
+mod tests;

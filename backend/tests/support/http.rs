@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use axum::{
     body::Body,
     http::{Request, StatusCode},
@@ -8,7 +10,12 @@ use time::OffsetDateTime;
 use tower::ServiceExt;
 use trakkin::{
     adapters::contract::{AdapterAuthenticationMethod, AdapterAuthenticationStep},
-    error::ApplicationError,
+    error::{ApplicationError, ApplicationErrorCode},
+    models::providers::{
+        InspectProviderRelease, InstallProvider, ProviderApiFuture, ProviderRegistryApi,
+        ProviderReleaseInspectionSnapshot, ProviderSnapshot, ProviderSourceSnapshot,
+        RefreshProviderSource, RemoveProviderSource, SharedProviderRegistry, TrustProviderSource,
+    },
     services::connections::{
         CancelConnectionAuthentication, ConnectionFuture, ConnectionInspection,
         ConnectionInteraction, ContinueConnectionAuthentication, InspectConnection,
@@ -23,7 +30,75 @@ use uuid::Uuid;
 
 pub const CONNECTION_ID: Uuid = Uuid::from_u128(1);
 
+struct StaticProviderRegistry;
+
 pub struct StaticConnectionInteraction;
+
+pub fn static_provider_registry() -> SharedProviderRegistry {
+    Arc::new(StaticProviderRegistry)
+}
+
+impl ProviderRegistryApi for StaticProviderRegistry {
+    fn ensure_provider_installed(&self, _provider_id: &str) -> ProviderApiFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn list_provider_sources(&self) -> ProviderApiFuture<'_, Vec<ProviderSourceSnapshot>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn trust_provider_source(
+        &self,
+        _command: TrustProviderSource,
+    ) -> ProviderApiFuture<'_, ProviderSourceSnapshot> {
+        unsupported_provider_operation()
+    }
+
+    fn change_provider_source_trust(
+        &self,
+        _command: trakkin::models::providers::ChangeProviderSourceTrust,
+    ) -> ProviderApiFuture<'_, ProviderSourceSnapshot> {
+        unsupported_provider_operation()
+    }
+
+    fn refresh_provider_source(
+        &self,
+        _command: RefreshProviderSource,
+    ) -> ProviderApiFuture<'_, ProviderSourceSnapshot> {
+        unsupported_provider_operation()
+    }
+
+    fn remove_provider_source(&self, _command: RemoveProviderSource) -> ProviderApiFuture<'_, ()> {
+        unsupported_provider_operation()
+    }
+
+    fn inspect_provider_release(
+        &self,
+        _command: InspectProviderRelease,
+    ) -> ProviderApiFuture<'_, ProviderReleaseInspectionSnapshot> {
+        unsupported_provider_operation()
+    }
+
+    fn list_providers(&self) -> ProviderApiFuture<'_, Vec<ProviderSnapshot>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn install_provider(
+        &self,
+        _command: InstallProvider,
+    ) -> ProviderApiFuture<'_, ProviderSnapshot> {
+        unsupported_provider_operation()
+    }
+}
+
+fn unsupported_provider_operation<T>() -> ProviderApiFuture<'static, T> {
+    Box::pin(async {
+        Err(ApplicationError::new(
+            ApplicationErrorCode::InvalidRequest,
+            "provider operation is unavailable in this test",
+        ))
+    })
+}
 
 impl ConnectionInteraction for StaticConnectionInteraction {
     fn inspect_connection(

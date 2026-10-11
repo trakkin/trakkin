@@ -1,222 +1,688 @@
 #![cfg(feature = "embedded-database")]
 
-use oci_client::manifest::{OCI_IMAGE_INDEX_MEDIA_TYPE, OCI_IMAGE_MEDIA_TYPE};
-use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use tempfile::tempdir;
 use time::OffsetDateTime;
 use trakkin::{
+    adapters::sessions::ProcessSessionRegistry,
     error::ApplicationErrorCode,
     models::providers::{
-        AvailableProviderSnapshot, ChangeProviderSourceTrust, InspectProviderRelease,
-        ProviderReleaseCompatibility, RefreshProviderSource, RemoveProviderSource,
-        TrustProviderSource,
+        ChangeProviderSourceTrust, ProviderLaunchResolver, ProviderRegistryApi,
+        RemoveProviderSource,
     },
-    services::providers::ProviderSources,
+    services::providers::{PostgresProviderRegistry, ProbedProviderRegistry},
     storage::database::DatabaseRuntime,
 };
-use trakkin_provider_release::{
-    PROVIDER_ARTIFACT_TYPE, PROVIDER_BINARY_MEDIA_TYPE, PROVIDER_METADATA_MEDIA_TYPE,
-    PROVIDER_SCHEMA,
-};
 use uuid::Uuid;
-use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+const COMMUNITY_SOURCE_ID: Uuid = Uuid::from_u128(1);
+
+struct SeedProvider<'a> {
+    artifact_id: Uuid,
+    provider_id: &'a str,
+    metadata_provider_id: &'a str,
+    source_id: Uuid,
+    version: &'a str,
+    binary: &'a [u8],
+}
 
 #[tokio::test]
-async fn sources_list_their_releases_until_they_are_removed() {
+async fn revoked_sources_fence_runtime_instances_without_removing_installed_data() {
     let directory = tempdir().unwrap();
     let database = DatabaseRuntime::start(directory.path()).await.unwrap();
-    let sources = ProviderSources::new(database.pool());
-    let registry = MockServer::start().await;
-    Mock::given(path("/v2/"))
-        .respond_with(ResponseTemplate::new(200))
-        .mount(&registry)
-        .await;
-    let releases = Mock::given(path("/v2/providers/tags/list"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "name": "providers",
-            "tags": ["dev.trakkin.fixture_v0.0.1", "dev.trakkin.fixture_v0.1.0", "latest"],
-        })))
-        .mount_as_scoped(&registry)
-        .await;
-    let source_id = Uuid::from_u128(1);
-    let command = TrustProviderSource {
-        trust_execution: false,
-        source_id,
-        repository_url: format!("{}/providers", registry.uri()),
-        trusted_at: timestamp(1),
-    };
-    let added = sources.trust(command.clone()).await.unwrap();
-    let available = vec![AvailableProviderSnapshot {
-        provider_id: "dev.trakkin.fixture".into(),
-        versions: vec!["0.1.0".into(), "0.0.1".into()],
-    }];
-    assert_eq!(added.available_providers, available);
-    assert_eq!(added.revoked_at, Some(timestamp(1)));
-    let duplicate = sources
-        .trust(TrustProviderSource {
-            source_id: Uuid::from_u128(2),
-            ..command
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(duplicate.code, ApplicationErrorCode::ProviderConflict);
-
-    let trusted = sources
-        .change_trust(ChangeProviderSourceTrust {
-            source_id,
-            trusted: true,
+    let provider_id = qualified(COMMUNITY_SOURCE_ID, "dev.trakkin.fixture");
+    seed_source(&database.pool(), COMMUNITY_SOURCE_ID).await;
+    seed_provider(
+        &database.pool(),
+        &directory.path().join("providers"),
+        SeedProvider {
+            artifact_id: Uuid::from_u128(121),
+            provider_id: &provider_id,
+            metadata_provider_id: "dev.trakkin.fixture",
+            source_id: COMMUNITY_SOURCE_ID,
+            version: "0.0.0",
+            binary: b"fixture-provider",
+        },
+    )
+    .await;
+    let connection_id = Uuid::from_u128(122);
+    sqlx::query(
+        "INSERT INTO connections (
+    id, provider_id, display_name, status, created_at, updated_at
+) VALUES (
+    $1,
+    $2,
+    'Connection',
+    'ready',
+    clock_timestamp(),
+    clock_timestamp()
+)
+",
+    )
+    .bind(connection_id)
+    .bind(&provider_id)
+    .execute(&database.pool())
+    .await
+    .unwrap();
+    let registry = PostgresProviderRegistry::new(
+        database.pool(),
+        directory.path().join("providers"),
+        directory.path().join("runtime"),
+    );
+    let management = ProbedProviderRegistry::new(registry.clone());
+    let first = ProcessSessionRegistry::<()>::for_scope(database.pool());
+    let independent = ProcessSessionRegistry::<()>::for_scope(database.pool());
+    assert!(first.provider_active(&provider_id).await.unwrap());
+    let source = management
+        .change_provider_source_trust(ChangeProviderSourceTrust {
+            source_id: COMMUNITY_SOURCE_ID,
+            trusted: false,
             changed_at: timestamp(2),
         })
         .await
         .unwrap();
-    assert!(trusted.revoked_at.is_none());
-
-    drop(releases);
-    let refresh = RefreshProviderSource {
-        source_id,
-        checked_at: timestamp(3),
-    };
-    assert!(sources.refresh(refresh).await.is_err());
-    let listed = sources.list().await.unwrap();
-    let source = listed.iter().find(|source| source.id == source_id).unwrap();
-    assert_eq!(source.available_providers, available);
-    assert_eq!(source.last_checked_at, Some(timestamp(3)));
-    assert!(source.last_error.is_some());
-
-    let remove = RemoveProviderSource { source_id };
-    sources.remove(remove.clone()).await.unwrap();
-    let missing = sources.remove(remove).await.unwrap_err();
-    assert_eq!(missing.code, ApplicationErrorCode::ProviderNotFound);
+    assert_eq!(source.revoked_at, Some(timestamp(2)));
+    assert!(!first.provider_active(&provider_id).await.unwrap());
+    assert!(!independent.provider_active(&provider_id).await.unwrap());
+    assert_eq!(provider_count(&database.pool(), &provider_id).await, 1);
+    assert!(
+        artifact_directory(&directory.path().join("providers"), Uuid::from_u128(121))
+            .join("provider")
+            .is_file()
+    );
+    assert!(registry.resolve_provider(&provider_id).await.is_err());
+    let remote = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::path("/v2/"))
+        .respond_with(wiremock::ResponseTemplate::new(200))
+        .mount(&remote)
+        .await;
+    wiremock::Mock::given(wiremock::matchers::path("/v2/providers/tags/list"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "name": "providers", "tags": ["dev.trakkin.fixture_v0.0.1"]
+            })),
+        )
+        .mount(&remote)
+        .await;
+    sqlx::query("UPDATE provider_sources SET repository_url = $1 WHERE id = $2")
+        .bind(format!("{}/providers", remote.uri()))
+        .bind(COMMUNITY_SOURCE_ID)
+        .execute(&database.pool())
+        .await
+        .unwrap();
+    let listed = management
+        .refresh_provider_source(trakkin::models::providers::RefreshProviderSource {
+            source_id: COMMUNITY_SOURCE_ID,
+            checked_at: timestamp(3),
+        })
+        .await
+        .unwrap();
+    assert_eq!(listed.available_providers[0].provider_id, provider_id);
+    assert!(registry.resolve_provider(&provider_id).await.is_err());
+    assert_eq!(
+        management
+            .list_provider_sources()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|source| source.id == COMMUNITY_SOURCE_ID)
+            .unwrap()
+            .revoked_at,
+        Some(timestamp(2))
+    );
+    let status: String = sqlx::query_scalar(
+        "SELECT status FROM connections WHERE id = $1
+",
+    )
+    .bind(connection_id)
+    .fetch_one(&database.pool())
+    .await
+    .unwrap();
+    assert_eq!(status, "ready");
+    let source = management
+        .change_provider_source_trust(ChangeProviderSourceTrust {
+            source_id: COMMUNITY_SOURCE_ID,
+            trusted: true,
+            changed_at: timestamp(4),
+        })
+        .await
+        .unwrap();
+    assert!(source.revoked_at.is_none());
+    assert!(first.provider_active(&provider_id).await.unwrap());
+    assert!(independent.provider_active(&provider_id).await.unwrap());
     database.shutdown().await.unwrap();
 }
 
 #[tokio::test]
-async fn a_release_is_inspected_without_downloading_its_binary() {
-    let directory = tempdir().unwrap();
-    let database = DatabaseRuntime::start(directory.path()).await.unwrap();
-    let sources = ProviderSources::new(database.pool());
-    let registry = MockServer::start().await;
-    Mock::given(path("/v2/"))
-        .respond_with(ResponseTemplate::new(200))
-        .mount(&registry)
-        .await;
-    let metadata = publish(
-        &registry,
-        "blobs",
-        None,
-        PROVIDER_METADATA_MEDIA_TYPE,
-        &json!({
-            "schema": PROVIDER_SCHEMA,
-            "id": "dev.trakkin.fixture",
-            "name": "Fixture",
-            "version": "0.1.0",
-            "platforms": ["linux/amd64", "linux/arm64"],
-            "protocol": "99.0",
-        }),
+async fn reconciliation_preserves_selected_releases_and_blocks_missing_or_invalid_bytes() {
+    let directory = tempdir().expect("temporary directory");
+    let database = DatabaseRuntime::start(directory.path())
+        .await
+        .expect("database starts");
+    let persistent_root = directory.path().join("providers");
+    let runtime_root = directory.path().join("runtime");
+    let valid_artifact_id = Uuid::from_u128(10);
+    let missing_artifact_id = Uuid::from_u128(11);
+    let mismatched_artifact_id = Uuid::from_u128(12);
+    let orphan_artifact_id = Uuid::from_u128(13);
+    let valid_source_id = Uuid::from_u128(101);
+    let missing_source_id = Uuid::from_u128(102);
+    let mismatched_source_id = Uuid::from_u128(103);
+
+    seed_source(&database.pool(), valid_source_id).await;
+    seed_source(&database.pool(), missing_source_id).await;
+    seed_source(&database.pool(), mismatched_source_id).await;
+
+    seed_provider(
+        &database.pool(),
+        &persistent_root,
+        SeedProvider {
+            artifact_id: valid_artifact_id,
+            provider_id: &qualified(valid_source_id, "dev.trakkin.valid"),
+            metadata_provider_id: "dev.trakkin.valid",
+            source_id: valid_source_id,
+            version: "1.0.0",
+            binary: b"valid-provider",
+        },
     )
     .await;
-    let binary = json!({
-        "mediaType": PROVIDER_BINARY_MEDIA_TYPE,
-        "digest": format!("sha256:{}", "a".repeat(64)),
-        "size": 4096,
-    });
-    let manifest = publish(
-        &registry,
-        "manifests",
-        None,
-        OCI_IMAGE_MEDIA_TYPE,
-        &json!({
-            "schemaVersion": 2,
-            "mediaType": OCI_IMAGE_MEDIA_TYPE,
-            "artifactType": PROVIDER_ARTIFACT_TYPE,
-            "config": {
-                "mediaType": "application/vnd.oci.empty.v1+json",
-                "digest": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-                "size": 2,
-            },
-            "layers": [metadata, binary],
-        }),
+    seed_provider(
+        &database.pool(),
+        &persistent_root,
+        SeedProvider {
+            artifact_id: missing_artifact_id,
+            provider_id: &qualified(missing_source_id, "dev.trakkin.missing"),
+            metadata_provider_id: "dev.trakkin.missing",
+            source_id: missing_source_id,
+            version: "1.0.0",
+            binary: b"missing-provider",
+        },
     )
     .await;
-    let platforms = ["amd64", "arm64"].map(|architecture| {
-        let mut descriptor = manifest.clone();
-        descriptor["platform"] = json!({ "os": "linux", "architecture": architecture });
-        descriptor
-    });
-    let index = publish(
-        &registry,
-        "manifests",
-        Some("dev.trakkin.fixture_v0.1.0"),
-        OCI_IMAGE_INDEX_MEDIA_TYPE,
-        &json!({
-            "schemaVersion": 2,
-            "mediaType": OCI_IMAGE_INDEX_MEDIA_TYPE,
-            "artifactType": PROVIDER_ARTIFACT_TYPE,
-            "manifests": platforms,
-            "annotations": { "org.opencontainers.image.vendor": "Example" },
-        }),
+    tokio::fs::remove_dir_all(artifact_directory(&persistent_root, missing_artifact_id))
+        .await
+        .expect("missing artifact is removed");
+    seed_provider(
+        &database.pool(),
+        &persistent_root,
+        SeedProvider {
+            artifact_id: mismatched_artifact_id,
+            provider_id: &qualified(mismatched_source_id, "dev.trakkin.mismatched"),
+            metadata_provider_id: "dev.trakkin.someone-else",
+            source_id: mismatched_source_id,
+            version: "1.0.0",
+            binary: b"mismatched-provider",
+        },
     )
     .await;
-    let source_id = Uuid::from_u128(1);
-    sources
-        .trust(TrustProviderSource {
-            trust_execution: false,
-            source_id,
-            repository_url: format!("{}/providers", registry.uri()),
-            trusted_at: timestamp(1),
-        })
+    write_executable(
+        &artifact_directory(&persistent_root, orphan_artifact_id).join("provider"),
+        b"orphan-provider",
+    )
+    .await;
+    tokio::fs::create_dir_all(persistent_root.join("staging/interrupted"))
+        .await
+        .expect("staging state exists");
+    tokio::fs::create_dir_all(runtime_root.join("executables/stale"))
+        .await
+        .expect("runtime state exists");
+    tokio::fs::write(runtime_root.join("keep"), b"unmanaged data")
         .await
         .unwrap();
-    let release = InspectProviderRelease {
-        source_id,
-        provider_id: "dev.trakkin.fixture".into(),
-        version: "0.1.0".into(),
-    };
-    let inspection = sources.inspect(release.clone()).await.unwrap();
-    assert_eq!(inspection.name.as_deref(), Some("Fixture"));
-    assert_eq!(inspection.distributor.as_deref(), Some("Example"));
-    assert_eq!(
-        inspection.compatibility,
-        ProviderReleaseCompatibility::IncompatibleProtocol
-    );
-    assert_eq!(inspection.index_digest, index["digest"].as_str().unwrap());
-    assert_eq!(inspection.binary_size, Some(4096));
 
-    let invalid = sources
-        .inspect(InspectProviderRelease {
-            version: "latest".into(),
-            ..release
-        })
+    let registry = PostgresProviderRegistry::new(database.pool(), &persistent_root, &runtime_root);
+    registry
+        .reconcile()
         .await
-        .unwrap_err();
-    assert_eq!(invalid.field_problems[0].path, "version");
+        .expect("provider state reconciles");
+
+    assert_eq!(
+        provider_count(
+            &database.pool(),
+            &qualified(valid_source_id, "dev.trakkin.valid")
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        provider_count(
+            &database.pool(),
+            &qualified(missing_source_id, "dev.trakkin.missing")
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        provider_count(
+            &database.pool(),
+            &qualified(mismatched_source_id, "dev.trakkin.mismatched")
+        )
+        .await,
+        1
+    );
+    assert!(
+        tokio::fs::try_exists(artifact_directory(&persistent_root, valid_artifact_id))
+            .await
+            .expect("valid artifact path")
+    );
+    assert!(
+        !tokio::fs::try_exists(artifact_directory(&persistent_root, orphan_artifact_id))
+            .await
+            .expect("orphan artifact path")
+    );
+    assert_eq!(
+        tokio::fs::read(
+            artifact_directory(&persistent_root, mismatched_artifact_id).join("provider")
+        )
+        .await
+        .unwrap(),
+        b"mismatched-provider"
+    );
+    assert_directory_empty(&persistent_root.join("staging")).await;
+    assert_directory_empty(&runtime_root.join("executables")).await;
+    assert_eq!(
+        tokio::fs::read(runtime_root.join("keep")).await.unwrap(),
+        b"unmanaged data"
+    );
+
+    let resolved = registry
+        .resolve_provider(&qualified(valid_source_id, "dev.trakkin.valid"))
+        .await
+        .expect("valid provider resolves");
+    assert_eq!(resolved.artifact_id, valid_artifact_id);
+    assert!(resolved.executable.is_file());
+    for identity in [
+        qualified(missing_source_id, "dev.trakkin.missing"),
+        qualified(mismatched_source_id, "dev.trakkin.mismatched"),
+    ] {
+        assert!(registry.resolve_provider(&identity).await.is_err());
+    }
+    write_executable(
+        &artifact_directory(&persistent_root, missing_artifact_id).join("provider"),
+        b"missing-provider",
+    )
+    .await;
+    registry.reconcile().await.unwrap();
+    let restored = registry
+        .resolve_provider(&qualified(missing_source_id, "dev.trakkin.missing"))
+        .await
+        .expect("exact selected bytes restore the same installation");
+    assert_eq!(restored.artifact_id, missing_artifact_id);
+    let selected: Vec<(String, Uuid, String)> = sqlx::query_as(
+        "SELECT provider_id, artifact_id, binary_digest
+FROM providers
+ORDER BY provider_id
+",
+    )
+    .fetch_all(&database.pool())
+    .await
+    .unwrap();
+    database.shutdown().await.expect("database shuts down");
+    tokio::fs::remove_dir_all(artifact_directory(&persistent_root, missing_artifact_id))
+        .await
+        .unwrap();
+    let database = DatabaseRuntime::start(directory.path()).await.unwrap();
+    let registry = PostgresProviderRegistry::new(
+        database.pool(),
+        persistent_root.clone(),
+        directory.path().join("runtime"),
+    );
+    registry.reconcile().await.unwrap();
+    assert_eq!(
+        sqlx::query_as::<_, (String, Uuid, String)>(
+            "SELECT provider_id, artifact_id, binary_digest
+FROM providers
+ORDER BY provider_id
+"
+        )
+        .fetch_all(&database.pool())
+        .await
+        .unwrap(),
+        selected
+    );
+    let valid = registry
+        .resolve_provider(&qualified(valid_source_id, "dev.trakkin.valid"))
+        .await
+        .unwrap();
+    assert_eq!(valid.artifact_id, valid_artifact_id);
+    assert!(valid.executable.starts_with(directory.path()));
+    assert!(
+        registry
+            .resolve_provider(&qualified(missing_source_id, "dev.trakkin.missing"))
+            .await
+            .is_err()
+    );
+    write_executable(
+        &artifact_directory(&persistent_root, missing_artifact_id).join("provider"),
+        b"missing-provider",
+    )
+    .await;
+    registry.reconcile().await.unwrap();
+    assert_eq!(
+        registry
+            .resolve_provider(&qualified(missing_source_id, "dev.trakkin.missing"))
+            .await
+            .unwrap()
+            .artifact_id,
+        missing_artifact_id
+    );
     database.shutdown().await.unwrap();
 }
 
-async fn publish(
-    registry: &MockServer,
-    kind: &str,
-    tag: Option<&str>,
-    media_type: &str,
-    document: &Value,
-) -> Value {
-    let bytes = serde_json::to_vec(document).unwrap();
-    let digest = format!("sha256:{}", hex::encode(Sha256::digest(&bytes)));
-    Mock::given(path(format!(
-        "/v2/providers/{kind}/{}",
-        tag.unwrap_or(&digest)
-    )))
-    .respond_with(
-        ResponseTemplate::new(200)
-            .insert_header("docker-content-digest", digest.as_str())
-            .set_body_raw(bytes.clone(), media_type),
+#[tokio::test]
+async fn provider_identity_is_unique_and_one_source_hosts_multiple_providers() {
+    let directory = tempdir().expect("temporary directory");
+    let database = DatabaseRuntime::start(directory.path())
+        .await
+        .expect("database starts");
+    let persistent_root = directory.path().join("providers");
+    let provider_id = qualified(COMMUNITY_SOURCE_ID, "dev.trakkin.fixture");
+    seed_source(&database.pool(), COMMUNITY_SOURCE_ID).await;
+    seed_provider(
+        &database.pool(),
+        &persistent_root,
+        SeedProvider {
+            artifact_id: Uuid::from_u128(20),
+            provider_id: &provider_id,
+            metadata_provider_id: "dev.trakkin.fixture",
+            source_id: COMMUNITY_SOURCE_ID,
+            version: "1.0.0",
+            binary: b"fixture-provider",
+        },
     )
-    .mount(registry)
     .await;
-    json!({ "mediaType": media_type, "digest": digest, "size": bytes.len() })
+    let duplicate_source_id = Uuid::from_u128(2);
+    seed_source(&database.pool(), duplicate_source_id).await;
+    sqlx::query(
+        "INSERT INTO providers (
+    provider_id,
+    artifact_id,
+    source_id,
+    version,
+    platform,
+    index_digest,
+    manifest_digest,
+    metadata_digest,
+    binary_digest,
+    metadata,
+    installed_at
+)
+SELECT
+    $4 AS provider_id, $2 AS artifact_id, $3 AS source_id, version, platform,
+    index_digest, manifest_digest, metadata_digest, binary_digest, metadata,
+    installed_at
+FROM providers WHERE provider_id = $1
+",
+    )
+    .bind(&provider_id)
+    .bind(Uuid::from_u128(21))
+    .bind(duplicate_source_id)
+    .bind(qualified(duplicate_source_id, "dev.trakkin.fixture"))
+    .execute(&database.pool())
+    .await
+    .expect("a same-named provider from another source remains independent");
+    let duplicate_identity = sqlx::query(
+        "INSERT INTO providers (
+    provider_id,
+    artifact_id,
+    source_id,
+    version,
+    platform,
+    index_digest,
+    manifest_digest,
+    metadata_digest,
+    binary_digest,
+    metadata,
+    installed_at
+) SELECT
+    provider_id, $2 AS artifact_id, source_id, version, platform,
+    index_digest, manifest_digest, metadata_digest, binary_digest, metadata,
+    installed_at
+FROM providers WHERE provider_id = $1
+",
+    )
+    .bind(&provider_id)
+    .bind(Uuid::from_u128(23))
+    .execute(&database.pool())
+    .await
+    .expect_err("the same source-qualified provider cannot be installed twice");
+    assert_database_code(&duplicate_identity, "23505");
+
+    sqlx::query(
+        "INSERT INTO providers (
+    provider_id,
+    artifact_id,
+    source_id,
+    version,
+    platform,
+    index_digest,
+    manifest_digest,
+    metadata_digest,
+    binary_digest,
+    metadata,
+    installed_at
+)
+SELECT
+    source_id::text || '/dev.trakkin.fixture-copy' AS provider_id,
+    $2 AS artifact_id,
+    source_id,
+    version,
+    platform,
+    index_digest, manifest_digest, metadata_digest, binary_digest,
+    jsonb_set(
+        metadata, '{id}', to_jsonb('dev.trakkin.fixture-copy'::text)
+    ) AS metadata,
+    installed_at
+FROM providers WHERE provider_id = $1
+",
+    )
+    .bind(&provider_id)
+    .bind(Uuid::from_u128(22))
+    .execute(&database.pool())
+    .await
+    .expect("one source can represent multiple installed providers");
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM providers WHERE source_id = $1
+"
+        )
+        .bind(COMMUNITY_SOURCE_ID)
+        .fetch_one(&database.pool())
+        .await
+        .expect("source provider count"),
+        2
+    );
+
+    let registry = PostgresProviderRegistry::new(
+        database.pool(),
+        &persistent_root,
+        directory.path().join("runtime"),
+    );
+    let management = ProbedProviderRegistry::new(registry);
+    let providers = management
+        .list_providers()
+        .await
+        .expect("providers are listed");
+    assert_eq!(providers.len(), 3);
+    database.shutdown().await.expect("database shuts down");
+}
+
+#[tokio::test]
+async fn a_source_with_an_installed_provider_cannot_be_removed() {
+    let directory = tempdir().expect("temporary directory");
+    let database = DatabaseRuntime::start(directory.path())
+        .await
+        .expect("database starts");
+    let persistent_root = directory.path().join("providers");
+    let source_id = Uuid::from_u128(30);
+    seed_source(&database.pool(), source_id).await;
+    seed_provider(
+        &database.pool(),
+        &persistent_root,
+        SeedProvider {
+            artifact_id: Uuid::from_u128(31),
+            provider_id: &qualified(source_id, "dev.example.fixture"),
+            metadata_provider_id: "dev.example.fixture",
+            source_id,
+            version: "1.0.0",
+            binary: b"fixture-provider",
+        },
+    )
+    .await;
+    let registry = PostgresProviderRegistry::new(
+        database.pool(),
+        &persistent_root,
+        directory.path().join("runtime"),
+    );
+    let management = ProbedProviderRegistry::new(registry);
+
+    let error = management
+        .remove_provider_source(RemoveProviderSource { source_id })
+        .await
+        .expect_err("source in use is protected");
+    assert_eq!(
+        error.code,
+        ApplicationErrorCode::ProviderConflict,
+        "{error:?}"
+    );
+    database.shutdown().await.expect("database shuts down");
+}
+
+fn qualified(source: Uuid, name: &str) -> String {
+    format!("{source}/{name}")
+}
+
+async fn seed_provider(pool: &sqlx::PgPool, persistent_root: &Path, seed: SeedProvider<'_>) {
+    write_executable(
+        &artifact_directory(persistent_root, seed.artifact_id).join("provider"),
+        seed.binary,
+    )
+    .await;
+    let platform = host_platform();
+    let metadata = json!({
+        "schema": trakkin_provider_release::PROVIDER_SCHEMA,
+        "protocol": trakkin_provider_sdk::PROTOCOL_VERSION.to_string(),
+        "id": seed.metadata_provider_id,
+        "name": "Fixture provider",
+        "version": seed.version,
+        "platforms": [platform],
+    });
+    sqlx::query(
+        "INSERT INTO providers (
+    provider_id, artifact_id, source_id, version, platform, index_digest,
+    manifest_digest, metadata_digest, binary_digest, metadata,
+    installed_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+",
+    )
+    .bind(seed.provider_id)
+    .bind(seed.artifact_id)
+    .bind(seed.source_id)
+    .bind(seed.version)
+    .bind(platform)
+    .bind(digest(b"index"))
+    .bind(digest(b"manifest"))
+    .bind(digest(b"metadata"))
+    .bind(digest(seed.binary))
+    .bind(metadata)
+    .bind(timestamp(1))
+    .execute(pool)
+    .await
+    .expect("provider is seeded");
+}
+
+async fn seed_source(pool: &sqlx::PgPool, source_id: Uuid) {
+    let repository_url = format!("https://registry.example/trakkin/providers-{source_id}");
+    sqlx::query(
+        "INSERT INTO provider_sources (
+    id, repository_url, trusted_at
+) VALUES ($1, $2, $3)
+",
+    )
+    .bind(source_id)
+    .bind(repository_url)
+    .bind(timestamp(1))
+    .execute(pool)
+    .await
+    .expect("provider source is seeded");
+}
+
+fn artifact_directory(persistent_root: &Path, artifact_id: Uuid) -> std::path::PathBuf {
+    persistent_root
+        .join("artifacts")
+        .join(artifact_id.to_string())
+}
+
+fn digest(bytes: &[u8]) -> String {
+    format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
+}
+
+fn host_platform() -> String {
+    let architecture = match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        other => other,
+    };
+    format!("{}/{architecture}", std::env::consts::OS)
+}
+
+async fn provider_count(pool: &sqlx::PgPool, provider_id: &str) -> i64 {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM providers WHERE provider_id = $1
+",
+    )
+    .bind(provider_id)
+    .fetch_one(pool)
+    .await
+    .expect("provider count")
+}
+
+fn assert_database_code(error: &sqlx::Error, expected: &str) {
+    assert_eq!(
+        error
+            .as_database_error()
+            .and_then(sqlx::error::DatabaseError::code)
+            .as_deref(),
+        Some(expected)
+    );
+}
+
+async fn write_executable(path: &Path, bytes: &[u8]) {
+    tokio::fs::create_dir_all(path.parent().expect("executable parent"))
+        .await
+        .expect("executable directory");
+    tokio::fs::write(path, bytes)
+        .await
+        .expect("executable is written");
+    set_executable(path).await;
+}
+
+#[cfg(unix)]
+async fn set_executable(path: &Path) {
+    tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(0o500))
+        .await
+        .expect("executable permissions");
+}
+
+#[cfg(not(unix))]
+async fn set_executable(_path: &Path) {}
+
+async fn assert_directory_empty(path: &Path) {
+    let mut entries = tokio::fs::read_dir(path).await.expect("directory exists");
+    assert!(
+        entries
+            .next_entry()
+            .await
+            .expect("directory can be read")
+            .is_none()
+    );
 }
 
 fn timestamp(second: i64) -> OffsetDateTime {
-    OffsetDateTime::from_unix_timestamp(1_900_000_000 + second).unwrap()
+    OffsetDateTime::from_unix_timestamp(second).expect("valid timestamp")
 }

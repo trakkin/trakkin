@@ -40,7 +40,9 @@ let entries = $derived(
 );
 const title = (entry?: SourceDirectoryEntry) => (entry ? entry.source.displayName : "Unavailable library");
 const context = (entry?: SourceDirectoryEntry) =>
-  entry ? entry.connection.displayName : "This library is no longer listed in Connections.";
+  entry
+    ? [entry.connection.displayName, entry.providerName].filter(Boolean).join(" \u00b7 ")
+    : "This library is no longer listed in Connections.";
 
 function move(index: number, offset: number) {
   const order = [...sourceOrder];

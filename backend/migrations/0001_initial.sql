@@ -19,6 +19,34 @@ VALUES (
     current_timestamp
 );
 
+CREATE TABLE providers (
+    provider_id TEXT PRIMARY KEY CHECK (
+        provider_id = source_id::TEXT || '/' || split_part(provider_id, '/', 2)
+        AND split_part(provider_id, '/', 2) ~ '^[a-z0-9]+([.-][a-z0-9]+)*$'
+        AND length(split_part(provider_id, '/', 2)) <= 256
+    ),
+    artifact_id UUID NOT NULL UNIQUE,
+    source_id UUID NOT NULL REFERENCES provider_sources (id) ON DELETE RESTRICT,
+    version TEXT NOT NULL CHECK (version <> ''),
+    platform TEXT NOT NULL CHECK (
+        platform IN ('linux/amd64', 'linux/arm64')
+    ),
+    index_digest TEXT NOT NULL CHECK (
+        index_digest ~ '^sha256:[0-9a-f]{64}$'
+    ),
+    manifest_digest TEXT NOT NULL CHECK (
+        manifest_digest ~ '^sha256:[0-9a-f]{64}$'
+    ),
+    metadata_digest TEXT NOT NULL CHECK (
+        metadata_digest ~ '^sha256:[0-9a-f]{64}$'
+    ),
+    binary_digest TEXT NOT NULL CHECK (
+        binary_digest ~ '^sha256:[0-9a-f]{64}$'
+    ),
+    metadata JSONB NOT NULL,
+    installed_at TIMESTAMPTZ NOT NULL
+);
+
 CREATE TABLE connections (
     id UUID PRIMARY KEY,
     provider_id TEXT NOT NULL CHECK (provider_id <> ''),

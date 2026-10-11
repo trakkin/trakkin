@@ -9,18 +9,18 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
-    error::IntoApplicationError,
     http::{
         dto::providers::{
-            ChangeProviderSourceTrustRequest, ProviderReleaseInspectionResponse, ProviderResponse,
-            ProviderSourceResponse, TrustProviderSourceRequest,
+            ChangeProviderSourceTrustRequest, InstallProviderRequest,
+            ProviderReleaseInspectionResponse, ProviderResponse, ProviderSourceResponse,
+            TrustProviderSourceRequest,
         },
         error::{ErrorResponse, HttpError},
         state::HttpState,
     },
     models::providers::{
-        ChangeProviderSourceTrust, InspectProviderRelease, ProviderLaunchError,
-        RefreshProviderSource, RemoveProviderSource, TrustProviderSource,
+        ChangeProviderSourceTrust, InspectProviderRelease, InstallProvider, RefreshProviderSource,
+        RemoveProviderSource, TrustProviderSource,
     },
 };
 
@@ -38,7 +38,7 @@ pub(super) struct ReleasePath {
     #[doc = "Repository that lists the release."]
     #[param(value_type = Uuid)]
     source_id: String,
-    #[doc = "The `providerId` from `availableProviders`."]
+    #[doc = "The `providerId` from `availableProviders`. Encode the slash as `%2F`."]
     provider_id: String,
     #[doc = "Release version from the registry, without a leading `v`."]
     version: String,
@@ -66,7 +66,10 @@ pub(super) fn router() -> Router<HttpState> {
             "/api/v1/provider-sources/{source_id}/providers/{provider_id}/releases/{version}",
             get(inspect_provider_release),
         )
-        .route("/api/v1/providers", get(list_providers))
+        .route(
+            "/api/v1/providers",
+            get(list_providers).post(install_provider),
+        )
 }
 
 #[utoipa::path(
@@ -90,8 +93,8 @@ pub(super) async fn list_provider_sources(
     Ok(Json(
         state
             .application
-            .provider_sources
-            .list()
+            .providers
+            .list_provider_sources()
             .await?
             .into_iter()
             .map(ProviderSourceResponse::from_snapshot)
@@ -103,6 +106,7 @@ pub(super) async fn list_provider_sources(
     post, path = "/api/v1/provider-sources",
     tag = "providers",
     summary = "Register a provider repository",
+    description = "Set `trustExecution` only if Trakkin may run binaries from this repository.",
     request_body = TrustProviderSourceRequest,
     responses(
         (
@@ -123,8 +127,8 @@ pub(super) async fn trust_provider_source(
         payload.map_err(|_| HttpError::invalid_request("request body is invalid"))?;
     let source = state
         .application
-        .provider_sources
-        .trust(TrustProviderSource {
+        .providers
+        .trust_provider_source(TrustProviderSource {
             source_id: crate::random_uuid()?,
             trust_execution: payload.trust_execution,
             repository_url: payload.repository_url,
@@ -141,6 +145,8 @@ pub(super) async fn trust_provider_source(
     put, path = "/api/v1/provider-sources/{source_id}/trust",
     tag = "providers",
     summary = "Change execution trust for a repository",
+    description = "Revoking trust blocks execution without uninstalling providers or deleting their \
+        connections.",
     params(SourcePath),
     request_body = ChangeProviderSourceTrustRequest,
     responses(
@@ -159,8 +165,8 @@ pub(super) async fn change_provider_source_trust(
         body.map_err(|_| HttpError::invalid_request("provider trust request is invalid"))?;
     let source = state
         .application
-        .provider_sources
-        .change_trust(ChangeProviderSourceTrust {
+        .providers
+        .change_provider_source_trust(ChangeProviderSourceTrust {
             source_id: parse_source_id(&path.source_id)?,
             trusted: body.trusted,
             changed_at: OffsetDateTime::now_utc(),
@@ -179,6 +185,7 @@ pub(super) async fn change_provider_source_trust(
         (status = 200, description = "The source after the registry check.", body = ProviderSourceResponse),
         (status = 400, description = "Expected a registry UUID.", body = ErrorResponse),
         (status = 404, description = "No provider repository has this ID.", body = ErrorResponse),
+        (status = 409, description = "The source cannot be refreshed in its current state.", body = ErrorResponse),
         (
             status = 502,
             description = "The registry check failed or returned invalid release data.",
@@ -193,8 +200,8 @@ pub(super) async fn refresh_provider_source(
     let source_id = parse_source_id(&path.source_id)?;
     let source = state
         .application
-        .provider_sources
-        .refresh(RefreshProviderSource {
+        .providers
+        .refresh_provider_source(RefreshProviderSource {
             source_id,
             checked_at: OffsetDateTime::now_utc(),
         })
@@ -206,12 +213,14 @@ pub(super) async fn refresh_provider_source(
     delete, path = "/api/v1/provider-sources/{source_id}",
     tag = "providers",
     summary = "Remove a provider repository",
-    description = "Removing a source does not delete artifacts from the registry.",
+    description = "Uninstall providers from this source first. Removing a source does not delete \
+        artifacts from the registry.",
     params(SourcePath),
     responses(
         (status = 204, description = "The repository is no longer registered."),
         (status = 400, description = "Expected a registry UUID.", body = ErrorResponse),
         (status = 404, description = "No provider repository has this ID.", body = ErrorResponse),
+        (status = 409, description = "Installed providers still depend on this source.", body = ErrorResponse),
         (status = 500, description = "Trakkin could not complete the registry operation.", body = ErrorResponse)
     )
 )]
@@ -222,8 +231,8 @@ pub(super) async fn remove_provider_source(
     let source_id = parse_source_id(&path.source_id)?;
     state
         .application
-        .provider_sources
-        .remove(RemoveProviderSource { source_id })
+        .providers
+        .remove_provider_source(RemoveProviderSource { source_id })
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -232,7 +241,8 @@ pub(super) async fn remove_provider_source(
     get, path = "/api/v1/provider-sources/{source_id}/providers/{provider_id}/releases/{version}",
     tag = "providers",
     summary = "Inspect a provider release",
-    description = "Resolves the version tag and checks the release for this host.",
+    description = "Resolves the version tag and checks the release for this host. Review \
+        `compatibility` before passing `indexDigest` to install.",
     params(ReleasePath),
     responses(
         (
@@ -242,7 +252,8 @@ pub(super) async fn remove_provider_source(
         ),
         (status = 400, description = "The source, provider ID or version is invalid.", body = ErrorResponse),
         (status = 404, description = "The requested source or release was not found.", body = ErrorResponse),
-        (status = 502, description = "The registry returned invalid release data.", body = ErrorResponse)
+        (status = 502, description = "The registry returned invalid release data.", body = ErrorResponse),
+        (status = 503, description = "The provider is unavailable.", body = ErrorResponse)
     )
 )]
 pub(super) async fn inspect_provider_release(
@@ -251,8 +262,8 @@ pub(super) async fn inspect_provider_release(
 ) -> Result<Json<ProviderReleaseInspectionResponse>, HttpError> {
     let inspection = state
         .application
-        .provider_sources
-        .inspect(InspectProviderRelease {
+        .providers
+        .inspect_provider_release(InspectProviderRelease {
             source_id: parse_source_id(&path.source_id)?,
             provider_id: path.provider_id,
             version: path.version,
@@ -267,11 +278,11 @@ pub(super) async fn inspect_provider_release(
     get, path = "/api/v1/providers",
     tag = "providers",
     summary = "List installed providers",
-    description = "Shows the executables in the provider folder. To see published releases, list \
-        provider registries instead.",
+    description = "Shows the active release of each provider. To see releases that are available but \
+        not installed, list provider registries instead.",
     responses(
         (status = 200, description = "Installed providers.", body = [ProviderResponse]),
-        (status = 500, description = "The provider folder could not be read.", body = ErrorResponse)
+        (status = 500, description = "Trakkin could not complete the registry operation.", body = ErrorResponse)
     )
 )]
 pub(super) async fn list_providers(
@@ -281,12 +292,59 @@ pub(super) async fn list_providers(
         state
             .application
             .providers
-            .list()
-            .map_err(ProviderLaunchError::from)
-            .map_err(IntoApplicationError::into_application_error)?
+            .list_providers()
+            .await?
             .into_iter()
-            .map(|provider_id| ProviderResponse { provider_id })
-            .collect(),
+            .map(ProviderResponse::from_snapshot)
+            .collect::<Result<_, _>>()?,
+    ))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/providers",
+    tag = "providers",
+    summary = "Install a provider",
+    description = "Use the version and index digest from the same inspection. Trakkin fetches the \
+        pinned release and starts it to check the provider before activation.",
+    request_body = InstallProviderRequest,
+    responses(
+        (status = 201, description = "The installed provider.", body = ProviderResponse),
+        (status = 400, description = "The release selection is invalid.", body = ErrorResponse),
+        (status = 404, description = "The source or release was not found for this platform.", body = ErrorResponse),
+        (
+            status = 409,
+            description = "The provider is already installed or the source cannot be used.",
+            body = ErrorResponse
+        ),
+        (status = 500, description = "Trakkin could not complete the registry operation.", body = ErrorResponse),
+        (
+            status = 502,
+            description = "The provider artifact failed validation or could not start.",
+            body = ErrorResponse
+        )
+    )
+)]
+pub(super) async fn install_provider(
+    State(state): State<HttpState>,
+    payload: Result<Json<InstallProviderRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<ProviderResponse>), HttpError> {
+    let Json(payload) =
+        payload.map_err(|_| HttpError::invalid_request("request body is invalid"))?;
+    let provider = state
+        .application
+        .providers
+        .install_provider(InstallProvider {
+            artifact_id: crate::random_uuid()?,
+            source_id: payload.source_id,
+            provider_id: payload.provider_id,
+            version: payload.version,
+            index_digest: payload.index_digest,
+            installed_at: OffsetDateTime::now_utc(),
+        })
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(ProviderResponse::from_snapshot(provider)?),
     ))
 }
 

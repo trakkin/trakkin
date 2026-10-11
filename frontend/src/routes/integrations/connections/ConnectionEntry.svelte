@@ -30,6 +30,7 @@ type Props = {
   connection: Connection;
   sources: ConnectionSource[];
   expanded: boolean;
+  providerName?: string;
   ontoggle: () => void;
   onrename: (trigger: HTMLElement) => void;
   onremove: () => Promise<void>;
@@ -37,7 +38,8 @@ type Props = {
   onsources: (sources: ConnectionSource[], discovered?: boolean) => void;
 };
 
-let { connection, sources, expanded, ontoggle, onrename, onremove, onconfigured, onsources }: Props = $props();
+let { connection, sources, expanded, providerName, ontoggle, onrename, onremove, onconfigured, onsources }: Props =
+  $props();
 
 let section = $state(untrack(() => (sources.length ? "libraries" : "settings")));
 const detailsId = $props.id();
@@ -72,7 +74,12 @@ let setupPending = $derived(
   ),
 );
 const summary = $derived(
-  connectionSummary(connection, accountName, sources.length ? countLabel(sources.length, "library", "libraries") : ""),
+  connectionSummary(
+    connection,
+    providerName,
+    accountName,
+    sources.length ? countLabel(sources.length, "library", "libraries") : "",
+  ),
 );
 
 $effect(() => {

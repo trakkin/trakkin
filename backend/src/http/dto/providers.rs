@@ -5,7 +5,9 @@ use uuid::Uuid;
 use crate::{
     error::ApplicationError,
     http::dto::timestamp,
-    models::providers::{self, ProviderReleaseInspectionSnapshot, ProviderSourceSnapshot},
+    models::providers::{
+        self, ProviderReleaseInspectionSnapshot, ProviderSnapshot, ProviderSourceSnapshot,
+    },
 };
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
@@ -14,6 +16,7 @@ use crate::{
     description = "A provider advertised by a registry. Listing a version does not verify its platform support."
 )]
 pub(crate) struct AvailableProviderSnapshot {
+    #[doc = "Provider ID in the form `<source UUID>/<published ID>`."]
     pub provider_id: String,
     #[doc = "Semantic versions, newest first."]
     pub versions: Vec<String>,
@@ -56,6 +59,20 @@ pub struct TrustProviderSourceRequest {
     pub repository_url: String,
 }
 
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(description = "Selects one inspected release from a trusted repository.")]
+pub struct InstallProviderRequest {
+    #[doc = "The registry that supplied the release."]
+    pub source_id: Uuid,
+    #[doc = "Provider ID in the form `<source UUID>/<published ID>`."]
+    pub provider_id: String,
+    #[doc = "The version you inspected, without a leading `v`."]
+    pub version: String,
+    #[doc = "The `sha256:` digest of the OCI index returned by release inspection, not the binary digest."]
+    pub index_digest: String,
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 #[schema(description = "An OCI repository and the release list from its last check.")]
@@ -93,6 +110,7 @@ pub struct ProviderReleaseInspectionResponse {
     pub protocol: String,
     pub compatibility: ProviderReleaseCompatibility,
     pub platform: String,
+    #[doc = "Pin this digest when installing the inspected release."]
     pub index_digest: String,
     #[doc = "Digest of the manifest for the selected platform."]
     pub manifest_digest: Option<String>,
@@ -104,10 +122,20 @@ pub struct ProviderReleaseInspectionResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-#[schema(description = "A provider found in the provider folder.")]
+#[schema(description = "The provider release currently active on this instance.")]
 pub struct ProviderResponse {
-    #[doc = "Name of the executable without its `trakkin-provider-` prefix."]
+    #[doc = "Provider ID in the form `<source UUID>/<published ID>`."]
     pub provider_id: String,
+    pub source_id: Uuid,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub version: String,
+    pub platform: String,
+    #[doc = "The OCI index selected at installation."]
+    pub index_digest: String,
+    #[doc = "SHA-256 digest of the executable."]
+    pub binary_digest: String,
+    pub installed_at: String,
 }
 
 impl From<providers::AvailableProviderSnapshot> for AvailableProviderSnapshot {
@@ -188,6 +216,22 @@ impl ProviderReleaseInspectionResponse {
             metadata_digest: snapshot.metadata_digest,
             binary_digest: snapshot.binary_digest,
             binary_size: snapshot.binary_size,
+        })
+    }
+}
+
+impl ProviderResponse {
+    pub fn from_snapshot(snapshot: ProviderSnapshot) -> Result<Self, ApplicationError> {
+        Ok(Self {
+            provider_id: snapshot.provider_id,
+            source_id: snapshot.source_id,
+            name: snapshot.name,
+            description: snapshot.description,
+            version: snapshot.version,
+            platform: snapshot.platform,
+            index_digest: snapshot.index_digest,
+            binary_digest: snapshot.binary_digest,
+            installed_at: timestamp(snapshot.installed_at)?,
         })
     }
 }

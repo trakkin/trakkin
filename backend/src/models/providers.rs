@@ -1,9 +1,46 @@
+use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc};
+
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use time::OffsetDateTime;
+use trakkin_provider_release::valid_provider_key;
 use uuid::Uuid;
 
-use crate::error::{ApplicationError, ApplicationErrorCode, IntoApplicationError};
+#[derive(Deserialize)]
+pub(crate) struct ProviderDisplay {
+    pub name: Option<String>,
+    pub description: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProviderIdentity {
+    pub source_id: Uuid,
+    pub published_id: String,
+}
+
+#[derive(Debug, Error)]
+#[error("source-qualified provider identity is invalid")]
+pub struct ProviderIdentityError;
+
+pub type ProviderFuture<'a, T> =
+    Pin<Box<dyn Future<Output = Result<T, ProviderLaunchError>> + Send + 'a>>;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProviderLaunchTarget {
+    pub provider_id: String,
+    pub published_id: String,
+    pub version: String,
+    pub artifact_id: Uuid,
+    pub executable: PathBuf,
+    pub working_directory: PathBuf,
+}
+
+pub trait ProviderLaunchResolver: Clone + Send + Sync {
+    fn resolve_provider(&self, provider_id: &str) -> ProviderFuture<'_, ProviderLaunchTarget>;
+}
+
+pub type ProviderApiFuture<'a, T> =
+    Pin<Box<dyn Future<Output = Result<T, crate::error::ApplicationError>> + Send + 'a>>;
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,6 +58,19 @@ pub struct ProviderSourceSnapshot {
     pub revoked_at: Option<OffsetDateTime>,
     pub last_checked_at: Option<OffsetDateTime>,
     pub last_error: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProviderSnapshot {
+    pub provider_id: String,
+    pub source_id: Uuid,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub version: String,
+    pub platform: String,
+    pub index_digest: String,
+    pub binary_digest: String,
+    pub installed_at: OffsetDateTime,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -97,20 +147,125 @@ pub struct InspectProviderRelease {
     pub version: String,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InstallProvider {
+    pub artifact_id: Uuid,
+    pub source_id: Uuid,
+    pub provider_id: String,
+    pub version: String,
+    pub index_digest: String,
+    pub installed_at: OffsetDateTime,
+}
+
+pub trait ProviderRegistryApi: Send + Sync {
+    fn ensure_provider_installed(&self, provider_id: &str) -> ProviderApiFuture<'_, ()>;
+
+    fn list_provider_sources(&self) -> ProviderApiFuture<'_, Vec<ProviderSourceSnapshot>>;
+
+    fn trust_provider_source(
+        &self,
+        command: TrustProviderSource,
+    ) -> ProviderApiFuture<'_, ProviderSourceSnapshot>;
+
+    fn change_provider_source_trust(
+        &self,
+        command: ChangeProviderSourceTrust,
+    ) -> ProviderApiFuture<'_, ProviderSourceSnapshot>;
+
+    fn refresh_provider_source(
+        &self,
+        command: RefreshProviderSource,
+    ) -> ProviderApiFuture<'_, ProviderSourceSnapshot>;
+
+    fn remove_provider_source(&self, command: RemoveProviderSource) -> ProviderApiFuture<'_, ()>;
+
+    fn inspect_provider_release(
+        &self,
+        command: InspectProviderRelease,
+    ) -> ProviderApiFuture<'_, ProviderReleaseInspectionSnapshot>;
+
+    fn list_providers(&self) -> ProviderApiFuture<'_, Vec<ProviderSnapshot>>;
+
+    fn install_provider(&self, command: InstallProvider)
+    -> ProviderApiFuture<'_, ProviderSnapshot>;
+}
+
+pub type SharedProviderRegistry = Arc<dyn ProviderRegistryApi>;
+
 #[derive(Debug, Error)]
 pub enum ProviderLaunchError {
     #[error("provider {0} is not installed")]
     NotInstalled(String),
+    #[error("provider {provider_id} installation is invalid: {reason}")]
+    InvalidInstallation { provider_id: String, reason: String },
+    #[error("provider registry failed: {0}")]
+    Registry(String),
     #[error("provider storage failed: {0}")]
     Storage(#[from] std::io::Error),
 }
 
-impl IntoApplicationError for ProviderLaunchError {
-    fn into_application_error(self) -> ApplicationError {
-        let code = match self {
-            Self::NotInstalled(_) => ApplicationErrorCode::ProviderNotFound,
-            Self::Storage(_) => ApplicationErrorCode::Internal,
-        };
-        ApplicationError::new(code, self.to_string())
+impl ProviderIdentity {
+    pub fn qualified(&self) -> String {
+        format!("{}/{}", self.source_id, self.published_id)
+    }
+
+    pub(crate) fn parse_for_source(
+        value: &str,
+        source_id: Uuid,
+    ) -> Result<Self, ProviderIdentityError> {
+        let identity = Self::parse(value)?;
+        if identity.source_id != source_id {
+            return Err(ProviderIdentityError);
+        }
+        Ok(identity)
+    }
+
+    pub fn parse(value: &str) -> Result<Self, ProviderIdentityError> {
+        let (source, published_id) = value.split_once('/').ok_or(ProviderIdentityError)?;
+        let source_id = Uuid::parse_str(source).map_err(|_| ProviderIdentityError)?;
+        if source_id.is_nil()
+            || source_id.to_string() != source
+            || !valid_provider_key(published_id)
+        {
+            return Err(ProviderIdentityError);
+        }
+        Ok(Self {
+            source_id,
+            published_id: published_id.into(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_identity_requires_a_canonical_source_and_valid_published_id() {
+        let source_id = Uuid::from_u128(1);
+        let qualified = format!("{source_id}/dev.example.provider");
+        let identity = ProviderIdentity::parse(&qualified).unwrap();
+        assert_eq!(identity.source_id, source_id);
+        assert_eq!(identity.published_id, "dev.example.provider");
+        assert_eq!(identity.qualified(), qualified);
+        assert_eq!(
+            ProviderIdentity::parse_for_source(&qualified, source_id).unwrap(),
+            identity
+        );
+        assert!(ProviderIdentity::parse_for_source(&qualified, Uuid::from_u128(2)).is_err());
+        for invalid in [
+            "00000000-0000-0000-0000-000000000000/provider".to_owned(),
+            "00000000000000000000000000000001/provider".to_owned(),
+            "00000000-0000-0000-0000-00000000000A/provider".to_owned(),
+            format!("{source_id}/"),
+            format!("{source_id}/../provider"),
+            format!("{source_id}/Uppercase"),
+            format!("{source_id}/-provider"),
+            format!("{source_id}/dev..provider"),
+            format!("{source_id}/dev_provider"),
+            format!("{source_id}/{}", "a".repeat(257)),
+        ] {
+            assert!(ProviderIdentity::parse(&invalid).is_err(), "{invalid}");
+        }
     }
 }

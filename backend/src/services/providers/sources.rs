@@ -1,29 +1,22 @@
-use sqlx::{FromRow, PgPool, types::Json};
+use sqlx::{FromRow, types::Json};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use super::{
+    PostgresProviderRegistry,
+    support::{has_database_code, internal_error, provider_source_not_found, validate_source},
+};
 use crate::{
-    adapters::{oci::parse_repository_url, provider_oci::OciProviderSource},
     error::{ApplicationError, ApplicationErrorCode},
     models::providers::{
-        AvailableProviderSnapshot, ChangeProviderSourceTrust, InspectProviderRelease,
-        ProviderReleaseInspectionSnapshot, ProviderSourceSnapshot, RefreshProviderSource,
-        RemoveProviderSource, TrustProviderSource,
-    },
-    services::providers::support::{
-        ensure_supported_platform, host_platform, inspection_snapshot, parse_provider_version,
+        AvailableProviderSnapshot, ChangeProviderSourceTrust, ProviderSourceSnapshot,
+        RefreshProviderSource, RemoveProviderSource, TrustProviderSource,
     },
 };
 
-#[derive(Clone)]
-pub struct ProviderSources {
-    pool: PgPool,
-    registry: OciProviderSource,
-}
-
-#[derive(FromRow)]
-struct SourceRow {
-    id: Uuid,
+#[derive(Clone, FromRow)]
+pub(super) struct SourceRow {
+    pub(super) id: Uuid,
     repository_url: String,
     available_providers: Json<Vec<AvailableProviderSnapshot>>,
     trusted_at: OffsetDateTime,
@@ -33,7 +26,7 @@ struct SourceRow {
 }
 
 impl SourceRow {
-    fn snapshot(self) -> ProviderSourceSnapshot {
+    pub(super) fn snapshot(self) -> ProviderSourceSnapshot {
         ProviderSourceSnapshot {
             id: self.id,
             repository_url: self.repository_url,
@@ -44,17 +37,24 @@ impl SourceRow {
             last_error: self.last_error,
         }
     }
+
+    pub(super) fn trusted_snapshot(self) -> Result<ProviderSourceSnapshot, ApplicationError> {
+        if self.revoked_at.is_some() {
+            return Err(provider_source_revoked());
+        }
+        Ok(self.snapshot())
+    }
 }
 
-impl ProviderSources {
-    pub fn new(pool: PgPool) -> Self {
-        Self {
-            pool,
-            registry: OciProviderSource::default(),
-        }
-    }
+pub(super) fn provider_source_revoked() -> ApplicationError {
+    ApplicationError::new(
+        ApplicationErrorCode::ProviderConflict,
+        "Trakkin no longer trusts this source to run providers.",
+    )
+}
 
-    pub async fn list(&self) -> Result<Vec<ProviderSourceSnapshot>, ApplicationError> {
+impl PostgresProviderRegistry {
+    pub(super) async fn sources(&self) -> Result<Vec<ProviderSourceSnapshot>, ApplicationError> {
         let rows = sqlx::query_as::<_, SourceRow>(
             "SELECT
     id, repository_url, available_providers, trusted_at, revoked_at,
@@ -68,7 +68,17 @@ FROM provider_sources
         Ok(rows.into_iter().map(SourceRow::snapshot).collect())
     }
 
-    async fn source(&self, source_id: Uuid) -> Result<ProviderSourceSnapshot, ApplicationError> {
+    pub(super) async fn source(
+        &self,
+        source_id: Uuid,
+    ) -> Result<ProviderSourceSnapshot, ApplicationError> {
+        self.listed_source(source_id).await?.trusted_snapshot()
+    }
+
+    pub(super) async fn listed_source(
+        &self,
+        source_id: Uuid,
+    ) -> Result<SourceRow, ApplicationError> {
         sqlx::query_as::<_, SourceRow>(
             "SELECT
     id, repository_url, available_providers, trusted_at, revoked_at,
@@ -81,11 +91,10 @@ WHERE id = $1
         .fetch_optional(&self.pool)
         .await
         .map_err(internal_error)?
-        .map(SourceRow::snapshot)
         .ok_or_else(provider_source_not_found)
     }
 
-    pub async fn change_trust(
+    pub(super) async fn change_source_trust(
         &self,
         command: ChangeProviderSourceTrust,
     ) -> Result<ProviderSourceSnapshot, ApplicationError> {
@@ -110,7 +119,7 @@ RETURNING
         .ok_or_else(provider_source_not_found)
     }
 
-    pub async fn trust(
+    pub(super) async fn trust_source(
         &self,
         command: TrustProviderSource,
     ) -> Result<ProviderSourceSnapshot, ApplicationError> {
@@ -146,7 +155,7 @@ RETURNING
             }
         })?;
         let mut snapshot = row.snapshot();
-        match self.registry.list_releases(&snapshot).await {
+        match self.artifact_source.list_releases(&snapshot).await {
             Ok(available) => {
                 sqlx::query(
                     "UPDATE provider_sources SET available_providers = $2 WHERE id = $1
@@ -172,16 +181,13 @@ RETURNING
                 snapshot.last_error = Some(error.message);
             }
         }
-        tracing::info!(
-            provider.source.id = %snapshot.id,
-            available_provider_count = snapshot.available_providers.len(),
-            execution_trusted = snapshot.revoked_at.is_none(),
-            "provider source added"
-        );
         Ok(snapshot)
     }
 
-    pub async fn remove(&self, command: RemoveProviderSource) -> Result<(), ApplicationError> {
+    pub(super) async fn remove_source(
+        &self,
+        command: RemoveProviderSource,
+    ) -> Result<(), ApplicationError> {
         let deleted = sqlx::query_scalar::<_, Uuid>(
             "DELETE FROM provider_sources
 WHERE id = $1
@@ -191,20 +197,29 @@ RETURNING id
         .bind(command.source_id)
         .fetch_optional(&self.pool)
         .await
-        .map_err(internal_error)?;
+        .map_err(|error| {
+            if has_database_code(&error, "23001") || has_database_code(&error, "23503") {
+                ApplicationError::new(
+                    ApplicationErrorCode::ProviderConflict,
+                    "provider source is still used by an installed provider",
+                )
+            } else {
+                internal_error(error)
+            }
+        })?;
         if deleted.is_none() {
             return Err(provider_source_not_found());
         }
-        tracing::info!(provider.source.id = %command.source_id, "provider source removed");
         Ok(())
     }
 
-    pub async fn refresh(
+    pub(super) async fn refresh_source(
         &self,
         command: RefreshProviderSource,
     ) -> Result<ProviderSourceSnapshot, ApplicationError> {
-        let source = self.source(command.source_id).await?;
-        let available_providers = match self.registry.list_releases(&source).await {
+        let source = self.listed_source(command.source_id).await?;
+        let available_providers = match self.artifact_source.list_releases(&source.snapshot()).await
+        {
             Ok(available_providers) => available_providers,
             Err(error) => {
                 sqlx::query(
@@ -222,7 +237,7 @@ WHERE id = $1
                 return Err(error);
             }
         };
-        let source = sqlx::query_as::<_, SourceRow>(
+        sqlx::query_as::<_, SourceRow>(
             "UPDATE provider_sources SET
     available_providers = $2, last_checked_at = $3, last_error = NULL
 WHERE id = $1
@@ -238,60 +253,6 @@ RETURNING
         .await
         .map_err(internal_error)?
         .map(SourceRow::snapshot)
-        .ok_or_else(provider_source_not_found)?;
-        tracing::info!(
-            provider.source.id = %source.id,
-            available_provider_count = source.available_providers.len(),
-            "provider source refreshed"
-        );
-        Ok(source)
+        .ok_or_else(provider_source_not_found)
     }
-
-    pub async fn inspect(
-        &self,
-        command: InspectProviderRelease,
-    ) -> Result<ProviderReleaseInspectionSnapshot, ApplicationError> {
-        let version = parse_provider_version(&command.version)?;
-        let platform = host_platform();
-        ensure_supported_platform(&platform)?;
-        let source = self.source(command.source_id).await?;
-        let inspection = self
-            .registry
-            .inspect(&source, &command.provider_id, &version, &platform)
-            .await?;
-        inspection_snapshot(inspection, platform)
-    }
-}
-
-fn validate_source(command: &TrustProviderSource) -> Result<(), ApplicationError> {
-    if command.source_id.is_nil() || parse_repository_url(&command.repository_url).is_err() {
-        return Err(ApplicationError::field(
-            ApplicationErrorCode::InvalidField,
-            "provider source is invalid",
-            "repositoryUrl",
-            "invalid_provider_repository_url",
-            "an OCI repository URL is required (HTTPS, or HTTP on loopback)",
-        ));
-    }
-    Ok(())
-}
-
-fn has_database_code(error: &sqlx::Error, code: &str) -> bool {
-    error
-        .as_database_error()
-        .and_then(sqlx::error::DatabaseError::code)
-        .is_some_and(|candidate| candidate == code)
-}
-
-fn provider_source_not_found() -> ApplicationError {
-    ApplicationError::new(
-        ApplicationErrorCode::ProviderNotFound,
-        "provider source was not found",
-    )
-}
-
-#[track_caller]
-fn internal_error<E: std::fmt::Display>(_error: E) -> ApplicationError {
-    tracing::error!(error.kind = std::any::type_name::<E>(), location = %std::panic::Location::caller(), "provider source operation failed");
-    ApplicationError::internal("provider sources failed")
 }

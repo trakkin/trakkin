@@ -8,7 +8,7 @@ use tokio::{
 };
 use trakkin_provider_sdk::{
     BOOTSTRAP_VERSION, LaunchRequest, LaunchToken, MAXIMUM_BOOTSTRAP_MESSAGE_BYTES,
-    control::{Client as ControlClient, ClientError, Session},
+    control::{Client as ControlClient, ClientError, Session, model::Handshake},
     library::Client as LibraryClient,
     parse_ready_message,
 };
@@ -17,7 +17,10 @@ use super::{
     AdapterProcessError,
     transport::{self, ProviderChannel},
 };
-use crate::adapters::contract::{AdapterIdentity, AdapterRetirement, LaunchAdapter};
+use crate::{
+    adapters::contract::{AdapterIdentity, AdapterRetirement},
+    models::providers::ProviderLaunchTarget,
+};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(5);
 const RPC_TIMEOUT: Duration = Duration::from_secs(5);
@@ -40,15 +43,16 @@ impl ProviderProcess {
         name = "provider.launch",
         skip_all,
         fields(
-            provider.id = %command.provider_id,
-            process.instance.id = %command.process_instance_id
+            provider.id = %target.provider_id,
+            provider.version = %target.version,
+            process.instance.id = %process_instance_id
         )
     )]
     pub(super) async fn launch(
-        command: LaunchAdapter,
-        executable: &Path,
+        target: ProviderLaunchTarget,
+        process_instance_id: String,
     ) -> Result<Self, AdapterProcessError> {
-        if let Err(error) = validate_process_instance_id(&command.process_instance_id) {
+        if let Err(error) = validate_process_instance_id(&process_instance_id) {
             tracing::warn!(
                 launch.stage = "validate",
                 error.message = %error,
@@ -65,11 +69,11 @@ impl ProviderProcess {
         })?;
         let launch = LaunchRequest {
             bootstrap_version: BOOTSTRAP_VERSION,
-            process_instance_id: command.process_instance_id,
+            process_instance_id,
             bind_address: "127.0.0.1:0".to_owned(),
             launch_token,
         };
-        let mut child = match spawn_child(executable) {
+        let mut child = match spawn_child(&target.executable, &target.working_directory) {
             Ok(child) => child,
             Err(error) => {
                 tracing::warn!(
@@ -86,10 +90,11 @@ impl ProviderProcess {
         };
         let stderr_task = ProviderStderrTask(tokio::spawn(forward_provider_stderr(
             stderr,
-            command.provider_id.clone(),
+            target.provider_id.clone(),
+            target.version.clone(),
             launch.process_instance_id.clone(),
         )));
-        let initialized = initialize_child(&mut child, &launch, command.provider_id).await;
+        let initialized = initialize_child(&mut child, &launch, &target).await;
         let (control, library, identity, session) = match initialized {
             Ok(initialized) => initialized,
             Err(error) => {
@@ -232,7 +237,7 @@ pub(super) fn validate_process_instance_id(
 async fn initialize_child(
     child: &mut Child,
     launch: &LaunchRequest,
-    provider_id: String,
+    target: &ProviderLaunchTarget,
 ) -> Result<
     (
         ControlClient<ProviderChannel>,
@@ -272,7 +277,7 @@ async fn initialize_child(
     let channel = transport::connect(
         address,
         RPC_TIMEOUT,
-        &provider_id,
+        &target.provider_id,
         &launch.process_instance_id,
     )
     .await?;
@@ -291,6 +296,7 @@ async fn initialize_child(
             }
             error => AdapterProcessError::control("Handshake", error),
         })?;
+    validate_handshake(&handshake, target)?;
     let session = control
         .session()
         .await
@@ -299,15 +305,16 @@ async fn initialize_child(
         control,
         library,
         AdapterIdentity {
-            provider_id,
+            provider_id: target.provider_id.clone(),
             process_instance_id: handshake.process_instance_id,
         },
         session,
     ))
 }
 
-fn spawn_child(executable: &Path) -> Result<Child, AdapterProcessError> {
-    Ok(Command::new(executable)
+fn spawn_child(executable: &Path, working_directory: &Path) -> Result<Child, AdapterProcessError> {
+    Ok(Command::new(std::path::absolute(executable)?)
+        .current_dir(working_directory)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -318,10 +325,14 @@ fn spawn_child(executable: &Path) -> Result<Child, AdapterProcessError> {
 async fn forward_provider_stderr(
     stderr: impl AsyncRead + Unpin,
     provider_id: String,
+    provider_version: String,
     process_instance_id: String,
 ) {
-    let mut diagnostics =
-        super::diagnostics::ProviderDiagnostics::new(&provider_id, &process_instance_id);
+    let mut diagnostics = super::diagnostics::ProviderDiagnostics::new(
+        &provider_id,
+        &provider_version,
+        &process_instance_id,
+    );
     let mut stderr = BufReader::new(stderr);
     let mut line = Vec::new();
     let mut oversized = false;
@@ -333,6 +344,7 @@ async fn forward_provider_stderr(
                     target: "trakkin::provider",
                     tracing::Level::WARN,
                     provider.id = %provider_id,
+                    provider.version = %provider_version,
                     process.instance.id = %process_instance_id,
                     error.message = %error,
                     "could not read provider stderr"
@@ -394,6 +406,17 @@ fn generate_launch_token() -> Result<String, AdapterProcessError> {
     Ok(hex::encode(bytes))
 }
 
+fn validate_handshake(
+    handshake: &Handshake,
+    target: &ProviderLaunchTarget,
+) -> Result<(), AdapterProcessError> {
+    if handshake.provider_id != target.published_id || handshake.provider_version != target.version
+    {
+        return Err(AdapterProcessError::InvalidHandshake);
+    }
+    Ok(())
+}
+
 async fn force_stop(child: &mut Child, deadline: Duration) -> Result<(), AdapterProcessError> {
     timeout(deadline, child.kill())
         .await
@@ -405,6 +428,7 @@ async fn force_stop(child: &mut Child, deadline: Duration) -> Result<(), Adapter
 mod tests {
     use std::{
         io::{self, Write},
+        path::PathBuf,
         sync::{Arc, Mutex},
     };
 
@@ -572,6 +596,34 @@ mod tests {
         server.abort();
     }
 
+    #[test]
+    fn handshake_identity_matches_resolved_installation() {
+        let target = ProviderLaunchTarget {
+            provider_id: "00000000-0000-0000-0000-000000000001/dev.trakkin.fixture".to_owned(),
+            published_id: "dev.trakkin.fixture".to_owned(),
+            version: "0.0.0".to_owned(),
+            artifact_id: uuid::Uuid::nil(),
+            executable: PathBuf::from("bin/provider"),
+            working_directory: PathBuf::from("."),
+        };
+        let mut handshake = Handshake {
+            provider_id: target.published_id.clone(),
+            provider_version: target.version.clone(),
+            process_instance_id: "process-1".to_owned(),
+            protocol_version: trakkin_provider_sdk::PROTOCOL_VERSION,
+        };
+
+        assert!(validate_handshake(&handshake, &target).is_ok());
+        handshake.provider_id = "dev.trakkin.other".into();
+        assert!(validate_handshake(&handshake, &target).is_err());
+        handshake.provider_id.clone_from(&target.published_id);
+        handshake.provider_version = "invalid-version".to_owned();
+        assert!(matches!(
+            validate_handshake(&handshake, &target),
+            Err(AdapterProcessError::InvalidHandshake)
+        ));
+    }
+
     #[tokio::test]
     async fn provider_stderr_preserves_structured_and_text_errors_and_bounds_lines() {
         let output = CapturedOutput::default();
@@ -586,6 +638,7 @@ mod tests {
         let forwarder = forward_provider_stderr(
             reader,
             "dev.trakkin.fixture".to_owned(),
+            "0.0.0".to_owned(),
             "process-1".to_owned(),
         );
         let writer = async move {
@@ -682,6 +735,7 @@ mod tests {
         assert!(diagnostics[6]["fields"].get("provider.context").is_none());
         for record in diagnostics {
             assert_eq!(record["fields"]["provider.id"], "dev.trakkin.fixture");
+            assert_eq!(record["fields"]["provider.version"], "0.0.0");
             assert_eq!(record["fields"]["process.instance.id"], "process-1");
         }
     }

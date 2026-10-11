@@ -28,7 +28,7 @@ export function connectionRows(sources: SourceDirectoryEntry[]): CatalogRow[] {
   const names = counts(groups.map(({ first }) => first.connection.displayName.trim().toLowerCase()));
   return groups.map(({ first, accounts }) => {
     const { id, displayName: name } = first.connection;
-    const details = connectionSummary(first.connection, ...accounts);
+    const details = connectionSummary(first.connection, first.providerName, ...accounts);
     return {
       type: "connection",
       id,

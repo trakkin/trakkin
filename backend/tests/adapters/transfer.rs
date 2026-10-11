@@ -28,12 +28,12 @@ use trakkin::{
     models::{
         catalog::{Field, ItemValue},
         mappings::QueryMappings,
+        providers::{ProviderFuture, ProviderLaunchResolver, ProviderLaunchTarget},
         schedule::Schedule,
         sync::ReviewDecision,
     },
     services::{
         connections::{ConnectionCoordinator, CreateConnection, discovery::DiscoveryWorker},
-        providers::Providers,
         sync::{
             FindingKind, PolicyDraft, PreviewRequest, ProgressCounting, Resolver, Rules, Selected,
             Selection,
@@ -68,6 +68,9 @@ struct Series {
     episodes: u32,
 }
 
+#[derive(Clone)]
+struct ResolverFixture(ProviderLaunchTarget);
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Case {
     Reviewed,
@@ -88,6 +91,13 @@ impl ListProvider {
             }
             Self::MyAnimeList => request.method == "PUT",
         }
+    }
+}
+
+impl ProviderLaunchResolver for ResolverFixture {
+    fn resolve_provider(&self, id: &str) -> ProviderFuture<'_, ProviderLaunchTarget> {
+        assert_eq!(self.0.provider_id, id);
+        Box::pin(async { Ok(self.0.clone()) })
     }
 }
 
@@ -133,13 +143,19 @@ async fn connect(
     });
     let fixtures = std::env::var_os("TRAKKIN_APP_TEST_TRANSFER_FIXTURES")
         .expect("provide the directory of native fixture binaries");
-    let binary = std::fs::canonicalize(Path::new(&fixtures).join(id)).unwrap();
-    launch::install_provider(&directory, id, &binary.display().to_string());
+    let target = launch::seed_provider_from(
+        pool,
+        &directory,
+        id,
+        id,
+        &std::fs::canonicalize(Path::new(&fixtures).join(id)).unwrap(),
+    )
+    .await;
     let connection = Uuid::new_v4();
     let repo = PostgresConnectionRepository::new(pool.clone(), ConnectionMasterKey::new([7; 32]));
     repo.store_connection(CreateConnection {
         connection_id: connection,
-        provider_id: id.into(),
+        provider_id: target.provider_id.clone(),
         display_name: id.into(),
         settings: if id == PLEX {
             vec![ConfigurationValue {
@@ -162,7 +178,7 @@ async fn connect(
         jobs.clone(),
         ConnectionCoordinator::new(
             repo,
-            AdapterProcessLauncher::new(Providers::new(directory)),
+            AdapterProcessLauncher::new(ResolverFixture(target)),
             sessions.clone(),
         ),
     );

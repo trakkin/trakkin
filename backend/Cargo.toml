@@ -39,12 +39,16 @@ name = "mapping_sources"
 path = "tests/storage/mapping_sources.rs"
 
 [[test]]
+name = "provider_oci_installation"
+path = "tests/adapters/providers.rs"
+
+[[test]]
 name = "provider_process_conformance"
 path = "tests/adapters/process_conformance.rs"
 harness = false
 
 [[test]]
-name = "provider_sources"
+name = "provider_registry_state"
 path = "tests/storage/providers.rs"
 
 [[test]]
@@ -63,6 +67,7 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock", "s
 croner = { version = "4.0.0", default-features = false, features = ["chrono"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["async-await", "async-await-macro", "std"] }
 getrandom = "0.4.3"
+goblin = { version = "0.10.7", default-features = false, features = ["elf32", "elf64", "endian_fd", "std"] }
 hex = "0.4.3"
 num-rational = { version = "0.4.2", features = ["num-bigint"] }
 oci-client = { version = "0.18.0", default-features = false, features = ["rustls-tls"] }

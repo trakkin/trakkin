@@ -8,8 +8,8 @@ export const connectionStatuses = {
   unavailable: { label: "Unavailable", tone: "danger" },
 } satisfies Record<Connection["status"], { label: string; tone: ChipTone }>;
 
-export function connectionSummary(connection: Connection, ...details: string[]) {
-  const provider = connection.providerId.split(".").at(-1);
+export function connectionSummary(connection: Connection, providerName: string | undefined, ...details: string[]) {
+  const provider = providerName || connection.providerId.split(/[./]/).at(-1);
   const name = connection.displayName.trim().toLowerCase();
   return [provider, ...details].filter((part) => part && part.trim().toLowerCase() !== name).join(" \u00b7 ");
 }

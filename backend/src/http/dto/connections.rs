@@ -27,6 +27,7 @@ use crate::{
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schema(description = "The provider and initial configuration for a connection.")]
 pub struct CreateConnectionRequest {
+    #[doc = "Provider ID in the form `<source UUID>/<published ID>`."]
     pub provider_id: String,
     pub display_name: String,
     #[doc = "Non-secret configuration values."]
@@ -248,6 +249,7 @@ pub struct AuthenticationAccountResponse {
 #[schema(description = "A provider configuration. Secret values are never returned.")]
 pub struct ConnectionResponse {
     pub id: String,
+    #[doc = "Provider ID in the form `<source UUID>/<published ID>`."]
     pub provider_id: String,
     pub display_name: String,
     pub status: ConnectionStatusResponse,
@@ -259,10 +261,13 @@ pub struct ConnectionResponse {
 
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-#[schema(description = "A connection and the libraries found during discovery.")]
+#[schema(
+    description = "A connection with its provider name and the libraries found during discovery."
+)]
 pub struct ConnectionDirectoryResponse {
     #[serde(flatten)]
     pub connection: ConnectionResponse,
+    pub provider_name: Option<String>,
     pub sources: Vec<ConnectionSourceResponse>,
 }
 

@@ -19,7 +19,7 @@ use crate::{
         connections::{
             ConnectionCoordinator, ConnectionService, ConnectionStatus, discovery::DiscoveryWorker,
         },
-        providers::{ProviderSources, Providers},
+        providers::{PostgresProviderRegistry, ProbedProviderRegistry},
     },
     storage::{
         catalog::CatalogStore,
@@ -62,6 +62,8 @@ pub enum HostError {
     Discovery(#[from] DiscoveryError),
     #[error("could not allocate a recovery job ID: {0}")]
     Random(#[from] getrandom::Error),
+    #[error("provider registry startup failed: {0}")]
+    ProviderRegistry(#[source] ApplicationError),
     #[error("connection session recovery failed: {0}")]
     ConnectionRecovery(#[source] ConnectionPersistenceError),
     #[error("mapping startup recovery failed: {0}")]
@@ -89,14 +91,14 @@ impl Host {
     pub async fn into_runtime(
         self,
         data_directory: impl Into<PathBuf>,
-        provider_directory: impl Into<PathBuf>,
+        provider_runtime_directory: impl Into<PathBuf>,
         connection_master_key: ConnectionMasterKey,
         public_url: PublicUrl,
     ) -> Result<RunningHost, HostError> {
         match self
             .start_runtime(
                 data_directory.into(),
-                provider_directory.into(),
+                provider_runtime_directory.into(),
                 connection_master_key,
                 public_url,
             )
@@ -118,7 +120,7 @@ impl Host {
     async fn start_runtime(
         &self,
         data_directory: PathBuf,
-        provider_directory: PathBuf,
+        provider_runtime_directory: PathBuf,
         connection_master_key: ConnectionMasterKey,
         public_url: PublicUrl,
     ) -> Result<HostRuntime, HostError> {
@@ -129,13 +131,22 @@ impl Host {
                 .map_err(HostError::Mappings)?,
         );
         let mapping_updates = MappingUpdates::new(mappings.clone());
-        let providers = Providers::new(provider_directory);
+        let provider_registry = PostgresProviderRegistry::new(
+            pool.clone(),
+            data_directory.join("providers"),
+            provider_runtime_directory,
+        );
+        provider_registry
+            .reconcile()
+            .await
+            .map_err(HostError::ProviderRegistry)?;
         let connection_repository =
             PostgresConnectionRepository::new(pool.clone(), connection_master_key);
         let sessions = ProcessSessionRegistry::<AdapterProcess>::for_scope(pool.clone());
-        let launcher = AdapterProcessLauncher::new(providers.clone());
+        let launcher = AdapterProcessLauncher::new(provider_registry.clone());
         self.queue_connection_recovery(&connection_repository)
             .await?;
+        let providers = Arc::new(ProbedProviderRegistry::new(provider_registry.clone()));
         let catalog_store = CatalogStore::new(pool.clone());
         catalog_store.recover().await?;
         let catalog = crate::services::catalog::CatalogService {
@@ -163,7 +174,6 @@ impl Host {
                 sessions.clone(),
             )),
             providers,
-            provider_sources: ProviderSources::new(pool.clone()),
             mappings: mappings.clone(),
         };
         let (shutdown_sender, shutdown_receiver) = watch::channel(false);
@@ -351,28 +361,119 @@ mod tests {
     async fn startup_recovery_is_bounded_and_does_not_wait_for_slow_provider_processes() {
         use std::{os::unix::fs::PermissionsExt, time::Duration};
 
+        use sha2::{Digest, Sha256};
         use tokio::time::{sleep, timeout};
         use uuid::Uuid;
+
+        use crate::{
+            models::providers::ProviderLaunchResolver,
+            services::providers::PostgresProviderRegistry,
+        };
 
         let directory = tempfile::tempdir().unwrap();
         let host = Host::start(directory.path()).await.unwrap();
         let pool = host.database.pool();
         remove_remote_sources(&pool).await;
-        let providers = directory.path().join("providers");
-        std::fs::create_dir(&providers).unwrap();
-        let executable = providers.join("trakkin-provider-slow");
+        let source = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO provider_sources (id, repository_url, trusted_at) VALUES (
+    $1, 'https://127.0.0.1:1/providers', CURRENT_TIMESTAMP
+)
+",
+        )
+        .bind(source)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let provider = format!("{source}/dev.trakkin.slow");
+        let artifact = Uuid::new_v4();
+        let artifact_dir = directory
+            .path()
+            .join("providers/artifacts")
+            .join(artifact.to_string());
+        std::fs::create_dir_all(&artifact_dir).unwrap();
+        let executable = artifact_dir.join("provider");
         let starts = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = starts.local_addr().unwrap().port();
         let script = format!("#!/bin/bash\nexec 3<>/dev/tcp/127.0.0.1/{port}\nread -r <&3\n");
         std::fs::write(&executable, &script).unwrap();
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let arch = match std::env::consts::ARCH {
+            "x86_64" => "amd64",
+            "aarch64" => "arm64",
+            arch => arch,
+        };
+        let platform = format!("linux/{arch}");
+        sqlx::query(
+            "INSERT INTO providers (
+    provider_id,
+    artifact_id,
+    source_id,
+    version,
+    platform,
+    index_digest,
+    manifest_digest,
+    metadata_digest,
+    binary_digest,
+    metadata,
+    installed_at
+) VALUES (
+    $1, $2, $3, '0.0.0', $4, $5, $5, $5, $5, $6, CURRENT_TIMESTAMP
+)
+",
+        )
+        .bind(&provider)
+        .bind(artifact)
+        .bind(source)
+        .bind(&platform)
+        .bind(format!("sha256:{}", hex::encode(Sha256::digest(script))))
+        .bind(serde_json::json!({
+            "schema": trakkin_provider_release::PROVIDER_SCHEMA,
+            "protocol": trakkin_provider_sdk::PROTOCOL_VERSION.to_string(),
+            "id": "dev.trakkin.slow",
+            "name": "Stalled fixture",
+            "version": "0.0.0",
+            "platforms": [platform],
+        }))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let runtime_dir = directory.path().join("runtime");
+        let registry = PostgresProviderRegistry::new(
+            pool.clone(),
+            directory.path().join("providers"),
+            runtime_dir.clone(),
+        );
+        sqlx::query(
+            "UPDATE provider_sources SET revoked_at = CURRENT_TIMESTAMP WHERE id = $1
+",
+        )
+        .bind(source)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert!(matches!(
+            registry.resolve_provider(&provider).await,
+            Err(crate::models::providers::ProviderLaunchError::InvalidInstallation { reason, .. }) if reason == "provider source execution trust is not active"
+        ));
+        sqlx::query(
+            "UPDATE provider_sources SET revoked_at = NULL WHERE id = $1
+",
+        )
+        .bind(source)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        registry.resolve_provider(&provider).await.unwrap();
+
         let [first, unavailable, second, queued, pending] = [1, 2, 3, 4, 5].map(Uuid::from_u128);
         for (id, provider, status) in [
-            (first, "slow", "ready"),
+            (first, provider.as_str(), "ready"),
             (unavailable, "missing", "ready"),
-            (second, "slow", "ready"),
-            (queued, "slow", "ready"),
-            (pending, "slow", "pending"),
+            (second, provider.as_str(), "ready"),
+            (queued, provider.as_str(), "ready"),
+            (pending, provider.as_str(), "pending"),
         ] {
             sqlx::query(
                 "INSERT INTO connections (
@@ -412,7 +513,7 @@ WHERE connection_id = $1
             Duration::from_secs(4),
             host.into_runtime(
                 directory.path(),
-                providers,
+                runtime_dir,
                 ConnectionMasterKey::new([0; 32]),
                 PublicUrl::default(),
             ),
@@ -464,7 +565,7 @@ WHERE connection_id = $1
         let runtime = host
             .into_runtime(
                 directory.path(),
-                directory.path().join("providers"),
+                directory.path().join("runtime"),
                 ConnectionMasterKey::new([0; 32]),
                 PublicUrl::default(),
             )

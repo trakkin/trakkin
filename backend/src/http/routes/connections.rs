@@ -126,6 +126,7 @@ pub(super) async fn list_connections(
             .map(|entry| {
                 Ok(ConnectionDirectoryResponse {
                     connection: ConnectionResponse::from_summary(entry.connection)?,
+                    provider_name: entry.provider_name,
                     sources: entry
                         .sources
                         .into_iter()

@@ -1,3 +1,5 @@
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::{
     env,
     fs::{self, File},
@@ -6,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use tempfile::NamedTempFile;
+use tempfile::{NamedTempFile, TempDir};
 use thiserror::Error;
 use trakkin_web::PublicUrl;
 
@@ -19,8 +21,13 @@ pub(super) struct Configuration {
     pub(super) bind_address: SocketAddr,
     pub(super) data_directory: PathBuf,
     pub(super) database_url: Option<String>,
-    pub(super) provider_directory: PathBuf,
+    pub(super) provider_runtime_directory: RuntimeDirectory,
     pub(super) connection_master_key: ConnectionMasterKey,
+}
+
+pub(super) enum RuntimeDirectory {
+    Configured(PathBuf),
+    Temporary(TempDir),
 }
 
 #[derive(Debug, Error)]
@@ -39,6 +46,25 @@ pub(super) enum ConfigurationError {
     MasterKeyLength,
     #[error("connection master-key generation failed: {0}")]
     Random(#[from] getrandom::Error),
+}
+
+impl RuntimeDirectory {
+    fn temporary() -> io::Result<Self> {
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("trakkin-provider-");
+        #[cfg(unix)]
+        {
+            builder.permissions(fs::Permissions::from_mode(0o700));
+        }
+        builder.tempdir().map(Self::Temporary)
+    }
+
+    pub(super) fn path(&self) -> &Path {
+        match self {
+            Self::Configured(path) => path,
+            Self::Temporary(directory) => directory.path(),
+        }
+    }
 }
 
 fn optional_setting(name: &'static str) -> Result<Option<String>, ConfigurationError> {
@@ -61,14 +87,14 @@ impl Configuration {
             .unwrap_or(DEFAULT_BIND);
         let data_directory = data_directory()?;
         let database_url = optional_setting("TRAKKIN_APP_DATABASE_URL")?;
-        let provider_directory = match env::var_os("TRAKKIN_APP_PROVIDER_DIR") {
+        let provider_runtime_directory = match env::var_os("TRAKKIN_APP_PROVIDER_RUNTIME_DIR") {
             Some(path) if path.is_empty() => {
                 return Err(ConfigurationError::InvalidSetting(
-                    "TRAKKIN_APP_PROVIDER_DIR",
+                    "TRAKKIN_APP_PROVIDER_RUNTIME_DIR",
                 ));
             }
-            Some(path) => absolute_path(path.into())?,
-            None => data_directory.join("providers"),
+            Some(path) => RuntimeDirectory::Configured(absolute_path(path.into())?),
+            None => RuntimeDirectory::temporary()?,
         };
         let connection_master_key = match optional_setting("TRAKKIN_APP_MASTER_KEY")? {
             Some(value) => decode_master_key(&value)?,
@@ -79,7 +105,7 @@ impl Configuration {
             bind_address,
             data_directory,
             database_url,
-            provider_directory,
+            provider_runtime_directory,
             connection_master_key,
         })
     }
@@ -153,6 +179,22 @@ fn load_or_create_master_key(path: &Path) -> Result<ConnectionMasterKey, Configu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_temporary_runtime_directories_are_removed_on_drop() {
+        let configured = tempfile::tempdir().unwrap();
+        let temporary = RuntimeDirectory::temporary().unwrap();
+        let path = temporary.path().to_owned();
+        #[cfg(unix)]
+        {
+            assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+        }
+        fs::write(path.join("provider"), b"binary").unwrap();
+        drop(temporary);
+        drop(RuntimeDirectory::Configured(configured.path().to_owned()));
+        assert!(!path.exists());
+        assert!(configured.path().is_dir());
+    }
 
     #[test]
     fn concurrent_first_start_publishes_one_complete_key() {

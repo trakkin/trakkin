@@ -266,6 +266,7 @@ fn status(code: ApplicationErrorCode) -> StatusCode {
         | ApplicationErrorCode::ConnectionUnavailable
         | ApplicationErrorCode::AuthenticationNotActive
         | ApplicationErrorCode::AuthenticationSessionUnavailable
+        | ApplicationErrorCode::ProviderAlreadyInstalled
         | ApplicationErrorCode::CatalogCursorExpired => StatusCode::CONFLICT,
         ApplicationErrorCode::SynchronizationChanged | ApplicationErrorCode::MappingsChanged => {
             StatusCode::CONFLICT

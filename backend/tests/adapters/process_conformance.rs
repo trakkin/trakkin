@@ -15,6 +15,7 @@ use trakkin_provider_sdk::{
 };
 
 const PROVIDER: &str = "dev.trakkin.process-test";
+const FIXTURE_EXECUTABLE: &str = "provider-process-fixture";
 
 struct Fixture {
     validation_disabled: bool,
@@ -228,7 +229,13 @@ fn waiting_authentication() -> model::AuthenticationProgress {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
-    if std::env::args_os().nth(1).as_deref() == Some("--provider".as_ref()) {
+    let mut args = std::env::args_os();
+    let executable = args.next().unwrap();
+    if std::path::Path::new(&executable)
+        .file_name()
+        .is_some_and(|name| name == FIXTURE_EXECUTABLE)
+        || args.next().as_deref() == Some("--provider".as_ref())
+    {
         let launch = read_launch_request(io::stdin().lock()).expect("host bootstrap");
         let fixture = Fixture {
             credentials: Default::default(),
