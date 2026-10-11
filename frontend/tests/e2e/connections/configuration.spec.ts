@@ -19,7 +19,7 @@ test("shows connections without per-library reads or preloading provider choices
   const requests: string[] = [];
   await mockApi(page, async (route) => {
     const url = new URL(route.request().url());
-    if (/^\/api\/v1\/(connections|providers)(\/|$)/.test(url.pathname)) requests.push(url.pathname);
+    if (/^\/api\/v1\/(connections|providers|provider-sources)(\/|$)/.test(url.pathname)) requests.push(url.pathname);
     if (url.pathname === "/api/v1/connections") return json(route, [{ ...connection, sources: [source] }]);
     return fallback(route);
   });
@@ -181,7 +181,42 @@ test("explains missing providers before creating a connection", async ({ page })
   await expect(page.getByRole("region", { name: "New connection", exact: true })).toContainText(
     "No providers installed.",
   );
+  await expect(page.getByRole("link", { name: "View providers" })).toHaveAttribute("href", "/integrations/providers");
   await expect(page.getByRole("button", { name: "Continue", exact: true })).toBeDisabled();
+  await expectNoHorizontalOverflow(page);
+});
+
+test("offers providers without a name by their published ID", async ({ page }) => {
+  const sourceId = "88888888-8888-4888-8888-888888888888";
+  const publishedId = "org.example.catalog";
+  const providerId = `${sourceId}/${publishedId}`;
+  await mockApi(page, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/v1/connections") return json(route, []);
+    if (url.pathname === "/api/v1/providers") {
+      return json(route, [
+        {
+          providerId,
+          sourceId,
+          name: null,
+          description: null,
+          version: "2.0.0",
+          platform: "linux/amd64",
+          indexDigest: `sha256:${"a".repeat(64)}`,
+          binaryDigest: `sha256:${"b".repeat(64)}`,
+          installedAt: "2030-01-02T03:04:05Z",
+        },
+      ]);
+    }
+    return fallback(route);
+  });
+
+  await page.goto("/integrations/connections");
+
+  await page.getByRole("button", { name: "New connection", exact: true }).first().click();
+  await expect(page.getByLabel("Provider")).toHaveText(`${publishedId} 2.0.0`);
+  await page.getByLabel("Connection name").fill("My library");
+  await expect(page.getByRole("button", { name: "Continue" })).toBeEnabled();
   await expectNoHorizontalOverflow(page);
 });
 
@@ -361,7 +396,7 @@ test("refreshing connections keeps a creation draft", async ({ page }) => {
   await page.getByRole("button", { name: "New connection", exact: true }).click();
   const name = page.getByRole("textbox", { name: "Connection name", exact: true });
   await name.fill("Unsaved draft");
-  const refresh = page.getByRole("button", { name: "Refresh connections", exact: true });
+  const refresh = page.getByRole("button", { name: "Refresh integrations", exact: true });
   await refresh.click();
   await expect(refresh).toBeDisabled();
   refreshed.resolve();

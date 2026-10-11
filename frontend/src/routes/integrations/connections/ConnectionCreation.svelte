@@ -2,6 +2,8 @@
 import { getErrorMessage } from "$/lib/api/client";
 import type { Connection } from "$/lib/api/connections";
 import { createConnection, listProviders, type ProviderResponse } from "$/lib/api/generated/client";
+import { providerName } from "$/lib/presentation/providers";
+import { resolve } from "$app/paths";
 import { PackageOpen, Plus, X, ArrowRight } from "@lucide/svelte";
 import { Button, EmptyState, Field, IconButton, LoadingState, Notice, Select, TextInput } from "@trakkin/svelte";
 import { onDestroy, tick } from "svelte";
@@ -9,14 +11,16 @@ type Props = {
   open: boolean;
   oncreated: (connection: Connection) => void;
   onclose: () => void;
+  selectedProvider?: string;
 };
 
-let { open, oncreated, onclose }: Props = $props();
+let { open, oncreated, onclose, selectedProvider = "" }: Props = $props();
 let providers = $state<ProviderResponse[]>([]);
 let loadingProviders = $state(true);
 let providerError = $state("");
 let retry = $state(0);
 let providerId = $state("");
+let appliedSelection = "";
 let name = $state("");
 let busy = $state(false);
 let error = $state("");
@@ -42,15 +46,24 @@ async function loadProviders(signal: AbortSignal) {
   providerError = "";
   try {
     const result = await listProviders({ signal });
-    if (signal.aborted) return;
-    providers = result;
-    if (!providers.some((provider) => provider.providerId === providerId)) providerId = providers[0]?.providerId ?? "";
+    if (!signal.aborted) providers = result;
   } catch (cause) {
     if (!signal.aborted) providerError = getErrorMessage(cause, "Provider choices could not be loaded");
   } finally {
     if (!signal.aborted) loadingProviders = false;
   }
 }
+$effect(() => {
+  if (selectedProvider !== appliedSelection) {
+    appliedSelection = selectedProvider;
+    providerId = providers.find((provider) => provider.providerId === selectedProvider)?.providerId ?? "";
+  }
+  if (!providers.some((provider) => provider.providerId === providerId))
+    providerId =
+      providers.find((provider) => provider.providerId === selectedProvider)?.providerId ??
+      providers[0]?.providerId ??
+      "";
+});
 async function submit(event: SubmitEvent) {
   event.preventDefault();
   if (busy || loadingProviders || providerError || !name.trim() || !providerId) return;
@@ -108,7 +121,7 @@ async function submit(event: SubmitEvent) {
             bind:value={providerId}
             items={providers.map((provider) => ({
               value: provider.providerId,
-              label: `${provider.name?.trim() || provider.providerId} ${provider.version}`,
+              label: `${providerName(provider)} ${provider.version}`,
             }))}
             required
             disabled={busy || loadingProviders || Boolean(providerError)}
@@ -133,8 +146,13 @@ async function submit(event: SubmitEvent) {
           compact
           icon={PackageOpen}
           title="No providers installed."
-          description="A connection needs a provider for its service."
-        />
+          description="Install a provider for your service first."
+        >
+          {#snippet actions()}<Button
+              size="sm"
+              href={resolve("/integrations/providers")}>View providers<ArrowRight size={13} /></Button
+            >{/snippet}
+        </EmptyState>
       {/if}
       {#if error}<Notice>{error}</Notice>{/if}
       <div class="flex justify-end">

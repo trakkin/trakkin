@@ -65,6 +65,7 @@ function openComposer() {
 async function closeComposer() {
   const url = new URL(page.url);
   url.searchParams.delete("create");
+  url.searchParams.delete("provider");
   await goto(url, { replaceState: true, keepFocus: true, noScroll: true });
   await tick();
   document.getElementById("connections-composer-toggle")?.focus();
@@ -129,6 +130,7 @@ function startRename(connection: Connection, trigger: HTMLElement) {
   {#if loaded}
     <ConnectionCreation
       open={composerOpen}
+      selectedProvider={page.url.searchParams.get("provider") ?? ""}
       oncreated={created}
       onclose={closeComposer}
     />

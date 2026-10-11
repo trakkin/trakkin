@@ -248,7 +248,7 @@ test("selects only chosen sources, scans them, and retains choices through redis
   await section.getByRole("checkbox", { name: "Select all", exact: true }).click();
   await expect(section.getByRole("checkbox", { name: "Select all", exact: true })).toBeChecked();
   const refreshed = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/v1/connections");
-  await page.getByRole("button", { name: "Refresh connections", exact: true }).click();
+  await page.getByRole("button", { name: "Refresh integrations", exact: true }).click();
   await refreshed;
   await expect(section.getByRole("checkbox", { name: "Select all", exact: true })).toBeChecked();
   failSave = true;

@@ -162,7 +162,7 @@ test("authenticates and discovers native scopes", async ({ page }) => {
   await expect(page.getByText("Connected as Alex")).toBeVisible();
 
   connectionMockModes.add("deferRefresh");
-  await page.getByRole("button", { name: "Refresh connections", exact: true }).click();
+  await page.getByRole("button", { name: "Refresh integrations", exact: true }).click();
   await expect.poll(() => staleConnectionRefreshRequested).toBe(true);
   await page.getByLabel("Rename Fixture account").click();
   const rename = page.getByRole("dialog", { name: "Rename connection" });
@@ -215,13 +215,8 @@ test("connection authentication polling stops after navigation", async ({ page }
   await page.getByLabel("Account name").fill("Alex");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await expect.poll(() => continuationRequests).toBe(1);
-  if ((page.viewportSize()?.width ?? 0) < 1024) {
-    await page.getByRole("button", { name: "Open navigation" }).click();
-    await page.getByRole("menuitem", { name: "Catalog", exact: true }).click();
-  } else {
-    await page.getByRole("link", { name: "Catalog", exact: true }).click();
-  }
-  await expect(page).toHaveURL(/\/catalog$/);
+  await page.getByRole("tab", { name: "Providers", exact: true }).click();
+  await expect(page).toHaveURL(/\/integrations\/providers$/);
   releaseContinuation();
   await page.evaluate(() => new Promise<void>((resolve) => window.setTimeout(resolve, 350)));
   expect(continuationRequests).toBe(1);

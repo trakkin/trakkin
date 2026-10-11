@@ -1,10 +1,10 @@
 import { fallback, json, mockApi } from "$tests/support/api";
 import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
 
-test("the connection composer follows browser history and reload", async ({ page }) => {
+test("integration tabs and composers follow browser history and reload", async ({ page }) => {
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
-    if (["/api/v1/connections", "/api/v1/providers"].includes(path)) return json(route, []);
+    if (["/api/v1/connections", "/api/v1/providers", "/api/v1/provider-sources"].includes(path)) return json(route, []);
     return fallback(route);
   });
   await page.goto("/");
@@ -12,9 +12,9 @@ test("the connection composer follows browser history and reload", async ({ page
   await expect(page.getByRole("heading", { name: "Catalog", exact: true })).toBeVisible();
   if ((page.viewportSize()?.width ?? 0) < 1024) {
     await page.getByRole("button", { name: "Open navigation" }).click();
-    await page.getByRole("menuitem", { name: "Connections", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Integrations", exact: true }).click();
   } else {
-    await page.getByRole("link", { name: "Connections", exact: true }).click();
+    await page.getByRole("link", { name: "Integrations", exact: true }).click();
   }
   await expect(page).toHaveURL(/\/integrations\/connections$/);
   await page.getByRole("button", { name: "New connection", exact: true }).first().click();
@@ -27,5 +27,14 @@ test("the connection composer follows browser history and reload", async ({ page
   await composer.getByRole("button", { name: "Close new connection", exact: true }).click();
   await page.reload();
   await expect(composer).toBeHidden();
+  await page.getByRole("tab", { name: "Providers", exact: true }).click();
+  await expect(page).toHaveURL(/\/integrations\/providers$/);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Integrations", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Providers", exact: true })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("tab", { name: "Sources", exact: true }).click();
+  await expect(page).toHaveURL(/\/integrations\/sources$/);
+  await page.goBack();
+  await expect(page.getByRole("tab", { name: "Providers", exact: true })).toHaveAttribute("aria-selected", "true");
   await expectNoHorizontalOverflow(page);
 });

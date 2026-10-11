@@ -5,18 +5,33 @@ import type { Component, Snippet } from "svelte";
 
 type Props = {
   name: string;
+  title?: string;
   href?: string;
   icon: Component<Omit<IconProps, "icon" | "iconNode">>;
+  inline?: boolean;
   leading?: Snippet;
   metadata: Snippet;
   status: { label: string; tone: ChipTone; pending?: boolean };
-  actions: Snippet;
+  actions?: Snippet;
   details?: Snippet;
   disclosure?: { expanded: boolean; controls: string; toggle: () => void };
   children?: Snippet;
 };
 
-let { name, href, icon: Icon, leading, metadata, status, actions, details, disclosure, children }: Props = $props();
+let {
+  name,
+  title = name,
+  href,
+  icon: Icon,
+  inline = false,
+  leading,
+  metadata,
+  status,
+  actions,
+  details,
+  disclosure,
+  children,
+}: Props = $props();
 
 const detailsId = $props.id();
 let showingDetails = $state(false);
@@ -37,7 +52,7 @@ function toggle() {
   <div class="interactive-row">
     <div class="page-gutter @container relative min-w-0 py-3">
       <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div class="flex min-w-0 basis-full items-center gap-2.5 @xl:flex-1">
+        <div class={["flex min-w-0 items-center gap-2.5", inline ? "flex-1" : "basis-full @xl:flex-1"]}>
           {@render leading?.()}
           <span
             aria-hidden="true"
@@ -52,7 +67,7 @@ function toggle() {
             <div class="control-group min-w-0 text-label">
               <h3
                 class="min-w-0 line-clamp-2 font-semibold wrap-anywhere text-text-primary"
-                title={name}
+                {title}
               >
                 {#if href}
                   <a
@@ -85,7 +100,7 @@ function toggle() {
           </div>
         </div>
         <div class="control-group relative ml-auto min-w-0 max-w-full flex-wrap justify-end">
-          {@render actions()}
+          {@render actions?.()}
           {#if details || disclosure}
             <IconButton
               aria-controls={controls}
