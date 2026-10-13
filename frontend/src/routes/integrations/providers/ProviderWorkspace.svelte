@@ -8,6 +8,7 @@ import {
   type ProviderSourceResponse as ProviderSource,
   type TrustProviderSourceRequest,
   refreshProviderSource,
+  removeProvider,
   removeProviderSource,
   trustProviderSource,
 } from "$/lib/api/generated/client";
@@ -15,16 +16,18 @@ import { latestRequest } from "$/lib/api/latest-request";
 import DirectoryRow from "$/lib/components/DirectoryRow.svelte";
 import { formatTimestamp } from "$/lib/presentation/format";
 import { publishedId, providerName, sourceLabel } from "$/lib/presentation/providers";
+import { providerReleaseWorkflow } from "$/routes/integrations/providers/provider-release-workflow.svelte";
+import ProviderActions from "$/routes/integrations/providers/ProviderActions.svelte";
+import ProviderReleaseDrawer from "$/routes/integrations/providers/ProviderReleaseDrawer.svelte";
 import ProviderSourceDetails from "$/routes/integrations/providers/ProviderSourceDetails.svelte";
 import ProviderSourceForm from "$/routes/integrations/providers/ProviderSourceForm.svelte";
 import { goto } from "$app/navigation";
 import { resolve } from "$app/paths";
 import { page } from "$app/state";
-import { PackageOpen, Plug, Plus, ShieldCheck, Trash, X } from "@lucide/svelte";
+import { PackageOpen, PackagePlus, Plug, Plus, ShieldCheck, Trash, X } from "@lucide/svelte";
 import {
   AlertDialog,
   Button,
-  Chip,
   EmptyState,
   IconButton,
   LoadingState,
@@ -39,6 +42,8 @@ import { onDestroy, onMount, tick } from "svelte";
 
 type Props = { view?: "providers" | "sources"; onLoadingChange?: (loading: boolean) => void };
 
+type RemovalTarget = { kind: "provider"; provider: Provider } | { kind: "source"; source: ProviderSource };
+
 let { view = "providers", onLoadingChange }: Props = $props();
 let sources = $state<ProviderSource[]>([]);
 let providers = $state<Provider[]>([]);
@@ -47,13 +52,15 @@ let loading = $state(true);
 let loaded = $state(false);
 let errorMessage = $state("");
 const showSourceForm = $derived(view === "sources" && page.url.searchParams.get("add") === "1");
+let installedProvider = $state<Provider>();
 let sourceConfirmation = $state<ProviderSource>();
 let removeOpen = $state(false);
-let pendingRemoval = $state<ProviderSource>();
+let pendingRemoval = $state<RemovalTarget>();
 let removalErrorMessage = $state("");
 const loads = latestRequest();
 const lifecycleController = new AbortController();
 
+const release = providerReleaseWorkflow(() => sources, lifecycleController.signal);
 const installedIds = $derived(new Set(providers.map(({ providerId }) => providerId)));
 const sourcesById = $derived(new Map(sources.map((source) => [source.id, source])));
 let availableProviders = $derived(
@@ -94,6 +101,7 @@ async function loadProviders() {
     sources = nextSources;
     providers = nextProviders;
     loaded = true;
+    release.synchronize();
   } catch (error) {
     if (!signal.aborted && !(error instanceof Error && error.name === "AbortError"))
       errorMessage = getErrorMessage(error, "Providers could not be loaded");
@@ -104,7 +112,10 @@ async function loadProviders() {
 
 function toggleSourceForm() {
   if (showSourceForm) void closeSourceForm();
-  else void goto(resolve("/integrations/sources?add=1"), { keepFocus: true, noScroll: true });
+  else {
+    release.close();
+    void goto(resolve("/integrations/sources?add=1"), { keepFocus: true, noScroll: true });
+  }
 }
 
 async function closeSourceForm() {
@@ -126,6 +137,23 @@ function addSource(input: TrustProviderSourceRequest) {
   });
 }
 
+async function installSelectedProvider(report: (message: string) => void) {
+  const mutate = release.reviewedMutation();
+  if (!mutate) return;
+  const reviewed = release.inspection;
+  await runMutation(
+    "provider:install",
+    async (signal) => {
+      const added = await mutate(signal);
+      if (!signal.aborted) installedProvider = added;
+    },
+    (message) => {
+      if (reviewed === release.inspection) report(message);
+      else errorMessage = message;
+    },
+  );
+}
+
 async function refreshSource(source: ProviderSource) {
   await runMutation(`source:${source.id}`, (signal) => refreshProviderSource(source.id, { signal }));
 }
@@ -134,18 +162,28 @@ async function changeSourceTrust(source: ProviderSource, trusted: boolean) {
   await runMutation(`source:${source.id}`, (signal) => changeProviderSourceTrust(source.id, { trusted }, { signal }));
 }
 
+function requestProviderRemoval(provider: Provider) {
+  removalErrorMessage = "";
+  pendingRemoval = { kind: "provider", provider };
+  removeOpen = true;
+}
+
 function requestSourceRemoval(source: ProviderSource) {
   removalErrorMessage = "";
-  pendingRemoval = source;
+  pendingRemoval = { kind: "source", source };
   removeOpen = true;
 }
 
 async function confirmRemoval() {
-  const source = pendingRemoval;
-  if (!source) return;
+  const target = pendingRemoval;
+  if (!target) return;
+  const key = removalKey(target);
   const succeeded = await runMutation(
-    `source:${source.id}:remove`,
-    (signal) => removeProviderSource(source.id, { signal }),
+    key,
+    (signal) =>
+      target.kind === "provider"
+        ? removeProvider(target.provider.providerId, { signal })
+        : removeProviderSource(target.source.id, { signal }),
     (message) => (removalErrorMessage = message),
   );
   if (succeeded) {
@@ -162,8 +200,12 @@ function changeRemoveOpen(open: boolean) {
   }
 }
 
+function removalKey(target: RemovalTarget): string {
+  return target.kind === "provider" ? `provider:${target.provider.providerId}` : `source:${target.source.id}:remove`;
+}
+
 function removalPending(): boolean {
-  return Boolean(pendingRemoval && pending[`source:${pendingRemoval.id}:remove`]);
+  return Boolean(pendingRemoval && pending[removalKey(pendingRemoval)]);
 }
 
 async function runMutation(
@@ -193,12 +235,20 @@ async function runMutation(
   }
 }
 
+function removalTitle(): string {
+  return pendingRemoval?.kind === "source" ? "Remove provider source?" : "Remove provider?";
+}
+
 function removalDescription(): string {
   if (!pendingRemoval) return "";
-  const { id, repositoryUrl } = pendingRemoval;
-  return providers.some((provider) => provider.sourceId === id)
-    ? `${repositoryUrl} still has installed providers and can't be removed.`
-    : `Trakkin will stop checking ${repositoryUrl} for releases.`;
+  if (pendingRemoval.kind === "source") {
+    const { id, repositoryUrl } = pendingRemoval.source;
+    return providers.some((provider) => provider.sourceId === id)
+      ? `Uninstall the providers from ${repositoryUrl} before removing this source.`
+      : `Trakkin will stop checking ${repositoryUrl} for releases.`;
+  }
+  const name = providerName(pendingRemoval.provider);
+  return `This uninstalls ${name} for everyone on this server.`;
 }
 </script>
 
@@ -241,6 +291,23 @@ function removalDescription(): string {
         </Notice>
       {/if}
 
+      {#if installedProvider}
+        <Notice
+          tone="success"
+          banner
+        >
+          {providerName(installedProvider)} installed
+          {#snippet actions()}
+            <Button
+              size="sm"
+              icon={Plug}
+              onclick={() => {
+                if (installedProvider) connectProvider(installedProvider.providerId);
+              }}>Create connection</Button
+            >
+          {/snippet}
+        </Notice>
+      {/if}
       <div hidden={view !== "sources" || (!loaded && !!errorMessage)}>
         <section
           aria-labelledby="trusted-sources-heading"
@@ -386,6 +453,8 @@ function removalDescription(): string {
               {#each providers as provider (provider.providerId)}
                 {@const name = providerName(provider)}
                 {@const source = sourcesById.get(provider.sourceId)}
+                {@const key = `provider:${provider.providerId}`}
+                {@const busy = !!pending[key]}
                 <DirectoryRow
                   {name}
                   title={provider.providerId}
@@ -400,13 +469,12 @@ function removalDescription(): string {
                     >
                   {/snippet}
                   {#snippet actions()}
-                    <IconButton
-                      label={`Connect ${name}`}
-                      title="Create connection"
-                      size="sm"
-                      disabled={!source || !!source.revokedAt}
-                      onclick={() => connectProvider(provider.providerId)}
-                      icon={Plug}
+                    <ProviderActions
+                      {provider}
+                      {busy}
+                      trusted={!!source && !source.revokedAt}
+                      onconnect={() => connectProvider(provider.providerId)}
+                      onremove={() => requestProviderRemoval(provider)}
                     />
                   {/snippet}
                   {#snippet details()}
@@ -429,6 +497,7 @@ function removalDescription(): string {
                   inline
                   name={entry.name}
                   title={entry.providerId}
+                  detailsLabel={`Releases for ${entry.name}`}
                   icon={PackageOpen}
                   status={{ label: "Available", tone: "info" }}
                 >
@@ -441,6 +510,17 @@ function removalDescription(): string {
                       title={entry.source.repositoryUrl}>{sourceLabel(entry.source)}</span
                     >
                   {/snippet}
+                  {#snippet actions()}
+                    <IconButton
+                      disabled={entry.versions.length === 0}
+                      label={`Install ${entry.name}`}
+                      onclick={() => release.review(entry.source.id, entry.providerId, "")}
+                      title="Install provider"
+                      size="sm"
+                      variant="success"
+                      icon={PackagePlus}
+                    />
+                  {/snippet}
                   {#snippet details()}
                     <MetadataGrid
                       items={[
@@ -451,7 +531,11 @@ function removalDescription(): string {
                     <div class="control-group flex-wrap">
                       <h4 class="mr-1 text-label font-medium">Available versions</h4>
                       {#each entry.versions as version (version)}
-                        <Chip size="inline">v{version}</Chip>
+                        <Button
+                          size="xs"
+                          title={`Preview v${version}`}
+                          onclick={() => release.review(entry.source.id, entry.providerId, version)}>v{version}</Button
+                        >
                       {:else}
                         <span class="text-meta text-text-muted">No releases listed.</span>
                       {/each}
@@ -466,12 +550,18 @@ function removalDescription(): string {
     </div>
   </div>
 
+  <ProviderReleaseDrawer
+    {release}
+    busy={!!pending["provider:install"]}
+    oninstall={installSelectedProvider}
+  />
+
   <AlertDialog.Root
     onOpenChange={changeRemoveOpen}
     bind:open={removeOpen}
   >
     <AlertDialog.Confirm
-      title="Remove provider source?"
+      title={removalTitle()}
       confirmLabel="Remove"
       busy={removalPending()}
       error={removalErrorMessage}

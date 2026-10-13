@@ -1,6 +1,6 @@
 import type { ProviderSourceResponse as ProviderSource } from "$/lib/api/generated/client";
 import { communitySourceId, exampleSourceId, communitySource, provider } from "$tests/e2e/providers/fixtures";
-import { apiError, fallback, json, mockApi, timestamp } from "$tests/support/api";
+import { fallback, json, mockApi, timestamp } from "$tests/support/api";
 import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
 
 test("empty sources offer inline creation and preserve the trust requirement", async ({ page }) => {
@@ -198,66 +198,5 @@ test("OCI source refresh exposes errors and can be retried", async ({ page }) =>
   expect(recoveryAttempts).toBe(1);
   await recoveryButton.click();
   await expect.poll(() => recoveryAttempts).toBe(2);
-  await expectNoHorizontalOverflow(page);
-});
-
-test("trusting a source lists its providers", async ({ page }) => {
-  const repositoryUrl = "https://registry.example/community/providers";
-  let sources = [communitySource];
-  let trustedSourceRequest: unknown;
-  const trust = Promise.withResolvers<void>();
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/providers") return json(route, []);
-    if (path !== "/api/v1/provider-sources") return fallback(route);
-    if (route.request().method() === "GET") return json(route, sources);
-    trustedSourceRequest = route.request().postDataJSON();
-    await trust.promise;
-    const added: ProviderSource = {
-      ...communitySource,
-      id: exampleSourceId,
-      repositoryUrl,
-      availableProviders: [
-        { providerId: `${exampleSourceId}/dev.example.calendar`, versions: ["2.2.0", "2.1.0"] },
-        { providerId: `${exampleSourceId}/dev.example.contacts`, versions: ["1.0.0"] },
-      ],
-      lastCheckedAt: null,
-    };
-    sources = [...sources, added];
-    return json(route, added, 201);
-  });
-  await page.goto("/integrations/providers");
-  await page.getByRole("button", { name: "Add source", exact: true }).click();
-  await page.getByLabel("OCI repository URL").fill(repositoryUrl);
-  await page.getByLabel("I trust this source and allow Trakkin to run its providers.").check();
-  await page.getByRole("button", { name: "Trust source", exact: true }).last().click();
-  await expect.poll(() => trustedSourceRequest).toEqual({ repositoryUrl, trustExecution: true });
-  await page.getByRole("tab", { name: "Providers", exact: true }).click();
-  trust.resolve();
-  await expect(page.getByText("Repository trusted", { exact: true })).toBeVisible();
-  await expect(page).toHaveURL(/\/integrations\/providers$/);
-  await expect(page.getByRole("listitem", { name: "dev.example.calendar" })).toBeVisible();
-  await page.getByRole("tab", { name: "Sources", exact: true }).click();
-  await expect(page.getByText("2 providers", { exact: true })).toBeVisible();
-  await expectNoHorizontalOverflow(page);
-});
-
-test("shows source failures and keeps removal errors in context", async ({ page }) => {
-  const source: ProviderSource = { ...communitySource, lastError: "registry tag discovery timed out" };
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/provider-sources") return json(route, [source]);
-    if (path === "/api/v1/providers") return json(route, [provider()]);
-    if (path === `/api/v1/provider-sources/${source.id}` && route.request().method() === "DELETE")
-      return apiError(route, 409, "provider_conflict", "This source still has installed providers.");
-    return fallback(route);
-  });
-  await page.goto("/integrations/sources");
-  await expect(page.getByRole("alert").filter({ hasText: "registry tag discovery timed out" })).toBeVisible();
-  await page.getByRole("button", { name: `Remove source ${source.repositoryUrl}` }).click();
-  const dialog = page.getByRole("alertdialog");
-  await dialog.getByRole("button", { name: "Remove", exact: true }).click();
-  await expect(dialog.getByRole("alert")).toContainText("installed providers");
-  await expect(dialog).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });

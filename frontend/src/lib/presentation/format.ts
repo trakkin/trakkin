@@ -9,6 +9,17 @@ export function countLabel(count: number, noun: string, plural = `${noun}s`): st
   return `${count.toLocaleString()} ${count === 1 ? noun : plural}`;
 }
 
+export function formatBytes(value?: number | null): string {
+  if (value == null) return "Unavailable";
+  const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+  let index = 0;
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024;
+    index++;
+  }
+  return `${value.toLocaleString(undefined, { maximumFractionDigits: 1 })} ${units[index]}`;
+}
+
 export function formatInterval(minutes: number): string {
   return minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes} min`;
 }

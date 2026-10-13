@@ -1,0 +1,151 @@
+<script lang="ts">
+import type {
+  ProviderReleaseInspectionResponse as ProviderReleaseInspection,
+  ProviderSourceResponse,
+} from "$/lib/api/generated/client";
+import { formatBytes, formatTimestamp } from "$/lib/presentation/format";
+import { publishedId, providerName, sourceLabel } from "$/lib/presentation/providers";
+import ReleaseDigest from "$/routes/integrations/providers/ReleaseDigest.svelte";
+import { ExternalLink, ShieldAlert } from "@lucide/svelte";
+import { Chip, Disclosure, MetadataGrid, Notice } from "@trakkin/svelte";
+
+type Props = {
+  inspection: ProviderReleaseInspection;
+  source?: ProviderSourceResponse;
+};
+
+let { inspection, source }: Props = $props();
+const key = $derived(publishedId(inspection.providerId));
+const name = $derived(providerName(inspection));
+const links = $derived(
+  [
+    { label: "Source repository", href: inspection.repositoryUrl },
+    { label: "Homepage", href: inspection.homepageUrl },
+    { label: "Release notes", href: inspection.releaseNotesUrl },
+    { label: "Documentation", href: inspection.documentationUrl },
+  ].filter(({ href }) => href),
+);
+const metadata = $derived.by(() => {
+  const items: [string, string][] = [];
+  const distributor = inspection.distributor ?? inspection.maintainer?.name;
+  if (inspection.publishedAt) items.push(["Published", formatTimestamp(inspection.publishedAt)]);
+  if (distributor) items.push(["Distributor", distributor]);
+  if (inspection.binarySize != null) items.push(["Binary size", formatBytes(inspection.binarySize)]);
+  if (inspection.license) items.push(["License", inspection.license]);
+  return items;
+});
+const incompatibility = $derived(
+  inspection.compatibility === "compatible"
+    ? undefined
+    : inspection.compatibility === "unsupportedPlatform"
+      ? `No binary for ${inspection.platform}.`
+      : `This release requires provider protocol ${inspection.protocol}.`,
+);
+</script>
+
+<section
+  aria-label={`Release details for ${name} ${inspection.version}`}
+  class="@container grid min-w-0 grid-cols-1 gap-3"
+>
+  <div class="min-w-0 space-y-1">
+    <div class="control-group flex-wrap text-heading">
+      <h2 class="min-w-0 font-semibold wrap-anywhere text-text-primary">{name}</h2>
+      <Chip size="inline">v{inspection.version}</Chip>
+      {#if !incompatibility}<Chip
+          size="inline"
+          status
+          tone="success">Compatible</Chip
+        >{/if}
+    </div>
+    {#if source}
+      <p class="text-meta wrap-anywhere text-text-muted">
+        {#if name !== key}<span class="font-mono">{key}</span> &middot;
+        {/if}{sourceLabel(source)}
+      </p>
+    {/if}
+    {#if inspection.description}<p class="text-label leading-5 wrap-anywhere text-text-secondary">
+        {inspection.description}
+      </p>{/if}
+  </div>
+
+  <div class="flex items-start gap-2.5 rounded-panel border border-border-subtle bg-surface-raised/50 p-3 text-label">
+    <ShieldAlert
+      size={16}
+      class="mt-px shrink-0 text-warning"
+      aria-hidden="true"
+    />
+    <div class="min-w-0 space-y-1 wrap-anywhere">
+      <p class="text-warning">Your approval covers only the digest shown below.</p>
+      <p class="text-meta leading-4.5 text-warning">
+        This provider runs with the same permissions as Trakkin and can access your connection credentials.
+      </p>
+    </div>
+  </div>
+
+  {#if incompatibility}
+    <Notice tone="warning">{incompatibility}</Notice>
+  {/if}
+
+  {#if metadata.length}
+    <MetadataGrid
+      items={metadata}
+      bordered={metadata.length === 4}
+    />
+  {/if}
+
+  <div class="rounded-panel border border-border-subtle bg-surface-raised/30">
+    <ReleaseDigest
+      label="Release digest"
+      value={inspection.indexDigest}
+    />
+  </div>
+
+  <Disclosure
+    label="Technical details"
+    class="rounded-panel border border-border-subtle p-3"
+  >
+    <dl class="mt-3 grid gap-3 border-t border-border-subtle pt-3 text-label wrap-anywhere @md:grid-cols-2">
+      <div class="col-span-full">
+        <dt class="text-meta text-text-muted">Provider ID</dt>
+        <dd class="mt-0.5 font-mono text-meta text-text-secondary">{inspection.providerId}</dd>
+      </div>
+      <div>
+        <dt class="text-meta text-text-muted">Target platform</dt>
+        <dd class="mt-0.5 font-mono text-text-secondary">{inspection.platform}</dd>
+      </div>
+      <div>
+        <dt class="text-meta text-text-muted">Available platforms</dt>
+        <dd class="mt-0.5 font-mono text-text-secondary">{inspection.platforms.join(", ")}</dd>
+      </div>
+      <div>
+        <dt class="text-meta text-text-muted">Provider protocol</dt>
+        <dd class="mt-0.5 text-label text-text-secondary">{inspection.protocol}</dd>
+      </div>
+      {#if inspection.revision}
+        <div class="col-span-full">
+          <dt class="text-meta text-text-muted">Revision</dt>
+          <dd class="mt-0.5 break-all font-mono text-meta text-text-secondary">{inspection.revision}</dd>
+        </div>
+      {/if}
+    </dl>
+  </Disclosure>
+
+  {#if links.length}
+    <div class="flex min-w-0 flex-wrap gap-x-4 gap-y-2 pt-1 text-label">
+      {#each links as link (link.label)}
+        <a
+          class="inline-flex items-center gap-1 text-accent hover:underline"
+          href={link.href}
+          rel="noreferrer"
+          target="_blank"
+        >
+          {link.label}
+          <ExternalLink
+            aria-hidden="true"
+            size={13}
+          />
+        </a>
+      {/each}
+    </div>
+  {/if}
+</section>

@@ -12,8 +12,9 @@ type Props = {
   leading?: Snippet;
   metadata: Snippet;
   status: { label: string; tone: ChipTone; pending?: boolean };
-  actions?: Snippet;
+  actions: Snippet;
   details?: Snippet;
+  detailsLabel?: string;
   disclosure?: { expanded: boolean; controls: string; toggle: () => void };
   children?: Snippet;
 };
@@ -29,6 +30,7 @@ let {
   status,
   actions,
   details,
+  detailsLabel,
   disclosure,
   children,
 }: Props = $props();
@@ -37,7 +39,9 @@ const detailsId = $props.id();
 let showingDetails = $state(false);
 const expanded = $derived(disclosure?.expanded ?? showingDetails);
 const controls = $derived(disclosure?.controls ?? detailsId);
-const toggleLabel = $derived(disclosure ? `${expanded ? "Collapse" : "Expand"} ${name}` : `Details for ${name}`);
+const toggleLabel = $derived(
+  disclosure ? `${expanded ? "Collapse" : "Expand"} ${name}` : (detailsLabel ?? `Details for ${name}`),
+);
 
 function toggle() {
   if (disclosure) disclosure.toggle();
@@ -100,12 +104,12 @@ function toggle() {
           </div>
         </div>
         <div class="control-group relative ml-auto min-w-0 max-w-full flex-wrap justify-end">
-          {@render actions?.()}
+          {@render actions()}
           {#if details || disclosure}
             <IconButton
               aria-controls={controls}
               aria-expanded={expanded}
-              label={disclosure ? toggleLabel : "Details"}
+              label={disclosure || detailsLabel ? toggleLabel : "Details"}
               title={toggleLabel}
               size="sm"
               onclick={toggle}
