@@ -64,7 +64,7 @@ required-features = ["embedded-database"]
 axum = "0.8.9"
 chacha20poly1305 = "0.11.0"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
-croner = { version = "4.0.0", default-features = false, features = ["chrono"] }
+croner = { version = "4.0.1", default-features = false, features = ["chrono"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["async-await", "async-await-macro", "std"] }
 getrandom = "0.4.3"
 goblin = { version = "0.10.7", default-features = false, features = ["elf32", "elf64", "endian_fd", "std"] }
@@ -96,9 +96,9 @@ sqlx = { version = "0.9.0", default-features = false, features = [
   "uuid",
 ] }
 tempfile = "3.27.0"
-thiserror = "2.0.20"
+thiserror = "2.0.21"
 time = { version = "0.3.55", default-features = false, features = ["formatting", "parsing", "serde", "std"] }
-tokio = { version = "1.53.1", features = [
+tokio = { version = "1.53.2", features = [
   "fs",
   "io-util",
   "macros",
@@ -122,12 +122,12 @@ trakkin-provider-release = { path = "../crates/trakkin-provider-release" }
 trakkin-provider-sdk = { path = "../crates/trakkin-provider-sdk", features = ["schema"] }
 trakkin-web = { path = "../crates/trakkin-web" }
 url = { version = "2.5.8", features = ["serde"] }
-utoipa = { version = "5.5.0", features = ["uuid"] }
-uuid = { version = "1.26.1", features = ["serde", "v4"] }
+utoipa = { version = "6.0.0", features = ["uuid"] }
+uuid = { version = "1.28.0", features = ["serde", "v4"] }
 
 [dev-dependencies]
 http-body-util = "0.1.5"
-proptest = "1.11.0"
+proptest = "1.12.0"
 prost = "0.14.4"
 trakkin-fixtures = { path = "../crates/trakkin-fixtures", features = ["services"] }
 trakkin-provider-sdk = { path = "../crates/trakkin-provider-sdk", features = ["testing"] }

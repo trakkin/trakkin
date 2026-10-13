@@ -24,9 +24,9 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = "0.11.0"
 tempfile = "3.27.0"
-thiserror = "2.0.20"
+thiserror = "2.0.21"
 time = { version = "0.3.55", default-features = false, features = ["std"] }
-tokio = { version = "1.53.1", features = ["macros", "rt", "sync"] }
+tokio = { version = "1.53.2", features = ["macros", "rt", "sync"] }
 tokio-util = "0.7.19"
 tonic = "0.14.6"
 tracing = "0.1.44"
@@ -35,7 +35,7 @@ trakkin-mappings-corpus = { path = "trakkin-mappings-corpus" }
 trakkin-mappings-language = { version = "0.0.0", path = "trakkin-mappings-language" }
 trakkin-provider-release = { path = "trakkin-provider-release" }
 url = "2.5.8"
-utoipa = "5.5.0"
+utoipa = "6.0.0"
 
 [profile.dev]
 debug = "line-tables-only"

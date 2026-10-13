@@ -48,7 +48,7 @@ export const AdapterValueKindResponse = {
 } as const;
 
 export interface AdapterConfigurationFieldResponse {
-  defaultValue?: null | ScalarValueDto;
+  defaultValue?: ScalarValueDto | null;
   displayName: string;
   key: string;
   options: AdapterConfigurationOptionResponse[];
@@ -61,7 +61,7 @@ export interface AdapterConfigurationFieldResponse {
 
 export interface AdapterSecretPatchRequest {
   key: string;
-  value?: null | HexBytes;
+  value?: HexBytes | null;
 }
 
 export interface AdapterSecretRequest {
@@ -135,8 +135,8 @@ export interface RetryAfterResponse {
 export interface AuthenticationStepResponse {
   accounts: AuthenticationAccountResponse[];
   id: string;
-  prompt?: null | AuthenticationPromptResponse;
-  retryAfter?: null | RetryAfterResponse;
+  prompt?: AuthenticationPromptResponse | null;
+  retryAfter?: RetryAfterResponse | null;
   status: AuthenticationStatusResponse;
 }
 
@@ -277,11 +277,11 @@ export interface FieldValue {
 
 export interface Contributor {
   changedAt?: number | null;
-  destinationField?: null | Field;
+  destinationField?: Field | null;
   itemKey: string;
   matchedVia?: string | null;
-  observation?: null | FieldValue;
-  progressCounter?: null | ProgressCounter;
+  observation?: FieldValue | null;
+  progressCounter?: ProgressCounter | null;
   source: string;
 }
 
@@ -356,7 +356,7 @@ export interface Item {
   metadata: ItemMetadata;
   order: number[];
   parent?: string | null;
-  state?: null | State;
+  state?: State | null;
   title: string;
 }
 
@@ -366,7 +366,7 @@ export interface Entry {
 }
 
 export interface RetryAdviceResponse {
-  after?: null | RetryAfterResponse;
+  after?: RetryAfterResponse | null;
   retryable: boolean;
 }
 
@@ -375,7 +375,7 @@ export interface ErrorResponse {
   fieldProblems: FieldProblemResponse[];
   message: string;
   providerCode?: string | null;
-  retry?: null | RetryAdviceResponse;
+  retry?: RetryAdviceResponse | null;
 }
 
 export interface ExpectedFingerprintRequest {
@@ -640,7 +640,7 @@ export interface ProposedWrite {
   fields: FieldValue[];
   interpretation: string;
   itemKey: string;
-  mutation?: null | MutationContract;
+  mutation?: MutationContract | null;
   operation: Operation;
   progressCounters?: ProgressCounter[];
   references: string[];
@@ -657,7 +657,7 @@ export interface Profile {
   identityNamespaces?: string[];
   lookupNamespaces: string[];
   maximumWrites: number;
-  mutation?: null | MutationContract;
+  mutation?: MutationContract | null;
 }
 
 export interface ProviderMaintainerSnapshot {
@@ -685,7 +685,7 @@ export interface ProviderReleaseInspectionResponse {
   homepageUrl?: string | null;
   indexDigest: string;
   license?: string | null;
-  maintainer?: null | ProviderMaintainerSnapshot;
+  maintainer?: ProviderMaintainerSnapshot | null;
   manifestDigest?: string | null;
   metadataDigest?: string | null;
   name?: string | null;
@@ -819,11 +819,11 @@ export interface WriteDetail {
 }
 
 export interface RunDetail {
-  coverage?: null | PlanCoverage;
+  coverage?: PlanCoverage | null;
   impact: ReviewImpact;
   mappingRevision?: string | null;
   nextWriteCursor?: string | null;
-  request?: null | PreviewRequest;
+  request?: PreviewRequest | null;
   run: Run;
   writes: WriteDetail[];
 }
@@ -1142,8 +1142,8 @@ export const getGetSourceDiscoveryUrl = (connectionId: string) => {
 export const getSourceDiscovery = async (
   connectionId: string,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<null | ConnectionDiscovery> => {
-  return generatedFetch<null | ConnectionDiscovery>(getGetSourceDiscoveryUrl(connectionId), {
+): Promise<ConnectionDiscovery | null> => {
+  return generatedFetch<ConnectionDiscovery | null>(getGetSourceDiscoveryUrl(connectionId), {
     ...options,
     method: "GET",
   });
@@ -1885,8 +1885,8 @@ export const getLatestScanUrl = (sourceId: string) => {
 export const latestScan = async (
   sourceId: string,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<null | Scan> => {
-  return generatedFetch<null | Scan>(getLatestScanUrl(sourceId), {
+): Promise<Scan | null> => {
+  return generatedFetch<Scan | null>(getLatestScanUrl(sourceId), {
     ...options,
     method: "GET",
   });
