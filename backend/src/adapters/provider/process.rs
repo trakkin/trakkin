@@ -2,7 +2,7 @@ use std::{path::Path, process::Stdio, time::Duration};
 
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
-    process::{Child, Command},
+    process::Child,
     task::JoinHandle,
     time::timeout,
 };
@@ -313,7 +313,7 @@ async fn initialize_child(
 }
 
 fn spawn_child(executable: &Path, working_directory: &Path) -> Result<Child, AdapterProcessError> {
-    Ok(Command::new(std::path::absolute(executable)?)
+    Ok(super::sandbox::command(executable)?
         .current_dir(working_directory)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -459,7 +459,7 @@ mod tests {
     #[tokio::test]
     #[cfg(unix)]
     async fn forced_retirement_kills_and_reaps_the_direct_child() {
-        let mut child = Command::new("/bin/sh")
+        let mut child = tokio::process::Command::new("/bin/sh")
             .args(["-c", "read line"])
             .stdin(Stdio::piped())
             .kill_on_drop(true)

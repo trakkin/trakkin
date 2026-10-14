@@ -2,6 +2,7 @@ mod diagnostics;
 mod error;
 pub mod library;
 mod process;
+mod sandbox;
 mod session;
 mod transport;
 
