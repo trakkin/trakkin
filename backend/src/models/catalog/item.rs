@@ -7,13 +7,14 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::models::value::ScalarValue;
+use crate::models::{providers::ProviderDeployment, value::ScalarValue};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SourceTarget {
     pub id: Uuid,
     pub connection: Uuid,
     pub provider: String,
+    pub deployment: ProviderDeployment,
     pub namespace: String,
     pub key: String,
     pub revision: i64,

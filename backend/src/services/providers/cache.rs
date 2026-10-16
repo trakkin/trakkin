@@ -126,6 +126,9 @@ WHERE p.provider_id = $1
             "SELECT EXISTS(
     SELECT 1 FROM providers p
     JOIN provider_sources s ON s.id = p.source_id
+    JOIN
+        provider_deployments d
+        ON d.provider_id = p.provider_id AND d.artifact_id = p.artifact_id
     WHERE
         p.provider_id = $1
         AND p.artifact_id = $2

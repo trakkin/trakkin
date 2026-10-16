@@ -405,6 +405,34 @@ fn parse_connection_status(status: &str) -> Result<ConnectionStatus, ConnectionP
     }
 }
 
+pub(crate) async fn require_deployment(
+    transaction: &mut Transaction<'_, Postgres>,
+    connection: Uuid,
+    expected: Option<crate::models::providers::ProviderDeployment>,
+) -> Result<(), ConnectionPersistenceError> {
+    let deployment = sqlx::query_as(
+        "SELECT deployment.artifact_id, deployment.generation
+FROM connections connection
+JOIN
+    provider_deployments deployment
+    ON deployment.provider_id = connection.provider_id
+JOIN providers provider ON provider.provider_id = deployment.provider_id
+JOIN provider_sources source ON source.id = provider.source_id
+WHERE
+    connection.id = $1
+    AND source.revoked_at IS NULL
+FOR SHARE OF deployment, source
+",
+    )
+    .bind(connection)
+    .fetch_optional(&mut **transaction)
+    .await?;
+    if deployment != expected {
+        return Err(ConnectionPersistenceError::ProviderDeploymentChanged);
+    }
+    Ok(())
+}
+
 async fn lock_connection(
     transaction: &mut Transaction<'_, Postgres>,
     id: Uuid,

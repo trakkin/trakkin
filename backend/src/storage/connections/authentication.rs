@@ -30,6 +30,12 @@ impl PostgresConnectionRepository {
         }
         let status = command.step.state.name();
         let mut transaction = self.pool.begin().await?;
+        super::require_deployment(
+            &mut transaction,
+            command.connection_id,
+            command.expected_deployment,
+        )
+        .await?;
         lock_connection(&mut transaction, command.connection_id).await?;
         let result = sqlx::query(
             "INSERT INTO authentication_sessions (
@@ -92,6 +98,12 @@ WHERE id = $1
         command: MarkAuthenticationCancelled,
     ) -> Result<(), ConnectionPersistenceError> {
         let mut transaction = self.pool.begin().await?;
+        super::require_deployment(
+            &mut transaction,
+            command.connection_id,
+            Some(command.expected_deployment),
+        )
+        .await?;
         lock_connection(&mut transaction, command.connection_id).await?;
         let result = sqlx::query(
             "UPDATE authentication_sessions

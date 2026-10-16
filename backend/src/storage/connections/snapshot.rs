@@ -29,6 +29,12 @@ impl PostgresConnectionRepository {
     ) -> Result<(), ConnectionPersistenceError> {
         validate_snapshot(&command)?;
         let mut transaction = self.pool.begin().await?;
+        super::require_deployment(
+            &mut transaction,
+            command.connection_id,
+            command.expected_deployment,
+        )
+        .await?;
         lock_connection(&mut transaction, command.connection_id).await?;
         if let Some(discovery_id) = command.discovery_id {
             let discovery: Option<Uuid> = sqlx::query_scalar(

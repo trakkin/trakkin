@@ -54,6 +54,10 @@ impl AdapterSession for AdapterProcess {
         self.process.identity()
     }
 
+    fn installation_id(&self) -> Option<uuid::Uuid> {
+        Some(self.process.artifact_id())
+    }
+
     async fn health(&mut self) -> Result<Health, Self::Error> {
         self.process
             .client()

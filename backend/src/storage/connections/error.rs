@@ -7,6 +7,8 @@ use crate::{
 
 #[derive(Debug, Error)]
 pub enum ConnectionPersistenceError {
+    #[error("provider changed during the connection operation")]
+    ProviderDeploymentChanged,
     #[error("source discovery no longer owns publication")]
     DiscoveryOwnershipLost,
     #[error("connection does not exist")]
@@ -61,6 +63,10 @@ impl From<ConnectionConfigurationError> for ConnectionPersistenceError {
 impl IntoApplicationError for ConnectionPersistenceError {
     fn into_application_error(self) -> ApplicationError {
         match self {
+            Self::ProviderDeploymentChanged => ApplicationError::new(
+                ApplicationErrorCode::ProviderConflict,
+                "provider changed during the connection operation",
+            ),
             Self::DiscoveryOwnershipLost => ApplicationError::new(
                 ApplicationErrorCode::DiscoveryNotFound,
                 "source discovery was not found",

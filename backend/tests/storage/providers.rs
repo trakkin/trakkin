@@ -15,9 +15,18 @@ use trakkin::{
         ChangeProviderSourceTrust, ProviderLaunchResolver, ProviderRegistryApi, RemoveProvider,
         RemoveProviderSource,
     },
-    services::providers::{PostgresProviderRegistry, ProbedProviderRegistry},
-    storage::database::DatabaseRuntime,
+    services::{
+        connections::{MarkAuthenticationCancelled, SaveAuthenticationStep},
+        providers::{PostgresProviderRegistry, ProbedProviderRegistry},
+    },
+    storage::{
+        connections::{
+            ConnectionMasterKey, ConnectionPersistenceError, PostgresConnectionRepository,
+        },
+        database::DatabaseRuntime,
+    },
 };
+use trakkin_provider_sdk::control::model::{AuthenticationProgress, AuthenticationState};
 use uuid::Uuid;
 
 const COMMUNITY_SOURCE_ID: Uuid = Uuid::from_u128(1);
@@ -29,6 +38,155 @@ struct SeedProvider<'a> {
     source_id: Uuid,
     version: &'a str,
     binary: &'a [u8],
+}
+
+#[tokio::test]
+async fn active_oci_deployment_fences_authentication() {
+    let directory = tempdir().unwrap();
+    let database = DatabaseRuntime::start(directory.path()).await.unwrap();
+    let provider_id = qualified(COMMUNITY_SOURCE_ID, "dev.trakkin.fixture");
+    seed_source(&database.pool(), COMMUNITY_SOURCE_ID).await;
+    seed_provider(
+        &database.pool(),
+        &directory.path().join("providers"),
+        SeedProvider {
+            artifact_id: Uuid::from_u128(111),
+            provider_id: &provider_id,
+            metadata_provider_id: "dev.trakkin.fixture",
+            source_id: COMMUNITY_SOURCE_ID,
+            version: "0.0.0",
+            binary: b"fixture-provider",
+        },
+    )
+    .await;
+    let connection_id = Uuid::from_u128(112);
+    sqlx::query(
+        "INSERT INTO connections (
+    id, provider_id, display_name, status, created_at, updated_at
+) VALUES (
+    $1,
+    $2,
+    'Trusted connection',
+    'ready',
+    clock_timestamp(),
+    clock_timestamp()
+)
+",
+    )
+    .bind(connection_id)
+    .bind(&provider_id)
+    .execute(&database.pool())
+    .await
+    .unwrap();
+    let first = ProcessSessionRegistry::<()>::for_scope(database.pool());
+    let independent = ProcessSessionRegistry::<()>::for_scope(database.pool());
+    assert!(
+        first
+            .active_deployment(&provider_id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        independent
+            .active_deployment(&provider_id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    let status: String = sqlx::query_scalar(
+        "SELECT status FROM connections WHERE id = $1
+",
+    )
+    .bind(connection_id)
+    .fetch_one(&database.pool())
+    .await
+    .unwrap();
+    assert_eq!(status, "ready");
+    assert_eq!(provider_count(&database.pool(), &provider_id).await, 1);
+    let deployment = first
+        .active_deployment(&provider_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let connections =
+        PostgresConnectionRepository::new(database.pool(), ConnectionMasterKey::new([7; 32]));
+    let mut step = SaveAuthenticationStep {
+        expected_deployment: Some(deployment),
+        authentication_id: Uuid::new_v4(),
+        connection_id,
+        method: "fixture/device".into(),
+        step: AuthenticationProgress {
+            authentication_id: "provider-authentication".into(),
+            state: AuthenticationState::Waiting {
+                prompt: None,
+                retry_after: None,
+            },
+        },
+        expires_at: timestamp(10),
+        updated_at: timestamp(1),
+    };
+    connections
+        .save_authentication_step(step.clone())
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE provider_deployments SET generation = generation + 1
+WHERE provider_id = $1\n",
+    )
+    .bind(&provider_id)
+    .execute(&database.pool())
+    .await
+    .unwrap();
+    step.step.state = AuthenticationState::Completed { accounts: vec![] };
+    assert!(matches!(
+        connections.save_authentication_step(step.clone()).await,
+        Err(ConnectionPersistenceError::ProviderDeploymentChanged)
+    ));
+    assert!(matches!(
+        connections
+            .mark_authentication_cancelled(MarkAuthenticationCancelled {
+                authentication_id: step.authentication_id,
+                connection_id,
+                expected_deployment: deployment,
+                cancelled_at: timestamp(2),
+            })
+            .await,
+        Err(ConnectionPersistenceError::ProviderDeploymentChanged)
+    ));
+    assert!(
+        connections
+            .load_connection(connection_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .secrets
+            .is_empty()
+    );
+    assert!(
+        connections
+            .load_authentication_session(step.authentication_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .active
+    );
+    first.stop_dispatch();
+    assert!(
+        !first
+            .active_deployment(&provider_id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        independent
+            .active_deployment(&provider_id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    database.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -77,7 +235,13 @@ async fn revoked_sources_fence_runtime_instances_without_removing_installed_data
     let management = ProbedProviderRegistry::new(registry.clone());
     let first = ProcessSessionRegistry::<()>::for_scope(database.pool());
     let independent = ProcessSessionRegistry::<()>::for_scope(database.pool());
-    assert!(first.provider_active(&provider_id).await.unwrap());
+    assert!(
+        first
+            .active_deployment(&provider_id)
+            .await
+            .unwrap()
+            .is_some()
+    );
     let source = management
         .change_provider_source_trust(ChangeProviderSourceTrust {
             source_id: COMMUNITY_SOURCE_ID,
@@ -87,8 +251,20 @@ async fn revoked_sources_fence_runtime_instances_without_removing_installed_data
         .await
         .unwrap();
     assert_eq!(source.revoked_at, Some(timestamp(2)));
-    assert!(!first.provider_active(&provider_id).await.unwrap());
-    assert!(!independent.provider_active(&provider_id).await.unwrap());
+    assert!(
+        !first
+            .active_deployment(&provider_id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        !independent
+            .active_deployment(&provider_id)
+            .await
+            .unwrap()
+            .is_some()
+    );
     assert_eq!(provider_count(&database.pool(), &provider_id).await, 1);
     assert!(
         artifact_directory(&directory.path().join("providers"), Uuid::from_u128(121))
@@ -153,8 +329,20 @@ async fn revoked_sources_fence_runtime_instances_without_removing_installed_data
         .await
         .unwrap();
     assert!(source.revoked_at.is_none());
-    assert!(first.provider_active(&provider_id).await.unwrap());
-    assert!(independent.provider_active(&provider_id).await.unwrap());
+    assert!(
+        first
+            .active_deployment(&provider_id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        independent
+            .active_deployment(&provider_id)
+            .await
+            .unwrap()
+            .is_some()
+    );
     database.shutdown().await.unwrap();
 }
 

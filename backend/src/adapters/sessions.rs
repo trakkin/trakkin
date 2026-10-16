@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::{
     adapters::contract::{AdapterRetirement, AdapterSession},
     error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
+    models::providers::ProviderDeployment,
 };
 
 const MAXIMUM_CONCURRENT_RETIREMENTS: usize = 4;
@@ -39,12 +40,15 @@ pub(crate) struct ConnectionRead<'a, S> {
 }
 
 struct ReadySession<S> {
+    provider: String,
+    deployment: ProviderDeployment,
     retirement: DropGuard,
     session: S,
 }
 
 pub(crate) struct AuthenticationSession<S> {
     pub id: Uuid,
+    pub deployment: ProviderDeployment,
     pub expires_at: OffsetDateTime,
     pub session: S,
 }
@@ -52,6 +56,7 @@ pub(crate) struct AuthenticationSession<S> {
 pub(crate) struct AuthenticationBinding {
     pub id: Uuid,
     pub provider_id: String,
+    pub deployment: ProviderDeployment,
     pub expires_at: OffsetDateTime,
 }
 
@@ -65,7 +70,7 @@ pub(crate) struct ConnectionTransition<'a, S> {
 pub(crate) enum SessionAdmissionError {
     #[error("connection is unavailable")]
     Unavailable,
-    #[error("connection changed")]
+    #[error("provider deployment changed")]
     Changed,
 }
 
@@ -169,36 +174,42 @@ impl<S> ProcessSessionRegistry<S> {
         })
     }
 
-    pub async fn provider_active(&self, provider: &str) -> Result<bool, sqlx::Error> {
+    pub async fn active_deployment(
+        &self,
+        provider: &str,
+    ) -> Result<Option<ProviderDeployment>, sqlx::Error> {
         if self.shutdown.is_cancelled() {
-            return Ok(false);
+            return Ok(None);
         }
         let Some(pool) = &self.pool else {
-            return Ok(false);
+            return Ok(None);
         };
-        let active: bool = sqlx::query_scalar(
-            "SELECT EXISTS(
-    SELECT 1
-    FROM providers provider
-    JOIN provider_sources source ON source.id = provider.source_id
-    WHERE
-        provider.provider_id = $1
-        AND source.revoked_at IS NULL
-)
+        let deployment = sqlx::query_as(
+            "SELECT deployment.artifact_id, deployment.generation
+FROM providers provider
+JOIN
+    provider_deployments deployment
+    ON deployment.provider_id = provider.provider_id
+JOIN provider_sources source ON source.id = provider.source_id
+WHERE
+    provider.provider_id = $1
+    AND source.revoked_at IS NULL
 ",
         )
         .bind(provider)
-        .fetch_one(pool)
+        .fetch_optional(pool)
         .await?;
-        Ok(active && !self.shutdown.is_cancelled())
+        Ok(deployment.filter(|_| !self.shutdown.is_cancelled()))
     }
 
-    pub(crate) async fn require_provider(
+    pub(crate) async fn require_deployment(
         &self,
         provider: &str,
+        expected: ProviderDeployment,
     ) -> Result<(), SessionAdmissionError> {
-        match tokio::time::timeout(ADMISSION_TIMEOUT, self.provider_active(provider)).await {
-            Ok(Ok(true)) => Ok(()),
+        match tokio::time::timeout(ADMISSION_TIMEOUT, self.active_deployment(provider)).await {
+            Ok(Ok(Some(current))) if current == expected => Ok(()),
+            Ok(Ok(Some(_))) => Err(SessionAdmissionError::Changed),
             _ => Err(SessionAdmissionError::Unavailable),
         }
     }
@@ -206,6 +217,8 @@ impl<S> ProcessSessionRegistry<S> {
     fn installed<R>(
         &self,
         connection: Uuid,
+        provider: &str,
+        deployment: ProviderDeployment,
         borrow: impl FnOnce(&S) -> R,
     ) -> Result<(R, CancellationToken), SessionAdmissionError> {
         let state = self.state();
@@ -216,6 +229,9 @@ impl<S> ProcessSessionRegistry<S> {
             .ready
             .get(&connection)
             .ok_or(SessionAdmissionError::Unavailable)?;
+        if session.provider != provider || session.deployment != deployment {
+            return Err(SessionAdmissionError::Changed);
+        }
         Ok((borrow(&session.session), session.retirement.token().clone()))
     }
 
@@ -253,12 +269,14 @@ SELECT EXISTS(
     JOIN connections c ON c.id = s.connection_id
     JOIN providers p ON p.provider_id = c.provider_id
     JOIN provider_sources origin ON origin.id = p.source_id
+    JOIN provider_deployments d ON d.provider_id = p.provider_id
     WHERE
         s.id = $1 AND s.connection_id = $2
         AND s.provider_key_namespace = $3 AND s.provider_key_value = $4
         AND s.included AND s.removed_at IS NULL AND s.availability = 'available'
         AND c.status = 'ready'
         AND c.provider_id = $5 AND c.execution_revision = $6
+        AND p.artifact_id = $7 AND d.artifact_id = $7 AND d.generation = $8
         AND origin.revoked_at IS NULL
 )
 "#,
@@ -269,11 +287,16 @@ SELECT EXISTS(
         .bind(&target.key)
         .bind(&target.provider)
         .bind(target.revision)
+        .bind(target.deployment.artifact_id)
+        .bind(target.deployment.generation)
         .fetch_one(pool);
         match tokio::time::timeout(ADMISSION_TIMEOUT, admitted).await {
-            Ok(Ok(true)) if target.connection == self.connection => {
-                self.registry.installed(self.connection, borrow)
-            }
+            Ok(Ok(true)) if target.connection == self.connection => self.registry.installed(
+                self.connection,
+                &target.provider,
+                target.deployment,
+                borrow,
+            ),
             Ok(Ok(_)) => Err(SessionAdmissionError::Changed),
             _ => Err(SessionAdmissionError::Unavailable),
         }
@@ -282,15 +305,24 @@ SELECT EXISTS(
     pub(crate) async fn ready<R>(
         &self,
         provider: &str,
+        deployment: ProviderDeployment,
         borrow: impl FnOnce(&S) -> R,
     ) -> Result<(R, CancellationToken), SessionAdmissionError> {
-        self.registry.require_provider(provider).await?;
-        self.registry.installed(self.connection, borrow)
+        self.registry
+            .require_deployment(provider, deployment)
+            .await?;
+        self.registry
+            .installed(self.connection, provider, deployment, borrow)
     }
 }
 
 impl<S> ConnectionTransition<'_, S> {
-    pub(crate) fn install_ready(&self, session: S) -> Result<(), S> {
+    pub(crate) fn install_ready(
+        &self,
+        provider: String,
+        deployment: ProviderDeployment,
+        session: S,
+    ) -> Result<(), S> {
         let mut state = self.registry.state();
         if self.registry.shutdown.is_cancelled() {
             return Err(session);
@@ -299,6 +331,8 @@ impl<S> ConnectionTransition<'_, S> {
             return Err(session);
         };
         slot.insert(ReadySession {
+            provider,
+            deployment,
             retirement: self.registry.shutdown.child_token().drop_guard(),
             session,
         });
@@ -356,6 +390,7 @@ impl<S: AdapterSession> ConnectionTransition<'_, S> {
             .map(|auth| AuthenticationBinding {
                 id: auth.id,
                 provider_id: auth.session.identity().provider_id.clone(),
+                deployment: auth.deployment,
                 expires_at: auth.expires_at,
             })
     }
@@ -454,29 +489,69 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn ready_session_is_fenced_by_retirement() {
+    async fn ready_session_is_fenced_by_deployment_generation_and_retirement() {
         let sessions = ProcessSessionRegistry::default();
         let id = Uuid::from_u128(1);
+        let deployment = ProviderDeployment {
+            artifact_id: Uuid::from_u128(2),
+            generation: 1,
+        };
         let transition = sessions.transition(id).await.unwrap();
-        assert_eq!(transition.install_ready(1), Ok(()));
-        assert_eq!(transition.install_ready(2), Err(2));
-        let (value, retired) = sessions.installed(id, |ready| *ready).unwrap();
+        assert_eq!(
+            transition.install_ready("fixture".into(), deployment, 1),
+            Ok(())
+        );
+        assert_eq!(
+            transition.install_ready("fixture".into(), deployment, 2),
+            Err(2)
+        );
+        let (value, retired) = sessions
+            .installed(id, "fixture", deployment, |ready| *ready)
+            .unwrap();
         assert_eq!(value, 1);
+        assert!(matches!(
+            sessions.installed(id, "other", deployment, |_| ()),
+            Err(SessionAdmissionError::Changed)
+        ));
+        let reactivated = ProviderDeployment {
+            generation: 3,
+            ..deployment
+        };
+        assert!(matches!(
+            sessions.installed(id, "fixture", reactivated, |_| ()),
+            Err(SessionAdmissionError::Changed)
+        ));
         assert!(!retired.is_cancelled());
         drop(sessions.state().ready.remove(&id));
         assert!(retired.is_cancelled());
-        assert_eq!(transition.install_ready(2), Ok(()));
-        let (replacement, replacement_retired) = sessions.installed(id, |ready| *ready).unwrap();
+        assert_eq!(
+            transition.install_ready("fixture".into(), deployment, 2),
+            Ok(())
+        );
+        let (replacement, replacement_retired) = sessions
+            .installed(id, "fixture", deployment, |ready| *ready)
+            .unwrap();
         assert_eq!(replacement, 2);
         assert!(retired.is_cancelled());
         assert!(!replacement_retired.is_cancelled());
+        drop(sessions.state().ready.remove(&id));
+        assert_eq!(
+            transition.install_ready("fixture".into(), reactivated, 3),
+            Ok(())
+        );
+        let (_, retired) = sessions
+            .installed(id, "fixture", reactivated, |_| ())
+            .unwrap();
         sessions.stop_dispatch();
-        assert!(replacement_retired.is_cancelled());
+        assert!(retired.is_cancelled());
         assert!(matches!(
-            sessions.installed(id, |_| ()),
+            sessions.installed(id, "fixture", reactivated, |_| ()),
             Err(SessionAdmissionError::Unavailable)
         ));
-        assert_eq!(transition.install_ready(4), Err(4));
+        assert_eq!(
+            transition.install_ready("fixture".into(), reactivated, 4),
+            Err(4)
+        );
     }
 
     #[tokio::test]
@@ -485,11 +560,18 @@ mod tests {
         let connection = Uuid::from_u128(1);
         let active = Uuid::from_u128(2);
         let stale = Uuid::from_u128(3);
+        let deployment = ProviderDeployment {
+            artifact_id: Uuid::from_u128(4),
+            generation: 1,
+        };
         let transition = sessions.transition(connection).await.unwrap();
-        transition.install_ready("ready").unwrap();
+        transition
+            .install_ready("fixture".into(), deployment, "ready")
+            .unwrap();
         transition
             .install_authentication(AuthenticationSession {
                 id: active,
+                deployment,
                 expires_at: OffsetDateTime::now_utc(),
                 session: "auth",
             })
@@ -500,7 +582,7 @@ mod tests {
         transition.install_authentication(auth).unwrap();
         assert_eq!(
             sessions
-                .installed(connection, |session| *session)
+                .installed(connection, "fixture", deployment, |session| *session)
                 .unwrap()
                 .0,
             "ready"

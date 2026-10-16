@@ -47,6 +47,30 @@ CREATE TABLE providers (
     installed_at TIMESTAMPTZ NOT NULL
 );
 
+CREATE TABLE provider_deployments (
+    provider_id TEXT PRIMARY KEY,
+    artifact_id UUID NOT NULL,
+    generation BIGINT NOT NULL DEFAULT 1 CHECK (generation > 0),
+    activated_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp
+);
+
+CREATE FUNCTION activate_provider_deployment() RETURNS TRIGGER
+LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO provider_deployments (provider_id, artifact_id)
+    VALUES (NEW.provider_id, NEW.artifact_id)
+    ON CONFLICT (provider_id) DO UPDATE SET
+        artifact_id = excluded.artifact_id,
+        generation = provider_deployments.generation + 1,
+        activated_at = CURRENT_TIMESTAMP;
+    RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER provider_deployment_activation
+BEFORE INSERT ON providers
+FOR EACH ROW EXECUTE FUNCTION activate_provider_deployment();
+
 CREATE TABLE connections (
     id UUID PRIMARY KEY,
     provider_id TEXT NOT NULL CHECK (provider_id <> ''),

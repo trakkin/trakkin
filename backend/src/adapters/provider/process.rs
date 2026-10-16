@@ -28,6 +28,7 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 const MAXIMUM_PROVIDER_LOG_LINE_BYTES: usize = 64 * 1024;
 
 pub(super) struct ProviderProcess {
+    artifact_id: uuid::Uuid,
     session: Option<Session>,
     child: Child,
     control: ControlClient<ProviderChannel>,
@@ -113,6 +114,7 @@ impl ProviderProcess {
             }
         };
         Ok(Self {
+            artifact_id: target.artifact_id,
             session: Some(session),
             child,
             control,
@@ -130,6 +132,10 @@ impl ProviderProcess {
 
     pub(super) fn identity(&self) -> &AdapterIdentity {
         &self.identity
+    }
+
+    pub(super) fn artifact_id(&self) -> uuid::Uuid {
+        self.artifact_id
     }
 
     pub(super) fn client(&mut self) -> &mut ControlClient<ProviderChannel> {

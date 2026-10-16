@@ -13,7 +13,10 @@ use uuid::Uuid;
 
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
-    models::catalog::{Item, SourceTarget},
+    models::{
+        catalog::{Item, SourceTarget},
+        providers::ProviderDeployment,
+    },
 };
 use observations::{ScanStamp, record_items};
 
@@ -68,6 +71,8 @@ struct TargetRow {
     id: Uuid,
     connection: Uuid,
     provider: String,
+    #[sqlx(flatten)]
+    deployment: ProviderDeployment,
     namespace: String,
     key: String,
     revision: i64,
@@ -96,6 +101,7 @@ impl From<TargetRow> for SourceTarget {
             id: row.id,
             connection: row.connection,
             provider: row.provider,
+            deployment: row.deployment,
             namespace: row.namespace,
             key: row.key,
             revision: row.revision,
@@ -129,10 +135,11 @@ SELECT EXISTS(
             r#"
 SELECT
     s.id, c.id AS connection, c.provider_id AS provider,
-    s.provider_key_namespace AS namespace,
+    d.artifact_id, d.generation, s.provider_key_namespace AS namespace,
     s.provider_key_value AS key, c.execution_revision AS revision
 FROM sources s
 JOIN connections c ON c.id = s.connection_id
+JOIN provider_deployments d ON d.provider_id = c.provider_id
 WHERE
     s.id = $1
     AND s.included AND s.removed_at IS NULL
@@ -480,23 +487,28 @@ pub(crate) async fn check_target(
 SELECT s.id
 FROM sources s
 JOIN connections c ON c.id = s.connection_id
+JOIN provider_deployments d ON d.provider_id = c.provider_id
 WHERE
     s.id = $1
     AND s.provider_key_namespace = $2
     AND s.provider_key_value = $3
     AND c.execution_revision = $4
+    AND d.generation = $5
+    AND d.artifact_id = $6
     AND s.included AND s.removed_at IS NULL
     AND s.availability = 'available'
     AND c.status = 'ready'
 FOR NO KEY
 UPDATE OF s
-FOR SHARE OF c
+FOR SHARE OF c, d
 "#,
     )
     .bind(target.id)
     .bind(&target.namespace)
     .bind(&target.key)
     .bind(target.revision)
+    .bind(target.deployment.generation)
+    .bind(target.deployment.artifact_id)
     .fetch_optional(tx)
     .await?
     .ok_or(Error::Changed)?;

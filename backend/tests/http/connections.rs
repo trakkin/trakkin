@@ -111,6 +111,7 @@ async fn authentication_tracks_lifecycle_without_persisting_its_prompt() {
         PostgresConnectionRepository::new(database.pool(), ConnectionMasterKey::new([7; 32]));
     let authentication_id = uuid::Uuid::new_v4();
     let mut command = SaveAuthenticationStep {
+        expected_deployment: None,
         authentication_id,
         connection_id: CONNECTION_ID,
         method: "fixture/device".into(),
@@ -238,6 +239,7 @@ async fn discovery_preserves_source_choices_and_leaves_new_sources_unselected() 
     };
     let mut snapshot = PublishConnectionSnapshot {
         connection_id: CONNECTION_ID,
+        expected_deployment: None,
         discovery_id: None,
         opened: OpenConnectionResult {
             accounts: vec![AccountSnapshot {

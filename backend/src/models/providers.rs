@@ -25,6 +25,12 @@ pub struct ProviderIdentityError;
 pub type ProviderFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, ProviderLaunchError>> + Send + 'a>>;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, sqlx::FromRow)]
+pub struct ProviderDeployment {
+    pub artifact_id: Uuid,
+    pub generation: i64,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProviderLaunchTarget {
     pub provider_id: String,

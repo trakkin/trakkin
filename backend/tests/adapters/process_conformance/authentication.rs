@@ -126,15 +126,15 @@ pub(super) async fn exercise_authentication_admission() {
     );
 
     let mut blocker = pool.begin().await.unwrap();
-    sqlx::query("LOCK TABLE provider_sources IN ACCESS EXCLUSIVE MODE\n")
+    sqlx::query("LOCK TABLE provider_deployments IN ACCESS EXCLUSIVE MODE\n")
         .execute(&mut *blocker)
         .await
         .unwrap();
     tokio::select! {
         result = coordinator.cancel_connection_authentication(cancel.clone()) => {
-            panic!("authentication must wait for provider admission: {result:?}");
+            panic!("authentication must wait for deployment admission: {result:?}");
         }
-        _ = wait_for_table_lock(&pool, "provider_sources") => {}
+        _ = wait_for_table_lock(&pool, "provider_deployments") => {}
     }
     assert_eq!(
         sessions.len(),
@@ -187,10 +187,11 @@ pub(super) async fn exercise_authentication_admission() {
         sessions.is_empty(),
         "uncertain authentication must not be reused"
     );
-    coordinator
+    let stale = coordinator
         .start_connection_authentication(start())
         .await
-        .unwrap();
+        .unwrap()
+        .authentication_id;
     assert_eq!(
         coordinator
             .continue_connection_authentication(continue_auth(interrupted, "poll"))
@@ -204,6 +205,24 @@ pub(super) async fn exercise_authentication_admission() {
         1,
         "an old authentication cannot take its replacement"
     );
+    sqlx::query(
+        "UPDATE provider_deployments SET generation = generation + 1
+WHERE provider_id = $1
+",
+    )
+    .bind(&target.provider_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        coordinator
+            .continue_connection_authentication(continue_auth(stale, "poll"))
+            .await
+            .unwrap_err()
+            .code,
+        ApplicationErrorCode::ProviderConflict,
+    );
+    assert!(sessions.is_empty());
 
     let discovery = ConnectionDiscoveryStore::new(pool.clone());
     let worker = DiscoveryWorker::new(
@@ -363,6 +382,11 @@ pub(super) async fn exercise_authentication_admission() {
         id: source,
         connection,
         provider: target.provider_id.clone(),
+        deployment: sessions
+            .active_deployment(&target.provider_id)
+            .await
+            .unwrap()
+            .unwrap(),
         namespace: "fixture".into(),
         key: "library".into(),
         revision: revision().await.unwrap(),

@@ -68,6 +68,8 @@ pub trait AdapterSession {
 
     fn take_session(&mut self) -> trakkin_provider_sdk::control::Session;
 
+    fn installation_id(&self) -> Option<uuid::Uuid>;
+
     async fn health(&mut self) -> Result<model::Health, Self::Error>;
 
     fn connection_schema(

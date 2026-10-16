@@ -19,6 +19,7 @@ use crate::{
         DiscoveredAdapterSources, OpenedAdapterConnection,
     },
     error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
+    models::providers::ProviderDeployment,
 };
 
 pub type ConnectionFuture<'a, T, E> = Pin<Box<dyn Future<Output = Result<T, E>> + Send + 'a>>;
@@ -103,6 +104,7 @@ pub struct ConnectionDirectoryEntry {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PublishConnectionSnapshot {
     pub connection_id: Uuid,
+    pub expected_deployment: Option<ProviderDeployment>,
     pub discovery_id: Option<Uuid>,
     pub opened: OpenedAdapterConnection,
     pub discovered: DiscoveredAdapterSources,
@@ -117,6 +119,7 @@ pub struct MarkConnectionUnavailable {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SaveAuthenticationStep {
+    pub expected_deployment: Option<ProviderDeployment>,
     pub authentication_id: Uuid,
     pub connection_id: Uuid,
     pub method: String,
@@ -139,6 +142,7 @@ pub struct StoredAuthenticationSession {
 pub struct MarkAuthenticationCancelled {
     pub authentication_id: Uuid,
     pub connection_id: Uuid,
+    pub expected_deployment: ProviderDeployment,
     pub cancelled_at: OffsetDateTime,
 }
 

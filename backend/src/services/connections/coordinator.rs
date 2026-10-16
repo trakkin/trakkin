@@ -22,6 +22,7 @@ use crate::{
         },
     },
     error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
+    models::providers::ProviderDeployment,
     storage::connections::{ConnectionPersistenceError, PostgresConnectionRepository},
 };
 
@@ -90,10 +91,14 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
             .await
             .map_err(ConnectionCoordinatorError::Admission)?;
         let stored = self.stored_connection(command.connection_id).await?;
-        self.require_provider(&stored.provider_id).await?;
+        let deployment = self.connection_deployment(&stored.provider_id).await?;
         let ready = if stored.status == ConnectionStatus::Ready {
             match access
-                .ready(&stored.provider_id, AdapterSession::connection_schema)
+                .ready(
+                    &stored.provider_id,
+                    deployment,
+                    AdapterSession::connection_schema,
+                )
                 .await
             {
                 Ok(schema) => Some(schema),
@@ -117,14 +122,15 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
             (schema, Vec::new())
         } else {
             let mut session = self
-                .launch_admitted(&stored.provider_id, command.process_instance_id)
+                .launch_admitted(&stored.provider_id, deployment, command.process_instance_id)
                 .await?;
             self.repository
-                .bind_credentials(session.take_session(), &stored);
+                .bind_credentials(session.take_session(), &stored, deployment);
             let inspection = async {
                 let validation =
                     adapter_response(session.validate_connection(stored.configuration()).await)?;
-                self.require_provider(&stored.provider_id).await?;
+                self.require_deployment(&stored.provider_id, deployment)
+                    .await?;
                 let schema = adapter_response(session.connection_schema().await)?;
                 Ok((schema, validation))
             }
@@ -134,7 +140,8 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
             retirement.map_err(ConnectionCoordinatorError::Adapter)?;
             inspection
         };
-        self.require_provider(&stored.provider_id).await?;
+        self.require_deployment(&stored.provider_id, deployment)
+            .await?;
         Ok(ConnectionInspection {
             description: schema.description,
             authentication_methods: schema.authentication_methods,
@@ -151,19 +158,29 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
         let transition = self.transition(command.connection_id).await?;
         if let Some(auth) = transition.authentication() {
             if auth.expires_at > OffsetDateTime::now_utc() {
-                self.require_provider(&auth.provider_id).await?;
-                return Err(ConnectionCoordinatorError::ConcurrentSession);
+                match self
+                    .sessions
+                    .require_deployment(&auth.provider_id, auth.deployment)
+                    .await
+                {
+                    Ok(()) if auth.expires_at > OffsetDateTime::now_utc() => {
+                        return Err(ConnectionCoordinatorError::ConcurrentSession);
+                    }
+                    Ok(()) | Err(SessionAdmissionError::Changed) => {}
+                    Err(error) => return Err(ConnectionCoordinatorError::Admission(error)),
+                }
             }
             transition
                 .retire_authentication()
                 .await
                 .map_err(ConnectionCoordinatorError::Adapter)?;
         }
-        let (stored, mut session) = self
+        let (stored, deployment, mut session) = self
             .launch_stored(command.connection_id, command.process_instance_id)
             .await?;
         let result = async {
-            self.require_provider(&stored.provider_id).await?;
+            self.require_deployment(&stored.provider_id, deployment)
+                .await?;
             adapter_response(
                 session
                     .start_authentication(StartAdapterAuthentication {
@@ -186,6 +203,7 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
             &transition,
             AuthenticationSession {
                 id: command.authentication_id,
+                deployment,
                 expires_at: command.expires_at,
                 session,
             },
@@ -264,6 +282,7 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
                 .mark_authentication_cancelled(MarkAuthenticationCancelled {
                     authentication_id: auth.id,
                     connection_id: transition.connection,
+                    expected_deployment: auth.deployment,
                     cancelled_at: command.cancelled_at,
                 })
                 .await
@@ -305,7 +324,19 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
             .authentication()
             .filter(|auth| auth.id == stored.authentication_id)
             .ok_or(ConnectionCoordinatorError::AuthenticationSessionUnavailable)?;
-        self.require_provider(&binding.provider_id).await?;
+        if let Err(error) = self
+            .require_deployment(&binding.provider_id, binding.deployment)
+            .await
+        {
+            if matches!(
+                &error,
+                ConnectionCoordinatorError::Admission(SessionAdmissionError::Changed)
+            ) && let Some(auth) = transition.take_authentication(binding.id)
+            {
+                let _ = auth.session.retire().await;
+            }
+            return Err(error);
+        }
         if binding.expires_at.min(stored.expires_at) <= OffsetDateTime::now_utc() {
             return Err(ConnectionCoordinatorError::AuthenticationNotActive);
         }
@@ -355,6 +386,7 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
             let saved = self
                 .repository
                 .save_authentication_step(SaveAuthenticationStep {
+                    expected_deployment: Some(auth.deployment),
                     authentication_id: auth.id,
                     connection_id: transition.connection,
                     method,
@@ -419,14 +451,16 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
                 .map_err(ConnectionCoordinatorError::Adapter)?
                 .is_some();
             auth.map_err(ConnectionCoordinatorError::Adapter)?;
-            let (stored, mut session) = self
+            let (stored, deployment, mut session) = self
                 .launch_stored(connection_id, format!("discovery-{}", command.discovery_id))
                 .await?;
             let prepared = async {
-                self.require_provider(&stored.provider_id).await?;
+                self.require_deployment(&stored.provider_id, deployment)
+                    .await?;
                 let opened =
                     adapter_response(session.open_connection(stored.configuration()).await)?;
-                self.require_provider(&stored.provider_id).await?;
+                self.require_deployment(&stored.provider_id, deployment)
+                    .await?;
                 let discovered = adapter_response(session.discover_sources().await)?;
                 let result = OpenedConnection {
                     connection_id,
@@ -434,10 +468,12 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
                     source_count: discovered.sources.len(),
                     replaced_session,
                 };
-                self.require_provider(&stored.provider_id).await?;
+                self.require_deployment(&stored.provider_id, deployment)
+                    .await?;
                 self.repository
                     .publish_connection_snapshot(PublishConnectionSnapshot {
                         connection_id,
+                        expected_deployment: Some(deployment),
                         discovery_id: Some(command.discovery_id),
                         opened,
                         discovered,
@@ -450,7 +486,9 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
             .await;
             match prepared {
                 Ok(result) => {
-                    if let Err(rejected) = transition.install_ready(session) {
+                    if let Err(rejected) =
+                        transition.install_ready(stored.provider_id, deployment, session)
+                    {
                         let _ = rejected.retire().await;
                         return Err(ConnectionCoordinatorError::ConcurrentSession);
                     }
@@ -505,12 +543,13 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
         Ok(())
     }
 
-    async fn require_provider(
+    async fn require_deployment(
         &self,
         provider: &str,
+        deployment: ProviderDeployment,
     ) -> Result<(), ConnectionCoordinatorError<L::Error>> {
         self.sessions
-            .require_provider(provider)
+            .require_deployment(provider, deployment)
             .await
             .map_err(ConnectionCoordinatorError::Admission)
     }
@@ -519,15 +558,18 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
         &self,
         connection_id: Uuid,
         process_instance_id: String,
-    ) -> Result<(StoredConnection, L::Session), ConnectionCoordinatorError<L::Error>> {
+    ) -> Result<
+        (StoredConnection, ProviderDeployment, L::Session),
+        ConnectionCoordinatorError<L::Error>,
+    > {
         let stored = self.stored_connection(connection_id).await?;
-        self.require_provider(&stored.provider_id).await?;
+        let deployment = self.connection_deployment(&stored.provider_id).await?;
         let mut session = self
-            .launch_admitted(&stored.provider_id, process_instance_id)
+            .launch_admitted(&stored.provider_id, deployment, process_instance_id)
             .await?;
         self.repository
-            .bind_credentials(session.take_session(), &stored);
-        Ok((stored, session))
+            .bind_credentials(session.take_session(), &stored, deployment);
+        Ok((stored, deployment, session))
     }
 
     async fn stored_connection(
@@ -541,9 +583,23 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
             .ok_or(ConnectionCoordinatorError::ConnectionNotFound)
     }
 
+    async fn connection_deployment(
+        &self,
+        provider: &str,
+    ) -> Result<ProviderDeployment, ConnectionCoordinatorError<L::Error>> {
+        self.sessions
+            .active_deployment(provider)
+            .await
+            .map_err(|error| ConnectionCoordinatorError::Repository(error.into()))?
+            .ok_or(ConnectionCoordinatorError::Admission(
+                SessionAdmissionError::Unavailable,
+            ))
+    }
+
     async fn launch_admitted(
         &self,
         provider: &str,
+        deployment: ProviderDeployment,
         process_instance_id: String,
     ) -> Result<L::Session, ConnectionCoordinatorError<L::Error>> {
         let mut session = self
@@ -560,13 +616,18 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
             {
                 return Err(ConnectionCoordinatorError::AdapterIdentityMismatch);
             }
-            self.require_provider(provider).await?;
+            if session.installation_id() != Some(deployment.artifact_id) {
+                return Err(ConnectionCoordinatorError::Admission(
+                    SessionAdmissionError::Changed,
+                ));
+            }
+            self.require_deployment(provider, deployment).await?;
             match session
                 .health()
                 .await
                 .map_err(ConnectionCoordinatorError::Adapter)?
             {
-                Health::Ready => self.require_provider(provider).await,
+                Health::Ready => self.require_deployment(provider, deployment).await,
                 Health::Degraded(failure) | Health::NotReady(failure) => {
                     Err(ConnectionCoordinatorError::AdapterNotReady(failure))
                 }

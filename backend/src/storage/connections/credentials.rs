@@ -5,8 +5,9 @@ use uuid::Uuid;
 
 use super::{
     ConnectionPersistenceError, PostgresConnectionRepository, StoredConnection,
-    apply_secret_patches,
+    apply_secret_patches, require_deployment,
 };
+use crate::models::providers::ProviderDeployment;
 
 enum CredentialReply {
     Unchanged,
@@ -15,9 +16,22 @@ enum CredentialReply {
     Changed(Secrets),
 }
 
+struct Binding {
+    connection: Uuid,
+    deployment: ProviderDeployment,
+}
+
 impl PostgresConnectionRepository {
-    pub(crate) fn bind_credentials(&self, mut session: Session, stored: &StoredConnection) {
-        let connection = stored.connection_id;
+    pub(crate) fn bind_credentials(
+        &self,
+        mut session: Session,
+        stored: &StoredConnection,
+        deployment: ProviderDeployment,
+    ) {
+        let binding = Binding {
+            connection: stored.connection_id,
+            deployment,
+        };
         let mut revision = stored.secret_revision;
         let repository = self.clone();
         let mut changes = self.credential_changes.subscribe();
@@ -35,17 +49,17 @@ impl PostgresConnectionRepository {
                             _ => break,
                         },
                         change = changes.recv() => match change {
-                            Ok((id, next)) if id != connection || next <= revision => continue,
+                            Ok((id, next)) if id != binding.connection || next <= revision => continue,
                             Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => None,
                             Err(broadcast::error::RecvError::Closed) => break,
                         }
                     }
                 };
                 let Ok(reply) = repository
-                    .sync_credentials(connection, revision, update)
+                    .sync_credentials(&binding, revision, update)
                     .await
                 else {
-                    tracing::warn!(connection.id = %connection, "Credential session could not synchronize with storage");
+                    tracing::warn!(connection.id = %binding.connection, "Credential session could not synchronize with storage");
                     break;
                 };
                 let result = match reply {
@@ -75,14 +89,20 @@ impl PostgresConnectionRepository {
 
     async fn sync_credentials(
         &self,
-        connection: Uuid,
+        binding: &Binding,
         known_revision: i64,
         update: Option<CredentialsUpdate>,
     ) -> Result<CredentialReply, ConnectionPersistenceError> {
         let mut transaction = self.pool.begin().await?;
+        require_deployment(
+            &mut transaction,
+            binding.connection,
+            Some(binding.deployment),
+        )
+        .await?;
         let revision: i64 =
             sqlx::query_scalar("SELECT secret_revision FROM connections WHERE id = $1 FOR UPDATE")
-                .bind(connection)
+                .bind(binding.connection)
                 .fetch_optional(&mut *transaction)
                 .await?
                 .ok_or(ConnectionPersistenceError::ConnectionNotFound)?;
@@ -96,13 +116,13 @@ impl PostgresConnectionRepository {
                 let revision = apply_secret_patches(
                     &mut transaction,
                     &self.master_key,
-                    connection,
+                    binding.connection,
                     update.patches,
                     OffsetDateTime::now_utc(),
                 )
                 .await?;
                 transaction.commit().await?;
-                let _ = self.credential_changes.send((connection, revision));
+                let _ = self.credential_changes.send((binding.connection, revision));
                 Ok(CredentialReply::Saved {
                     request: update.request_id,
                     revision,
@@ -113,7 +133,9 @@ impl PostgresConnectionRepository {
                 Ok(CredentialReply::Unchanged)
             }
             update => {
-                let values = self.read_secrets(&mut transaction, connection).await?;
+                let values = self
+                    .read_secrets(&mut transaction, binding.connection)
+                    .await?;
                 transaction.commit().await?;
                 let current = Secrets { revision, values };
                 Ok(match update {
