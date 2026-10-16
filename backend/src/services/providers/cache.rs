@@ -54,20 +54,52 @@ impl PostgresProviderRegistry {
             .await
             .map_err(internal_error)?;
 
-        let rows =
-            sqlx::query_as::<_, (Uuid, String)>("SELECT artifact_id, binary_digest FROM providers")
-                .fetch_all(&self.pool)
-                .await
-                .map_err(internal_error)?;
+        let rows = sqlx::query_as::<_, CachedArtifactRow>(
+            "SELECT artifact_id, provider_id, version, platform, binary_digest, metadata
+FROM providers
+",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(internal_error)?;
         let mut verified_bytes = HashSet::new();
-        for (artifact_id, digest) in rows {
-            if artifact_matches(&self.artifact_directory(artifact_id), &digest)
-                .await
-                .map_err(internal_error)?
+        let mut invalid_providers = Vec::new();
+        for row in rows {
+            let intact = artifact_matches(
+                &self.artifact_directory(row.artifact_id),
+                &row.binary_digest,
+            )
+            .await
+            .map_err(internal_error)?;
+            if intact {
+                verified_bytes.insert(row.artifact_id);
+            }
+            if !intact
+                || self
+                    .parse_artifact_metadata(
+                        &row.provider_id,
+                        &row.version,
+                        &row.platform,
+                        row.metadata,
+                    )
+                    .is_err()
             {
-                verified_bytes.insert(artifact_id);
+                invalid_providers.push(row.provider_id);
             }
         }
+        sqlx::query(
+            "UPDATE providers SET
+    last_update_error = CASE WHEN provider_id = ANY($1) THEN $2 END
+WHERE
+    (provider_id = ANY($1) AND last_update_error IS DISTINCT FROM $2)
+    OR (provider_id <> ALL($1) AND last_update_error = $2)
+",
+        )
+        .bind(&invalid_providers)
+        .bind("Installed artifact is missing or invalid; restore the exact selected release")
+        .execute(&self.pool)
+        .await
+        .map_err(internal_error)?;
 
         let artifacts = self.persistent_root.join("artifacts");
         ensure_plain_directory(&artifacts)
@@ -129,10 +161,19 @@ WHERE p.provider_id = $1
     JOIN
         provider_deployments d
         ON d.provider_id = p.provider_id AND d.artifact_id = p.artifact_id
+    JOIN
+        provider_installation_authorizations a
+        ON a.artifact_id = p.artifact_id AND a.provider_id = p.provider_id
     WHERE
         p.provider_id = $1
         AND p.artifact_id = $2
         AND s.revoked_at IS NULL
+        AND a.index_digest = p.index_digest
+        AND a.manifest_digest = p.manifest_digest
+        AND a.metadata_digest = p.metadata_digest
+        AND a.binary_digest = p.binary_digest
+        AND a.platform = p.platform
+        AND a.metadata = p.metadata
 )",
         )
         .bind(provider_id)
@@ -187,6 +228,19 @@ WHERE p.provider_id = $1
         platform: &str,
         metadata: Value,
     ) -> Result<(), String> {
+        self.parse_artifact_metadata(provider_id, version, platform, metadata)?
+            .compatibility(true)
+            .require_compatible()
+            .map_err(|error| error.message)
+    }
+
+    fn parse_artifact_metadata(
+        &self,
+        provider_id: &str,
+        version: &str,
+        platform: &str,
+        metadata: Value,
+    ) -> Result<ProviderMetadata, String> {
         if platform != self.platform {
             return Err("provider platform does not match this host".to_owned());
         }
@@ -197,10 +251,7 @@ WHERE p.provider_id = $1
         metadata
             .validate(&identity.published_id, &version, platform)
             .map_err(|error| error.message)?;
-        metadata
-            .compatibility(true)
-            .require_compatible()
-            .map_err(|error| error.message)
+        Ok(metadata)
     }
 
     async fn materialize(

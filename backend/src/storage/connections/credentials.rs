@@ -19,6 +19,7 @@ enum CredentialReply {
 struct Binding {
     connection: Uuid,
     deployment: ProviderDeployment,
+    candidate_revision: Option<i64>,
 }
 
 impl PostgresConnectionRepository {
@@ -27,10 +28,12 @@ impl PostgresConnectionRepository {
         mut session: Session,
         stored: &StoredConnection,
         deployment: ProviderDeployment,
+        candidate_revision: Option<i64>,
     ) {
         let binding = Binding {
             connection: stored.connection_id,
             deployment,
+            candidate_revision,
         };
         let mut revision = stored.secret_revision;
         let repository = self.clone();
@@ -100,12 +103,18 @@ impl PostgresConnectionRepository {
             Some(binding.deployment),
         )
         .await?;
-        let revision: i64 =
-            sqlx::query_scalar("SELECT secret_revision FROM connections WHERE id = $1 FOR UPDATE")
-                .bind(binding.connection)
-                .fetch_optional(&mut *transaction)
-                .await?
-                .ok_or(ConnectionPersistenceError::ConnectionNotFound)?;
+        let revision: i64 = sqlx::query_scalar(
+            "SELECT secret_revision FROM connections
+WHERE
+    id = $1
+    AND ($2::BIGINT IS NULL OR (status = 'ready' AND execution_revision = $2))
+FOR UPDATE",
+        )
+        .bind(binding.connection)
+        .bind(binding.candidate_revision)
+        .fetch_optional(&mut *transaction)
+        .await?
+        .ok_or(ConnectionPersistenceError::ConnectionNotFound)?;
         if let Some(update) = &update
             && update.base_revision > revision
         {

@@ -125,7 +125,7 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
                 .launch_admitted(&stored.provider_id, deployment, command.process_instance_id)
                 .await?;
             self.repository
-                .bind_credentials(session.take_session(), &stored, deployment);
+                .bind_credentials(session.take_session(), &stored, deployment, None);
             let inspection = async {
                 let validation =
                     adapter_response(session.validate_connection(stored.configuration()).await)?;
@@ -568,7 +568,7 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
             .launch_admitted(&stored.provider_id, deployment, process_instance_id)
             .await?;
         self.repository
-            .bind_credentials(session.take_session(), &stored, deployment);
+            .bind_credentials(session.take_session(), &stored, deployment, None);
         Ok((stored, deployment, session))
     }
 

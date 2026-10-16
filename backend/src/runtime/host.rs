@@ -146,7 +146,9 @@ impl Host {
         let launcher = AdapterProcessLauncher::new(provider_registry.clone());
         self.queue_connection_recovery(&connection_repository)
             .await?;
-        let providers = Arc::new(ProbedProviderRegistry::new(provider_registry.clone()));
+        let provider_management = ProbedProviderRegistry::new(provider_registry.clone())
+            .with_connections(connection_repository.clone());
+        let providers = Arc::new(provider_management);
         let catalog_store = CatalogStore::new(pool.clone());
         catalog_store.recover().await?;
         let catalog = crate::services::catalog::CatalogService {
@@ -416,9 +418,11 @@ mod tests {
     metadata_digest,
     binary_digest,
     metadata,
-    installed_at
+    installed_at,
+    updated_at
 ) VALUES (
-    $1, $2, $3, '0.0.0', $4, $5, $5, $5, $5, $6, CURRENT_TIMESTAMP
+    $1, $2, $3, '0.0.0', $4, $5, $5, $5, $5, $6,
+    CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 )
 ",
         )
@@ -465,6 +469,34 @@ mod tests {
         .await
         .unwrap();
 
+        assert!(registry.resolve_provider(&provider).await.is_err());
+        sqlx::query(
+            "INSERT INTO provider_installation_authorizations (
+        artifact_id,
+        provider_id,
+        platform,
+        index_digest,
+        manifest_digest,
+        metadata_digest,
+        binary_digest,
+        metadata
+    )
+    SELECT
+        artifact_id,
+        provider_id,
+        platform,
+        index_digest,
+        manifest_digest,
+        metadata_digest,
+        binary_digest,
+        metadata
+    FROM providers
+    WHERE artifact_id = $1",
+        )
+        .bind(artifact)
+        .execute(&pool)
+        .await
+        .unwrap();
         registry.resolve_provider(&provider).await.unwrap();
 
         let [first, unavailable, second, queued, pending] = [1, 2, 3, 4, 5].map(Uuid::from_u128);

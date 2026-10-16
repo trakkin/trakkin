@@ -700,15 +700,23 @@ export interface ProviderReleaseInspectionResponse {
   version: string;
 }
 
+export interface ProviderUpdateResponse {
+  discoveredAt: string;
+  version: string;
+}
+
 export interface ProviderResponse {
+  availableUpdate?: ProviderUpdateResponse | null;
   binaryDigest: string;
   description?: string | null;
   indexDigest: string;
   installedAt: string;
+  lastUpdateError?: string | null;
   name?: string | null;
   platform: string;
   providerId: string;
   sourceId: string;
+  updatedAt: string;
   version: string;
 }
 
@@ -895,6 +903,11 @@ export interface TrustProviderSourceRequest {
 export interface UpdatePolicy {
   policy: PolicyDraft;
   revision: number;
+}
+
+export interface UpdateProviderRequest {
+  indexDigest: string;
+  version: string;
 }
 
 export interface WritesPage {
@@ -1781,6 +1794,37 @@ export const removeProvider = (providerId: string, options?: Parameters<typeof g
   return generatedEmptyFetch<void>(getRemoveProviderUrl(providerId), {
     ...options,
     method: "DELETE",
+  });
+};
+
+export const getUpdateProviderUrl = (providerId: string) => {
+  return `/api/v1/providers/${encodeURIComponent(String(providerId))}/update`;
+};
+
+export const updateProvider = async (
+  providerId: string,
+  updateProviderRequest: UpdateProviderRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ProviderResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<ProviderResponse>(getUpdateProviderUrl(providerId), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(updateProviderRequest),
   });
 };
 

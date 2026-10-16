@@ -44,8 +44,52 @@ CREATE TABLE providers (
         binary_digest ~ '^sha256:[0-9a-f]{64}$'
     ),
     metadata JSONB NOT NULL,
-    installed_at TIMESTAMPTZ NOT NULL
+    available_version TEXT,
+    available_index_digest TEXT CHECK (
+        available_index_digest ~ '^sha256:[0-9a-f]{64}$'
+    ),
+    available_discovered_at TIMESTAMPTZ,
+    last_update_error TEXT,
+    installed_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
+    CHECK (
+        (available_version IS NULL) = (available_discovered_at IS NULL)
+    ),
+    CHECK ((available_version IS NULL) = (available_index_digest IS NULL)),
+    CHECK (
+        available_version IS NULL OR available_index_digest <> index_digest
+    )
 );
+
+CREATE TABLE provider_installation_authorizations (
+    artifact_id UUID PRIMARY KEY,
+    provider_id TEXT NOT NULL,
+    platform TEXT NOT NULL CHECK (platform IN ('linux/amd64', 'linux/arm64')),
+    index_digest TEXT NOT NULL CHECK (index_digest ~ '^sha256:[0-9a-f]{64}$'),
+    manifest_digest TEXT NOT NULL CHECK (
+        manifest_digest ~ '^sha256:[0-9a-f]{64}$'
+    ),
+    metadata_digest TEXT NOT NULL CHECK (
+        metadata_digest ~ '^sha256:[0-9a-f]{64}$'
+    ),
+    binary_digest TEXT NOT NULL CHECK (binary_digest ~ '^sha256:[0-9a-f]{64}$'),
+    metadata JSONB NOT NULL,
+    verified_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp
+);
+
+CREATE FUNCTION retain_provider_installation_authorization() RETURNS TRIGGER
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP='DELETE' OR NEW IS DISTINCT FROM OLD THEN
+        RAISE EXCEPTION 'provider installation authorization is immutable' USING ERRCODE='55000';
+    END IF;
+    RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER provider_installation_authorization_immutable
+BEFORE UPDATE OR DELETE ON provider_installation_authorizations
+FOR EACH ROW EXECUTE FUNCTION retain_provider_installation_authorization();
 
 CREATE TABLE provider_deployments (
     provider_id TEXT PRIMARY KEY,
@@ -57,18 +101,36 @@ CREATE TABLE provider_deployments (
 CREATE FUNCTION activate_provider_deployment() RETURNS TRIGGER
 LANGUAGE plpgsql AS $$
 BEGIN
+    IF TG_OP = 'UPDATE' AND NEW.artifact_id = OLD.artifact_id THEN
+        RETURN NEW;
+    END IF;
+    PERFORM 1 FROM provider_deployments
+    WHERE provider_id = NEW.provider_id FOR UPDATE;
+    IF EXISTS (
+        SELECT 1 FROM connection_discoveries discovery
+        JOIN connections connection ON connection.id=discovery.connection_id
+        WHERE connection.provider_id=NEW.provider_id AND discovery.status IN ('running','cancelling')
+    ) THEN RAISE EXCEPTION 'provider source discovery is active' USING ERRCODE='55000'; END IF;
     INSERT INTO provider_deployments (provider_id, artifact_id)
     VALUES (NEW.provider_id, NEW.artifact_id)
     ON CONFLICT (provider_id) DO UPDATE SET
         artifact_id = excluded.artifact_id,
         generation = provider_deployments.generation + 1,
         activated_at = CURRENT_TIMESTAMP;
+    INSERT INTO connection_discoveries (connection_id,id,status)
+    SELECT connection.id,gen_random_uuid(),'queued'
+    FROM connections connection
+    WHERE connection.provider_id=NEW.provider_id AND connection.status='ready'
+    ON CONFLICT (connection_id) DO UPDATE SET
+        id=EXCLUDED.id,status='queued',cancel_requested=FALSE,error=NULL,
+        created_at=EXCLUDED.created_at,started_at=NULL,finished_at=NULL,request_id=NULL
+    WHERE connection_discoveries.terminal;
     RETURN NEW;
 END
 $$;
 
 CREATE TRIGGER provider_deployment_activation
-BEFORE INSERT ON providers
+BEFORE INSERT OR UPDATE OF artifact_id ON providers
 FOR EACH ROW EXECUTE FUNCTION activate_provider_deployment();
 
 CREATE TABLE connections (

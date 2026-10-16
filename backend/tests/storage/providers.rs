@@ -489,6 +489,18 @@ async fn reconciliation_preserves_selected_releases_and_blocks_missing_or_invali
         qualified(mismatched_source_id, "dev.trakkin.mismatched"),
     ] {
         assert!(registry.resolve_provider(&identity).await.is_err());
+        let error: Option<String> = sqlx::query_scalar(
+            "SELECT last_update_error FROM providers WHERE provider_id = $1
+",
+        )
+        .bind(&identity)
+        .fetch_one(&database.pool())
+        .await
+        .unwrap();
+        assert_eq!(
+            error.as_deref(),
+            Some("Installed artifact is missing or invalid; restore the exact selected release")
+        );
     }
     write_executable(
         &artifact_directory(&persistent_root, missing_artifact_id).join("provider"),
@@ -501,6 +513,15 @@ async fn reconciliation_preserves_selected_releases_and_blocks_missing_or_invali
         .await
         .expect("exact selected bytes restore the same installation");
     assert_eq!(restored.artifact_id, missing_artifact_id);
+    let error: Option<String> = sqlx::query_scalar(
+        "SELECT last_update_error FROM providers WHERE provider_id = $1
+",
+    )
+    .bind(qualified(missing_source_id, "dev.trakkin.missing"))
+    .fetch_one(&database.pool())
+    .await
+    .unwrap();
+    assert!(error.is_none());
     let selected: Vec<(String, Uuid, String)> = sqlx::query_as(
         "SELECT provider_id, artifact_id, binary_digest
 FROM providers
@@ -584,6 +605,22 @@ async fn provider_identity_is_unique_and_one_source_hosts_multiple_providers() {
         },
     )
     .await;
+    sqlx::query(
+        "UPDATE providers
+SET
+    available_version = '1.1.0',
+    available_index_digest
+    = 'sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
+    available_discovered_at = $2
+WHERE provider_id = $1
+",
+    )
+    .bind(&provider_id)
+    .bind(timestamp(3))
+    .execute(&database.pool())
+    .await
+    .expect("manual update is discovered");
+
     let duplicate_source_id = Uuid::from_u128(2);
     seed_source(&database.pool(), duplicate_source_id).await;
     sqlx::query(
@@ -598,12 +635,20 @@ async fn provider_identity_is_unique_and_one_source_hosts_multiple_providers() {
     metadata_digest,
     binary_digest,
     metadata,
-    installed_at
+    available_version,
+    available_index_digest,
+    available_discovered_at,
+    last_update_error,
+    installed_at,
+    updated_at
 )
 SELECT
     $4 AS provider_id, $2 AS artifact_id, $3 AS source_id, version, platform,
     index_digest, manifest_digest, metadata_digest, binary_digest, metadata,
-    installed_at
+    available_version,
+    available_index_digest,
+    available_discovered_at,
+    last_update_error, installed_at, updated_at
 FROM providers WHERE provider_id = $1
 ",
     )
@@ -626,11 +671,20 @@ FROM providers WHERE provider_id = $1
     metadata_digest,
     binary_digest,
     metadata,
-    installed_at
+    available_version,
+    available_index_digest,
+    available_discovered_at,
+    last_update_error,
+    installed_at,
+    updated_at
 ) SELECT
     provider_id, $2 AS artifact_id, source_id, version, platform,
     index_digest, manifest_digest, metadata_digest, binary_digest, metadata,
-    installed_at
+    available_version,
+    available_index_digest,
+    available_discovered_at,
+    last_update_error,
+    installed_at, updated_at
 FROM providers WHERE provider_id = $1
 ",
     )
@@ -653,7 +707,12 @@ FROM providers WHERE provider_id = $1
     metadata_digest,
     binary_digest,
     metadata,
-    installed_at
+    available_version,
+    available_index_digest,
+    available_discovered_at,
+    last_update_error,
+    installed_at,
+    updated_at
 )
 SELECT
     source_id::text || '/dev.trakkin.fixture-copy' AS provider_id,
@@ -665,7 +724,10 @@ SELECT
     jsonb_set(
         metadata, '{id}', to_jsonb('dev.trakkin.fixture-copy'::text)
     ) AS metadata,
-    installed_at
+    available_version,
+    available_index_digest,
+    available_discovered_at,
+    last_update_error, installed_at, updated_at
 FROM providers WHERE provider_id = $1
 ",
     )
@@ -696,7 +758,21 @@ FROM providers WHERE provider_id = $1
         .list_providers()
         .await
         .expect("providers are listed");
-    assert_eq!(providers.len(), 3);
+    let provider = providers.first().expect("installed provider");
+    assert_eq!(
+        provider
+            .available_update
+            .as_ref()
+            .map(|update| update.version.as_str()),
+        Some("1.1.0")
+    );
+    assert_eq!(
+        provider
+            .available_update
+            .as_ref()
+            .map(|update| update.discovered_at),
+        Some(timestamp(3))
+    );
     database.shutdown().await.expect("database shuts down");
 }
 
@@ -785,8 +861,8 @@ async fn seed_provider(pool: &sqlx::PgPool, persistent_root: &Path, seed: SeedPr
         "INSERT INTO providers (
     provider_id, artifact_id, source_id, version, platform, index_digest,
     manifest_digest, metadata_digest, binary_digest, metadata,
-    installed_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+    installed_at, updated_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
 ",
     )
     .bind(seed.provider_id)
@@ -803,6 +879,33 @@ async fn seed_provider(pool: &sqlx::PgPool, persistent_root: &Path, seed: SeedPr
     .execute(pool)
     .await
     .expect("provider is seeded");
+    sqlx::query(
+        "INSERT INTO provider_installation_authorizations (
+        artifact_id,
+        provider_id,
+        platform,
+        index_digest,
+        manifest_digest,
+        metadata_digest,
+        binary_digest,
+        metadata
+    )
+    SELECT
+        artifact_id,
+        provider_id,
+        platform,
+        index_digest,
+        manifest_digest,
+        metadata_digest,
+        binary_digest,
+        metadata
+    FROM providers
+    WHERE artifact_id = $1",
+    )
+    .bind(seed.artifact_id)
+    .execute(pool)
+    .await
+    .unwrap();
 }
 
 async fn seed_source(pool: &sqlx::PgPool, source_id: Uuid) {

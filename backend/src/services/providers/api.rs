@@ -60,7 +60,7 @@ impl ProviderRegistryApi for ProbedProviderRegistry {
     ) -> ProviderApiFuture<'_, ProviderSourceSnapshot> {
         Box::pin(async move {
             let source_id = command.source_id;
-            let result = self.registry.refresh_source(command).await;
+            let result = self.registry.discover_updates(&command).await;
             match &result {
                 Ok(source) => tracing::info!(
                     provider.source.id = %source_id,
@@ -130,6 +130,29 @@ impl ProviderRegistryApi for ProbedProviderRegistry {
                     provider.artifact.id = %artifact_id,
                     error.code = error.code.as_str(),
                     "provider installation failed"
+                ),
+            }
+            result
+        })
+    }
+
+    fn update_provider(&self, command: UpdateProvider) -> ProviderApiFuture<'_, ProviderSnapshot> {
+        Box::pin(async move {
+            let provider_id = command.provider_id.clone();
+            let artifact_id = command.artifact_id;
+            let result = self.update(command).await;
+            match &result {
+                Ok(provider) => tracing::info!(
+                    provider.id = %provider.provider_id,
+                    provider.version = %provider.version,
+                    provider.artifact.id = %artifact_id,
+                    "provider updated"
+                ),
+                Err(error) => tracing::warn!(
+                    provider.id = %provider_id,
+                    provider.artifact.id = %artifact_id,
+                    error.code = error.code.as_str(),
+                    "provider update failed"
                 ),
             }
             result

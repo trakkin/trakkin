@@ -13,14 +13,14 @@ use crate::{
         dto::providers::{
             ChangeProviderSourceTrustRequest, InstallProviderRequest,
             ProviderReleaseInspectionResponse, ProviderResponse, ProviderSourceResponse,
-            TrustProviderSourceRequest,
+            TrustProviderSourceRequest, UpdateProviderRequest,
         },
         error::{ErrorResponse, HttpError},
         state::HttpState,
     },
     models::providers::{
         ChangeProviderSourceTrust, InspectProviderRelease, InstallProvider, RefreshProviderSource,
-        RemoveProvider, RemoveProviderSource, TrustProviderSource,
+        RemoveProvider, RemoveProviderSource, TrustProviderSource, UpdateProvider,
     },
 };
 
@@ -78,6 +78,10 @@ pub(super) fn router() -> Router<HttpState> {
             get(list_providers).post(install_provider),
         )
         .route("/api/v1/providers/{provider_id}", delete(remove_provider))
+        .route(
+            "/api/v1/providers/{provider_id}/update",
+            post(update_provider),
+        )
 }
 
 #[utoipa::path(
@@ -187,7 +191,7 @@ pub(super) async fn change_provider_source_trust(
     post, path = "/api/v1/provider-sources/{source_id}/refresh",
     tag = "providers",
     summary = "Check a registry for releases",
-    description = "Refreshes the release list of a repository.",
+    description = "Refreshes the release list and checks installed providers for updates.",
     params(SourcePath),
     responses(
         (status = 200, description = "The source after the registry check.", body = ProviderSourceResponse),
@@ -250,7 +254,7 @@ pub(super) async fn remove_provider_source(
     tag = "providers",
     summary = "Inspect a provider release",
     description = "Resolves the version tag and checks the release for this host. Review \
-        `compatibility` before passing `indexDigest` to install.",
+        `compatibility` before passing `indexDigest` to install or update.",
     params(ReleasePath),
     responses(
         (
@@ -289,7 +293,7 @@ pub(super) async fn inspect_provider_release(
     description = "Shows the active release of each provider. To see releases that are available but \
         not installed, list provider registries instead.",
     responses(
-        (status = 200, description = "Installed providers.", body = [ProviderResponse]),
+        (status = 200, description = "Installed providers and any known updates.", body = [ProviderResponse]),
         (status = 500, description = "Trakkin could not complete the registry operation.", body = ErrorResponse)
     )
 )]
@@ -354,6 +358,48 @@ pub(super) async fn install_provider(
         StatusCode::CREATED,
         Json(ProviderResponse::from_snapshot(provider)?),
     ))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/providers/{provider_id}/update",
+    tag = "providers",
+    summary = "Replace the active provider release",
+    description = "Inspect the target release first. The digest identifies the exact index to install, \
+        even if the version tag moves.",
+    params(ProviderPath),
+    request_body = UpdateProviderRequest,
+    responses(
+        (status = 200, description = "The provider after activation.", body = ProviderResponse),
+        (status = 400, description = "The release is invalid or older than the installed version.", body = ErrorResponse),
+        (status = 404, description = "The provider is not installed.", body = ErrorResponse),
+        (status = 409, description = "The digest is already active or the deployment changed.", body = ErrorResponse),
+        (status = 500, description = "Trakkin could not complete the registry operation.", body = ErrorResponse),
+        (
+            status = 502,
+            description = "Trakkin could not verify or start the candidate release.",
+            body = ErrorResponse
+        )
+    )
+)]
+pub(super) async fn update_provider(
+    State(state): State<HttpState>,
+    Path(path): Path<ProviderPath>,
+    payload: Result<Json<UpdateProviderRequest>, JsonRejection>,
+) -> Result<Json<ProviderResponse>, HttpError> {
+    let Json(payload) =
+        payload.map_err(|_| HttpError::invalid_request("request body is invalid"))?;
+    let provider = state
+        .application
+        .providers
+        .update_provider(UpdateProvider {
+            provider_id: path.provider_id,
+            artifact_id: crate::random_uuid()?,
+            version: payload.version,
+            index_digest: payload.index_digest,
+            updated_at: OffsetDateTime::now_utc(),
+        })
+        .await?;
+    Ok(Json(ProviderResponse::from_snapshot(provider)?))
 }
 
 #[utoipa::path(

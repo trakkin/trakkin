@@ -67,6 +67,13 @@ pub struct ProviderSourceSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProviderUpdateSnapshot {
+    pub version: String,
+    pub index_digest: String,
+    pub discovered_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProviderSnapshot {
     pub provider_id: String,
     pub source_id: Uuid,
@@ -76,7 +83,10 @@ pub struct ProviderSnapshot {
     pub platform: String,
     pub index_digest: String,
     pub binary_digest: String,
+    pub available_update: Option<ProviderUpdateSnapshot>,
+    pub last_update_error: Option<String>,
     pub installed_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -164,6 +174,15 @@ pub struct InstallProvider {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UpdateProvider {
+    pub provider_id: String,
+    pub artifact_id: Uuid,
+    pub version: String,
+    pub index_digest: String,
+    pub updated_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RemoveProvider {
     pub provider_id: String,
 }
@@ -199,6 +218,8 @@ pub trait ProviderRegistryApi: Send + Sync {
 
     fn install_provider(&self, command: InstallProvider)
     -> ProviderApiFuture<'_, ProviderSnapshot>;
+
+    fn update_provider(&self, command: UpdateProvider) -> ProviderApiFuture<'_, ProviderSnapshot>;
 
     fn remove_provider(&self, command: RemoveProvider) -> ProviderApiFuture<'_, ()>;
 }

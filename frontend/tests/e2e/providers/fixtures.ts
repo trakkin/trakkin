@@ -30,7 +30,9 @@ export function provider(overrides: Partial<Provider> = {}): Provider {
     platform: "linux/amd64",
     indexDigest: `sha256:${"a".repeat(64)}`,
     binaryDigest: `sha256:${"b".repeat(64)}`,
+    availableUpdate: null,
     installedAt: timestamp,
+    updatedAt: timestamp,
     ...overrides,
   };
 }

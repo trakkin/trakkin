@@ -1,5 +1,21 @@
 use super::*;
 
+pub(super) fn latest_release(
+    available_providers: &[AvailableProviderSnapshot],
+    provider_id: &str,
+    installed: &Version,
+) -> Option<Version> {
+    available_providers
+        .iter()
+        .find(|provider| provider.provider_id == provider_id)?
+        .versions
+        .iter()
+        .filter_map(|value| Version::parse(value).ok())
+        .filter(|candidate| candidate.build.is_empty() && candidate >= installed)
+        .filter(|candidate| !installed.pre.is_empty() || candidate.pre.is_empty())
+        .max()
+}
+
 pub(super) fn validate_source(command: &TrustProviderSource) -> Result<(), ApplicationError> {
     if command.source_id.is_nil()
         || crate::adapters::oci::parse_repository_url(&command.repository_url).is_err()
@@ -26,6 +42,33 @@ pub(super) fn validate_index_digest(value: &str) -> Result<(), ApplicationError>
         "invalid_provider_index_digest",
         "provider index digest must be a lowercase SHA-256 digest",
     ))
+}
+
+pub(super) fn validate_update_selection(
+    current_version: &Version,
+    current_index_digest: &str,
+    requested_version: &Version,
+    requested_index_digest: &str,
+) -> Result<(), ApplicationError> {
+    if requested_version < current_version {
+        return Err(ApplicationError::field(
+            ApplicationErrorCode::InvalidField,
+            "provider update request is invalid",
+            "version",
+            "provider_version_not_newer",
+            "provider update version must not be older than the installed version",
+        ));
+    }
+    if requested_version == current_version && requested_index_digest == current_index_digest {
+        return Err(ApplicationError::field(
+            ApplicationErrorCode::ProviderConflict,
+            "provider release is already installed",
+            "indexDigest",
+            "provider_digest_already_installed",
+            "select a release with a different index digest",
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn inspection_snapshot(
@@ -179,6 +222,13 @@ pub(super) fn provider_launch_application_error(error: ProviderLaunchError) -> A
         }
     };
     ApplicationError::new(code, error.to_string())
+}
+
+pub(super) fn provider_update_error_message(error: &ApplicationError) -> String {
+    error.field_problems.first().map_or_else(
+        || error.message.clone(),
+        |problem| format!("{}: {}", error.message, problem.message),
+    )
 }
 
 pub(super) fn invalid_artifact(

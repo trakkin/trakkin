@@ -1,11 +1,27 @@
 use super::*;
 
+#[derive(FromRow)]
+struct CandidateAdmission {
+    revoked_at: Option<OffsetDateTime>,
+    artifact_id: Option<Uuid>,
+    generation: Option<i64>,
+}
+
 impl ProbedProviderRegistry {
     pub fn new(registry: PostgresProviderRegistry) -> Self {
         Self {
             launcher: AdapterProcessLauncher::new(registry.clone()),
             registry,
+            connections: None,
         }
+    }
+
+    pub fn with_connections(
+        mut self,
+        connections: crate::storage::connections::PostgresConnectionRepository,
+    ) -> Self {
+        self.connections = Some(connections);
+        self
     }
 
     pub(super) async fn install(
@@ -31,9 +47,74 @@ impl ProbedProviderRegistry {
                 command.artifact_id,
             )
             .await?;
-        self.validate_candidate(&prepared, command.source_id)
+        self.validate_candidate(&prepared, &command.provider_id, None)
             .await?;
         self.registry.commit_install(command, prepared).await
+    }
+
+    pub(super) async fn update(
+        &self,
+        command: UpdateProvider,
+    ) -> Result<ProviderSnapshot, ApplicationError> {
+        let version = parse_provider_version(&command.version)?;
+        validate_index_digest(&command.index_digest)?;
+        ensure_supported_platform(&self.registry.platform)?;
+        let _lifecycle_lock = self
+            .registry
+            .acquire_lifecycle_lock()
+            .await
+            .map_err(internal_error)?;
+        let current = self.registry.update_target(&command.provider_id).await?;
+        let current_version = Version::parse(&current.version).map_err(internal_error)?;
+        validate_update_selection(
+            &current_version,
+            &current.index_digest,
+            &version,
+            &command.index_digest,
+        )?;
+        let source = current.source_snapshot()?;
+        let prepared = match self
+            .registry
+            .prepare_artifact(
+                &source,
+                &command.provider_id,
+                &version,
+                &command.index_digest,
+                command.artifact_id,
+            )
+            .await
+        {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                self.registry
+                    .record_update_error(
+                        &command.provider_id,
+                        &provider_update_error_message(&error),
+                        command.updated_at,
+                    )
+                    .await?;
+                return Err(error);
+            }
+        };
+        let connections = match self
+            .validate_candidate(&prepared, &command.provider_id, Some(current.deployment()))
+            .await
+        {
+            Ok(connections) => connections,
+            Err(error) => {
+                self.registry
+                    .record_update_error(
+                        &command.provider_id,
+                        &provider_update_error_message(&error),
+                        command.updated_at,
+                    )
+                    .await?;
+                return Err(error);
+            }
+        };
+        self.registry
+            .commit_update(command, current, prepared, connections)
+            .await
     }
 
     pub(super) async fn inspect(
@@ -62,17 +143,61 @@ impl ProbedProviderRegistry {
         Ok(snapshot)
     }
 
+    async fn authorize_candidate(
+        &self,
+        provider_id: &str,
+        expected: Option<ProviderDeployment>,
+    ) -> Result<(), ApplicationError> {
+        let identity = ProviderIdentity::parse(provider_id).map_err(internal_error)?;
+        let row: Option<CandidateAdmission> = sqlx::query_as(
+            r#"
+SELECT s.revoked_at, p.artifact_id, d.generation
+FROM provider_sources s
+LEFT JOIN providers p ON p.provider_id = $2 AND p.source_id = s.id
+LEFT JOIN
+    provider_deployments d
+    ON d.provider_id = p.provider_id AND d.artifact_id = p.artifact_id
+WHERE s.id = $1
+"#,
+        )
+        .bind(identity.source_id)
+        .bind(provider_id)
+        .fetch_optional(&self.registry.pool)
+        .await
+        .map_err(internal_error)?;
+        let admission = row.ok_or_else(provider_source_not_found)?;
+        if admission.revoked_at.is_some() {
+            return Err(provider_source_revoked());
+        }
+        if admission.artifact_id != expected.map(|v| v.artifact_id)
+            || admission.generation != expected.map(|v| v.generation)
+        {
+            return Err(ApplicationError::new(
+                ApplicationErrorCode::ProviderConflict,
+                "provider deployment changed before preflight",
+            ));
+        }
+        Ok(())
+    }
+
     async fn validate_candidate(
         &self,
         prepared: &PreparedArtifact,
-        source_id: Uuid,
-    ) -> Result<(), ApplicationError> {
+        provider_id: &str,
+        expected: Option<ProviderDeployment>,
+    ) -> Result<Vec<(Uuid, i64)>, ApplicationError> {
         let result = async {
             self.verify_staged(prepared).await?;
-            self.registry.source(source_id).await?;
+            self.authorize_candidate(provider_id, expected).await?;
             self.probe(prepared).await?;
             self.verify_staged(prepared).await?;
-            self.registry.source(source_id).await.map(|_| ())
+            self.authorize_candidate(provider_id, expected).await?;
+            if let Some(active) = expected {
+                self.preflight_connections(prepared, provider_id, active)
+                    .await
+            } else {
+                Ok(Vec::new())
+            }
         }
         .await;
         if result.is_err() {
@@ -96,6 +221,119 @@ impl ProbedProviderRegistry {
                 "staged provider bytes no longer match the approved digest",
             ))
         }
+    }
+
+    async fn preflight_connections(
+        &self,
+        prepared: &PreparedArtifact,
+        provider_id: &str,
+        active: ProviderDeployment,
+    ) -> Result<Vec<(Uuid, i64)>, ApplicationError> {
+        let selected = sqlx::query_as::<_, (Uuid, i64)>(
+            "SELECT connection.id, connection.execution_revision
+FROM connections connection
+WHERE
+    connection.provider_id = $1
+    AND connection.status = 'ready'
+ORDER BY connection.id
+",
+        )
+        .bind(provider_id)
+        .fetch_all(&self.registry.pool)
+        .await
+        .map_err(internal_error)?;
+        if selected.is_empty() {
+            return Ok(selected);
+        }
+        for (connection_id, revision) in &selected {
+            let repository = self.connections.as_ref().ok_or_else(|| {
+                ApplicationError::new(
+                    ApplicationErrorCode::ProviderConflict,
+                    "provider update requires connection-aware candidate validation",
+                )
+            })?;
+            let stored = repository
+                .load_connection(*connection_id)
+                .await
+                .map_err(internal_error)?
+                .ok_or_else(|| {
+                    ApplicationError::new(
+                        ApplicationErrorCode::ProviderConflict,
+                        "connection changed during provider preparation",
+                    )
+                })?;
+            if stored.provider_id != provider_id {
+                return Err(ApplicationError::new(
+                    ApplicationErrorCode::ProviderConflict,
+                    "connection provider changed during preparation",
+                ));
+            }
+            let accounts = sqlx::query_as::<_, (String, String)>(
+                "SELECT provider_key_namespace, provider_key_value
+FROM accounts
+WHERE connection_id = $1
+",
+            )
+            .bind(connection_id)
+            .fetch_all(&self.registry.pool)
+            .await
+            .map_err(internal_error)?
+            .into_iter()
+            .collect();
+            let working_directory = self.registry.artifact_directory(prepared.artifact_id);
+            self.verify_staged(prepared).await?;
+            self.authorize_candidate(provider_id, Some(active)).await?;
+            self.launcher
+                .probe_connection_target(
+                    ProviderLaunchTarget {
+                        provider_id: provider_id.into(),
+                        published_id: prepared.artifact.metadata.id.clone(),
+                        version: prepared.artifact.metadata.version.to_string(),
+                        artifact_id: prepared.artifact_id,
+                        executable: working_directory.join(PROVIDER_EXECUTABLE),
+                        working_directory,
+                    },
+                    format!(
+                        "provider-candidate-{}-{connection_id}",
+                        prepared.artifact_id
+                    ),
+                    stored.configuration(),
+                    accounts,
+                    |session| {
+                        repository.bind_credentials(session, &stored, active, Some(*revision))
+                    },
+                    || async {
+                        self.authorize_candidate(provider_id, Some(active))
+                            .await
+                            .is_ok()
+                            && sqlx::query_scalar::<_, bool>(
+                                r#"
+SELECT EXISTS(
+    SELECT 1 FROM connections
+    WHERE
+        id = $1 AND provider_id = $2 AND execution_revision = $3
+        AND status = 'ready'
+)
+"#,
+                            )
+                            .bind(connection_id)
+                            .bind(provider_id)
+                            .bind(revision)
+                            .fetch_one(&self.registry.pool)
+                            .await
+                            .unwrap_or(false)
+                    },
+                )
+                .await
+                .map_err(|_| {
+                    ApplicationError::new(
+                        ApplicationErrorCode::ProviderConflict,
+                        "candidate provider is not compatible with an existing connection",
+                    )
+                })?;
+        }
+        self.verify_staged(prepared).await?;
+        Ok(selected)
     }
 
     async fn probe(&self, prepared: &PreparedArtifact) -> Result<(), ApplicationError> {

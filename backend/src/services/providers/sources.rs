@@ -1,10 +1,14 @@
+use semver::Version;
 use sqlx::{FromRow, types::Json};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{
     PostgresProviderRegistry,
-    support::{has_database_code, internal_error, provider_source_not_found, validate_source},
+    support::{
+        has_database_code, internal_error, latest_release, provider_source_not_found,
+        provider_update_error_message, validate_source,
+    },
 };
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
@@ -23,6 +27,13 @@ pub(super) struct SourceRow {
     revoked_at: Option<OffsetDateTime>,
     last_checked_at: Option<OffsetDateTime>,
     last_error: Option<String>,
+}
+
+#[derive(FromRow)]
+struct DiscoveryRow {
+    provider_id: String,
+    version: String,
+    index_digest: String,
 }
 
 impl SourceRow {
@@ -213,13 +224,14 @@ RETURNING id
         Ok(())
     }
 
-    pub(super) async fn refresh_source(
+    pub(super) async fn discover_updates(
         &self,
-        command: RefreshProviderSource,
+        command: &RefreshProviderSource,
     ) -> Result<ProviderSourceSnapshot, ApplicationError> {
         let source = self.listed_source(command.source_id).await?;
-        let available_providers = match self.artifact_source.list_releases(&source.snapshot()).await
-        {
+        let source = source.snapshot();
+        let discovery = self.artifact_source.list_releases(&source).await;
+        let available_providers = match discovery {
             Ok(available_providers) => available_providers,
             Err(error) => {
                 sqlx::query(
@@ -237,22 +249,111 @@ WHERE id = $1
                 return Err(error);
             }
         };
-        sqlx::query_as::<_, SourceRow>(
-            "UPDATE provider_sources SET
+        if source.revoked_at.is_some() {
+            let row = sqlx::query_as::<_, SourceRow>(
+                "UPDATE provider_sources SET
     available_providers = $2, last_checked_at = $3, last_error = NULL
-WHERE id = $1
+WHERE id = $1 AND revoked_at IS NOT NULL
 RETURNING
     id, repository_url, available_providers, trusted_at, revoked_at,
     last_checked_at, last_error
+",
+            )
+            .bind(command.source_id)
+            .bind(Json(&available_providers))
+            .bind(command.checked_at)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(internal_error)?;
+            return Ok(row.snapshot());
+        }
+        let providers = sqlx::query_as::<_, DiscoveryRow>(
+            "SELECT provider_id, version, index_digest
+FROM providers
+WHERE source_id = $1
+",
+        )
+        .bind(command.source_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(internal_error)?;
+        let mut candidates = Vec::new();
+        for provider in providers {
+            let installed = Version::parse(&provider.version).map_err(internal_error)?;
+            let selected = latest_release(&available_providers, &provider.provider_id, &installed);
+            let candidate = if let Some(version) = selected {
+                match self
+                    .artifact_source
+                    .inspect(&source, &provider.provider_id, &version, &self.platform)
+                    .await
+                {
+                    Ok(release) if release.index_digest != provider.index_digest => {
+                        Some((version.to_string(), release.index_digest))
+                    }
+                    Ok(_) => None,
+                    Err(error) => {
+                        self.record_update_error(
+                            &provider.provider_id,
+                            &provider_update_error_message(&error),
+                            command.checked_at,
+                        )
+                        .await?;
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
+            candidates.push((provider, candidate));
+        }
+        let mut transaction = self.pool.begin().await.map_err(internal_error)?;
+        for (provider, candidate) in candidates {
+            let (version, digest) = candidate.map_or((None, None), |(version, digest)| {
+                (Some(version), Some(digest))
+            });
+            sqlx::query(
+                "UPDATE providers SET
+    available_discovered_at
+    = CASE
+        WHEN available_index_digest = $3 THEN available_discovered_at WHEN
+            $3 IS NULL
+            THEN NULL
+        ELSE $4
+    END,
+    last_update_error
+    = CASE
+        WHEN available_index_digest = $3 THEN last_update_error ELSE NULL
+    END,
+    available_version = $2, available_index_digest = $3
+WHERE provider_id = $1 AND index_digest = $5
+",
+            )
+            .bind(&provider.provider_id)
+            .bind(&version)
+            .bind(&digest)
+            .bind(command.checked_at)
+            .bind(&provider.index_digest)
+            .execute(&mut *transaction)
+            .await
+            .map_err(internal_error)?;
+        }
+        let updated = sqlx::query(
+            "UPDATE provider_sources
+SET
+    available_providers = $2, last_checked_at = $3, last_error = NULL
+WHERE id = $1 AND revoked_at IS NULL
 ",
         )
         .bind(command.source_id)
         .bind(Json(&available_providers))
         .bind(command.checked_at)
-        .fetch_optional(&self.pool)
+        .execute(&mut *transaction)
         .await
-        .map_err(internal_error)?
-        .map(SourceRow::snapshot)
-        .ok_or_else(provider_source_not_found)
+        .map_err(internal_error)?;
+        if updated.rows_affected() != 1 {
+            return Err(provider_source_revoked());
+        }
+        transaction.commit().await.map_err(internal_error)?;
+        self.source(command.source_id).await
     }
 }

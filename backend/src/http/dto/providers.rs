@@ -73,6 +73,15 @@ pub struct InstallProviderRequest {
     pub index_digest: String,
 }
 
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(description = "Selects a newer version or a different digest of the current version.")]
+pub struct UpdateProviderRequest {
+    pub version: String,
+    #[doc = "The `sha256:` digest of the OCI index returned by release inspection, not the binary digest."]
+    pub index_digest: String,
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 #[schema(description = "An OCI repository and the release list from its last check.")]
@@ -110,7 +119,7 @@ pub struct ProviderReleaseInspectionResponse {
     pub protocol: String,
     pub compatibility: ProviderReleaseCompatibility,
     pub platform: String,
-    #[doc = "Pin this digest when installing the inspected release."]
+    #[doc = "Pin this digest when installing or updating the inspected release."]
     pub index_digest: String,
     #[doc = "Digest of the manifest for the selected platform."]
     pub manifest_digest: Option<String>,
@@ -118,6 +127,16 @@ pub struct ProviderReleaseInspectionResponse {
     pub binary_digest: Option<String>,
     #[doc = "Expected executable size in bytes for this platform."]
     pub binary_size: Option<usize>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(
+    description = "An available release. Inspect it to get the digest required for an update."
+)]
+pub struct ProviderUpdateResponse {
+    pub version: String,
+    pub discovered_at: String,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -135,7 +154,11 @@ pub struct ProviderResponse {
     pub index_digest: String,
     #[doc = "SHA-256 digest of the executable."]
     pub binary_digest: String,
+    pub available_update: Option<ProviderUpdateResponse>,
+    #[doc = "Why the most recent update attempt failed."]
+    pub last_update_error: Option<String>,
     pub installed_at: String,
+    pub updated_at: String,
 }
 
 impl From<providers::AvailableProviderSnapshot> for AvailableProviderSnapshot {
@@ -231,7 +254,18 @@ impl ProviderResponse {
             platform: snapshot.platform,
             index_digest: snapshot.index_digest,
             binary_digest: snapshot.binary_digest,
+            available_update: snapshot
+                .available_update
+                .map(|update| {
+                    Ok::<_, ApplicationError>(ProviderUpdateResponse {
+                        version: update.version,
+                        discovered_at: timestamp(update.discovered_at)?,
+                    })
+                })
+                .transpose()?,
+            last_update_error: snapshot.last_update_error,
             installed_at: timestamp(snapshot.installed_at)?,
+            updated_at: timestamp(snapshot.updated_at)?,
         })
     }
 }

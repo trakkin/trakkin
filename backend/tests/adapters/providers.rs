@@ -211,8 +211,8 @@ async fn real_native_providers_install_and_launch_with_minimal_metadata() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires a disposable loopback registry and a release fixture for 0.0.0"]
-async fn installation_rejects_a_release_of_another_provider() {
+#[ignore = "requires a disposable loopback registry and release fixtures for 0.0.0 and 0.0.1"]
+async fn installation_and_replacement() {
     let repo = std::env::var("TRAKKIN_APP_TEST_PROVIDER_MUTATION_REPOSITORY_URL").unwrap();
     let repository = repo.strip_prefix("http://127.0.0.1:").unwrap();
     let repository = format!("127.0.0.1:{repository}");
@@ -273,6 +273,28 @@ async fn installation_rejects_a_release_of_another_provider() {
     );
     assert!(manager.list_providers().await.unwrap().is_empty());
     manager.install_provider(command).await.unwrap();
+    let refresh = || {
+        manager.refresh_provider_source(RefreshProviderSource {
+            source_id: SOURCE_ID,
+            checked_at: OffsetDateTime::now_utc(),
+        })
+    };
+    let next = publish("example.release", "0.0.1", "0.0.1");
+    refresh().await.unwrap();
+    let discovered = manager.list_providers().await.unwrap().remove(0);
+    assert_eq!(discovered.index_digest, digest);
+    assert_eq!(discovered.available_update.unwrap().index_digest, next);
+    let updated = manager
+        .update_provider(trakkin::models::providers::UpdateProvider {
+            provider_id: id,
+            artifact_id: Uuid::from_u128(12),
+            version: "0.0.1".to_owned(),
+            index_digest: next.clone(),
+            updated_at: OffsetDateTime::now_utc(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(updated.index_digest, next);
 }
 
 fn timestamp(second: i64) -> OffsetDateTime {

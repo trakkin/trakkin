@@ -58,7 +58,10 @@ test("creates and edits active provider connections", async ({ page }) => {
           platform: "linux/amd64",
           indexDigest: `sha256:${"a".repeat(64)}`,
           binaryDigest: `sha256:${"b".repeat(64)}`,
+          availableUpdate: null,
+          lastUpdateError: null,
           installedAt: timestamp,
+          updatedAt: timestamp,
         },
       ]);
     }
@@ -204,7 +207,10 @@ test("offers providers without a name by their published ID", async ({ page }) =
           platform: "linux/amd64",
           indexDigest: `sha256:${"a".repeat(64)}`,
           binaryDigest: `sha256:${"b".repeat(64)}`,
+          availableUpdate: null,
+          lastUpdateError: null,
           installedAt: "2030-01-02T03:04:05Z",
+          updatedAt: "2030-01-02T03:04:05Z",
         },
       ]);
     }
