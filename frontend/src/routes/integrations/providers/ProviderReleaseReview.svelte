@@ -1,6 +1,7 @@
 <script lang="ts">
 import type {
   ProviderReleaseInspectionResponse as ProviderReleaseInspection,
+  ProviderResponse,
   ProviderSourceResponse,
 } from "$/lib/api/generated/client";
 import { formatBytes, formatTimestamp } from "$/lib/presentation/format";
@@ -11,12 +12,20 @@ import { Chip, Disclosure, MetadataGrid, Notice } from "@trakkin/svelte";
 
 type Props = {
   inspection: ProviderReleaseInspection;
+  installed?: ProviderResponse;
   source?: ProviderSourceResponse;
+  current?: boolean;
 };
 
-let { inspection, source }: Props = $props();
+let { inspection, installed, source, current = false }: Props = $props();
 const key = $derived(publishedId(inspection.providerId));
 const name = $derived(providerName(inspection));
+const matches = $derived(current && installed?.indexDigest === inspection.indexDigest);
+const installedNote = $derived.by(() => {
+  if (!installed) return;
+  if (!matches) return `v${installed.version}`;
+  return `Installed ${formatTimestamp(installed.installedAt)} \u00b7 ${installed.platform}`;
+});
 const links = $derived(
   [
     { label: "Source repository", href: inspection.repositoryUrl },
@@ -48,8 +57,11 @@ const incompatibility = $derived(
   class="@container grid min-w-0 grid-cols-1 gap-3"
 >
   <div class="min-w-0 space-y-1">
-    <div class="control-group flex-wrap text-heading">
-      <h2 class="min-w-0 font-semibold wrap-anywhere text-text-primary">{name}</h2>
+    <div class={["control-group flex-wrap", current ? "text-label" : "text-heading"]}>
+      {#if current}<h4 class="font-semibold">Current release</h4>
+      {:else}<h2 class="min-w-0 font-semibold wrap-anywhere text-text-primary">
+          {name}
+        </h2>{/if}
       <Chip size="inline">v{inspection.version}</Chip>
       {#if !incompatibility}<Chip
           size="inline"
@@ -57,7 +69,7 @@ const incompatibility = $derived(
           tone="success">Compatible</Chip
         >{/if}
     </div>
-    {#if source}
+    {#if !current && source}
       <p class="text-meta wrap-anywhere text-text-muted">
         {#if name !== key}<span class="font-mono">{key}</span> &middot;
         {/if}{sourceLabel(source)}
@@ -68,19 +80,21 @@ const incompatibility = $derived(
       </p>{/if}
   </div>
 
-  <div class="flex items-start gap-2.5 rounded-panel border border-border-subtle bg-surface-raised/50 p-3 text-label">
-    <ShieldAlert
-      size={16}
-      class="mt-px shrink-0 text-warning"
-      aria-hidden="true"
-    />
-    <div class="min-w-0 space-y-1 wrap-anywhere">
-      <p class="text-warning">Your approval covers only the digest shown below.</p>
-      <p class="text-meta leading-4.5 text-warning">
-        This provider runs with the same permissions as Trakkin and can access your connection credentials.
-      </p>
+  {#if !matches}
+    <div class="flex items-start gap-2.5 rounded-panel border border-border-subtle bg-surface-raised/50 p-3 text-label">
+      <ShieldAlert
+        size={16}
+        class="mt-px shrink-0 text-warning"
+        aria-hidden="true"
+      />
+      <div class="min-w-0 space-y-1 wrap-anywhere">
+        <p class="text-warning">Your approval covers only the digest shown below.</p>
+        <p class="text-meta leading-4.5 text-warning">
+          This provider runs with the same permissions as Trakkin and can access your connection credentials.
+        </p>
+      </div>
     </div>
-  </div>
+  {/if}
 
   {#if incompatibility}
     <Notice tone="warning">{incompatibility}</Notice>
@@ -93,11 +107,21 @@ const incompatibility = $derived(
     />
   {/if}
 
-  <div class="rounded-panel border border-border-subtle bg-surface-raised/30">
-    <ReleaseDigest
-      label="Release digest"
-      value={inspection.indexDigest}
-    />
+  {#if current && !matches}
+    <Notice tone="warning">The source now publishes a different digest for this version.</Notice>
+  {/if}
+  <div class="min-w-0 divide-y divide-border-subtle rounded-panel border border-border-subtle bg-surface-raised/30">
+    {#if installed}
+      <ReleaseDigest
+        label="Installed digest"
+        value={installed.indexDigest}
+        note={installedNote}
+      />
+    {/if}
+    {#if !matches}<ReleaseDigest
+        label="Release digest"
+        value={inspection.indexDigest}
+      />{/if}
   </div>
 
   <Disclosure
@@ -117,6 +141,12 @@ const incompatibility = $derived(
         <dt class="text-meta text-text-muted">Available platforms</dt>
         <dd class="mt-0.5 font-mono text-text-secondary">{inspection.platforms.join(", ")}</dd>
       </div>
+      {#if current && installed}
+        <div class="col-span-full">
+          <dt class="text-meta text-text-muted">Installed binary digest</dt>
+          <dd class="mt-0.5 break-all font-mono text-meta text-text-secondary">{installed.binaryDigest}</dd>
+        </div>
+      {/if}
       <div>
         <dt class="text-meta text-text-muted">Provider protocol</dt>
         <dd class="mt-0.5 text-label text-text-secondary">{inspection.protocol}</dd>

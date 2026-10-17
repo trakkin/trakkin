@@ -15,6 +15,7 @@ type Props = {
   actions: Snippet;
   details?: Snippet;
   detailsLabel?: string;
+  detailsDisabled?: boolean;
   disclosure?: { expanded: boolean; controls: string; toggle: () => void };
   children?: Snippet;
 };
@@ -31,6 +32,7 @@ let {
   actions,
   details,
   detailsLabel,
+  detailsDisabled = false,
   disclosure,
   children,
 }: Props = $props();
@@ -84,7 +86,8 @@ function toggle() {
                     aria-controls={controls}
                     aria-expanded={expanded}
                     title={toggleLabel}
-                    class="max-w-full cursor-pointer text-left outline-none after:absolute after:inset-0 after:rounded-control focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent"
+                    disabled={detailsDisabled}
+                    class="max-w-full cursor-pointer text-left outline-none after:absolute after:inset-0 after:rounded-control focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent disabled:cursor-wait"
                     onclick={toggle}>{name}</button
                   >
                 {:else}{name}{/if}
@@ -112,6 +115,7 @@ function toggle() {
               label={disclosure || detailsLabel ? toggleLabel : "Details"}
               title={toggleLabel}
               size="sm"
+              disabled={detailsDisabled}
               onclick={toggle}
             >
               <ChevronDown

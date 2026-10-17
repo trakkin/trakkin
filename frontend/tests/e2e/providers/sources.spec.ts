@@ -1,5 +1,12 @@
 import type { ProviderSourceResponse as ProviderSource } from "$/lib/api/generated/client";
-import { communitySourceId, exampleSourceId, communitySource, provider } from "$tests/e2e/providers/fixtures";
+import {
+  communitySourceId,
+  exampleSourceId,
+  communitySource,
+  inspection,
+  provider,
+  providerId,
+} from "$tests/e2e/providers/fixtures";
 import { fallback, json, mockApi, timestamp } from "$tests/support/api";
 import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
 
@@ -107,6 +114,14 @@ test("source trust can be revoked and restored without removing installed provid
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/v1/provider-sources") return json(route, [source]);
     if (path === "/api/v1/providers") return json(route, [provider()]);
+    if (
+      path ===
+      `/api/v1/provider-sources/${communitySourceId}/providers/${encodeURIComponent(providerId)}/releases/1.0.0`
+    ) {
+      expect(route.request().method()).toBe("GET");
+      expect(source.revokedAt).toBeNull();
+      return json(route, inspection({ indexDigest: provider().indexDigest }));
+    }
     if (path === `/api/v1/provider-sources/${communitySourceId}/trust`) {
       expect(route.request().method()).toBe("PUT");
       const { trusted } = route.request().postDataJSON() as { trusted: boolean };
@@ -132,6 +147,8 @@ test("source trust can be revoked and restored without removing installed provid
   ).toBeEnabled();
   await page.getByRole("tab", { name: "Providers", exact: true }).click();
   await expect(page.getByRole("button", { name: "Connect Fixture provider" })).toBeDisabled();
+  await page.getByRole("button", { name: "Releases for Fixture provider" }).click();
+  await expect(page.getByRole("region", { name: "Current release" })).toContainText("Source trust revoked");
   await expect(page.getByRole("heading", { name: "Fixture provider", exact: true })).toBeVisible();
   await page.getByRole("tab", { name: /^Sources/ }).click();
   await expect(trust).toBeEnabled();
@@ -162,6 +179,7 @@ test("a failed trust change preserves the source trust switch", async ({ page })
   await expect(trust).toBeEnabled();
   await page.getByRole("tab", { name: "Providers", exact: true }).click();
   await expect(page.getByRole("button", { name: "Connect Fixture provider" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Releases for Fixture provider" })).toBeEnabled();
 });
 
 test("OCI source refresh exposes errors and can be retried", async ({ page }) => {

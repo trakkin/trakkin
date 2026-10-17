@@ -14,11 +14,11 @@ import {
 } from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
 import DirectoryRow from "$/lib/components/DirectoryRow.svelte";
-import { formatTimestamp } from "$/lib/presentation/format";
 import { publishedId, providerName, sourceLabel } from "$/lib/presentation/providers";
 import { providerReleaseWorkflow } from "$/routes/integrations/providers/provider-release-workflow.svelte";
 import ProviderActions from "$/routes/integrations/providers/ProviderActions.svelte";
 import ProviderReleaseDrawer from "$/routes/integrations/providers/ProviderReleaseDrawer.svelte";
+import ProviderReleases from "$/routes/integrations/providers/ProviderReleases.svelte";
 import ProviderSourceDetails from "$/routes/integrations/providers/ProviderSourceDetails.svelte";
 import ProviderSourceForm from "$/routes/integrations/providers/ProviderSourceForm.svelte";
 import { goto } from "$app/navigation";
@@ -60,7 +60,11 @@ let removalErrorMessage = $state("");
 const loads = latestRequest();
 const lifecycleController = new AbortController();
 
-const release = providerReleaseWorkflow(() => sources, lifecycleController.signal);
+const release = providerReleaseWorkflow(
+  () => sources,
+  () => providers,
+  lifecycleController.signal,
+);
 const installedIds = $derived(new Set(providers.map(({ providerId }) => providerId)));
 const sourcesById = $derived(new Map(sources.map((source) => [source.id, source])));
 let availableProviders = $derived(
@@ -142,10 +146,10 @@ async function installSelectedProvider(report: (message: string) => void) {
   if (!mutate) return;
   const reviewed = release.inspection;
   await runMutation(
-    "provider:install",
+    release.pendingKey,
     async (signal) => {
       const added = await mutate(signal);
-      if (!signal.aborted) installedProvider = added;
+      if (added && !signal.aborted) installedProvider = added;
     },
     (message) => {
       if (reviewed === release.inspection) report(message);
@@ -160,6 +164,13 @@ async function refreshSource(source: ProviderSource) {
 
 async function changeSourceTrust(source: ProviderSource, trusted: boolean) {
   await runMutation(`source:${source.id}`, (signal) => changeProviderSourceTrust(source.id, { trusted }, { signal }));
+}
+
+function requestProviderUpdate(provider: Provider) {
+  const update = provider.availableUpdate;
+  if (!update) return;
+  release.review(provider.sourceId, provider.providerId, update.version);
+  if (!release.open) errorMessage = "The update is no longer listed. Refresh the provider source and try again.";
 }
 
 function requestProviderRemoval(provider: Provider) {
@@ -459,7 +470,11 @@ function removalDescription(): string {
                   {name}
                   title={provider.providerId}
                   icon={Plug}
-                  status={{ label: "Installed", tone: "success" }}
+                  detailsLabel={`Releases for ${name}`}
+                  detailsDisabled={busy}
+                  status={provider.availableUpdate
+                    ? { label: `${provider.availableUpdate.version} available`, tone: "warning" }
+                    : { label: "Installed", tone: "success" }}
                 >
                   {#snippet metadata()}
                     <span class="shrink-0 font-mono">v{provider.version}</span><span aria-hidden="true">&middot;</span>
@@ -474,20 +489,16 @@ function removalDescription(): string {
                       {busy}
                       trusted={!!source && !source.revokedAt}
                       onconnect={() => connectProvider(provider.providerId)}
+                      onupdate={() => requestProviderUpdate(provider)}
                       onremove={() => requestProviderRemoval(provider)}
                     />
                   {/snippet}
                   {#snippet details()}
-                    {#if provider.description}<p class="text-label wrap-anywhere text-text-secondary">
-                        {provider.description}
-                      </p>{/if}
-                    <MetadataGrid
-                      items={[
-                        ["Provider ID", provider.providerId, true],
-                        ["Installed", formatTimestamp(provider.installedAt)],
-                        ["Platform", provider.platform, true],
-                        ["Digest", provider.indexDigest, true],
-                      ]}
+                    <ProviderReleases
+                      {provider}
+                      {source}
+                      {busy}
+                      onmutate={(mutation, report) => runMutation(key, mutation, report)}
                     />
                   {/snippet}
                 </DirectoryRow>
@@ -552,7 +563,7 @@ function removalDescription(): string {
 
   <ProviderReleaseDrawer
     {release}
-    busy={!!pending["provider:install"]}
+    busy={!!pending[release.pendingKey]}
     oninstall={installSelectedProvider}
   />
 

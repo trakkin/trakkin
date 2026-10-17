@@ -2,7 +2,7 @@
 import { publishedId } from "$/lib/presentation/providers";
 import type { providerReleaseWorkflow } from "$/routes/integrations/providers/provider-release-workflow.svelte";
 import ProviderReleaseReview from "$/routes/integrations/providers/ProviderReleaseReview.svelte";
-import { PackageOpen } from "@lucide/svelte";
+import { Download, PackageOpen } from "@lucide/svelte";
 import { Button, Dialog, Field, LoadingState, Notice, Select, UnavailableState } from "@trakkin/svelte";
 
 type Props = {
@@ -13,6 +13,7 @@ type Props = {
 
 let { release, busy, oninstall }: Props = $props();
 
+const installed = $derived(release.installed);
 const versions = $derived(release.versions.map((version) => ({ value: version, label: version })));
 let failure = $state("");
 $effect(() => {
@@ -43,7 +44,7 @@ function submit(event: SubmitEvent) {
       onsubmit={submit}
     >
       <Dialog.Header
-        title="Preview provider release"
+        title={installed ? "Review provider release" : "Preview provider release"}
         closeLabel="Close provider release review"
         disabled={busy}
         onclose={release.close}
@@ -55,17 +56,19 @@ function submit(event: SubmitEvent) {
         flush
         class="overflow-x-hidden"
       >
-        <div class="border-b border-border-subtle bg-surface-raised/35 px-4 py-3 sm:px-5">
-          <Field label="Version">
-            <Select
-              ariaLabel="Version"
-              disabled={busy || !versions.length}
-              items={versions}
-              onValueChange={release.selectVersion}
-              value={release.version}
-            />
-          </Field>
-        </div>
+        {#if !installed}
+          <div class="border-b border-border-subtle bg-surface-raised/35 px-4 py-3 sm:px-5">
+            <Field label="Version">
+              <Select
+                ariaLabel="Version"
+                disabled={busy || !versions.length}
+                items={versions}
+                onValueChange={release.selectVersion}
+                value={release.version}
+              />
+            </Field>
+          </div>
+        {/if}
         {#if release.loading}
           <LoadingState label="Inspecting release&hellip;" />
         {:else if release.error}
@@ -82,6 +85,7 @@ function submit(event: SubmitEvent) {
             <ProviderReleaseReview
               inspection={release.inspection}
               source={release.source}
+              {installed}
             />
           </div>
         {/if}
@@ -97,10 +101,10 @@ function submit(event: SubmitEvent) {
         <Button
           disabled={release.disabled}
           loading={busy}
-          icon={PackageOpen}
+          icon={installed ? Download : PackageOpen}
           id="confirm-provider-install"
           type="submit"
-          variant="primary">Install provider</Button
+          variant="primary">{release.action}</Button
         >
       </Dialog.Footer>
     </form>

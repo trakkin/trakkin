@@ -2,12 +2,18 @@ import { getErrorMessage } from "$/lib/api/client";
 import {
   inspectProviderRelease,
   installProvider,
+  updateProvider,
   type ProviderReleaseInspectionResponse,
+  type ProviderResponse,
   type ProviderSourceResponse,
 } from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
 
-export function providerReleaseWorkflow(getSources: () => ProviderSourceResponse[], lifetime: AbortSignal) {
+export function providerReleaseWorkflow(
+  getSources: () => ProviderSourceResponse[],
+  getProviders: () => ProviderResponse[],
+  lifetime: AbortSignal,
+) {
   const inspectionRequest = latestRequest();
   let sourceId = $state("");
   let providerId = $state("");
@@ -20,6 +26,7 @@ export function providerReleaseWorkflow(getSources: () => ProviderSourceResponse
   const available = $derived(source?.availableProviders.find((provider) => provider.providerId === providerId));
   const revoked = $derived(Boolean(source?.revokedAt));
   const versions = $derived(available?.versions ?? []);
+  const installed = $derived(getProviders().find((provider) => provider.providerId === providerId));
 
   function close() {
     inspectionRequest.cancel();
@@ -68,14 +75,35 @@ export function providerReleaseWorkflow(getSources: () => ProviderSourceResponse
     }
   }
 
-  const disabled = $derived(inspection?.compatibility !== "compatible" || revoked);
+  const alreadyInstalled = $derived(
+    Boolean(
+      installed && inspection && installed.version === version && installed.indexDigest === inspection.indexDigest,
+    ),
+  );
+  const action = $derived(
+    !installed
+      ? "Install provider"
+      : alreadyInstalled
+        ? "Installed"
+        : installed.version === version
+          ? "Replace provider"
+          : "Update provider",
+  );
+  const pendingKey = $derived(installed ? `provider:${installed.providerId}` : "provider:install");
+
+  const disabled = $derived(inspection?.compatibility !== "compatible" || alreadyInstalled || revoked);
 
   function reviewedMutation() {
     if (!inspection || disabled) return;
     const reviewed = inspection;
-    const selected = { sourceId, providerId, version, indexDigest: reviewed.indexDigest };
+    const digest = reviewed.indexDigest;
+    const selected = { sourceId, providerId, version, indexDigest: digest };
+    const updating = Boolean(installed);
     return async (signal: AbortSignal) => {
-      const added = await installProvider(selected, { signal });
+      let added: ProviderResponse | undefined;
+      if (updating)
+        await updateProvider(selected.providerId, { version: selected.version, indexDigest: digest }, { signal });
+      else added = await installProvider(selected, { signal });
       if (!signal.aborted && inspection === reviewed) close();
       return added;
     };
@@ -103,14 +131,23 @@ export function providerReleaseWorkflow(getSources: () => ProviderSourceResponse
     get inspection() {
       return inspection;
     },
+    get installed() {
+      return installed;
+    },
     get loading() {
       return loading;
     },
     get error() {
       return error;
     },
+    get action() {
+      return action;
+    },
     get disabled() {
       return disabled;
+    },
+    get pendingKey() {
+      return pendingKey;
     },
     selectVersion,
     inspect,

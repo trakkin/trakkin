@@ -189,24 +189,39 @@ test("an incompatible protocol prevents provider installation", async ({ page })
   await expect(dialog.getByRole("button", { name: "Install provider", exact: true })).toBeDisabled();
 });
 
-test("installed providers show their release and offer direct actions", async ({ page }) => {
+test("provider rows expose direct actions and load the current release only on expansion", async ({ page }) => {
+  const installed = provider();
+  const reads: string[] = [];
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/v1/provider-sources") return json(route, [communitySource]);
-    if (path === "/api/v1/providers") return json(route, [provider()]);
+    if (path === "/api/v1/providers") return json(route, [installed]);
+    if (path.includes("/releases/")) {
+      reads.push(path.split("/").at(-1)!);
+      return json(route, inspection({ indexDigest: installed.indexDigest }));
+    }
     return fallback(route);
   });
   await page.goto("/integrations/providers");
   const row = page.getByRole("listitem", { name: "Fixture provider", exact: true });
+  const releases = row.getByRole("button", { name: "Releases for Fixture provider" });
+  await expect(releases).toHaveAttribute("aria-expanded", "false");
   await expect(row.getByRole("button", { name: "Remove provider Fixture provider" })).toBeVisible();
   await expect(row.getByRole("button", { name: "Connect Fixture provider" })).toBeEnabled();
-  const details = row.getByRole("button", { name: "Details", exact: true });
-  await expect(details).toHaveAttribute("aria-expanded", "false");
-  await details.click();
-  await expect(details).toHaveAttribute("aria-expanded", "true");
-  await expect(row.getByText(provider().indexDigest, { exact: true })).toBeVisible();
+  expect(reads).toEqual([]);
+  await releases.click();
+  await expect(releases).toHaveAttribute("aria-expanded", "true");
+  const current = row.getByRole("region", { name: "Current release" });
+  await expect(current.getByText("Apache-2.0")).toBeVisible();
+  await expect(current.getByRole("button", { name: "Replace provider" })).toHaveCount(0);
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(reads).toEqual(["1.0.0"]);
   await expectNoHorizontalOverflow(page);
+  await current.getByText("Technical details").click();
+  await expect(current.getByText("Installed binary digest")).toBeVisible();
+  await expect(releases).toHaveAttribute("aria-expanded", "true");
+  await releases.click();
+  await expect(current).toHaveCount(0);
 });
 
 test("trusts a source and installs a provider before creating a connection", async ({ page }) => {
@@ -313,6 +328,7 @@ test("trusts a source and installs a provider before creating a connection", asy
   const installedCalendarRow = page.getByRole("listitem").filter({ hasText: "Calendar" });
   await expect(installedCalendarRow.getByText("v2.1.0", { exact: true })).toBeVisible();
   await expect(installedCalendarRow.getByText("Installed", { exact: true })).toBeVisible();
+  await expect(installedCalendarRow.getByRole("button", { name: "Releases for Calendar", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Create connection", exact: true }).click();
   await expect(page).toHaveURL(
     new RegExp(`/integrations/connections\\?create=1&provider=${encodeURIComponent(calendarId)}`),
@@ -326,6 +342,87 @@ test("trusts a source and installs a provider before creating a connection", asy
   await expect(page.getByLabel("Connection name")).toHaveCount(0);
   await page.getByRole("button", { name: "New connection", exact: true }).first().click();
   await expect(page.getByLabel("Provider", { exact: true })).toHaveText("Fixture provider 1.0.0");
+  await expectNoHorizontalOverflow(page);
+});
+
+test("notifies and applies a manual update without creating another installation", async ({ page }) => {
+  let providers = [
+    provider({
+      version: "1.0.0",
+      availableUpdate: { version: "1.1.0", discoveredAt: timestamp },
+    }),
+  ];
+  let updateRequest: unknown;
+  let releaseUpdate: () => void = () => {};
+  const updateGate = new Promise<void>((resolve) => {
+    releaseUpdate = resolve;
+  });
+  await mockApi(page, async (route) => {
+    const url = new URL(route.request().url());
+    const method = route.request().method();
+    if (url.pathname === "/api/v1/provider-sources") return json(route, [communitySource]);
+    if (url.pathname === "/api/v1/providers" && method === "GET") return json(route, providers);
+    if (url.pathname.includes("/releases/") && method === "GET") {
+      return json(route, inspection({ version: "1.1.0" }));
+    }
+    if (url.pathname === `/api/v1/providers/${encodeURIComponent(providerId)}/update` && method === "POST") {
+      updateRequest = route.request().postDataJSON();
+      await updateGate;
+      const updated = provider({ version: "1.1.0", availableUpdate: null });
+      providers = [updated];
+      return json(route, updated);
+    }
+    return fallback(route);
+  });
+
+  await page.goto("/integrations/providers");
+  await expect(
+    page.getByRole("listitem", { name: "Fixture provider", exact: true }).getByText("1.1.0 available", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Review update for Fixture provider" }).click();
+  await expect(page.getByText("Release digest", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Update provider", exact: true }).click();
+  expect(updateRequest).toEqual({ version: "1.1.0", indexDigest: inspectedIndexDigest });
+  releaseUpdate();
+
+  await expect(page.getByText("1.1.0 available", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("v1.1.0", { exact: true })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Releases for Fixture provider" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  await expectNoHorizontalOverflow(page);
+});
+
+test("offers an explicit replacement when the current SemVer tag has a new digest", async ({ page }) => {
+  let providers = [provider()];
+  let updateRequest: unknown;
+  await mockApi(page, async (route) => {
+    const url = new URL(route.request().url());
+    const method = route.request().method();
+    if (url.pathname === "/api/v1/provider-sources") return json(route, [communitySource]);
+    if (url.pathname === "/api/v1/providers" && method === "GET") return json(route, providers);
+    if (url.pathname.includes("/releases/") && method === "GET") return json(route, inspection());
+    if (url.pathname === `/api/v1/providers/${encodeURIComponent(providerId)}/update` && method === "POST") {
+      updateRequest = route.request().postDataJSON();
+      const replacement = provider({ indexDigest: inspectedIndexDigest });
+      providers = [replacement];
+      return json(route, replacement);
+    }
+    return fallback(route);
+  });
+
+  await page.goto("/integrations/providers");
+  await page.getByRole("button", { name: "Fixture provider", exact: true }).press("Enter");
+  const review = page.getByRole("region", { name: "Current release" });
+  await expect(review).toContainText("different digest for this version");
+  await expect(review.getByRole("button", { name: "Copy installed digest" })).toBeVisible();
+  await expect(review.getByRole("button", { name: "Copy release digest" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Replace provider", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Replace provider", exact: true }).click();
+
+  expect(updateRequest).toEqual({ version: "1.0.0", indexDigest: inspectedIndexDigest });
+  await expect(page.getByRole("heading", { name: "Fixture provider", exact: true }).first()).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });
 

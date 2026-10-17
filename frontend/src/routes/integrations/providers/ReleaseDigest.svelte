@@ -1,8 +1,8 @@
 <script lang="ts">
 import { CopyButton } from "@trakkin/svelte";
-type Props = { label: string; value: string };
+type Props = { label: string; value: string; note?: string };
 
-let { label, value }: Props = $props();
+let { label, value, note }: Props = $props();
 </script>
 
 <div
@@ -16,4 +16,5 @@ let { label, value }: Props = $props();
     />
   </div>
   <code class="col-span-full font-mono break-all text-text-secondary @lg:col-span-1">{value}</code>
+  {#if note}<p class="col-span-full wrap-anywhere">{note}</p>{/if}
 </div>
