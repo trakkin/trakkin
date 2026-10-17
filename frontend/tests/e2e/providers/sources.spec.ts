@@ -36,7 +36,7 @@ test("empty sources offer inline creation and preserve the trust requirement", a
   await expectNoHorizontalOverflow(page);
 });
 
-test("execution trust applies only to the repository that was reviewed", async ({ page }) => {
+test("execution trust applies only to the repository and publisher that were reviewed", async ({ page }) => {
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (["/api/v1/providers", "/api/v1/provider-sources"].includes(path)) return json(route, []);
@@ -44,43 +44,108 @@ test("execution trust applies only to the repository that was reviewed", async (
   });
   await page.goto("/integrations/sources?add=1");
   const repository = page.getByLabel("OCI repository URL");
+  const method = page.getByRole("button", { name: "Verification method" });
   const confirm = page.getByLabel("I trust this source and allow Trakkin to run its providers.");
   const submit = page.getByRole("button", { name: "Trust source", exact: true });
   await repository.fill(communitySource.repositoryUrl);
+  await method.click();
+  await page.getByRole("option", { name: "Sigstore identity" }).click();
+  await page.getByLabel("OIDC issuer").fill("https://issuer.example");
+  const identity = page.getByLabel("Certificate identities");
+  await identity.fill("https://publisher.example/release");
   await confirm.check();
   await expect(submit).toBeEnabled();
+  await identity.fill("https://publisher.example/other");
+  await expect(submit).toBeDisabled();
+  await confirm.check();
+  await method.click();
+  await page.getByRole("option", { name: "Manual digest approval" }).click();
+  await expect(submit).toBeDisabled();
+  await confirm.check();
   await repository.fill("https://registry.example/other");
   await expect(submit).toBeDisabled();
 });
 
-test("a source can be browsed without trusting it", async ({ page }) => {
-  const sources: ProviderSource[] = [];
-  let submitted: unknown;
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/providers") return json(route, []);
-    if (path !== "/api/v1/provider-sources") return fallback(route);
-    if (route.request().method() === "GET") return json(route, sources);
-    submitted = route.request().postDataJSON();
-    const entry = { ...communitySource, revokedAt: timestamp };
-    sources.push(entry);
-    return json(route, entry, 201);
+for (const publisher of [
+  {
+    method: "keyless",
+    issuer: "https://token.actions.githubusercontent.com",
+    identities: [
+      "https://github.com/example/books/.github/workflows/build.yaml@refs/heads/main",
+      "https://github.com/example/books/.github/workflows/next.yaml@refs/heads/main",
+    ],
+  },
+  { method: "publicKey", pem: "-----BEGIN PUBLIC KEY-----\nfixture\n-----END PUBLIC KEY-----" },
+] as const) {
+  test(`one ${publisher.method} publisher covers a source independently of execution trust`, async ({ page }) => {
+    const sources: ProviderSource[] = [];
+    let submitted: unknown;
+    await mockApi(page, async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === "/api/v1/providers") return json(route, []);
+      if (path !== "/api/v1/provider-sources") return fallback(route);
+      if (route.request().method() === "GET") return json(route, sources);
+      const body = route.request().postDataJSON();
+      submitted = body;
+      const entry = { ...communitySource, revokedAt: timestamp, publisher: body.publisher };
+      sources.push(entry);
+      return json(route, entry, 201);
+    });
+    await page.goto("/integrations/sources?add=1");
+    await page.getByLabel("OCI repository URL").fill(communitySource.repositoryUrl);
+    const method = page.getByRole("button", { name: "Verification method" });
+    const browse = page.getByRole("button", { name: "Browse only" });
+    await expect(method).toHaveText("Manual digest approval");
+    await method.click();
+    await page.getByRole("option", { name: "Sigstore identity" }).click();
+    await expect(page.getByLabel("Provider ID", { exact: true })).toHaveCount(0);
+    if (publisher.method === "keyless") {
+      await page.getByLabel("OIDC issuer").fill(publisher.issuer);
+      await browse.click();
+      await expect(page.getByRole("alert")).toContainText("at least one certificate identity");
+      const identities = page.getByLabel("Certificate identities");
+      await identities.fill([publisher.identities[0], publisher.identities[0]].join("\n"));
+      await browse.click();
+      await expect(page.getByRole("alert")).toContainText("distinct certificate identities");
+      await identities.fill(publisher.identities.join("\n"));
+    } else {
+      await method.click();
+      await page.getByRole("option", { name: "Public key (PEM)" }).click();
+      await expect(page.getByLabel("OIDC issuer")).toHaveCount(0);
+      await browse.click();
+      await expect(page.getByRole("alert")).toContainText("public key");
+      await page.getByLabel("Publisher public key (PEM)").fill(publisher.pem);
+    }
+    expect(submitted).toBeUndefined();
+    await expectNoHorizontalOverflow(page);
+    await browse.click();
+    await expect(page.getByText("Repository added for browsing")).toBeVisible();
+    expect(submitted).toEqual({
+      repositoryUrl: communitySource.repositoryUrl,
+      trustExecution: false,
+      publisher,
+    });
+    const row = page.getByRole("listitem", { name: communitySource.repositoryUrl });
+    const details = row.getByRole("button", { name: "Details", exact: true });
+    await expect(details).toHaveAttribute("aria-expanded", "false");
+    const signer = row.getByText(publisher.method === "keyless" ? publisher.identities[0] : publisher.pem);
+    await expect(signer).toBeHidden();
+    await details.press("Enter");
+    await expect(details).toHaveAttribute("aria-expanded", "true");
+    await expect(row.getByText("Source publisher")).toBeVisible();
+    await expect(signer).toBeVisible();
+    if (publisher.method === "keyless") {
+      await expect(row.getByText(publisher.issuer, { exact: true })).toBeVisible();
+      await expect(row.getByText(publisher.identities[1], { exact: true })).toBeVisible();
+    }
+    await expect(row.getByText("Disabled since", { exact: false })).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    await details.click();
+    await expect(signer).toBeHidden();
   });
-  await page.goto("/integrations/sources?add=1");
-  await page.getByLabel("OCI repository URL").fill(communitySource.repositoryUrl);
-  await page.getByRole("button", { name: "Browse only" }).click();
-  await expect(page.getByText("Repository added for browsing")).toBeVisible();
-  expect(submitted).toEqual({ repositoryUrl: communitySource.repositoryUrl, trustExecution: false });
-  const row = page.getByRole("listitem", { name: communitySource.repositoryUrl });
-  const details = row.getByRole("button", { name: "Details", exact: true });
-  await expect(details).toHaveAttribute("aria-expanded", "false");
-  await details.press("Enter");
-  await expect(details).toHaveAttribute("aria-expanded", "true");
-  await expect(row.getByText("Disabled since", { exact: false })).toBeVisible();
-  await expectNoHorizontalOverflow(page);
-});
+}
 
-test("source details show its repository and providers", async ({ page }) => {
+test("source details include metadata even without a publisher", async ({ page }) => {
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/v1/provider-sources") return json(route, [{ ...communitySource, lastCheckedAt: null }]);
@@ -98,6 +163,7 @@ test("source details show its repository and providers", async ({ page }) => {
   await expect(row.getByText("Never", { exact: true })).toBeVisible();
   await expect(row.getByText("1 discovered \u00b7 1 installed")).toBeVisible();
   await expect(row.getByText(communitySource.id)).toBeVisible();
+  await expect(row.getByText("Approve each release digest before installing.")).toBeVisible();
   await row.getByText("Last check").click();
   await expect(chevron).toHaveAttribute("aria-expanded", "true");
   const title = row.getByRole("button", { name: communitySource.repositoryUrl, exact: true });

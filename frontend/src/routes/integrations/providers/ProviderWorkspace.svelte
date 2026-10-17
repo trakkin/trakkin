@@ -380,6 +380,10 @@ function removalDescription(): string {
                         >{source.availableProviders.length}
                         {source.availableProviders.length === 1 ? "provider" : "providers"}</span
                       >
+                      {#if source.publisher}
+                        <span aria-hidden="true">&middot;</span>
+                        <span>{source.publisher.method === "keyless" ? "Sigstore" : "Public key"}</span>
+                      {/if}
                     {/if}
                   {/snippet}
                   {#snippet actions()}

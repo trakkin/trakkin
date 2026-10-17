@@ -48,7 +48,8 @@ test("a failed installation preserves the reviewed release", async ({ page }) =>
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/v1/provider-sources") return json(route, [communitySource]);
-    if (path.endsWith("/releases/1.1.0")) return json(route, inspection({ version: "1.1.0" }));
+    if (path.endsWith("/releases/1.1.0"))
+      return json(route, inspection({ version: "1.1.0", publisher: "Fixture publisher" }));
     if (path === "/api/v1/providers" && route.request().method() === "POST") {
       expect(route.request().postDataJSON()).toMatchObject({
         version: "1.1.0",
@@ -189,8 +190,25 @@ test("an incompatible protocol prevents provider installation", async ({ page })
   await expect(dialog.getByRole("button", { name: "Install provider", exact: true })).toBeDisabled();
 });
 
+test("publisher verification failure cannot be overridden by digest review", async ({ page }) => {
+  const verificationError = "No valid release attestation from the expected publisher.";
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/provider-sources") return json(route, [communitySource]);
+    if (path === "/api/v1/providers") return json(route, []);
+    if (path.endsWith("/releases/1.1.0")) return json(route, inspection({ version: "1.1.0", verificationError }));
+    return fallback(route);
+  });
+  await page.goto("/integrations/providers");
+  await page.getByRole("button", { name: "Install dev.trakkin.fixture", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText(verificationError)).toBeVisible();
+  const install = dialog.getByRole("button", { name: "Install provider", exact: true });
+  await expect(install).toBeDisabled();
+});
+
 test("provider rows expose direct actions and load the current release only on expansion", async ({ page }) => {
-  const installed = provider();
+  const installed = provider({ publisher: "Trusted signer" });
   const reads: string[] = [];
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -198,7 +216,7 @@ test("provider rows expose direct actions and load the current release only on e
     if (path === "/api/v1/providers") return json(route, [installed]);
     if (path.includes("/releases/")) {
       reads.push(path.split("/").at(-1)!);
-      return json(route, inspection({ indexDigest: installed.indexDigest }));
+      return json(route, inspection({ publisher: installed.publisher, indexDigest: installed.indexDigest }));
     }
     return fallback(route);
   });
@@ -212,6 +230,7 @@ test("provider rows expose direct actions and load the current release only on e
   await releases.click();
   await expect(releases).toHaveAttribute("aria-expanded", "true");
   const current = row.getByRole("region", { name: "Current release" });
+  await expect(current.getByText("Verified publisher: Trusted signer")).toBeVisible();
   await expect(current.getByText("Apache-2.0")).toBeVisible();
   await expect(current.getByRole("button", { name: "Replace provider" })).toHaveCount(0);
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -247,6 +266,7 @@ test("trusts a source and installs a provider before creating a connection", asy
           providerId: calendarId,
           version: decodeURIComponent(url.pathname.split("/").at(-1) ?? ""),
           name: "Calendar",
+          publisher: "Calendar maintainer",
         }),
       );
     }
@@ -368,7 +388,7 @@ test("notifies and applies a manual update without creating another installation
     if (url.pathname === `/api/v1/providers/${encodeURIComponent(providerId)}/update` && method === "POST") {
       updateRequest = route.request().postDataJSON();
       await updateGate;
-      const updated = provider({ version: "1.1.0", availableUpdate: null });
+      const updated = provider({ version: "1.1.0", availableUpdate: null, publisher: "Trusted signer" });
       providers = [updated];
       return json(route, updated);
     }

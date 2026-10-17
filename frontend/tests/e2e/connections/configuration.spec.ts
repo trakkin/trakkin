@@ -259,7 +259,7 @@ test("uses published IDs for providers available before installation", async ({ 
   await provider.click();
   await page.getByRole("option", { name: providerId, exact: true }).click();
   await expect(provider).toHaveText(providerId);
-  await expect(page.getByText(/Your approval covers only the digest/)).toBeVisible();
+  await expect(page.getByText(/Publisher not verified/)).toBeVisible();
   await expect(page.getByText(indexDigest, { exact: true })).toBeVisible();
   await page.getByLabel("Connection name").fill(displayName);
   await page.getByRole("button", { name: "Continue", exact: true }).click();

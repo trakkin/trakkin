@@ -91,7 +91,9 @@ export function providerReleaseWorkflow(
   );
   const pendingKey = $derived(installed ? `provider:${installed.providerId}` : "provider:install");
 
-  const disabled = $derived(inspection?.compatibility !== "compatible" || alreadyInstalled || revoked);
+  const disabled = $derived(
+    inspection?.compatibility !== "compatible" || Boolean(inspection?.verificationError) || alreadyInstalled || revoked,
+  );
 
   function reviewedMutation() {
     if (!inspection || disabled) return;

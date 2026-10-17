@@ -91,6 +91,7 @@ async function replace() {
       items={[
         ["Installed", formatTimestamp(provider.installedAt)],
         ["Platform", provider.platform, true],
+        ["Publisher", provider.publisher ?? "Digest approved manually"],
       ]}
     />
     <div class="rounded-panel border border-border-subtle">

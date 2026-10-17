@@ -1,5 +1,6 @@
 <script lang="ts">
-import type { TrustProviderSourceRequest } from "$/lib/api/generated/client";
+import type { ProviderPublisher, TrustProviderSourceRequest } from "$/lib/api/generated/client";
+import SourcePublisher from "$/routes/integrations/providers/SourcePublisher.svelte";
 import { ShieldCheck } from "@lucide/svelte";
 import { Button, Checkbox, Field, TextInput } from "@trakkin/svelte";
 
@@ -16,13 +17,32 @@ let { open, pending, oncancel, onerror, onsave }: Props = $props();
 let input = $state<HTMLInputElement>();
 let repositoryUrl = $state("");
 let trustConfirmed = $state(false);
+let publisher = $state<ProviderPublisher | null>(null);
 
 $effect(() => {
   if (open) input?.focus();
 });
 
+function resetTrust() {
+  trustConfirmed = false;
+}
+
 async function addSource(browseOnly = false) {
   if (pending) return;
+  let signer: ProviderPublisher | undefined;
+  if (publisher?.method === "keyless") {
+    const issuer = publisher.issuer.trim();
+    const identities = publisher.identities.map((identity) => identity.trim()).filter(Boolean);
+    if (!issuer || !identities.length) return onerror("Enter the OIDC issuer and at least one certificate identity.");
+    if (identities.length > 4 || new Set(identities).size !== identities.length) {
+      return onerror("Enter up to four distinct certificate identities.");
+    }
+    signer = { method: "keyless", issuer, identities };
+  } else if (publisher?.method === "publicKey") {
+    const pem = publisher.pem.trim();
+    if (!pem) return onerror("Enter the publisher's public key.");
+    signer = { method: "publicKey", pem };
+  }
   if (!input?.form?.reportValidity()) return;
   if (!browseOnly && !trustConfirmed) {
     onerror("Confirm that Trakkin can run code from this source.");
@@ -31,9 +51,11 @@ async function addSource(browseOnly = false) {
   const saved = await onsave({
     repositoryUrl: repositoryUrl.trim(),
     trustExecution: !browseOnly,
+    publisher: signer,
   });
   if (saved) {
     repositoryUrl = "";
+    publisher = null;
     trustConfirmed = false;
   }
 }
@@ -61,9 +83,14 @@ async function addSource(browseOnly = false) {
         type="url"
         bind:value={repositoryUrl}
         bind:ref={input}
-        oninput={() => (trustConfirmed = false)}
+        oninput={resetTrust}
       />
     </Field>
+    <SourcePublisher
+      bind:publisher
+      onedit={resetTrust}
+      disabled={pending}
+    />
     <p class="text-meta text-text-secondary">
       Providers can run code on this server, access the network and use credentials for their connections.
     </p>

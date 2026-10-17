@@ -7,7 +7,7 @@ import type {
 import { formatBytes, formatTimestamp } from "$/lib/presentation/format";
 import { publishedId, providerName, sourceLabel } from "$/lib/presentation/providers";
 import ReleaseDigest from "$/routes/integrations/providers/ReleaseDigest.svelte";
-import { ExternalLink, ShieldAlert } from "@lucide/svelte";
+import { ExternalLink, ShieldAlert, ShieldCheck } from "@lucide/svelte";
 import { Chip, Disclosure, MetadataGrid, Notice } from "@trakkin/svelte";
 
 type Props = {
@@ -23,8 +23,15 @@ const name = $derived(providerName(inspection));
 const matches = $derived(current && installed?.indexDigest === inspection.indexDigest);
 const installedNote = $derived.by(() => {
   if (!installed) return;
-  if (!matches) return `v${installed.version}`;
-  return `Installed ${formatTimestamp(installed.installedAt)} \u00b7 ${installed.platform}`;
+  const origin = installed.publisher ? `Signed by ${installed.publisher}` : "Digest approved manually";
+  if (!matches) return `v${installed.version} \u00b7 ${origin}`;
+  return [
+    `Installed ${formatTimestamp(installed.installedAt)}`,
+    installed.platform,
+    (inspection.verificationError || installed.publisher !== inspection.publisher) && origin,
+  ]
+    .filter(Boolean)
+    .join(" \u00b7 ");
 });
 const links = $derived(
   [
@@ -80,21 +87,40 @@ const incompatibility = $derived(
       </p>{/if}
   </div>
 
-  {#if !matches}
-    <div class="flex items-start gap-2.5 rounded-panel border border-border-subtle bg-surface-raised/50 p-3 text-label">
+  <div class="flex items-start gap-2.5 rounded-panel border border-border-subtle bg-surface-raised/50 p-3 text-label">
+    {#if inspection.publisher && !inspection.verificationError}
+      <ShieldCheck
+        size={16}
+        class="mt-px shrink-0 text-success"
+        aria-hidden="true"
+      />
+    {:else}
       <ShieldAlert
         size={16}
         class="mt-px shrink-0 text-warning"
         aria-hidden="true"
       />
-      <div class="min-w-0 space-y-1 wrap-anywhere">
-        <p class="text-warning">Your approval covers only the digest shown below.</p>
+    {/if}
+    <div class="min-w-0 space-y-1 wrap-anywhere">
+      {#if inspection.verificationError}<p
+          role="alert"
+          class="text-danger"
+        >
+          {inspection.verificationError}
+        </p>
+      {:else if inspection.publisher}<p class="text-success">Verified publisher: {inspection.publisher}</p>
+      {:else}<p class="text-warning">
+          Publisher not verified. {matches
+            ? "Digest approved manually."
+            : "Your approval covers only the digest shown below."}
+        </p>{/if}
+      {#if !matches}
         <p class="text-meta leading-4.5 text-warning">
           This provider runs with the same permissions as Trakkin and can access your connection credentials.
         </p>
-      </div>
+      {/if}
     </div>
-  {/if}
+  </div>
 
   {#if incompatibility}
     <Notice tone="warning">{incompatibility}</Notice>
