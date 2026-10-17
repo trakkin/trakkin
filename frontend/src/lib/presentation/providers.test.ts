@@ -1,0 +1,35 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { providerChoices } from "$/lib/presentation/providers";
+
+test("chooses installed providers and the newest stable releases without rewriting adapter IDs", () => {
+  const installed = {
+    sourceId: "repo",
+    providerId: "repo/org.example.media",
+    name: " Media Service ",
+    version: "1.0.0",
+  };
+  const available = "repo/org.example.external-library";
+  const choices = providerChoices(
+    [installed],
+    [
+      {
+        id: "repo",
+        availableProviders: [
+          { providerId: installed.providerId, versions: ["2.0.0"] },
+          { providerId: available, versions: ["2.0.0-rc.1", "1.10.0", "1.9.0"] },
+          { providerId: "repo/org.example.unreleased", versions: ["1.0.0-rc.1"] },
+        ],
+      },
+      {
+        id: "revoked",
+        revokedAt: "2030-01-01",
+        availableProviders: [{ providerId: "revoked/org.example.media", versions: ["1.0.0"] }],
+      },
+    ],
+  );
+  assert.deepEqual(choices, [
+    { value: installed.providerId, label: "Media Service 1.0.0" },
+    { value: available, label: "org.example.external-library", installation: { sourceId: "repo", version: "1.10.0" } },
+  ]);
+});

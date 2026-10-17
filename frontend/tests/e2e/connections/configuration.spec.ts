@@ -1,5 +1,6 @@
 import { utf8Hex } from "$/lib/api/scalars";
 import { adapterField, configurationInspection } from "$tests/e2e/connections/fixtures";
+import { communitySource } from "$tests/e2e/providers/fixtures";
 import {
   apiError,
   connection,
@@ -170,7 +171,7 @@ test("creates and edits active provider connections", async ({ page }) => {
   await expectNoHorizontalOverflow(page);
 });
 
-test("explains missing providers before creating a connection", async ({ page }) => {
+test("explains unavailable service choices before creating a connection", async ({ page }) => {
   await mockApi(page, async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/v1/connections") return json(route, []);
@@ -182,24 +183,100 @@ test("explains missing providers before creating a connection", async ({ page })
 
   await page.getByRole("button", { name: "New connection", exact: true }).first().click();
   await expect(page.getByRole("region", { name: "New connection", exact: true })).toContainText(
-    "No providers installed.",
+    "No providers available.",
   );
-  await expect(page.getByRole("link", { name: "View providers" })).toHaveAttribute("href", "/integrations/providers");
+  await expect(page.getByRole("link", { name: "provider sources" })).toHaveAttribute("href", "/integrations/sources");
   await expect(page.getByRole("button", { name: "Continue", exact: true })).toBeDisabled();
   await expectNoHorizontalOverflow(page);
 });
 
-test("offers providers without a name by their published ID", async ({ page }) => {
+test("uses published IDs for providers available before installation", async ({ page }) => {
+  const sourceId = "e0aa7b5b-0de4-46b4-ad67-db794eb07a8b";
+  const providerId = "org.example.library";
+  const otherProviderId = "org.example.catalog";
+  const otherId = `${sourceId}/${otherProviderId}`;
+  const qualifiedId = `${sourceId}/${providerId}`;
+  const displayName = "My library";
+  const indexDigest = `sha256:${"a".repeat(64)}`;
+  await mockApi(page, async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.pathname === "/api/v1/providers" && request.method() === "POST") {
+      expect(request.postDataJSON()).toMatchObject({
+        sourceId,
+        providerId: qualifiedId,
+        version: "1.0.0",
+        indexDigest,
+      });
+      return json(route, { providerId: qualifiedId, name: "Library provider" }, 201);
+    }
+    if (url.pathname === "/api/v1/connections" && request.method() === "POST") {
+      expect(request.postDataJSON()).toMatchObject({ providerId: qualifiedId, displayName });
+      return json(route, { ...connection, providerId: qualifiedId, displayName }, 201);
+    }
+    if (url.pathname === "/api/v1/connections" || url.pathname === "/api/v1/providers") return json(route, []);
+    if (url.pathname === `/api/v1/connections/${connectionId}/inspection` && request.method() === "GET")
+      return json(route, configurationInspection("v1"));
+    const inspected = [qualifiedId, otherId].find(
+      (id) =>
+        url.pathname === `/api/v1/provider-sources/${sourceId}/providers/${encodeURIComponent(id)}/releases/1.0.0`,
+    );
+    if (inspected)
+      return json(route, {
+        providerId: inspected,
+        version: "1.0.0",
+        platform: "linux/amd64",
+        platforms: ["linux/amd64"],
+        protocol: "^1.0",
+        compatibility: "compatible",
+        indexDigest: inspected === qualifiedId ? indexDigest : `sha256:${"b".repeat(64)}`,
+      });
+    if (url.pathname === "/api/v1/provider-sources")
+      return json(route, [
+        {
+          ...communitySource,
+          id: sourceId,
+          repositoryUrl: "http://127.0.0.1:5000/trakkin/providers",
+          availableProviders: [
+            { providerId: otherId, versions: ["1.0.0"] },
+            { providerId: qualifiedId, versions: ["1.0.0"] },
+          ],
+        },
+      ]);
+    return fallback(route);
+  });
+
+  await page.goto("/integrations/connections");
+  await page.getByRole("button", { name: "New connection", exact: true }).first().click();
+
+  const provider = page.getByRole("button", { name: "Provider", exact: true });
+  await expect(provider).toHaveText(otherProviderId);
+  await provider.press("Enter");
+  await expect(page.getByRole("option", { name: otherProviderId, exact: true })).toBeVisible();
+  await provider.press("Escape");
+  await expect(provider).toBeFocused();
+
+  await provider.click();
+  await page.getByRole("option", { name: providerId, exact: true }).click();
+  await expect(provider).toHaveText(providerId);
+  await expect(page.getByText(/Your approval covers only the digest/)).toBeVisible();
+  await expect(page.getByText(indexDigest, { exact: true })).toBeVisible();
+  await page.getByLabel("Connection name").fill(displayName);
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page.getByText(displayName, { exact: true })).toBeVisible();
+});
+
+test("keeps retained active providers selectable after catalog removal", async ({ page }) => {
   const sourceId = "88888888-8888-4888-8888-888888888888";
   const publishedId = "org.example.catalog";
-  const providerId = `${sourceId}/${publishedId}`;
+  const retainedProviderId = `${sourceId}/${publishedId}`;
   await mockApi(page, async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/v1/connections") return json(route, []);
     if (url.pathname === "/api/v1/providers") {
       return json(route, [
         {
-          providerId,
+          providerId: retainedProviderId,
           sourceId,
           name: null,
           description: null,
@@ -221,7 +298,7 @@ test("offers providers without a name by their published ID", async ({ page }) =
 
   await page.getByRole("button", { name: "New connection", exact: true }).first().click();
   await expect(page.getByLabel("Provider")).toHaveText(`${publishedId} 2.0.0`);
-  await page.getByLabel("Connection name").fill("My library");
+  await page.getByLabel("Connection name").fill("Retained provider");
   await expect(page.getByRole("button", { name: "Continue" })).toBeEnabled();
   await expectNoHorizontalOverflow(page);
 });

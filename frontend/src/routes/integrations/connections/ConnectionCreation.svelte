@@ -1,12 +1,20 @@
 <script lang="ts">
 import { getErrorMessage } from "$/lib/api/client";
 import type { Connection } from "$/lib/api/connections";
-import { createConnection, listProviders, type ProviderResponse } from "$/lib/api/generated/client";
-import { providerName } from "$/lib/presentation/providers";
+import {
+  createConnection,
+  type ProviderResponse,
+  type ProviderSourceResponse,
+  listProviders,
+  listProviderSources,
+} from "$/lib/api/generated/client";
+import { type ProviderChoice, providerChoices } from "$/lib/presentation/providers";
+import { providerReleaseWorkflow } from "$/routes/integrations/providers/provider-release-workflow.svelte";
+import ProviderReleaseReview from "$/routes/integrations/providers/ProviderReleaseReview.svelte";
 import { resolve } from "$app/paths";
 import { PackageOpen, Plus, X, ArrowRight } from "@lucide/svelte";
 import { Button, EmptyState, Field, IconButton, LoadingState, Notice, Select, TextInput } from "@trakkin/svelte";
-import { onDestroy, tick } from "svelte";
+import { onDestroy, tick, untrack } from "svelte";
 type Props = {
   open: boolean;
   oncreated: (connection: Connection) => void;
@@ -15,7 +23,7 @@ type Props = {
 };
 
 let { open, oncreated, onclose, selectedProvider = "" }: Props = $props();
-let providers = $state<ProviderResponse[]>([]);
+let providers = $state<ProviderChoice[]>([]);
 let loadingProviders = $state(true);
 let providerError = $state("");
 let retry = $state(0);
@@ -26,6 +34,22 @@ let busy = $state(false);
 let error = $state("");
 const controller = new AbortController();
 const { signal } = controller;
+let repositories = $state<ProviderSourceResponse[]>([]);
+let installed = $state<ProviderResponse[]>([]);
+const release = providerReleaseWorkflow(
+  () => repositories,
+  () => installed,
+  signal,
+);
+const installation = $derived(providers.find((item) => item.value === providerId)?.installation);
+$effect(() => {
+  const selected = open && !loadingProviders && !providerError && installation;
+  const id = providerId;
+  untrack(() => {
+    if (selected) release.review(selected.sourceId, id, selected.version);
+    else release.close();
+  });
+});
 $effect(() => {
   if (open)
     void tick().then(() => {
@@ -45,8 +69,11 @@ async function loadProviders(signal: AbortSignal) {
   loadingProviders = true;
   providerError = "";
   try {
-    const result = await listProviders({ signal });
-    if (!signal.aborted) providers = result;
+    const result = await Promise.all([listProviders({ signal }), listProviderSources({ signal })]);
+    if (!signal.aborted) {
+      [installed, repositories] = result;
+      providers = providerChoices(installed, repositories);
+    }
   } catch (cause) {
     if (!signal.aborted) providerError = getErrorMessage(cause, "Provider choices could not be loaded");
   } finally {
@@ -56,13 +83,10 @@ async function loadProviders(signal: AbortSignal) {
 $effect(() => {
   if (selectedProvider !== appliedSelection) {
     appliedSelection = selectedProvider;
-    providerId = providers.find((provider) => provider.providerId === selectedProvider)?.providerId ?? "";
+    providerId = providers.find((provider) => provider.value === selectedProvider)?.value ?? "";
   }
-  if (!providers.some((provider) => provider.providerId === providerId))
-    providerId =
-      providers.find((provider) => provider.providerId === selectedProvider)?.providerId ??
-      providers[0]?.providerId ??
-      "";
+  if (!providers.some((provider) => provider.value === providerId))
+    providerId = providers.find((provider) => provider.value === selectedProvider)?.value ?? providers[0]?.value ?? "";
 });
 async function submit(event: SubmitEvent) {
   event.preventDefault();
@@ -70,6 +94,15 @@ async function submit(event: SubmitEvent) {
   busy = true;
   error = "";
   try {
+    if (installation) {
+      const mutate = release.reviewedMutation();
+      if (!mutate || release.providerId !== providerId)
+        throw new Error("Review a compatible release before continuing.");
+      const added = await mutate(signal);
+      if (!added || signal.aborted) return;
+      installed = [...installed, added];
+      providers = providerChoices(installed, repositories);
+    }
     const connection = await createConnection(
       { providerId, displayName: name.trim(), settings: [], secrets: [] },
       { signal },
@@ -119,10 +152,7 @@ async function submit(event: SubmitEvent) {
           ><Select
             ariaLabel="Provider"
             bind:value={providerId}
-            items={providers.map((provider) => ({
-              value: provider.providerId,
-              label: `${providerName(provider)} ${provider.version}`,
-            }))}
+            items={providers.map((provider) => ({ value: provider.value, label: provider.label }))}
             required
             disabled={busy || loadingProviders || Boolean(providerError)}
           /></Field
@@ -145,23 +175,50 @@ async function submit(event: SubmitEvent) {
         <EmptyState
           compact
           icon={PackageOpen}
-          title="No providers installed."
-          description="Install a provider for your service first."
+          title="No providers available."
+          description="Check that a source you trust lists a provider for this service."
         >
           {#snippet actions()}<Button
               size="sm"
-              href={resolve("/integrations/providers")}>View providers<ArrowRight size={13} /></Button
+              href={resolve("/integrations/sources")}>View provider sources<ArrowRight size={13} /></Button
             >{/snippet}
         </EmptyState>
+      {:else if installation}
+        {#if release.loading}<LoadingState
+            inline
+            label="Inspecting release&hellip;"
+          />
+        {:else if release.error}<Notice>
+            {release.error}
+            {#snippet actions()}<Button
+                size="sm"
+                onclick={() => void release.inspect()}>Retry inspection</Button
+              >{/snippet}
+          </Notice>
+        {:else if release.inspection}
+          <ProviderReleaseReview
+            inspection={release.inspection}
+            source={release.source}
+          />
+        {/if}
       {/if}
       {#if error}<Notice>{error}</Notice>{/if}
-      <div class="flex justify-end">
+      <div class="flex flex-wrap items-center justify-end gap-3">
+        {#if installation && release.inspection}
+          <p class="mr-auto text-label text-text-secondary">
+            Continue to install this release and create a connection.
+          </p>
+        {/if}
         <Button
           type="submit"
           variant="primary"
           loading={busy}
-          disabled={loadingProviders || Boolean(providerError) || !name.trim() || !providerId}
-          >{#if busy}Creating connection&hellip;{:else}Continue<ArrowRight
+          disabled={loadingProviders ||
+            Boolean(providerError) ||
+            !name.trim() ||
+            !providerId ||
+            Boolean(installation && release.disabled)}
+          >{#if busy}Preparing connection&hellip;{:else}Continue<ArrowRight
               aria-hidden="true"
               size={14}
             />{/if}</Button

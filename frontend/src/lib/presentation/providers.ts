@@ -1,5 +1,11 @@
 import type { ProviderResponse, ProviderSourceResponse } from "$/lib/api/generated/client";
 
+export type ProviderChoice = {
+  value: string;
+  label: string;
+  installation?: { sourceId: string; version: string };
+};
+
 export function publishedId(providerId: string): string {
   return providerId.slice(providerId.indexOf("/") + 1);
 }
@@ -17,4 +23,30 @@ export function sourceLabel(source?: Pick<ProviderSourceResponse, "repositoryUrl
   } catch {
     return repositoryUrl;
   }
+}
+
+export function providerChoices(
+  installed: readonly Pick<ProviderResponse, "providerId" | "name" | "version">[],
+  sources: readonly Pick<ProviderSourceResponse, "id" | "revokedAt" | "availableProviders">[],
+): ProviderChoice[] {
+  const choices = new Map<string, ProviderChoice>();
+  for (const provider of installed) {
+    const { providerId, version } = provider;
+    choices.set(providerId, { value: providerId, label: `${providerName(provider)} ${version}` });
+  }
+  for (const source of sources) {
+    if (source.revokedAt) continue;
+    for (const { providerId, versions } of source.availableProviders) {
+      if (choices.has(providerId)) continue;
+      const version = versions.find((version) => /^\d+\.\d+\.\d+$/.test(version));
+      if (version) {
+        choices.set(providerId, {
+          value: providerId,
+          label: publishedId(providerId),
+          installation: { sourceId: source.id, version },
+        });
+      }
+    }
+  }
+  return [...choices.values()];
 }
