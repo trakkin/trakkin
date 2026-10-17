@@ -37,6 +37,10 @@ impl ProbedProviderRegistry {
             .await
             .map_err(internal_error)?;
         let source = self.registry.source(command.source_id).await?;
+        let evidence = self
+            .registry
+            .verify_publisher(&source, &command.provider_id, &command.index_digest)
+            .await?;
         let prepared = self
             .registry
             .prepare_artifact(
@@ -47,7 +51,7 @@ impl ProbedProviderRegistry {
                 command.artifact_id,
             )
             .await?;
-        self.validate_candidate(&prepared, &command.provider_id, None)
+        self.validate_candidate(&prepared, &command.provider_id, None, evidence.as_ref())
             .await?;
         self.registry.commit_install(command, prepared).await
     }
@@ -73,6 +77,10 @@ impl ProbedProviderRegistry {
             &command.index_digest,
         )?;
         let source = current.source_snapshot()?;
+        let evidence = self
+            .registry
+            .verify_publisher(&source, &command.provider_id, &command.index_digest)
+            .await?;
         let prepared = match self
             .registry
             .prepare_artifact(
@@ -97,7 +105,12 @@ impl ProbedProviderRegistry {
             }
         };
         let connections = match self
-            .validate_candidate(&prepared, &command.provider_id, Some(current.deployment()))
+            .validate_candidate(
+                &prepared,
+                &command.provider_id,
+                Some(current.deployment()),
+                evidence.as_ref(),
+            )
             .await
         {
             Ok(connections) => connections,
@@ -140,6 +153,14 @@ impl ProbedProviderRegistry {
             .await?;
         let mut snapshot = inspection_snapshot(inspection, self.registry.platform.clone())?;
         snapshot.provider_id = command.provider_id;
+        match self
+            .registry
+            .verify_publisher(&source, &snapshot.provider_id, &snapshot.index_digest)
+            .await
+        {
+            Ok(evidence) => snapshot.publisher = evidence.map(|e| e.publisher),
+            Err(error) => snapshot.verification_error = Some(error.message),
+        }
         Ok(snapshot)
     }
 
@@ -185,8 +206,12 @@ WHERE s.id = $1
         prepared: &PreparedArtifact,
         provider_id: &str,
         expected: Option<ProviderDeployment>,
+        evidence: Option<&publisher::Evidence>,
     ) -> Result<Vec<(Uuid, i64)>, ApplicationError> {
         let result = async {
+            self.registry
+                .record_decision(prepared, provider_id, evidence)
+                .await?;
             self.verify_staged(prepared).await?;
             self.authorize_candidate(provider_id, expected).await?;
             self.probe(prepared).await?;

@@ -46,7 +46,14 @@ pub(crate) type ProviderReleasesFuture<'a> = Pin<
     Box<dyn Future<Output = Result<Vec<AvailableProviderSnapshot>, ApplicationError>> + Send + 'a>,
 >;
 
+pub(crate) type Attestations<'a> =
+    Pin<Box<dyn Future<Output = Result<Vec<Vec<u8>>, ApplicationError>> + Send + 'a>>;
+
 pub(crate) trait ProviderArtifactSource: Send + Sync {
+    fn attestations<'a>(&'a self, _url: &'a str, _digest: &'a str) -> Attestations<'a> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     fn list_releases<'a>(
         &'a self,
         source: &'a ProviderSourceSnapshot,
@@ -207,6 +214,67 @@ impl ArtifactMetadata for ProviderMetadata {
 }
 
 impl ProviderArtifactSource for OciProviderSource {
+    fn attestations<'a>(&'a self, url: &'a str, digest: &'a str) -> Attestations<'a> {
+        Box::pin(async move {
+            let repository = parse_repository_url(url)?;
+            let refs = self
+                .transport
+                .referrers(&repository, digest, MAXIMUM_INDEX_BYTES)
+                .await
+                .map_err(provider_source_error)?;
+            let refs: OciImageIndex = serde_json::from_slice(&refs).map_err(invalid_provider)?;
+            let mut bundles = Vec::new();
+            for descriptor in refs
+                .manifests
+                .iter()
+                .filter(|item| item.media_type == OCI_IMAGE_MEDIA_TYPE)
+                .take(8)
+            {
+                let bytes = self
+                    .transport
+                    .pull_manifest(
+                        &repository,
+                        &descriptor.digest,
+                        MAXIMUM_MANIFEST_BYTES,
+                        OCI_IMAGE_MEDIA_TYPE,
+                    )
+                    .await
+                    .map_err(provider_source_error)?;
+                let manifest: OciImageManifest =
+                    serde_json::from_slice(&bytes).map_err(invalid_provider)?;
+                if manifest.subject.as_ref().is_none_or(|s| {
+                    s.digest != digest || s.media_type != OCI_IMAGE_INDEX_MEDIA_TYPE
+                }) {
+                    continue;
+                }
+                let [layer] = manifest.layers.as_slice() else {
+                    continue;
+                };
+                if !layer
+                    .media_type
+                    .starts_with("application/vnd.dev.sigstore.bundle.")
+                    || layer.urls.is_some()
+                    || !valid_digest(&layer.digest)
+                {
+                    continue;
+                }
+                let reference = format!("{}@{}", repository.reference, descriptor.digest)
+                    .parse()
+                    .map_err(invalid_provider)?;
+                let bytes = OciTransport::pull_blob(
+                    self.client(repository.protocol),
+                    &reference,
+                    layer,
+                    1024 * 1024,
+                )
+                .await
+                .map_err(provider_source_error)?;
+                bundles.push(bytes);
+            }
+            Ok(bundles)
+        })
+    }
+
     fn list_releases<'a>(
         &'a self,
         source: &'a ProviderSourceSnapshot,
@@ -765,6 +833,7 @@ mod tests {
         let source = ProviderSourceSnapshot {
             id: Uuid::from_u128(1),
             repository_url,
+            publisher: None,
             available_providers: Vec::new(),
             trusted_at: OffsetDateTime::UNIX_EPOCH,
             revoked_at: None,

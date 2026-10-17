@@ -41,7 +41,7 @@ struct SeedProvider<'a> {
 }
 
 #[tokio::test]
-async fn active_oci_deployment_fences_authentication() {
+async fn active_oci_deployment_fences_authentication_without_publisher_enrollment() {
     let directory = tempdir().unwrap();
     let database = DatabaseRuntime::start(directory.path()).await.unwrap();
     let provider_id = qualified(COMMUNITY_SOURCE_ID, "dev.trakkin.fixture");

@@ -13,7 +13,7 @@ use crate::{
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 #[schema(
-    description = "A provider advertised by a registry. Listing a version does not verify its platform support."
+    description = "A provider advertised by a registry. Listing a version does not verify its signature or platform support."
 )]
 pub(crate) struct AvailableProviderSnapshot {
     #[doc = "Provider ID in the form `<source UUID>/<published ID>`."]
@@ -22,10 +22,26 @@ pub(crate) struct AvailableProviderSnapshot {
     pub versions: Vec<String>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, ToSchema)]
+#[serde(tag = "method", rename_all = "camelCase", deny_unknown_fields)]
+#[schema(
+    description = "For `keyless`, supply the OIDC issuer and one to four exact certificate identity URLs. For `publicKey`, supply a PEM-encoded public key. The choice applies to every provider in this source."
+)]
+pub(crate) enum ProviderPublisher {
+    Keyless {
+        issuer: String,
+        #[schema(min_items = 1, max_items = 4)]
+        identities: Vec<String>,
+    },
+    PublicKey {
+        pem: String,
+    },
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 #[schema(
-    description = "Whether the release offers an artifact for this host and supports its provider protocol."
+    description = "Whether the release offers an artifact for this host and supports its provider protocol. Signature verification is reported separately."
 )]
 pub(crate) enum ProviderReleaseCompatibility {
     Compatible,
@@ -34,7 +50,9 @@ pub(crate) enum ProviderReleaseCompatibility {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
-#[schema(description = "Contact details supplied by the provider author.")]
+#[schema(
+    description = "Contact details supplied by the provider author. They do not establish who signed the release."
+)]
 pub(crate) struct ProviderMaintainerSnapshot {
     pub name: String,
     pub email: Option<String>,
@@ -55,6 +73,8 @@ pub struct TrustProviderSourceRequest {
     #[serde(default)]
     #[doc = "Grant permission to execute programs from this repository. Defaults to false."]
     pub trust_execution: bool,
+    #[doc = "Optional signer identity for release verification."]
+    pub publisher: Option<ProviderPublisher>,
     #[doc = "Repository URL without a tag or digest. Use HTTPS except for a loopback registry."]
     pub repository_url: String,
 }
@@ -88,6 +108,7 @@ pub struct UpdateProviderRequest {
 pub struct ProviderSourceResponse {
     pub id: Uuid,
     pub repository_url: String,
+    pub publisher: Option<ProviderPublisher>,
     pub available_providers: Vec<AvailableProviderSnapshot>,
     pub trusted_at: String,
     #[doc = "When permission to run code from this source was revoked. Null while execution is trusted."]
@@ -101,6 +122,10 @@ pub struct ProviderSourceResponse {
 #[serde(rename_all = "camelCase")]
 #[schema(description = "Metadata for one release and the result of checking it against this host.")]
 pub struct ProviderReleaseInspectionResponse {
+    #[doc = "The verified signer, if available."]
+    pub publisher: Option<String>,
+    #[doc = "Why verification failed. Absence of an error alone does not prove a signature was verified."]
+    pub verification_error: Option<String>,
     pub provider_id: String,
     pub version: String,
     pub name: Option<String>,
@@ -113,7 +138,7 @@ pub struct ProviderReleaseInspectionResponse {
     pub maintainer: Option<ProviderMaintainerSnapshot>,
     pub distributor: Option<String>,
     pub published_at: Option<String>,
-    #[doc = "Source revision declared by the release."]
+    #[doc = "Source revision declared by the publisher."]
     pub revision: Option<String>,
     pub platforms: Vec<String>,
     pub protocol: String,
@@ -143,6 +168,7 @@ pub struct ProviderUpdateResponse {
 #[serde(rename_all = "camelCase")]
 #[schema(description = "The provider release currently active on this instance.")]
 pub struct ProviderResponse {
+    pub publisher: Option<String>,
     #[doc = "Provider ID in the form `<source UUID>/<published ID>`."]
     pub provider_id: String,
     pub source_id: Uuid,
@@ -166,6 +192,28 @@ impl From<providers::AvailableProviderSnapshot> for AvailableProviderSnapshot {
         Self {
             provider_id: source.provider_id,
             versions: source.versions,
+        }
+    }
+}
+
+impl From<providers::ProviderPublisher> for ProviderPublisher {
+    fn from(source: providers::ProviderPublisher) -> Self {
+        match source {
+            providers::ProviderPublisher::Keyless { issuer, identities } => {
+                Self::Keyless { issuer, identities }
+            }
+            providers::ProviderPublisher::PublicKey { pem } => Self::PublicKey { pem },
+        }
+    }
+}
+
+impl From<ProviderPublisher> for providers::ProviderPublisher {
+    fn from(source: ProviderPublisher) -> Self {
+        match source {
+            ProviderPublisher::Keyless { issuer, identities } => {
+                Self::Keyless { issuer, identities }
+            }
+            ProviderPublisher::PublicKey { pem } => Self::PublicKey { pem },
         }
     }
 }
@@ -199,6 +247,7 @@ impl ProviderSourceResponse {
         Ok(Self {
             id: snapshot.id,
             repository_url: snapshot.repository_url,
+            publisher: snapshot.publisher.map(Into::into),
             available_providers: snapshot
                 .available_providers
                 .into_iter()
@@ -239,6 +288,8 @@ impl ProviderReleaseInspectionResponse {
             metadata_digest: snapshot.metadata_digest,
             binary_digest: snapshot.binary_digest,
             binary_size: snapshot.binary_size,
+            publisher: snapshot.publisher,
+            verification_error: snapshot.verification_error,
         })
     }
 }
@@ -254,6 +305,7 @@ impl ProviderResponse {
             platform: snapshot.platform,
             index_digest: snapshot.index_digest,
             binary_digest: snapshot.binary_digest,
+            publisher: snapshot.publisher,
             available_update: snapshot
                 .available_update
                 .map(|update| {

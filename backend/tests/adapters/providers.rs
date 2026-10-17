@@ -6,6 +6,10 @@ mod native_publisher;
 use std::{collections::BTreeMap, path::PathBuf};
 
 use serde::Deserialize;
+use sigstore_verify::{
+    crypto::KeyPair,
+    types::{PayloadBytes, pae},
+};
 use tempfile::tempdir;
 use time::OffsetDateTime;
 use trakkin::{
@@ -18,8 +22,8 @@ use trakkin::{
     },
     models::{
         providers::{
-            InspectProviderRelease, InstallProvider, ProviderRegistryApi, RefreshProviderSource,
-            TrustProviderSource,
+            InspectProviderRelease, InstallProvider, ProviderPublisher, ProviderRegistryApi,
+            RefreshProviderSource, TrustProviderSource,
         },
         value::ScalarValue,
     },
@@ -65,6 +69,7 @@ async fn real_native_providers_install_and_launch_with_minimal_metadata() {
     management
         .trust_provider_source(TrustProviderSource {
             trust_execution: true,
+            publisher: None,
             source_id: SOURCE_ID,
             repository_url: repository.clone(),
             trusted_at: timestamp(1),
@@ -212,10 +217,11 @@ async fn real_native_providers_install_and_launch_with_minimal_metadata() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires a disposable loopback registry and release fixtures for 0.0.0 and 0.0.1"]
-async fn installation_and_replacement() {
+async fn signed_installation_and_replacement() {
     let repo = std::env::var("TRAKKIN_APP_TEST_PROVIDER_MUTATION_REPOSITORY_URL").unwrap();
     let repository = repo.strip_prefix("http://127.0.0.1:").unwrap();
     let repository = format!("127.0.0.1:{repository}");
+    let signer = KeyPair::generate_ecdsa_p256().unwrap();
     let fixtures = PathBuf::from(std::env::var_os("TRAKKIN_APP_TEST_RELEASE_FIXTURES").unwrap());
     let publish = |provider: &str, version: &str, executable: &str| {
         native_publisher::NativePublisher::version(
@@ -233,6 +239,34 @@ async fn installation_and_replacement() {
             ],
         )
     };
+    let sign = |digest: &str| {
+        let media = "application/vnd.in-toto+json";
+        let payload=serde_json::to_vec(&serde_json::json!({
+            "_type":"https://in-toto.io/Statement/v1",
+            "predicateType":"https://slsa.dev/provenance/v1",
+            "subject":[{"name":repository,"digest":{"sha256":digest.strip_prefix("sha256:").unwrap()}}],
+            "predicate":{}
+        })).unwrap();
+        let bundle = serde_json::json!({
+            "mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json",
+            "verificationMaterial":{"publicKey":{"hint":"fixture"}},
+            "dsseEnvelope":{"payloadType":media,"payload":PayloadBytes::from_bytes(&payload),
+                "signatures":[{"sig":signer.sign(&pae(media,&payload)).unwrap()}]}
+        });
+        let dir = tempdir().unwrap();
+        std::fs::write(dir.path().join("bundle.json"), bundle.to_string()).unwrap();
+        native_publisher::oras(
+            Some(dir.path()),
+            &[
+                "attach",
+                "--plain-http",
+                "--artifact-type",
+                "application/vnd.dev.sigstore.bundle.v0.3+json",
+                &format!("{repository}@{digest}"),
+                "bundle.json:application/vnd.dev.sigstore.bundle.v0.3+json",
+            ],
+        );
+    };
     let directory = tempdir().unwrap();
     let database = DatabaseRuntime::start(directory.path()).await.unwrap();
     let registry = PostgresProviderRegistry::new(
@@ -247,6 +281,9 @@ async fn installation_and_replacement() {
     manager
         .trust_provider_source(TrustProviderSource {
             trust_execution: true,
+            publisher: Some(ProviderPublisher::PublicKey {
+                pem: signer.public_key_der().unwrap().to_pem(),
+            }),
             source_id: SOURCE_ID,
             repository_url: repo.clone(),
             trusted_at: timestamp(1),
@@ -261,7 +298,20 @@ async fn installation_and_replacement() {
         index_digest: digest.clone(),
         installed_at: timestamp(2),
     };
+    assert!(manager.install_provider(command.clone()).await.is_err());
     let other = publish("example.second", "0.0.0", "0.0.0");
+    let inspect_other = || {
+        manager.inspect_provider_release(InspectProviderRelease {
+            source_id: SOURCE_ID,
+            provider_id: format!("{SOURCE_ID}/example.second"),
+            version: "0.0.0".into(),
+        })
+    };
+    assert!(inspect_other().await.unwrap().verification_error.is_some());
+    sign(&other);
+    let inspected = inspect_other().await.unwrap();
+    assert!(inspected.verification_error.is_none());
+    assert!(inspected.publisher.is_some());
     assert!(
         manager
             .install_provider(InstallProvider {
@@ -272,7 +322,14 @@ async fn installation_and_replacement() {
             .is_err()
     );
     assert!(manager.list_providers().await.unwrap().is_empty());
-    manager.install_provider(command).await.unwrap();
+    sign(&digest);
+    let installed = manager.install_provider(command).await.unwrap();
+    assert!(
+        installed
+            .publisher
+            .unwrap()
+            .starts_with("Public key SHA-256:")
+    );
     let refresh = || {
         manager.refresh_provider_source(RefreshProviderSource {
             source_id: SOURCE_ID,
@@ -284,17 +341,18 @@ async fn installation_and_replacement() {
     let discovered = manager.list_providers().await.unwrap().remove(0);
     assert_eq!(discovered.index_digest, digest);
     assert_eq!(discovered.available_update.unwrap().index_digest, next);
-    let updated = manager
-        .update_provider(trakkin::models::providers::UpdateProvider {
-            provider_id: id,
-            artifact_id: Uuid::from_u128(12),
+    let update = || {
+        manager.update_provider(trakkin::models::providers::UpdateProvider {
+            provider_id: id.clone(),
+            artifact_id: Uuid::new_v4(),
             version: "0.0.1".to_owned(),
             index_digest: next.clone(),
             updated_at: OffsetDateTime::now_utc(),
         })
-        .await
-        .unwrap();
-    assert_eq!(updated.index_digest, next);
+    };
+    assert!(update().await.is_err());
+    sign(&next);
+    assert_eq!(update().await.unwrap().index_digest, next);
 }
 
 fn timestamp(second: i64) -> OffsetDateTime {

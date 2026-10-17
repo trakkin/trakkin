@@ -55,10 +55,23 @@ pub struct AvailableProviderSnapshot {
     pub versions: Vec<String>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(tag = "method", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ProviderPublisher {
+    Keyless {
+        issuer: String,
+        identities: Vec<String>,
+    },
+    PublicKey {
+        pem: String,
+    },
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProviderSourceSnapshot {
     pub id: Uuid,
     pub repository_url: String,
+    pub publisher: Option<ProviderPublisher>,
     pub available_providers: Vec<AvailableProviderSnapshot>,
     pub trusted_at: OffsetDateTime,
     pub revoked_at: Option<OffsetDateTime>,
@@ -75,6 +88,7 @@ pub struct ProviderUpdateSnapshot {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProviderSnapshot {
+    pub publisher: Option<String>,
     pub provider_id: String,
     pub source_id: Uuid,
     pub name: Option<String>,
@@ -106,6 +120,8 @@ pub struct ProviderMaintainerSnapshot {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProviderReleaseInspectionSnapshot {
+    pub publisher: Option<String>,
+    pub verification_error: Option<String>,
     pub provider_id: String,
     pub version: String,
     pub name: Option<String>,
@@ -133,6 +149,7 @@ pub struct ProviderReleaseInspectionSnapshot {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TrustProviderSource {
     pub trust_execution: bool,
+    pub publisher: Option<ProviderPublisher>,
     pub source_id: Uuid,
     pub repository_url: String,
     pub trusted_at: OffsetDateTime,

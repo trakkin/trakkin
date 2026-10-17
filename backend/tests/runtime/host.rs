@@ -68,13 +68,20 @@ async fn external_host_starts_with_user_controlled_provider_registry_and_stops_c
     wait_until_listening(&address).await;
     let official = request(&address, "GET", "/api/v1/provider-sources", None).await;
     assert_eq!(official.0, 200);
-    assert!(
-        official
-            .1
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|source| source["repositoryUrl"] == "https://ghcr.io/trakkin/trakkin-providers")
+    let source = official
+        .1
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|source| source["repositoryUrl"] == "https://ghcr.io/trakkin/trakkin-providers")
+        .expect("official provider source");
+    assert_eq!(
+        source["publisher"],
+        json!({
+            "method": "keyless",
+            "issuer": "https://token.actions.githubusercontent.com",
+            "identities": ["https://github.com/trakkin/trakkin-providers/.github/workflows/publish.yaml@refs/heads/main"]
+        })
     );
     assert_eq!(
         request(&address, "GET", "/api/v1/providers", None).await,

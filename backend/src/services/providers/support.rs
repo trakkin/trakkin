@@ -28,6 +28,9 @@ pub(super) fn validate_source(command: &TrustProviderSource) -> Result<(), Appli
             "an OCI repository URL is required (HTTPS, or HTTP on loopback)",
         ));
     }
+    if let Some(publisher) = &command.publisher {
+        publisher::validate(publisher)?;
+    }
     Ok(())
 }
 
@@ -103,6 +106,8 @@ pub(super) fn inspection_snapshot(
     let platform_available = compatibility != ProviderReleaseCompatibility::UnsupportedPlatform;
 
     Ok(ProviderReleaseInspectionSnapshot {
+        publisher: None,
+        verification_error: None,
         provider_id: metadata.id,
         version: metadata.version.to_string(),
         name: metadata.name,

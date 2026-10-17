@@ -35,6 +35,7 @@ impl ProviderRegistryApi for ProbedProviderRegistry {
                     provider.source.id = %source_id,
                     available_provider_count = source.available_providers.len(),
                     execution_trusted = source.revoked_at.is_none(),
+                    publisher_configured = source.publisher.is_some(),
                     "provider source added"
                 ),
                 Err(error) => tracing::warn!(

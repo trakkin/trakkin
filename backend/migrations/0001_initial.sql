@@ -3,6 +3,7 @@ CREATE EXTENSION IF NOT EXISTS pg_trgm;
 CREATE TABLE provider_sources (
     id UUID PRIMARY KEY,
     repository_url TEXT NOT NULL UNIQUE,
+    publisher JSONB CHECK (jsonb_typeof(publisher) = 'object'),
     available_providers JSONB NOT NULL DEFAULT '[]'::JSONB CHECK (
         jsonb_typeof(available_providers) = 'array'
     ),
@@ -89,6 +90,26 @@ $$;
 
 CREATE TRIGGER provider_installation_authorization_immutable
 BEFORE UPDATE OR DELETE ON provider_installation_authorizations
+FOR EACH ROW EXECUTE FUNCTION retain_provider_installation_authorization();
+
+CREATE TABLE provider_release_decisions (
+    artifact_id UUID PRIMARY KEY,
+    provider_id TEXT NOT NULL,
+    repository_url TEXT NOT NULL,
+    version TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    index_digest TEXT NOT NULL,
+    manifest_digest TEXT NOT NULL,
+    metadata_digest TEXT NOT NULL,
+    binary_digest TEXT NOT NULL,
+    publisher TEXT,
+    bundle_digest TEXT,
+    decided_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
+    CHECK ((publisher IS NULL) = (bundle_digest IS NULL))
+);
+
+CREATE TRIGGER provider_release_decision_immutable
+BEFORE UPDATE OR DELETE ON provider_release_decisions
 FOR EACH ROW EXECUTE FUNCTION retain_provider_installation_authorization();
 
 CREATE TABLE provider_deployments (

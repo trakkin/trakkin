@@ -118,7 +118,8 @@ pub(super) async fn list_provider_sources(
     post, path = "/api/v1/provider-sources",
     tag = "providers",
     summary = "Register a provider repository",
-    description = "Set `trustExecution` only if Trakkin may run binaries from this repository.",
+    description = "Set `trustExecution` only if Trakkin may run binaries from this repository. A \
+        publisher, when supplied, sets a separate signature requirement.",
     request_body = TrustProviderSourceRequest,
     responses(
         (
@@ -126,7 +127,7 @@ pub(super) async fn list_provider_sources(
             description = "The registered source. Check `lastError` if the release list is empty.",
             body = ProviderSourceResponse
         ),
-        (status = 400, description = "The repository URL is invalid.", body = ErrorResponse),
+        (status = 400, description = "The repository URL or publisher is invalid.", body = ErrorResponse),
         (status = 409, description = "This repository is already registered.", body = ErrorResponse),
         (status = 500, description = "Trakkin could not complete the registry operation.", body = ErrorResponse)
     )
@@ -143,6 +144,7 @@ pub(super) async fn trust_provider_source(
         .trust_provider_source(TrustProviderSource {
             source_id: crate::random_uuid()?,
             trust_execution: payload.trust_execution,
+            publisher: payload.publisher.map(Into::into),
             repository_url: payload.repository_url,
             trusted_at: OffsetDateTime::now_utc(),
         })
@@ -254,7 +256,7 @@ pub(super) async fn remove_provider_source(
     tag = "providers",
     summary = "Inspect a provider release",
     description = "Resolves the version tag and checks the release for this host. Review \
-        `compatibility` before passing `indexDigest` to install or update.",
+        `compatibility` and `verificationError` before passing `indexDigest` to install or update.",
     params(ReleasePath),
     responses(
         (

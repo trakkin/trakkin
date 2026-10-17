@@ -2,6 +2,7 @@ mod api;
 mod artifacts;
 mod cache;
 mod lifecycle;
+mod publisher;
 mod sources;
 mod support;
 
@@ -64,6 +65,7 @@ struct PreparedArtifact {
 
 #[derive(FromRow)]
 struct ProviderRow {
+    publisher: Option<String>,
     provider_id: String,
     source_id: Uuid,
     #[sqlx(json)]
@@ -132,6 +134,10 @@ impl PostgresProviderRegistry {
         sqlx::query_as::<_, ProviderRow>(
             "SELECT
     provider_id, source_id, metadata,
+    (
+        SELECT publisher FROM provider_release_decisions
+        WHERE artifact_id = providers.artifact_id
+    ) AS publisher,
     version, platform, index_digest,
     binary_digest,
     available_version,
@@ -153,6 +159,10 @@ FROM providers
         sqlx::query_as::<_, ProviderRow>(
             "SELECT
     provider_id, source_id, metadata,
+    (
+        SELECT publisher FROM provider_release_decisions
+        WHERE artifact_id = providers.artifact_id
+    ) AS publisher,
     version, platform, index_digest,
     binary_digest,
     available_version,
@@ -245,6 +255,7 @@ WHERE provider_id = $1
     provider.index_digest,
     deployment.generation,
     source.id, source.repository_url,
+    source.publisher,
     source.available_providers,
     source.trusted_at,
     source.revoked_at,
@@ -561,6 +572,7 @@ impl ProviderRow {
         Ok(ProviderSnapshot {
             provider_id: self.provider_id,
             source_id: self.source_id,
+            publisher: self.publisher,
             name: self.metadata.name,
             description: self.metadata.description,
             version: self.version,

@@ -666,6 +666,17 @@ export interface ProviderMaintainerSnapshot {
   url?: string | null;
 }
 
+export type ProviderPublisher =
+  | {
+      identities: string[];
+      issuer: string;
+      method: "keyless";
+    }
+  | {
+      method: "publicKey";
+      pem: string;
+    };
+
 export type ProviderReleaseCompatibility =
   (typeof ProviderReleaseCompatibility)[keyof typeof ProviderReleaseCompatibility];
 
@@ -694,9 +705,11 @@ export interface ProviderReleaseInspectionResponse {
   protocol: string;
   providerId: string;
   publishedAt?: string | null;
+  publisher?: string | null;
   releaseNotesUrl?: string | null;
   repositoryUrl?: string | null;
   revision?: string | null;
+  verificationError?: string | null;
   version: string;
 }
 
@@ -715,6 +728,7 @@ export interface ProviderResponse {
   name?: string | null;
   platform: string;
   providerId: string;
+  publisher?: string | null;
   sourceId: string;
   updatedAt: string;
   version: string;
@@ -725,6 +739,7 @@ export interface ProviderSourceResponse {
   id: string;
   lastCheckedAt?: string | null;
   lastError?: string | null;
+  publisher?: ProviderPublisher | null;
   repositoryUrl: string;
   revokedAt?: string | null;
   trustedAt: string;
@@ -896,6 +911,7 @@ export interface StartAuthenticationRequest {
 }
 
 export interface TrustProviderSourceRequest {
+  publisher?: ProviderPublisher | null;
   repositoryUrl: string;
   trustExecution?: boolean;
 }

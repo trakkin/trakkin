@@ -13,8 +13,8 @@ use super::{
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::providers::{
-        AvailableProviderSnapshot, ChangeProviderSourceTrust, ProviderSourceSnapshot,
-        RefreshProviderSource, RemoveProviderSource, TrustProviderSource,
+        AvailableProviderSnapshot, ChangeProviderSourceTrust, ProviderPublisher,
+        ProviderSourceSnapshot, RefreshProviderSource, RemoveProviderSource, TrustProviderSource,
     },
 };
 
@@ -22,6 +22,7 @@ use crate::{
 pub(super) struct SourceRow {
     pub(super) id: Uuid,
     repository_url: String,
+    publisher: Option<Json<ProviderPublisher>>,
     available_providers: Json<Vec<AvailableProviderSnapshot>>,
     trusted_at: OffsetDateTime,
     revoked_at: Option<OffsetDateTime>,
@@ -41,6 +42,7 @@ impl SourceRow {
         ProviderSourceSnapshot {
             id: self.id,
             repository_url: self.repository_url,
+            publisher: super::publisher::official(self.id).or_else(|| self.publisher.map(|p| p.0)),
             available_providers: self.available_providers.0,
             trusted_at: self.trusted_at,
             revoked_at: self.revoked_at,
@@ -68,7 +70,7 @@ impl PostgresProviderRegistry {
     pub(super) async fn sources(&self) -> Result<Vec<ProviderSourceSnapshot>, ApplicationError> {
         let rows = sqlx::query_as::<_, SourceRow>(
             "SELECT
-    id, repository_url, available_providers, trusted_at, revoked_at,
+    id, repository_url, publisher, available_providers, trusted_at, revoked_at,
     last_checked_at, last_error
 FROM provider_sources
 ",
@@ -92,7 +94,7 @@ FROM provider_sources
     ) -> Result<SourceRow, ApplicationError> {
         sqlx::query_as::<_, SourceRow>(
             "SELECT
-    id, repository_url, available_providers, trusted_at, revoked_at,
+    id, repository_url, publisher, available_providers, trusted_at, revoked_at,
     last_checked_at, last_error
 FROM provider_sources
 WHERE id = $1
@@ -116,7 +118,7 @@ WHERE id = $1
     END
 WHERE id = $1
 RETURNING
-    id, repository_url, available_providers, trusted_at, revoked_at,
+    id, repository_url, publisher, available_providers, trusted_at, revoked_at,
     last_checked_at, last_error
 ",
         )
@@ -137,11 +139,12 @@ RETURNING
         validate_source(&command)?;
         let row = sqlx::query_as::<_, SourceRow>(
             "INSERT INTO provider_sources (
-    id, repository_url, trusted_at, last_checked_at, revoked_at
-) VALUES ($1, $2, $3, $3, $4)
+    id, repository_url, publisher, trusted_at, last_checked_at, revoked_at
+) VALUES ($1, $2, $3, $4, $4, $5)
 RETURNING
     id,
     repository_url,
+    publisher,
     available_providers,
     trusted_at,
     revoked_at,
@@ -151,6 +154,7 @@ RETURNING
         )
         .bind(command.source_id)
         .bind(&command.repository_url)
+        .bind(command.publisher.map(Json))
         .bind(command.trusted_at)
         .bind((!command.trust_execution).then_some(command.trusted_at))
         .fetch_one(&self.pool)
@@ -255,7 +259,7 @@ WHERE id = $1
     available_providers = $2, last_checked_at = $3, last_error = NULL
 WHERE id = $1 AND revoked_at IS NOT NULL
 RETURNING
-    id, repository_url, available_providers, trusted_at, revoked_at,
+    id, repository_url, publisher, available_providers, trusted_at, revoked_at,
     last_checked_at, last_error
 ",
             )

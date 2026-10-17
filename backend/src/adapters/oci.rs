@@ -147,6 +147,61 @@ impl OciTransport {
         maximum: usize,
         media_type: &str,
     ) -> Result<Vec<u8>, String> {
+        let bytes = self
+            .fetch_document(
+                repository,
+                digest,
+                maximum,
+                media_type,
+                &format!("manifests/{digest}"),
+            )
+            .await?
+            .ok_or("OCI manifest not found")?;
+        if format!("sha256:{}", hex::encode(Sha256::digest(&bytes))) != digest {
+            return Err("OCI manifest digest mismatch".into());
+        }
+        Ok(bytes)
+    }
+
+    pub async fn referrers(
+        &self,
+        repository: &ParsedRepository,
+        digest: &str,
+        maximum: usize,
+    ) -> Result<Vec<u8>, String> {
+        let accept = oci_client::manifest::OCI_IMAGE_INDEX_MEDIA_TYPE;
+        if let Some(bytes) = self
+            .fetch_document(
+                repository,
+                digest,
+                maximum,
+                accept,
+                &format!("referrers/{digest}"),
+            )
+            .await?
+        {
+            return Ok(bytes);
+        }
+        let tag = digest.replace(':', "-");
+        self.fetch_document(
+            repository,
+            digest,
+            maximum,
+            accept,
+            &format!("manifests/{tag}"),
+        )
+        .await?
+        .ok_or_else(|| "OCI attestation index not found".into())
+    }
+
+    async fn fetch_document(
+        &self,
+        repository: &ParsedRepository,
+        digest: &str,
+        maximum: usize,
+        media_type: &str,
+        path: &str,
+    ) -> Result<Option<Vec<u8>>, String> {
         use futures_util::StreamExt;
         if !valid_digest(digest) {
             return Err("invalid OCI manifest digest".into());
@@ -168,7 +223,7 @@ impl OciTransport {
             RepositoryProtocol::Http => "http",
         };
         let url = format!(
-            "{scheme}://{}/v2/{}/manifests/{digest}",
+            "{scheme}://{}/v2/{}/{path}",
             reference.resolve_registry(),
             reference.repository()
         );
@@ -181,7 +236,7 @@ impl OciTransport {
         }
         let response = request.send().await.map_err(|error| error.to_string())?;
         match response.status() {
-            reqwest::StatusCode::NOT_FOUND => return Err("OCI manifest not found".into()),
+            reqwest::StatusCode::NOT_FOUND => return Ok(None),
             reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN => {
                 return Err(ACCESS_DENIED.into());
             }
@@ -203,10 +258,7 @@ impl OciTransport {
             }
             bytes.extend_from_slice(&chunk);
         }
-        if format!("sha256:{}", hex::encode(Sha256::digest(&bytes))) != digest {
-            return Err("OCI manifest digest mismatch".into());
-        }
-        Ok(bytes)
+        Ok(Some(bytes))
     }
 
     pub async fn pull_blob(
