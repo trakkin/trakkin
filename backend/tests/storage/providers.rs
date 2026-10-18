@@ -215,7 +215,7 @@ async fn revoked_sources_fence_runtime_instances_without_removing_installed_data
 ) VALUES (
     $1,
     $2,
-    'Connection',
+    'Retained connection',
     'ready',
     clock_timestamp(),
     clock_timestamp()
@@ -358,6 +358,7 @@ async fn reconciliation_preserves_selected_releases_and_blocks_missing_or_invali
     let missing_artifact_id = Uuid::from_u128(11);
     let mismatched_artifact_id = Uuid::from_u128(12);
     let orphan_artifact_id = Uuid::from_u128(13);
+    let retained_artifact_id = Uuid::from_u128(14);
     let valid_source_id = Uuid::from_u128(101);
     let missing_source_id = Uuid::from_u128(102);
     let mismatched_source_id = Uuid::from_u128(103);
@@ -379,6 +380,33 @@ async fn reconciliation_preserves_selected_releases_and_blocks_missing_or_invali
         },
     )
     .await;
+    write_executable(
+        &artifact_directory(&persistent_root, retained_artifact_id).join("provider"),
+        b"previous-valid-provider",
+    )
+    .await;
+    sqlx::query(
+        "INSERT INTO provider_installations (
+    artifact_id,
+    provider_id,
+    source_id,
+    version,
+    index_digest,
+    binary_digest,
+    metadata
+) SELECT
+    $1 AS artifact_id, provider_id, source_id, version, index_digest,
+    $2 AS binary_digest,
+    metadata
+FROM providers WHERE provider_id = $3
+",
+    )
+    .bind(retained_artifact_id)
+    .bind(digest(b"previous-valid-provider"))
+    .bind(qualified(valid_source_id, "dev.trakkin.valid"))
+    .execute(&database.pool())
+    .await
+    .unwrap();
     seed_provider(
         &database.pool(),
         &persistent_root,
@@ -463,6 +491,11 @@ async fn reconciliation_preserves_selected_releases_and_blocks_missing_or_invali
             .await
             .expect("orphan artifact path")
     );
+    assert!(
+        tokio::fs::try_exists(artifact_directory(&persistent_root, retained_artifact_id))
+            .await
+            .expect("retained artifact path")
+    );
     assert_eq!(
         tokio::fs::read(
             artifact_directory(&persistent_root, mismatched_artifact_id).join("provider")
@@ -531,6 +564,15 @@ ORDER BY provider_id
     .fetch_all(&database.pool())
     .await
     .unwrap();
+    let history: Vec<(String, i64, Uuid, String)> = sqlx::query_as(
+        "SELECT provider_id, generation, artifact_id, selection_kind
+FROM provider_activation_history
+ORDER BY provider_id, generation
+",
+    )
+    .fetch_all(&database.pool())
+    .await
+    .unwrap();
     database.shutdown().await.expect("database shuts down");
     tokio::fs::remove_dir_all(artifact_directory(&persistent_root, missing_artifact_id))
         .await
@@ -554,12 +596,29 @@ ORDER BY provider_id
         .unwrap(),
         selected
     );
+    assert_eq!(
+        sqlx::query_as::<_, (String, i64, Uuid, String)>(
+            "SELECT provider_id, generation, artifact_id, selection_kind
+FROM provider_activation_history
+ORDER BY provider_id, generation
+"
+        )
+        .fetch_all(&database.pool())
+        .await
+        .unwrap(),
+        history
+    );
     let valid = registry
         .resolve_provider(&qualified(valid_source_id, "dev.trakkin.valid"))
         .await
         .unwrap();
     assert_eq!(valid.artifact_id, valid_artifact_id);
     assert!(valid.executable.starts_with(directory.path()));
+    assert!(
+        artifact_directory(&persistent_root, retained_artifact_id)
+            .join("provider")
+            .is_file()
+    );
     assert!(
         registry
             .resolve_provider(&qualified(missing_source_id, "dev.trakkin.missing"))

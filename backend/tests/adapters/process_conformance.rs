@@ -19,6 +19,7 @@ const FIXTURE_EXECUTABLE: &str = "provider-process-fixture";
 
 struct Fixture {
     validation_disabled: bool,
+    candidate: bool,
     credentials: std::sync::OnceLock<model::Credentials>,
 }
 
@@ -125,8 +126,12 @@ impl ProviderControl for Fixture {
 
     async fn validate_connection(
         &self,
-        _: model::ConnectionConfiguration,
+        configuration: model::ConnectionConfiguration,
     ) -> ControlResult<Vec<model::FieldProblem>> {
+        if self.candidate {
+            assert!(!configuration.credentials.current().values.is_empty());
+            candidate_boundary("validated").await;
+        }
         if self.validation_disabled {
             return Err(library::Failure::invalid("fresh validation is unavailable"));
         }
@@ -193,6 +198,17 @@ impl ProviderControl for Fixture {
         config: model::ConnectionConfiguration,
     ) -> ControlResult<model::OpenConnectionResult> {
         self.credentials.set(config.credentials).unwrap();
+        if self.candidate {
+            self.credentials
+                .get()
+                .unwrap()
+                .update(vec![model::SecretPatch::Set {
+                    key: "credential".into(),
+                    value: b"candidate".to_vec(),
+                }])
+                .await?;
+            candidate_boundary("opened").await;
+        }
         Ok(model::OpenConnectionResult {
             accounts: vec![model::AccountSnapshot {
                 key: model::Key::new("fixture", "account"),
@@ -227,17 +243,33 @@ fn waiting_authentication() -> model::AuthenticationProgress {
     }
 }
 
+async fn candidate_boundary(step: &str) {
+    let mut events = tokio::net::UnixStream::connect("../../preflight")
+        .await
+        .unwrap();
+    events.write_all(step.as_bytes()).await.unwrap();
+    events.shutdown().await.unwrap();
+    events.readable().await.unwrap();
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let mut args = std::env::args_os();
     let executable = args.next().unwrap();
     if std::path::Path::new(&executable)
         .file_name()
-        .is_some_and(|name| name == FIXTURE_EXECUTABLE)
+        .is_some_and(|name| name == FIXTURE_EXECUTABLE || name == "provider")
         || args.next().as_deref() == Some("--provider".as_ref())
     {
         let launch = read_launch_request(io::stdin().lock()).expect("host bootstrap");
+        let candidate = launch
+            .process_instance_id
+            .starts_with("provider-candidate-");
+        if candidate {
+            candidate_boundary("launched").await;
+        }
         let fixture = Fixture {
+            candidate,
             credentials: Default::default(),
             validation_disabled: launch.process_instance_id == "inspect-ready",
         };

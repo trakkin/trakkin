@@ -10,11 +10,14 @@ use uuid::Uuid;
 
 use crate::{
     http::{
-        dto::providers::{
-            ChangeProviderSourceTrustRequest, ChangeProviderUpdatePolicyRequest,
-            InstallProviderRequest, ProviderReleaseInspectionResponse, ProviderResponse,
-            ProviderSourceChecks, ProviderSourceResponse, TrustProviderSourceRequest,
-            UpdateProviderRequest,
+        dto::{
+            providers::{
+                ChangeProviderSourceTrustRequest, ChangeProviderUpdatePolicyRequest,
+                InstallProviderRequest, ProviderHistoryResponse, ProviderReleaseInspectionResponse,
+                ProviderResponse, ProviderSourceChecks, ProviderSourceResponse,
+                TrustProviderSourceRequest, UpdateProviderRequest,
+            },
+            scalars::Signed64,
         },
         error::{ErrorResponse, HttpError},
         state::HttpState,
@@ -22,9 +25,21 @@ use crate::{
     models::providers::{
         ChangeProviderSourceChecks, ChangeProviderSourceTrust, ChangeProviderUpdatePolicy,
         InspectProviderRelease, InstallProvider, RefreshProviderSource, RemoveProvider,
-        RemoveProviderSource, TrustProviderSource, UpdateProvider,
+        RemoveProviderSource, RollbackProvider, TrustProviderSource, UpdateProvider,
     },
 };
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(description = "Select a retained installation using the latest deployment history.")]
+pub(super) struct RollbackProviderRequest {
+    #[doc = "The installation to reactivate."]
+    retained_artifact_id: Uuid,
+    #[doc = "Reject the rollback if the active deployment has changed since this generation."]
+    expected_generation: Signed64,
+    #[doc = "Supply only for operator recovery. The trimmed reason must be 8 to 1,024 bytes with no control characters."]
+    recovery_reason: Option<String>,
+}
 
 #[derive(Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Path)]
@@ -92,6 +107,85 @@ pub(super) fn router() -> Router<HttpState> {
             "/api/v1/providers/{provider_id}/update-policy",
             put(change_provider_update_policy),
         )
+        .route(
+            "/api/v1/providers/{provider_id}/history",
+            get(provider_history),
+        )
+        .route(
+            "/api/v1/providers/{provider_id}/rollback",
+            post(rollback_provider),
+        )
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/providers/{provider_id}/history",
+    tag = "providers",
+    summary = "Get provider installation history",
+    description = "Use `generation` and a retained artifact ID from this response to request a \
+        rollback.",
+    params(ProviderPath),
+    responses(
+        (
+            status = 200,
+            description = "The active deployment, retained installations and past activations.",
+            body = ProviderHistoryResponse
+        ),
+        (status = 404, description = "The provider is not installed.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn provider_history(
+    State(state): State<HttpState>,
+    Path(path): Path<ProviderPath>,
+) -> Result<Json<ProviderHistoryResponse>, HttpError> {
+    Ok(Json(
+        state
+            .application
+            .providers
+            .provider_history(path.provider_id)
+            .await?
+            .into(),
+    ))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/providers/{provider_id}/rollback",
+    tag = "providers",
+    summary = "Reactivate a retained provider release",
+    description = "Checks the retained binary and its compatibility with existing connections before \
+        switching. A successful rollback sets the update policy to manual.",
+    params(ProviderPath),
+    request_body = RollbackProviderRequest,
+    responses(
+        (status = 200, description = "The newly active provider.", body = ProviderResponse),
+        (status = 400, description = "The artifact or recovery reason is invalid.", body = ErrorResponse),
+        (status = 404, description = "The provider or installation was not found.", body = ErrorResponse),
+        (
+            status = 409,
+            description = "The provider is pinned, the deployment changed or the candidate cannot be activated.",
+            body = ErrorResponse
+        )
+    )
+)]
+pub(super) async fn rollback_provider(
+    State(state): State<HttpState>,
+    Path(path): Path<ProviderPath>,
+    body: Result<Json<RollbackProviderRequest>, JsonRejection>,
+) -> Result<Json<ProviderResponse>, HttpError> {
+    let Json(body) =
+        body.map_err(|_| HttpError::invalid_request("provider rollback request is invalid"))?;
+    let provider = state
+        .application
+        .providers
+        .rollback_provider(RollbackProvider {
+            provider_id: path.provider_id,
+            retained_artifact_id: body.retained_artifact_id,
+            new_artifact_id: crate::random_uuid()?,
+            expected_generation: body.expected_generation.0,
+            recovery_reason: body.recovery_reason,
+            selected_at: OffsetDateTime::now_utc(),
+        })
+        .await?;
+    Ok(Json(ProviderResponse::from_snapshot(provider)?))
 }
 
 #[utoipa::path(

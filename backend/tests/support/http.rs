@@ -40,6 +40,20 @@ pub fn static_provider_registry() -> SharedProviderRegistry {
 }
 
 impl ProviderRegistryApi for StaticProviderRegistry {
+    fn provider_history(
+        &self,
+        _provider_id: String,
+    ) -> ProviderApiFuture<'_, trakkin::models::providers::ProviderHistorySnapshot> {
+        unsupported_provider_operation()
+    }
+
+    fn rollback_provider(
+        &self,
+        _command: trakkin::models::providers::RollbackProvider,
+    ) -> ProviderApiFuture<'_, ProviderSnapshot> {
+        unsupported_provider_operation()
+    }
+
     fn ensure_provider_installed(&self, _provider_id: &str) -> ProviderApiFuture<'_, ()> {
         Box::pin(async { Ok(()) })
     }

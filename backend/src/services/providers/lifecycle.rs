@@ -15,6 +15,167 @@ fn no_publisher() -> ApplicationError {
 }
 
 impl ProbedProviderRegistry {
+    pub async fn history(
+        &self,
+        provider_id: &str,
+    ) -> Result<ProviderHistorySnapshot, ApplicationError> {
+        let mut transaction = self
+            .registry
+            .pool
+            .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .await
+            .map_err(internal_error)?;
+        let (artifact_id, generation): (Uuid, i64) = sqlx::query_as(
+            "SELECT artifact_id, generation FROM provider_deployments WHERE provider_id = $1
+",
+        )
+        .bind(provider_id)
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(internal_error)?
+        .ok_or_else(provider_not_found)?;
+        let rows = sqlx::query_as::<_, RetainedProviderHistoryRow>(
+            "SELECT
+    installation.artifact_id,
+    installation.version,
+    installation.index_digest,
+    installation.binary_digest,
+    verified.platform,
+    verified.metadata,
+    installation.artifact_id = $2 AS active
+FROM provider_installations installation
+LEFT JOIN provider_installation_authorizations verified
+    ON
+        verified.artifact_id = installation.artifact_id
+        AND verified.provider_id = installation.provider_id
+        AND verified.index_digest = installation.index_digest
+        AND verified.binary_digest = installation.binary_digest
+        AND verified.metadata = installation.metadata
+WHERE installation.provider_id = $1
+ORDER BY installation.installed_at DESC, installation.artifact_id
+LIMIT 1000
+",
+        )
+        .bind(provider_id)
+        .bind(artifact_id)
+        .fetch_all(&mut *transaction)
+        .await
+        .map_err(internal_error)?;
+        let installations = rows
+            .into_iter()
+            .map(|row| {
+                let compatible = row.metadata.as_ref().is_some_and(|metadata| {
+                    self.registry
+                        .validate_artifact_metadata(
+                            provider_id,
+                            &row.version,
+                            row.platform.as_deref().unwrap_or_default(),
+                            metadata.clone(),
+                        )
+                        .is_ok()
+                });
+                Ok(RetainedProviderInstallationSnapshot {
+                    artifact_id: row.artifact_id,
+                    version: row.version,
+                    index_digest: row.index_digest,
+                    binary_digest: row.binary_digest,
+                    platform: row.platform,
+                    active: row.active,
+                    verified: row.metadata.is_some(),
+                    compatible,
+                })
+            })
+            .collect::<Result<Vec<_>, ApplicationError>>()?;
+        let activations = sqlx::query_as(
+            "SELECT generation, previous_artifact_id, artifact_id, selection_kind, reason
+FROM provider_activation_history
+WHERE provider_id = $1
+ORDER BY generation DESC
+LIMIT 1000
+",
+        )
+        .bind(provider_id)
+        .fetch_all(&mut *transaction)
+        .await
+        .map_err(internal_error)?;
+        transaction.commit().await.map_err(internal_error)?;
+        Ok(ProviderHistorySnapshot {
+            provider_id: provider_id.into(),
+            artifact_id,
+            generation,
+            installations,
+            activations,
+        })
+    }
+
+    pub async fn rollback(
+        &self,
+        command: RollbackProvider,
+    ) -> Result<ProviderSnapshot, ApplicationError> {
+        let selection = if let Some(reason) = command.recovery_reason.as_deref() {
+            let reason = reason.trim();
+            if !(8..=1024).contains(&reason.len()) || reason.chars().any(char::is_control) {
+                return Err(ApplicationError::new(
+                    ApplicationErrorCode::InvalidRequest,
+                    "provider recovery requires a bounded audit reason",
+                ));
+            }
+            ProviderSelection::OperatorRecovery(reason.into())
+        } else {
+            ProviderSelection::Rollback
+        };
+        let _lifecycle = self
+            .registry
+            .acquire_lifecycle_lock()
+            .await
+            .map_err(internal_error)?;
+        let current = self.registry.update_target(&command.provider_id).await?;
+        if current.update_policy == ProviderUpdatePolicy::Pinned {
+            return Err(ApplicationError::new(
+                ApplicationErrorCode::ProviderConflict,
+                "Unpin the installed release before replacing it.",
+            ));
+        }
+        if current.generation != command.expected_generation {
+            return Err(ApplicationError::new(
+                ApplicationErrorCode::ProviderConflict,
+                "provider deployment changed before rollback",
+            ));
+        }
+        let prepared = self
+            .registry
+            .prepare_retained(
+                &command.provider_id,
+                current.artifact_id,
+                command.retained_artifact_id,
+                command.new_artifact_id,
+            )
+            .await?;
+        let evidence = self
+            .registry
+            .retained_evidence(command.retained_artifact_id)
+            .await?;
+        let connections = self
+            .validate_candidate(
+                &prepared,
+                &command.provider_id,
+                Some(current.deployment()),
+                "retained",
+                evidence.as_ref(),
+            )
+            .await?;
+        let update = UpdateProvider {
+            provider_id: command.provider_id,
+            artifact_id: prepared.artifact_id,
+            version: prepared.artifact.metadata.version.to_string(),
+            index_digest: prepared.artifact.index_digest.clone(),
+            updated_at: command.selected_at,
+        };
+        self.registry
+            .commit_update(update, current, prepared, connections, selection)
+            .await
+    }
+
     pub fn new(registry: PostgresProviderRegistry) -> Self {
         Self {
             launcher: AdapterProcessLauncher::new(registry.clone()),
@@ -199,7 +360,13 @@ impl ProbedProviderRegistry {
             }
         };
         self.registry
-            .commit_update(command, current, prepared, connections)
+            .commit_update(
+                command,
+                current,
+                prepared,
+                connections,
+                ProviderSelection::Forward,
+            )
             .await
     }
 

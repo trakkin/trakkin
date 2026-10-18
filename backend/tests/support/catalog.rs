@@ -16,6 +16,23 @@ pub async fn seeded_database() -> (TempDir, DatabaseRuntime) {
 pub async fn seed(pool: &PgPool) {
     let artifact = Uuid::new_v4();
     sqlx::query(
+        "INSERT INTO provider_installations (
+    artifact_id,
+    provider_id,
+    source_id,
+    version,
+    index_digest,
+    binary_digest,
+    metadata
+) VALUES ($1, 'fixture', $2, '0.0.0', 'fixture', 'fixture', '{}')
+",
+    )
+    .bind(artifact)
+    .bind(Uuid::new_v4())
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
         "INSERT INTO provider_deployments (provider_id, artifact_id) VALUES (
     'fixture', $1
 )

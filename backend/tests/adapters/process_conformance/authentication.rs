@@ -449,7 +449,168 @@ WHERE provider_id = $1
         .await
         .unwrap();
     sessions.retire_all().await.unwrap();
+    revoke_during_preflight(&pool, &target, repository).await;
+    let saved = restarted
+        .load_connection(connection)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.secret_revision, 4);
+    assert_eq!(saved.secrets[0].value, b"candidate");
     database.shutdown().await.unwrap();
+}
+
+async fn revoke_during_preflight(
+    pool: &PgPool,
+    target: &ProviderLaunchTarget,
+    repository: PostgresConnectionRepository,
+) {
+    use std::os::unix::fs::PermissionsExt;
+
+    use sha2::{Digest, Sha256};
+    use trakkin::{
+        models::providers::RollbackProvider,
+        services::providers::{PostgresProviderRegistry, ProbedProviderRegistry},
+    };
+    let root = &target.working_directory;
+    let artifacts = root.join("artifacts");
+    let retained = Uuid::new_v4();
+    let directory = artifacts.join(retained.to_string());
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::create_dir_all(root.join("staging")).unwrap();
+    let file = directory.join("provider");
+    assert!(
+        std::process::Command::new("strip")
+            .args(["--strip-all", "-o"])
+            .arg(&file)
+            .arg(std::env::current_exe().unwrap())
+            .status()
+            .unwrap()
+            .success()
+    );
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let digest = format!(
+        "sha256:{}",
+        hex::encode(Sha256::digest(std::fs::read(file).unwrap()))
+    );
+    let version = env!("CARGO_PKG_VERSION");
+    let (generation, source, platform): (i64, Uuid, String) = sqlx::query_as(
+        r#"
+SELECT d.generation, p.source_id, p.platform
+FROM providers p JOIN provider_deployments d ON p.provider_id = d.provider_id
+WHERE p.provider_id = $1
+"#,
+    )
+    .bind(&target.provider_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let metadata = serde_json::json!({
+        "schema": trakkin_provider_release::PROVIDER_SCHEMA,
+        "id": PROVIDER,
+        "name": "Retained",
+        "version": version,
+        "platforms": [platform],
+        "protocol": trakkin_provider_sdk::PROTOCOL_VERSION.to_string(),
+    });
+    sqlx::query(
+        r#"
+INSERT INTO provider_installations (
+    artifact_id,
+    provider_id,
+    source_id,
+    version,
+    index_digest,
+    binary_digest,
+    metadata
+) VALUES ($1, $2, $3, $4, $5, $5, $6)
+"#,
+    )
+    .bind(retained)
+    .bind(&target.provider_id)
+    .bind(source)
+    .bind(version)
+    .bind(&digest)
+    .bind(&metadata)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"
+INSERT INTO provider_installation_authorizations (
+    artifact_id, provider_id, platform, index_digest, manifest_digest,
+    metadata_digest, binary_digest, metadata
+) VALUES ($1, $2, $3, $4, $4, $4, $4, $5)
+"#,
+    )
+    .bind(retained)
+    .bind(&target.provider_id)
+    .bind(platform)
+    .bind(&digest)
+    .bind(metadata)
+    .execute(pool)
+    .await
+    .unwrap();
+    let management = ProbedProviderRegistry::new(PostgresProviderRegistry::new(
+        pool.clone(),
+        root,
+        root.join("runtime"),
+    ))
+    .with_connections(repository);
+    let events = UnixListener::bind(root.join("preflight")).unwrap();
+    let steps = ["launched", "validated", "opened"];
+    for step in steps {
+        let candidate = Uuid::new_v4();
+        let rollback = management.rollback(RollbackProvider {
+            provider_id: target.provider_id.clone(),
+            retained_artifact_id: retained,
+            new_artifact_id: candidate,
+            expected_generation: generation,
+            recovery_reason: None,
+            selected_at: OffsetDateTime::now_utc(),
+        });
+        let revoke = async {
+            for expected in steps {
+                let (mut socket, _) = events.accept().await.unwrap();
+                let mut received = String::new();
+                socket.read_to_string(&mut received).await.unwrap();
+                assert_eq!(received, expected);
+                if received == step {
+                    sqlx::query(
+                        "UPDATE provider_sources SET revoked_at = CURRENT_TIMESTAMP WHERE id = $1",
+                    )
+                    .bind(source)
+                    .execute(pool)
+                    .await
+                    .unwrap();
+                    break;
+                }
+            }
+        };
+        tokio::pin!(rollback);
+        tokio::select! {result=&mut rollback=>panic!("before {step}: {result:?}"),()=revoke=>{}}
+        assert!(rollback.await.is_err());
+        assert!(!artifacts.join(candidate.to_string()).exists());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), events.accept())
+                .await
+                .is_err(),
+            "provider continued after revocation at {step}"
+        );
+        let active: Uuid = sqlx::query_scalar(
+            "SELECT artifact_id FROM provider_deployments WHERE provider_id = $1",
+        )
+        .bind(&target.provider_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(active, target.artifact_id);
+        sqlx::query("UPDATE provider_sources SET revoked_at = NULL WHERE id = $1")
+            .bind(source)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
 }
 
 async fn wait_for_table_lock(pool: &PgPool, table: &str) -> i32 {

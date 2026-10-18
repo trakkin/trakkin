@@ -226,6 +226,49 @@ pub struct UpdateProvider {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RollbackProvider {
+    pub provider_id: String,
+    pub retained_artifact_id: Uuid,
+    pub new_artifact_id: Uuid,
+    pub expected_generation: i64,
+    pub recovery_reason: Option<String>,
+    pub selected_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RetainedProviderInstallationSnapshot {
+    pub artifact_id: Uuid,
+    pub version: String,
+    pub index_digest: String,
+    pub binary_digest: String,
+    pub platform: Option<String>,
+    pub active: bool,
+    pub verified: bool,
+    pub compatible: bool,
+}
+
+#[derive(Clone, Debug, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderActivationSnapshot {
+    pub generation: i64,
+    pub previous_artifact_id: Option<Uuid>,
+    pub artifact_id: Uuid,
+    pub selection_kind: String,
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderHistorySnapshot {
+    pub provider_id: String,
+    pub artifact_id: Uuid,
+    pub generation: i64,
+    pub installations: Vec<RetainedProviderInstallationSnapshot>,
+    pub activations: Vec<ProviderActivationSnapshot>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ChangeProviderUpdatePolicy {
     pub provider_id: String,
     pub update_policy: ProviderUpdatePolicy,
@@ -238,6 +281,16 @@ pub struct RemoveProvider {
 }
 
 pub trait ProviderRegistryApi: Send + Sync {
+    fn provider_history(
+        &self,
+        provider_id: String,
+    ) -> ProviderApiFuture<'_, ProviderHistorySnapshot>;
+
+    fn rollback_provider(
+        &self,
+        command: RollbackProvider,
+    ) -> ProviderApiFuture<'_, ProviderSnapshot>;
+
     fn ensure_provider_installed(&self, provider_id: &str) -> ProviderApiFuture<'_, ()>;
 
     fn list_provider_sources(&self) -> ProviderApiFuture<'_, Vec<ProviderSourceSnapshot>>;

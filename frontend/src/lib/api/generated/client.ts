@@ -673,6 +673,33 @@ export interface Profile {
   mutation?: MutationContract | null;
 }
 
+export interface ProviderActivationResponse {
+  artifactId: string;
+  generation: Signed64;
+  previousArtifactId?: string | null;
+  reason?: string | null;
+  selectionKind: string;
+}
+
+export interface RetainedProviderInstallationSnapshot {
+  active: boolean;
+  artifactId: string;
+  binaryDigest: string;
+  compatible: boolean;
+  indexDigest: string;
+  platform?: string | null;
+  verified: boolean;
+  version: string;
+}
+
+export interface ProviderHistoryResponse {
+  activations: ProviderActivationResponse[];
+  artifactId: string;
+  generation: Signed64;
+  installations: RetainedProviderInstallationSnapshot[];
+  providerId: string;
+}
+
 export interface ProviderMaintainerSnapshot {
   email?: string | null;
   name: string;
@@ -798,6 +825,12 @@ export interface ReviewImpact {
   completionChanges: number;
   entries: number;
   pending: number;
+}
+
+export interface RollbackProviderRequest {
+  expectedGeneration: Signed64;
+  recoveryReason?: string | null;
+  retainedArtifactId: string;
 }
 
 export type RunStatus = (typeof RunStatus)[keyof typeof RunStatus];
@@ -1862,6 +1895,51 @@ export const removeProvider = (providerId: string, options?: Parameters<typeof g
   return generatedEmptyFetch<void>(getRemoveProviderUrl(providerId), {
     ...options,
     method: "DELETE",
+  });
+};
+
+export const getProviderHistoryUrl = (providerId: string) => {
+  return `/api/v1/providers/${encodeURIComponent(String(providerId))}/history`;
+};
+
+export const providerHistory = async (
+  providerId: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ProviderHistoryResponse> => {
+  return generatedFetch<ProviderHistoryResponse>(getProviderHistoryUrl(providerId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getRollbackProviderUrl = (providerId: string) => {
+  return `/api/v1/providers/${encodeURIComponent(String(providerId))}/rollback`;
+};
+
+export const rollbackProvider = async (
+  providerId: string,
+  rollbackProviderRequest: RollbackProviderRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ProviderResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<ProviderResponse>(getRollbackProviderUrl(providerId), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(rollbackProviderRequest),
   });
 };
 

@@ -149,6 +149,21 @@ async fn discovery_pins_same_version_replacements_and_skips_the_installed_digest
         )
         .await
         .unwrap();
+    let management = ProbedProviderRegistry::new(registry.clone());
+    let unauthorized = RollbackProvider {
+        provider_id: provider_id.clone(),
+        retained_artifact_id: Uuid::new_v4(),
+        new_artifact_id: Uuid::new_v4(),
+        expected_generation: 1,
+        recovery_reason: Some("unverified rollback".into()),
+        selected_at: OffsetDateTime::now_utc(),
+    };
+    assert!(management.rollback(unauthorized.clone()).await.is_err());
+    assert!(
+        !registry
+            .artifact_directory(unauthorized.new_artifact_id)
+            .exists()
+    );
     assert_eq!(
         registry.provider(&provider_id).await.unwrap().index_digest,
         format!("sha256:{}", "a".repeat(64))

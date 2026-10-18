@@ -80,6 +80,8 @@ use crate::{
         providers::remove_provider_source,
         providers::inspect_provider_release,
         providers::list_providers,
+        providers::provider_history,
+        providers::rollback_provider,
         providers::install_provider,
         providers::update_provider,
         providers::change_provider_update_policy,
@@ -231,6 +233,10 @@ mod tests {
         assert_eq!(
             schemas["AdapterSecretRequest"]["properties"]["value"]["$ref"],
             "#/components/schemas/HexBytes"
+        );
+        assert_eq!(
+            schemas["ProviderHistoryResponse"]["properties"]["generation"]["$ref"],
+            "#/components/schemas/Signed64"
         );
         assert_eq!(schemas["Key"]["properties"]["value"]["type"], "string");
     }

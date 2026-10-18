@@ -101,6 +101,22 @@ WHERE
         .await
         .map_err(internal_error)?;
 
+        let retained = sqlx::query_as::<_, (Uuid, String)>(
+            "SELECT artifact_id, binary_digest FROM provider_installations",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(internal_error)?;
+        for (id, digest) in retained {
+            if !verified_bytes.contains(&id)
+                && artifact_matches(&self.artifact_directory(id), &digest)
+                    .await
+                    .map_err(internal_error)?
+            {
+                verified_bytes.insert(id);
+            }
+        }
+
         let artifacts = self.persistent_root.join("artifacts");
         ensure_plain_directory(&artifacts)
             .await

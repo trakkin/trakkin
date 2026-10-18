@@ -23,7 +23,8 @@ use trakkin::{
     models::{
         providers::{
             ChangeProviderUpdatePolicy, InspectProviderRelease, InstallProvider, ProviderPublisher,
-            ProviderRegistryApi, ProviderUpdatePolicy, RefreshProviderSource, TrustProviderSource,
+            ProviderRegistryApi, ProviderUpdatePolicy, RefreshProviderSource, RollbackProvider,
+            TrustProviderSource,
         },
         value::ScalarValue,
     },
@@ -395,6 +396,28 @@ async fn signed_installation_and_automatic_replacement() {
         updated.index_digest, next,
         "{:?}",
         updated.last_update_error
+    );
+    let generation = manager
+        .provider_history(id.clone())
+        .await
+        .unwrap()
+        .generation;
+    let restored = manager
+        .rollback_provider(RollbackProvider {
+            provider_id: id.clone(),
+            retained_artifact_id: Uuid::from_u128(11),
+            new_artifact_id: Uuid::from_u128(13),
+            expected_generation: generation,
+            recovery_reason: None,
+            selected_at: OffsetDateTime::now_utc(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(restored.update_policy, ProviderUpdatePolicy::Manual);
+    refresh().await.unwrap();
+    assert_eq!(
+        manager.list_providers().await.unwrap()[0].index_digest,
+        digest
     );
 }
 

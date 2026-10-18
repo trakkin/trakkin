@@ -8,6 +8,20 @@ impl ProviderLaunchResolver for PostgresProviderRegistry {
 }
 
 impl ProviderRegistryApi for ProbedProviderRegistry {
+    fn provider_history(
+        &self,
+        provider_id: String,
+    ) -> ProviderApiFuture<'_, ProviderHistorySnapshot> {
+        Box::pin(async move { self.history(&provider_id).await })
+    }
+
+    fn rollback_provider(
+        &self,
+        command: RollbackProvider,
+    ) -> ProviderApiFuture<'_, ProviderSnapshot> {
+        Box::pin(self.rollback(command))
+    }
+
     fn ensure_provider_installed(&self, provider_id: &str) -> ProviderApiFuture<'_, ()> {
         let provider_id = provider_id.to_owned();
         Box::pin(async move {

@@ -13,6 +13,7 @@ use std::{
 };
 
 use semver::Version;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgPool};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -23,18 +24,22 @@ use crate::{
     adapters::{
         oci::valid_digest,
         provider::AdapterProcessLauncher,
-        provider_oci::{InspectedProviderArtifact, ProviderArtifactSource, PulledProviderArtifact},
+        provider_oci::{
+            InspectedProviderArtifact, MAXIMUM_BINARY_BYTES, ProviderArtifactSource,
+            PulledProviderArtifact,
+        },
     },
     error::{ApplicationError, ApplicationErrorCode},
     models::providers::{
         AvailableProviderSnapshot, ChangeProviderSourceChecks, ChangeProviderSourceTrust,
         ChangeProviderUpdatePolicy, InspectProviderRelease, InstallProvider, ProviderApiFuture,
-        ProviderDeployment, ProviderDisplay, ProviderFuture, ProviderIdentity, ProviderLaunchError,
-        ProviderLaunchResolver, ProviderLaunchTarget, ProviderMaintainerSnapshot,
-        ProviderRegistryApi, ProviderReleaseCompatibility, ProviderReleaseInspectionSnapshot,
-        ProviderSnapshot, ProviderSourceSnapshot, ProviderUpdatePolicy, ProviderUpdateSnapshot,
-        RefreshProviderSource, RemoveProvider, RemoveProviderSource, TrustProviderSource,
-        UpdateProvider,
+        ProviderDeployment, ProviderDisplay, ProviderFuture, ProviderHistorySnapshot,
+        ProviderIdentity, ProviderLaunchError, ProviderLaunchResolver, ProviderLaunchTarget,
+        ProviderMaintainerSnapshot, ProviderRegistryApi, ProviderReleaseCompatibility,
+        ProviderReleaseInspectionSnapshot, ProviderSnapshot, ProviderSourceSnapshot,
+        ProviderUpdatePolicy, ProviderUpdateSnapshot, RefreshProviderSource, RemoveProvider,
+        RemoveProviderSource, RetainedProviderInstallationSnapshot, RollbackProvider,
+        TrustProviderSource, UpdateProvider,
     },
 };
 use artifacts::{artifact_matches, remove_path_if_present};
@@ -42,6 +47,8 @@ use sources::{SourceRow, provider_source_revoked};
 use support::*;
 
 const PROVIDER_EXECUTABLE: &str = "provider";
+const DEFAULT_CACHE_MAXIMUM_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const DEFAULT_CACHE_MAXIMUM_ARTIFACTS: u16 = 1024;
 
 #[derive(Clone)]
 pub struct PostgresProviderRegistry {
@@ -50,6 +57,8 @@ pub struct PostgresProviderRegistry {
     runtime_root: PathBuf,
     artifact_source: Arc<dyn ProviderArtifactSource>,
     platform: String,
+    cache_maximum_bytes: u64,
+    cache_maximum_artifacts: u16,
 }
 
 #[derive(Clone)]
@@ -62,6 +71,36 @@ pub struct ProbedProviderRegistry {
 struct PreparedArtifact {
     artifact_id: Uuid,
     artifact: PulledProviderArtifact,
+}
+
+#[derive(Clone)]
+enum ProviderSelection {
+    Forward,
+    Rollback,
+    OperatorRecovery(String),
+}
+
+#[derive(FromRow)]
+struct RetainedProviderArtifactRow {
+    artifact_id: Uuid,
+    version: String,
+    platform: String,
+    index_digest: String,
+    manifest_digest: String,
+    metadata_digest: String,
+    binary_digest: String,
+    metadata: Value,
+}
+
+#[derive(FromRow)]
+struct RetainedProviderHistoryRow {
+    artifact_id: Uuid,
+    version: String,
+    index_digest: String,
+    binary_digest: String,
+    platform: Option<String>,
+    metadata: Option<Value>,
+    active: bool,
 }
 
 #[derive(FromRow)]
@@ -103,6 +142,23 @@ struct LockedProviderRow {
     version: String,
 }
 
+impl ProviderSelection {
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Forward => "activate",
+            Self::Rollback => "rollback",
+            Self::OperatorRecovery(_) => "operator_recovery",
+        }
+    }
+
+    fn reason(&self) -> Option<&str> {
+        match self {
+            Self::OperatorRecovery(reason) => Some(reason),
+            _ => None,
+        }
+    }
+}
+
 impl PostgresProviderRegistry {
     pub fn with_trusted_tls_roots(
         mut self,
@@ -121,6 +177,22 @@ impl PostgresProviderRegistry {
         Ok(self)
     }
 
+    pub fn with_cache_limits(
+        mut self,
+        maximum_bytes: u64,
+        maximum_artifacts: u16,
+    ) -> Result<Self, ApplicationError> {
+        if maximum_bytes == 0 || maximum_artifacts == 0 {
+            return Err(ApplicationError::new(
+                ApplicationErrorCode::InvalidField,
+                "provider cache limits must be positive",
+            ));
+        }
+        self.cache_maximum_bytes = maximum_bytes;
+        self.cache_maximum_artifacts = maximum_artifacts;
+        Ok(self)
+    }
+
     pub fn new(
         pool: PgPool,
         persistent_root: impl Into<PathBuf>,
@@ -132,6 +204,8 @@ impl PostgresProviderRegistry {
             persistent_root: persistent_root.into(),
             runtime_root: runtime_root.into().join("executables"),
             platform: host_platform(),
+            cache_maximum_bytes: DEFAULT_CACHE_MAXIMUM_BYTES,
+            cache_maximum_artifacts: DEFAULT_CACHE_MAXIMUM_ARTIFACTS,
         }
     }
 
@@ -297,6 +371,7 @@ WHERE provider.provider_id = $1
         current: UpdateTargetRow,
         prepared: PreparedArtifact,
         expected_connections: Vec<(Uuid, i64)>,
+        selection: ProviderSelection,
     ) -> Result<ProviderSnapshot, ApplicationError> {
         let mut transaction = self.pool.begin().await.map_err(internal_error)?;
         let staged: Result<(), ApplicationError> = async {
@@ -378,6 +453,9 @@ SET
     available_discovered_at = NULL,
     last_update_error = NULL,
     updated_at = $10
+    , selection_kind = $11, selection_reason = $12,
+    update_policy
+    = CASE WHEN $11 = 'activate' THEN update_policy ELSE 'manual' END
 WHERE provider_id = $1
 ",
             )
@@ -391,6 +469,8 @@ WHERE provider_id = $1
             .bind(&prepared.artifact.binary_digest)
             .bind(&prepared.artifact.metadata_value)
             .bind(command.updated_at)
+            .bind(selection.kind())
+            .bind(selection.reason())
             .execute(&mut *transaction)
             .await
             .map_err(internal_error)?;
