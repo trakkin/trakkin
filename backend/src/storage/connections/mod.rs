@@ -1,6 +1,7 @@
 mod authentication;
 mod codec;
 mod credentials;
+mod deletion;
 mod error;
 mod secrets;
 mod snapshot;
@@ -160,7 +161,7 @@ ON CONFLICT (id) DO UPDATE SET
         let Some(connection) = sqlx::query_as::<_, StoredConnectionRow>(
             "SELECT provider_id, status, secret_revision
 FROM connections
-WHERE id = $1
+WHERE id = $1 AND status <> 'disabled'
 FOR SHARE
 ",
         )
@@ -209,7 +210,7 @@ ORDER BY setting_key
         let result = sqlx::query(
             "UPDATE connections
 SET status = 'unavailable', updated_at = $1
-WHERE id = $2
+WHERE id = $2 AND status <> 'disabled'
 ",
         )
         .bind(command.updated_at)
@@ -282,40 +283,13 @@ RETURNING
         .into_summary()
     }
 
-    pub async fn delete_connection(
-        &self,
-        connection_id: Uuid,
-    ) -> Result<(), ConnectionPersistenceError> {
-        let mut transaction = self.pool.begin().await?;
-        lock_connection(&mut transaction, connection_id).await?;
-        clear_connection_secrets(&mut transaction, connection_id).await?;
-        sqlx::query(
-            "DELETE FROM sync_policies WHERE id IN (
-    SELECT p.policy_id FROM sync_policy_sources p
-    JOIN sources s ON s.id = p.source_id WHERE s.connection_id = $1
-)",
-        )
-        .bind(connection_id)
-        .execute(&mut *transaction)
-        .await?;
-        sqlx::query(
-            "DELETE FROM connections WHERE id = $1
-",
-        )
-        .bind(connection_id)
-        .execute(&mut *transaction)
-        .await?;
-        transaction.commit().await?;
-        Ok(())
-    }
-
     pub async fn reconfigure_connection(
         &self,
         command: ReconfigureConnection,
     ) -> Result<ConnectionSummary, ConnectionPersistenceError> {
         command.validate()?;
         let mut transaction = self.pool.begin().await?;
-        lock_connection(&mut transaction, command.connection_id).await?;
+        lock_active_connection(&mut transaction, command.connection_id).await?;
         sqlx::query(
             "DELETE FROM connection_settings WHERE connection_id = $1
 ",
@@ -401,6 +375,7 @@ fn parse_connection_status(status: &str) -> Result<ConnectionStatus, ConnectionP
         "pending" => Ok(ConnectionStatus::Pending),
         "ready" => Ok(ConnectionStatus::Ready),
         "unavailable" => Ok(ConnectionStatus::Unavailable),
+        "disabled" => Ok(ConnectionStatus::Disabled),
         _ => Err(ConnectionPersistenceError::InvalidConnection),
     }
 }
@@ -433,7 +408,7 @@ FOR SHARE OF deployment, source
     Ok(())
 }
 
-async fn lock_connection(
+async fn lock_active_connection(
     transaction: &mut Transaction<'_, Postgres>,
     id: Uuid,
 ) -> Result<(), ConnectionPersistenceError> {
@@ -441,7 +416,7 @@ async fn lock_connection(
         r#"
 SELECT id
 FROM connections
-WHERE id = $1
+WHERE id = $1 AND status <> 'disabled'
 FOR UPDATE
 "#,
     )

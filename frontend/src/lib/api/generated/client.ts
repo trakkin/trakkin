@@ -1,6 +1,6 @@
 import { generatedFetch } from "../client.ts";
-import { generatedEmptyFetch } from "../client.ts";
 import { generatedTextFetch } from "../client.ts";
+import { generatedEmptyFetch } from "../client.ts";
 export type Signed64 = string;
 
 export type HexBytes = string;
@@ -181,12 +181,21 @@ export interface ChangeProviderUpdatePolicyRequest {
   updatePolicy: ProviderUpdatePolicy;
 }
 
+export interface ConnectionDeletionImpactResponse {
+  activeDiscoveryCount: Signed64;
+  authenticationSessionCount: Signed64;
+  connectionId: string;
+  discoveryCount: Signed64;
+  sourceCount: Signed64;
+}
+
 export type ConnectionStatusResponse = (typeof ConnectionStatusResponse)[keyof typeof ConnectionStatusResponse];
 
 export const ConnectionStatusResponse = {
   pending: "pending",
   ready: "ready",
   unavailable: "unavailable",
+  disabled: "disabled",
 } as const;
 
 export interface ConnectionResponse {
@@ -307,6 +316,11 @@ export interface CreateConnectionRequest {
 export interface DecideMappingRequest {
   expectedFingerprint: string;
   rejected: boolean;
+}
+
+export interface DeleteConnectionRequest {
+  confirmed: boolean;
+  forget?: boolean;
 }
 
 export interface EffectReceipt {
@@ -1067,17 +1081,6 @@ export const createConnection = async (
   });
 };
 
-export const getDeleteConnectionUrl = (connectionId: string) => {
-  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}`;
-};
-
-export const deleteConnection = (connectionId: string, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
-  return generatedEmptyFetch<void>(getDeleteConnectionUrl(connectionId), {
-    ...options,
-    method: "DELETE",
-  });
-};
-
 export const getRenameConnectionUrl = (connectionId: string) => {
   return `/api/v1/connections/${encodeURIComponent(String(connectionId))}`;
 };
@@ -1215,6 +1218,51 @@ export const reconfigureConnection = async (
     method: "PUT",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(reconfigureConnectionRequest),
+  });
+};
+
+export const getDeleteConnectionUrl = (connectionId: string) => {
+  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/deletion`;
+};
+
+export const deleteConnection = async (
+  connectionId: string,
+  deleteConnectionRequest: DeleteConnectionRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ConnectionDeletionImpactResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<ConnectionDeletionImpactResponse>(getDeleteConnectionUrl(connectionId), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(deleteConnectionRequest),
+  });
+};
+
+export const getGetConnectionDeletionImpactUrl = (connectionId: string) => {
+  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/deletion-impact`;
+};
+
+export const getConnectionDeletionImpact = async (
+  connectionId: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ConnectionDeletionImpactResponse> => {
+  return generatedFetch<ConnectionDeletionImpactResponse>(getGetConnectionDeletionImpactUrl(connectionId), {
+    ...options,
+    method: "GET",
   });
 };
 

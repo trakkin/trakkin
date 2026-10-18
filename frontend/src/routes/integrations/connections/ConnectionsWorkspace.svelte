@@ -1,9 +1,10 @@
 <script lang="ts">
 import { getErrorMessage } from "$/lib/api/client";
 import { type Connection, type ConnectionDirectoryEntry, type ConnectionSource } from "$/lib/api/connections";
-import { deleteConnection, listConnections, renameConnection } from "$/lib/api/generated/client";
+import { listConnections, renameConnection } from "$/lib/api/generated/client";
 import NameDrawer from "$/lib/components/NameDrawer.svelte";
 import ConnectionCreation from "$/routes/integrations/connections/ConnectionCreation.svelte";
+import ConnectionDeletion from "$/routes/integrations/connections/ConnectionDeletion.svelte";
 import ConnectionEntry from "$/routes/integrations/connections/ConnectionEntry.svelte";
 import { goto } from "$app/navigation";
 import { page } from "$app/state";
@@ -17,7 +18,8 @@ let { onLoadingChange }: Props = $props();
 let entries = $state<ConnectionDirectoryEntry[]>([]);
 let expandedId = $state("");
 let renaming = $state<Connection>();
-let renameTrigger: HTMLElement | undefined;
+let deleting = $state<Connection | null>(null);
+let actionTrigger: HTMLElement | null = null;
 let loading = $state(true);
 let loaded = $state(false);
 const composerOpen = $derived(page.url.searchParams.get("create") === "1");
@@ -94,20 +96,26 @@ async function rename(displayName: string) {
   if (!signal.aborted) updateEntry(updated.id, (entry) => ({ ...entry, displayName: updated.displayName }));
 }
 
-async function remove({ id, displayName }: Connection) {
-  if (!confirm(`Remove ${displayName}? Its settings are deleted too.`)) return;
-  await deleteConnection(id, { signal: controller.signal });
+function deleted(id: string, forget: boolean) {
   revision += 1;
-  entries = entries.filter((entry) => entry.id !== id);
+  if (forget) entries = entries.filter((entry) => entry.id !== id);
+  else void refresh();
+  if (expandedId === id) expandedId = "";
 }
 
 function updateSources(id: string, sources: ConnectionSource[], discovered = false) {
   updateEntry(id, (entry) => ({ ...entry, sources, status: discovered ? "ready" : entry.status }));
 }
 
-function startRename(connection: Connection, trigger: HTMLElement) {
-  renameTrigger = trigger;
-  renaming = connection;
+function restoreActionFocus() {
+  const target = actionTrigger?.isConnected ? actionTrigger : document.getElementById("connections-composer-toggle");
+  target?.focus();
+}
+
+function entryAction(connection: Connection, action: "rename" | "delete", trigger: HTMLElement) {
+  actionTrigger = trigger;
+  if (action === "rename") renaming = connection;
+  else deleting = connection;
 }
 </script>
 
@@ -172,8 +180,7 @@ function startRename(connection: Connection, trigger: HTMLElement) {
               expanded={expandedId === entry.id}
               sources={entry.sources}
               ontoggle={() => (expandedId = expandedId === entry.id ? "" : entry.id)}
-              onrename={(trigger) => startRename(entry, trigger)}
-              onremove={() => remove(entry)}
+              onaction={(action, trigger) => entryAction(entry, action, trigger)}
               onconfigured={configured}
               onsources={(sources, discovered) => updateSources(entry.id, sources, discovered)}
             />
@@ -191,5 +198,11 @@ function startRename(connection: Connection, trigger: HTMLElement) {
   initialName={renaming?.displayName}
   onsave={rename}
   onclose={() => (renaming = undefined)}
-  onrestorefocus={() => renameTrigger?.focus()}
+  onrestorefocus={restoreActionFocus}
+/>
+<ConnectionDeletion
+  connection={deleting}
+  onclose={() => (deleting = null)}
+  ondeleted={deleted}
+  onrestorefocus={restoreActionFocus}
 />

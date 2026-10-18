@@ -18,8 +18,8 @@ use crate::{
         error::{FieldProblemResponse, RetryAfterResponse},
     },
     services::connections::{
-        ConnectionInspection, ConnectionSourceSummary, ConnectionStatus, ConnectionSummary,
-        StartedConnectionAuthentication,
+        ConnectionDeletionImpact, ConnectionInspection, ConnectionSourceSummary, ConnectionStatus,
+        ConnectionSummary, StartedConnectionAuthentication,
     },
 };
 
@@ -98,6 +98,33 @@ pub struct SelectConnectionSourcesRequest {
     #[serde(default)]
     #[doc = "Set only after the user accepts the effect on synchronization policies."]
     pub confirm_synchronization_impact: bool,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(
+    description = "Disconnect the provider account or remove the connection entirely.",
+    examples(json!({"confirmed": true, "forget": false}))
+)]
+pub struct DeleteConnectionRequest {
+    #[doc = "Must be true for either operation."]
+    pub confirmed: bool,
+    #[serde(default)]
+    #[doc = "When false, keep local library data for reconnection. When true, also delete the local libraries and their policies."]
+    pub forget: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(
+    description = "Counts of the local records and sessions tied to a connection before disconnection."
+)]
+pub struct ConnectionDeletionImpactResponse {
+    pub connection_id: String,
+    pub source_count: Signed64,
+    pub discovery_count: Signed64,
+    pub active_discovery_count: Signed64,
+    pub authentication_session_count: Signed64,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -280,6 +307,7 @@ pub enum ConnectionStatusResponse {
     Pending,
     Ready,
     Unavailable,
+    Disabled,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -307,6 +335,18 @@ pub enum SourceAvailabilityResponse {
     Available,
     Unavailable,
     Removed,
+}
+
+impl From<ConnectionDeletionImpact> for ConnectionDeletionImpactResponse {
+    fn from(impact: ConnectionDeletionImpact) -> Self {
+        Self {
+            connection_id: impact.connection_id.to_string(),
+            source_count: Signed64(impact.source_count),
+            discovery_count: Signed64(impact.discovery_count),
+            active_discovery_count: Signed64(impact.active_discovery_count),
+            authentication_session_count: Signed64(impact.authentication_session_count),
+        }
+    }
 }
 
 impl ConnectionInspectionResponse {
@@ -526,6 +566,7 @@ impl From<ConnectionStatus> for ConnectionStatusResponse {
             ConnectionStatus::Pending => Self::Pending,
             ConnectionStatus::Ready => Self::Ready,
             ConnectionStatus::Unavailable => Self::Unavailable,
+            ConnectionStatus::Disabled => Self::Disabled,
         }
     }
 }

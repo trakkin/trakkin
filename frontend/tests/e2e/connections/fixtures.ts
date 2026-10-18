@@ -1,4 +1,14 @@
-import { authenticationId } from "$tests/support/api";
+import { authenticationId, connectionId } from "$tests/support/api";
+
+export function deletionImpact() {
+  return {
+    connectionId,
+    sourceCount: "0",
+    discoveryCount: "0",
+    activeDiscoveryCount: "0",
+    authenticationSessionCount: "0",
+  };
+}
 
 export function authenticationInspection() {
   return {

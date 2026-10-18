@@ -216,7 +216,7 @@ CREATE TABLE connections (
     provider_id TEXT NOT NULL CHECK (provider_id <> ''),
     display_name TEXT NOT NULL CHECK (display_name <> ''),
     status TEXT NOT NULL CHECK (
-        status IN ('pending', 'ready', 'unavailable')
+        status IN ('pending', 'ready', 'unavailable', 'disabled')
     ),
     execution_revision BIGINT NOT NULL DEFAULT 1 CHECK (execution_revision > 0),
     secret_revision BIGINT NOT NULL DEFAULT 0 CHECK (secret_revision >= 0),

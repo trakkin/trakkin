@@ -49,6 +49,7 @@ pub enum ConnectionStatus {
     Pending,
     Ready,
     Unavailable,
+    Disabled,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -99,6 +100,28 @@ pub struct ConnectionDirectoryEntry {
     pub connection: ConnectionSummary,
     pub provider_name: Option<String>,
     pub sources: Vec<ConnectionSourceSummary>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ConnectionDeletionImpact {
+    pub connection_id: Uuid,
+    pub source_count: i64,
+    pub discovery_count: i64,
+    pub active_discovery_count: i64,
+    pub authentication_session_count: i64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BeginConnectionDeletion {
+    pub connection_id: Uuid,
+    pub forget: bool,
+    pub disabled_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FinishConnectionDeletion {
+    pub connection_id: Uuid,
+    pub forget: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -18,7 +18,7 @@ export async function loadSourceDirectory(signal?: AbortSignal): Promise<SourceD
   for (const { sources, providerName, ...connection } of connections) {
     for (const source of sources) {
       const entry = { connection, source, providerName: providerName?.trim() || undefined };
-      if (source.included && source.availability !== "removed") {
+      if (source.included && source.availability !== "removed" && connection.status !== "disabled") {
         directory.sources.push(entry);
       } else {
         directory.unavailable.push(entry);

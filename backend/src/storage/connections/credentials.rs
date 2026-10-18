@@ -106,7 +106,7 @@ impl PostgresConnectionRepository {
         let revision: i64 = sqlx::query_scalar(
             "SELECT secret_revision FROM connections
 WHERE
-    id = $1
+    id = $1 AND status <> 'disabled'
     AND ($2::BIGINT IS NULL OR (status = 'ready' AND execution_revision = $2))
 FOR UPDATE",
         )

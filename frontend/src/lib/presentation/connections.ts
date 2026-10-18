@@ -6,6 +6,7 @@ export const connectionStatuses = {
   ready: { label: "Connected", tone: "success" },
   pending: { label: "Setup required", tone: "warning" },
   unavailable: { label: "Unavailable", tone: "danger" },
+  disabled: { label: "Disabled", tone: "neutral" },
 } satisfies Record<Connection["status"], { label: string; tone: ChipTone }>;
 
 export function connectionSummary(connection: Connection, providerName: string | undefined, ...details: string[]) {

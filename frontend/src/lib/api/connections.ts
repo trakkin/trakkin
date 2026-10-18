@@ -7,6 +7,7 @@ export type ScalarValue = Api.ScalarValueDto;
 export type AuthenticationStep = Api.AuthenticationStepResponse;
 export type Connection = Api.ConnectionResponse;
 export type ConnectionDirectoryEntry = Api.ConnectionDirectoryResponse;
+export type ConnectionDeletionImpact = Api.ConnectionDeletionImpactResponse;
 export type ConnectionInspection = Api.ConnectionInspectionResponse;
 export type ConnectionSource = Api.ConnectionSourceResponse;
 export type ConnectionDiscovery = Api.ConnectionDiscovery;

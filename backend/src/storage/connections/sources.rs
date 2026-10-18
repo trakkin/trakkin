@@ -4,7 +4,8 @@ use sqlx::{FromRow, Postgres, QueryBuilder};
 use uuid::Uuid;
 
 use super::{
-    ConnectionPersistenceError, ConnectionSummaryRow, PostgresConnectionRepository, lock_connection,
+    ConnectionPersistenceError, ConnectionSummaryRow, PostgresConnectionRepository,
+    lock_active_connection,
 };
 use crate::{
     adapters::contract::{AdapterSourceAvailability, AdapterTerm},
@@ -116,7 +117,7 @@ ORDER BY c.created_at, c.id
         confirm_synchronization_impact: bool,
     ) -> Result<(), ConnectionPersistenceError> {
         let mut transaction = self.pool.begin().await?;
-        lock_connection(&mut transaction, connection_id).await?;
+        lock_active_connection(&mut transaction, connection_id).await?;
         let active: bool = sqlx::query_scalar(
             "SELECT EXISTS(
     SELECT 1 FROM connection_discoveries
@@ -154,7 +155,8 @@ WHERE connection_id = $1 AND included AND NOT (id = any($2))",
         .bind(&source_ids)
         .fetch_all(&mut *transaction)
         .await?;
-        suspend(&mut transaction, &removed, confirm_synchronization_impact).await?;
+        super::deletion::suspend(&mut transaction, &removed, confirm_synchronization_impact)
+            .await?;
         let changed = sqlx::query(
             "UPDATE sources SET included = (id = ANY($2))
 WHERE
@@ -183,87 +185,6 @@ WHERE id = $1
     }
 }
 
-async fn suspend(
-    tx: &mut sqlx::PgConnection,
-    libraries: &[Uuid],
-    confirmed: bool,
-) -> Result<(), ConnectionPersistenceError> {
-    if libraries.is_empty() {
-        return Ok(());
-    }
-    let policies: Vec<(Uuid, String, bool)> = sqlx::query_as(
-        r#"
-SELECT id, name, enabled FROM sync_policies
-WHERE
-    id IN (SELECT policy_id FROM sync_policy_sources WHERE source_id = any($1))
-ORDER BY id FOR UPDATE
-"#,
-    )
-    .bind(libraries)
-    .fetch_all(&mut *tx)
-    .await?;
-    let names = policies
-        .iter()
-        .filter(|p| p.2)
-        .map(|p| p.1.clone())
-        .collect::<Vec<_>>();
-    if !confirmed && !names.is_empty() {
-        return Err(ConnectionPersistenceError::SynchronizationImpactConfirmation(names));
-    }
-    let ids = policies.iter().map(|p| p.0).collect::<Vec<_>>();
-    sqlx::query(
-        r#"
-UPDATE sync_policies SET
-    enabled = false, revision = revision + 1,
-    next_run_at = null, pending_at = null, pending_trigger = null
-WHERE id = any($1) AND enabled
-"#,
-    )
-    .bind(&ids)
-    .execute(&mut *tx)
-    .await?;
-    let runs = sqlx::query_scalar::<_, Uuid>(
-        r#"
-UPDATE sync_runs SET
-    status = 'failed', planning_lease = NULL, planning_until = NULL
-WHERE
-    status IN ('queued', 'planning', 'applying', 'awaiting_review', 'previewed')
-    AND (policy_id = any($1) OR id IN (
-        SELECT run_id FROM sync_writes WHERE source_id = any($2)
-    ))
-RETURNING id
-"#,
-    )
-    .bind(&ids)
-    .bind(libraries)
-    .fetch_all(&mut *tx)
-    .await?;
-    sqlx::query(
-        r#"
-UPDATE sync_writes SET
-    status = CASE WHEN attempts > 0 THEN 'uncertain' ELSE 'blocked' END,
-    error = 'Library deselected', delivery_lease = NULL
-WHERE run_id = any($1) AND status IN (
-    'queued', 'review', 'dispatching', 'reading_back'
-)
-"#,
-    )
-    .bind(runs)
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query(
-        r#"
-UPDATE catalog_scans SET
-    status = 'failed', finished_at = current_timestamp,
-    error = 'Library deselected'
-WHERE source_id = any($1) AND status IN ('queued', 'running')
-"#,
-    )
-    .bind(libraries)
-    .execute(tx)
-    .await?;
-    Ok(())
-}
 fn source_query(connection: Option<Uuid>) -> QueryBuilder<Postgres> {
     let mut query = QueryBuilder::new(
         "SELECT s.connection_id, s.id AS source_id, s.account_id, a.display_name AS account_display_name,

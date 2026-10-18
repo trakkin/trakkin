@@ -1,5 +1,5 @@
 import { utf8Hex } from "$/lib/api/scalars";
-import { adapterField, configurationInspection } from "$tests/e2e/connections/fixtures";
+import { deletionImpact, configurationInspection, adapterField } from "$tests/e2e/connections/fixtures";
 import { communitySource } from "$tests/e2e/providers/fixtures";
 import {
   apiError,
@@ -44,6 +44,11 @@ test("creates and edits active provider connections", async ({ page }) => {
   let releaseRename: () => void = () => {};
   const renameGate = new Promise<void>((resolve) => {
     releaseRename = resolve;
+  });
+  let deletionRequested = false;
+  let releaseDeletion: () => void = () => {};
+  const deletionGate = new Promise<void>((resolve) => {
+    releaseDeletion = resolve;
   });
   await mockApi(page, async (route) => {
     const url = new URL(route.request().url());
@@ -90,6 +95,17 @@ test("creates and edits active provider connections", async ({ page }) => {
       renameRequested = true;
       await renameGate;
       return json(route, { ...connection, displayName: renamedDisplayName });
+    }
+    if (
+      url.pathname === `/api/v1/connections/${connectionId}/deletion-impact` ||
+      url.pathname === `/api/v1/connections/${archiveConnectionId}/deletion-impact`
+    ) {
+      return json(route, deletionImpact());
+    }
+    if (url.pathname === `/api/v1/connections/${connectionId}/deletion` && method === "POST") {
+      deletionRequested = true;
+      await deletionGate;
+      return json(route, deletionImpact());
     }
     if (url.pathname === `/api/v1/connections/${connectionId}/inspection`) {
       return json(route, {
@@ -169,6 +185,31 @@ test("creates and edits active provider connections", async ({ page }) => {
   await renameDrawer.getByRole("button", { name: "Cancel" }).click();
   await expect(archiveRename).toBeFocused();
 
+  await page.getByRole("button", { name: "Disconnect Renamed fixture" }).click();
+  await expect(page.getByRole("alertdialog", { name: "Disconnect Renamed fixture?" })).toBeVisible();
+  await page.getByRole("checkbox", { name: /Forget this connection/ }).check();
+  await page.getByRole("button", { name: "Forget permanently" }).click();
+  await expect.poll(() => deletionRequested).toBe(true);
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Disconnect Archive fixture" }).click();
+  const archiveDeletionDialog = page.getByRole("alertdialog", { name: "Disconnect Archive fixture?" });
+  await expect(archiveDeletionDialog).toContainText("Saved credentials will be deleted.");
+  await expect(archiveDeletionDialog.getByRole("button", { name: "Disconnect" })).toBeEnabled();
+  const deletionResponse = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === `/api/v1/connections/${connectionId}/deletion` &&
+      response.request().method() === "POST",
+  );
+  releaseDeletion();
+  await deletionResponse;
+  await page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+  );
+  await expect(page.getByText("Renamed fixture", { exact: true })).toHaveCount(0);
+  await expect(archiveDeletionDialog).toBeVisible();
+  await expect(archiveDeletionDialog).toContainText("Saved credentials will be deleted.");
+  await expect(archiveDeletionDialog.getByRole("button", { name: "Disconnect" })).toBeEnabled();
+  await page.getByRole("button", { name: "Cancel" }).click();
   await expectNoHorizontalOverflow(page);
 });
 

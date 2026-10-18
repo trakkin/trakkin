@@ -2,7 +2,7 @@ use sqlx::FromRow;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{ConnectionPersistenceError, PostgresConnectionRepository, lock_connection};
+use super::{ConnectionPersistenceError, PostgresConnectionRepository, lock_active_connection};
 use crate::services::connections::{
     MarkAuthenticationCancelled, SaveAuthenticationStep, StoredAuthenticationSession,
 };
@@ -36,7 +36,7 @@ impl PostgresConnectionRepository {
             command.expected_deployment,
         )
         .await?;
-        lock_connection(&mut transaction, command.connection_id).await?;
+        lock_active_connection(&mut transaction, command.connection_id).await?;
         let result = sqlx::query(
             "INSERT INTO authentication_sessions (
     id, connection_id, provider_authentication_id, method, status,
@@ -104,7 +104,7 @@ WHERE id = $1
             Some(command.expected_deployment),
         )
         .await?;
-        lock_connection(&mut transaction, command.connection_id).await?;
+        lock_active_connection(&mut transaction, command.connection_id).await?;
         let result = sqlx::query(
             "UPDATE authentication_sessions
 SET

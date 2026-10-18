@@ -644,7 +644,7 @@ FOR UPDATE
         if in_use {
             return Err(ApplicationError::new(
                 ApplicationErrorCode::ProviderConflict,
-                "This provider still has saved connections. To remove it, remove those connections first.",
+                "This provider still has saved connections. To remove it, forget those connections first.",
             ));
         }
         sqlx::query(

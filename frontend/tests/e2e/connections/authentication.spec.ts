@@ -1,4 +1,5 @@
 import {
+  deletionImpact,
   authenticationInspection,
   configuredAuthenticationInspection,
   configurationInspection,
@@ -326,16 +327,21 @@ test("an unsupported sign-in response leaves a way back without polling", async 
   await expect(page.getByLabel("Account name")).toHaveValue("");
 });
 
-test("collapsed authentication keeps polling", async ({ page }) => {
+test("collapsed authentication keeps polling and deletion aborts the in-flight continuation", async ({ page }) => {
   let continuationRequests = 0;
+  let deleted = false;
   let releaseContinuation: () => void = () => {};
   const gate = new Promise<void>((resolve) => {
     releaseContinuation = resolve;
   });
   const continuationPath = `/api/v1/connections/${connectionId}/authentications/${authenticationId}/continuation`;
+  let aborted = false;
+  page.on("requestfailed", (request) => {
+    if (new URL(request.url()).pathname === continuationPath) aborted = true;
+  });
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/connections") return json(route, [{ ...connection, sources: [] }]);
+    if (path === "/api/v1/connections") return json(route, deleted ? [] : [{ ...connection, sources: [] }]);
     if (path.endsWith("/inspection")) return json(route, authenticationInspection());
     if (path.endsWith("/sources")) return json(route, []);
     if (path === `/api/v1/connections/${connectionId}/authentications`) {
@@ -345,6 +351,11 @@ test("collapsed authentication keeps polling", async ({ page }) => {
       continuationRequests += 1;
       await gate;
       return json(route, waitingAuthentication());
+    }
+    if (path.endsWith("/deletion-impact")) return json(route, deletionImpact());
+    if (path.endsWith("/deletion")) {
+      deleted = true;
+      return json(route, deletionImpact());
     }
     return fallback(route);
   });
@@ -357,7 +368,16 @@ test("collapsed authentication keeps polling", async ({ page }) => {
   await expect.poll(() => continuationRequests).toBe(1);
   await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
   await expect(page.getByText("Complete authentication with the provider.")).toBeVisible();
+  await page.getByRole("button", { name: "Disconnect Fixture account" }).focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("checkbox", { name: /Forget this connection/ }).check();
+  await page.getByRole("button", { name: "Forget permanently" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Expand Fixture account" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "New connection" }).first()).toBeFocused();
+  await expect.poll(() => aborted).toBe(true);
   releaseContinuation();
-  await expect.poll(() => continuationRequests).toBe(2);
+  await page.evaluate(() => new Promise<void>((resolve) => window.setTimeout(resolve, 400)));
+  expect(continuationRequests).toBe(1);
   await expect(page.getByRole("alert")).toHaveCount(0);
 });

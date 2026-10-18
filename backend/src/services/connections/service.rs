@@ -1,7 +1,8 @@
 use uuid::Uuid;
 
 use super::{
-    ConnectionDirectoryEntry, ConnectionSourceSummary, ConnectionSummary, CreateConnection,
+    BeginConnectionDeletion, ConnectionDeletionImpact, ConnectionDirectoryEntry,
+    ConnectionSourceSummary, ConnectionSummary, CreateConnection, FinishConnectionDeletion,
     ReconfigureConnection, RenameConnection,
 };
 use crate::{
@@ -161,14 +162,34 @@ impl ConnectionService {
         Ok(sources)
     }
 
-    pub async fn delete_connection(&self, connection_id: Uuid) -> Result<(), ApplicationError> {
+    pub async fn connection_deletion_impact(
+        &self,
+        connection_id: Uuid,
+    ) -> Result<ConnectionDeletionImpact, ApplicationError> {
+        self.connections
+            .require_connection(connection_id)
+            .await
+            .map_err(IntoApplicationError::into_application_error)?;
+        self.connections
+            .connection_deletion_impact(connection_id)
+            .await
+            .map_err(IntoApplicationError::into_application_error)
+    }
+
+    pub async fn delete_connection(
+        &self,
+        command: BeginConnectionDeletion,
+    ) -> Result<ConnectionDeletionImpact, ApplicationError> {
+        let connection_id = command.connection_id;
         let transition = self
             .sessions
             .transition(connection_id)
             .await
             .map_err(IntoApplicationError::into_application_error)?;
-        self.connections
-            .require_connection(connection_id)
+        let forget = command.forget;
+        let impact = self
+            .connections
+            .begin_connection_deletion(command)
             .await
             .map_err(IntoApplicationError::into_application_error)?;
         transition
@@ -176,11 +197,23 @@ impl ConnectionService {
             .await
             .map_err(IntoApplicationError::into_application_error)?;
         self.connections
-            .delete_connection(connection_id)
+            .finish_connection_deletion(FinishConnectionDeletion {
+                connection_id,
+                forget,
+            })
             .await
             .map_err(IntoApplicationError::into_application_error)?;
-        tracing::info!(event.name = "connection.deleted", connection.id = %connection_id, "connection deleted");
-        Ok(())
+        tracing::info!(
+            event.name = "connection.disconnected",
+            forget,
+            connection.id = %connection_id,
+            source_count = impact.source_count,
+            discovery_count = impact.discovery_count,
+            active_discovery_count = impact.active_discovery_count,
+            authentication_session_count = impact.authentication_session_count,
+            "connection disconnected"
+        );
+        Ok(impact)
     }
 }
 

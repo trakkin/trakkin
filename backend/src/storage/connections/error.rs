@@ -15,6 +15,8 @@ pub enum ConnectionPersistenceError {
     ConnectionNotFound,
     #[error("connection has active durable tasks")]
     ConnectionBusy,
+    #[error("connection deletion was not fenced")]
+    DeletionNotFenced,
     #[error("connection configuration is invalid")]
     InvalidConnection,
     #[error("source selection contains duplicate, removed, or unknown sources")]
@@ -94,6 +96,7 @@ impl IntoApplicationError for ConnectionPersistenceError {
                 )
             }
             Self::DuplicateProviderKey(_)
+            | Self::DeletionNotFenced
             | Self::UnknownSourceAccount
             | Self::InvalidSettingValue
             | Self::InvalidAuthenticationSession

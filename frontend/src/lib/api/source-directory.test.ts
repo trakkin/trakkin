@@ -20,6 +20,12 @@ test("loads one workspace snapshot and separates selectable libraries from retai
           { id: "excluded", included: false, availability: "available" },
         ],
       },
+      {
+        id: "disabled",
+        providerId,
+        status: "disabled",
+        sources: [{ id: "disabled-source", included: true, availability: "available" }],
+      },
     ]);
   });
   const directory = await loadSourceDirectory();
@@ -30,7 +36,7 @@ test("loads one workspace snapshot and separates selectable libraries from retai
   );
   assert.deepEqual(
     directory.unavailable.map(({ source }) => source.id),
-    ["excluded"],
+    ["excluded", "disabled-source"],
   );
   assert.equal(directory.sources[0].connection.providerId, providerId);
   assert.equal(directory.sources[0].providerName, "Library service");

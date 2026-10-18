@@ -15,17 +15,19 @@ use crate::{
     adapters::contract::{AdapterSecret, AdapterSecretPatch, AdapterSetting},
     http::{
         dto::connections::{
-            AdapterSettingRequest, AuthenticationStepResponse, ConnectionDirectoryResponse,
-            ConnectionInspectionResponse, ConnectionResponse, ConnectionSourceResponse,
-            ContinueAuthenticationRequest, CreateConnectionRequest, ReconfigureConnectionRequest,
-            RenameConnectionRequest, SelectConnectionSourcesRequest, StartAuthenticationRequest,
+            AdapterSettingRequest, AuthenticationStepResponse, ConnectionDeletionImpactResponse,
+            ConnectionDirectoryResponse, ConnectionInspectionResponse, ConnectionResponse,
+            ConnectionSourceResponse, ContinueAuthenticationRequest, CreateConnectionRequest,
+            DeleteConnectionRequest, ReconfigureConnectionRequest, RenameConnectionRequest,
+            SelectConnectionSourcesRequest, StartAuthenticationRequest,
         },
         error::{ErrorResponse, HttpError},
         state::HttpState,
     },
     services::connections::{
-        CancelConnectionAuthentication, ContinueConnectionAuthentication, CreateConnection,
-        InspectConnection, ReconfigureConnection, RenameConnection, StartConnectionAuthentication,
+        BeginConnectionDeletion, CancelConnectionAuthentication, ContinueConnectionAuthentication,
+        CreateConnection, InspectConnection, ReconfigureConnection, RenameConnection,
+        StartConnectionAuthentication,
     },
     storage::discovery::ConnectionDiscovery,
 };
@@ -65,7 +67,7 @@ pub(super) fn router() -> Router<HttpState> {
         )
         .route(
             "/api/v1/connections/{connection_id}",
-            patch(rename_connection).delete(delete_connection),
+            patch(rename_connection),
         )
         .route(
             "/api/v1/connections/{connection_id}/configuration",
@@ -74,6 +76,14 @@ pub(super) fn router() -> Router<HttpState> {
         .route(
             "/api/v1/connections/{connection_id}/sources",
             get(list_connection_sources).put(select_connection_sources),
+        )
+        .route(
+            "/api/v1/connections/{connection_id}/deletion-impact",
+            get(get_connection_deletion_impact),
+        )
+        .route(
+            "/api/v1/connections/{connection_id}/deletion",
+            post(delete_connection),
         )
         .route(
             "/api/v1/connections/{connection_id}/inspection",
@@ -225,33 +235,6 @@ pub(super) async fn rename_connection(
 }
 
 #[utoipa::path(
-    delete, path = "/api/v1/connections/{connection_id}",
-    tag = "connections",
-    summary = "Remove a connection",
-    description = "Deletes the connection with its credentials, its libraries and the policies that use \
-        them. The provider account keeps its data.",
-    params(ConnectionPath),
-    responses(
-        (status = 204, description = "The connection was removed."),
-        (status = 400, description = "The connection ID is invalid.", body = ErrorResponse),
-        (status = 404, description = "The connection was not found in this workspace.", body = ErrorResponse),
-        (status = 500, description = "Trakkin could not complete the connection request.", body = ErrorResponse)
-    )
-)]
-pub(super) async fn delete_connection(
-    State(state): State<HttpState>,
-    path: Result<Path<ConnectionPath>, PathRejection>,
-) -> Result<StatusCode, HttpError> {
-    let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
-    state
-        .application
-        .connections
-        .delete_connection(path.connection_id)
-        .await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-#[utoipa::path(
     put, path = "/api/v1/connections/{connection_id}/configuration",
     tag = "connections",
     summary = "Replace connection settings",
@@ -380,6 +363,88 @@ pub(super) async fn select_connection_sources(
             .map(ConnectionSourceResponse::from_summary)
             .collect(),
     ))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/connections/{connection_id}/deletion-impact",
+    tag = "connections",
+    summary = "Check what disconnecting will affect",
+    description = "Counts the libraries and outstanding work tied to the connection without changing \
+        it.",
+    params(ConnectionPath),
+    responses(
+        (
+            status = 200,
+            description = "A snapshot of the connection's dependencies.",
+            body = ConnectionDeletionImpactResponse
+        ),
+        (status = 400, description = "The connection ID is invalid.", body = ErrorResponse),
+        (status = 404, description = "The connection was not found.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn get_connection_deletion_impact(
+    State(state): State<HttpState>,
+    path: Result<Path<ConnectionPath>, PathRejection>,
+) -> Result<Json<ConnectionDeletionImpactResponse>, HttpError> {
+    let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
+    let impact = state
+        .application
+        .connections
+        .connection_deletion_impact(path.connection_id)
+        .await?;
+    Ok(Json(ConnectionDeletionImpactResponse::from(impact)))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/connections/{connection_id}/deletion",
+    tag = "connections",
+    summary = "Disconnect or forget a connection",
+    description = "Set `confirmed` to `true`. Disconnecting drops credentials and pauses affected \
+        policies. Set `forget` to `true` to also remove the connection, its libraries and their \
+        policies.",
+    params(ConnectionPath),
+    request_body = DeleteConnectionRequest,
+    responses(
+        (
+            status = 200,
+            description = "The impact recorded for the disconnection.",
+            body = ConnectionDeletionImpactResponse
+        ),
+        (status = 400, description = "The request is invalid or lacks confirmation.", body = ErrorResponse),
+        (status = 404, description = "The connection was not found.", body = ErrorResponse),
+        (
+            status = 409,
+            description = "Work is still in progress or a write has an unresolved outcome.",
+            body = ErrorResponse
+        ),
+        (status = 500, description = "Trakkin could not complete the connection request.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn delete_connection(
+    State(state): State<HttpState>,
+    path: Result<Path<ConnectionPath>, PathRejection>,
+    payload: Result<Json<DeleteConnectionRequest>, JsonRejection>,
+) -> Result<Json<ConnectionDeletionImpactResponse>, HttpError> {
+    let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
+    let Json(payload) =
+        payload.map_err(|_| HttpError::invalid_request("request body is invalid"))?;
+    if !payload.confirmed {
+        return Err(HttpError::invalid_field(
+            "confirmed",
+            "confirmation_required",
+            "connection deletion must be explicitly confirmed",
+        ));
+    }
+    let impact = state
+        .application
+        .connections
+        .delete_connection(BeginConnectionDeletion {
+            connection_id: path.connection_id,
+            forget: payload.forget,
+            disabled_at: OffsetDateTime::now_utc(),
+        })
+        .await?;
+    Ok(Json(ConnectionDeletionImpactResponse::from(impact)))
 }
 
 #[utoipa::path(

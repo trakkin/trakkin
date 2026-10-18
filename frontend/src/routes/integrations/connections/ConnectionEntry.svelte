@@ -32,14 +32,12 @@ type Props = {
   expanded: boolean;
   providerName?: string;
   ontoggle: () => void;
-  onrename: (trigger: HTMLElement) => void;
-  onremove: () => Promise<void>;
+  onaction: (action: "rename" | "delete", trigger: HTMLElement) => void;
   onconfigured: (connection: Connection) => void;
   onsources: (sources: ConnectionSource[], discovered?: boolean) => void;
 };
 
-let { connection, sources, expanded, providerName, ontoggle, onrename, onremove, onconfigured, onsources }: Props =
-  $props();
+let { connection, sources, expanded, providerName, ontoggle, onaction, onconfigured, onsources }: Props = $props();
 
 let section = $state(untrack(() => (sources.length ? "libraries" : "settings")));
 const detailsId = $props.id();
@@ -227,15 +225,15 @@ function cancelDiscovery() {
       label={`Rename ${connection.displayName}`}
       title="Rename connection"
       aria-haspopup="dialog"
-      onclick={(event: MouseEvent & { currentTarget: HTMLButtonElement }) => onrename(event.currentTarget)}
+      onclick={(event: MouseEvent & { currentTarget: HTMLButtonElement }) => onaction("rename", event.currentTarget)}
       icon={Pencil}
     />
     <IconButton
       size="sm"
-      label={`Remove ${connection.displayName}`}
-      title="Remove connection"
+      label={`Disconnect ${connection.displayName}`}
+      title="Disconnect connection"
       variant="danger"
-      onclick={() => void onremove().catch(report)}
+      onclick={(event: MouseEvent & { currentTarget: HTMLButtonElement }) => onaction("delete", event.currentTarget)}
       icon={Trash}
     />
   {/snippet}

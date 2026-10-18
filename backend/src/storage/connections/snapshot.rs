@@ -4,7 +4,7 @@ use sqlx::FromRow;
 use trakkin_provider_sdk::control::model::{Key, SourceAvailability};
 use uuid::Uuid;
 
-use super::{ConnectionPersistenceError, PostgresConnectionRepository, lock_connection};
+use super::{ConnectionPersistenceError, PostgresConnectionRepository, lock_active_connection};
 use crate::services::connections::PublishConnectionSnapshot;
 
 #[derive(FromRow)]
@@ -35,7 +35,7 @@ impl PostgresConnectionRepository {
             command.expected_deployment,
         )
         .await?;
-        lock_connection(&mut transaction, command.connection_id).await?;
+        lock_active_connection(&mut transaction, command.connection_id).await?;
         if let Some(discovery_id) = command.discovery_id {
             let discovery: Option<Uuid> = sqlx::query_scalar(
                 "SELECT id FROM connection_discoveries
