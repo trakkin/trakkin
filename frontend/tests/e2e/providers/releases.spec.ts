@@ -274,7 +274,9 @@ test("trusts a source and installs a provider before creating a connection", asy
       trustedSourceRequest = route.request().postDataJSON();
       await trustGate;
       const source: ProviderSource = {
+        checks: communitySource.checks,
         id: exampleSourceId,
+        publisher: null,
         repositoryUrl: "https://registry.example/community/providers",
         availableProviders: [
           { providerId: calendarId, versions: ["2.2.0", "2.1.0"] },
@@ -313,6 +315,7 @@ test("trusts a source and installs a provider before creating a connection", asy
     .toEqual({
       repositoryUrl: "https://registry.example/community/providers",
       trustExecution: true,
+      checks: communitySource.checks,
     });
   await page.getByRole("tab", { name: "Providers", exact: true }).click();
   releaseTrust();
@@ -321,6 +324,7 @@ test("trusts a source and installs a provider before creating a connection", asy
   await page.getByRole("tab", { name: "Sources", exact: true }).click();
   await expect(page.getByText("2 providers", { exact: true })).toBeVisible();
   expect(trustedSourceRequest).toEqual({
+    checks: communitySource.checks,
     trustExecution: true,
     repositoryUrl: "https://registry.example/community/providers",
   });

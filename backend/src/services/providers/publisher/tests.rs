@@ -168,6 +168,7 @@ async fn one_publisher_covers_every_provider_in_its_source_only() {
     let id = Uuid::new_v4();
     let source = registry
         .trust_source(TrustProviderSource {
+            checks: Default::default(),
             trust_execution: true,
             publisher: Some(public_key(&key)),
             source_id: id,

@@ -68,8 +68,15 @@ pub enum ProviderPublisher {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProviderSourceChecks {
+    pub enabled: bool,
+    pub interval_minutes: i32,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProviderSourceSnapshot {
     pub id: Uuid,
+    pub checks: ProviderSourceChecks,
     pub repository_url: String,
     pub publisher: Option<ProviderPublisher>,
     pub available_providers: Vec<AvailableProviderSnapshot>,
@@ -148,6 +155,7 @@ pub struct ProviderReleaseInspectionSnapshot {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TrustProviderSource {
+    pub checks: ProviderSourceChecks,
     pub trust_execution: bool,
     pub publisher: Option<ProviderPublisher>,
     pub source_id: Uuid,
@@ -160,6 +168,12 @@ pub struct ChangeProviderSourceTrust {
     pub source_id: Uuid,
     pub trusted: bool,
     pub changed_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChangeProviderSourceChecks {
+    pub source_id: Uuid,
+    pub checks: ProviderSourceChecks,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -217,6 +231,11 @@ pub trait ProviderRegistryApi: Send + Sync {
     fn change_provider_source_trust(
         &self,
         command: ChangeProviderSourceTrust,
+    ) -> ProviderApiFuture<'_, ProviderSourceSnapshot>;
+
+    fn change_provider_source_checks(
+        &self,
+        command: ChangeProviderSourceChecks,
     ) -> ProviderApiFuture<'_, ProviderSourceSnapshot>;
 
     fn refresh_provider_source(
@@ -284,6 +303,15 @@ impl ProviderIdentity {
             source_id,
             published_id: published_id.into(),
         })
+    }
+}
+
+impl Default for ProviderSourceChecks {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            interval_minutes: 360,
+        }
     }
 }
 

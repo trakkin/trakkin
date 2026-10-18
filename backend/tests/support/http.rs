@@ -62,6 +62,13 @@ impl ProviderRegistryApi for StaticProviderRegistry {
         unsupported_provider_operation()
     }
 
+    fn change_provider_source_checks(
+        &self,
+        _command: trakkin::models::providers::ChangeProviderSourceChecks,
+    ) -> ProviderApiFuture<'_, ProviderSourceSnapshot> {
+        unsupported_provider_operation()
+    }
+
     fn refresh_provider_source(
         &self,
         _command: RefreshProviderSource,

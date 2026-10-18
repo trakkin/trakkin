@@ -24,6 +24,33 @@ impl ProbedProviderRegistry {
         self
     }
 
+    pub(crate) async fn refresh_due_source(
+        &self,
+        checked_at: OffsetDateTime,
+    ) -> Result<bool, ApplicationError> {
+        let Some(source_id) = self.registry.claim_due_source(checked_at).await? else {
+            return Ok(false);
+        };
+        if let Err(error) = self
+            .registry
+            .discover_updates(
+                &RefreshProviderSource {
+                    source_id,
+                    checked_at,
+                },
+                false,
+            )
+            .await
+        {
+            tracing::warn!(
+                %source_id,
+                error.code = error.code.as_str(),
+                "provider source refresh failed"
+            );
+        }
+        Ok(true)
+    }
+
     pub(super) async fn install(
         &self,
         command: InstallProvider,

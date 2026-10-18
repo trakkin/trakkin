@@ -63,3 +63,38 @@ async fn public_url_mounts_only_the_application() {
     );
     stop_host(host).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_source_has_its_own_check_schedule() {
+    let directory = tempdir().unwrap();
+    let address = available_address();
+    let host = host_command(directory.path(), &address).spawn().unwrap();
+    wait_until_listening(&address).await;
+    let client = Client::new();
+    let sources = format!("http://{address}/api/v1/provider-sources");
+    let source = &json_response(client.get(&sources)).await[0];
+    assert_eq!(
+        source["checks"],
+        json!({"enabled":true,"intervalMinutes":360})
+    );
+    let checks = format!("{sources}/{}/checks", source["id"].as_str().unwrap());
+    let schedule = json!({"enabled":false,"intervalMinutes":45});
+    assert_eq!(
+        status_code(
+            client
+                .put(&checks)
+                .json(&json!({"enabled":true,"intervalMinutes":0}))
+        )
+        .await,
+        400
+    );
+    assert_eq!(
+        json_response(client.put(&checks).json(&schedule)).await["checks"],
+        schedule
+    );
+    assert_eq!(
+        json_response(client.get(&sources)).await[0]["checks"],
+        schedule
+    );
+    stop_host(host).await;
+}

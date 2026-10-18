@@ -13,8 +13,9 @@ use super::{
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::providers::{
-        AvailableProviderSnapshot, ChangeProviderSourceTrust, ProviderPublisher,
-        ProviderSourceSnapshot, RefreshProviderSource, RemoveProviderSource, TrustProviderSource,
+        AvailableProviderSnapshot, ChangeProviderSourceChecks, ChangeProviderSourceTrust,
+        ProviderPublisher, ProviderSourceChecks, ProviderSourceSnapshot, RefreshProviderSource,
+        RemoveProviderSource, TrustProviderSource,
     },
 };
 
@@ -26,6 +27,8 @@ pub(super) struct SourceRow {
     available_providers: Json<Vec<AvailableProviderSnapshot>>,
     trusted_at: OffsetDateTime,
     revoked_at: Option<OffsetDateTime>,
+    automatic_checks: bool,
+    check_interval_minutes: i32,
     last_checked_at: Option<OffsetDateTime>,
     last_error: Option<String>,
 }
@@ -41,6 +44,10 @@ impl SourceRow {
     pub(super) fn snapshot(self) -> ProviderSourceSnapshot {
         ProviderSourceSnapshot {
             id: self.id,
+            checks: ProviderSourceChecks {
+                enabled: self.automatic_checks,
+                interval_minutes: self.check_interval_minutes,
+            },
             repository_url: self.repository_url,
             publisher: super::publisher::official(self.id).or_else(|| self.publisher.map(|p| p.0)),
             available_providers: self.available_providers.0,
@@ -59,6 +66,16 @@ impl SourceRow {
     }
 }
 
+fn validate_checks(checks: &ProviderSourceChecks) -> Result<(), ApplicationError> {
+    if checks.interval_minutes < 1 {
+        return Err(ApplicationError::new(
+            ApplicationErrorCode::InvalidRequest,
+            "Provider update checks must be at least a minute apart",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn provider_source_revoked() -> ApplicationError {
     ApplicationError::new(
         ApplicationErrorCode::ProviderConflict,
@@ -67,11 +84,39 @@ pub(super) fn provider_source_revoked() -> ApplicationError {
 }
 
 impl PostgresProviderRegistry {
+    pub(super) async fn claim_due_source(
+        &self,
+        now: OffsetDateTime,
+    ) -> Result<Option<Uuid>, ApplicationError> {
+        sqlx::query_scalar(
+            "WITH due AS (
+    SELECT id FROM provider_sources
+    WHERE
+        automatic_checks AND revoked_at IS NULL
+        AND (
+            last_checked_at IS NULL
+            OR last_checked_at + make_interval(mins => check_interval_minutes)
+            <= $1
+        )
+    ORDER BY last_checked_at NULLS FIRST, id
+    LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+
+UPDATE provider_sources SET last_checked_at = $1
+WHERE id = (SELECT id FROM due) RETURNING id",
+        )
+        .bind(now)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(internal_error)
+    }
+
     pub(super) async fn sources(&self) -> Result<Vec<ProviderSourceSnapshot>, ApplicationError> {
         let rows = sqlx::query_as::<_, SourceRow>(
             "SELECT
     id, repository_url, publisher, available_providers, trusted_at, revoked_at,
-    last_checked_at, last_error
+    automatic_checks, check_interval_minutes, last_checked_at,
+    last_error
 FROM provider_sources
 ",
         )
@@ -95,7 +140,8 @@ FROM provider_sources
         sqlx::query_as::<_, SourceRow>(
             "SELECT
     id, repository_url, publisher, available_providers, trusted_at, revoked_at,
-    last_checked_at, last_error
+    automatic_checks, check_interval_minutes, last_checked_at,
+    last_error
 FROM provider_sources
 WHERE id = $1
 ",
@@ -119,7 +165,8 @@ WHERE id = $1
 WHERE id = $1
 RETURNING
     id, repository_url, publisher, available_providers, trusted_at, revoked_at,
-    last_checked_at, last_error
+    automatic_checks, check_interval_minutes, last_checked_at,
+    last_error
 ",
         )
         .bind(command.source_id)
@@ -132,15 +179,40 @@ RETURNING
         .ok_or_else(provider_source_not_found)
     }
 
+    pub(super) async fn change_source_checks(
+        &self,
+        command: ChangeProviderSourceChecks,
+    ) -> Result<ProviderSourceSnapshot, ApplicationError> {
+        validate_checks(&command.checks)?;
+        sqlx::query_as::<_, SourceRow>(
+            "UPDATE provider_sources SET automatic_checks = $2, check_interval_minutes = $3
+WHERE id = $1
+RETURNING
+    id, repository_url, publisher, available_providers, trusted_at, revoked_at,
+    automatic_checks, check_interval_minutes, last_checked_at,
+    last_error",
+        )
+        .bind(command.source_id)
+        .bind(command.checks.enabled)
+        .bind(command.checks.interval_minutes)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(internal_error)?
+        .map(SourceRow::snapshot)
+        .ok_or_else(provider_source_not_found)
+    }
+
     pub(super) async fn trust_source(
         &self,
         command: TrustProviderSource,
     ) -> Result<ProviderSourceSnapshot, ApplicationError> {
         validate_source(&command)?;
+        validate_checks(&command.checks)?;
         let row = sqlx::query_as::<_, SourceRow>(
             "INSERT INTO provider_sources (
-    id, repository_url, publisher, trusted_at, last_checked_at, revoked_at
-) VALUES ($1, $2, $3, $4, $4, $5)
+    id, repository_url, publisher, trusted_at, last_checked_at, revoked_at,
+    automatic_checks, check_interval_minutes
+) VALUES ($1, $2, $3, $4, $4, $5, $6, $7)
 RETURNING
     id,
     repository_url,
@@ -148,6 +220,8 @@ RETURNING
     available_providers,
     trusted_at,
     revoked_at,
+    automatic_checks,
+    check_interval_minutes,
     last_checked_at,
     last_error
 ",
@@ -157,6 +231,8 @@ RETURNING
         .bind(command.publisher.map(Json))
         .bind(command.trusted_at)
         .bind((!command.trust_execution).then_some(command.trusted_at))
+        .bind(command.checks.enabled)
+        .bind(command.checks.interval_minutes)
         .fetch_one(&self.pool)
         .await
         .map_err(|error| {
@@ -231,8 +307,12 @@ RETURNING id
     pub(super) async fn discover_updates(
         &self,
         command: &RefreshProviderSource,
+        manual: bool,
     ) -> Result<ProviderSourceSnapshot, ApplicationError> {
         let source = self.listed_source(command.source_id).await?;
+        if !manual && (source.revoked_at.is_some() || !source.automatic_checks) {
+            return Ok(source.snapshot());
+        }
         let source = source.snapshot();
         let discovery = self.artifact_source.list_releases(&source).await;
         let available_providers = match discovery {
@@ -260,7 +340,8 @@ WHERE id = $1
 WHERE id = $1 AND revoked_at IS NOT NULL
 RETURNING
     id, repository_url, publisher, available_providers, trusted_at, revoked_at,
-    last_checked_at, last_error
+    automatic_checks, check_interval_minutes, last_checked_at,
+    last_error
 ",
             )
             .bind(command.source_id)
@@ -341,7 +422,7 @@ WHERE provider_id = $1 AND index_digest = $5
             .await
             .map_err(internal_error)?;
         }
-        let updated = sqlx::query(
+        let refreshed = sqlx::query(
             "UPDATE provider_sources
 SET
     available_providers = $2, last_checked_at = $3, last_error = NULL
@@ -354,7 +435,7 @@ WHERE id = $1 AND revoked_at IS NULL
         .execute(&mut *transaction)
         .await
         .map_err(internal_error)?;
-        if updated.rows_affected() != 1 {
+        if refreshed.rows_affected() != 1 {
             return Err(provider_source_revoked());
         }
         transaction.commit().await.map_err(internal_error)?;

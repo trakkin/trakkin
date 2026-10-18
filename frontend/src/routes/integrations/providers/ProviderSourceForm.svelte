@@ -1,5 +1,6 @@
 <script lang="ts">
 import type { ProviderPublisher, TrustProviderSourceRequest } from "$/lib/api/generated/client";
+import SourceChecks from "$/routes/integrations/providers/SourceChecks.svelte";
 import SourcePublisher from "$/routes/integrations/providers/SourcePublisher.svelte";
 import { ShieldCheck } from "@lucide/svelte";
 import { Button, Checkbox, Field, TextInput } from "@trakkin/svelte";
@@ -14,6 +15,8 @@ type Props = {
 
 let { open, pending, oncancel, onerror, onsave }: Props = $props();
 
+const defaultChecks = { enabled: true, intervalMinutes: 360 };
+let checks = $state(defaultChecks);
 let input = $state<HTMLInputElement>();
 let repositoryUrl = $state("");
 let trustConfirmed = $state(false);
@@ -50,11 +53,13 @@ async function addSource(browseOnly = false) {
   }
   const saved = await onsave({
     repositoryUrl: repositoryUrl.trim(),
+    checks,
     trustExecution: !browseOnly,
     publisher: signer,
   });
   if (saved) {
     repositoryUrl = "";
+    checks = defaultChecks;
     publisher = null;
     trustConfirmed = false;
   }
@@ -89,6 +94,10 @@ async function addSource(browseOnly = false) {
     <SourcePublisher
       bind:publisher
       onedit={resetTrust}
+      disabled={pending}
+    />
+    <SourceChecks
+      bind:checks
       disabled={pending}
     />
     <p class="text-meta text-text-secondary">

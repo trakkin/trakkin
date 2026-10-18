@@ -12,15 +12,16 @@ use crate::{
     http::{
         dto::providers::{
             ChangeProviderSourceTrustRequest, InstallProviderRequest,
-            ProviderReleaseInspectionResponse, ProviderResponse, ProviderSourceResponse,
-            TrustProviderSourceRequest, UpdateProviderRequest,
+            ProviderReleaseInspectionResponse, ProviderResponse, ProviderSourceChecks,
+            ProviderSourceResponse, TrustProviderSourceRequest, UpdateProviderRequest,
         },
         error::{ErrorResponse, HttpError},
         state::HttpState,
     },
     models::providers::{
-        ChangeProviderSourceTrust, InspectProviderRelease, InstallProvider, RefreshProviderSource,
-        RemoveProvider, RemoveProviderSource, TrustProviderSource, UpdateProvider,
+        ChangeProviderSourceChecks, ChangeProviderSourceTrust, InspectProviderRelease,
+        InstallProvider, RefreshProviderSource, RemoveProvider, RemoveProviderSource,
+        TrustProviderSource, UpdateProvider,
     },
 };
 
@@ -64,6 +65,10 @@ pub(super) fn router() -> Router<HttpState> {
         .route(
             "/api/v1/provider-sources/{source_id}/trust",
             put(change_provider_source_trust),
+        )
+        .route(
+            "/api/v1/provider-sources/{source_id}/checks",
+            put(change_provider_source_checks),
         )
         .route(
             "/api/v1/provider-sources/{source_id}/refresh",
@@ -143,6 +148,7 @@ pub(super) async fn trust_provider_source(
         .providers
         .trust_provider_source(TrustProviderSource {
             source_id: crate::random_uuid()?,
+            checks: payload.checks.map(Into::into).unwrap_or_default(),
             trust_execution: payload.trust_execution,
             publisher: payload.publisher.map(Into::into),
             repository_url: payload.repository_url,
@@ -184,6 +190,38 @@ pub(super) async fn change_provider_source_trust(
             source_id: parse_source_id(&path.source_id)?,
             trusted: body.trusted,
             changed_at: OffsetDateTime::now_utc(),
+        })
+        .await?;
+    Ok(Json(ProviderSourceResponse::from_snapshot(source)?))
+}
+
+#[utoipa::path(
+    put, path = "/api/v1/provider-sources/{source_id}/checks",
+    tag = "providers",
+    summary = "Configure automatic checks for a provider source",
+    description = "Save a source's check interval independently of execution trust and provider installation policies.",
+    params(SourcePath),
+    request_body = ProviderSourceChecks,
+    responses(
+        (status = 200, description = "The source with its saved schedule.", body = ProviderSourceResponse),
+        (status = 400, description = "The source ID or check interval is invalid.", body = ErrorResponse),
+        (status = 404, description = "No provider repository has this ID.", body = ErrorResponse),
+        (status = 500, description = "Trakkin could not save the schedule.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn change_provider_source_checks(
+    State(state): State<HttpState>,
+    Path(path): Path<SourcePath>,
+    body: Result<Json<ProviderSourceChecks>, JsonRejection>,
+) -> Result<Json<ProviderSourceResponse>, HttpError> {
+    let Json(checks) =
+        body.map_err(|_| HttpError::invalid_request("provider source checks are invalid"))?;
+    let source = state
+        .application
+        .providers
+        .change_provider_source_checks(ChangeProviderSourceChecks {
+            source_id: parse_source_id(&path.source_id)?,
+            checks: checks.into(),
         })
         .await?;
     Ok(Json(ProviderSourceResponse::from_snapshot(source)?))

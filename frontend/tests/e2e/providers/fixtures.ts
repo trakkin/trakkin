@@ -11,7 +11,9 @@ export const providerId = `${communitySourceId}/dev.trakkin.fixture`;
 export const inspectedIndexDigest = `sha256:${"c".repeat(64)}`;
 
 export const communitySource: ProviderSource = {
+  checks: { enabled: true, intervalMinutes: 360 },
   id: communitySourceId,
+  publisher: null,
   repositoryUrl: "https://registry.example/trakkin/providers",
   availableProviders: [{ providerId, versions: ["1.1.0", "1.0.0"] }],
   trustedAt: timestamp,

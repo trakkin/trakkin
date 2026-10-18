@@ -3,6 +3,7 @@ use crate::services::providers::*;
 #[test]
 fn oci_sources_require_a_repository_path_and_secure_transport() {
     let command = |repository_url: &str| TrustProviderSource {
+        checks: Default::default(),
         trust_execution: true,
         publisher: None,
         source_id: Uuid::from_u128(1),

@@ -55,13 +55,20 @@ impl ProviderRegistryApi for ProbedProviderRegistry {
         Box::pin(self.registry.change_source_trust(command))
     }
 
+    fn change_provider_source_checks(
+        &self,
+        command: ChangeProviderSourceChecks,
+    ) -> ProviderApiFuture<'_, ProviderSourceSnapshot> {
+        Box::pin(self.registry.change_source_checks(command))
+    }
+
     fn refresh_provider_source(
         &self,
         command: RefreshProviderSource,
     ) -> ProviderApiFuture<'_, ProviderSourceSnapshot> {
         Box::pin(async move {
             let source_id = command.source_id;
-            let result = self.registry.discover_updates(&command).await;
+            let result = self.registry.discover_updates(&command, true).await;
             match &result {
                 Ok(source) => tracing::info!(
                     provider.source.id = %source_id,

@@ -156,7 +156,7 @@ async fn discovery_pins_same_version_replacements_and_skips_the_installed_digest
         source_id,
         checked_at: OffsetDateTime::now_utc(),
     };
-    registry.discover_updates(&command).await.unwrap();
+    registry.discover_updates(&command, false).await.unwrap();
     assert!(
         registry
             .provider(&provider_id)
@@ -166,7 +166,7 @@ async fn discovery_pins_same_version_replacements_and_skips_the_installed_digest
             .is_none()
     );
     releases.changed.store(true, Ordering::SeqCst);
-    registry.discover_updates(&command).await.unwrap();
+    registry.discover_updates(&command, false).await.unwrap();
     let update = registry
         .provider(&provider_id)
         .await

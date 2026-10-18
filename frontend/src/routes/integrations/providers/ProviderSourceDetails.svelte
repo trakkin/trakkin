@@ -1,15 +1,39 @@
 <script lang="ts">
-import type { ProviderSourceResponse } from "$/lib/api/generated/client";
+import type { ProviderSourceChecks, ProviderSourceResponse } from "$/lib/api/generated/client";
 import { formatTimestamp } from "$/lib/presentation/format";
-import { ShieldCheck } from "@lucide/svelte";
-import { MetadataGrid, Notice, SectionHeading } from "@trakkin/svelte";
+import SourceChecks from "$/routes/integrations/providers/SourceChecks.svelte";
+import { RefreshCw, ShieldCheck } from "@lucide/svelte";
+import { Button, MetadataGrid, Notice, SectionHeading } from "@trakkin/svelte";
 
 type Props = {
   source: ProviderSourceResponse;
   installed: number;
+  pending: boolean;
+  onsave: (checks: ProviderSourceChecks, onerror: (message: string) => void) => Promise<boolean>;
 };
 
-let { source, installed }: Props = $props();
+let { source, installed, pending, onsave }: Props = $props();
+let draft = $state<ProviderSourceChecks>();
+let error = $state("");
+let saved = $state(false);
+const checks = $derived(draft ?? source.checks);
+const dirty = $derived(
+  checks.enabled !== source.checks.enabled || checks.intervalMinutes !== source.checks.intervalMinutes,
+);
+
+function edit(value?: ProviderSourceChecks) {
+  draft = value;
+  error = "";
+  saved = false;
+}
+
+async function save(event: SubmitEvent) {
+  event.preventDefault();
+  if (pending || !dirty) return;
+  error = "";
+  saved = await onsave(checks, (message) => (error = message));
+  if (saved) draft = undefined;
+}
 </script>
 
 <MetadataGrid
@@ -27,6 +51,40 @@ let { source, installed }: Props = $props();
 />
 
 {#if source.lastError}<Notice tone="warning">{source.lastError}</Notice>{/if}
+
+<SectionHeading
+  icon={RefreshCw}
+  level={4}>Release checks</SectionHeading
+>
+<form
+  class="space-y-2"
+  onsubmit={save}
+>
+  <SourceChecks
+    bind:checks={() => checks, edit}
+    disabled={pending}
+  />
+  {#if source.revokedAt && checks.enabled}
+    <p class="text-meta text-text-muted">Automatic checks will start when you trust this source.</p>
+  {/if}
+  {#if error}<Notice>{error}</Notice>
+  {:else if saved && !dirty}<Notice tone="success">Update checks saved.</Notice>{/if}
+  {#if dirty}
+    <div class="flex justify-end gap-2">
+      <Button
+        size="sm"
+        disabled={pending}
+        onclick={() => edit()}>Cancel</Button
+      >
+      <Button
+        type="submit"
+        variant="primary"
+        size="sm"
+        loading={pending}>Save checks</Button
+      >
+    </div>
+  {/if}
+</form>
 
 <SectionHeading
   icon={ShieldCheck}

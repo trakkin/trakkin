@@ -832,6 +832,7 @@ mod tests {
             move_test_release_tag(&repository.reference, &release_tag, &first_manifest);
         let source = ProviderSourceSnapshot {
             id: Uuid::from_u128(1),
+            checks: Default::default(),
             repository_url,
             publisher: None,
             available_providers: Vec::new(),

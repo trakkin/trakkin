@@ -68,6 +68,7 @@ async fn real_native_providers_install_and_launch_with_minimal_metadata() {
     let management = ProbedProviderRegistry::new(registry.clone());
     management
         .trust_provider_source(TrustProviderSource {
+            checks: Default::default(),
             trust_execution: true,
             publisher: None,
             source_id: SOURCE_ID,
@@ -280,6 +281,7 @@ async fn signed_installation_and_replacement() {
     let digest = publish("example.release", "0.0.0", "0.0.0");
     manager
         .trust_provider_source(TrustProviderSource {
+            checks: Default::default(),
             trust_execution: true,
             publisher: Some(ProviderPublisher::PublicKey {
                 pem: signer.public_key_der().unwrap().to_pem(),

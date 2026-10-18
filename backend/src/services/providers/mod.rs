@@ -27,13 +27,13 @@ use crate::{
     },
     error::{ApplicationError, ApplicationErrorCode},
     models::providers::{
-        AvailableProviderSnapshot, ChangeProviderSourceTrust, InspectProviderRelease,
-        InstallProvider, ProviderApiFuture, ProviderDeployment, ProviderDisplay, ProviderFuture,
-        ProviderIdentity, ProviderLaunchError, ProviderLaunchResolver, ProviderLaunchTarget,
-        ProviderMaintainerSnapshot, ProviderRegistryApi, ProviderReleaseCompatibility,
-        ProviderReleaseInspectionSnapshot, ProviderSnapshot, ProviderSourceSnapshot,
-        ProviderUpdateSnapshot, RefreshProviderSource, RemoveProvider, RemoveProviderSource,
-        TrustProviderSource, UpdateProvider,
+        AvailableProviderSnapshot, ChangeProviderSourceChecks, ChangeProviderSourceTrust,
+        InspectProviderRelease, InstallProvider, ProviderApiFuture, ProviderDeployment,
+        ProviderDisplay, ProviderFuture, ProviderIdentity, ProviderLaunchError,
+        ProviderLaunchResolver, ProviderLaunchTarget, ProviderMaintainerSnapshot,
+        ProviderRegistryApi, ProviderReleaseCompatibility, ProviderReleaseInspectionSnapshot,
+        ProviderSnapshot, ProviderSourceSnapshot, ProviderUpdateSnapshot, RefreshProviderSource,
+        RemoveProvider, RemoveProviderSource, TrustProviderSource, UpdateProvider,
     },
 };
 use artifacts::{artifact_matches, remove_path_if_present};
@@ -259,6 +259,8 @@ WHERE provider_id = $1
     source.available_providers,
     source.trusted_at,
     source.revoked_at,
+    source.automatic_checks,
+    source.check_interval_minutes,
     source.last_checked_at,
     source.last_error
 FROM providers AS provider

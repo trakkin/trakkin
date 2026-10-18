@@ -148,7 +148,7 @@ impl Host {
             .await?;
         let provider_management = ProbedProviderRegistry::new(provider_registry.clone())
             .with_connections(connection_repository.clone());
-        let providers = Arc::new(provider_management);
+        let providers = Arc::new(provider_management.clone());
         let catalog_store = CatalogStore::new(pool.clone());
         catalog_store.recover().await?;
         let catalog = crate::services::catalog::CatalogService {
@@ -204,6 +204,15 @@ impl Host {
                         .retire_expired_authentications(OffsetDateTime::now_utc())
                         .await;
                     Ok::<_, std::convert::Infallible>(false)
+                })
+                .await;
+            }
+        });
+        workers.spawn({
+            let shutdown = shutdown_receiver.clone();
+            async move {
+                crate::workers::runner::run_worker("provider updates", shutdown, || {
+                    provider_management.refresh_due_source(OffsetDateTime::now_utc())
                 })
                 .await;
             }

@@ -9,6 +9,10 @@ CREATE TABLE provider_sources (
     ),
     trusted_at TIMESTAMPTZ NOT NULL,
     revoked_at TIMESTAMPTZ,
+    automatic_checks BOOLEAN NOT NULL DEFAULT TRUE,
+    check_interval_minutes INTEGER NOT NULL DEFAULT 360 CHECK (
+        check_interval_minutes >= 1
+    ),
     last_checked_at TIMESTAMPTZ,
     last_error TEXT
 );

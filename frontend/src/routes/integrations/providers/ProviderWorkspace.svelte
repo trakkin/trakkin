@@ -1,6 +1,7 @@
 <script lang="ts">
 import { getErrorMessage } from "$/lib/api/client";
 import {
+  changeProviderSourceChecks,
   changeProviderSourceTrust,
   listProviderSources,
   listProviders,
@@ -14,6 +15,7 @@ import {
 } from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
 import DirectoryRow from "$/lib/components/DirectoryRow.svelte";
+import { formatInterval } from "$/lib/presentation/format";
 import { publishedId, providerName, sourceLabel } from "$/lib/presentation/providers";
 import { providerReleaseWorkflow } from "$/routes/integrations/providers/provider-release-workflow.svelte";
 import ProviderActions from "$/routes/integrations/providers/ProviderActions.svelte";
@@ -246,6 +248,12 @@ async function runMutation(
   }
 }
 
+function sourceSchedule(source: ProviderSource) {
+  if (!source.checks.enabled) return "Manual checks";
+  if (source.revokedAt) return "Checks paused";
+  return `Checks every ${formatInterval(source.checks.intervalMinutes)}`;
+}
+
 function removalTitle(): string {
   return pendingRemoval?.kind === "source" ? "Remove provider source?" : "Remove provider?";
 }
@@ -384,6 +392,8 @@ function removalDescription(): string {
                         <span aria-hidden="true">&middot;</span>
                         <span>{source.publisher.method === "keyless" ? "Sigstore" : "Public key"}</span>
                       {/if}
+                      <span aria-hidden="true">&middot;</span>
+                      <span class="truncate">{sourceSchedule(source)}</span>
                     {/if}
                   {/snippet}
                   {#snippet actions()}
@@ -416,6 +426,13 @@ function removalDescription(): string {
                   {#snippet details()}
                     <ProviderSourceDetails
                       {source}
+                      pending={!!pending[`source:${source.id}`] || !!pending[`source:${source.id}:remove`]}
+                      onsave={(checks, onerror) =>
+                        runMutation(
+                          `source:${source.id}`,
+                          (signal) => changeProviderSourceChecks(source.id, checks, { signal }),
+                          onerror,
+                        )}
                       installed={providers.filter((provider) => provider.sourceId === source.id).length}
                     />
                   {/snippet}

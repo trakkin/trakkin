@@ -87,7 +87,7 @@ for (const publisher of [
       if (route.request().method() === "GET") return json(route, sources);
       const body = route.request().postDataJSON();
       submitted = body;
-      const entry = { ...communitySource, revokedAt: timestamp, publisher: body.publisher };
+      const entry = { ...communitySource, revokedAt: timestamp, publisher: body.publisher, checks: body.checks };
       sources.push(entry);
       return json(route, entry, 201);
     });
@@ -118,9 +118,15 @@ for (const publisher of [
     }
     expect(submitted).toBeUndefined();
     await expectNoHorizontalOverflow(page);
+    const interval = page.getByRole("spinbutton", { name: "Check interval (minutes)" });
+    await interval.fill("0");
+    await browse.click();
+    await expect(interval).not.toHaveJSProperty("validationMessage", "");
+    await interval.fill("90");
     await browse.click();
     await expect(page.getByText("Repository added for browsing")).toBeVisible();
     expect(submitted).toEqual({
+      checks: { enabled: true, intervalMinutes: 90 },
       repositoryUrl: communitySource.repositoryUrl,
       trustExecution: false,
       publisher,
@@ -282,5 +288,64 @@ test("OCI source refresh exposes errors and can be retried", async ({ page }) =>
   expect(recoveryAttempts).toBe(1);
   await recoveryButton.click();
   await expect.poll(() => recoveryAttempts).toBe(2);
+  await expectNoHorizontalOverflow(page);
+});
+
+test("each provider source keeps its own check interval and can still refresh manually", async ({ page }) => {
+  const other = { ...communitySource, id: exampleSourceId, repositoryUrl: "https://registry.example/other" };
+  let source = { ...communitySource };
+  let saves = 0;
+  let refreshes = 0;
+  await mockApi(page, async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/v1/providers") return json(route, []);
+    if (path === "/api/v1/provider-sources") return json(route, [source, other]);
+    if (path === `/api/v1/provider-sources/${source.id}/checks`) {
+      expect(request.method()).toBe("PUT");
+      expect(request.postDataJSON()).toEqual({ enabled: false, intervalMinutes: 45 });
+      if (++saves === 1)
+        return json(route, { code: "internal", message: "Could not save checks", fieldProblems: [] }, 500);
+      source = { ...source, checks: request.postDataJSON() };
+      return json(route, source);
+    }
+    if (path === `/api/v1/provider-sources/${source.id}/refresh`) {
+      refreshes++;
+      return json(route, source);
+    }
+    return fallback(route);
+  });
+  await page.goto("/integrations/sources");
+  const row = page.getByRole("listitem", { name: source.repositoryUrl });
+  const second = page.getByRole("listitem", { name: other.repositoryUrl });
+  await expect(row.getByText("Checks every 6h")).toBeVisible();
+  const details = row.getByRole("button", { name: "Details", exact: true });
+  await details.click();
+  const interval = row.getByRole("spinbutton", { name: "Check interval (minutes)" });
+  const toggle = row.getByRole("switch", { name: "Automatic update checks" });
+  await expect(toggle).toBeChecked();
+  await expect(interval).toHaveValue("360");
+  await interval.fill("0");
+  await row.getByRole("button", { name: "Save checks" }).click();
+  await expect(interval).not.toHaveJSProperty("validationMessage", "");
+  await interval.fill("45");
+  await toggle.click();
+  await row.getByRole("button", { name: "Save checks" }).click();
+  await expect(row.getByText("Could not save checks")).toBeVisible();
+  await expect(interval).toHaveValue("45");
+  await expect(toggle).not.toBeChecked();
+  await row.getByRole("button", { name: "Save checks" }).click();
+  await expect(row.getByText("Update checks saved.")).toBeVisible();
+  await expect(row.getByText("Manual checks")).toBeVisible();
+  await expect(second.getByText("Checks every 6h")).toBeVisible();
+  await page.reload();
+  await details.click();
+  await expect(toggle).not.toBeChecked();
+  await expect(interval).toHaveValue("45");
+  await second.getByRole("button", { name: "Details", exact: true }).click();
+  await expect(second.getByRole("switch", { name: "Automatic update checks" })).toBeChecked();
+  await expect(second.getByRole("spinbutton")).toHaveValue("360");
+  await row.getByRole("button", { name: `Refresh ${source.repositoryUrl}` }).click();
+  await expect.poll(() => refreshes).toBe(1);
   await expectNoHorizontalOverflow(page);
 });

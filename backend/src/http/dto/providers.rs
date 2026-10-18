@@ -66,10 +66,23 @@ pub struct ChangeProviderSourceTrustRequest {
     pub trusted: bool,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(
+    description = "Automatic release checks for one provider source. Only trusted sources are scheduled."
+)]
+pub struct ProviderSourceChecks {
+    pub enabled: bool,
+    #[schema(minimum = 1)]
+    pub interval_minutes: i32,
+}
+
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schema(description = "An OCI repository to add to the instance.")]
 pub struct TrustProviderSourceRequest {
+    #[doc = "Defaults to automatic checks every six hours."]
+    pub checks: Option<ProviderSourceChecks>,
     #[serde(default)]
     #[doc = "Grant permission to execute programs from this repository. Defaults to false."]
     pub trust_execution: bool,
@@ -107,6 +120,7 @@ pub struct UpdateProviderRequest {
 #[schema(description = "An OCI repository and the release list from its last check.")]
 pub struct ProviderSourceResponse {
     pub id: Uuid,
+    pub checks: ProviderSourceChecks,
     pub repository_url: String,
     pub publisher: Option<ProviderPublisher>,
     pub available_providers: Vec<AvailableProviderSnapshot>,
@@ -242,10 +256,23 @@ impl From<providers::ProviderMaintainerSnapshot> for ProviderMaintainerSnapshot 
     }
 }
 
+impl From<ProviderSourceChecks> for providers::ProviderSourceChecks {
+    fn from(value: ProviderSourceChecks) -> Self {
+        Self {
+            enabled: value.enabled,
+            interval_minutes: value.interval_minutes,
+        }
+    }
+}
+
 impl ProviderSourceResponse {
     pub fn from_snapshot(snapshot: ProviderSourceSnapshot) -> Result<Self, ApplicationError> {
         Ok(Self {
             id: snapshot.id,
+            checks: ProviderSourceChecks {
+                enabled: snapshot.checks.enabled,
+                interval_minutes: snapshot.checks.interval_minutes,
+            },
             repository_url: snapshot.repository_url,
             publisher: snapshot.publisher.map(Into::into),
             available_providers: snapshot

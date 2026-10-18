@@ -734,8 +734,14 @@ export interface ProviderResponse {
   version: string;
 }
 
+export interface ProviderSourceChecks {
+  enabled: boolean;
+  intervalMinutes: number;
+}
+
 export interface ProviderSourceResponse {
   availableProviders: AvailableProviderSnapshot[];
+  checks: ProviderSourceChecks;
   id: string;
   lastCheckedAt?: string | null;
   lastError?: string | null;
@@ -911,6 +917,7 @@ export interface StartAuthenticationRequest {
 }
 
 export interface TrustProviderSourceRequest {
+  checks?: ProviderSourceChecks | null;
   publisher?: ProviderPublisher | null;
   repositoryUrl: string;
   trustExecution?: boolean;
@@ -1694,6 +1701,37 @@ export const removeProviderSource = (sourceId: string, options?: Parameters<type
   return generatedEmptyFetch<void>(getRemoveProviderSourceUrl(sourceId), {
     ...options,
     method: "DELETE",
+  });
+};
+
+export const getChangeProviderSourceChecksUrl = (sourceId: string) => {
+  return `/api/v1/provider-sources/${encodeURIComponent(String(sourceId))}/checks`;
+};
+
+export const changeProviderSourceChecks = async (
+  sourceId: string,
+  providerSourceChecks: ProviderSourceChecks,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ProviderSourceResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<ProviderSourceResponse>(getChangeProviderSourceChecksUrl(sourceId), {
+    ...options,
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(providerSourceChecks),
   });
 };
 
