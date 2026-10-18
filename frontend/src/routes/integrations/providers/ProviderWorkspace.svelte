@@ -3,6 +3,7 @@ import { getErrorMessage } from "$/lib/api/client";
 import {
   changeProviderSourceChecks,
   changeProviderSourceTrust,
+  changeProviderUpdatePolicy,
   listProviderSources,
   listProviders,
   type ProviderResponse as Provider,
@@ -170,9 +171,16 @@ async function changeSourceTrust(source: ProviderSource, trusted: boolean) {
 
 function requestProviderUpdate(provider: Provider) {
   const update = provider.availableUpdate;
-  if (!update) return;
+  if (!update || provider.updatePolicy === "pinned") return;
   release.review(provider.sourceId, provider.providerId, update.version);
   if (!release.open) errorMessage = "The update is no longer listed. Refresh the provider source and try again.";
+}
+
+async function changePolicy(provider: Provider, updatePolicy: Provider["updatePolicy"]) {
+  if (updatePolicy === provider.updatePolicy) return;
+  await runMutation(`provider:${provider.providerId}`, (signal) =>
+    changeProviderUpdatePolicy(provider.providerId, { updatePolicy }, { signal }),
+  );
 }
 
 function requestProviderRemoval(provider: Provider) {
@@ -498,17 +506,27 @@ function removalDescription(): string {
                     : { label: "Installed", tone: "success" }}
                 >
                   {#snippet metadata()}
-                    <span class="shrink-0 font-mono">v{provider.version}</span><span aria-hidden="true">&middot;</span>
-                    <span
-                      class="truncate"
-                      title={sourceLabel(source)}>{sourceLabel(source)}</span
-                    >
+                    {#if provider.lastUpdateError}
+                      <span
+                        class="truncate text-danger"
+                        title={provider.lastUpdateError}
+                        role="alert">Update failed: {provider.lastUpdateError}</span
+                      >
+                    {:else}
+                      <span class="shrink-0 font-mono">v{provider.version}</span><span aria-hidden="true">&middot;</span
+                      >
+                      <span
+                        class="truncate"
+                        title={sourceLabel(source)}>{sourceLabel(source)}</span
+                      >
+                    {/if}
                   {/snippet}
                   {#snippet actions()}
                     <ProviderActions
                       {provider}
                       {busy}
                       trusted={!!source && !source.revokedAt}
+                      onpolicy={(policy) => changePolicy(provider, policy)}
                       onconnect={() => connectProvider(provider.providerId)}
                       onupdate={() => requestProviderUpdate(provider)}
                       onremove={() => requestProviderRemoval(provider)}

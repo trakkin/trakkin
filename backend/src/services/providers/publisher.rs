@@ -240,10 +240,26 @@ impl PostgresProviderRegistry {
         Ok(Some(proof))
     }
 
+    pub(super) async fn retained_evidence(
+        &self,
+        artifact_id: Uuid,
+    ) -> Result<Option<Evidence>, ApplicationError> {
+        sqlx::query_as(
+            "SELECT publisher, bundle_digest
+FROM provider_release_decisions
+WHERE artifact_id = $1 AND publisher IS NOT NULL",
+        )
+        .bind(artifact_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(internal_error)
+    }
+
     pub(super) async fn record_decision(
         &self,
         prepared: &PreparedArtifact,
         provider_id: &str,
+        authority: &str,
         proof: Option<&Evidence>,
     ) -> Result<(), ApplicationError> {
         let identity = ProviderIdentity::parse(provider_id).map_err(internal_error)?;
@@ -255,6 +271,7 @@ INSERT INTO provider_release_decisions (
     manifest_digest,
     metadata_digest,
     binary_digest,
+    authority,
     publisher,
     bundle_digest
 )
@@ -268,10 +285,11 @@ SELECT
     $6 AS manifest_digest,
     $7 AS metadata_digest,
     $8 AS binary_digest,
-    $9 AS publisher,
-    $10 AS bundle_digest
+    $9 AS authority,
+    $10 AS publisher,
+    $11 AS bundle_digest
 FROM provider_sources
-WHERE id = $11 AND revoked_at IS NULL
+WHERE id = $12 AND revoked_at IS NULL
 "#,
         )
         .bind(prepared.artifact_id)
@@ -282,6 +300,7 @@ WHERE id = $11 AND revoked_at IS NULL
         .bind(&artifact.manifest_digest)
         .bind(&artifact.metadata_digest)
         .bind(&artifact.binary_digest)
+        .bind(authority)
         .bind(proof.map(|p| &p.publisher))
         .bind(proof.map(|p| &p.bundle_digest))
         .bind(identity.source_id)

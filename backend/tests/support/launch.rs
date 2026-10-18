@@ -46,10 +46,10 @@ VALUES ($1, $2, CURRENT_TIMESTAMP)
     sqlx::query(
         "INSERT INTO providers (
     provider_id, artifact_id, source_id, version, platform, index_digest,
-    manifest_digest, metadata_digest, binary_digest, metadata,
+    manifest_digest, metadata_digest, binary_digest, metadata, update_policy,
     installed_at, updated_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $6, $6, $6, '{}',
+    $1, $2, $3, $4, $5, $6, $6, $6, $6, '{}', 'manual',
     CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 )
 ",

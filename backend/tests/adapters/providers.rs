@@ -22,8 +22,8 @@ use trakkin::{
     },
     models::{
         providers::{
-            InspectProviderRelease, InstallProvider, ProviderPublisher, ProviderRegistryApi,
-            RefreshProviderSource, TrustProviderSource,
+            ChangeProviderUpdatePolicy, InspectProviderRelease, InstallProvider, ProviderPublisher,
+            ProviderRegistryApi, ProviderUpdatePolicy, RefreshProviderSource, TrustProviderSource,
         },
         value::ScalarValue,
     },
@@ -135,6 +135,7 @@ async fn real_native_providers_install_and_launch_with_minimal_metadata() {
                 provider_id: published.provider_id.clone(),
                 version: version.into(),
                 index_digest: inspection.index_digest.clone(),
+                update_policy: ProviderUpdatePolicy::Manual,
                 installed_at: timestamp(2),
             })
             .await
@@ -218,7 +219,7 @@ async fn real_native_providers_install_and_launch_with_minimal_metadata() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires a disposable loopback registry and release fixtures for 0.0.0 and 0.0.1"]
-async fn signed_installation_and_replacement() {
+async fn signed_installation_and_automatic_replacement() {
     let repo = std::env::var("TRAKKIN_APP_TEST_PROVIDER_MUTATION_REPOSITORY_URL").unwrap();
     let repository = repo.strip_prefix("http://127.0.0.1:").unwrap();
     let repository = format!("127.0.0.1:{repository}");
@@ -298,6 +299,7 @@ async fn signed_installation_and_replacement() {
         provider_id: id.clone(),
         version: "0.0.0".to_owned(),
         index_digest: digest.clone(),
+        update_policy: ProviderUpdatePolicy::Manual,
         installed_at: timestamp(2),
     };
     assert!(manager.install_provider(command.clone()).await.is_err());
@@ -325,7 +327,13 @@ async fn signed_installation_and_replacement() {
     );
     assert!(manager.list_providers().await.unwrap().is_empty());
     sign(&digest);
-    let installed = manager.install_provider(command).await.unwrap();
+    let installed = manager
+        .install_provider(InstallProvider {
+            update_policy: ProviderUpdatePolicy::Automatic,
+            ..command
+        })
+        .await
+        .unwrap();
     assert!(
         installed
             .publisher
@@ -338,23 +346,56 @@ async fn signed_installation_and_replacement() {
             checked_at: OffsetDateTime::now_utc(),
         })
     };
+    let rebuild = publish("example.release", "0.0.0", "0.0.1");
+    sign(&rebuild);
+    refresh().await.unwrap();
+    let same_version = manager.list_providers().await.unwrap().remove(0);
+    assert_eq!(same_version.index_digest, digest);
+    assert_eq!(same_version.available_update.unwrap().index_digest, rebuild);
+    assert!(same_version.last_update_error.is_some());
+    let broken = publish("example.release", "0.0.1", "0.0.0");
+    sign(&broken);
+    refresh().await.unwrap();
+    let failed = manager.list_providers().await.unwrap().remove(0);
+    assert_eq!(failed.index_digest, digest);
+    assert_eq!(failed.available_update.unwrap().index_digest, broken);
+    assert!(failed.last_update_error.is_some());
     let next = publish("example.release", "0.0.1", "0.0.1");
     refresh().await.unwrap();
-    let discovered = manager.list_providers().await.unwrap().remove(0);
-    assert_eq!(discovered.index_digest, digest);
-    assert_eq!(discovered.available_update.unwrap().index_digest, next);
-    let update = || {
-        manager.update_provider(trakkin::models::providers::UpdateProvider {
+    let withheld = manager.list_providers().await.unwrap().remove(0);
+    assert_eq!(withheld.index_digest, digest);
+    assert!(withheld.last_update_error.is_some());
+    let policy = |update_policy| {
+        manager.change_provider_update_policy(ChangeProviderUpdatePolicy {
             provider_id: id.clone(),
-            artifact_id: Uuid::new_v4(),
+            update_policy,
+            updated_at: OffsetDateTime::now_utc(),
+        })
+    };
+    policy(ProviderUpdatePolicy::Pinned).await.unwrap();
+    sign(&next);
+    registry.reconcile().await.unwrap();
+    refresh().await.unwrap();
+    let pinned = manager.list_providers().await.unwrap().remove(0);
+    assert_eq!(pinned.index_digest, digest);
+    assert_eq!(pinned.available_update.unwrap().index_digest, next);
+    let blocked = manager
+        .update_provider(trakkin::models::providers::UpdateProvider {
+            provider_id: id.clone(),
+            artifact_id: Uuid::from_u128(12),
             version: "0.0.1".to_owned(),
             index_digest: next.clone(),
             updated_at: OffsetDateTime::now_utc(),
         })
-    };
-    assert!(update().await.is_err());
-    sign(&next);
-    assert_eq!(update().await.unwrap().index_digest, next);
+        .await
+        .unwrap_err();
+    assert!(blocked.message.contains("Unpin"));
+    let updated = policy(ProviderUpdatePolicy::Automatic).await.unwrap();
+    assert_eq!(
+        updated.index_digest, next,
+        "{:?}",
+        updated.last_update_error
+    );
 }
 
 fn timestamp(second: i64) -> OffsetDateTime {

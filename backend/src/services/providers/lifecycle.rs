@@ -7,6 +7,13 @@ struct CandidateAdmission {
     generation: Option<i64>,
 }
 
+fn no_publisher() -> ApplicationError {
+    ApplicationError::new(
+        ApplicationErrorCode::ProviderConflict,
+        "Automatic updates require a configured source publisher and a verified release.",
+    )
+}
+
 impl ProbedProviderRegistry {
     pub fn new(registry: PostgresProviderRegistry) -> Self {
         Self {
@@ -32,9 +39,8 @@ impl ProbedProviderRegistry {
             return Ok(false);
         };
         if let Err(error) = self
-            .registry
-            .discover_updates(
-                &RefreshProviderSource {
+            .refresh(
+                RefreshProviderSource {
                     source_id,
                     checked_at,
                 },
@@ -68,6 +74,9 @@ impl ProbedProviderRegistry {
             .registry
             .verify_publisher(&source, &command.provider_id, &command.index_digest)
             .await?;
+        if command.update_policy == ProviderUpdatePolicy::Automatic && evidence.is_none() {
+            return Err(no_publisher());
+        }
         let prepared = self
             .registry
             .prepare_artifact(
@@ -78,14 +87,28 @@ impl ProbedProviderRegistry {
                 command.artifact_id,
             )
             .await?;
-        self.validate_candidate(&prepared, &command.provider_id, None, evidence.as_ref())
-            .await?;
+        self.validate_candidate(
+            &prepared,
+            &command.provider_id,
+            None,
+            "manual",
+            evidence.as_ref(),
+        )
+        .await?;
         self.registry.commit_install(command, prepared).await
     }
 
     pub(super) async fn update(
         &self,
         command: UpdateProvider,
+    ) -> Result<ProviderSnapshot, ApplicationError> {
+        self.apply_update(command, false).await
+    }
+
+    async fn apply_update(
+        &self,
+        command: UpdateProvider,
+        automatic: bool,
     ) -> Result<ProviderSnapshot, ApplicationError> {
         let version = parse_provider_version(&command.version)?;
         validate_index_digest(&command.index_digest)?;
@@ -96,6 +119,12 @@ impl ProbedProviderRegistry {
             .await
             .map_err(internal_error)?;
         let current = self.registry.update_target(&command.provider_id).await?;
+        if current.update_policy == ProviderUpdatePolicy::Pinned {
+            return Err(ApplicationError::new(
+                ApplicationErrorCode::ProviderConflict,
+                "Unpin the installed release before replacing it.",
+            ));
+        }
         let current_version = Version::parse(&current.version).map_err(internal_error)?;
         validate_update_selection(
             &current_version,
@@ -103,11 +132,27 @@ impl ProbedProviderRegistry {
             &version,
             &command.index_digest,
         )?;
+        if automatic
+            && (current.update_policy != ProviderUpdatePolicy::Automatic
+                || current.available_index_digest.as_deref() != Some(command.index_digest.as_str())
+                || current.available_version.as_deref() != Some(command.version.as_str())
+                || version <= current_version
+                || (current_version.pre.is_empty() && !version.pre.is_empty())
+                || !version.build.is_empty())
+        {
+            return Err(ApplicationError::new(
+                ApplicationErrorCode::ProviderConflict,
+                "Only a newer compatible release on the selected channel can update automatically. Review changed digests manually.",
+            ));
+        }
         let source = current.source_snapshot()?;
         let evidence = self
             .registry
             .verify_publisher(&source, &command.provider_id, &command.index_digest)
             .await?;
+        if automatic && evidence.is_none() {
+            return Err(no_publisher());
+        }
         let prepared = match self
             .registry
             .prepare_artifact(
@@ -136,6 +181,7 @@ impl ProbedProviderRegistry {
                 &prepared,
                 &command.provider_id,
                 Some(current.deployment()),
+                if automatic { "automatic" } else { "manual" },
                 evidence.as_ref(),
             )
             .await
@@ -155,6 +201,78 @@ impl ProbedProviderRegistry {
         self.registry
             .commit_update(command, current, prepared, connections)
             .await
+    }
+
+    pub(super) async fn change_policy(
+        &self,
+        command: ChangeProviderUpdatePolicy,
+    ) -> Result<ProviderSnapshot, ApplicationError> {
+        let provider = {
+            let _lifecycle = self
+                .registry
+                .acquire_lifecycle_lock()
+                .await
+                .map_err(internal_error)?;
+            if command.update_policy == ProviderUpdatePolicy::Automatic {
+                let current = self.registry.update_target(&command.provider_id).await?;
+                let source = current.source_snapshot()?;
+                if source.publisher.is_none()
+                    || self
+                        .registry
+                        .retained_evidence(current.artifact_id)
+                        .await?
+                        .is_none()
+                {
+                    return Err(no_publisher());
+                }
+            }
+            self.registry.change_policy(&command).await?
+        };
+        let Some(update) = provider.available_update.clone() else {
+            return Ok(provider);
+        };
+        if command.update_policy != ProviderUpdatePolicy::Automatic {
+            return Ok(provider);
+        }
+        self.automatic_update(UpdateProvider {
+            provider_id: command.provider_id,
+            artifact_id: crate::random_uuid()?,
+            version: update.version,
+            index_digest: update.index_digest,
+            updated_at: command.updated_at,
+        })
+        .await?;
+        self.registry.provider(&provider.provider_id).await
+    }
+
+    pub(super) async fn refresh(
+        &self,
+        command: RefreshProviderSource,
+        manual: bool,
+    ) -> Result<ProviderSourceSnapshot, ApplicationError> {
+        let (source, updates) = self.registry.discover_updates(&command, manual).await?;
+        for update in updates {
+            self.automatic_update(update).await?;
+        }
+        Ok(source)
+    }
+
+    async fn automatic_update(&self, command: UpdateProvider) -> Result<(), ApplicationError> {
+        if let Err(error) = self.apply_update(command.clone(), true).await {
+            sqlx::query(
+                "UPDATE providers SET last_update_error = $3
+WHERE
+    provider_id = $1 AND available_index_digest = $2
+    AND update_policy = 'automatic'",
+            )
+            .bind(&command.provider_id)
+            .bind(&command.index_digest)
+            .bind(provider_update_error_message(&error))
+            .execute(&self.registry.pool)
+            .await
+            .map_err(internal_error)?;
+        }
+        Ok(())
     }
 
     pub(super) async fn inspect(
@@ -233,11 +351,12 @@ WHERE s.id = $1
         prepared: &PreparedArtifact,
         provider_id: &str,
         expected: Option<ProviderDeployment>,
+        authority: &str,
         evidence: Option<&publisher::Evidence>,
     ) -> Result<Vec<(Uuid, i64)>, ApplicationError> {
         let result = async {
             self.registry
-                .record_decision(prepared, provider_id, evidence)
+                .record_decision(prepared, provider_id, authority, evidence)
                 .await?;
             self.verify_staged(prepared).await?;
             self.authorize_candidate(provider_id, expected).await?;

@@ -43,7 +43,7 @@ test("available providers show immediately and inspect releases only on selectio
   await expectNoHorizontalOverflow(page);
 });
 
-test("a failed installation preserves the reviewed release", async ({ page }) => {
+test("a failed installation preserves the reviewed release and update settings", async ({ page }) => {
   const install = Promise.withResolvers<void>();
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -54,6 +54,7 @@ test("a failed installation preserves the reviewed release", async ({ page }) =>
       expect(route.request().postDataJSON()).toMatchObject({
         version: "1.1.0",
         indexDigest: inspectedIndexDigest,
+        updatePolicy: "pinned",
       });
       await install.promise;
       return apiError(route, 409, "provider_conflict", "Release could not be installed");
@@ -65,6 +66,13 @@ test("a failed installation preserves the reviewed release", async ({ page }) =>
   await page.getByRole("button", { name: "Install dev.trakkin.fixture", exact: true }).click();
   const review = page.getByRole("dialog", { name: "Preview provider release" });
   const version = review.getByLabel("Version", { exact: true });
+  const automatic = review.getByRole("switch", { name: "Automatic verified updates" });
+  const pin = review.getByRole("checkbox", { name: "Pin this version and digest" });
+  await expect(automatic).toBeChecked();
+  await automatic.click();
+  await expect(automatic).not.toBeChecked();
+  await pin.click();
+  await expect(automatic).toBeDisabled();
   const submit = review.getByRole("button", { name: "Install provider", exact: true });
   await submit.click();
   await expect(submit).toBeDisabled();
@@ -73,6 +81,7 @@ test("a failed installation preserves the reviewed release", async ({ page }) =>
   await expect(review).toBeVisible();
   install.resolve();
   await expect(review.getByRole("alert")).toHaveText("Release could not be installed");
+  await expect(pin).toBeChecked();
   await expect(submit).toBeEnabled();
   await expectNoHorizontalOverflow(page);
 });
@@ -190,7 +199,7 @@ test("an incompatible protocol prevents provider installation", async ({ page })
   await expect(dialog.getByRole("button", { name: "Install provider", exact: true })).toBeDisabled();
 });
 
-test("publisher verification failure cannot be overridden by digest review", async ({ page }) => {
+test("publisher verification failure cannot be overridden by digest review or pinning", async ({ page }) => {
   const verificationError = "No valid release attestation from the expected publisher.";
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -204,6 +213,8 @@ test("publisher verification failure cannot be overridden by digest review", asy
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText(verificationError)).toBeVisible();
   const install = dialog.getByRole("button", { name: "Install provider", exact: true });
+  await expect(install).toBeDisabled();
+  await dialog.getByText("Pin this version and digest").click();
   await expect(install).toBeDisabled();
 });
 
@@ -226,6 +237,10 @@ test("provider rows expose direct actions and load the current release only on e
   await expect(releases).toHaveAttribute("aria-expanded", "false");
   await expect(row.getByRole("button", { name: "Remove provider Fixture provider" })).toBeVisible();
   await expect(row.getByRole("button", { name: "Connect Fixture provider" })).toBeEnabled();
+  await expect(row.getByRole("button", { name: "Pin release for Fixture provider" })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
   expect(reads).toEqual([]);
   await releases.click();
   await expect(releases).toHaveAttribute("aria-expanded", "true");
@@ -297,6 +312,7 @@ test("trusts a source and installs a provider before creating a connection", asy
         name: "Calendar",
         version: "2.1.0",
         indexDigest: inspectedIndexDigest,
+        updatePolicy: "automatic",
       });
       providers = [provider(), installed];
       return json(route, installed, 201);
@@ -339,6 +355,7 @@ test("trusts a source and installs a provider before creating a connection", asy
   const releaseReview = page.getByRole("dialog", { name: "Preview provider release" });
   await releaseReview.getByLabel("Version", { exact: true }).click();
   await page.getByRole("option", { name: "2.1.0" }).click();
+  await expect(releaseReview.getByRole("switch", { name: "Automatic verified updates" })).toBeChecked();
   await expect(releaseReview.getByRole("heading", { name: "Calendar", exact: true })).toBeVisible();
   await expect(releaseReview.getByText("Trakkin", { exact: true }).first()).toBeVisible();
   await releaseReview.locator("#confirm-provider-install").click();
@@ -348,6 +365,7 @@ test("trusts a source and installs a provider before creating a connection", asy
     providerId: calendarId,
     version: "2.1.0",
     indexDigest: inspectedIndexDigest,
+    updatePolicy: "automatic",
   });
   const installedCalendarRow = page.getByRole("listitem").filter({ hasText: "Calendar" });
   await expect(installedCalendarRow.getByText("v2.1.0", { exact: true })).toBeVisible();
@@ -396,6 +414,12 @@ test("notifies and applies a manual update without creating another installation
       providers = [updated];
       return json(route, updated);
     }
+    if (url.pathname === `/api/v1/providers/${encodeURIComponent(providerId)}/update-policy` && method === "PUT") {
+      const updatePolicy = (route.request().postDataJSON() as { updatePolicy: Provider["updatePolicy"] }).updatePolicy;
+      const updated = { ...providers[0], updatePolicy } as Provider;
+      providers = [updated];
+      return json(route, updated);
+    }
     return fallback(route);
   });
 
@@ -411,6 +435,16 @@ test("notifies and applies a manual update without creating another installation
 
   await expect(page.getByText("1.1.0 available", { exact: true })).toHaveCount(0);
   await expect(page.getByText("v1.1.0", { exact: true })).toHaveCount(1);
+  const automaticUpdates = page.getByRole("switch", { name: "Automatic updates for Fixture provider" });
+  await automaticUpdates.check();
+  await expect(automaticUpdates).toBeChecked();
+  await page.getByRole("button", { name: "Pin release for Fixture provider", exact: true }).click();
+  await expect(automaticUpdates).toBeDisabled();
+  const unpin = page.getByRole("button", { name: "Unpin release for Fixture provider", exact: true });
+  await expect(unpin).toHaveAttribute("aria-pressed", "true");
+  await unpin.click();
+  await expect(automaticUpdates).toBeEnabled();
+  await expect(automaticUpdates).not.toBeChecked();
   await expect(page.getByRole("button", { name: "Releases for Fixture provider" })).toHaveAttribute(
     "aria-expanded",
     "false",
@@ -450,16 +484,17 @@ test("offers an explicit replacement when the current SemVer tag has a new diges
   await expectNoHorizontalOverflow(page);
 });
 
-test("renders durable source failures and keeps removal errors in context", async ({ page }) => {
+test("renders durable source and update failures and keeps removal errors in context", async ({ page }) => {
   const failedSource: ProviderSource = {
     ...communitySource,
     lastError: "registry tag discovery timed out",
   };
+  const failedProvider = provider({ lastUpdateError: "provider probe failed" });
   await mockApi(page, async (route) => {
     const url = new URL(route.request().url());
     const method = route.request().method();
     if (url.pathname === "/api/v1/provider-sources") return json(route, [failedSource]);
-    if (url.pathname === "/api/v1/providers" && method === "GET") return json(route, [provider()]);
+    if (url.pathname === "/api/v1/providers" && method === "GET") return json(route, [failedProvider]);
     if (url.pathname === `/api/v1/providers/${encodeURIComponent(providerId)}` && method === "DELETE") {
       return json(
         route,
@@ -478,6 +513,7 @@ test("renders durable source failures and keeps removal errors in context", asyn
   await page.getByRole("tab", { name: /^Sources/ }).click();
   await expect(page.getByRole("alert").filter({ hasText: "registry tag discovery timed out" })).toBeVisible();
   await page.getByRole("tab", { name: "Providers", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Update failed" })).toContainText("provider probe failed");
   await page.getByRole("button", { name: "Remove provider Fixture provider" }).click();
   const dialog = page.getByRole("alertdialog");
   await dialog.getByRole("button", { name: "Remove", exact: true }).click();

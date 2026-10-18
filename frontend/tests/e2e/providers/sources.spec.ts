@@ -219,6 +219,7 @@ test("source trust can be revoked and restored without removing installed provid
   ).toBeEnabled();
   await page.getByRole("tab", { name: "Providers", exact: true }).click();
   await expect(page.getByRole("button", { name: "Connect Fixture provider" })).toBeDisabled();
+  await expect(page.getByRole("switch", { name: "Automatic updates for Fixture provider" })).toBeDisabled();
   await page.getByRole("button", { name: "Releases for Fixture provider" }).click();
   await expect(page.getByRole("region", { name: "Current release" })).toContainText("Source trust revoked");
   await expect(page.getByRole("heading", { name: "Fixture provider", exact: true })).toBeVisible();

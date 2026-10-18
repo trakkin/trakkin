@@ -11,6 +11,7 @@ import {
 import { type ProviderChoice, providerChoices } from "$/lib/presentation/providers";
 import { providerReleaseWorkflow } from "$/routes/integrations/providers/provider-release-workflow.svelte";
 import ProviderReleaseReview from "$/routes/integrations/providers/ProviderReleaseReview.svelte";
+import ReleasePolicy from "$/routes/integrations/providers/ReleasePolicy.svelte";
 import { resolve } from "$app/paths";
 import { PackageOpen, Plus, X, ArrowRight } from "@lucide/svelte";
 import { Button, EmptyState, Field, IconButton, LoadingState, Notice, Select, TextInput } from "@trakkin/svelte";
@@ -196,6 +197,10 @@ async function submit(event: SubmitEvent) {
               >{/snippet}
           </Notice>
         {:else if release.inspection}
+          <ReleasePolicy
+            {release}
+            disabled={busy}
+          />
           <ProviderReleaseReview
             inspection={release.inspection}
             source={release.source}

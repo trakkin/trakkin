@@ -14,8 +14,8 @@ use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::providers::{
         AvailableProviderSnapshot, ChangeProviderSourceChecks, ChangeProviderSourceTrust,
-        ProviderPublisher, ProviderSourceChecks, ProviderSourceSnapshot, RefreshProviderSource,
-        RemoveProviderSource, TrustProviderSource,
+        ProviderPublisher, ProviderSourceChecks, ProviderSourceSnapshot, ProviderUpdatePolicy,
+        RefreshProviderSource, RemoveProviderSource, TrustProviderSource, UpdateProvider,
     },
 };
 
@@ -38,6 +38,7 @@ struct DiscoveryRow {
     provider_id: String,
     version: String,
     index_digest: String,
+    update_policy: ProviderUpdatePolicy,
 }
 
 impl SourceRow {
@@ -308,10 +309,10 @@ RETURNING id
         &self,
         command: &RefreshProviderSource,
         manual: bool,
-    ) -> Result<ProviderSourceSnapshot, ApplicationError> {
+    ) -> Result<(ProviderSourceSnapshot, Vec<UpdateProvider>), ApplicationError> {
         let source = self.listed_source(command.source_id).await?;
         if !manual && (source.revoked_at.is_some() || !source.automatic_checks) {
-            return Ok(source.snapshot());
+            return Ok((source.snapshot(), Vec::new()));
         }
         let source = source.snapshot();
         let discovery = self.artifact_source.list_releases(&source).await;
@@ -350,10 +351,10 @@ RETURNING
             .fetch_one(&self.pool)
             .await
             .map_err(internal_error)?;
-            return Ok(row.snapshot());
+            return Ok((row.snapshot(), Vec::new()));
         }
         let providers = sqlx::query_as::<_, DiscoveryRow>(
-            "SELECT provider_id, version, index_digest
+            "SELECT provider_id, version, index_digest, update_policy
 FROM providers
 WHERE source_id = $1
 ",
@@ -391,12 +392,13 @@ WHERE source_id = $1
             };
             candidates.push((provider, candidate));
         }
+        let mut automatic = Vec::new();
         let mut transaction = self.pool.begin().await.map_err(internal_error)?;
         for (provider, candidate) in candidates {
             let (version, digest) = candidate.map_or((None, None), |(version, digest)| {
                 (Some(version), Some(digest))
             });
-            sqlx::query(
+            let changed = sqlx::query(
                 "UPDATE providers SET
     available_discovered_at
     = CASE
@@ -421,6 +423,18 @@ WHERE provider_id = $1 AND index_digest = $5
             .execute(&mut *transaction)
             .await
             .map_err(internal_error)?;
+            if changed.rows_affected() == 1
+                && provider.update_policy == ProviderUpdatePolicy::Automatic
+                && let (Some(version), Some(index_digest)) = (version, digest)
+            {
+                automatic.push(UpdateProvider {
+                    provider_id: provider.provider_id,
+                    artifact_id: crate::random_uuid()?,
+                    version,
+                    index_digest,
+                    updated_at: command.checked_at,
+                });
+            }
         }
         let refreshed = sqlx::query(
             "UPDATE provider_sources
@@ -439,6 +453,6 @@ WHERE id = $1 AND revoked_at IS NULL
             return Err(provider_source_revoked());
         }
         transaction.commit().await.map_err(internal_error)?;
-        self.source(command.source_id).await
+        Ok((self.source(command.source_id).await?, automatic))
     }
 }

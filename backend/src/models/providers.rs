@@ -48,6 +48,16 @@ pub trait ProviderLaunchResolver: Clone + Send + Sync {
 pub type ProviderApiFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, crate::error::ApplicationError>> + Send + 'a>>;
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum ProviderUpdatePolicy {
+    #[default]
+    Manual,
+    Automatic,
+    Pinned,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AvailableProviderSnapshot {
@@ -104,6 +114,7 @@ pub struct ProviderSnapshot {
     pub platform: String,
     pub index_digest: String,
     pub binary_digest: String,
+    pub update_policy: ProviderUpdatePolicy,
     pub available_update: Option<ProviderUpdateSnapshot>,
     pub last_update_error: Option<String>,
     pub installed_at: OffsetDateTime,
@@ -201,6 +212,7 @@ pub struct InstallProvider {
     pub provider_id: String,
     pub version: String,
     pub index_digest: String,
+    pub update_policy: ProviderUpdatePolicy,
     pub installed_at: OffsetDateTime,
 }
 
@@ -210,6 +222,13 @@ pub struct UpdateProvider {
     pub artifact_id: Uuid,
     pub version: String,
     pub index_digest: String,
+    pub updated_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChangeProviderUpdatePolicy {
+    pub provider_id: String,
+    pub update_policy: ProviderUpdatePolicy,
     pub updated_at: OffsetDateTime,
 }
 
@@ -256,6 +275,11 @@ pub trait ProviderRegistryApi: Send + Sync {
     -> ProviderApiFuture<'_, ProviderSnapshot>;
 
     fn update_provider(&self, command: UpdateProvider) -> ProviderApiFuture<'_, ProviderSnapshot>;
+
+    fn change_provider_update_policy(
+        &self,
+        command: ChangeProviderUpdatePolicy,
+    ) -> ProviderApiFuture<'_, ProviderSnapshot>;
 
     fn remove_provider(&self, command: RemoveProvider) -> ProviderApiFuture<'_, ()>;
 }

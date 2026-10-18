@@ -28,12 +28,13 @@ use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::providers::{
         AvailableProviderSnapshot, ChangeProviderSourceChecks, ChangeProviderSourceTrust,
-        InspectProviderRelease, InstallProvider, ProviderApiFuture, ProviderDeployment,
-        ProviderDisplay, ProviderFuture, ProviderIdentity, ProviderLaunchError,
+        ChangeProviderUpdatePolicy, InspectProviderRelease, InstallProvider, ProviderApiFuture,
+        ProviderDeployment, ProviderDisplay, ProviderFuture, ProviderIdentity, ProviderLaunchError,
         ProviderLaunchResolver, ProviderLaunchTarget, ProviderMaintainerSnapshot,
         ProviderRegistryApi, ProviderReleaseCompatibility, ProviderReleaseInspectionSnapshot,
-        ProviderSnapshot, ProviderSourceSnapshot, ProviderUpdateSnapshot, RefreshProviderSource,
-        RemoveProvider, RemoveProviderSource, TrustProviderSource, UpdateProvider,
+        ProviderSnapshot, ProviderSourceSnapshot, ProviderUpdatePolicy, ProviderUpdateSnapshot,
+        RefreshProviderSource, RemoveProvider, RemoveProviderSource, TrustProviderSource,
+        UpdateProvider,
     },
 };
 use artifacts::{artifact_matches, remove_path_if_present};
@@ -74,6 +75,7 @@ struct ProviderRow {
     platform: String,
     index_digest: String,
     binary_digest: String,
+    update_policy: ProviderUpdatePolicy,
     available_version: Option<String>,
     available_index_digest: Option<String>,
     available_discovered_at: Option<OffsetDateTime>,
@@ -84,6 +86,9 @@ struct ProviderRow {
 
 #[derive(FromRow)]
 struct UpdateTargetRow {
+    update_policy: ProviderUpdatePolicy,
+    available_index_digest: Option<String>,
+    available_version: Option<String>,
     artifact_id: Uuid,
     generation: i64,
     version: String,
@@ -140,6 +145,7 @@ impl PostgresProviderRegistry {
     ) AS publisher,
     version, platform, index_digest,
     binary_digest,
+    update_policy,
     available_version,
     available_index_digest,
     available_discovered_at,
@@ -165,6 +171,7 @@ FROM providers
     ) AS publisher,
     version, platform, index_digest,
     binary_digest,
+    update_policy,
     available_version,
     available_index_digest,
     available_discovered_at,
@@ -209,11 +216,11 @@ WHERE provider_id = $1
         let result = sqlx::query(
             "INSERT INTO providers (
     provider_id, artifact_id, source_id, version, platform, index_digest,
-    manifest_digest, metadata_digest, binary_digest, metadata,
+    manifest_digest, metadata_digest, binary_digest, metadata, update_policy,
     installed_at, updated_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
-    $7, $8, $9, $10, $11, $11
+    $7, $8, $9, $10, $11, $12, $12
 )
 ",
         )
@@ -227,6 +234,7 @@ WHERE provider_id = $1
         .bind(&prepared.artifact.metadata_digest)
         .bind(&prepared.artifact.binary_digest)
         .bind(&prepared.artifact.metadata_value)
+        .bind(command.update_policy)
         .bind(command.installed_at)
         .execute(&mut *transaction)
         .await;
@@ -252,6 +260,9 @@ WHERE provider_id = $1
             "SELECT
     provider.artifact_id,
     provider.version,
+    provider.update_policy,
+    provider.available_index_digest,
+    provider.available_version,
     provider.index_digest,
     deployment.generation,
     source.id, source.repository_url,
@@ -477,6 +488,29 @@ AND provider_installation_authorizations.metadata = excluded.metadata
         Ok(())
     }
 
+    async fn change_policy(
+        &self,
+        command: &ChangeProviderUpdatePolicy,
+    ) -> Result<ProviderSnapshot, ApplicationError> {
+        let updated = sqlx::query_scalar::<_, String>(
+            "UPDATE providers
+SET update_policy = $2, updated_at = $3
+WHERE provider_id = $1
+RETURNING provider_id
+",
+        )
+        .bind(&command.provider_id)
+        .bind(command.update_policy)
+        .bind(command.updated_at)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(internal_error)?;
+        if updated.is_none() {
+            return Err(provider_not_found());
+        }
+        self.provider(&command.provider_id).await
+    }
+
     async fn record_update_error(
         &self,
         provider_id: &str,
@@ -581,6 +615,7 @@ impl ProviderRow {
             platform: self.platform,
             index_digest: self.index_digest,
             binary_digest: self.binary_digest,
+            update_policy: self.update_policy,
             available_update,
             last_update_error: self.last_update_error,
             installed_at: self.installed_at,

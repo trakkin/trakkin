@@ -12,10 +12,10 @@ use trakkin::{
     adapters::contract::{AdapterAuthenticationMethod, AdapterAuthenticationStep},
     error::{ApplicationError, ApplicationErrorCode},
     models::providers::{
-        InspectProviderRelease, InstallProvider, ProviderApiFuture, ProviderRegistryApi,
-        ProviderReleaseInspectionSnapshot, ProviderSnapshot, ProviderSourceSnapshot,
-        RefreshProviderSource, RemoveProvider, RemoveProviderSource, SharedProviderRegistry,
-        TrustProviderSource, UpdateProvider,
+        ChangeProviderUpdatePolicy, InspectProviderRelease, InstallProvider, ProviderApiFuture,
+        ProviderRegistryApi, ProviderReleaseInspectionSnapshot, ProviderSnapshot,
+        ProviderSourceSnapshot, RefreshProviderSource, RemoveProvider, RemoveProviderSource,
+        SharedProviderRegistry, TrustProviderSource, UpdateProvider,
     },
     services::connections::{
         CancelConnectionAuthentication, ConnectionFuture, ConnectionInspection,
@@ -99,6 +99,13 @@ impl ProviderRegistryApi for StaticProviderRegistry {
     }
 
     fn update_provider(&self, _command: UpdateProvider) -> ProviderApiFuture<'_, ProviderSnapshot> {
+        unsupported_provider_operation()
+    }
+
+    fn change_provider_update_policy(
+        &self,
+        _command: ChangeProviderUpdatePolicy,
+    ) -> ProviderApiFuture<'_, ProviderSnapshot> {
         unsupported_provider_operation()
     }
 

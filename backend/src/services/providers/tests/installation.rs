@@ -131,6 +131,7 @@ async fn discovery_pins_same_version_replacements_and_skips_the_installed_digest
                 artifact_id,
                 version: "0.0.0".into(),
                 index_digest: digest.clone(),
+                update_policy: ProviderUpdatePolicy::Automatic,
                 installed_at: OffsetDateTime::now_utc(),
             },
             PreparedArtifact {
@@ -156,25 +157,32 @@ async fn discovery_pins_same_version_replacements_and_skips_the_installed_digest
         source_id,
         checked_at: OffsetDateTime::now_utc(),
     };
-    registry.discover_updates(&command, false).await.unwrap();
     assert!(
+        registry
+            .discover_updates(&command, false)
+            .await
+            .unwrap()
+            .1
+            .is_empty()
+    );
+    releases.changed.store(true, Ordering::SeqCst);
+    let updates = registry.discover_updates(&command, false).await.unwrap().1;
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0].version, "0.0.0");
+    assert_eq!(
+        updates[0].index_digest,
+        format!("sha256:{}", "b".repeat(64))
+    );
+    assert_eq!(
         registry
             .provider(&provider_id)
             .await
             .unwrap()
             .available_update
-            .is_none()
+            .unwrap()
+            .index_digest,
+        updates[0].index_digest
     );
-    releases.changed.store(true, Ordering::SeqCst);
-    registry.discover_updates(&command, false).await.unwrap();
-    let update = registry
-        .provider(&provider_id)
-        .await
-        .unwrap()
-        .available_update
-        .unwrap();
-    assert_eq!(update.version, "0.0.0");
-    assert_eq!(update.index_digest, format!("sha256:{}", "b".repeat(64)));
     database.shutdown().await.unwrap();
 }
 
@@ -227,6 +235,7 @@ VALUES ($1, $2, CURRENT_TIMESTAMP)
         index_digest: digest,
         artifact_id: Uuid::new_v4(),
         installed_at: OffsetDateTime::now_utc(),
+        update_policy: ProviderUpdatePolicy::Manual,
     };
     for invalid in [
         InstallProvider {

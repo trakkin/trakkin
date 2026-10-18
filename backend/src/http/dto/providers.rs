@@ -10,6 +10,18 @@ use crate::{
     },
 };
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(
+    description = "`manual` requires an explicit update. `automatic` can install verified newer versions. `pinned` prevents replacement."
+)]
+pub(crate) enum ProviderUpdatePolicy {
+    #[default]
+    Manual,
+    Automatic,
+    Pinned,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 #[schema(
@@ -104,6 +116,8 @@ pub struct InstallProviderRequest {
     pub version: String,
     #[doc = "The `sha256:` digest of the OCI index returned by release inspection, not the binary digest."]
     pub index_digest: String,
+    #[serde(default)]
+    pub update_policy: ProviderUpdatePolicy,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -113,6 +127,15 @@ pub struct UpdateProviderRequest {
     pub version: String,
     #[doc = "The `sha256:` digest of the OCI index returned by release inspection, not the binary digest."]
     pub index_digest: String,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(
+    description = "The update policy to apply to the installed provider. Automatic updates require publisher verification."
+)]
+pub struct ChangeProviderUpdatePolicyRequest {
+    pub update_policy: ProviderUpdatePolicy,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -194,11 +217,32 @@ pub struct ProviderResponse {
     pub index_digest: String,
     #[doc = "SHA-256 digest of the executable."]
     pub binary_digest: String,
+    pub update_policy: ProviderUpdatePolicy,
     pub available_update: Option<ProviderUpdateResponse>,
     #[doc = "Why the most recent update attempt failed."]
     pub last_update_error: Option<String>,
     pub installed_at: String,
     pub updated_at: String,
+}
+
+impl From<providers::ProviderUpdatePolicy> for ProviderUpdatePolicy {
+    fn from(source: providers::ProviderUpdatePolicy) -> Self {
+        match source {
+            providers::ProviderUpdatePolicy::Manual => Self::Manual,
+            providers::ProviderUpdatePolicy::Automatic => Self::Automatic,
+            providers::ProviderUpdatePolicy::Pinned => Self::Pinned,
+        }
+    }
+}
+
+impl From<ProviderUpdatePolicy> for providers::ProviderUpdatePolicy {
+    fn from(source: ProviderUpdatePolicy) -> Self {
+        match source {
+            ProviderUpdatePolicy::Manual => Self::Manual,
+            ProviderUpdatePolicy::Automatic => Self::Automatic,
+            ProviderUpdatePolicy::Pinned => Self::Pinned,
+        }
+    }
 }
 
 impl From<providers::AvailableProviderSnapshot> for AvailableProviderSnapshot {
@@ -333,6 +377,7 @@ impl ProviderResponse {
             index_digest: snapshot.index_digest,
             binary_digest: snapshot.binary_digest,
             publisher: snapshot.publisher,
+            update_policy: snapshot.update_policy.into(),
             available_update: snapshot
                 .available_update
                 .map(|update| {

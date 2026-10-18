@@ -27,6 +27,7 @@ const review = providerReleaseWorkflow(
   () => [provider],
   lifetime.signal,
 );
+const pinned = $derived(provider.updatePolicy === "pinned");
 const changed = $derived(review.inspection && review.inspection.indexDigest !== provider.indexDigest);
 let replaceError = $state("");
 let replacing = $state(false);
@@ -117,4 +118,5 @@ async function replace() {
     {/if}
   {/if}
   {#if replaceError}<Notice>{replaceError}</Notice>{/if}
+  {#if pinned}<p class="text-meta text-text-muted">Unpin this release before replacing it.</p>{/if}
 </section>

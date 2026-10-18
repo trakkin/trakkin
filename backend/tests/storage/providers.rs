@@ -12,8 +12,8 @@ use trakkin::{
     adapters::sessions::ProcessSessionRegistry,
     error::ApplicationErrorCode,
     models::providers::{
-        ChangeProviderSourceTrust, ProviderLaunchResolver, ProviderRegistryApi, RemoveProvider,
-        RemoveProviderSource,
+        ChangeProviderSourceTrust, ChangeProviderUpdatePolicy, ProviderLaunchResolver,
+        ProviderRegistryApi, ProviderUpdatePolicy, RemoveProvider, RemoveProviderSource,
     },
     services::{
         connections::{MarkAuthenticationCancelled, SaveAuthenticationStep},
@@ -635,6 +635,7 @@ WHERE provider_id = $1
     metadata_digest,
     binary_digest,
     metadata,
+    update_policy,
     available_version,
     available_index_digest,
     available_discovered_at,
@@ -645,6 +646,7 @@ WHERE provider_id = $1
 SELECT
     $4 AS provider_id, $2 AS artifact_id, $3 AS source_id, version, platform,
     index_digest, manifest_digest, metadata_digest, binary_digest, metadata,
+    update_policy,
     available_version,
     available_index_digest,
     available_discovered_at,
@@ -671,6 +673,7 @@ FROM providers WHERE provider_id = $1
     metadata_digest,
     binary_digest,
     metadata,
+    update_policy,
     available_version,
     available_index_digest,
     available_discovered_at,
@@ -680,6 +683,7 @@ FROM providers WHERE provider_id = $1
 ) SELECT
     provider_id, $2 AS artifact_id, source_id, version, platform,
     index_digest, manifest_digest, metadata_digest, binary_digest, metadata,
+    update_policy,
     available_version,
     available_index_digest,
     available_discovered_at,
@@ -707,6 +711,7 @@ FROM providers WHERE provider_id = $1
     metadata_digest,
     binary_digest,
     metadata,
+    update_policy,
     available_version,
     available_index_digest,
     available_discovered_at,
@@ -724,6 +729,7 @@ SELECT
     jsonb_set(
         metadata, '{id}', to_jsonb('dev.trakkin.fixture-copy'::text)
     ) AS metadata,
+    update_policy,
     available_version,
     available_index_digest,
     available_discovered_at,
@@ -759,6 +765,7 @@ FROM providers WHERE provider_id = $1
         .await
         .expect("providers are listed");
     let provider = providers.first().expect("installed provider");
+    assert_eq!(provider.update_policy, ProviderUpdatePolicy::Manual);
     assert_eq!(
         provider
             .available_update
@@ -772,6 +779,115 @@ FROM providers WHERE provider_id = $1
             .as_ref()
             .map(|update| update.discovered_at),
         Some(timestamp(3))
+    );
+    database.shutdown().await.expect("database shuts down");
+}
+
+#[tokio::test]
+async fn automatic_policy_change_persists_when_pending_update_application_fails() {
+    let directory = tempdir().expect("temporary directory");
+    let database = DatabaseRuntime::start(directory.path())
+        .await
+        .expect("database starts");
+    let persistent_root = directory.path().join("providers");
+    let provider_id = qualified(COMMUNITY_SOURCE_ID, "dev.trakkin.policy");
+    seed_source(&database.pool(), COMMUNITY_SOURCE_ID).await;
+    seed_provider(
+        &database.pool(),
+        &persistent_root,
+        SeedProvider {
+            artifact_id: Uuid::from_u128(25),
+            provider_id: &provider_id,
+            metadata_provider_id: "dev.trakkin.policy",
+            source_id: COMMUNITY_SOURCE_ID,
+            version: "1.0.0",
+            binary: b"policy-provider",
+        },
+    )
+    .await;
+    sqlx::query(
+        "UPDATE providers
+SET
+    available_version = '0.9.0',
+    available_index_digest
+    = 'sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
+    available_discovered_at = $2
+WHERE provider_id = $1
+",
+    )
+    .bind(&provider_id)
+    .bind(timestamp(2))
+    .execute(&database.pool())
+    .await
+    .expect("pending update is seeded");
+    let registry = PostgresProviderRegistry::new(
+        database.pool(),
+        &persistent_root,
+        directory.path().join("runtime"),
+    );
+    let management = ProbedProviderRegistry::new(registry);
+
+    let automatic = || {
+        management.change_provider_update_policy(ChangeProviderUpdatePolicy {
+            provider_id: provider_id.to_owned(),
+            update_policy: ProviderUpdatePolicy::Automatic,
+            updated_at: timestamp(3),
+        })
+    };
+    let rejected = automatic().await.unwrap_err();
+    assert_eq!(rejected.code, ApplicationErrorCode::ProviderConflict);
+    assert_eq!(
+        management.list_providers().await.unwrap()[0].update_policy,
+        ProviderUpdatePolicy::Manual
+    );
+    sqlx::query(
+        "INSERT INTO provider_release_decisions (
+    artifact_id, provider_id, repository_url, version, platform, index_digest,
+    manifest_digest, metadata_digest, binary_digest, authority, publisher,
+    bundle_digest
+)
+SELECT
+    p.artifact_id, p.provider_id, s.repository_url, p.version, p.platform,
+    p.index_digest, p.manifest_digest, p.metadata_digest, p.binary_digest,
+    'manual' AS authority, 'fixture' AS publisher, $2 AS bundle_digest
+FROM providers AS p
+INNER JOIN provider_sources AS s ON s.id = p.source_id
+WHERE p.provider_id = $1",
+    )
+    .bind(&provider_id)
+    .bind(digest(b"bundle"))
+    .execute(&database.pool())
+    .await
+    .unwrap();
+    let unconfigured = automatic().await.unwrap_err();
+    assert_eq!(unconfigured.code, ApplicationErrorCode::ProviderConflict);
+    sqlx::query("UPDATE provider_sources SET publisher = $1 WHERE id = $2")
+        .bind(serde_json::json!({
+            "method": "keyless",
+            "issuer": "https://issuer.example",
+            "identities": ["https://publisher.example/release"]
+        }))
+        .bind(COMMUNITY_SOURCE_ID)
+        .execute(&database.pool())
+        .await
+        .unwrap();
+    let provider = automatic()
+        .await
+        .expect("policy change remains successful when automatic update fails");
+
+    assert_eq!(provider.update_policy, ProviderUpdatePolicy::Automatic);
+    assert_eq!(
+        provider
+            .available_update
+            .as_ref()
+            .map(|update| update.version.as_str()),
+        Some("0.9.0")
+    );
+    assert!(
+        provider
+            .last_update_error
+            .as_deref()
+            .is_some_and(|error| error.contains("older"))
     );
     database.shutdown().await.expect("database shuts down");
 }
@@ -860,9 +976,9 @@ async fn seed_provider(pool: &sqlx::PgPool, persistent_root: &Path, seed: SeedPr
     sqlx::query(
         "INSERT INTO providers (
     provider_id, artifact_id, source_id, version, platform, index_digest,
-    manifest_digest, metadata_digest, binary_digest, metadata,
+    manifest_digest, metadata_digest, binary_digest, metadata, update_policy,
     installed_at, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'manual', $11, $11)
 ",
     )
     .bind(seed.provider_id)

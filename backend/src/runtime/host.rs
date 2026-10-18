@@ -427,10 +427,11 @@ mod tests {
     metadata_digest,
     binary_digest,
     metadata,
+    update_policy,
     installed_at,
     updated_at
 ) VALUES (
-    $1, $2, $3, '0.0.0', $4, $5, $5, $5, $5, $6,
+    $1, $2, $3, '0.0.0', $4, $5, $5, $5, $5, $6, 'manual',
     CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 )
 ",

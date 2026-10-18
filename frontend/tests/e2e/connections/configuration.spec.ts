@@ -59,6 +59,7 @@ test("creates and edits active provider connections", async ({ page }) => {
           platform: "linux/amd64",
           indexDigest: `sha256:${"a".repeat(64)}`,
           binaryDigest: `sha256:${"b".repeat(64)}`,
+          updatePolicy: "manual",
           availableUpdate: null,
           lastUpdateError: null,
           installedAt: timestamp,
@@ -206,6 +207,7 @@ test("uses published IDs for providers available before installation", async ({ 
         sourceId,
         providerId: qualifiedId,
         version: "1.0.0",
+        updatePolicy: "manual",
         indexDigest,
       });
       return json(route, { providerId: qualifiedId, name: "Library provider" }, 201);
@@ -261,6 +263,7 @@ test("uses published IDs for providers available before installation", async ({ 
   await expect(provider).toHaveText(providerId);
   await expect(page.getByText(/Publisher not verified/)).toBeVisible();
   await expect(page.getByText(indexDigest, { exact: true })).toBeVisible();
+  await expect(page.getByRole("switch", { name: "Automatic verified updates" })).toBeDisabled();
   await page.getByLabel("Connection name").fill(displayName);
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(page.getByText(displayName, { exact: true })).toBeVisible();
@@ -284,6 +287,7 @@ test("keeps retained active providers selectable after catalog removal", async (
           platform: "linux/amd64",
           indexDigest: `sha256:${"a".repeat(64)}`,
           binaryDigest: `sha256:${"b".repeat(64)}`,
+          updatePolicy: "manual",
           availableUpdate: null,
           lastUpdateError: null,
           installedAt: "2030-01-02T03:04:05Z",

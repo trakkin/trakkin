@@ -2,8 +2,9 @@
 import { publishedId } from "$/lib/presentation/providers";
 import type { providerReleaseWorkflow } from "$/routes/integrations/providers/provider-release-workflow.svelte";
 import ProviderReleaseReview from "$/routes/integrations/providers/ProviderReleaseReview.svelte";
+import ReleasePolicy from "$/routes/integrations/providers/ReleasePolicy.svelte";
 import { Download, PackageOpen } from "@lucide/svelte";
-import { Button, Dialog, Field, LoadingState, Notice, Select, UnavailableState } from "@trakkin/svelte";
+import { Button, Dialog, LoadingState, Notice, UnavailableState } from "@trakkin/svelte";
 
 type Props = {
   release: ReturnType<typeof providerReleaseWorkflow>;
@@ -14,7 +15,6 @@ type Props = {
 let { release, busy, oninstall }: Props = $props();
 
 const installed = $derived(release.installed);
-const versions = $derived(release.versions.map((version) => ({ value: version, label: version })));
 let failure = $state("");
 $effect(() => {
   void release.inspection;
@@ -57,17 +57,12 @@ function submit(event: SubmitEvent) {
         class="overflow-x-hidden"
       >
         {#if !installed}
-          <div class="border-b border-border-subtle bg-surface-raised/35 px-4 py-3 sm:px-5">
-            <Field label="Version">
-              <Select
-                ariaLabel="Version"
-                disabled={busy || !versions.length}
-                items={versions}
-                onValueChange={release.selectVersion}
-                value={release.version}
-              />
-            </Field>
-          </div>
+          <ReleasePolicy
+            {release}
+            disabled={busy}
+            selectable
+            class="border-b border-border-subtle bg-surface-raised/35 px-4 py-3 sm:px-5"
+          />
         {/if}
         {#if release.loading}
           <LoadingState label="Inspecting release&hellip;" />
@@ -81,6 +76,9 @@ function submit(event: SubmitEvent) {
         {:else if release.inspection}
           <div class="space-y-3 p-4 sm:px-5">
             {#if release.revoked}<Notice tone="warning">Trust this source before installing a provider from it.</Notice
+              >{/if}
+            {#if installed?.updatePolicy === "pinned"}<Notice tone="warning"
+                >Unpin the installed release before replacing it.</Notice
               >{/if}
             <ProviderReleaseReview
               inspection={release.inspection}

@@ -49,6 +49,9 @@ CREATE TABLE providers (
         binary_digest ~ '^sha256:[0-9a-f]{64}$'
     ),
     metadata JSONB NOT NULL,
+    update_policy TEXT NOT NULL CHECK (
+        update_policy IN ('manual', 'automatic', 'pinned')
+    ),
     available_version TEXT,
     available_index_digest TEXT CHECK (
         available_index_digest ~ '^sha256:[0-9a-f]{64}$'
@@ -106,9 +109,13 @@ CREATE TABLE provider_release_decisions (
     manifest_digest TEXT NOT NULL,
     metadata_digest TEXT NOT NULL,
     binary_digest TEXT NOT NULL,
+    authority TEXT NOT NULL CHECK (
+        authority IN ('manual', 'automatic')
+    ),
     publisher TEXT,
     bundle_digest TEXT,
     decided_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
+    CHECK (authority <> 'automatic' OR publisher IS NOT NULL),
     CHECK ((publisher IS NULL) = (bundle_digest IS NULL))
 );
 

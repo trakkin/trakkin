@@ -75,6 +75,6 @@ function selectMethod(method: string) {
       </Field>
     {/if}
   {:else}
-    <p>Without a publisher, you must approve each release digest yourself.</p>
+    <p>Without a publisher, you must approve each release digest yourself. You can't turn on automatic updates.</p>
   {/if}
 </fieldset>

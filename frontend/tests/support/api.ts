@@ -43,7 +43,9 @@ export const activeFixtureProvider = {
   platform: "linux/amd64",
   indexDigest: `sha256:${"a".repeat(64)}`,
   binaryDigest: `sha256:${"b".repeat(64)}`,
+  updatePolicy: "manual" as const,
   availableUpdate: null,
+  lastUpdateError: null,
   installedAt: timestamp,
   updatedAt: timestamp,
 } satisfies ProviderResponse;

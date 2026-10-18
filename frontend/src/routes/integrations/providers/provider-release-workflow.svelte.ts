@@ -6,6 +6,7 @@ import {
   type ProviderReleaseInspectionResponse,
   type ProviderResponse,
   type ProviderSourceResponse,
+  type ProviderUpdatePolicy,
 } from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
 
@@ -18,6 +19,7 @@ export function providerReleaseWorkflow(
   let sourceId = $state("");
   let providerId = $state("");
   let version = $state("");
+  let policy = $state<ProviderUpdatePolicy>("manual");
   let inspection = $state<ProviderReleaseInspectionResponse>();
   let loading = $state(false);
   let error = $state("");
@@ -25,6 +27,7 @@ export function providerReleaseWorkflow(
   const source = $derived(getSources().find((entry) => entry.id === sourceId));
   const available = $derived(source?.availableProviders.find((provider) => provider.providerId === providerId));
   const revoked = $derived(Boolean(source?.revokedAt));
+  const verified = $derived(Boolean(inspection?.publisher && !inspection.verificationError));
   const versions = $derived(available?.versions ?? []);
   const installed = $derived(getProviders().find((provider) => provider.providerId === providerId));
 
@@ -59,6 +62,7 @@ export function providerReleaseWorkflow(
   async function inspect() {
     const signal = inspectionRequest.start(lifetime);
     inspection = undefined;
+    policy = "manual";
     error = "";
     loading = open && Boolean(version);
     if (!loading) return;
@@ -68,6 +72,7 @@ export function providerReleaseWorkflow(
       if (release.providerId !== providerId || release.version !== version)
         throw new Error("The inspected release does not match the selected provider and version.");
       inspection = release;
+      if (verified) policy = "automatic";
     } catch (cause) {
       if (!signal.aborted) error = getErrorMessage(cause, "Provider release could not be inspected");
     } finally {
@@ -92,14 +97,18 @@ export function providerReleaseWorkflow(
   const pendingKey = $derived(installed ? `provider:${installed.providerId}` : "provider:install");
 
   const disabled = $derived(
-    inspection?.compatibility !== "compatible" || Boolean(inspection?.verificationError) || alreadyInstalled || revoked,
+    inspection?.compatibility !== "compatible" ||
+      Boolean(inspection?.verificationError) ||
+      alreadyInstalled ||
+      installed?.updatePolicy === "pinned" ||
+      revoked,
   );
 
   function reviewedMutation() {
     if (!inspection || disabled) return;
     const reviewed = inspection;
     const digest = reviewed.indexDigest;
-    const selected = { sourceId, providerId, version, indexDigest: digest };
+    const selected = { sourceId, providerId, version, indexDigest: digest, updatePolicy: policy };
     const updating = Boolean(installed);
     return async (signal: AbortSignal) => {
       let added: ProviderResponse | undefined;
@@ -124,11 +133,21 @@ export function providerReleaseWorkflow(
     get revoked() {
       return revoked;
     },
+    get verified() {
+      return verified;
+    },
     get version() {
       return version;
     },
     get versions() {
       return versions;
+    },
+    get policy() {
+      return policy;
+    },
+    set policy(value) {
+      if (!inspection || (value === "automatic" && !verified)) return;
+      policy = value;
     },
     get inspection() {
       return inspection;

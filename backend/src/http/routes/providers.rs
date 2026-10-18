@@ -11,17 +11,18 @@ use uuid::Uuid;
 use crate::{
     http::{
         dto::providers::{
-            ChangeProviderSourceTrustRequest, InstallProviderRequest,
-            ProviderReleaseInspectionResponse, ProviderResponse, ProviderSourceChecks,
-            ProviderSourceResponse, TrustProviderSourceRequest, UpdateProviderRequest,
+            ChangeProviderSourceTrustRequest, ChangeProviderUpdatePolicyRequest,
+            InstallProviderRequest, ProviderReleaseInspectionResponse, ProviderResponse,
+            ProviderSourceChecks, ProviderSourceResponse, TrustProviderSourceRequest,
+            UpdateProviderRequest,
         },
         error::{ErrorResponse, HttpError},
         state::HttpState,
     },
     models::providers::{
-        ChangeProviderSourceChecks, ChangeProviderSourceTrust, InspectProviderRelease,
-        InstallProvider, RefreshProviderSource, RemoveProvider, RemoveProviderSource,
-        TrustProviderSource, UpdateProvider,
+        ChangeProviderSourceChecks, ChangeProviderSourceTrust, ChangeProviderUpdatePolicy,
+        InspectProviderRelease, InstallProvider, RefreshProviderSource, RemoveProvider,
+        RemoveProviderSource, TrustProviderSource, UpdateProvider,
     },
 };
 
@@ -86,6 +87,10 @@ pub(super) fn router() -> Router<HttpState> {
         .route(
             "/api/v1/providers/{provider_id}/update",
             post(update_provider),
+        )
+        .route(
+            "/api/v1/providers/{provider_id}/update-policy",
+            put(change_provider_update_policy),
         )
 }
 
@@ -231,7 +236,8 @@ pub(super) async fn change_provider_source_checks(
     post, path = "/api/v1/provider-sources/{source_id}/refresh",
     tag = "providers",
     summary = "Check a registry for releases",
-    description = "Refreshes the release list and checks installed providers for updates.",
+    description = "Refreshes the release list and checks installed providers for updates. Providers set \
+        to automatic updates may switch to a verified newer release.",
     params(SourcePath),
     responses(
         (status = 200, description = "The source after the registry check.", body = ProviderSourceResponse),
@@ -391,6 +397,7 @@ pub(super) async fn install_provider(
             provider_id: payload.provider_id,
             version: payload.version,
             index_digest: payload.index_digest,
+            update_policy: payload.update_policy.into(),
             installed_at: OffsetDateTime::now_utc(),
         })
         .await?;
@@ -405,14 +412,14 @@ pub(super) async fn install_provider(
     tag = "providers",
     summary = "Replace the active provider release",
     description = "Inspect the target release first. The digest identifies the exact index to install, \
-        even if the version tag moves.",
+        even if the version tag moves. Unpin the provider before updating it.",
     params(ProviderPath),
     request_body = UpdateProviderRequest,
     responses(
         (status = 200, description = "The provider after activation.", body = ProviderResponse),
         (status = 400, description = "The release is invalid or older than the installed version.", body = ErrorResponse),
         (status = 404, description = "The provider is not installed.", body = ErrorResponse),
-        (status = 409, description = "The digest is already active or the deployment changed.", body = ErrorResponse),
+        (status = 409, description = "The provider is pinned, the digest is already active or the deployment changed.", body = ErrorResponse),
         (status = 500, description = "Trakkin could not complete the registry operation.", body = ErrorResponse),
         (
             status = 502,
@@ -436,6 +443,41 @@ pub(super) async fn update_provider(
             artifact_id: crate::random_uuid()?,
             version: payload.version,
             index_digest: payload.index_digest,
+            updated_at: OffsetDateTime::now_utc(),
+        })
+        .await?;
+    Ok(Json(ProviderResponse::from_snapshot(provider)?))
+}
+
+#[utoipa::path(
+    put, path = "/api/v1/providers/{provider_id}/update-policy",
+    tag = "providers",
+    summary = "Change how a provider receives updates",
+    description = "Enabling automatic updates can trigger an update immediately. If the update fails, \
+        the new policy may already be in effect.",
+    params(ProviderPath),
+    request_body = ChangeProviderUpdatePolicyRequest,
+    responses(
+        (status = 200, description = "The provider with the saved update policy.", body = ProviderResponse),
+        (status = 400, description = "The selected policy is invalid.", body = ErrorResponse),
+        (status = 404, description = "The provider is not installed.", body = ErrorResponse),
+        (status = 500, description = "Trakkin could not complete the registry operation.", body = ErrorResponse),
+        (status = 502, description = "A pending update failed after the policy was saved.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn change_provider_update_policy(
+    State(state): State<HttpState>,
+    Path(path): Path<ProviderPath>,
+    payload: Result<Json<ChangeProviderUpdatePolicyRequest>, JsonRejection>,
+) -> Result<Json<ProviderResponse>, HttpError> {
+    let Json(payload) =
+        payload.map_err(|_| HttpError::invalid_request("request body is invalid"))?;
+    let provider = state
+        .application
+        .providers
+        .change_provider_update_policy(ChangeProviderUpdatePolicy {
+            provider_id: path.provider_id,
+            update_policy: payload.update_policy.into(),
             updated_at: OffsetDateTime::now_utc(),
         })
         .await?;

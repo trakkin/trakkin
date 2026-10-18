@@ -68,7 +68,7 @@ impl ProviderRegistryApi for ProbedProviderRegistry {
     ) -> ProviderApiFuture<'_, ProviderSourceSnapshot> {
         Box::pin(async move {
             let source_id = command.source_id;
-            let result = self.registry.discover_updates(&command, true).await;
+            let result = self.refresh(command, true).await;
             match &result {
                 Ok(source) => tracing::info!(
                     provider.source.id = %source_id,
@@ -161,6 +161,31 @@ impl ProviderRegistryApi for ProbedProviderRegistry {
                     provider.artifact.id = %artifact_id,
                     error.code = error.code.as_str(),
                     "provider update failed"
+                ),
+            }
+            result
+        })
+    }
+
+    fn change_provider_update_policy(
+        &self,
+        command: ChangeProviderUpdatePolicy,
+    ) -> ProviderApiFuture<'_, ProviderSnapshot> {
+        Box::pin(async move {
+            let provider_id = command.provider_id.clone();
+            let update_policy = command.update_policy;
+            let result = self.change_policy(command).await;
+            match &result {
+                Ok(provider) => tracing::info!(
+                    provider.id = %provider.provider_id,
+                    ?update_policy,
+                    "provider update policy changed"
+                ),
+                Err(error) => tracing::warn!(
+                    provider.id = %provider_id,
+                    ?update_policy,
+                    error.code = error.code.as_str(),
+                    "provider update policy change failed"
                 ),
             }
             result
