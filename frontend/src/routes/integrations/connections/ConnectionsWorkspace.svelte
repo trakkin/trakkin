@@ -3,13 +3,14 @@ import { getErrorMessage } from "$/lib/api/client";
 import { type Connection, type ConnectionDirectoryEntry, type ConnectionSource } from "$/lib/api/connections";
 import { listConnections, renameConnection } from "$/lib/api/generated/client";
 import NameDrawer from "$/lib/components/NameDrawer.svelte";
+import { connectionStatuses } from "$/lib/presentation/connections";
 import ConnectionCreation from "$/routes/integrations/connections/ConnectionCreation.svelte";
 import ConnectionDeletion from "$/routes/integrations/connections/ConnectionDeletion.svelte";
 import ConnectionEntry from "$/routes/integrations/connections/ConnectionEntry.svelte";
 import { goto } from "$app/navigation";
 import { page } from "$app/state";
 import { Plus, Server } from "@lucide/svelte";
-import { Button, EmptyState, LoadingState, PageToolbar, UnavailableState } from "@trakkin/svelte";
+import { Button, EmptyState, LoadingState, NoResults, SearchToolbar, Select, UnavailableState } from "@trakkin/svelte";
 import { onDestroy, onMount, tick } from "svelte";
 
 type Props = { onLoadingChange?: (loading: boolean) => void };
@@ -24,6 +25,22 @@ let loading = $state(true);
 let loaded = $state(false);
 const composerOpen = $derived(page.url.searchParams.get("create") === "1");
 let error = $state("");
+let search = $state("");
+let statusFilter = $state("all");
+const statusItems = [
+  { value: "all", label: "All connections" },
+  ...Object.entries(connectionStatuses).map(([value, { label }]) => ({ value, label })),
+];
+const needle = $derived(search.trim().toLocaleLowerCase());
+const visibleEntries = $derived(
+  entries.filter(
+    ({ displayName, providerId, providerName, status, sources }) =>
+      (statusFilter === "all" || status === statusFilter) &&
+      `${displayName} ${providerId} ${providerName ?? ""} ${sources.map((source) => source.accountDisplayName).join(" ")}`
+        .toLocaleLowerCase()
+        .includes(needle),
+  ),
+);
 $effect(() => onLoadingChange?.(loading));
 export async function refresh() {
   await loadDirectory();
@@ -77,6 +94,8 @@ function created(connection: Connection) {
   revision += 1;
   entries = [...entries.filter((entry) => entry.id !== connection.id), { ...connection, sources: [] }];
   expandedId = connection.id;
+  search = "";
+  statusFilter = "all";
   closeComposer();
 }
 
@@ -121,19 +140,29 @@ function entryAction(connection: Connection, action: "rename" | "delete", trigge
 
 <div class="flex h-full min-h-0 flex-col">
   {#if loaded}
-    <PageToolbar label="Connection actions">
-      <Button
-        id="connections-composer-toggle"
-        class="ml-auto flex w-fit"
-        onclick={() => {
-          if (composerOpen) closeComposer();
-          else openComposer();
-        }}
-        aria-expanded={composerOpen}
-        aria-controls="connection-composer"
-        icon={Plus}>New connection</Button
-      >
-    </PageToolbar>
+    <SearchToolbar
+      label="Connection filters"
+      searchLabel="Search connections"
+      bind:value={search}
+    >
+      {#snippet filters()}<Select
+          ariaLabel="Connection status"
+          items={statusItems}
+          bind:value={statusFilter}
+          class="min-w-0 flex-1 sm:w-40 sm:flex-none"
+        />{/snippet}
+      {#snippet actions()}<Button
+          id="connections-composer-toggle"
+          class="max-[22.5rem]:[&>svg]:hidden"
+          onclick={() => {
+            if (composerOpen) closeComposer();
+            else openComposer();
+          }}
+          aria-expanded={composerOpen}
+          aria-controls="connection-composer"
+          icon={Plus}>New connection</Button
+        >{/snippet}
+    </SearchToolbar>
   {/if}
   {#if loaded}
     <ConnectionCreation
@@ -169,11 +198,20 @@ function entryAction(connection: Connection, action: "rename" | "delete", trigge
           {/snippet}
         </EmptyState>
       {:else if loaded}
+        {#if !visibleEntries.length && entries.length}
+          <NoResults
+            title="No matching connections"
+            onclear={() => {
+              search = "";
+              statusFilter = "all";
+            }}
+          />
+        {/if}
         <ul
           aria-label="Connections"
           class="divide-y divide-border-subtle"
         >
-          {#each entries as entry (entry.id)}
+          {#each visibleEntries as entry (entry.id)}
             <ConnectionEntry
               connection={entry}
               providerName={entry.providerName?.trim() || undefined}

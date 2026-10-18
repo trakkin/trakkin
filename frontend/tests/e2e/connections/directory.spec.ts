@@ -1,6 +1,34 @@
 import { apiError, connection, fallback, json, mockApi } from "$tests/support/api";
 import { expect, test } from "$tests/support/app";
 
+test("search reset keeps keyboard focus and refresh preserves filters", async ({ page }) => {
+  const refresh = Promise.withResolvers<void>();
+  let loaded = false;
+  await mockApi(page, async (route) => {
+    if (new URL(route.request().url()).pathname !== "/api/v1/connections") return fallback(route);
+    if (loaded) await refresh.promise;
+    loaded = true;
+    return json(route, []);
+  });
+  await page.goto("/integrations/connections");
+  const search = page.getByRole("textbox", { name: "Search connections" });
+  await search.fill("archive");
+  const trigger = page.getByRole("button", { name: "Refresh integrations" });
+  await trigger.click();
+  await expect(trigger).toBeDisabled();
+  await expect(trigger).toHaveAttribute("aria-busy", "true");
+  refresh.resolve();
+  await expect(trigger).toBeEnabled();
+  await expect(search).toHaveValue("archive");
+  await page.getByRole("button", { name: "Clear search", exact: true }).click();
+  await expect(search).toHaveValue("");
+  await expect(search).toBeFocused();
+  await search.fill("library");
+  await search.press("Escape");
+  await expect(search).toHaveValue("");
+  await expect(search).toBeFocused();
+});
+
 test("connection renaming keeps focus and recovers from errors", async ({ page }) => {
   await mockApi(page, async (route) => {
     const request = route.request();

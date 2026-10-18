@@ -295,6 +295,87 @@ test("OCI source refresh exposes errors and can be retried", async ({ page }) =>
   await expectNoHorizontalOverflow(page);
 });
 
+test("source search and trust filters compose while shared refresh preserves drafts across integration tabs", async ({
+  page,
+}) => {
+  const entries: ProviderSource[] = [
+    { ...communitySource, availableProviders: [] },
+    {
+      ...communitySource,
+      id: "00000000-0000-4000-8000-000000000002",
+      repositoryUrl: "https://registry.example/other/providers",
+      revokedAt: timestamp,
+      availableProviders: [],
+    },
+    {
+      ...communitySource,
+      id: "00000000-0000-4000-8000-000000000003",
+      repositoryUrl: "https://registry.example/broken/providers",
+      lastError: "Repository unavailable",
+      availableProviders: [],
+    },
+  ];
+  let sourceReads = 0;
+  let providerReads = 0;
+  let releaseRefresh: () => void = () => {};
+  const refreshGate = new Promise<void>((resolve) => {
+    releaseRefresh = resolve;
+  });
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/provider-sources") {
+      sourceReads += 1;
+      if (sourceReads > 1) await refreshGate;
+      return json(route, entries);
+    }
+    if (path === "/api/v1/providers") {
+      providerReads += 1;
+      return json(route, [provider()]);
+    }
+    return fallback(route);
+  });
+  await page.goto("/integrations/sources");
+  const list = page.getByRole("list", { name: "Provider sources", exact: true });
+  await expect(list.getByRole("listitem")).toHaveCount(3);
+  const search = page.getByRole("textbox", { name: "Search sources", exact: true });
+  const status = page.getByRole("button", { name: "Source status", exact: true });
+  await status.click();
+  await page.getByRole("option", { name: "Trust revoked", exact: true }).click();
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await search.fill("broken");
+  await expect(page.getByText("No matching sources", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Clear filters", exact: true }).click();
+  await expect(search).toHaveValue("");
+  await expect(status).toHaveText("All sources");
+  await expect(list.getByRole("listitem")).toHaveCount(3);
+  await status.click();
+  await page.getByRole("option", { name: "Needs attention", exact: true }).click();
+  await search.fill("broken");
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await expect(list.getByText(entries[2].repositoryUrl, { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Add source", exact: true }).click();
+  await page.getByLabel("OCI repository URL").fill("https://registry.example/unsaved/providers");
+  const refresh = page.getByRole("button", { name: "Refresh integrations", exact: true });
+  await expect(
+    page.getByRole("region", { name: "Source filters" }).getByRole("button", { name: /Refresh/ }),
+  ).toHaveCount(0);
+  await refresh.click();
+  await expect.poll(() => sourceReads).toBe(2);
+  await expect(refresh).toBeDisabled();
+  releaseRefresh();
+  await expect(refresh).toBeEnabled();
+  await expect(search).toHaveValue("broken");
+  await expect(status).toHaveText("Needs attention");
+  await expect(page.getByLabel("OCI repository URL")).toHaveValue("https://registry.example/unsaved/providers");
+  await page.getByRole("tab", { name: "Providers", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Fixture provider", exact: true })).toBeVisible();
+  const previousReads = providerReads;
+  await refresh.click();
+  await expect.poll(() => providerReads).toBe(previousReads + 1);
+  await expect(page.getByRole("button", { name: "Provider status", exact: true })).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+});
+
 test("each provider source keeps its own check interval and can still refresh manually", async ({ page }) => {
   const other = { ...communitySource, id: exampleSourceId, repositoryUrl: "https://registry.example/other" };
   let source = { ...communitySource };

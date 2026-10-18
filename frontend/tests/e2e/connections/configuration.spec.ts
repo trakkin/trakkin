@@ -512,23 +512,67 @@ test("saving protects stored secrets and restores scanning", async ({ page }) =>
   await expectNoHorizontalOverflow(page);
 });
 
-test("refreshing connections keeps a creation draft", async ({ page }) => {
-  const refreshed = Promise.withResolvers<void>();
+test("connection status and search survive the shared heading refresh without losing a creation draft", async ({
+  page,
+}) => {
+  const entries = [
+    { ...connection, displayName: "Ready connection" },
+    {
+      ...connection,
+      id: "22222222-2222-4222-8222-222222222223",
+      displayName: "Unavailable connection",
+      status: "unavailable",
+    },
+    {
+      ...connection,
+      id: "22222222-2222-4222-8222-222222222224",
+      displayName: "Disabled connection",
+      status: "disabled",
+    },
+  ];
   let reads = 0;
+  let releaseRefresh: () => void = () => {};
+  const refreshGate = new Promise<void>((resolve) => {
+    releaseRefresh = resolve;
+  });
   await mockApi(page, async (route) => {
-    if (new URL(route.request().url()).pathname !== "/api/v1/connections") return fallback(route);
-    if (++reads > 1) await refreshed.promise;
-    return json(route, [{ ...connection, sources: [source] }]);
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/connections") {
+      reads += 1;
+      if (reads > 1) await refreshGate;
+      return json(
+        route,
+        entries.map((entry) => ({ ...entry, sources: [source] })),
+      );
+    }
+    if (/\/connections\/[^/]+\/sources$/.test(path)) return json(route, [source]);
+    return fallback(route);
   });
   await page.goto("/integrations/connections");
+  const status = page.getByRole("button", { name: "Connection status", exact: true });
+  await status.click();
+  await page.getByRole("option", { name: "Unavailable", exact: true }).click();
+  await page.getByRole("textbox", { name: "Search connections" }).fill("unavailable");
+  await expect(page.getByRole("button", { name: "Unavailable connection", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Ready connection", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "New connection", exact: true }).click();
-  const name = page.getByRole("textbox", { name: "Connection name", exact: true });
-  await name.fill("Unsaved draft");
+  await page.getByRole("textbox", { name: "Connection name", exact: true }).fill("Unsaved draft");
   const refresh = page.getByRole("button", { name: "Refresh integrations", exact: true });
+  await expect(
+    page.getByRole("region", { name: "Connection filters" }).getByRole("button", { name: /Refresh/ }),
+  ).toHaveCount(0);
   await refresh.click();
+  await expect.poll(() => reads).toBe(2);
   await expect(refresh).toBeDisabled();
-  refreshed.resolve();
+  releaseRefresh();
   await expect(refresh).toBeEnabled();
-  await expect(name).toHaveValue("Unsaved draft");
+  await expect(status).toHaveText("Unavailable");
+  await expect(page.getByRole("textbox", { name: "Search connections" })).toHaveValue("unavailable");
+  await expect(page.getByRole("textbox", { name: "Connection name", exact: true })).toHaveValue("Unsaved draft");
+  await status.click();
+  await page.getByRole("option", { name: "Disabled", exact: true }).click();
+  await expect(page.getByText("No matching connections", { exact: true })).toBeVisible();
+  await page.getByRole("textbox", { name: "Search connections" }).clear();
+  await expect(page.getByRole("button", { name: "Disabled connection", exact: true })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });

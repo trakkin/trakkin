@@ -35,9 +35,11 @@ import {
   IconButton,
   LoadingState,
   MetadataGrid,
+  NoResults,
   Notice,
-  PageToolbar,
   RefreshButton,
+  SearchToolbar,
+  Select,
   Switch,
   UnavailableState,
 } from "@trakkin/svelte";
@@ -56,6 +58,22 @@ let loaded = $state(false);
 let errorMessage = $state("");
 const showSourceForm = $derived(view === "sources" && page.url.searchParams.get("add") === "1");
 let installedProvider = $state<Provider>();
+let search = $state("");
+let sourceSearch = $state("");
+let sourceStatusFilter = $state("all");
+const sourceStatusItems = [
+  { value: "all", label: "All sources" },
+  { value: "trusted", label: "Trusted" },
+  { value: "revoked", label: "Trust revoked" },
+  { value: "issues", label: "Needs attention" },
+];
+let statusFilter = $state("all");
+const statusItems = [
+  { value: "all", label: "All providers" },
+  { value: "installed", label: "Installed" },
+  { value: "available", label: "Available" },
+  { value: "updates", label: "Updates available" },
+];
 let sourceConfirmation = $state<ProviderSource>();
 let removeOpen = $state(false);
 let pendingRemoval = $state<RemovalTarget>();
@@ -85,10 +103,42 @@ let availableProviders = $derived(
     .sort((left, right) => left.name.localeCompare(right.name)),
 );
 
+const needle = $derived(search.trim().toLocaleLowerCase());
+const sourceNeedle = $derived(sourceSearch.trim().toLocaleLowerCase());
+const visibleSources = $derived(
+  sources.filter(
+    (source) =>
+      (sourceStatusFilter === "all" ||
+        (sourceStatusFilter === "trusted" && !source.revokedAt) ||
+        (sourceStatusFilter === "revoked" && Boolean(source.revokedAt)) ||
+        (sourceStatusFilter === "issues" && Boolean(source.lastError))) &&
+      `${source.repositoryUrl} ${source.availableProviders.map((provider) => provider.providerId).join(" ")}`
+        .toLocaleLowerCase()
+        .includes(sourceNeedle),
+  ),
+);
 $effect(() => onLoadingChange?.(loading));
 export async function refresh() {
   await loadProviders();
 }
+const visibleProviders = $derived(
+  providers.filter(
+    (provider) =>
+      statusFilter !== "available" &&
+      (statusFilter !== "updates" || provider.availableUpdate) &&
+      `${provider.name ?? ""} ${provider.providerId} ${sourceLabel(sourcesById.get(provider.sourceId))}`
+        .toLocaleLowerCase()
+        .includes(needle),
+  ),
+);
+const visibleAvailableProviders = $derived(
+  availableProviders.filter(
+    (entry) =>
+      (statusFilter === "all" || statusFilter === "available") &&
+      `${entry.name} ${entry.providerId} ${sourceLabel(entry.source)}`.toLocaleLowerCase().includes(needle),
+  ),
+);
+
 onMount(() => {
   void loadProviders();
 });
@@ -280,16 +330,38 @@ function removalDescription(): string {
 </script>
 
 <div class="flex h-full min-h-0 flex-col">
-  <PageToolbar label="Provider actions">
-    <Button
-      id="integration-add-source"
-      class="ml-auto flex w-fit"
-      icon={showSourceForm ? X : Plus}
-      onclick={toggleSourceForm}
-      aria-expanded={view === "sources" && showSourceForm}
-      aria-controls="provider-source-form">{showSourceForm ? "Close" : "Add source"}</Button
-    >
-  </PageToolbar>
+  <SearchToolbar
+    label={view === "sources" ? "Source filters" : "Provider filters"}
+    searchLabel={view === "sources" ? "Search sources" : "Search providers"}
+    bind:value={
+      () => (view === "sources" ? sourceSearch : search),
+      (value) => {
+        if (view === "sources") sourceSearch = value;
+        else search = value;
+      }
+    }
+  >
+    {#snippet filters()}{#if view === "providers"}
+        <Select
+          ariaLabel="Provider status"
+          items={statusItems}
+          bind:value={statusFilter}
+          class="min-w-0 flex-1 sm:w-40 sm:flex-none"
+        />
+      {:else}<Select
+          ariaLabel="Source status"
+          items={sourceStatusItems}
+          bind:value={sourceStatusFilter}
+          class="min-w-0 flex-1 sm:w-40 sm:flex-none"
+        />{/if}{/snippet}
+    {#snippet actions()}<Button
+        id="integration-add-source"
+        icon={showSourceForm ? X : Plus}
+        onclick={toggleSourceForm}
+        aria-expanded={view === "sources" && showSourceForm}
+        aria-controls="provider-source-form">{showSourceForm ? "Close" : "Add source"}</Button
+      >{/snippet}
+  </SearchToolbar>
   <div class="min-h-0 flex-1 overflow-y-auto">
     <div class="flex w-full flex-col">
       {#if !loaded && errorMessage}
@@ -374,7 +446,7 @@ function removalDescription(): string {
               aria-label="Provider sources"
               class="divide-y divide-border-subtle"
             >
-              {#each sources as source (source.id)}
+              {#each visibleSources as source (source.id)}
                 <DirectoryRow
                   name={source.repositoryUrl}
                   icon={ShieldCheck}
@@ -447,6 +519,16 @@ function removalDescription(): string {
                 </DirectoryRow>
               {/each}
             </ul>
+
+            {#if !visibleSources.length && sources.length}
+              <NoResults
+                title="No matching sources"
+                onclear={() => {
+                  sourceSearch = "";
+                  sourceStatusFilter = "all";
+                }}
+              />
+            {/if}
           {/if}
         </section>
       </div>
@@ -490,7 +572,7 @@ function removalDescription(): string {
               aria-label={sources.length === 1 ? `Providers from ${sources[0].repositoryUrl}` : "Provider directory"}
               class="divide-y divide-border-subtle"
             >
-              {#each providers as provider (provider.providerId)}
+              {#each visibleProviders as provider (provider.providerId)}
                 {@const name = providerName(provider)}
                 {@const source = sourcesById.get(provider.sourceId)}
                 {@const key = `provider:${provider.providerId}`}
@@ -542,7 +624,7 @@ function removalDescription(): string {
                   {/snippet}
                 </DirectoryRow>
               {/each}
-              {#each availableProviders as entry (`${entry.source.id}:${entry.providerId}`)}
+              {#each visibleAvailableProviders as entry (`${entry.source.id}:${entry.providerId}`)}
                 <DirectoryRow
                   inline
                   name={entry.name}
@@ -594,6 +676,15 @@ function removalDescription(): string {
                 </DirectoryRow>
               {/each}
             </ul>
+            {#if !visibleProviders.length && !visibleAvailableProviders.length}
+              <NoResults
+                title="No matching providers"
+                onclear={() => {
+                  search = "";
+                  statusFilter = "all";
+                }}
+              />
+            {/if}
           {/if}
         </section>
       </div>
