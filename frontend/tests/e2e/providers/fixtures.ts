@@ -1,4 +1,5 @@
 import type {
+  ProviderHistoryResponse,
   ProviderResponse as Provider,
   ProviderReleaseInspectionResponse as ProviderReleaseInspection,
   ProviderSourceResponse as ProviderSource,
@@ -21,6 +22,16 @@ export const communitySource: ProviderSource = {
   lastCheckedAt: timestamp,
   lastError: null,
 };
+
+export function currentHistory(): ProviderHistoryResponse {
+  return {
+    providerId,
+    artifactId: "33333333-3333-4333-8333-333333333333",
+    generation: "1",
+    activations: [],
+    installations: [],
+  };
+}
 
 export function provider(overrides: Partial<Provider> = {}): Provider {
   return {

@@ -3,6 +3,7 @@ import {
   communitySourceId,
   exampleSourceId,
   communitySource,
+  currentHistory,
   inspection,
   provider,
   providerId,
@@ -186,6 +187,8 @@ test("source trust can be revoked and restored without removing installed provid
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/v1/provider-sources") return json(route, [source]);
     if (path === "/api/v1/providers") return json(route, [provider()]);
+    if (path === `/api/v1/providers/${encodeURIComponent(providerId)}/history` && route.request().method() === "GET")
+      return json(route, currentHistory());
     if (
       path ===
       `/api/v1/provider-sources/${communitySourceId}/providers/${encodeURIComponent(providerId)}/releases/1.0.0`
