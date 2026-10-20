@@ -1,6 +1,6 @@
+import { generatedEmptyFetch } from "../client.ts";
 import { generatedFetch } from "../client.ts";
 import { generatedTextFetch } from "../client.ts";
-import { generatedEmptyFetch } from "../client.ts";
 export type Signed64 = string;
 
 export type HexBytes = string;
@@ -311,6 +311,11 @@ export interface CreateConnectionRequest {
   providerId: string;
   secrets: AdapterSecretRequest[];
   settings: AdapterSettingRequest[];
+}
+
+export interface Credentials {
+  password: string;
+  username: string;
 }
 
 export interface DecideMappingRequest {
@@ -963,9 +968,30 @@ export interface SelectConnectionSourcesRequest {
   sourceIds: string[];
 }
 
+export interface User {
+  id: string;
+  name: string;
+}
+
+export interface Session {
+  authenticationDisabled: boolean;
+  canDisableAuthentication: boolean;
+  setupRequired: boolean;
+  user?: User | null;
+}
+
 export interface SetMappingSourceEnabledRequest {
   enabled: boolean;
   expectedFingerprint: string;
+}
+
+export interface SetupCode {
+  code: string;
+}
+
+export interface SetupPassword {
+  code: string;
+  credentials: Credentials;
 }
 
 export interface Start {
@@ -1036,6 +1062,142 @@ export type RunsParams = {
 
 export type RunWritesParams = {
   cursor?: string;
+};
+
+export const getLoginUrl = () => {
+  return `/api/v1/auth/login`;
+};
+
+export const login = (credentials: Credentials, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedEmptyFetch<void>(getLoginUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(credentials),
+  });
+};
+
+export const getLogoutUrl = () => {
+  return `/api/v1/auth/logout`;
+};
+
+export const logout = (options?: Parameters<typeof generatedEmptyFetch>[1]) => {
+  return generatedEmptyFetch<void>(getLogoutUrl(), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getGetSessionUrl = () => {
+  return `/api/v1/auth/session`;
+};
+
+export const getSession = async (options?: Parameters<typeof generatedFetch>[1]): Promise<Session> => {
+  return generatedFetch<Session>(getGetSessionUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getSetupPasswordUrl = () => {
+  return `/api/v1/auth/setup/password`;
+};
+
+export const setupPassword = (
+  setupPasswordBody: SetupPassword,
+  options?: Parameters<typeof generatedEmptyFetch>[1],
+) => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedEmptyFetch<void>(getSetupPasswordUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(setupPasswordBody),
+  });
+};
+
+export const getVerifySetupUrl = () => {
+  return `/api/v1/auth/setup/verify`;
+};
+
+export const verifySetup = (setupCode: SetupCode, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedEmptyFetch<void>(getVerifySetupUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(setupCode),
+  });
+};
+
+export const getSetupWithoutAuthenticationUrl = () => {
+  return `/api/v1/auth/setup/without-authentication`;
+};
+
+export const setupWithoutAuthentication = (
+  setupCode: SetupCode,
+  options?: Parameters<typeof generatedEmptyFetch>[1],
+) => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedEmptyFetch<void>(getSetupWithoutAuthenticationUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(setupCode),
+  });
 };
 
 export const getListConnectionsUrl = () => {

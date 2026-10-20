@@ -16,12 +16,14 @@ use crate::{
     },
     error::ApplicationError,
     services::{
+        auth::{AuthConfig, AuthService},
         connections::{
             ConnectionCoordinator, ConnectionService, ConnectionStatus, discovery::DiscoveryWorker,
         },
         providers::{PostgresProviderRegistry, ProbedProviderRegistry},
     },
     storage::{
+        auth::AuthStore,
         catalog::CatalogStore,
         connections::{
             ConnectionMasterKey, ConnectionPersistenceError, PostgresConnectionRepository,
@@ -62,6 +64,8 @@ pub enum HostError {
     Discovery(#[from] DiscoveryError),
     #[error("could not allocate a recovery job ID: {0}")]
     Random(#[from] getrandom::Error),
+    #[error("authentication setup failed: {0}")]
+    Authentication(#[source] ApplicationError),
     #[error("provider registry startup failed: {0}")]
     ProviderRegistry(#[source] ApplicationError),
     #[error("connection session recovery failed: {0}")]
@@ -93,6 +97,7 @@ impl Host {
         data_directory: impl Into<PathBuf>,
         provider_runtime_directory: impl Into<PathBuf>,
         connection_master_key: ConnectionMasterKey,
+        auth: AuthConfig,
         public_url: PublicUrl,
     ) -> Result<RunningHost, HostError> {
         match self
@@ -100,6 +105,7 @@ impl Host {
                 data_directory.into(),
                 provider_runtime_directory.into(),
                 connection_master_key,
+                auth,
                 public_url,
             )
             .await
@@ -122,9 +128,13 @@ impl Host {
         data_directory: PathBuf,
         provider_runtime_directory: PathBuf,
         connection_master_key: ConnectionMasterKey,
+        auth: AuthConfig,
         public_url: PublicUrl,
     ) -> Result<HostRuntime, HostError> {
         let pool = self.database.pool();
+        let auth = AuthService::start(AuthStore::new(pool.clone()), auth, public_url.clone())
+            .await
+            .map_err(HostError::Authentication)?;
         let mappings = Arc::new(
             MappingStore::open(pool.clone(), &data_directory.join("mapping-repositories"))
                 .await
@@ -161,6 +171,7 @@ impl Host {
         let sync =
             crate::services::sync::SyncService::new(catalog.clone(), mappings.clone(), sync_store);
         let application = Application {
+            auth: Arc::new(auth),
             public_url,
             sync: sync.clone(),
             catalog: catalog.clone(),
@@ -354,7 +365,7 @@ impl RunningHost {
 
 #[cfg(all(test, feature = "embedded-database"))]
 mod tests {
-    use super::{ConnectionMasterKey, Host, HostError, PublicUrl};
+    use super::{AuthConfig, ConnectionMasterKey, Host, HostError, PublicUrl};
 
     async fn remove_remote_sources(pool: &sqlx::PgPool) {
         sqlx::query("DELETE FROM provider_sources")
@@ -551,12 +562,14 @@ WHERE connection_id = $1
             .await
             .unwrap();
         }
+        let auth = AuthConfig::default();
         let runtime = timeout(
             Duration::from_secs(4),
             host.into_runtime(
                 directory.path(),
                 runtime_dir,
                 ConnectionMasterKey::new([0; 32]),
+                auth,
                 PublicUrl::default(),
             ),
         )
@@ -604,11 +617,13 @@ WHERE connection_id = $1
             .unwrap();
         failing_discovery_pool.close().await;
         host.discovery = super::ConnectionDiscoveryStore::new(failing_discovery_pool);
+        let auth = AuthConfig::default();
         let runtime = host
             .into_runtime(
                 directory.path(),
                 directory.path().join("runtime"),
                 ConnectionMasterKey::new([0; 32]),
+                auth,
                 PublicUrl::default(),
             )
             .await

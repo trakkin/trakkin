@@ -2,7 +2,7 @@
 
 use std::{process::Stdio, time::Duration};
 
-use reqwest::{RequestBuilder, StatusCode};
+use reqwest::{RequestBuilder, Response, StatusCode};
 use serde_json::{Value, json};
 use tempfile::tempdir;
 use tokio::{
@@ -13,11 +13,55 @@ use tokio::{
 use trakkin_fixtures::git::GitServer;
 
 mod administration;
+mod authentication;
+#[path = "../support/isolated.rs"]
+mod isolated;
+
+const ADMIN_PASSWORD: &str = "test-only password";
+
+#[derive(Clone)]
+struct TestHost {
+    address: String,
+    cookie: tokio::sync::OnceCell<String>,
+}
+
+impl std::ops::Deref for TestHost {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.address
+    }
+}
+
+impl std::fmt::Display for TestHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.address.fmt(f)
+    }
+}
+
+impl TestHost {
+    async fn admin(&self) -> &str {
+        self.cookie
+            .get_or_init(|| async {
+                let response = reqwest::Client::new()
+                    .post(format!("http://{self}/api/v1/auth/login"))
+                    .json(&json!({"username":"admin", "password": ADMIN_PASSWORD}))
+                    .send()
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), 204);
+                cookie(&response)
+            })
+            .await
+    }
+}
 
 fn host_command(directory: &std::path::Path, address: &str) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_trakkin"));
     command
         .env("TRAKKIN_APP_BIND", address)
+        .env_remove("TRAKKIN_APP_AUTH_ENABLED")
+        .env("TRAKKIN_APP_INITIAL_ADMIN_PASSWORD", ADMIN_PASSWORD)
+        .env("TRAKKIN_APP_INITIAL_ADMIN_USERNAME", "admin")
         .env("TRAKKIN_APP_PUBLIC_URL", format!("http://{address}"))
         .env("TRAKKIN_APP_DATA_DIR", directory)
         .env(
@@ -43,6 +87,12 @@ async fn json_response(request: RequestBuilder) -> Value {
     response.json().await.unwrap()
 }
 
+fn cookie(response: &Response) -> String {
+    let header = response.headers()["set-cookie"].to_str().unwrap();
+    assert!(header.contains("HttpOnly") && header.contains("SameSite=Lax"));
+    header.split(';').next().unwrap().to_owned()
+}
+
 #[tokio::test]
 async fn invalid_settings_never_initialize_storage() {
     let directory = tempdir().unwrap();
@@ -55,6 +105,12 @@ async fn invalid_settings_never_initialize_storage() {
             .unwrap();
         assert!(!status.success());
     }
+    let status = host_command(directory.path(), &address)
+        .env("TRAKKIN_APP_AUTH_ENABLED", "off")
+        .status()
+        .await
+        .unwrap();
+    assert!(!status.success());
     assert_eq!(directory.path().read_dir().unwrap().count(), 0);
 }
 
@@ -66,6 +122,24 @@ async fn external_host_starts_with_user_controlled_provider_registry_and_stops_c
         .spawn()
         .expect("fresh host process starts");
     wait_until_listening(&address).await;
+    let client = reqwest::Client::new();
+    let cross_origin = client
+        .post(format!("http://{address}/api/v1/mappings"))
+        .header("origin", "https://unrelated.example")
+        .json(&json!({"record": "fixture://a <=> fixture://b"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cross_origin.status(), 403);
+    let same_origin = client
+        .post(format!("http://{address}/api/v1/mappings"))
+        .header("cookie", address.admin().await)
+        .header("origin", format!("http://{address}"))
+        .json(&json!({"record": "fixture://a <=> fixture://b"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(same_origin.status(), 400);
     let official = request(&address, "GET", "/api/v1/provider-sources", None).await;
     assert_eq!(official.0, 200);
     let source = official
@@ -224,6 +298,25 @@ async fn independent_instances_keep_private_mappings_and_keys_separate_across_re
         second_record
     );
     assert_ne!(first_page.1["fingerprint"], second_page.1["fingerprint"]);
+
+    let client = reqwest::Client::new();
+    for (receiver, origin) in [
+        (&first_address, &second_address),
+        (&second_address, &first_address),
+    ] {
+        let rejected = client
+            .post(format!("http://{receiver}/api/v1/mappings"))
+            .header("origin", format!("http://{origin}"))
+            .json(&json!({"record": first_record}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(rejected.status(), 403);
+        assert_eq!(
+            rejected.json::<Value>().await.unwrap()["code"],
+            "invalid_origin"
+        );
+    }
 
     stop_host(first).await;
     assert_eq!(
@@ -467,6 +560,40 @@ async fn user_managed_git_sources_fetch_without_a_browser_and_control_activation
     stop_host(child).await;
 }
 
+async fn unconfigured_host(
+    directory: &std::path::Path,
+    address: &str,
+) -> (tokio::process::Child, String) {
+    setup_host(directory, address, false).await
+}
+
+async fn setup_host(
+    directory: &std::path::Path,
+    address: &str,
+    enforce: bool,
+) -> (tokio::process::Child, String) {
+    let console = tempfile::NamedTempFile::new().unwrap();
+    let mut command = host_command(directory, address);
+    if enforce {
+        command.env("TRAKKIN_APP_AUTH_ENABLED", "true");
+    }
+    let child = command
+        .env_remove("TRAKKIN_APP_PUBLIC_URL")
+        .env_remove("TRAKKIN_APP_INITIAL_ADMIN_PASSWORD")
+        .env_remove("TRAKKIN_APP_INITIAL_ADMIN_USERNAME")
+        .stderr(console.reopen().unwrap())
+        .spawn()
+        .unwrap();
+    wait_until_listening(address).await;
+    let output = std::fs::read_to_string(console.path()).unwrap();
+    let code = output
+        .lines()
+        .find_map(|line| line.strip_prefix("Trakkin setup code: "))
+        .unwrap()
+        .to_owned();
+    (child, code)
+}
+
 async fn stop_host(child: tokio::process::Child) {
     let process_id = child.id().expect("running host has a process ID");
     let signal = std::process::Command::new("kill")
@@ -481,12 +608,16 @@ async fn stop_host(child: tokio::process::Child) {
     assert!(output.status.success());
 }
 
-fn available_address() -> String {
+fn available_address() -> TestHost {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("test port is reserved");
-    listener
+    let address = listener
         .local_addr()
         .expect("test listener has an address")
-        .to_string()
+        .to_string();
+    TestHost {
+        address,
+        cookie: tokio::sync::OnceCell::new(),
+    }
 }
 
 async fn wait_until_listening(address: &str) {
@@ -511,7 +642,12 @@ async fn wait_until_listening(address: &str) {
     .expect("host listens before the deadline");
 }
 
-async fn request(address: &str, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+async fn request(
+    address: &TestHost,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+) -> (u16, Value) {
     let response = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -519,6 +655,7 @@ async fn request(address: &str, method: &str, path: &str, body: Option<Value>) -
         .unwrap()
         .request(method.parse().unwrap(), format!("http://{address}{path}"))
         .header("content-type", "application/json")
+        .header("cookie", address.admin().await)
         .body(body.map_or_else(String::new, |body| body.to_string()))
         .send()
         .await

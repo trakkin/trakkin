@@ -251,6 +251,11 @@ impl From<ApplicationFieldProblem> for FieldProblemResponse {
 
 fn status(code: ApplicationErrorCode) -> StatusCode {
     match code {
+        ApplicationErrorCode::SignInRequired => StatusCode::UNAUTHORIZED,
+        ApplicationErrorCode::AccessDenied | ApplicationErrorCode::InvalidOrigin => {
+            StatusCode::FORBIDDEN
+        }
+        ApplicationErrorCode::LoginRateLimited => StatusCode::TOO_MANY_REQUESTS,
         ApplicationErrorCode::InvalidRequest
         | ApplicationErrorCode::InvalidField
         | ApplicationErrorCode::CatalogCursorInvalid

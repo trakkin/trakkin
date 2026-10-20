@@ -1,3 +1,4 @@
+mod auth;
 mod diagnostics;
 mod dto;
 mod error;

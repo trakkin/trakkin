@@ -1,0 +1,90 @@
+use axum::{
+    Router,
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::Response,
+    routing::post,
+};
+
+use crate::http::{
+    auth::{issue, session_response},
+    dto::auth::{SetupCode, SetupPassword},
+    error::{ErrorResponse, HttpError, JsonBody},
+    state::HttpState,
+};
+
+pub(super) fn router() -> Router<HttpState> {
+    Router::new()
+        .route("/api/v1/auth/setup/verify", post(verify_setup))
+        .route("/api/v1/auth/setup/password", post(setup_password))
+        .route(
+            "/api/v1/auth/setup/without-authentication",
+            post(setup_without_authentication),
+        )
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/auth/setup/verify",
+    tag = "authentication",
+    summary = "Check the setup code",
+    description = "Validates access to the server console without creating an account.",
+    request_body = SetupCode,
+    responses(
+        (status = 204, description = "Ready for setup."),
+        (status = 403, description = "Invalid code or setup already completed.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn verify_setup(
+    State(state): State<HttpState>,
+    JsonBody(input): JsonBody<SetupCode>,
+) -> Result<StatusCode, HttpError> {
+    state.application.auth.verify_setup(&input.code).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/auth/setup/password",
+    tag = "authentication",
+    summary = "Create the administrator",
+    description = "Sets the administrator's username and password and signs them in.",
+    request_body = SetupPassword,
+    responses(
+        (status = 204, description = "Administrator created and signed in."),
+        (status = 400, description = "Invalid credentials or setup already completed.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn setup_password(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    JsonBody(input): JsonBody<SetupPassword>,
+) -> Result<Response, HttpError> {
+    let auth = &state.application.auth;
+    let id = auth
+        .setup_password(
+            &input.code,
+            &input.credentials.username,
+            input.credentials.password,
+        )
+        .await?;
+    Ok(session_response(issue(auth, &headers, id).await?))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/auth/setup/without-authentication",
+    tag = "authentication",
+    summary = "Finish setup without sign-in",
+    description = "Only for trusted networks. Everyone who can reach this instance gains access. \
+        Requires a valid setup code.",
+    request_body = SetupCode,
+    responses(
+        (status = 204, description = "Authentication disabled."),
+        (status = 403, description = "Invalid setup code or sign-in required by the server.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn setup_without_authentication(
+    State(state): State<HttpState>,
+    JsonBody(input): JsonBody<SetupCode>,
+) -> Result<StatusCode, HttpError> {
+    state.application.auth.setup_shared(&input.code).await?;
+    Ok(StatusCode::NO_CONTENT)
+}

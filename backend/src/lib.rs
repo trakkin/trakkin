@@ -11,6 +11,7 @@ pub mod workers;
 
 #[derive(Clone)]
 pub struct Application {
+    pub auth: std::sync::Arc<services::auth::AuthService>,
     pub public_url: trakkin_web::PublicUrl,
     pub sync: services::sync::SyncService,
     pub catalog: services::catalog::CatalogService,

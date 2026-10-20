@@ -91,6 +91,7 @@ async fn run_configured(configuration: Configuration) -> Result<(), MainError> {
             &configuration.data_directory,
             configuration.provider_runtime_directory.path(),
             configuration.connection_master_key,
+            configuration.auth,
             configuration.public_url,
         )
         .await

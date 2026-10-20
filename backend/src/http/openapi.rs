@@ -3,6 +3,7 @@ use utoipa::OpenApi;
 
 use crate::{
     http::{
+        auth::SESSION_COOKIE,
         dto::{
             connections::{
                 AdapterConfigurationFieldResponse, AdapterConfigurationOptionResponse,
@@ -31,8 +32,8 @@ use crate::{
             sources::TermResponse,
             value::ScalarValueDto,
         },
-        error::{ErrorResponse, FieldProblemResponse, RetryAfterResponse},
-        routes::{connections, mappings, providers, sources, sync},
+        error::{ErrorResponse, FieldProblemResponse, HttpError, RetryAfterResponse},
+        routes::{auth, connections, mappings, providers, setup, sources, sync},
         state::HttpState,
     },
     storage::discovery::ConnectionDiscovery,
@@ -42,9 +43,19 @@ use crate::{
 #[openapi(
     info(
         title = "Trakkin API",
-        description = "Use the `X-Request-ID` response header to find a failed request in the server log."
+        description = "Sign in with a password and send the session cookie with subsequent requests. \
+            With authentication disabled, everyone has access and no \
+            cookie is required.\n\n\
+            Trakkin rejects cross-site writes. Use the `X-Request-ID` response header to find a failed \
+            request in the server log."
     ),
     paths(
+        auth::session,
+        auth::login,
+        auth::logout,
+        setup::verify_setup,
+        setup::setup_password,
+        setup::setup_without_authentication,
         connections::list_connections,
         connections::create_connection,
         connections::rename_connection,
@@ -168,6 +179,7 @@ use crate::{
         ConnectionDiscovery
     )),
     tags(
+        (name = "authentication", description = "Sign in and sign out."),
         (name = "providers", description = "Install and manage the programs Trakkin runs to communicate with external services."),
         (name = "connections", description = "A connection stores the settings and credentials a provider uses to discover libraries."),
         (name = "catalog", description = "Browse stored library items or request changes to a provider's tracking data."),
@@ -181,7 +193,69 @@ struct ApiDocument;
 struct OpenApiDocumentResponse;
 
 pub fn openapi() -> utoipa::openapi::OpenApi {
-    ApiDocument::openapi()
+    document(true)
+}
+
+fn document(authentication_enabled: bool) -> utoipa::openapi::OpenApi {
+    use utoipa::openapi::{
+        Content, Ref, RefOr,
+        response::ResponseBuilder,
+        security::{ApiKey, ApiKeyValue, SecurityRequirement, SecurityScheme},
+    };
+
+    let mut document = ApiDocument::openapi();
+    if authentication_enabled {
+        document.components.as_mut().unwrap().add_security_scheme(
+            "session",
+            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(SESSION_COOKIE))),
+        );
+    } else {
+        document
+            .paths
+            .paths
+            .retain(|url, _| url == "/api/v1/auth/session" || !url.starts_with("/api/v1/auth/"));
+    }
+    let error = |description: &str| {
+        RefOr::T(
+            ResponseBuilder::new()
+                .description(description)
+                .content(
+                    "application/json",
+                    Content::new(Some(Ref::from_schema_name("ErrorResponse"))),
+                )
+                .build(),
+        )
+    };
+    for (url, path) in &mut document.paths.paths {
+        let private = authentication_enabled
+            && !url.starts_with("/api/v1/auth/")
+            && url != "/api/v1/openapi.json";
+        for (write, operation) in [
+            (false, &mut path.get),
+            (true, &mut path.put),
+            (true, &mut path.post),
+            (true, &mut path.delete),
+            (true, &mut path.patch),
+        ] {
+            let Some(operation) = operation else { continue };
+            let responses = &mut operation.responses.responses;
+            if private {
+                operation.security = Some(vec![SecurityRequirement::new(
+                    "session",
+                    Vec::<String>::new(),
+                )]);
+                responses
+                    .entry("401".into())
+                    .or_insert_with(|| error("Sign in to continue."));
+            }
+            if write || private {
+                responses.entry("403".into()).or_insert_with(|| {
+                    error("Insufficient permissions or invalid request origin.")
+                });
+            }
+        }
+    }
+    document
 }
 
 #[utoipa::path(
@@ -194,12 +268,14 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         (status = 200, description = "The OpenAPI document as JSON.", body = OpenApiDocumentResponse)
     )
 )]
-pub(super) async fn get_openapi(State(state): State<HttpState>) -> Json<utoipa::openapi::OpenApi> {
-    let mut api = openapi();
+pub(super) async fn get_openapi(
+    State(state): State<HttpState>,
+) -> Result<Json<utoipa::openapi::OpenApi>, HttpError> {
+    let mut api = document(!state.application.auth.disabled().await?);
     if let Some(base) = state.public_url().base() {
         api.servers = Some(vec![utoipa::openapi::Server::new(base)]);
     }
-    Json(api)
+    Ok(Json(api))
 }
 
 impl utoipa::PartialSchema for OpenApiDocumentResponse {
@@ -219,11 +295,28 @@ impl utoipa::ToSchema for OpenApiDocumentResponse {}
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
     use trakkin_fixtures::assert_openapi;
 
     #[test]
-    fn clients_can_resolve_every_reference() {
-        assert_openapi(&serde_json::to_value(super::openapi()).unwrap());
+    fn clients_can_resolve_both_authentication_modes() {
+        let signed_in = serde_json::to_value(super::document(true)).unwrap();
+        let open = serde_json::to_value(super::document(false)).unwrap();
+        assert_openapi(&signed_in);
+        assert_openapi(&open);
+        let login = &signed_in["paths"]["/api/v1/auth/login"]["post"];
+        assert!(login.is_object());
+        assert!(login.get("security").is_none());
+        assert!(open["paths"].get("/api/v1/auth/login").is_none());
+        for endpoint in ["connections", "mappings", "providers"] {
+            let path = format!("/api/v1/{endpoint}");
+            let private = &signed_in["paths"][&path]["get"];
+            assert_eq!(private["security"], json!([{"session": []}]));
+            assert!(private["responses"]["401"].is_object());
+            let public = &open["paths"][&path]["get"];
+            assert_eq!(public["operationId"], private["operationId"]);
+            assert!(public.get("security").is_none());
+        }
     }
 
     #[test]

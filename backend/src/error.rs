@@ -1,5 +1,9 @@
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ApplicationErrorCode {
+    SignInRequired,
+    AccessDenied,
+    InvalidOrigin,
+    LoginRateLimited,
     InvalidRequest,
     InvalidField,
     ConnectionNotFound,
@@ -72,6 +76,10 @@ pub trait IntoApplicationError {
 impl ApplicationErrorCode {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::SignInRequired => "sign_in_required",
+            Self::AccessDenied => "access_denied",
+            Self::InvalidOrigin => "invalid_origin",
+            Self::LoginRateLimited => "login_rate_limited",
             Self::InvalidRequest => "invalid_request",
             Self::InvalidField => "invalid_field",
             Self::ConnectionNotFound => "connection_not_found",

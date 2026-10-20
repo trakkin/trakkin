@@ -12,11 +12,15 @@ use tempfile::{NamedTempFile, TempDir};
 use thiserror::Error;
 use trakkin_web::PublicUrl;
 
-use crate::storage::connections::ConnectionMasterKey;
+use crate::{
+    services::auth::{AuthConfig, AuthPolicy, InitialAdmin},
+    storage::connections::ConnectionMasterKey,
+};
 
 const DEFAULT_BIND: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8725);
 
 pub(super) struct Configuration {
+    pub(super) auth: AuthConfig,
     pub(super) public_url: PublicUrl,
     pub(super) bind_address: SocketAddr,
     pub(super) data_directory: PathBuf,
@@ -34,6 +38,8 @@ pub(super) enum RuntimeDirectory {
 pub(super) enum ConfigurationError {
     #[error("TRAKKIN_APP_PUBLIC_URL must be an HTTP or HTTPS URL with an optional path prefix")]
     PublicUrl,
+    #[error("TRAKKIN_APP_AUTH_ENABLED must be true or false")]
+    AuthEnabled,
     #[error("{0} must be set to a valid nonempty value or unset")]
     InvalidSetting(&'static str),
     #[error("TRAKKIN_APP_BIND is not a valid socket address: {0}")]
@@ -75,8 +81,39 @@ fn optional_setting(name: &'static str) -> Result<Option<String>, ConfigurationE
     }
 }
 
+fn authentication() -> Result<AuthConfig, ConfigurationError> {
+    let enabled = optional_setting("TRAKKIN_APP_AUTH_ENABLED")?
+        .map(|value| {
+            value
+                .parse::<bool>()
+                .map_err(|_| ConfigurationError::AuthEnabled)
+        })
+        .transpose()?;
+    if enabled == Some(false) {
+        return Ok(AuthConfig {
+            policy: AuthPolicy::Disabled,
+            ..Default::default()
+        });
+    }
+    let admin = match optional_setting("TRAKKIN_APP_INITIAL_ADMIN_PASSWORD")? {
+        Some(password) => Some(InitialAdmin {
+            username: optional_setting("TRAKKIN_APP_INITIAL_ADMIN_USERNAME")?
+                .unwrap_or_else(|| "admin".into()),
+            password,
+        }),
+        None => None,
+    };
+    let policy = if enabled == Some(true) || admin.is_some() {
+        AuthPolicy::Required
+    } else {
+        AuthPolicy::Guided
+    };
+    Ok(AuthConfig { policy, admin })
+}
+
 impl Configuration {
     pub(super) fn load() -> Result<Self, ConfigurationError> {
+        let auth = authentication()?;
         let public_url = optional_setting("TRAKKIN_APP_PUBLIC_URL")?
             .map(|value| PublicUrl::parse(&value).ok_or(ConfigurationError::PublicUrl))
             .transpose()?
@@ -101,6 +138,7 @@ impl Configuration {
             None => load_or_create_master_key(&data_directory.join("master.key"))?,
         };
         Ok(Self {
+            auth,
             public_url,
             bind_address,
             data_directory,

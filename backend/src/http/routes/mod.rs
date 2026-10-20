@@ -1,22 +1,46 @@
+pub(super) mod auth;
 pub(super) mod connections;
 pub(super) mod mappings;
 pub(super) mod providers;
+pub(super) mod setup;
 pub(super) mod sources;
 pub(super) mod sync;
 
-use axum::{Router, routing::get};
+use axum::{Router, extract::DefaultBodyLimit, middleware, routing::get};
 
-use crate::http::state::HttpState;
+use crate::http::{
+    auth::{Access, authorize},
+    state::HttpState,
+};
 
-pub(super) fn router() -> Router<HttpState> {
-    Router::new()
+pub(super) fn router(state: HttpState) -> Router<HttpState> {
+    let protect = |access, routes: Router<HttpState>| {
+        routes.route_layer(middleware::from_fn_with_state(
+            (state.application.auth.clone(), access),
+            authorize,
+        ))
+    };
+    let application = Router::new()
         .merge(connections::router())
         .merge(mappings::router())
         .merge(providers::router())
         .merge(sources::router())
-        .merge(sync::router())
+        .merge(sync::router());
+    let sign_in = auth::router().merge(setup::router());
+    let authentication = Router::new()
+        .route("/api/v1/auth/session", get(auth::session))
+        .merge(protect(Access::SignIn, sign_in))
+        .layer(DefaultBodyLimit::max(8192));
+
+    Router::new()
+        .merge(authentication)
+        .merge(protect(Access::SignedIn, application))
         .route(
             "/api/v1/openapi.json",
             get(crate::http::openapi::get_openapi),
         )
+        .route_layer(middleware::from_fn_with_state(
+            state,
+            super::router::check_origin,
+        ))
 }

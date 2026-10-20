@@ -1,5 +1,24 @@
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
+CREATE TABLE app_users (
+    id UUID PRIMARY KEY,
+    name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 120),
+    password_hash TEXT NOT NULL
+);
+
+CREATE TABLE login_setup (
+    singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+    authentication_enabled BOOLEAN NOT NULL
+);
+
+CREATE TABLE login_sessions (
+    token_hash BYTEA PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES app_users (id) ON DELETE CASCADE,
+    expires_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX login_sessions_expiry ON login_sessions (expires_at);
+
 CREATE TABLE provider_sources (
     id UUID PRIMARY KEY,
     repository_url TEXT NOT NULL UNIQUE,
