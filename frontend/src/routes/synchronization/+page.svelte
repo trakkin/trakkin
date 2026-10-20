@@ -3,6 +3,7 @@ import { getErrorMessage } from "$/lib/api/client";
 import * as Api from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
 import { loadSourceDirectory, type SourceDirectory } from "$/lib/api/source-directory";
+import { sessionRequest } from "$/lib/state/session";
 import FindingsPanel from "$/routes/synchronization/FindingsPanel.svelte";
 import PolicyOverview from "$/routes/synchronization/PolicyOverview.svelte";
 import RuleEditor from "$/routes/synchronization/RuleEditor.svelte";
@@ -31,7 +32,6 @@ let deleteTrigger: HTMLElement | undefined;
 const section = $derived(page.url.searchParams.get("tab") === "findings" ? "findings" : "runs");
 const runParam = $derived(page.url.searchParams.get("run"));
 const detailsRequest = latestRequest();
-const lifecycle = new AbortController();
 
 function refresh() {
   error = "";
@@ -53,7 +53,7 @@ function edit(policy: Api.Policy) {
 $effect(() => {
   void revision;
   const request = new AbortController();
-  const signal = request.signal;
+  const signal = AbortSignal.any([request.signal, sessionRequest().signal]);
   loading = true;
   setupError = "";
   void Promise.all([loadSourceDirectory(signal), Api.policies({ signal })])
@@ -77,11 +77,10 @@ $effect(() => {
   if (run) untrack(() => void open(run));
 });
 onDestroy(detailsRequest.cancel);
-onDestroy(() => lifecycle.abort());
 
 async function save(draft: Api.PolicyDraft) {
   const current = editor;
-  const { signal } = lifecycle;
+  const { signal } = sessionRequest();
   if (current && current !== "new")
     await Api.updatePolicy(current.id, { policy: draft, revision: current.revision }, { signal });
   else await Api.createPolicy(draft, { signal });
@@ -100,7 +99,7 @@ function confirmRemove(policy: Api.Policy, trigger: HTMLElement) {
 async function remove() {
   if (!removal || deleting) return;
   const { id } = removal;
-  const { signal } = lifecycle;
+  const { signal } = sessionRequest();
   deleting = true;
   deleteError = "";
   try {
@@ -117,7 +116,7 @@ async function remove() {
 }
 
 async function start(policy: Api.Policy, preview: boolean) {
-  const { signal } = lifecycle;
+  const { signal } = sessionRequest();
   starting = { id: policy.id, preview };
   error = "";
   try {
@@ -135,7 +134,7 @@ async function start(policy: Api.Policy, preview: boolean) {
 }
 
 async function open(id: string) {
-  const signal = detailsRequest.start();
+  const signal = detailsRequest.start(sessionRequest().signal);
   error = "";
   loadingRun = true;
   detail = undefined;

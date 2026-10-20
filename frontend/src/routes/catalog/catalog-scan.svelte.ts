@@ -2,6 +2,7 @@ import { requireCompletedScan, waitForScan } from "$/lib/api/catalog";
 import { getErrorMessage } from "$/lib/api/client";
 import { latestScan, startScan, type Scan } from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
+import { sessionRequest } from "$/lib/state/session";
 
 export function catalogScan({
   sourceId,
@@ -22,7 +23,7 @@ export function catalogScan({
     busy = false;
     scan = undefined;
     if (!source) return;
-    const signal = request.start();
+    const signal = request.start(sessionRequest().signal);
     void latestScan(source, { signal })
       .then((latest) => {
         if (!signal.aborted && latest && latest.sourceId === source) scan = latest;
@@ -36,7 +37,7 @@ export function catalogScan({
   async function start() {
     const source = sourceId();
     if (!source || busy) return;
-    const signal = request.start();
+    const signal = request.start(sessionRequest().signal);
     busy = true;
     report("");
     try {

@@ -3,6 +3,7 @@ import { type CatalogEntry, getCatalogItem } from "$/lib/api/catalog";
 import { getErrorMessage } from "$/lib/api/client";
 import { latestRequest } from "$/lib/api/latest-request";
 import CatalogMetadata from "$/lib/components/catalog/CatalogMetadata.svelte";
+import { sessionRequest } from "$/lib/state/session";
 import CatalogMappings from "$/routes/catalog/CatalogMappings.svelte";
 import CatalogState from "$/routes/catalog/CatalogState.svelte";
 import { entryName } from "$/routes/catalog/listing";
@@ -36,7 +37,7 @@ $effect(() => {
 });
 
 async function refresh() {
-  const signal = request.start();
+  const signal = request.start(sessionRequest().signal);
   error = "";
   try {
     const current = await getCatalogItem(sourceId, entry.item.key, signal);

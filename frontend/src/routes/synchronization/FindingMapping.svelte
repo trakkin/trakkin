@@ -5,6 +5,7 @@ import { getCatalog, mappingState, saveMapping, type Item } from "$/lib/api/gene
 import { latestRequest } from "$/lib/api/latest-request";
 import type { SourceDirectory } from "$/lib/api/source-directory";
 import { isSimpleReference } from "$/lib/presentation/synchronization";
+import { sessionRequest } from "$/lib/state/session";
 import { Search } from "@lucide/svelte";
 import { Button, Notice, Select, TextInput } from "@trakkin/svelte";
 import { onDestroy, untrack } from "svelte";
@@ -35,6 +36,7 @@ let saving = $state(false);
 let saved = $state(false);
 let error = $state("");
 const request = latestRequest();
+const scope = sessionRequest().signal;
 onDestroy(request.cancel);
 const target = $derived(entries?.find(({ item }) => item.key === targetKey));
 const id = $props.id();
@@ -51,7 +53,7 @@ function invalidate() {
 async function search() {
   if (!query.trim() || !library || saving) return;
   invalidate();
-  const signal = request.start();
+  const signal = request.start(scope);
   searching = true;
   try {
     const result = await getCatalog(library, { search: query.trim(), limit: 16 }, { signal });
@@ -84,7 +86,7 @@ async function save() {
     saved
   )
     return;
-  const signal = request.start();
+  const signal = request.start(scope);
   saving = true;
   error = "";
   try {

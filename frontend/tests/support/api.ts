@@ -9,6 +9,7 @@ import type { Page, Route } from "@playwright/test";
 
 const providerSourceId = "88888888-8888-4888-8888-888888888888";
 
+export const administrator = { id: "00000000-0000-0000-0000-000000000001", name: "Alex", admin: true };
 export const connectionId = "22222222-2222-2222-2222-222222222222";
 export const sourceId = "33333333-3333-3333-3333-333333333333";
 export const runId = "44444444-4444-4444-4444-444444444444";
@@ -81,6 +82,15 @@ export async function fallback(route: Route) {
   const request = route.request();
   const url = new URL(request.url());
   if (request.method() !== "GET") throw new Error(`Unexpected mutation: ${request.method()} ${url.pathname}`);
+  if (url.pathname === "/api/v1/auth/session")
+    return json(route, {
+      user: administrator,
+      setupRequired: false,
+      authenticationDisabled: false,
+      canDisableAuthentication: false,
+      password: true,
+      oidc: false,
+    });
   if (url.pathname === "/api/v1/connections") return json(route, []);
   if (url.pathname === "/api/v1/mappings")
     return json(route, { fingerprint: "e".repeat(64), items: [], nextCursor: null });

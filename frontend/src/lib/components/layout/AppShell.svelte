@@ -1,5 +1,7 @@
 <script lang="ts">
+import AccountControls from "$/lib/components/layout/AccountControls.svelte";
 import { navigation } from "$/lib/components/layout/navigation";
+import { session } from "$/lib/state/session";
 import { goto } from "$app/navigation";
 import { page } from "$app/state";
 import icon from "@trakkin/brand/main/icon.svg";
@@ -31,6 +33,14 @@ const current = $derived(
       href="https://trakkin.dev"
       title="Made by @eliasbenb">&copy; {year}</a
     >
+    {#if !$session?.authenticationDisabled}<div class="border-t border-border-subtle pt-3">
+        <AccountControls />
+      </div>{/if}
+  {/snippet}
+  {#snippet mobileFooter()}
+    {#if !$session?.authenticationDisabled}
+      <AccountControls />
+    {/if}
   {/snippet}
   {@render children()}
 </WorkspaceShell>

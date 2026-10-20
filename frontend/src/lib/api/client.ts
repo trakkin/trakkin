@@ -1,4 +1,5 @@
 import type { ErrorResponse, FieldProblemResponse } from "$/lib/api/generated/client";
+import { clearSession, sessionRequest } from "$/lib/state/session";
 
 export class ApiRequestError extends Error {
   readonly status: number;
@@ -47,19 +48,25 @@ function isErrorBody(value: unknown): value is ErrorResponse {
 }
 
 async function request(path: string, options: RequestInit = {}) {
+  const session = sessionRequest();
   const headers = new Headers();
   const supplied = options.headers;
   const pairs = supplied instanceof Headers || Array.isArray(supplied) ? supplied : Object.entries(supplied ?? {});
   for (const [name, value] of pairs) headers.set(name, value);
-  const { signal } = options;
-  signal?.throwIfAborted();
-  const response = await fetch(path, { ...options, headers });
-  signal?.throwIfAborted();
+  if (session.user) headers.set("x-trakkin-user", session.user.id);
+  const signal = options.signal ? AbortSignal.any([options.signal, session.signal]) : session.signal;
+  signal.throwIfAborted();
+  const response = await fetch(path, { ...options, headers, signal });
+  signal.throwIfAborted();
   const mediaType = response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
   const isJson = mediaType === "application/json" || Boolean(mediaType?.endsWith("+json"));
+  if (response.status === 401 && session.user) {
+    clearSession();
+    signal.throwIfAborted();
+  }
   if (!response.ok) {
     const payload: unknown = isJson ? await response.json().catch(() => null) : undefined;
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     throw new ApiRequestError(
       response.status,
       isErrorBody(payload) ? payload : unexpectedBody(`Request failed with status ${response.status}`),
@@ -77,10 +84,10 @@ export async function generatedFetch<T>(path: string, options?: RequestInit): Pr
   if (!isJson) throw new ApiRequestError(response.status, unexpectedBody("Expected a JSON response"));
   try {
     const payload: unknown = await response.json();
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     return payload as T;
   } catch {
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     throw new ApiRequestError(response.status, unexpectedBody("Received an invalid JSON response"));
   }
 }
@@ -88,7 +95,7 @@ export async function generatedFetch<T>(path: string, options?: RequestInit): Pr
 export async function generatedEmptyFetch<_T>(path: string, options?: RequestInit): Promise<void> {
   const { response, signal } = await request(path, options);
   const expectedEmpty = !(await response.arrayBuffer()).byteLength;
-  signal?.throwIfAborted();
+  signal.throwIfAborted();
   if (!expectedEmpty) throw new ApiRequestError(response.status, unexpectedBody("Expected an empty response"));
 }
 

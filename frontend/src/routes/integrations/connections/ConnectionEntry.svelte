@@ -18,6 +18,7 @@ import { latestRequest } from "$/lib/api/latest-request";
 import DirectoryRow from "$/lib/components/DirectoryRow.svelte";
 import { connectionStatuses, connectionSummary } from "$/lib/presentation/connections";
 import { countLabel } from "$/lib/presentation/format";
+import { sessionRequest } from "$/lib/state/session";
 import { authenticationSession } from "$/routes/integrations/connections/authentication.svelte";
 import ConnectionSources from "$/routes/integrations/connections/ConnectionSources.svelte";
 import { configurationInput, type FieldDrafts, inspectionDrafts } from "$/routes/integrations/connections/fields";
@@ -53,7 +54,7 @@ let error = $state("");
 let settingsError = $state("");
 const settingsRequest = latestRequest();
 const controller = new AbortController();
-const connectionSignal = controller.signal;
+const connectionSignal = AbortSignal.any([controller.signal, sessionRequest().signal]);
 const auth = authenticationSession({
   connectionId: untrack(() => connection.id),
   signal: connectionSignal,

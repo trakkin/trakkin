@@ -1,0 +1,36 @@
+<script lang="ts">
+import { getErrorMessage } from "$/lib/api/client";
+import { logout } from "$/lib/api/generated/client";
+import { clearSession, currentUser } from "$/lib/state/session";
+import { resolve } from "$app/paths";
+import { AccountMenu } from "@trakkin/svelte";
+
+let error = $state("");
+let signingOut = $state(false);
+
+async function signOut() {
+  if (signingOut) return;
+  signingOut = true;
+  error = "";
+  try {
+    await logout();
+    clearSession();
+    location.replace(resolve("/catalog"));
+  } catch (cause) {
+    signingOut = false;
+    error = getErrorMessage(cause, "Could not sign out.");
+  }
+}
+</script>
+
+<AccountMenu
+  name={$currentUser?.name ?? ""}
+  disabled={signingOut}
+  onsignout={signOut}
+/>
+{#if error}<p
+    role="alert"
+    class="mt-2 text-meta text-danger"
+  >
+    {error}
+  </p>{/if}

@@ -1,4 +1,5 @@
 import { getErrorMessage } from "$/lib/api/client";
+import { sessionRequest } from "$/lib/state/session";
 import { getAbortSignal, untrack } from "svelte";
 
 type FetchPage<T, Cursor> = (
@@ -21,7 +22,7 @@ export class PagedResults<T, Cursor> {
 
   start(fetch: FetchPage<T, Cursor>) {
     this.#fetch = fetch;
-    this.#signal = getAbortSignal();
+    this.#signal = AbortSignal.any([getAbortSignal(), sessionRequest().signal]);
     this.items = [];
     this.cursor = undefined;
     this.loading = false;

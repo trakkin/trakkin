@@ -10,6 +10,7 @@ import {
   inspectConnection,
   removeProvider,
 } from "$/lib/api/generated/client";
+import { clearSession, setSession } from "$/lib/state/session";
 
 test("generated URLs encode each path segment and preserve query values", () => {
   assert.equal(getUpdateMappingSourceUrl("personal/source"), "/api/v1/mappings/sources/personal%2Fsource");
@@ -129,6 +130,29 @@ test("malformed structured errors use the status fallback", async (context) => {
   assert.equal(getErrorMessage(new Error("Network unavailable"), "Unavailable"), "Network unavailable");
   assert.equal(getErrorMessage(new Error(""), "Unavailable"), "Unavailable");
   assert.equal(getErrorMessage("Network unavailable", "Unavailable"), "Unavailable");
+});
+
+test("a session change cancels a response still decoding its JSON body", async (context) => {
+  context.after(clearSession);
+  const decoding = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  const response = Response.json({ stale: true });
+  context.mock.method(response, "json", async () => {
+    decoding.resolve();
+    await gate.promise;
+    return { stale: true };
+  });
+  context.mock.method(globalThis, "fetch", async () => response);
+  const pending = generatedFetch("/api/v1/connections");
+  await decoding.promise;
+  setSession({
+    user: { id: "11111111-1111-4111-8111-111111111111", name: "Reader" },
+    setupRequired: false,
+    authenticationDisabled: false,
+    canDisableAuthentication: false,
+  });
+  gate.resolve();
+  await assert.rejects(pending, { name: "AbortError" });
 });
 
 test("a caller can cancel a generated command after fetch starts", async (context) => {

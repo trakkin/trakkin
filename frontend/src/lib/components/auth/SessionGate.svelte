@@ -1,0 +1,71 @@
+<script lang="ts">
+import { getErrorMessage } from "$/lib/api/client";
+import { getSession } from "$/lib/api/generated/client";
+import { latestRequest } from "$/lib/api/latest-request";
+import FirstRun from "$/lib/components/auth/FirstRun.svelte";
+import SignIn from "$/lib/components/auth/SignIn.svelte";
+import { session, setSession } from "$/lib/state/session";
+import { LoadingState, UnavailableState } from "@trakkin/svelte";
+import { onMount, type Snippet } from "svelte";
+
+type Props = { children: Snippet };
+
+let { children }: Props = $props();
+let error = $state("");
+const checks = latestRequest();
+
+async function refresh() {
+  const signal = checks.start();
+  error = "";
+  try {
+    const value = await getSession({ signal });
+    if (!signal.aborted) setSession(value);
+  } catch (cause) {
+    if (!signal.aborted) error = getErrorMessage(cause, "Could not check your session.");
+  }
+}
+
+function recheck() {
+  setSession(undefined);
+  void refresh();
+}
+
+onMount(() => {
+  void refresh();
+  return checks.cancel;
+});
+</script>
+
+<svelte:window
+  onpageshow={(event) => {
+    if (event.persisted) recheck();
+  }}
+/>
+
+{#if $session?.user}
+  {#key $session.user.id}
+    {@render children()}
+  {/key}
+{:else}
+  <main class="app-canvas grid h-dvh place-items-center overflow-auto p-3 sm:p-5">
+    {#if error}
+      <UnavailableState
+        title="Session unavailable"
+        message={error}
+        retry={refresh}
+      />
+    {:else if !$session}
+      <LoadingState
+        inline
+        label="Checking session&hellip;"
+      />
+    {:else if $session.setupRequired}
+      <FirstRun
+        canDisableAuthentication={$session.canDisableAuthentication}
+        oncomplete={refresh}
+      />
+    {:else}
+      <SignIn />
+    {/if}
+  </main>
+{/if}

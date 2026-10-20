@@ -9,6 +9,7 @@ import {
   listProviderSources,
 } from "$/lib/api/generated/client";
 import { type ProviderChoice, providerChoices } from "$/lib/presentation/providers";
+import { sessionRequest } from "$/lib/state/session";
 import { providerReleaseWorkflow } from "$/routes/integrations/providers/provider-release-workflow.svelte";
 import ProviderReleaseReview from "$/routes/integrations/providers/ProviderReleaseReview.svelte";
 import ReleasePolicy from "$/routes/integrations/providers/ReleasePolicy.svelte";
@@ -34,7 +35,8 @@ let name = $state("");
 let busy = $state(false);
 let error = $state("");
 const controller = new AbortController();
-const { signal } = controller;
+const requestScope = sessionRequest();
+const signal = AbortSignal.any([controller.signal, requestScope.signal]);
 let repositories = $state<ProviderSourceResponse[]>([]);
 let installed = $state<ProviderResponse[]>([]);
 const release = providerReleaseWorkflow(

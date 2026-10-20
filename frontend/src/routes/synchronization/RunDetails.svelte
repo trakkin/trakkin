@@ -6,6 +6,7 @@ import { abortableDelay } from "$/lib/api/polling";
 import type { SourceDirectory } from "$/lib/api/source-directory";
 import { countLabel, sentenceLabel } from "$/lib/presentation/format";
 import { strategies } from "$/lib/presentation/policy";
+import { sessionRequest } from "$/lib/state/session";
 import FindingsPanel from "$/routes/synchronization/FindingsPanel.svelte";
 import RunChange from "$/routes/synchronization/RunChange.svelte";
 import { CheckCheck, GitCompare, ListFilter } from "@lucide/svelte";
@@ -61,7 +62,7 @@ function changeSection(value: string) {
 }
 
 async function loadWrites(refresh = false) {
-  const signal = pages.start();
+  const signal = pages.start(sessionRequest().signal);
   let cursor = refresh ? detail.nextWriteCursor : next;
   const loaded = refresh ? [] : [...(extra?.writes ?? [])];
   const target = refresh ? (extra?.writes.length ?? 0) : loaded.length + 1;
@@ -99,7 +100,7 @@ $effect(() => {
   if (!active || busy) return;
   const { id, status } = detail.run;
   const request = new AbortController();
-  const signal = request.signal;
+  const signal = AbortSignal.any([request.signal, sessionRequest().signal]);
   void (async () => {
     try {
       await abortableDelay(700, signal);
@@ -114,7 +115,7 @@ $effect(() => {
 
 async function perform(action: (signal: AbortSignal) => Promise<Api.RunDetail>) {
   if (busy) return;
-  const signal = commands.start();
+  const signal = commands.start(sessionRequest().signal);
   busy = true;
   error = "";
   try {

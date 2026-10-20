@@ -12,6 +12,7 @@ import {
   selections,
 } from "$/lib/presentation/policy";
 import { cronFieldCountError } from "$/lib/presentation/policy-schedule";
+import { sessionRequest } from "$/lib/state/session";
 import PolicyData from "$/routes/synchronization/PolicyData.svelte";
 import PolicyRoute from "$/routes/synchronization/PolicyRoute.svelte";
 import PolicySchedule from "$/routes/synchronization/PolicySchedule.svelte";
@@ -122,7 +123,7 @@ $effect(() => {
   void revision;
   const cached = untrack(() => new Set(ids.filter((id) => profiles[id] !== undefined)));
   const request = new AbortController();
-  const signal = request.signal;
+  const signal = AbortSignal.any([request.signal, sessionRequest().signal]);
   for (const id of ids.filter((id) => !cached.has(id))) {
     void profile(id, { signal })
       .then((result) => {
