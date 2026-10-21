@@ -1,23 +1,33 @@
 <script lang="ts">
 import { getErrorMessage } from "$/lib/api/client";
-import { setupPassword, setupWithoutAuthentication, verifySetup, type Credentials } from "$/lib/api/generated/client";
+import {
+  setupOidc,
+  setupPassword,
+  setupWithoutAuthentication,
+  verifySetup,
+  type Credentials,
+} from "$/lib/api/generated/client";
 import AuthPanel from "$/lib/components/auth/AuthPanel.svelte";
+import OidcForm from "$/lib/components/auth/OidcForm.svelte";
 import PasswordForm from "$/lib/components/auth/PasswordForm.svelte";
-import { ArrowRight, LockOpen } from "@lucide/svelte";
+import { page } from "$app/state";
+import { ArrowRight, KeyRound, LockOpen } from "@lucide/svelte";
 import { AlertDialog, Button, Field, Notice, TextInput } from "@trakkin/svelte";
 
 type Props = {
+  managed: boolean;
   canDisableAuthentication: boolean;
   oncomplete: () => Promise<void>;
 };
 
-let { canDisableAuthentication, oncomplete }: Props = $props();
+let { managed, canDisableAuthentication, oncomplete }: Props = $props();
 let confirming = $state(false);
 let disableError = $state("");
-let step = $state<"code" | "password">("code");
+let step = $state<"code" | "password" | "oidc">("code");
 let code = $state("");
 let busy = $state(false);
 let error = $state("");
+const failed = $derived(page.url.searchParams.get("signin") === "failed");
 
 async function verify(event: SubmitEvent) {
   event.preventDefault();
@@ -60,7 +70,11 @@ async function create(credentials: Credentials) {
 
 <AuthPanel
   step={step === "code" ? 1 : 2}
-  title={step === "code" ? "Welcome to Trakkin" : "Create your administrator account"}
+  title={step === "code"
+    ? "Welcome to Trakkin"
+    : step === "password"
+      ? "Create your administrator account"
+      : "Set up OpenID Connect"}
 >
   {#if step === "code"}
     <p class="text-label leading-relaxed text-text-muted">Enter the setup code from your terminal.</p>
@@ -81,7 +95,9 @@ async function create(credentials: Credentials) {
             disabled={busy}
           /></Field
         >
-        {#if error}<Notice>{error}</Notice>{/if}
+        {#if error}<Notice>{error}</Notice>{:else if failed}<Notice
+            >Sign-in failed. Enter your setup code to try again.</Notice
+          >{/if}
         <Button
           type="submit"
           class="w-full"
@@ -95,15 +111,22 @@ async function create(credentials: Credentials) {
         >
       </form>
     {/if}
-  {:else}
+  {:else if step === "password"}
     <PasswordForm
       label="Create account"
       onsave={create}
       onback={() => (step = "code")}
       bind:busy
     />
-    {#if canDisableAuthentication}
-      <div class="border-t border-border-subtle pt-4">
+    <div class="border-t border-border-subtle pt-4">
+      <Button
+        variant="ghost"
+        class="w-full"
+        icon={KeyRound}
+        disabled={busy}
+        onclick={() => (step = "oidc")}>Use OpenID Connect instead</Button
+      >
+      {#if canDisableAuthentication}
         <Button
           variant="ghost"
           class="w-full"
@@ -128,7 +151,13 @@ async function create(credentials: Credentials) {
             >
           </AlertDialog.Confirm>
         </AlertDialog.Root>
-      </div>
-    {/if}
+      {/if}
+    </div>
+  {:else}
+    <OidcForm
+      {managed}
+      onconnect={(client) => setupOidc({ code, client: managed ? undefined : client })}
+      onback={() => (step = "password")}
+    />
   {/if}
 </AuthPanel>

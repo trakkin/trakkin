@@ -14,7 +14,7 @@ test("sign-in gates the application and expiry clears private views", async ({ p
         authenticationDisabled: false,
         canDisableAuthentication: false,
         password: true,
-        oidc: false,
+        oidc: true,
       });
     if (path === "/api/v1/auth/login") {
       expect(request.method()).toBe("POST");
@@ -33,6 +33,7 @@ test("sign-in gates the application and expiry clears private views", async ({ p
   await page.goto("/integrations/connections");
   const signIn = page.getByRole("button", { name: "Sign in", exact: true });
   const password = page.getByLabel("Password");
+  await expect(page.getByRole("button", { name: "Sign in with OpenID Connect" })).toBeVisible();
   await page.getByLabel("Username").fill("Alex");
   await password.fill("bad password");
   await signIn.click();

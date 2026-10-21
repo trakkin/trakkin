@@ -41,7 +41,13 @@ test("first run presents one decision at a time and opens the workspace", async 
   await next.click();
   await expect(page.getByLabel("Username")).toBeFocused();
   await expect(page.getByRole("button", { name: "Continue without sign-in" })).toHaveCount(0);
+  await expect(page.getByLabel("Issuer URL")).toHaveCount(0);
+  await page.getByRole("button", { name: "Use OpenID Connect instead" }).click();
+  await expect(page.getByLabel("Issuer URL")).toBeVisible();
+  await expect(page.getByText(`${new URL(page.url()).origin}/api/v1/auth/oidc/callback`)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy callback URL" })).toBeVisible();
   await expectNoHorizontalOverflow(page);
+  await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.getByLabel("Username").fill("Alex");
   await page.getByLabel("Password", { exact: true }).fill("my test password");
   await page.getByLabel("Confirm password").fill("different password");

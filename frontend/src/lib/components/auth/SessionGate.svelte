@@ -61,11 +61,12 @@ onMount(() => {
       />
     {:else if $session.setupRequired}
       <FirstRun
+        managed={$session.oidc}
         canDisableAuthentication={$session.canDisableAuthentication}
         oncomplete={refresh}
       />
     {:else}
-      <SignIn />
+      <SignIn methods={$session} />
     {/if}
   </main>
 {/if}
