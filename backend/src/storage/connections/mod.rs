@@ -8,6 +8,7 @@ mod snapshot;
 mod sources;
 
 pub use error::ConnectionPersistenceError;
+pub(crate) use secrets::{decrypt_secret, encrypt_secret};
 
 use serde_json::Value;
 use sqlx::{FromRow, PgPool, Postgres, Transaction};

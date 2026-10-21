@@ -11,24 +11,41 @@ pub(crate) struct User {
     pub name: String,
 }
 
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[schema(
+    description = "An OpenID Connect client registered for this Trakkin origin. Omit the secret for a public client."
+)]
+pub(crate) struct OidcClient {
+    pub issuer: String,
+    pub client_id: String,
+    pub client_secret: Option<String>,
+}
+
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-#[schema(
-    description = "The current account, if signed in, and whether Trakkin still needs to be set up."
-)]
+#[schema(description = "The current account, if signed in, and available sign-in methods.")]
 pub(crate) struct Session {
     user: Option<User>,
     setup_required: bool,
     authentication_disabled: bool,
     can_disable_authentication: bool,
+    password: bool,
+    oidc: bool,
 }
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-#[schema(description = "The username and password to sign in with.")]
+#[schema(description = "Credentials for a local Trakkin account.")]
 pub struct Credentials {
     pub username: String,
     pub password: String,
+}
+
+#[derive(Serialize, ToSchema)]
+#[schema(description = "The authorization URL for a single browser sign-in attempt.")]
+pub struct LoginRedirect {
+    pub url: String,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -46,11 +63,31 @@ pub struct SetupPassword {
     pub credentials: Credentials,
 }
 
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+#[schema(
+    description = "The setup code and an OpenID Connect client. Omit the client for a server-managed provider."
+)]
+pub struct SetupOidc {
+    pub code: String,
+    pub client: Option<OidcClient>,
+}
+
 impl From<auth::User> for User {
     fn from(source: auth::User) -> Self {
         Self {
             id: source.id,
             name: source.name,
+        }
+    }
+}
+
+impl From<OidcClient> for auth::OidcClient {
+    fn from(source: OidcClient) -> Self {
+        Self {
+            issuer: source.issuer,
+            client_id: source.client_id,
+            client_secret: source.client_secret,
         }
     }
 }
@@ -62,6 +99,8 @@ impl From<service::Session> for Session {
             setup_required: source.setup_required,
             authentication_disabled: source.authentication_disabled,
             can_disable_authentication: source.can_disable_authentication,
+            password: source.password,
+            oidc: source.oidc,
         }
     }
 }

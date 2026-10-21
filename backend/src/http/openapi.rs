@@ -43,8 +43,8 @@ use crate::{
 #[openapi(
     info(
         title = "Trakkin API",
-        description = "Sign in with a password and send the session cookie with subsequent requests. \
-            With authentication disabled, everyone has access and no \
+        description = "Sign in with a local password or OpenID Connect and send the session cookie \
+            with subsequent requests. With authentication disabled, everyone has access and no \
             cookie is required.\n\n\
             Trakkin rejects cross-site writes. Use the `X-Request-ID` response header to find a failed \
             request in the server log."
@@ -53,8 +53,10 @@ use crate::{
         auth::session,
         auth::login,
         auth::logout,
+        auth::start_oidc,
         setup::verify_setup,
         setup::setup_password,
+        setup::setup_oidc,
         setup::setup_without_authentication,
         connections::list_connections,
         connections::create_connection,

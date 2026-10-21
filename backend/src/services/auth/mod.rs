@@ -1,3 +1,4 @@
+mod oidc;
 mod password;
 
 use serde::Serialize;
@@ -7,15 +8,18 @@ use uuid::Uuid;
 
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
-    models::auth::User,
+    models::auth::{OidcSettings, User},
     storage::auth::AuthStore,
 };
+
+pub(crate) use oidc::{Authorization, FLOW_SECONDS, OIDC_CALLBACK};
 
 pub(crate) const SESSION_SECONDS: i64 = 24 * 60 * 60;
 
 #[derive(Default)]
 pub struct AuthConfig {
     pub policy: AuthPolicy,
+    pub provider: Option<OidcSettings>,
     pub admin: Option<InitialAdmin>,
 }
 
@@ -27,17 +31,19 @@ pub enum AuthPolicy {
     Disabled,
 }
 
-pub struct InitialAdmin {
-    pub username: String,
-    pub password: String,
+pub enum InitialAdmin {
+    Password { username: String, password: String },
+    Oidc { issuer: String, subject: String },
 }
 
 pub struct AuthService {
     store: AuthStore,
     policy: AuthPolicy,
     pub(crate) public_url: PublicUrl,
+    managed: Option<OidcSettings>,
     setup_digest: Option<[u8; 32]>,
     attempts: password::Attempts,
+    oidc: oidc::Oidc,
 }
 
 #[derive(Serialize)]
@@ -47,6 +53,8 @@ pub struct Session {
     pub(crate) setup_required: bool,
     pub(crate) authentication_disabled: bool,
     pub(crate) can_disable_authentication: bool,
+    pub(crate) password: bool,
+    pub(crate) oidc: bool,
 }
 
 fn denied(message: &str) -> ApplicationError {
@@ -99,8 +107,10 @@ impl AuthService {
             store,
             policy: config.policy,
             public_url,
+            managed: config.provider,
             setup_digest: None,
             attempts: password::Attempts::default(),
+            oidc: oidc::Oidc::new()?,
         };
         match enabled {
             Some(false) => warn_disabled(),
@@ -114,7 +124,15 @@ impl AuthService {
     }
 
     async fn bootstrap(&self, admin: InitialAdmin) -> Result<(), ApplicationError> {
-        match self.create_owner(&admin.username, admin.password).await {
+        let result = match admin {
+            InitialAdmin::Password { username, password } => {
+                self.create_owner(&username, password).await
+            }
+            InitialAdmin::Oidc { issuer, subject } => {
+                self.setup_external(&issuer, &subject, None).await
+            }
+        };
+        match result {
             Ok(_) => Ok(()),
             Err(error)
                 if error.code == ApplicationErrorCode::InvalidRequest
@@ -172,14 +190,18 @@ impl AuthService {
                 setup_required: false,
                 authentication_disabled: true,
                 can_disable_authentication: false,
+                password: false,
+                oidc: false,
             });
         }
-        let setup_required = self.store.authentication_enabled().await?.is_none();
+        let options = self.store.sign_in_options().await?;
         Ok(Session {
             user: self.session_user(token).await?,
-            setup_required,
+            setup_required: options.setup_required,
             authentication_disabled: false,
-            can_disable_authentication: setup_required && self.policy == AuthPolicy::Guided,
+            can_disable_authentication: options.setup_required && self.policy == AuthPolicy::Guided,
+            password: options.password,
+            oidc: self.managed.is_some() || options.oidc,
         })
     }
 

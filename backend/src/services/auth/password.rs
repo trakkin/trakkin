@@ -12,6 +12,7 @@ use super::{AuthService, invalid, username};
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::auth::OWNER_ID,
+    storage::auth::Login,
 };
 
 const MAX_PASSWORD_BYTES: usize = 1024;
@@ -95,7 +96,16 @@ impl AuthService {
     ) -> Result<Uuid, ApplicationError> {
         let name = username(name)?;
         let hash = hash_password(password).await?;
-        self.store.setup_owner(name, &hash).await?;
+        self.store
+            .setup_owner(
+                name,
+                Login::Password {
+                    username: &name.to_lowercase(),
+                    hash: &hash,
+                },
+                None,
+            )
+            .await?;
         Ok(OWNER_ID)
     }
 

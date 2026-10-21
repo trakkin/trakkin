@@ -7,8 +7,8 @@ use axum::{
 };
 
 use crate::http::{
-    auth::{issue, session_response},
-    dto::auth::{SetupCode, SetupPassword},
+    auth::{issue, oidc_response, origin, session_response},
+    dto::auth::{LoginRedirect, SetupCode, SetupOidc, SetupPassword},
     error::{ErrorResponse, HttpError, JsonBody},
     state::HttpState,
 };
@@ -17,6 +17,7 @@ pub(super) fn router() -> Router<HttpState> {
     Router::new()
         .route("/api/v1/auth/setup/verify", post(verify_setup))
         .route("/api/v1/auth/setup/password", post(setup_password))
+        .route("/api/v1/auth/setup/oidc", post(setup_oidc))
         .route(
             "/api/v1/auth/setup/without-authentication",
             post(setup_without_authentication),
@@ -67,6 +68,28 @@ pub(super) async fn setup_password(
         )
         .await?;
     Ok(session_response(issue(auth, &headers, id).await?))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/auth/setup/oidc",
+    tag = "authentication",
+    summary = "Set up an administrator with OpenID Connect",
+    description = "Only a successful provider callback creates the first account and activates the provider.",
+    request_body = SetupOidc,
+    responses(
+        (status = 200, description = "Open the authorization URL in the same browser.", body = LoginRedirect)
+    )
+)]
+pub(super) async fn setup_oidc(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    JsonBody(input): JsonBody<SetupOidc>,
+) -> Result<Response, HttpError> {
+    let auth = &state.application.auth;
+    let authorization = auth
+        .setup_oidc(&input.code, origin(&headers), input.client.map(Into::into))
+        .await?;
+    Ok(oidc_response(auth, authorization))
 }
 
 #[utoipa::path(

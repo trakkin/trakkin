@@ -203,7 +203,7 @@ ON CONFLICT (connection_id, setting_key) DO UPDATE SET
     Ok(())
 }
 
-fn encrypt_secret(
+pub(crate) fn encrypt_secret(
     master_key: &ConnectionMasterKey,
     connection_id: Uuid,
     setting_key: &str,
@@ -225,7 +225,7 @@ fn encrypt_secret(
     Ok((nonce.to_vec(), ciphertext))
 }
 
-fn decrypt_secret(
+pub(crate) fn decrypt_secret(
     master_key: &ConnectionMasterKey,
     connection_id: Uuid,
     setting_key: &str,

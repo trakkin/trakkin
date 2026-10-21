@@ -150,6 +150,8 @@ test("a session change cancels a response still decoding its JSON body", async (
     setupRequired: false,
     authenticationDisabled: false,
     canDisableAuthentication: false,
+    password: true,
+    oidc: false,
   });
   gate.resolve();
   await assert.rejects(pending, { name: "AbortError" });

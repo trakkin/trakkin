@@ -63,6 +63,10 @@ fn host_command(directory: &std::path::Path, address: &str) -> Command {
         .env("TRAKKIN_APP_INITIAL_ADMIN_PASSWORD", ADMIN_PASSWORD)
         .env("TRAKKIN_APP_INITIAL_ADMIN_USERNAME", "admin")
         .env("TRAKKIN_APP_PUBLIC_URL", format!("http://{address}"))
+        .env_remove("TRAKKIN_APP_INITIAL_ADMIN_OIDC_SUBJECT")
+        .env_remove("TRAKKIN_APP_OIDC_CLIENT_ID")
+        .env_remove("TRAKKIN_APP_OIDC_CLIENT_SECRET")
+        .env_remove("TRAKKIN_APP_OIDC_ISSUER")
         .env("TRAKKIN_APP_DATA_DIR", directory)
         .env(
             "TRAKKIN_APP_PROVIDER_RUNTIME_DIR",

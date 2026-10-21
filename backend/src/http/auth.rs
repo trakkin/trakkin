@@ -8,14 +8,15 @@ use axum::{
 };
 use uuid::Uuid;
 
-use super::error::HttpError;
+use super::{dto::auth::LoginRedirect, error::HttpError};
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::auth::User,
-    services::auth::{AuthService, SESSION_SECONDS},
+    services::auth::{AuthService, Authorization, FLOW_SECONDS, SESSION_SECONDS},
 };
 
 pub(super) const SESSION_COOKIE: &str = "trakkin_session";
+const FLOW_COOKIE: &str = "trakkin_oidc";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Access {
@@ -61,6 +62,14 @@ fn sign_in_required() -> HttpError {
 }
 
 pub(super) fn session_token(headers: &HeaderMap) -> Option<&str> {
+    cookie(headers, SESSION_COOKIE)
+}
+
+pub(super) fn flow_token(headers: &HeaderMap) -> Option<&str> {
+    cookie(headers, FLOW_COOKIE)
+}
+
+fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers
         .get_all(header::COOKIE)
         .iter()
@@ -68,14 +77,12 @@ pub(super) fn session_token(headers: &HeaderMap) -> Option<&str> {
         .flat_map(|value| value.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
         .find_map(|(key, value)| {
-            (key == SESSION_COOKIE
-                && value.len() == 64
-                && value.bytes().all(|b| b.is_ascii_hexdigit()))
-            .then_some(value)
+            (key == name && value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()))
+                .then_some(value)
         })
 }
 
-fn session_cookie(auth: &AuthService, token: &str, seconds: i64) -> HeaderValue {
+fn set_cookie(auth: &AuthService, name: &str, token: &str, seconds: i64) -> HeaderValue {
     let path = match auth.public_url.prefix() {
         "" => "/",
         prefix => prefix,
@@ -86,9 +93,31 @@ fn session_cookie(auth: &AuthService, token: &str, seconds: i64) -> HeaderValue 
         ""
     };
     HeaderValue::from_str(&format!(
-        "{SESSION_COOKIE}={token}; Path={path}; HttpOnly; SameSite=Lax; Max-Age={seconds}{secure}"
+        "{name}={token}; Path={path}; HttpOnly; SameSite=Lax; Max-Age={seconds}{secure}"
     ))
     .expect("hexadecimal cookie value")
+}
+
+pub(super) fn flow_cookie(auth: &AuthService, binding: &str) -> HeaderValue {
+    let seconds = if binding.is_empty() { 0 } else { FLOW_SECONDS };
+    set_cookie(auth, FLOW_COOKIE, binding, i64::from(seconds))
+}
+
+pub(super) fn oidc_response(auth: &AuthService, authorization: Authorization) -> Response {
+    (
+        [(
+            header::SET_COOKIE,
+            flow_cookie(auth, &authorization.binding),
+        )],
+        axum::Json(LoginRedirect {
+            url: authorization.url,
+        }),
+    )
+        .into_response()
+}
+
+pub(super) fn origin(headers: &HeaderMap) -> Option<&str> {
+    headers.get(header::ORIGIN)?.to_str().ok()
 }
 
 pub(super) async fn issue(
@@ -97,7 +126,7 @@ pub(super) async fn issue(
     user: Uuid,
 ) -> Result<HeaderValue, HttpError> {
     let token = auth.start_session(session_token(headers), user).await?;
-    Ok(session_cookie(auth, &token, SESSION_SECONDS))
+    Ok(set_cookie(auth, SESSION_COOKIE, &token, SESSION_SECONDS))
 }
 
 pub(super) fn session_response(cookie: HeaderValue) -> Response {
@@ -105,5 +134,5 @@ pub(super) fn session_response(cookie: HeaderValue) -> Response {
 }
 
 pub(super) fn clear_session(auth: &AuthService) -> Response {
-    session_response(session_cookie(auth, "", 0))
+    session_response(set_cookie(auth, SESSION_COOKIE, "", 0))
 }

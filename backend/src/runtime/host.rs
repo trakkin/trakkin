@@ -132,9 +132,13 @@ impl Host {
         public_url: PublicUrl,
     ) -> Result<HostRuntime, HostError> {
         let pool = self.database.pool();
-        let auth = AuthService::start(AuthStore::new(pool.clone()), auth, public_url.clone())
-            .await
-            .map_err(HostError::Authentication)?;
+        let auth = AuthService::start(
+            AuthStore::new(pool.clone(), connection_master_key.clone()),
+            auth,
+            public_url.clone(),
+        )
+        .await
+        .map_err(HostError::Authentication)?;
         let mappings = Arc::new(
             MappingStore::open(pool.clone(), &data_directory.join("mapping-repositories"))
                 .await

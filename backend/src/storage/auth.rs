@@ -2,17 +2,58 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
+use super::connections::{ConnectionMasterKey, decrypt_secret, encrypt_secret};
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
-    models::auth::{OWNER_ID, User},
+    models::auth::{OWNER_ID, OidcSettings, User},
 };
+
+const OIDC_KEY: &str = "trakkin:oidc";
+
+pub(crate) enum Login<'a> {
+    Password { username: &'a str, hash: &'a str },
+    External { provider: &'a str, subject: &'a str },
+}
+
+#[derive(sqlx::FromRow)]
+pub(crate) struct SignInOptions {
+    pub setup_required: bool,
+    pub password: bool,
+    pub oidc: bool,
+}
 
 pub(crate) struct AuthStore {
     pool: PgPool,
+    master_key: ConnectionMasterKey,
+}
+
+impl Login<'_> {
+    async fn insert(&self, tx: &mut PgConnection, id: Uuid) -> Result<bool, ApplicationError> {
+        let (provider, subject, hash) = match *self {
+            Self::Password { username, hash } => ("password", username, Some(hash)),
+            Self::External { provider, subject } => (provider, subject, None),
+        };
+        let result = sqlx::query(
+            "INSERT INTO login_identities (provider, subject, password_hash, user_id)
+VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+        )
+        .bind(provider)
+        .bind(subject)
+        .bind(hash)
+        .bind(id)
+        .execute(tx)
+        .await
+        .map_err(unavailable)?;
+        Ok(result.rows_affected() == 1)
+    }
 }
 
 fn invalid(message: &str) -> ApplicationError {
     ApplicationError::new(ApplicationErrorCode::InvalidRequest, message)
+}
+
+fn settings_error() -> ApplicationError {
+    ApplicationError::internal("Sign-in settings are unavailable")
 }
 
 fn unavailable(error: sqlx::Error) -> ApplicationError {
@@ -38,8 +79,8 @@ ON CONFLICT DO NOTHING",
 }
 
 impl AuthStore {
-    pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub fn new(pool: PgPool, master_key: ConnectionMasterKey) -> Self {
+        Self { pool, master_key }
     }
 
     pub async fn authentication_enabled(&self) -> Result<Option<bool>, ApplicationError> {
@@ -70,24 +111,106 @@ impl AuthStore {
         Ok(())
     }
 
-    pub async fn password(&self, name: &str) -> Result<Option<(Uuid, String)>, ApplicationError> {
-        sqlx::query_as("SELECT id, password_hash FROM app_users WHERE lower(name) = lower($1)")
-            .bind(name)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(unavailable)
+    pub async fn oidc(&self) -> Result<Option<OidcSettings>, ApplicationError> {
+        let Some((id, nonce, ciphertext)) = sqlx::query_as::<_, (Uuid, Vec<u8>, Vec<u8>)>(
+            "SELECT id, nonce, ciphertext FROM login_oidc",
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(unavailable)?
+        else {
+            return Ok(None);
+        };
+        let data = decrypt_secret(&self.master_key, id, OIDC_KEY, &nonce, &ciphertext)
+            .map_err(|_| settings_error())?;
+        serde_json::from_slice(&data)
+            .map(Some)
+            .map_err(|_| settings_error())
     }
 
-    pub async fn setup_owner(&self, name: &str, hash: &str) -> Result<(), ApplicationError> {
+    async fn save_oidc(
+        &self,
+        tx: &mut PgConnection,
+        settings: &OidcSettings,
+    ) -> Result<(), ApplicationError> {
+        let id = crate::random_uuid()?;
+        let data = serde_json::to_vec(settings).map_err(|_| settings_error())?;
+        let (nonce, ciphertext) =
+            encrypt_secret(&self.master_key, id, OIDC_KEY, &data).map_err(|_| settings_error())?;
+        sqlx::query("INSERT INTO login_oidc (id, nonce, ciphertext) VALUES ($1, $2, $3)")
+            .bind(id)
+            .bind(nonce)
+            .bind(ciphertext)
+            .execute(tx)
+            .await
+            .map_err(unavailable)?;
+        Ok(())
+    }
+
+    pub async fn sign_in_options(&self) -> Result<SignInOptions, ApplicationError> {
+        sqlx::query_as(
+            "
+SELECT
+    NOT EXISTS (SELECT 1 FROM login_setup) AS setup_required,
+    EXISTS(
+        SELECT 1 FROM login_identities WHERE provider = 'password'
+    ) AS password,
+    EXISTS(SELECT 1 FROM login_oidc) AS oidc",
+        )
+        .fetch_one(&self.pool)
+        .await
+        .map_err(unavailable)
+    }
+
+    pub async fn password(
+        &self,
+        username: &str,
+    ) -> Result<Option<(Uuid, String)>, ApplicationError> {
+        sqlx::query_as(
+            "SELECT user_id, password_hash FROM login_identities
+WHERE provider = 'password' AND subject = $1",
+        )
+        .bind(username)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(unavailable)
+    }
+
+    pub async fn identity(
+        &self,
+        provider: &str,
+        subject: &str,
+    ) -> Result<Option<Uuid>, ApplicationError> {
+        sqlx::query_scalar(
+            "SELECT user_id FROM login_identities WHERE provider = $1 AND subject = $2",
+        )
+        .bind(provider)
+        .bind(subject)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(unavailable)
+    }
+
+    pub async fn setup_owner(
+        &self,
+        name: &str,
+        login: Login<'_>,
+        settings: Option<&OidcSettings>,
+    ) -> Result<(), ApplicationError> {
         let mut tx = self.pool.begin().await.map_err(unavailable)?;
         complete_setup(&mut tx, true).await?;
-        sqlx::query("INSERT INTO app_users (id, name, password_hash) VALUES ($1, $2, $3)")
+        sqlx::query("INSERT INTO app_users (id, name) VALUES ($1, $2)")
             .bind(OWNER_ID)
             .bind(name)
-            .bind(hash)
             .execute(&mut *tx)
             .await
             .map_err(unavailable)?;
+        if !login.insert(&mut tx, OWNER_ID).await? {
+            return Err(invalid("This sign-in identity is already in use"));
+        }
+        if let Some(settings) = settings {
+            self.save_oidc(&mut tx, settings).await?;
+        }
         tx.commit().await.map_err(unavailable)
     }
 

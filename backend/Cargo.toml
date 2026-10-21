@@ -72,6 +72,7 @@ goblin = { version = "0.10.7", default-features = false, features = ["elf32", "e
 hex = "0.4.3"
 num-rational = { version = "0.4.2", features = ["num-bigint"] }
 oci-client = { version = "0.18.0", default-features = false, features = ["rustls-tls"] }
+openidconnect = { version = "4.0.1", default-features = false }
 postgresql_archive = { version = "0.21.0", default-features = false, optional = true, features = [
   "theseus",
   "tls-rustls-ring",

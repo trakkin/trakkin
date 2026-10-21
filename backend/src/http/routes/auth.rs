@@ -1,16 +1,37 @@
-use axum::{Json, Router, extract::State, http::HeaderMap, response::Response, routing::post};
-
-use crate::http::{
-    auth::{clear_session, issue, session_response, session_token},
-    dto::auth::{Credentials, Session},
-    error::{ErrorResponse, HttpError, JsonBody},
-    state::HttpState,
+use axum::{
+    Json, Router,
+    extract::State,
+    http::{HeaderMap, HeaderValue, header},
+    response::{IntoResponse, Redirect, Response},
+    routing::{get, post},
 };
+use serde::Deserialize;
+
+use crate::{
+    http::{
+        auth::{
+            clear_session, flow_cookie, flow_token, issue, oidc_response, session_response,
+            session_token,
+        },
+        dto::auth::{Credentials, LoginRedirect, Session},
+        error::{ApiQuery, ErrorResponse, HttpError, JsonBody},
+        state::HttpState,
+    },
+    services::auth::{AuthService, OIDC_CALLBACK},
+};
+
+#[derive(Deserialize)]
+struct Callback {
+    state: Option<String>,
+    code: Option<String>,
+}
 
 pub(super) fn router() -> Router<HttpState> {
     Router::new()
         .route("/api/v1/auth/login", post(login))
         .route("/api/v1/auth/logout", post(logout))
+        .route("/api/v1/auth/oidc", post(start_oidc))
+        .route(OIDC_CALLBACK, get(callback))
 }
 
 #[utoipa::path(
@@ -21,7 +42,7 @@ pub(super) fn router() -> Router<HttpState> {
     description = "Returns a null user when sign-in is required. With authentication disabled, \
         no cookie is needed.",
     responses(
-        (status = 200, description = "The current account and setup state.", body = Session)
+        (status = 200, description = "Sign-in options and current account.", body = Session)
     )
 )]
 pub(super) async fn session(
@@ -76,4 +97,49 @@ pub(super) async fn logout(
     let auth = &state.application.auth;
     auth.logout(session_token(&headers)).await?;
     Ok(clear_session(auth))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/auth/oidc",
+    tag = "authentication",
+    summary = "Start OpenID Connect sign-in",
+    description = "Open the URL in the same browser. The provider redirects to the instance base URL plus \
+        /api/v1/auth/oidc/callback.",
+    responses(
+        (status = 200, description = "The authorization URL.", body = LoginRedirect)
+    )
+)]
+pub(super) async fn start_oidc(State(state): State<HttpState>) -> Result<Response, HttpError> {
+    let auth = &state.application.auth;
+    Ok(oidc_response(auth, auth.start_oidc().await?))
+}
+
+async fn callback(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    ApiQuery(query): ApiQuery<Callback>,
+) -> Response {
+    let auth = &state.application.auth;
+    let mut response = match finish_oidc(auth, &headers, query).await {
+        Some(response) => response,
+        None => Redirect::to(&auth.public_url.path("/catalog?signin=failed")).into_response(),
+    };
+    response
+        .headers_mut()
+        .append(header::SET_COOKIE, flow_cookie(auth, ""));
+    response.headers_mut().insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    response
+}
+
+async fn finish_oidc(auth: &AuthService, headers: &HeaderMap, query: Callback) -> Option<Response> {
+    let user = auth
+        .finish_oidc(flow_token(headers)?, &query.state?, query.code?)
+        .await
+        .ok()?;
+    let cookie = issue(auth, headers, user).await.ok()?;
+    let redirect = Redirect::to(&auth.public_url.path("/"));
+    Some(([(header::SET_COOKIE, cookie)], redirect).into_response())
 }

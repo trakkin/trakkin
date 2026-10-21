@@ -13,6 +13,7 @@ use thiserror::Error;
 use trakkin_web::PublicUrl;
 
 use crate::{
+    models::auth::OidcSettings,
     services::auth::{AuthConfig, AuthPolicy, InitialAdmin},
     storage::connections::ConnectionMasterKey,
 };
@@ -38,8 +39,18 @@ pub(super) enum RuntimeDirectory {
 pub(super) enum ConfigurationError {
     #[error("TRAKKIN_APP_PUBLIC_URL must be an HTTP or HTTPS URL with an optional path prefix")]
     PublicUrl,
+    #[error("OpenID Connect requires a public URL. Set TRAKKIN_APP_PUBLIC_URL.")]
+    PublicUrlRequired,
+    #[error(
+        "OpenID Connect requires a valid TRAKKIN_APP_OIDC_ISSUER and TRAKKIN_APP_OIDC_CLIENT_ID"
+    )]
+    Authentication,
     #[error("TRAKKIN_APP_AUTH_ENABLED must be true or false")]
     AuthEnabled,
+    #[error(
+        "Set either TRAKKIN_APP_INITIAL_ADMIN_PASSWORD or TRAKKIN_APP_INITIAL_ADMIN_OIDC_SUBJECT (at most 255 bytes), not both"
+    )]
+    InitialAdmin,
     #[error("{0} must be set to a valid nonempty value or unset")]
     InvalidSetting(&'static str),
     #[error("TRAKKIN_APP_BIND is not a valid socket address: {0}")]
@@ -95,20 +106,48 @@ fn authentication() -> Result<AuthConfig, ConfigurationError> {
             ..Default::default()
         });
     }
-    let admin = match optional_setting("TRAKKIN_APP_INITIAL_ADMIN_PASSWORD")? {
-        Some(password) => Some(InitialAdmin {
+    let provider = match (
+        optional_setting("TRAKKIN_APP_OIDC_ISSUER")?,
+        optional_setting("TRAKKIN_APP_OIDC_CLIENT_ID")?,
+        optional_setting("TRAKKIN_APP_OIDC_CLIENT_SECRET")?,
+    ) {
+        (None, None, None) => None,
+        (Some(issuer), Some(client_id), secret) => Some(
+            OidcSettings::new(None, issuer, client_id, secret)
+                .ok_or(ConfigurationError::Authentication)?,
+        ),
+        _ => return Err(ConfigurationError::Authentication),
+    };
+    let admin = match (
+        optional_setting("TRAKKIN_APP_INITIAL_ADMIN_PASSWORD")?,
+        optional_setting("TRAKKIN_APP_INITIAL_ADMIN_OIDC_SUBJECT")?,
+    ) {
+        (None, None) => None,
+        (Some(password), None) => Some(InitialAdmin::Password {
             username: optional_setting("TRAKKIN_APP_INITIAL_ADMIN_USERNAME")?
                 .unwrap_or_else(|| "admin".into()),
             password,
         }),
-        None => None,
+        (None, Some(subject)) if subject.len() <= 255 => Some(InitialAdmin::Oidc {
+            issuer: provider
+                .as_ref()
+                .ok_or(ConfigurationError::Authentication)?
+                .issuer
+                .clone(),
+            subject,
+        }),
+        _ => return Err(ConfigurationError::InitialAdmin),
     };
-    let policy = if enabled == Some(true) || admin.is_some() {
+    let policy = if enabled == Some(true) || admin.is_some() || provider.is_some() {
         AuthPolicy::Required
     } else {
         AuthPolicy::Guided
     };
-    Ok(AuthConfig { policy, admin })
+    Ok(AuthConfig {
+        policy,
+        provider,
+        admin,
+    })
 }
 
 impl Configuration {
@@ -118,6 +157,9 @@ impl Configuration {
             .map(|value| PublicUrl::parse(&value).ok_or(ConfigurationError::PublicUrl))
             .transpose()?
             .unwrap_or_default();
+        if auth.provider.is_some() && public_url.configured().is_none() {
+            return Err(ConfigurationError::PublicUrlRequired);
+        }
         let bind_address = optional_setting("TRAKKIN_APP_BIND")?
             .map(|address| address.parse().map_err(ConfigurationError::BindAddress))
             .transpose()?
