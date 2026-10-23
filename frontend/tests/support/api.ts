@@ -82,6 +82,7 @@ export async function fallback(route: Route) {
   const request = route.request();
   const url = new URL(request.url());
   if (request.method() !== "GET") throw new Error(`Unexpected mutation: ${request.method()} ${url.pathname}`);
+  if (url.pathname === "/api/v1/admin/audit") return json(route, []);
   if (url.pathname === "/api/v1/auth/session")
     return json(route, {
       user: administrator,

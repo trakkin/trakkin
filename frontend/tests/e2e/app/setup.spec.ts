@@ -119,6 +119,8 @@ test("people without administrator access can't open administration", async ({ p
       });
     return fallback(route);
   });
-  await page.goto("/admin/users");
-  await expect(page.getByText("Only administrators can open this page.")).toBeVisible();
+  for (const path of ["/admin", "/admin/users", "/admin/audit"]) {
+    await page.goto(path);
+    await expect(page.getByText("Only administrators can open this page.")).toBeVisible();
+  }
 });

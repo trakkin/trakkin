@@ -72,41 +72,57 @@ pub(super) fn router() -> Router<HttpState> {
     Router::new().route("/api/v1/providers", get(list_providers))
 }
 
-pub(super) fn administration() -> Router<HttpState> {
+pub(super) fn administration(audit: &super::audit::Audit) -> Router<HttpState> {
     Router::new()
         .route(
             "/api/v1/provider-sources",
-            get(list_provider_sources).post(trust_provider_source),
+            get(list_provider_sources)
+                .merge(audit.track("Trusted provider source", post(trust_provider_source))),
         )
         .route(
             "/api/v1/provider-sources/{source_id}",
-            delete(remove_provider_source),
+            audit.track("Removed provider source", delete(remove_provider_source)),
         )
         .route(
             "/api/v1/provider-sources/{source_id}/trust",
-            put(change_provider_source_trust),
+            audit.track(
+                "Changed provider source trust",
+                put(change_provider_source_trust),
+            ),
         )
         .route(
             "/api/v1/provider-sources/{source_id}/checks",
-            put(change_provider_source_checks),
+            audit.track(
+                "Changed provider source checks",
+                put(change_provider_source_checks),
+            ),
         )
         .route(
             "/api/v1/provider-sources/{source_id}/refresh",
-            post(refresh_provider_source),
+            audit.track("Refreshed provider source", post(refresh_provider_source)),
         )
         .route(
             "/api/v1/provider-sources/{source_id}/providers/{provider_id}/releases/{version}",
             get(inspect_provider_release),
         )
-        .route("/api/v1/providers", post(install_provider))
-        .route("/api/v1/providers/{provider_id}", delete(remove_provider))
+        .route(
+            "/api/v1/providers",
+            audit.track("Installed provider", post(install_provider)),
+        )
+        .route(
+            "/api/v1/providers/{provider_id}",
+            audit.track("Removed provider", delete(remove_provider)),
+        )
         .route(
             "/api/v1/providers/{provider_id}/update",
-            post(update_provider),
+            audit.track("Updated provider", post(update_provider)),
         )
         .route(
             "/api/v1/providers/{provider_id}/update-policy",
-            put(change_provider_update_policy),
+            audit.track(
+                "Changed provider update policy",
+                put(change_provider_update_policy),
+            ),
         )
         .route(
             "/api/v1/providers/{provider_id}/history",
@@ -114,7 +130,7 @@ pub(super) fn administration() -> Router<HttpState> {
         )
         .route(
             "/api/v1/providers/{provider_id}/rollback",
-            post(rollback_provider),
+            audit.track("Rolled back provider", post(rollback_provider)),
         )
 }
 

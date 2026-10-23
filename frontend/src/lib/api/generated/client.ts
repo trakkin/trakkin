@@ -1,5 +1,5 @@
-import { generatedEmptyFetch } from "../client.ts";
 import { generatedFetch } from "../client.ts";
+import { generatedEmptyFetch } from "../client.ts";
 import { generatedTextFetch } from "../client.ts";
 export interface Account {
   activeSessions: number;
@@ -100,6 +100,17 @@ export const AttemptAction = {
   check_again: "check_again",
   acknowledge: "acknowledge",
 } as const;
+
+export interface AuditEvent {
+  action: string;
+  actor: string;
+  id: number;
+  occurredAt: number;
+  requestId?: string | null;
+  resource: string;
+  status: number;
+  target?: string | null;
+}
 
 export interface Key {
   namespace: string;
@@ -1062,6 +1073,14 @@ export interface WritesPage {
   writes: WriteDetail[];
 }
 
+export type AuditHistoryParams = {
+  before?: number;
+  limit?: number;
+  search?: string;
+  resource?: string;
+  failed?: boolean;
+};
+
 export type QueryMappingsParams = {
   expectedFingerprint?: string;
   source?: string;
@@ -1099,6 +1118,30 @@ export type RunsParams = {
 
 export type RunWritesParams = {
   cursor?: string;
+};
+
+export const getAuditHistoryUrl = (params?: AuditHistoryParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/admin/audit?${stringifiedParams}` : `/api/v1/admin/audit`;
+};
+
+export const auditHistory = async (
+  params?: AuditHistoryParams,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<AuditEvent[]> => {
+  return generatedFetch<AuditEvent[]>(getAuditHistoryUrl(params), {
+    ...options,
+    method: "GET",
+  });
 };
 
 export const getLoginUrl = () => {

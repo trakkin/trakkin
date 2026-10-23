@@ -6,7 +6,10 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use super::connections::{ConnectionMasterKey, decrypt_secret, encrypt_secret};
+use super::{
+    audit,
+    connections::{ConnectionMasterKey, decrypt_secret, encrypt_secret},
+};
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::auth::{OWNER_ID, OidcSettings, User},
@@ -226,6 +229,7 @@ WHERE
         login: Login<'_>,
     ) -> Result<Option<Uuid>, ApplicationError> {
         let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        let external = matches!(login, Login::External { .. });
         let id = sqlx::query_scalar("INSERT INTO app_users (name) VALUES ($1) RETURNING id")
             .bind(name)
             .fetch_one(&mut *tx)
@@ -233,6 +237,11 @@ WHERE
             .map_err(unavailable)?;
         if !login.insert(&mut tx, id).await? {
             return Ok(None);
+        }
+        if external {
+            audit::record(&mut tx, "OpenID Connect", "Provisioned account", Some(name)).await?;
+        } else {
+            audit::owner(&mut tx, "Created account", Some(name)).await?;
         }
         tx.commit().await.map_err(unavailable)?;
         Ok(Some(id))

@@ -107,6 +107,7 @@ async fn administrators_manage_users_and_sessions_without_exposing_credentials()
     let admin = |request: RequestBuilder| request.header("cookie", owner);
     let users = format!("{api}/users");
     let list = || admin(client.get(&users));
+    let audit = format!("{api}/admin/audit");
     let sources = format!("{api}/provider-sources");
     let source = &json_response(admin(client.get(&sources))).await[0];
     assert_eq!(
@@ -163,10 +164,17 @@ async fn administrators_manage_users_and_sessions_without_exposing_credentials()
         .await,
         403
     );
-    assert_eq!(
-        status_code(client.get(&users).header("cookie", &member)).await,
-        403
-    );
+    for path in ["users", "admin/audit"] {
+        assert_eq!(
+            status_code(
+                client
+                    .get(format!("{api}/{path}"))
+                    .header("cookie", &member)
+            )
+            .await,
+            403
+        );
+    }
     let active = json_response(list()).await;
     assert!(active[1]["lastSignInAt"].is_number());
     assert_eq!(active[1]["activeSessions"], 1);
@@ -202,5 +210,25 @@ async fn administrators_manage_users_and_sessions_without_exposing_credentials()
     assert_eq!(status_code(admin(client.delete(&user))).await, 204);
     assert_eq!(json_response(list()).await.as_array().unwrap().len(), 1);
     assert_eq!(status_code(login("second password")).await, 401);
+    let events = json_response(admin(client.get(&audit))).await;
+    let recent = json_response(admin(client.get(format!("{audit}?limit=2")))).await;
+    assert_eq!(recent, json!([events[0], events[1]]));
+    assert_eq!(events[0]["action"], "Deleted account");
+    assert_eq!(events[0]["target"], "Alice");
+    assert_eq!(events[0]["actor"], "admin");
+    assert_eq!(events[0]["resource"], "Users");
+    assert_eq!(events[0]["status"], 204);
+    let request = events[0]["requestId"].as_str().unwrap();
+    let related = json_response(admin(client.get(format!("{audit}?search={request}")))).await;
+    assert_eq!(related, json!([events[0]]));
+    let failures = json_response(admin(
+        client.get(format!("{audit}?resource=Users&failed=true")),
+    ))
+    .await;
+    assert_eq!(failures[0]["status"], 400);
+    assert!(!events.to_string().contains("second password"));
+    assert!(!events.to_string().contains(&member));
+    let before = format!("{audit}?before={}", events[0]["id"]);
+    assert_eq!(json_response(admin(client.get(before))).await[0], events[1]);
     stop_host(host).await;
 }

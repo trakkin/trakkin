@@ -1,5 +1,16 @@
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
+CREATE TABLE administration_events (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    occurred_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT,
+    resource TEXT NOT NULL,
+    request_id UUID,
+    status INTEGER NOT NULL
+);
+
 CREATE TABLE app_users (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 120),

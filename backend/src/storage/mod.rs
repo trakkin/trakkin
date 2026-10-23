@@ -1,3 +1,4 @@
+pub(crate) mod audit;
 pub mod auth;
 pub mod catalog;
 pub mod connections;

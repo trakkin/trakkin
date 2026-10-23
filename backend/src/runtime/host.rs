@@ -20,6 +20,7 @@ use crate::{
         connections::{
             ConnectionCoordinator, ConnectionService, ConnectionStatus, discovery::DiscoveryWorker,
         },
+        instance::InstanceService,
         providers::{PostgresProviderRegistry, ProbedProviderRegistry},
     },
     storage::{
@@ -176,7 +177,7 @@ impl Host {
             crate::services::sync::SyncService::new(catalog.clone(), mappings.clone(), sync_store);
         let application = Application {
             auth: Arc::new(auth),
-            public_url,
+            instance: InstanceService::new(pool.clone(), public_url),
             sync: sync.clone(),
             catalog: catalog.clone(),
             discovery: Arc::new(self.discovery.clone()),

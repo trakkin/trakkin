@@ -2,6 +2,7 @@
 import { getErrorMessage } from "$/lib/api/client";
 import { deleteUser, listUsers, revokeSessions, setUserAccess, type Account } from "$/lib/api/generated/client";
 import { formatTimestamp } from "$/lib/presentation/format";
+import AdminFrame from "$/routes/admin/AdminFrame.svelte";
 import AccountEditor from "$/routes/admin/users/AccountEditor.svelte";
 import { Ellipsis, UserPlus } from "@lucide/svelte";
 import {
@@ -15,7 +16,6 @@ import {
   MetadataGrid,
   NoResults,
   Notice,
-  PageFrame,
   SearchToolbar,
   Select,
   Table,
@@ -132,10 +132,7 @@ async function confirm() {
 onMount(() => void load());
 </script>
 
-<PageFrame
-  title="Users"
-  refresh={{ label: "Refresh users", busy: loading, onclick: load }}
->
+<AdminFrame refresh={{ label: "Refresh users", busy: loading, onclick: load }}>
   {#if error}
     <UnavailableState
       title="Accounts unavailable"
@@ -245,7 +242,7 @@ onMount(() => void load());
       {/if}
     </div>
   {/if}
-</PageFrame>
+</AdminFrame>
 
 <Dialog.Root
   open={!!selected}

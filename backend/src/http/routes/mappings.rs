@@ -43,29 +43,52 @@ pub(super) fn router() -> Router<HttpState> {
         .route("/api/v1/mappings/sources", get(mapping_sources))
 }
 
-pub(super) fn administration() -> Router<HttpState> {
+pub(super) fn administration(audit: &super::audit::Audit) -> Router<HttpState> {
     Router::new()
-        .route("/api/v1/mappings", post(save_mapping))
-        .route("/api/v1/mappings/{claim_id}", delete(delete_mapping))
-        .route("/api/v1/mappings/{claim_id}/decision", post(decide_mapping))
-        .route("/api/v1/mappings/{claim_id}/revert", post(revert_mapping))
-        .route("/api/v1/mappings/sources", post(create_mapping_source))
-        .route("/api/v1/mappings/sources/order", put(order_mapping_sources))
+        .route(
+            "/api/v1/mappings",
+            audit.track("Saved mapping", post(save_mapping)),
+        )
+        .route(
+            "/api/v1/mappings/{claim_id}",
+            audit.track("Removed mapping", delete(delete_mapping)),
+        )
+        .route(
+            "/api/v1/mappings/{claim_id}/decision",
+            audit.track("Decided mapping", post(decide_mapping)),
+        )
+        .route(
+            "/api/v1/mappings/{claim_id}/revert",
+            audit.track("Reverted mapping", post(revert_mapping)),
+        )
+        .route(
+            "/api/v1/mappings/sources",
+            audit.track("Added mapping source", post(create_mapping_source)),
+        )
+        .route(
+            "/api/v1/mappings/sources/order",
+            audit.track("Reordered mapping sources", put(order_mapping_sources)),
+        )
         .route(
             "/api/v1/mappings/sources/local/export",
             get(export_local_mappings),
         )
         .route(
             "/api/v1/mappings/sources/{source_id}",
-            put(update_mapping_source).delete(delete_mapping_source),
+            audit
+                .track("Changed mapping source", put(update_mapping_source))
+                .merge(audit.track("Removed mapping source", delete(delete_mapping_source))),
         )
         .route(
             "/api/v1/mappings/sources/{source_id}/enabled",
-            post(set_mapping_source_enabled),
+            audit.track(
+                "Changed mapping source status",
+                post(set_mapping_source_enabled),
+            ),
         )
         .route(
             "/api/v1/mappings/sources/{source_id}/refresh",
-            post(refresh_mapping_source),
+            audit.track("Refreshed mapping source", post(refresh_mapping_source)),
         )
         .layer(DefaultBodyLimit::max(3 * 1024 * 1024))
 }

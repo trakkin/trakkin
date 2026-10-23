@@ -11,6 +11,6 @@ pub(in crate::http) struct HttpState {
 
 impl HttpState {
     pub(super) fn public_url(&self) -> &PublicUrl {
-        &self.application.public_url
+        &self.application.instance.public_url
     }
 }

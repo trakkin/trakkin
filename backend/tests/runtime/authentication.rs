@@ -333,7 +333,13 @@ VALUES ($1, 'key', $2, now())",
     wait_until_listening(&address).await;
     let client = Client::new();
     let api = format!("http://{address}/api/v1");
-    for path in ["connections", "mappings", "providers", "sync/runs"] {
+    for path in [
+        "connections",
+        "mappings",
+        "providers",
+        "admin/audit",
+        "sync/runs",
+    ] {
         let res = client
             .get(format!("{api}/{path}"))
             .header("x-trakkin-user", reader_id.to_string())
@@ -384,7 +390,7 @@ VALUES ($1, 'key', $2, now())",
         status_code(get("connections").header("x-trakkin-user", Uuid::new_v4().to_string())).await,
         401
     );
-    for path in ["users", "provider-sources"] {
+    for path in ["admin/audit", "users", "provider-sources"] {
         assert_eq!(status_code(get(path)).await, 403);
     }
     for path in ["users", "mappings", "providers", "provider-sources"] {

@@ -33,7 +33,9 @@ use crate::{
             value::ScalarValueDto,
         },
         error::{ErrorResponse, FieldProblemResponse, HttpError, RetryAfterResponse},
-        routes::{accounts, auth, connections, mappings, providers, setup, sources, sync},
+        routes::{
+            accounts, auth, connections, instance, mappings, providers, setup, sources, sync,
+        },
         state::HttpState,
     },
     storage::discovery::ConnectionDiscovery,
@@ -65,6 +67,7 @@ use crate::{
         accounts::reset_password,
         accounts::revoke_sessions,
         accounts::delete_user,
+        instance::audit_history,
         connections::list_connections,
         connections::create_connection,
         connections::rename_connection,
@@ -189,6 +192,7 @@ use crate::{
     )),
     tags(
         (name = "authentication", description = "Sign in, sign out and provision local accounts."),
+        (name = "settings", description = "Administrative actions apply to all workspaces."),
         (name = "providers", description = "Install and manage the programs Trakkin runs to communicate with external services."),
         (name = "connections", description = "A connection stores the settings and credentials a provider uses to discover libraries."),
         (name = "catalog", description = "Browse stored library items or request changes to a provider's tracking data."),
