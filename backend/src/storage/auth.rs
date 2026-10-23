@@ -199,7 +199,7 @@ WHERE provider = 'password' AND subject = $1",
     ) -> Result<(), ApplicationError> {
         let mut tx = self.pool.begin().await.map_err(unavailable)?;
         complete_setup(&mut tx, true).await?;
-        sqlx::query("INSERT INTO app_users (id, name) VALUES ($1, $2)")
+        sqlx::query("UPDATE app_users SET name = $2 WHERE id = $1")
             .bind(OWNER_ID)
             .bind(name)
             .execute(&mut *tx)
@@ -212,6 +212,24 @@ WHERE provider = 'password' AND subject = $1",
             self.save_oidc(&mut tx, settings).await?;
         }
         tx.commit().await.map_err(unavailable)
+    }
+
+    pub async fn create_user(
+        &self,
+        name: &str,
+        login: Login<'_>,
+    ) -> Result<Option<Uuid>, ApplicationError> {
+        let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        let id = sqlx::query_scalar("INSERT INTO app_users (name) VALUES ($1) RETURNING id")
+            .bind(name)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        if !login.insert(&mut tx, id).await? {
+            return Ok(None);
+        }
+        tx.commit().await.map_err(unavailable)?;
+        Ok(Some(id))
     }
 
     pub async fn start_session(
@@ -245,7 +263,7 @@ VALUES ($1, $2, current_timestamp + $3::BIGINT * INTERVAL '1 second')",
 
     pub async fn session(&self, token: &str) -> Result<Option<User>, ApplicationError> {
         sqlx::query_as(
-            "SELECT u.id, u.name
+            "SELECT u.id, u.name, u.admin
 FROM login_sessions AS s
 INNER JOIN app_users AS u ON s.user_id = u.id
 WHERE s.token_hash = $1 AND s.expires_at > current_timestamp",

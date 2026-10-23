@@ -8,23 +8,35 @@ async fn queuing_repair_does_not_hide_a_failed_scan() {
     let service = &harness.service;
     let store = &service.catalog.store;
     let saved = harness.save(policy(true)).await;
-    let scan = store.queue(SOURCE).await.unwrap();
+    let scan = store.queue(OWNER_ID, SOURCE).await.unwrap();
     store.claim().await.unwrap().unwrap();
     store.fail(scan.id, "fixture interrupted").await.unwrap();
-    let repair = store.queue(SOURCE).await.unwrap();
+    let repair = store.queue(OWNER_ID, SOURCE).await.unwrap();
     assert!(repair.last_complete_at.is_some());
-    let run = service.start(saved.id, false).await.unwrap();
+    let run = service.start(OWNER_ID, saved.id, false).await.unwrap();
     assert!(service.plan_next().await.unwrap());
     assert_eq!(
-        service.store.run(run.run.id).await.unwrap().run.status,
+        service
+            .store
+            .run(OWNER_ID, run.run.id)
+            .await
+            .unwrap()
+            .run
+            .status,
         RunStatus::Failed
     );
     assert!(!service.execute_next().await.unwrap());
     assert!(service.catalog.scan_next().await.unwrap());
-    let run = service.start(saved.id, false).await.unwrap();
+    let run = service.start(OWNER_ID, saved.id, false).await.unwrap();
     assert!(service.plan_next().await.unwrap());
     assert_eq!(
-        service.store.run(run.run.id).await.unwrap().run.status,
+        service
+            .store
+            .run(OWNER_ID, run.run.id)
+            .await
+            .unwrap()
+            .run
+            .status,
         RunStatus::Applying
     );
 }
@@ -58,7 +70,7 @@ async fn scheduling_observes_two_sources_committing_in_reverse_order() {
         .record(&target, &item("20", 3))
         .await
         .unwrap();
-    let pending = || service.store.policy(saved.id);
+    let pending = || service.store.policy(OWNER_ID, saved.id);
     service.store.schedule_source_changes().await.unwrap();
     assert!(pending().await.unwrap().next_run_at.is_some());
     clear().await.unwrap();
@@ -81,11 +93,17 @@ async fn stale_run_supersedes_only_unsent_work_and_replans_once_for_review() {
             .await
             .unwrap();
         let run = harness.plan(&saved, true).await;
-        let preview = service.store.run(run).await.unwrap();
+        let preview = service.store.run(OWNER_ID, run).await.unwrap();
         if approved {
             service
                 .store
-                .review(run, preview.run.review_token, None, ReviewDecision::Approve)
+                .review(
+                    OWNER_ID,
+                    run,
+                    preview.run.review_token,
+                    None,
+                    ReviewDecision::Approve,
+                )
                 .await
                 .unwrap();
             assert!(service.execute_next().await.unwrap());
@@ -93,7 +111,7 @@ async fn stale_run_supersedes_only_unsent_work_and_replans_once_for_review() {
         let changed = if approved {
             service
                 .store
-                .run(run)
+                .run(OWNER_ID, run)
                 .await
                 .unwrap()
                 .writes
@@ -118,12 +136,18 @@ async fn stale_run_supersedes_only_unsent_work_and_replans_once_for_review() {
             assert!(
                 service
                     .store
-                    .review(run, preview.run.review_token, None, ReviewDecision::Approve)
+                    .review(
+                        OWNER_ID,
+                        run,
+                        preview.run.review_token,
+                        None,
+                        ReviewDecision::Approve
+                    )
                     .await
                     .is_err()
             );
         }
-        let after = service.store.run(run).await.unwrap();
+        let after = service.store.run(OWNER_ID, run).await.unwrap();
         assert_eq!(after.run.status, RunStatus::Failed);
         assert_eq!(
             after
@@ -154,7 +178,7 @@ async fn stale_run_supersedes_only_unsent_work_and_replans_once_for_review() {
         assert!(
             service
                 .store
-                .policy(saved.id)
+                .policy(OWNER_ID, saved.id)
                 .await
                 .unwrap()
                 .next_run_at
@@ -180,19 +204,25 @@ async fn stale_run_supersedes_only_unsent_work_and_replans_once_for_review() {
         assert!(!service.execute_next().await.unwrap());
         let runs = service
             .store
-            .runs(Some(saved.id), Some(RunStatus::AwaitingReview), None)
+            .runs(
+                OWNER_ID,
+                Some(saved.id),
+                Some(RunStatus::AwaitingReview),
+                None,
+            )
             .await
             .unwrap()
             .runs;
         assert_eq!(runs.len(), 1);
-        let new = service.store.run(runs[0].id).await.unwrap();
+        let new = service.store.run(OWNER_ID, runs[0].id).await.unwrap();
         assert!(new.writes.iter().any(|w| w.document.item_key == changed
             && w.document.fields[0].value == ItemValue::Count(11)));
-        service.store.cancel(new.run.id).await.unwrap();
+        service.store.cancel(OWNER_ID, new.run.id).await.unwrap();
         assert!(
             service
                 .store
                 .review(
+                    OWNER_ID,
                     new.run.id,
                     new.run.review_token,
                     None,
@@ -204,7 +234,7 @@ async fn stale_run_supersedes_only_unsent_work_and_replans_once_for_review() {
         assert!(
             service
                 .store
-                .policy(saved.id)
+                .policy(OWNER_ID, saved.id)
                 .await
                 .unwrap()
                 .next_run_at
@@ -224,7 +254,7 @@ async fn approving_a_batch_requires_every_destination_item_to_still_exist() {
     let service = &harness.service;
     let saved = harness.save(policy(true)).await;
     let run = harness.plan(&saved, true).await;
-    let before = service.store.run(run).await.unwrap();
+    let before = service.store.run(OWNER_ID, run).await.unwrap();
     assert_eq!(before.writes.len(), 4);
     let missing = &before.writes[0].document.item_key;
     let deleted = sqlx::query("DELETE FROM catalog_items WHERE source_id = $1 AND item_key = $2")
@@ -237,11 +267,17 @@ async fn approving_a_batch_requires_every_destination_item_to_still_exist() {
     assert!(
         service
             .store
-            .review(run, before.run.review_token, None, ReviewDecision::Approve)
+            .review(
+                OWNER_ID,
+                run,
+                before.run.review_token,
+                None,
+                ReviewDecision::Approve
+            )
             .await
             .is_err()
     );
-    let after = service.store.run(run).await.unwrap();
+    let after = service.store.run(OWNER_ID, run).await.unwrap();
     assert_eq!(after.writes.len(), before.writes.len());
     assert!(
         after
@@ -252,6 +288,7 @@ async fn approving_a_batch_requires_every_destination_item_to_still_exist() {
     service
         .store
         .review(
+            OWNER_ID,
             run,
             before.run.review_token,
             Some(&[before.writes[1].id]),
@@ -272,7 +309,7 @@ async fn stale_observations_block_review_and_dispatch() {
             let service = &harness.service;
             let saved = harness.save(policy(true)).await;
             let run = harness.plan(&saved, true).await;
-            let detail = service.store.run(run).await.unwrap();
+            let detail = service.store.run(OWNER_ID, run).await.unwrap();
             let write = detail
                 .writes
                 .iter()
@@ -281,6 +318,7 @@ async fn stale_observations_block_review_and_dispatch() {
             let selected = [write.id];
             let approve = || {
                 service.store.review(
+                    OWNER_ID,
                     run,
                     detail.run.review_token,
                     Some(&selected),
@@ -294,7 +332,12 @@ async fn stale_observations_block_review_and_dispatch() {
             match change {
                 "profile" => {
                     *harness.gateway.drift.lock().unwrap() = true;
-                    service.catalog.store.queue(DESTINATION).await.unwrap();
+                    service
+                        .catalog
+                        .store
+                        .queue(OWNER_ID, DESTINATION)
+                        .await
+                        .unwrap();
                     service.catalog.scan_next().await.unwrap();
                 }
                 "account" => {
@@ -337,7 +380,7 @@ WHERE id = $1
                         .unwrap();
                 }
                 "extent" | "state" => {
-                    let target = service.catalog.target(DESTINATION).await.unwrap();
+                    let target = service.catalog.target(OWNER_ID, DESTINATION).await.unwrap();
                     let mut updated = item("10", if change == "state" { 3 } else { 0 });
                     if change == "extent" {
                         updated.extents.push(Extent {
@@ -357,7 +400,7 @@ WHERE id = $1
             }
             if approve_first {
                 assert!(service.execute_next().await.unwrap());
-                let after = service.store.run(run).await.unwrap();
+                let after = service.store.run(OWNER_ID, run).await.unwrap();
                 let changed = after.writes.iter().find(|w| w.id == write.id).unwrap();
                 assert_eq!(changed.attempts, 0, "{change}: {changed:?}");
                 assert!(

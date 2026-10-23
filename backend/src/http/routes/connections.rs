@@ -1,5 +1,5 @@
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{
         Path, State,
         rejection::{JsonRejection, PathRejection},
@@ -24,6 +24,7 @@ use crate::{
         error::{ErrorResponse, HttpError},
         state::HttpState,
     },
+    models::auth::User,
     services::connections::{
         BeginConnectionDeletion, CancelConnectionAuthentication, ContinueConnectionAuthentication,
         CreateConnection, InspectConnection, ReconfigureConnection, RenameConnection,
@@ -37,7 +38,7 @@ const AUTHENTICATION_LIFETIME_MINUTES: i64 = 10;
 #[derive(Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Path)]
 pub(super) struct ConnectionPath {
-    #[doc = "Connection ID."]
+    #[doc = "Connection ID in your workspace."]
     connection_id: Uuid,
 }
 
@@ -120,7 +121,7 @@ pub(super) fn router() -> Router<HttpState> {
     responses(
         (
             status = 200,
-            description = "Connections, including their known sources.",
+            description = "Connections in your workspace, including their known sources.",
             body = [ConnectionDirectoryResponse]
         ),
         (status = 500, description = "Trakkin could not complete the connection request.", body = ErrorResponse)
@@ -128,8 +129,9 @@ pub(super) fn router() -> Router<HttpState> {
 )]
 pub(super) async fn list_connections(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
 ) -> Result<Json<Vec<ConnectionDirectoryResponse>>, HttpError> {
-    let directory = state.application.connections.directory().await?;
+    let directory = state.application.connections.directory(user.id).await?;
     Ok(Json(
         directory
             .into_iter()
@@ -164,6 +166,7 @@ pub(super) async fn list_connections(
 )]
 pub(super) async fn create_connection(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     payload: Result<Json<CreateConnectionRequest>, JsonRejection>,
 ) -> Result<(StatusCode, Json<ConnectionResponse>), HttpError> {
     let Json(payload) =
@@ -172,6 +175,7 @@ pub(super) async fn create_connection(
         .application
         .connections
         .create_connection(CreateConnection {
+            user_id: user.id,
             connection_id: crate::random_uuid()?,
             provider_id: payload.provider_id,
             display_name: payload.display_name,
@@ -211,11 +215,12 @@ pub(super) async fn create_connection(
     responses(
         (status = 200, description = "The renamed connection.", body = ConnectionResponse),
         (status = 400, description = "The display name is invalid.", body = ErrorResponse),
-        (status = 404, description = "The connection was not found.", body = ErrorResponse)
+        (status = 404, description = "The connection was not found in this workspace.", body = ErrorResponse)
     )
 )]
 pub(super) async fn rename_connection(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     path: Result<Path<ConnectionPath>, PathRejection>,
     payload: Result<Json<RenameConnectionRequest>, JsonRejection>,
 ) -> Result<Json<ConnectionResponse>, HttpError> {
@@ -225,11 +230,14 @@ pub(super) async fn rename_connection(
     let connection = state
         .application
         .connections
-        .rename_connection(RenameConnection {
-            connection_id: path.connection_id,
-            display_name: payload.display_name,
-            renamed_at: OffsetDateTime::now_utc(),
-        })
+        .rename_connection(
+            user.id,
+            RenameConnection {
+                connection_id: path.connection_id,
+                display_name: payload.display_name,
+                renamed_at: OffsetDateTime::now_utc(),
+            },
+        )
         .await?;
     Ok(Json(ConnectionResponse::from_summary(connection)?))
 }
@@ -245,13 +253,14 @@ pub(super) async fn rename_connection(
     responses(
         (status = 200, description = "The connection after reconfiguration.", body = ConnectionResponse),
         (status = 400, description = "The settings or secret patches are invalid.", body = ErrorResponse),
-        (status = 404, description = "The connection was not found.", body = ErrorResponse),
+        (status = 404, description = "The connection was not found in this workspace.", body = ErrorResponse),
         (status = 409, description = "The connection is busy or unavailable.", body = ErrorResponse),
         (status = 500, description = "Trakkin could not complete the connection request.", body = ErrorResponse)
     )
 )]
 pub(super) async fn reconfigure_connection(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     path: Result<Path<ConnectionPath>, PathRejection>,
     payload: Result<Json<ReconfigureConnectionRequest>, JsonRejection>,
 ) -> Result<Json<ConnectionResponse>, HttpError> {
@@ -261,22 +270,25 @@ pub(super) async fn reconfigure_connection(
     let connection = state
         .application
         .connections
-        .reconfigure_connection(ReconfigureConnection {
-            connection_id: path.connection_id,
-            settings: adapter_settings(payload.settings),
-            secret_patches: payload
-                .secret_patches
-                .into_iter()
-                .map(|patch| match patch.value {
-                    Some(value) => AdapterSecretPatch::Set {
-                        key: patch.key,
-                        value: value.0,
-                    },
-                    None => AdapterSecretPatch::Remove { key: patch.key },
-                })
-                .collect(),
-            reconfigured_at: OffsetDateTime::now_utc(),
-        })
+        .reconfigure_connection(
+            user.id,
+            ReconfigureConnection {
+                connection_id: path.connection_id,
+                settings: adapter_settings(payload.settings),
+                secret_patches: payload
+                    .secret_patches
+                    .into_iter()
+                    .map(|patch| match patch.value {
+                        Some(value) => AdapterSecretPatch::Set {
+                            key: patch.key,
+                            value: value.0,
+                        },
+                        None => AdapterSecretPatch::Remove { key: patch.key },
+                    })
+                    .collect(),
+                reconfigured_at: OffsetDateTime::now_utc(),
+            },
+        )
         .await?;
     Ok(Json(ConnectionResponse::from_summary(connection)?))
 }
@@ -295,18 +307,19 @@ pub(super) async fn reconfigure_connection(
             body = [ConnectionSourceResponse]
         ),
         (status = 400, description = "The connection ID is invalid.", body = ErrorResponse),
-        (status = 404, description = "The connection was not found.", body = ErrorResponse)
+        (status = 404, description = "The connection was not found in this workspace.", body = ErrorResponse)
     )
 )]
 pub(super) async fn list_connection_sources(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     path: Result<Path<ConnectionPath>, PathRejection>,
 ) -> Result<Json<Vec<ConnectionSourceResponse>>, HttpError> {
     let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
     let sources = state
         .application
         .connections
-        .list_connection_sources(path.connection_id)
+        .list_connection_sources(user.id, path.connection_id)
         .await?;
     Ok(Json(
         sources
@@ -332,7 +345,7 @@ pub(super) async fn list_connection_sources(
             body = [ConnectionSourceResponse]
         ),
         (status = 400, description = "The selection contains an invalid source.", body = ErrorResponse),
-        (status = 404, description = "The connection was not found.", body = ErrorResponse),
+        (status = 404, description = "The connection was not found in this workspace.", body = ErrorResponse),
         (
             status = 409,
             description = "The selection needs confirmation or the connection is busy.",
@@ -342,6 +355,7 @@ pub(super) async fn list_connection_sources(
 )]
 pub(super) async fn select_connection_sources(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     path: Result<Path<ConnectionPath>, PathRejection>,
     payload: Result<Json<SelectConnectionSourcesRequest>, JsonRejection>,
 ) -> Result<Json<Vec<ConnectionSourceResponse>>, HttpError> {
@@ -352,6 +366,7 @@ pub(super) async fn select_connection_sources(
         .application
         .connections
         .select_connection_sources(
+            user.id,
             path.connection_id,
             payload.source_ids,
             payload.confirm_synchronization_impact,
@@ -379,18 +394,19 @@ pub(super) async fn select_connection_sources(
             body = ConnectionDeletionImpactResponse
         ),
         (status = 400, description = "The connection ID is invalid.", body = ErrorResponse),
-        (status = 404, description = "The connection was not found.", body = ErrorResponse)
+        (status = 404, description = "The connection was not found in this workspace.", body = ErrorResponse)
     )
 )]
 pub(super) async fn get_connection_deletion_impact(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     path: Result<Path<ConnectionPath>, PathRejection>,
 ) -> Result<Json<ConnectionDeletionImpactResponse>, HttpError> {
     let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
     let impact = state
         .application
         .connections
-        .connection_deletion_impact(path.connection_id)
+        .connection_deletion_impact(user.id, path.connection_id)
         .await?;
     Ok(Json(ConnectionDeletionImpactResponse::from(impact)))
 }
@@ -411,7 +427,7 @@ pub(super) async fn get_connection_deletion_impact(
             body = ConnectionDeletionImpactResponse
         ),
         (status = 400, description = "The request is invalid or lacks confirmation.", body = ErrorResponse),
-        (status = 404, description = "The connection was not found.", body = ErrorResponse),
+        (status = 404, description = "The connection was not found in this workspace.", body = ErrorResponse),
         (
             status = 409,
             description = "Work is still in progress or a write has an unresolved outcome.",
@@ -422,6 +438,7 @@ pub(super) async fn get_connection_deletion_impact(
 )]
 pub(super) async fn delete_connection(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     path: Result<Path<ConnectionPath>, PathRejection>,
     payload: Result<Json<DeleteConnectionRequest>, JsonRejection>,
 ) -> Result<Json<ConnectionDeletionImpactResponse>, HttpError> {
@@ -438,11 +455,14 @@ pub(super) async fn delete_connection(
     let impact = state
         .application
         .connections
-        .delete_connection(BeginConnectionDeletion {
-            connection_id: path.connection_id,
-            forget: payload.forget,
-            disabled_at: OffsetDateTime::now_utc(),
-        })
+        .delete_connection(
+            user.id,
+            BeginConnectionDeletion {
+                connection_id: path.connection_id,
+                forget: payload.forget,
+                disabled_at: OffsetDateTime::now_utc(),
+            },
+        )
         .await?;
     Ok(Json(ConnectionDeletionImpactResponse::from(impact)))
 }
@@ -461,7 +481,7 @@ pub(super) async fn delete_connection(
             body = ConnectionInspectionResponse
         ),
         (status = 400, description = "The connection ID or saved configuration is invalid.", body = ErrorResponse),
-        (status = 404, description = "The connection was not found.", body = ErrorResponse),
+        (status = 404, description = "The connection was not found in this workspace.", body = ErrorResponse),
         (
             status = 409,
             description = "The connection cannot be inspected in its current state.",
@@ -476,16 +496,20 @@ pub(super) async fn delete_connection(
 )]
 pub(super) async fn inspect_connection(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     path: Result<Path<ConnectionPath>, PathRejection>,
 ) -> Result<Json<ConnectionInspectionResponse>, HttpError> {
     let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
     let inspection = state
         .application
         .connection_interaction
-        .inspect_connection(InspectConnection {
-            connection_id: path.connection_id,
-            process_instance_id: format!("inspection-{}", crate::random_uuid()?),
-        })
+        .inspect_connection(
+            user.id,
+            InspectConnection {
+                connection_id: path.connection_id,
+                process_instance_id: format!("inspection-{}", crate::random_uuid()?),
+            },
+        )
         .await?;
     Ok(Json(ConnectionInspectionResponse::from_inspection(
         inspection,
@@ -503,7 +527,7 @@ pub(super) async fn inspect_connection(
     responses(
         (status = 201, description = "The first step of the sign-in attempt.", body = AuthenticationStepResponse),
         (status = 400, description = "The method or its input is invalid.", body = ErrorResponse),
-        (status = 404, description = "The connection was not found.", body = ErrorResponse),
+        (status = 404, description = "The connection was not found in this workspace.", body = ErrorResponse),
         (status = 409, description = "The connection is busy or cannot start a new attempt.", body = ErrorResponse),
         (status = 422, description = "The provider rejected the request.", body = ErrorResponse),
         (status = 429, description = "The provider is limiting requests. Check `retry` before trying again.", body = ErrorResponse),
@@ -514,6 +538,7 @@ pub(super) async fn inspect_connection(
 )]
 pub(super) async fn start_authentication(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     path: Result<Path<ConnectionPath>, PathRejection>,
     payload: Result<Json<StartAuthenticationRequest>, JsonRejection>,
 ) -> Result<(StatusCode, Json<AuthenticationStepResponse>), HttpError> {
@@ -531,15 +556,18 @@ pub(super) async fn start_authentication(
     let started = state
         .application
         .connection_interaction
-        .start_connection_authentication(StartConnectionAuthentication {
-            authentication_id: crate::random_uuid()?,
-            connection_id: path.connection_id,
-            process_instance_id: format!("authentication-{}", crate::random_uuid()?),
-            method: payload.method,
-            values: adapter_settings(payload.values),
-            expires_at: now + Duration::minutes(AUTHENTICATION_LIFETIME_MINUTES),
-            started_at: now,
-        })
+        .start_connection_authentication(
+            user.id,
+            StartConnectionAuthentication {
+                authentication_id: crate::random_uuid()?,
+                connection_id: path.connection_id,
+                process_instance_id: format!("authentication-{}", crate::random_uuid()?),
+                method: payload.method,
+                values: adapter_settings(payload.values),
+                expires_at: now + Duration::minutes(AUTHENTICATION_LIFETIME_MINUTES),
+                started_at: now,
+            },
+        )
         .await?;
     Ok((
         StatusCode::CREATED,
@@ -573,6 +601,7 @@ pub(super) async fn start_authentication(
 )]
 pub(super) async fn continue_authentication(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     path: Result<Path<ConnectionAuthenticationPath>, PathRejection>,
     payload: Result<Json<ContinueAuthenticationRequest>, JsonRejection>,
 ) -> Result<Json<AuthenticationStepResponse>, HttpError> {
@@ -583,13 +612,16 @@ pub(super) async fn continue_authentication(
     let step = state
         .application
         .connection_interaction
-        .continue_connection_authentication(ContinueConnectionAuthentication {
-            authentication_id: path.authentication_id,
-            connection_id: path.connection_id,
-            values: adapter_settings(payload.values),
-            expires_at: now + Duration::minutes(AUTHENTICATION_LIFETIME_MINUTES),
-            continued_at: now,
-        })
+        .continue_connection_authentication(
+            user.id,
+            ContinueConnectionAuthentication {
+                authentication_id: path.authentication_id,
+                connection_id: path.connection_id,
+                values: adapter_settings(payload.values),
+                expires_at: now + Duration::minutes(AUTHENTICATION_LIFETIME_MINUTES),
+                continued_at: now,
+            },
+        )
         .await?;
     Ok(Json(AuthenticationStepResponse::from_step(
         path.authentication_id,
@@ -618,17 +650,21 @@ pub(super) async fn continue_authentication(
 )]
 pub(super) async fn cancel_authentication(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     path: Result<Path<ConnectionAuthenticationPath>, PathRejection>,
 ) -> Result<Json<AuthenticationStepResponse>, HttpError> {
     let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
     state
         .application
         .connection_interaction
-        .cancel_connection_authentication(CancelConnectionAuthentication {
-            authentication_id: path.authentication_id,
-            connection_id: path.connection_id,
-            cancelled_at: OffsetDateTime::now_utc(),
-        })
+        .cancel_connection_authentication(
+            user.id,
+            CancelConnectionAuthentication {
+                authentication_id: path.authentication_id,
+                connection_id: path.connection_id,
+                cancelled_at: OffsetDateTime::now_utc(),
+            },
+        )
         .await?;
     Ok(Json(AuthenticationStepResponse::cancelled(
         path.authentication_id,
@@ -645,11 +681,12 @@ pub(super) async fn cancel_authentication(
     responses(
         (status = 202, description = "The queued or active discovery job.", body = ConnectionDiscovery),
         (status = 400, description = "A path parameter is invalid.", body = ErrorResponse),
-        (status = 404, description = "The connection was not found.", body = ErrorResponse)
+        (status = 404, description = "The connection was not found in this workspace.", body = ErrorResponse)
     )
 )]
 pub(super) async fn start_source_discovery(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     path: Result<Path<ConnectionPath>, PathRejection>,
 ) -> Result<(StatusCode, Json<ConnectionDiscovery>), HttpError> {
     let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
@@ -660,6 +697,7 @@ pub(super) async fn start_source_discovery(
                 .application
                 .discovery
                 .enqueue(
+                    user.id,
                     path.connection_id,
                     crate::random_uuid()?,
                     crate::runtime::diagnostics::request_id(),
@@ -683,11 +721,12 @@ pub(super) async fn start_source_discovery(
             body = Option<ConnectionDiscovery>
         ),
         (status = 400, description = "A path parameter is invalid.", body = ErrorResponse),
-        (status = 404, description = "The connection was not found.", body = ErrorResponse)
+        (status = 404, description = "The connection was not found in this workspace.", body = ErrorResponse)
     )
 )]
 pub(super) async fn get_source_discovery(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     path: Result<Path<ConnectionPath>, PathRejection>,
 ) -> Result<Json<Option<ConnectionDiscovery>>, HttpError> {
     let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
@@ -695,7 +734,7 @@ pub(super) async fn get_source_discovery(
         state
             .application
             .discovery
-            .latest(path.connection_id)
+            .get_for_user(user.id, path.connection_id)
             .await?,
     ))
 }
@@ -719,6 +758,7 @@ pub(super) async fn get_source_discovery(
 )]
 pub(super) async fn cancel_source_discovery(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     path: Result<Path<DiscoveryPath>, PathRejection>,
 ) -> Result<Json<ConnectionDiscovery>, HttpError> {
     let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
@@ -726,7 +766,7 @@ pub(super) async fn cancel_source_discovery(
         state
             .application
             .discovery
-            .cancel(path.connection_id, path.discovery_id)
+            .cancel(user.id, path.connection_id, path.discovery_id)
             .await?,
     ))
 }

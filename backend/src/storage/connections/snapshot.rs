@@ -106,7 +106,15 @@ DO UPDATE SET
             .bind(account.display_name)
             .bind(command.published_at)
             .execute(&mut *transaction)
-            .await?;
+            .await
+            .map_err(|error| {
+                if let Some(database) = error.as_database_error()
+                    && database.constraint() == Some("account_owner")
+                {
+                    return ConnectionPersistenceError::AccountOwnerConflict;
+                }
+                ConnectionPersistenceError::from(error)
+            })?;
             account_ids.insert(provider_key, account_id);
         }
         for (provider_key, account_id) in &existing_account_ids {

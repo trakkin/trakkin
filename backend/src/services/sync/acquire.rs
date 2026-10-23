@@ -77,12 +77,13 @@ pub(super) fn required(
 impl PreviewService {
     pub(super) async fn acquire(
         &self,
+        user_id: Uuid,
         request: &mut PreviewRequest,
     ) -> Result<Acquisition, ApplicationError> {
         let mut acquired = Acquisition::default();
         for &id in request.sources.iter().chain(&request.destinations) {
             let profile = async {
-                let target = self.catalog.target(id).await?;
+                let target = self.catalog.target(user_id, id).await?;
                 self.catalog.profile(&target).await
             }
             .await;
@@ -105,11 +106,12 @@ impl PreviewService {
             return Err(crate::storage::catalog::Error::Unavailable.into());
         }
         if request.rules.create_entries {
-            let input = self.capture(request).await?;
+            let input = self.capture(user_id, request).await?;
             for (destination, refs) in input.required(request)? {
                 acquired
                     .lookup(
                         &self.catalog,
+                        user_id,
                         destination,
                         &input.snapshot.profiles[&destination],
                         refs,
@@ -125,11 +127,12 @@ impl Acquisition {
     async fn lookup(
         &mut self,
         catalog: &CatalogService,
+        user_id: Uuid,
         destination: Uuid,
         profile: &Profile,
         refs: Vec<String>,
     ) -> Result<(), ApplicationError> {
-        let target = catalog.target(destination).await?;
+        let target = catalog.target(user_id, destination).await?;
         let mut refreshed = BTreeMap::new();
         let mut disputed = BTreeSet::new();
         for batch in refs.chunks(4) {

@@ -20,6 +20,7 @@ pub enum MappingOperator {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct QueryMappings {
+    pub user_id: uuid::Uuid,
     pub expected_fingerprint: Option<String>,
     pub source: Option<String>,
     pub search: Option<String>,

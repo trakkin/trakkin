@@ -40,7 +40,7 @@ pub(super) fn router() -> Router<HttpState> {
     tag = "authentication",
     summary = "Check the current session",
     description = "Returns a null user when sign-in is required. With authentication disabled, \
-        no cookie is needed.",
+        every caller uses the same workspace without a cookie.",
     responses(
         (status = 200, description = "Sign-in options and current account.", body = Session)
     )

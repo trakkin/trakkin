@@ -19,8 +19,11 @@ use trakkin::{
         sessions::ProcessSessionRegistry,
     },
     error::ApplicationErrorCode,
-    models::providers::{
-        ProviderFuture, ProviderLaunchError, ProviderLaunchResolver, ProviderLaunchTarget,
+    models::{
+        auth::OWNER_ID,
+        providers::{
+            ProviderFuture, ProviderLaunchError, ProviderLaunchResolver, ProviderLaunchTarget,
+        },
     },
     services::connections::{
         CancelConnectionAuthentication, ConnectionCoordinator, ConnectionInteraction,
@@ -57,11 +60,13 @@ pub(super) async fn exercise_authentication_admission() {
     let database = DatabaseRuntime::start(directory.path()).await.unwrap();
     let pool = database.pool();
     let target = launch::seed_provider(&pool, directory.path(), PROVIDER, FIXTURE_EXECUTABLE).await;
+    let user_id = OWNER_ID;
     let connection = Uuid::new_v4();
     let repository =
         PostgresConnectionRepository::new(pool.clone(), ConnectionMasterKey::new([7; 32]));
     repository
         .store_connection(CreateConnection {
+            user_id,
             connection_id: connection,
             provider_id: target.provider_id.clone(),
             display_name: "Authentication fixture".into(),
@@ -107,7 +112,7 @@ pub(super) async fn exercise_authentication_admission() {
         }
     };
     let first = coordinator
-        .start_connection_authentication(start())
+        .start_connection_authentication(user_id, start())
         .await
         .unwrap();
     assert!(first.step.state.is_active());
@@ -118,7 +123,15 @@ pub(super) async fn exercise_authentication_admission() {
     };
     assert_eq!(
         coordinator
-            .start_connection_authentication(start())
+            .cancel_connection_authentication(Uuid::new_v4(), cancel.clone())
+            .await
+            .unwrap_err()
+            .code,
+        ApplicationErrorCode::ConnectionNotFound,
+    );
+    assert_eq!(
+        coordinator
+            .start_connection_authentication(user_id, start())
             .await
             .unwrap_err()
             .code,
@@ -131,7 +144,7 @@ pub(super) async fn exercise_authentication_admission() {
         .await
         .unwrap();
     tokio::select! {
-        result = coordinator.cancel_connection_authentication(cancel.clone()) => {
+        result = coordinator.cancel_connection_authentication(user_id, cancel.clone()) => {
             panic!("authentication must wait for deployment admission: {result:?}");
         }
         _ = wait_for_table_lock(&pool, "provider_deployments") => {}
@@ -145,19 +158,22 @@ pub(super) async fn exercise_authentication_admission() {
 
     assert_eq!(
         coordinator
-            .continue_connection_authentication(continue_auth(first.authentication_id, "reject"))
+            .continue_connection_authentication(
+                user_id,
+                continue_auth(first.authentication_id, "reject")
+            )
             .await
             .unwrap_err()
             .code,
         ApplicationErrorCode::ProviderRateLimited,
     );
     let continued = coordinator
-        .continue_connection_authentication(continue_auth(first.authentication_id, "poll"))
+        .continue_connection_authentication(user_id, continue_auth(first.authentication_id, "poll"))
         .await
         .unwrap();
     assert_eq!(continued, first.step);
     coordinator
-        .cancel_connection_authentication(cancel)
+        .cancel_connection_authentication(user_id, cancel)
         .await
         .unwrap();
     assert!(sessions.is_empty());
@@ -171,14 +187,14 @@ pub(super) async fn exercise_authentication_admission() {
     );
 
     let interrupted = coordinator
-        .start_connection_authentication(start())
+        .start_connection_authentication(user_id, start())
         .await
         .unwrap()
         .authentication_id;
     let dispatched =
         UnixListener::bind(directory.path().join("authentication-dispatched")).unwrap();
     tokio::select! {
-        result = coordinator.continue_connection_authentication(continue_auth(interrupted, "interrupt")) => {
+        result = coordinator.continue_connection_authentication(user_id, continue_auth(interrupted, "interrupt")) => {
             panic!("provider withholds the dispatched authentication reply: {result:?}");
         }
         result = dispatched.accept() => { result.unwrap(); }
@@ -188,13 +204,13 @@ pub(super) async fn exercise_authentication_admission() {
         "uncertain authentication must not be reused"
     );
     let stale = coordinator
-        .start_connection_authentication(start())
+        .start_connection_authentication(user_id, start())
         .await
         .unwrap()
         .authentication_id;
     assert_eq!(
         coordinator
-            .continue_connection_authentication(continue_auth(interrupted, "poll"))
+            .continue_connection_authentication(user_id, continue_auth(interrupted, "poll"))
             .await
             .unwrap_err()
             .code,
@@ -216,7 +232,7 @@ WHERE provider_id = $1
     .unwrap();
     assert_eq!(
         coordinator
-            .continue_connection_authentication(continue_auth(stale, "poll"))
+            .continue_connection_authentication(user_id, continue_auth(stale, "poll"))
             .await
             .unwrap_err()
             .code,
@@ -234,7 +250,7 @@ WHERE provider_id = $1
         ),
     );
     discovery
-        .enqueue(connection, Uuid::new_v4(), None)
+        .enqueue(user_id, connection, Uuid::new_v4(), None)
         .await
         .unwrap();
     assert!(worker.cycle().await.unwrap());
@@ -244,10 +260,13 @@ WHERE provider_id = $1
         ConnectionStatus::Ready
     );
     let inspection = coordinator
-        .inspect_connection(InspectConnection {
-            connection_id: connection,
-            process_instance_id: "inspect-ready".into(),
-        })
+        .inspect_connection(
+            user_id,
+            InspectConnection {
+                connection_id: connection,
+                process_instance_id: "inspect-ready".into(),
+            },
+        )
         .await
         .unwrap();
     assert!(inspection.validation.is_empty());
@@ -255,7 +274,7 @@ WHERE provider_id = $1
     assert_eq!(sessions.len(), 1);
 
     let authentication = coordinator
-        .start_connection_authentication(start())
+        .start_connection_authentication(user_id, start())
         .await
         .unwrap();
     let mut blocker = pool.begin().await.unwrap();
@@ -263,10 +282,10 @@ WHERE provider_id = $1
         .execute(&mut *blocker)
         .await
         .unwrap();
-    let continuing = coordinator.continue_connection_authentication(continue_auth(
-        authentication.authentication_id,
-        "complete",
-    ));
+    let continuing = coordinator.continue_connection_authentication(
+        user_id,
+        continue_auth(authentication.authentication_id, "complete"),
+    );
     let (result, ()) = tokio::join!(continuing, async {
         let pid = wait_for_table_lock(&pool, "connection_secret_bindings").await;
         assert_eq!(
@@ -307,7 +326,7 @@ WHERE provider_id = $1
     );
 
     let recovered = discovery
-        .enqueue(connection, Uuid::new_v4(), None)
+        .enqueue(user_id, connection, Uuid::new_v4(), None)
         .await
         .unwrap();
     assert!(worker.cycle().await.unwrap());
@@ -318,7 +337,7 @@ WHERE provider_id = $1
     assert_eq!(sessions.len(), 1);
 
     let authentication = coordinator
-        .start_connection_authentication(start())
+        .start_connection_authentication(user_id, start())
         .await
         .unwrap();
     let failed_retirements = [
@@ -332,10 +351,10 @@ WHERE provider_id = $1
     ]
     .map(|path| UnixListener::bind(path).unwrap());
     let completed = coordinator
-        .continue_connection_authentication(continue_auth(
-            authentication.authentication_id,
-            "complete",
-        ))
+        .continue_connection_authentication(
+            user_id,
+            continue_auth(authentication.authentication_id, "complete"),
+        )
         .await
         .unwrap();
     assert_eq!(completed.state.name(), "completed");
@@ -357,7 +376,7 @@ WHERE provider_id = $1
         b"replacement"
     );
     discovery
-        .enqueue(connection, Uuid::new_v4(), None)
+        .enqueue(user_id, connection, Uuid::new_v4(), None)
         .await
         .unwrap();
     assert!(worker.cycle().await.unwrap());
@@ -394,10 +413,13 @@ WHERE provider_id = $1
     let gateway = ProcessGateway::new(sessions.clone());
     let barrier = UnixListener::bind(directory.path().join("refresh-race")).unwrap();
     coordinator
-        .start_connection_authentication(StartConnectionAuthentication {
-            method: "race".into(),
-            ..start()
-        })
+        .start_connection_authentication(
+            user_id,
+            StartConnectionAuthentication {
+                method: "race".into(),
+                ..start()
+            },
+        )
         .await
         .unwrap();
     let (mut auth, _) = barrier.accept().await.unwrap();
@@ -439,7 +461,7 @@ WHERE provider_id = $1
     assert_eq!(saved.secret_revision, 3);
     assert_eq!(saved.secrets[0].value, b"refreshed");
     discovery
-        .enqueue(connection, Uuid::new_v4(), None)
+        .enqueue(user_id, connection, Uuid::new_v4(), None)
         .await
         .unwrap();
     assert!(worker.cycle().await.unwrap());

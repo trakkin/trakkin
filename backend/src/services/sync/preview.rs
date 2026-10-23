@@ -73,19 +73,24 @@ fn libraries(request: &PreviewRequest) -> Vec<Uuid> {
 }
 
 impl PreviewService {
-    pub async fn preview(&self, request: &PreviewRequest) -> Result<Preview, ApplicationError> {
-        self.capture(request).await?.plan(request, None)
+    pub async fn preview(
+        &self,
+        user_id: Uuid,
+        request: &PreviewRequest,
+    ) -> Result<Preview, ApplicationError> {
+        self.capture(user_id, request).await?.plan(request, None)
     }
 
     pub(super) async fn capture(
         &self,
+        user_id: Uuid,
         request: &PreviewRequest,
     ) -> Result<Inputs, ApplicationError> {
         validate_request(request)?;
         let snapshot = self
             .catalog
             .store
-            .capture(&libraries(request), &request.sources)
+            .capture(user_id, &libraries(request), &request.sources)
             .await?;
         let mappings = self
             .mappings

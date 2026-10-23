@@ -2,15 +2,14 @@ use std::collections::HashMap;
 
 use chrono::Utc;
 use openidconnect::{
-    Audience, EmptyAdditionalClaims, IssuerUrl, Nonce, PrivateSigningKey, StandardClaims,
-    SubjectIdentifier,
+    Audience, EmptyAdditionalClaims, EndUserUsername, IssuerUrl, Nonce, PrivateSigningKey,
+    StandardClaims, SubjectIdentifier,
     core::{CoreEdDsaPrivateSigningKey, CoreIdToken, CoreIdTokenClaims, CoreJwsSigningAlgorithm},
 };
 use reqwest::{Client, Response};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tempfile::tempdir;
-use trakkin::models::auth::OWNER_ID;
 use url::Url;
 use uuid::Uuid;
 use wiremock::{
@@ -19,8 +18,8 @@ use wiremock::{
 };
 
 use super::{
-    available_address, cookie, host_command, isolated, json_response, setup_host, status_code,
-    stop_host, unconfigured_host, wait_until_listening,
+    available_address, cookie, host_command, isolated, json_response, request, setup_host,
+    status_code, stop_host, unconfigured_host, wait_until_listening,
 };
 
 #[tokio::test(flavor = "multi_thread")]
@@ -81,7 +80,7 @@ async fn the_setup_code_is_console_only_and_exactly_one_administrator_can_claim_
             .contains("Secure")
     );
     let current = json_response(session().header("cookie", cookie(winner))).await;
-    assert!(current["user"].is_object());
+    assert_eq!(current["user"]["admin"], true);
     assert_eq!(current["setupRequired"], false);
     assert_eq!(
         status_code(
@@ -116,7 +115,11 @@ async fn assert_shared(client: &Client, api: &str) {
     assert!(!response.headers().contains_key("set-cookie"));
     let session = response.json::<Value>().await.unwrap();
     assert_eq!(session["authenticationDisabled"], true);
-    assert_eq!(session["user"]["id"], OWNER_ID.to_string());
+    assert_eq!(
+        session["user"]["id"],
+        trakkin::models::auth::OWNER_ID.to_string()
+    );
+    assert_eq!(session["user"]["admin"], true);
     for field in [
         "password",
         "oidc",
@@ -251,20 +254,75 @@ async fn the_environment_override_bypasses_login_without_replacing_existing_cred
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn every_request_needs_a_current_session() {
+async fn sessions_isolate_accounts_and_cannot_override_ownership() {
     let directory = tempdir().unwrap();
+    isolated::start(directory.path())
+        .await
+        .shutdown()
+        .await
+        .unwrap();
     let address = available_address();
+    let child = host_command(directory.path(), &address).spawn().unwrap();
+    wait_until_listening(&address).await;
+    stop_host(child).await;
+
+    let database = isolated::start(directory.path()).await;
+    let pool = database.pool();
+    let hash: String = sqlx::query_scalar(
+        "SELECT password_hash FROM login_identities WHERE provider = 'password'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(hash.starts_with("$argon2id$"));
+    let reader_id: Uuid =
+        sqlx::query_scalar("INSERT INTO app_users (name) VALUES ('Reader') RETURNING id")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let token = "ab".repeat(32);
+    sqlx::query(
+        "INSERT INTO login_sessions (token_hash, user_id, expires_at)
+VALUES ($1, $2, now() + INTERVAL '1 hour')",
+    )
+    .bind(Sha256::digest(&token).as_slice())
+    .bind(reader_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let connection = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO connections (
+    id, user_id, provider_id, display_name, status, created_at, updated_at
+)
+VALUES ($1, $2, 'fixture', 'Private books', 'disabled', now(), now())",
+    )
+    .bind(connection)
+    .bind(reader_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    database.shutdown().await.unwrap();
     let child = host_command(directory.path(), &address).spawn().unwrap();
     wait_until_listening(&address).await;
     let client = Client::new();
     let api = format!("http://{address}/api/v1");
     for path in ["connections", "mappings", "providers", "sync/runs"] {
-        assert_eq!(
-            status_code(client.get(format!("{api}/{path}"))).await,
-            401,
-            "{path}"
-        );
+        let res = client
+            .get(format!("{api}/{path}"))
+            .header("x-trakkin-user", reader_id.to_string())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 401, "{path}");
     }
+    let admin_list = client
+        .get(format!("{api}/connections"))
+        .header("cookie", address.admin().await)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(admin_list.json::<Value>().await.unwrap(), json!([]));
     let login = || client.post(format!("{api}/auth/login"));
     assert_eq!(
         status_code(
@@ -279,58 +337,45 @@ async fn every_request_needs_a_current_session() {
         status_code(login().json(&json!({"username": "admin", "password": "wrong"}))).await,
         401
     );
-    let session = address.admin().await;
-    let connections = || {
+    let reader = format!("trakkin_session={token}");
+    let get = |path: &str| {
         client
-            .get(format!("{api}/connections"))
-            .header("cookie", session)
+            .get(format!("{api}/{path}"))
+            .header("cookie", &reader)
     };
-    assert_eq!(json_response(connections()).await, json!([]));
+    let post = |path: &str| {
+        client
+            .post(format!("{api}/{path}"))
+            .header("cookie", &reader)
+    };
     assert_eq!(
-        status_code(connections().header("x-trakkin-user", Uuid::new_v4().to_string())).await,
+        json_response(get("connections")).await[0]["displayName"],
+        "Private books"
+    );
+    assert_eq!(
+        status_code(get("connections").header("x-trakkin-user", Uuid::new_v4().to_string())).await,
         401
     );
-    assert_eq!(
-        status_code(
-            client
-                .post(format!("{api}/auth/logout"))
-                .header("cookie", session)
-        )
-        .await,
-        204
-    );
-    assert_eq!(status_code(connections()).await, 401);
+    assert_eq!(status_code(get("provider-sources")).await, 403);
+    for path in ["mappings", "providers", "provider-sources"] {
+        assert_eq!(status_code(post(path).json(&json!({}))).await, 403);
+    }
+    assert_eq!(status_code(post("auth/logout")).await, 204);
+    assert_eq!(status_code(get("connections")).await, 401);
     stop_host(child).await;
 
     let database = isolated::start(directory.path()).await;
-    let pool = database.pool();
-    let hash: String = sqlx::query_scalar(
-        "SELECT password_hash FROM login_identities WHERE provider = 'password'",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert!(hash.starts_with("$argon2id$"));
-    let token = "ab".repeat(32);
-    sqlx::query(
-        "INSERT INTO login_sessions (token_hash, user_id, expires_at)
-VALUES ($1, $2, now() - INTERVAL '1 hour')",
-    )
-    .bind(Sha256::digest(&token).as_slice())
-    .bind(OWNER_ID)
-    .execute(&pool)
-    .await
-    .unwrap();
+    sqlx::query("UPDATE login_sessions SET expires_at = now() - INTERVAL '1 hour'")
+        .execute(&database.pool())
+        .await
+        .unwrap();
     database.shutdown().await.unwrap();
     let child = host_command(directory.path(), &address).spawn().unwrap();
     wait_until_listening(&address).await;
     assert_eq!(
-        status_code(
-            client
-                .get(format!("{api}/connections"))
-                .header("cookie", format!("trakkin_session={token}"))
-        )
-        .await,
+        request(&address, "GET", "/api/v1/connections", None)
+            .await
+            .0,
         401
     );
     stop_host(child).await;
@@ -389,7 +434,8 @@ async fn authorize(
         )],
         now + chrono::Duration::minutes(1),
         now,
-        StandardClaims::new(SubjectIdentifier::new(subject.into())),
+        StandardClaims::new(SubjectIdentifier::new(subject.into()))
+            .set_preferred_username(Some(EndUserUsername::new("admin".into()))),
         EmptyAdditionalClaims {},
     )
     .set_nonce(Some(Nonce::new(if case == "wrong-nonce" {
@@ -492,13 +538,15 @@ async fn oidc_flow(guided: bool) {
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();
+    let mut first = None;
     let mut claimed = false;
     for case in [
         "wrong-state",
         "wrong-nonce",
         "wrong-audience",
         "initial-owner",
-        "wrong-subject",
+        "success",
+        "returning",
         "owner",
     ] {
         let base = format!("http://{address}{prefix}/api/v1/auth");
@@ -519,6 +567,7 @@ async fn oidc_flow(guided: bool) {
             client.post(format!("{base}/oidc"))
         };
         let start = start.send().await.unwrap();
+        let is_owner = case.ends_with("owner");
         let response = authorize(&server, &key, &client, &base, start, case).await;
         if case.starts_with("wrong") {
             assert_eq!(
@@ -536,20 +585,29 @@ async fn oidc_flow(guided: bool) {
         .await;
         assert_eq!(session["user"]["name"], "admin");
         assert_eq!(session["password"], false);
-        claimed = true;
-        if setup {
-            stop_host(child).await;
-            prefix = "/moved/instance";
-            child = host_command(directory.path(), &address)
-                .env(
-                    "TRAKKIN_APP_PUBLIC_URL",
-                    format!("http://{address}{prefix}"),
-                )
-                .env_remove("TRAKKIN_APP_INITIAL_ADMIN_PASSWORD")
-                .spawn()
-                .unwrap();
-            wait_until_listening(&address).await;
+        assert_eq!(session["user"]["admin"], is_owner);
+        if is_owner {
+            claimed = true;
+            if setup {
+                stop_host(child).await;
+                prefix = "/moved/instance";
+                child = host_command(directory.path(), &address)
+                    .env(
+                        "TRAKKIN_APP_PUBLIC_URL",
+                        format!("http://{address}{prefix}"),
+                    )
+                    .env_remove("TRAKKIN_APP_INITIAL_ADMIN_PASSWORD")
+                    .spawn()
+                    .unwrap();
+                wait_until_listening(&address).await;
+            }
+            assert_ne!(first.as_ref(), Some(&session["user"]));
+            continue;
         }
+        assert_eq!(
+            first.get_or_insert(session["user"].clone()),
+            &session["user"]
+        );
     }
     stop_host(child).await;
 }

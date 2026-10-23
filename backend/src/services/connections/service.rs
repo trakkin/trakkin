@@ -69,17 +69,25 @@ impl ConnectionService {
         Ok(connection)
     }
 
-    pub async fn directory(&self) -> Result<Vec<ConnectionDirectoryEntry>, ApplicationError> {
+    pub async fn directory(
+        &self,
+        user_id: Uuid,
+    ) -> Result<Vec<ConnectionDirectoryEntry>, ApplicationError> {
         self.connections
-            .directory()
+            .directory(user_id)
             .await
             .map_err(IntoApplicationError::into_application_error)
     }
 
     pub async fn rename_connection(
         &self,
+        user_id: Uuid,
         command: RenameConnection,
     ) -> Result<ConnectionSummary, ApplicationError> {
+        self.connections
+            .require_ownership(user_id, command.connection_id)
+            .await
+            .map_err(IntoApplicationError::into_application_error)?;
         let connection_id = command.connection_id;
         let connection = self
             .connections
@@ -92,6 +100,7 @@ impl ConnectionService {
 
     pub async fn reconfigure_connection(
         &self,
+        user_id: Uuid,
         command: ReconfigureConnection,
     ) -> Result<ConnectionSummary, ApplicationError> {
         let connection_id = command.connection_id;
@@ -103,6 +112,10 @@ impl ConnectionService {
         let transition = self
             .sessions
             .transition(connection_id)
+            .await
+            .map_err(IntoApplicationError::into_application_error)?;
+        self.connections
+            .require_ownership(user_id, command.connection_id)
             .await
             .map_err(IntoApplicationError::into_application_error)?;
         transition
@@ -127,8 +140,13 @@ impl ConnectionService {
 
     pub async fn list_connection_sources(
         &self,
+        user_id: Uuid,
         connection_id: Uuid,
     ) -> Result<Vec<ConnectionSourceSummary>, ApplicationError> {
+        self.connections
+            .require_ownership(user_id, connection_id)
+            .await
+            .map_err(IntoApplicationError::into_application_error)?;
         self.connections
             .list_connection_sources(connection_id)
             .await
@@ -137,6 +155,7 @@ impl ConnectionService {
 
     pub async fn select_connection_sources(
         &self,
+        user_id: Uuid,
         connection_id: Uuid,
         source_ids: Vec<Uuid>,
         confirm_synchronization_impact: bool,
@@ -144,6 +163,10 @@ impl ConnectionService {
         let _transition = self
             .sessions
             .transition(connection_id)
+            .await
+            .map_err(IntoApplicationError::into_application_error)?;
+        self.connections
+            .require_ownership(user_id, connection_id)
             .await
             .map_err(IntoApplicationError::into_application_error)?;
         self.connections
@@ -164,10 +187,11 @@ impl ConnectionService {
 
     pub async fn connection_deletion_impact(
         &self,
+        user_id: Uuid,
         connection_id: Uuid,
     ) -> Result<ConnectionDeletionImpact, ApplicationError> {
         self.connections
-            .require_connection(connection_id)
+            .require_ownership(user_id, connection_id)
             .await
             .map_err(IntoApplicationError::into_application_error)?;
         self.connections
@@ -178,12 +202,17 @@ impl ConnectionService {
 
     pub async fn delete_connection(
         &self,
+        user_id: Uuid,
         command: BeginConnectionDeletion,
     ) -> Result<ConnectionDeletionImpact, ApplicationError> {
         let connection_id = command.connection_id;
         let transition = self
             .sessions
             .transition(connection_id)
+            .await
+            .map_err(IntoApplicationError::into_application_error)?;
+        self.connections
+            .require_ownership(user_id, command.connection_id)
             .await
             .map_err(IntoApplicationError::into_application_error)?;
         let forget = command.forget;
@@ -225,6 +254,7 @@ mod tests {
 
     use super::{super::ConnectionStatus, *};
     use crate::{
+        models::auth::OWNER_ID,
         services::providers::{PostgresProviderRegistry, ProbedProviderRegistry},
         storage::{connections::ConnectionMasterKey, database::DatabaseRuntime},
     };
@@ -234,12 +264,14 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let database = DatabaseRuntime::start(directory.path()).await.unwrap();
         let pool = database.pool();
+        let user_id = OWNER_ID;
         let connection = Uuid::new_v4();
         let at = OffsetDateTime::now_utc();
         let repository =
             PostgresConnectionRepository::new(pool.clone(), ConnectionMasterKey::new([7; 32]));
         repository
             .store_connection(CreateConnection {
+                user_id,
                 connection_id: connection,
                 provider_id: "fixture".into(),
                 display_name: "Fixture".into(),
@@ -263,12 +295,15 @@ mod tests {
         let service =
             ConnectionService::new(repository.clone(), sessions.clone(), Arc::new(providers));
         let work = sessions.read(connection).await.unwrap();
-        let reconfigure = service.reconfigure_connection(ReconfigureConnection {
-            connection_id: connection,
-            settings: vec![],
-            secret_patches: vec![],
-            reconfigured_at: at,
-        });
+        let reconfigure = service.reconfigure_connection(
+            user_id,
+            ReconfigureConnection {
+                connection_id: connection,
+                settings: vec![],
+                secret_patches: vec![],
+                reconfigured_at: at,
+            },
+        );
         tokio::pin!(reconfigure);
         assert!(
             tokio::time::timeout(std::time::Duration::from_millis(50), &mut reconfigure)

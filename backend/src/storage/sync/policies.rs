@@ -13,34 +13,40 @@ use crate::models::{
 #[derive(FromRow)]
 struct Library {
     id: Uuid,
+    user_id: Uuid,
     catalog: String,
 }
 
 impl SyncStore {
-    pub async fn policies(&self) -> Result<Vec<Policy>, Error> {
+    pub async fn policies(&self, user_id: Uuid) -> Result<Vec<Policy>, Error> {
         Ok(sqlx::query_as(
             r#"
 SELECT
     id, revision, name, enabled, review, schedule, request,
     LEAST(next_run_at, pending_at) AS next_run_at
 FROM sync_policies
+WHERE user_id = $1
 ORDER BY LOWER(name), id
 "#,
         )
+        .bind(user_id)
         .fetch_all(&self.0)
         .await?)
     }
 
-    pub async fn policy(&self, id: Uuid) -> Result<Policy, Error> {
+    pub async fn policy(&self, user_id: Uuid, id: Uuid) -> Result<Policy, Error> {
         sqlx::query_as(
             r#"
 SELECT
     id, revision, name, enabled, review, schedule, request,
     LEAST(next_run_at, pending_at) AS next_run_at
 FROM sync_policies
-WHERE id = $1
+WHERE
+    user_id = $1
+    AND id = $2
 "#,
         )
+        .bind(user_id)
         .bind(id)
         .fetch_optional(&self.0)
         .await?
@@ -49,6 +55,7 @@ WHERE id = $1
 
     pub async fn save_policy(
         &self,
+        user_id: Uuid,
         existing: Option<(Uuid, i64)>,
         draft: PolicyDraft,
         profiles: &BTreeMap<Uuid, Profile>,
@@ -60,7 +67,7 @@ WHERE id = $1
         sqlx::query("SELECT pg_advisory_xact_lock(34122)")
             .execute(&mut *tx)
             .await?;
-        check_routes(&mut tx, existing.map(|entry| entry.0), &draft).await?;
+        check_routes(&mut tx, user_id, existing.map(|entry| entry.0), &draft).await?;
         crate::models::sync::validate_support(&draft, profiles).map_err(Error::Invalid)?;
         let (id, revision) = if let Some((id, revision)) = existing {
             let revision = sqlx::query_scalar(
@@ -68,19 +75,23 @@ WHERE id = $1
 UPDATE sync_policies
 SET
     revision = revision + 1,
-    name = $3,
-    enabled = $4,
-    review = $5,
-    schedule = $6,
-    request = $7,
-    next_run_at = $8,
-    pending_at = $9,
+    name = $4,
+    enabled = $5,
+    review = $6,
+    schedule = $7,
+    request = $8,
+    next_run_at = $9,
+    pending_at = $10,
     pending_review = FALSE,
-    pending_trigger = $10
-WHERE id = $1 AND revision = $2
+    pending_trigger = $11
+WHERE
+    user_id = $1
+    AND id = $2
+    AND revision = $3
 RETURNING revision
 "#,
             )
+            .bind(user_id)
             .bind(id)
             .bind(revision)
             .bind(&draft.name)
@@ -100,13 +111,14 @@ RETURNING revision
             sqlx::query(
                 r#"
 INSERT INTO sync_policies (
-    id, name, enabled, review, schedule, request,
+    id, user_id, name, enabled, review, schedule, request,
     next_run_at, pending_at, pending_trigger
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 "#,
             )
             .bind(id)
+            .bind(user_id)
             .bind(&draft.name)
             .bind(draft.enabled)
             .bind(draft.review)
@@ -154,8 +166,9 @@ FROM
         })
     }
 
-    pub async fn remove_policy(&self, id: Uuid) -> Result<(), Error> {
-        sqlx::query("DELETE FROM sync_policies WHERE id = $1")
+    pub async fn remove_policy(&self, user_id: Uuid, id: Uuid) -> Result<(), Error> {
+        sqlx::query("DELETE FROM sync_policies WHERE user_id = $1 AND id = $2")
+            .bind(user_id)
             .bind(id)
             .execute(&self.0)
             .await?;
@@ -213,6 +226,7 @@ WHERE p.enabled AND p.id IN (SELECT policy_id FROM changed)
 
 pub(super) async fn check_routes(
     tx: &mut PgConnection,
+    user_id: Uuid,
     existing: Option<Uuid>,
     draft: &PolicyDraft,
 ) -> Result<(), Error> {
@@ -237,10 +251,11 @@ FROM sync_policies WHERE enabled",
         .collect::<Vec<_>>();
     let rows: Vec<Library> = sqlx::query_as(
         r#"
-SELECT s.id, s.catalog
+SELECT s.id, c.user_id, s.catalog
 FROM sync_catalogs s
+JOIN connections c ON c.id = s.connection_id
 WHERE s.removed_at IS NULL AND s.id = any($1)
-ORDER BY s.id FOR SHARE OF s
+ORDER BY s.id FOR SHARE OF s, c
 "#,
     )
     .bind(required)
@@ -248,18 +263,22 @@ ORDER BY s.id FOR SHARE OF s
     .await?;
     let native = rows
         .iter()
-        .map(|row| (row.id, row.catalog.as_str()))
+        .map(|row| (row.id, (row.user_id, &row.catalog)))
         .collect::<BTreeMap<_, _>>();
     if draft
         .request
         .sources
         .iter()
         .chain(&draft.request.destinations)
-        .any(|source| !native.contains_key(source))
+        .any(|source| {
+            native
+                .get(source)
+                .is_none_or(|(owner, _)| *owner != user_id)
+        })
     {
-        return Err(Error::Invalid("select existing sources".into()));
+        return Err(Error::Invalid("select sources in this workspace".into()));
     }
-    let identity = |id| native.get(&id).copied();
+    let identity = |id| native.get(&id).map(|(_, catalog)| catalog.as_str());
     let mut adjacent = BTreeMap::<_, Vec<_>>::new();
     for (index, saved) in policies.iter().enumerate() {
         let policy = &saved.draft;

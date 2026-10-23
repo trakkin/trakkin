@@ -13,6 +13,7 @@ use crate::models::{
 impl SyncStore {
     pub async fn review(
         &self,
+        user_id: Uuid,
         run: Uuid,
         token: Uuid,
         writes: Option<&[Uuid]>,
@@ -31,10 +32,14 @@ impl SyncStore {
             r#"
 SELECT status
 FROM sync_runs
-WHERE id = $1 AND review_token = $2
-FOR UPDATE
+WHERE
+    user_id = $1
+    AND id = $2 AND review_token = $3
+FOR
+UPDATE
 "#,
         )
+        .bind(user_id)
         .bind(run)
         .bind(token)
         .fetch_optional(&mut *tx)
@@ -88,22 +93,24 @@ WHERE
         }
         settle(&mut tx, run).await?;
         tx.commit().await?;
-        self.run(run).await
+        self.run(user_id, run).await
     }
 
-    pub async fn cancel(&self, run: Uuid) -> Result<(), Error> {
+    pub async fn cancel(&self, user_id: Uuid, run: Uuid) -> Result<(), Error> {
         let mut tx = self.0.begin().await?;
         let changed = sqlx::query(
             r#"
 UPDATE sync_runs
 SET status = 'cancelled', planning_lease = NULL, planning_until = NULL
 WHERE
-    id = $1
+    user_id = $1
+    AND id = $2
     AND status IN (
         'queued', 'planning', 'previewed', 'awaiting_review', 'applying'
     )
 "#,
         )
+        .bind(user_id)
         .bind(run)
         .execute(&mut *tx)
         .await?;
@@ -128,14 +135,16 @@ WHERE
 
     pub async fn resolve_attempt(
         &self,
+        user_id: Uuid,
         run: Uuid,
         write: Uuid,
         attempt: i32,
         action: AttemptAction,
     ) -> Result<RunDetail, Error> {
         let mut tx = self.0.begin().await?;
-        sqlx::query("SELECT id FROM sync_runs WHERE id = $1 FOR UPDATE")
+        sqlx::query("SELECT id FROM sync_runs WHERE id = $1 AND user_id = $2 FOR UPDATE")
             .bind(run)
+            .bind(user_id)
             .fetch_optional(&mut *tx)
             .await?
             .ok_or(Error::Changed)?;
@@ -167,7 +176,7 @@ WHERE
         }
         settle(&mut tx, run).await?;
         tx.commit().await?;
-        self.run(run).await
+        self.run(user_id, run).await
     }
 
     pub async fn complete_write(

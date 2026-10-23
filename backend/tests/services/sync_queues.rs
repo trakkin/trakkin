@@ -18,6 +18,7 @@ use trakkin::{
         Error, Gateway, ItemPage, ItemResult, Lookup, SourceTarget, Write, WriteOutcome,
     },
     models::{
+        auth::OWNER_ID,
         catalog::{
             CapabilityProfile, ContentAddress, Field, FieldProfile, FieldValue, Item, ItemValue,
             MutationContract, Profile, State,
@@ -238,11 +239,18 @@ impl Harness {
     }
 
     async fn save(&self, draft: PolicyDraft) -> Policy {
-        self.service.save_policy(None, draft).await.unwrap()
+        self.service
+            .save_policy(OWNER_ID, None, draft)
+            .await
+            .unwrap()
     }
 
     async fn plan(&self, policy: &Policy, preview: bool) -> Uuid {
-        let run = self.service.start(policy.id, preview).await.unwrap();
+        let run = self
+            .service
+            .start(OWNER_ID, policy.id, preview)
+            .await
+            .unwrap();
         assert!(self.service.plan_next().await.unwrap());
         run.run.id
     }
@@ -253,9 +261,19 @@ async fn reclaims_planning_but_fences_a_stale_lease_and_a_cancelled_plan() {
     let harness = Harness::start().await;
     let store = &harness.service.store;
     let policy = harness.save(policy(false)).await;
-    let queued = harness.service.start(policy.id, true).await.unwrap();
+    let queued = harness
+        .service
+        .start(OWNER_ID, policy.id, true)
+        .await
+        .unwrap();
     assert_eq!(queued.run.status, RunStatus::Queued);
-    assert!(harness.service.start(policy.id, false).await.is_err());
+    assert!(
+        harness
+            .service
+            .start(OWNER_ID, policy.id, false)
+            .await
+            .is_err()
+    );
     let first = store.claim_plan().await.unwrap().unwrap();
     assert_eq!(first.id, queued.run.id);
     assert!(store.claim_plan().await.unwrap().is_none());
@@ -276,18 +294,24 @@ WHERE id = $1
         .finish_plan(&first, Err("Stale finding".into()))
         .await
         .unwrap();
-    let current = store.run(first.id).await.unwrap();
+    let current = store.run(OWNER_ID, first.id).await.unwrap();
     assert_eq!(current.run.status, RunStatus::Planning);
     assert_eq!(current.run.finding_count, 0);
-    store.cancel(first.id).await.unwrap();
+    store.cancel(OWNER_ID, first.id).await.unwrap();
     store
         .finish_plan(&successor, Err("Cancelled finding".into()))
         .await
         .unwrap();
-    let cancelled = store.run(successor.id).await.unwrap();
+    let cancelled = store.run(OWNER_ID, successor.id).await.unwrap();
     assert_eq!(cancelled.run.status, RunStatus::Cancelled);
     assert_eq!(cancelled.run.finding_count, 0);
-    assert!(harness.service.start(policy.id, false).await.is_ok());
+    assert!(
+        harness
+            .service
+            .start(OWNER_ID, policy.id, false)
+            .await
+            .is_ok()
+    );
 }
 
 #[tokio::test]
@@ -296,7 +320,11 @@ async fn findings_group_thousands_of_items_and_page_their_evidence() {
     let store = &harness.service.store;
     let draft = policy(false);
     let policy = harness.save(draft.clone()).await;
-    let queued = harness.service.start(policy.id, true).await.unwrap();
+    let queued = harness
+        .service
+        .start(OWNER_ID, policy.id, true)
+        .await
+        .unwrap();
     let claim = store.claim_plan().await.unwrap().unwrap();
     let library = (1..=2051)
         .map(|key| (SOURCE, item(&key.to_string(), 1)))
@@ -307,17 +335,17 @@ async fn findings_group_thousands_of_items_and_page_their_evidence() {
     assert_eq!(preview["findings"][0]["count"], 2051);
     assert!(preview.to_string().len() < 512);
     store.finish_plan(&claim, Ok(plan)).await.unwrap();
-    let run = store.run(queued.run.id).await.unwrap();
+    let run = store.run(OWNER_ID, queued.run.id).await.unwrap();
     assert_eq!(run.run.finding_count, 2051);
     assert_eq!(run.run.write_count, 0);
-    let groups = store.findings(None, None).await.unwrap().groups;
+    let groups = store.findings(OWNER_ID, None, None).await.unwrap().groups;
     let [group] = groups.as_slice() else {
         panic!("expected one finding group")
     };
     assert_eq!(group.kind, FindingKind::NoDestinationMatch);
     assert_eq!(group.source_id, Some(SOURCE));
     assert_eq!(group.count, 2051);
-    let first = store.finding_items(group.id, None).await.unwrap();
+    let first = store.finding_items(OWNER_ID, group.id, None).await.unwrap();
     assert_eq!(first.items.len(), 30);
     assert_eq!(first.items[0].item_key.as_deref(), Some("1"));
     assert_eq!(
@@ -325,16 +353,39 @@ async fn findings_group_thousands_of_items_and_page_their_evidence() {
         Some("example.tracker://media/1")
     );
     let second = store
-        .finding_items(group.id, first.next_cursor)
+        .finding_items(OWNER_ID, group.id, first.next_cursor)
         .await
         .unwrap();
     assert_eq!(second.items[0].position, 31);
-    let last = store.finding_items(group.id, Some(2050)).await.unwrap();
+    let last = store
+        .finding_items(OWNER_ID, group.id, Some(2050))
+        .await
+        .unwrap();
     assert_eq!(last.items[0].position, 2051);
     assert!(last.next_cursor.is_none());
+    assert!(
+        store
+            .finding_items(Uuid::nil(), group.id, None)
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
 
-    harness.service.start(policy.id, true).await.unwrap();
-    assert_eq!(store.findings(None, None).await.unwrap().groups.len(), 1);
+    harness
+        .service
+        .start(OWNER_ID, policy.id, true)
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .findings(OWNER_ID, None, None)
+            .await
+            .unwrap()
+            .groups
+            .len(),
+        1
+    );
     let claim = store.claim_plan().await.unwrap().unwrap();
     store
         .finish_plan(
@@ -343,10 +394,17 @@ async fn findings_group_thousands_of_items_and_page_their_evidence() {
         )
         .await
         .unwrap();
-    assert!(store.findings(None, None).await.unwrap().groups.is_empty());
+    assert!(
+        store
+            .findings(OWNER_ID, None, None)
+            .await
+            .unwrap()
+            .groups
+            .is_empty()
+    );
     assert_eq!(
         store
-            .findings(Some(run.run.id), None)
+            .findings(OWNER_ID, Some(run.run.id), None)
             .await
             .unwrap()
             .groups
@@ -362,7 +420,11 @@ async fn a_policy_with_an_impossible_timer_reports_the_expression_field() {
     draft.schedule = Schedule::Cron {
         expression: "0 0 30 2 *".into(),
     };
-    let error = harness.service.save_policy(None, draft).await.unwrap_err();
+    let error = harness
+        .service
+        .save_policy(OWNER_ID, None, draft)
+        .await
+        .unwrap_err();
     let [problem] = error.field_problems.as_slice() else {
         panic!("expected one field problem: {error}");
     };
@@ -388,13 +450,20 @@ WHERE id = $1
     let store = &harness.service.store;
     let (one, two) = tokio::join!(store.queue_due(), store.queue_due());
     assert_ne!(one.unwrap(), two.unwrap());
-    let page = store.runs(None, None, None).await.unwrap();
+    let page = store.runs(OWNER_ID, None, None, None).await.unwrap();
     let [run] = page.runs.as_slice() else {
         panic!("expected one durable scheduled run")
     };
     assert_eq!(run.status, RunStatus::Queued);
     assert_eq!(run.trigger, RunTrigger::PolicySave);
-    assert!(store.policy(policy.id).await.unwrap().next_run_at.is_none());
+    assert!(
+        store
+            .policy(OWNER_ID, policy.id)
+            .await
+            .unwrap()
+            .next_run_at
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -402,7 +471,12 @@ async fn uncommitted_observation_cannot_hide_behind_an_earlier_timestamp() {
     let harness = Harness::scanned().await;
     let service = &harness.service;
     let policy = harness.save(policy(false)).await;
-    let run = service.start(policy.id, true).await.unwrap().run.id;
+    let run = service
+        .start(OWNER_ID, policy.id, true)
+        .await
+        .unwrap()
+        .run
+        .id;
     let pool = harness.database.pool();
     let mut writer = pool.begin().await.unwrap();
     sqlx::query(
@@ -430,7 +504,7 @@ WHERE source_id = $1
         1
     );
     assert!(service.plan_next().await.unwrap());
-    let preview = service.store.run(run).await.unwrap();
+    let preview = service.store.run(OWNER_ID, run).await.unwrap();
     assert!(!preview.writes.is_empty());
     assert!(
         preview
@@ -442,7 +516,13 @@ WHERE source_id = $1
     assert!(
         service
             .store
-            .review(run, preview.run.review_token, None, ReviewDecision::Approve)
+            .review(
+                OWNER_ID,
+                run,
+                preview.run.review_token,
+                None,
+                ReviewDecision::Approve
+            )
             .await
             .is_err()
     );
@@ -454,7 +534,7 @@ async fn delivery_batches_distinct_items_and_reads_back_a_lost_response_without_
     let harness = Harness::scanned().await;
     let service = &harness.service;
     let policy = harness.save(policy(false)).await;
-    let queued = service.start(policy.id, false).await.unwrap();
+    let queued = service.start(OWNER_ID, policy.id, false).await.unwrap();
     assert!(service.plan_next().await.unwrap());
     let source_lease = service.store.claim_delivery().await.unwrap().unwrap();
     assert!(service.store.claim_delivery().await.unwrap().is_none());
@@ -478,7 +558,7 @@ WHERE source_id = $1
     assert!(service.execute_next().await.unwrap());
     assert!(service.execute_next().await.unwrap());
     assert!(!service.execute_next().await.unwrap());
-    let result = service.store.run(queued.run.id).await.unwrap();
+    let result = service.store.run(OWNER_ID, queued.run.id).await.unwrap();
     assert_eq!(result.run.status, RunStatus::Failed);
     assert_eq!(
         result
@@ -509,10 +589,10 @@ WHERE source_id = $1
             .windows(2)
             .any(|last| last == [lost.clone(), lost.clone()])
     );
-    let later = service.start(policy.id, false).await.unwrap();
+    let later = service.start(OWNER_ID, policy.id, false).await.unwrap();
     assert!(service.plan_next().await.unwrap());
     assert!(service.execute_next().await.unwrap());
-    let later = service.store.run(later.run.id).await.unwrap();
+    let later = service.store.run(OWNER_ID, later.run.id).await.unwrap();
     assert_eq!(later.writes.len(), 1);
     assert_eq!(later.writes[0].status, WriteStatus::Uncertain);
     assert_eq!(*harness.gateway.received_batches.lock().unwrap(), batches);
@@ -525,13 +605,25 @@ WHERE source_id = $1
     assert!(
         service
             .store
-            .resolve_attempt(queued.run.id, lost.id, 2, AttemptAction::CheckAgain)
+            .resolve_attempt(
+                OWNER_ID,
+                queued.run.id,
+                lost.id,
+                2,
+                AttemptAction::CheckAgain
+            )
             .await
             .is_err()
     );
     service
         .store
-        .resolve_attempt(queued.run.id, lost.id, 1, AttemptAction::Acknowledge)
+        .resolve_attempt(
+            OWNER_ID,
+            queued.run.id,
+            lost.id,
+            1,
+            AttemptAction::Acknowledge,
+        )
         .await
         .unwrap();
     assert!(!service.execute_next().await.unwrap());
@@ -543,11 +635,17 @@ WHERE source_id = $1
         .insert(lost_key.clone(), 5);
     service
         .store
-        .resolve_attempt(queued.run.id, lost.id, 1, AttemptAction::CheckAgain)
+        .resolve_attempt(
+            OWNER_ID,
+            queued.run.id,
+            lost.id,
+            1,
+            AttemptAction::CheckAgain,
+        )
         .await
         .unwrap();
     assert!(service.execute_next().await.unwrap());
-    let confirmed = service.store.run(queued.run.id).await.unwrap();
+    let confirmed = service.store.run(OWNER_ID, queued.run.id).await.unwrap();
     assert_eq!(confirmed.run.status, RunStatus::Completed);
     assert_eq!(*harness.gateway.received_batches.lock().unwrap(), batches);
     harness
@@ -563,13 +661,13 @@ WHERE source_id = $1
         .record(&target, &item(&lost_key, 0))
         .await
         .unwrap();
-    let independent = service.start(policy.id, false).await.unwrap();
+    let independent = service.start(OWNER_ID, policy.id, false).await.unwrap();
     assert!(service.plan_next().await.unwrap());
     assert!(service.execute_next().await.unwrap());
     assert_eq!(
         service
             .store
-            .run(independent.run.id)
+            .run(OWNER_ID, independent.run.id)
             .await
             .unwrap()
             .run
@@ -604,7 +702,7 @@ async fn recover_dispatch(reassign: bool) {
     let harness = Harness::scanned().await;
     let service = &harness.service;
     let policy = harness.save(policy(false)).await;
-    let queued = service.start(policy.id, false).await.unwrap();
+    let queued = service.start(OWNER_ID, policy.id, false).await.unwrap();
     assert!(service.plan_next().await.unwrap());
     let lease = service.store.claim_delivery().await.unwrap().unwrap();
     let writes = service.store.claim_writes(&lease, 2).await.unwrap();
@@ -645,7 +743,7 @@ WHERE source_id = $1
     .await
     .unwrap();
     assert!(service.execute_next().await.unwrap());
-    let result = service.store.run(queued.run.id).await.unwrap();
+    let result = service.store.run(OWNER_ID, queued.run.id).await.unwrap();
     assert_eq!(result.run.status, RunStatus::Applying);
     assert_eq!(
         result
@@ -671,7 +769,7 @@ async fn complete_scan_does_not_replace_observations_made_after_it_started() {
     let harness = Harness::scanned().await;
     let store = &harness.service.catalog.store;
     let target = store.target(DESTINATION).await.unwrap();
-    let queued = store.queue(DESTINATION).await.unwrap();
+    let queued = store.queue(OWNER_ID, DESTINATION).await.unwrap();
     assert_eq!(store.claim().await.unwrap().unwrap().id, queued.id);
     store.record(&target, &item("10", 9)).await.unwrap();
     store.record(&target, &item("99", 3)).await.unwrap();
@@ -686,7 +784,7 @@ async fn complete_scan_does_not_replace_observations_made_after_it_started() {
         )
         .await
         .unwrap();
-    let current = store.items(&[DESTINATION]).await.unwrap();
+    let current = store.items(OWNER_ID, &[DESTINATION]).await.unwrap();
     let keys = current
         .iter()
         .map(|(_, item)| item.key.as_str())
@@ -720,10 +818,10 @@ WHERE
         .unwrap()
     };
     let (revision, previous_scan, observed_at) = sighting().await;
-    store.queue(DESTINATION).await.unwrap();
+    store.queue(OWNER_ID, DESTINATION).await.unwrap();
     let scan = store.claim().await.unwrap().unwrap();
     let item = store
-        .items(&[DESTINATION])
+        .items(OWNER_ID, &[DESTINATION])
         .await
         .unwrap()
         .into_iter()
@@ -757,7 +855,10 @@ WHERE
         )
         .await
         .unwrap();
-    assert_eq!(store.items(&[DESTINATION]).await.unwrap().len(), 4);
+    assert_eq!(
+        store.items(OWNER_ID, &[DESTINATION]).await.unwrap().len(),
+        4
+    );
     harness.database.shutdown().await.unwrap();
 }
 
@@ -766,8 +867,8 @@ async fn duplicate_scan_keys_rollback_the_whole_page() {
     let harness = Harness::scanned().await;
     let store = &harness.service.catalog.store;
     let target = store.target(DESTINATION).await.unwrap();
-    let before = store.items(&[DESTINATION]).await.unwrap();
-    store.queue(DESTINATION).await.unwrap();
+    let before = store.items(OWNER_ID, &[DESTINATION]).await.unwrap();
+    store.queue(OWNER_ID, DESTINATION).await.unwrap();
     let scan = store.claim().await.unwrap().unwrap();
     assert!(
         store
@@ -781,8 +882,8 @@ async fn duplicate_scan_keys_rollback_the_whole_page() {
             .await
             .is_err()
     );
-    assert_eq!(before, store.items(&[DESTINATION]).await.unwrap());
-    let status = store.latest(DESTINATION).await.unwrap().unwrap();
+    assert_eq!(before, store.items(OWNER_ID, &[DESTINATION]).await.unwrap());
+    let status = store.latest(OWNER_ID, DESTINATION).await.unwrap().unwrap();
     assert_eq!(status.item_count, 0);
     assert!(status.last_complete_at.is_some());
 }
@@ -797,7 +898,7 @@ async fn omitted_confirmation_is_not_absence() {
         .service
         .catalog
         .store
-        .latest(DESTINATION)
+        .latest(OWNER_ID, DESTINATION)
         .await
         .unwrap()
         .unwrap();
@@ -808,7 +909,7 @@ async fn omitted_confirmation_is_not_absence() {
             .service
             .catalog
             .store
-            .items(&[DESTINATION])
+            .items(OWNER_ID, &[DESTINATION])
             .await
             .unwrap()
             .len(),
@@ -830,7 +931,7 @@ async fn unavailable_input_does_not_authorize_an_automatic_plan() {
     };
     let before = descriptions();
     let offline = service
-        .preview_request(&progress.draft.request)
+        .preview_request(OWNER_ID, &progress.draft.request)
         .await
         .unwrap();
     assert_eq!(offline.writes.len(), 4);
@@ -838,14 +939,18 @@ async fn unavailable_input_does_not_authorize_an_automatic_plan() {
     assert!(harness.gateway.lookups.lock().unwrap().is_empty());
     assert!(
         service
-            .save_policy(Some((progress.id, progress.revision)), policy(true))
+            .save_policy(
+                OWNER_ID,
+                Some((progress.id, progress.revision)),
+                policy(true)
+            )
             .await
             .is_err()
     );
-    let queued = service.start(progress.id, false).await.unwrap();
+    let queued = service.start(OWNER_ID, progress.id, false).await.unwrap();
     assert!(service.plan_next().await.unwrap());
     assert!(!service.execute_next().await.unwrap());
-    let result = service.store.run(queued.run.id).await.unwrap();
+    let result = service.store.run(OWNER_ID, queued.run.id).await.unwrap();
     assert!(result.writes.is_empty());
     assert!(result.run.finding_count > 0);
 }
@@ -855,7 +960,12 @@ async fn deselection_pauses_routes_and_keeps_possible_dispatches() {
     let h = Harness::scanned().await;
     let service = &h.service;
     let policy = h.save(policy(true)).await;
-    let run = service.start(policy.id, false).await.unwrap().run.id;
+    let run = service
+        .start(OWNER_ID, policy.id, false)
+        .await
+        .unwrap()
+        .run
+        .id;
     service.plan_next().await.unwrap();
     let delivery = service.store.claim_delivery().await.unwrap().unwrap();
     let write = service
@@ -881,8 +991,16 @@ async fn deselection_pauses_routes_and_keeps_possible_dispatches() {
     repo.select_connection_sources(connection, vec![], true)
         .await
         .unwrap();
-    assert!(!service.store.policy(policy.id).await.unwrap().draft.enabled);
-    let result = service.store.run(run).await.unwrap();
+    assert!(
+        !service
+            .store
+            .policy(OWNER_ID, policy.id)
+            .await
+            .unwrap()
+            .draft
+            .enabled
+    );
+    let result = service.store.run(OWNER_ID, run).await.unwrap();
     assert_eq!(result.writes.len(), 4);
     for stored in result.writes {
         assert_eq!(
@@ -902,10 +1020,18 @@ async fn review_impact_counts_unseen_pages_and_excludes_decided_writes() {
     let harness = Harness::scanned().await;
     let service = &harness.service;
     let saved = harness.save(policy(true)).await;
-    let run = service.start(saved.id, true).await.unwrap().run.id;
+    let run = service
+        .start(OWNER_ID, saved.id, true)
+        .await
+        .unwrap()
+        .run
+        .id;
     let store = &service.store;
     let claim = store.claim_plan().await.unwrap().unwrap();
-    let mut plan = service.preview_request(&saved.draft.request).await.unwrap();
+    let mut plan = service
+        .preview_request(OWNER_ID, &saved.draft.request)
+        .await
+        .unwrap();
     let mut example = plan.writes.pop().unwrap();
     example.fields.push(FieldValue {
         field: Field::Completed,
@@ -920,13 +1046,14 @@ async fn review_impact_counts_unseen_pages_and_excludes_decided_writes() {
         })
         .collect();
     store.finish_plan(&claim, Ok(plan)).await.unwrap();
-    let first = store.run(run).await.unwrap();
+    let first = store.run(OWNER_ID, run).await.unwrap();
     assert!(first.next_write_cursor.is_some());
     assert!(first.writes.len() < 30);
     assert_eq!(first.impact.pending, 30);
     assert_eq!(first.impact.completion_changes, 30);
     let remaining = store
         .review(
+            OWNER_ID,
             run,
             first.run.review_token,
             Some(&[first.writes[0].id]),
@@ -936,7 +1063,7 @@ async fn review_impact_counts_unseen_pages_and_excludes_decided_writes() {
         .unwrap();
     assert_eq!(remaining.impact.pending, 29);
     let next = store
-        .run_writes(run, first.next_write_cursor)
+        .run_writes(OWNER_ID, run, first.next_write_cursor)
         .await
         .unwrap();
     assert!(next.next_cursor.is_none());
@@ -949,6 +1076,7 @@ async fn review_impact_counts_unseen_pages_and_excludes_decided_writes() {
         .collect::<Vec<_>>();
     let done = store
         .review(
+            OWNER_ID,
             run,
             remaining.run.review_token,
             Some(&pending),
@@ -966,12 +1094,12 @@ async fn a_changed_mutation_contract_prevents_delivery() {
     let harness = Harness::scanned().await;
     let service = &harness.service;
     let policy = harness.save(policy(false)).await;
-    let queued = service.start(policy.id, false).await.unwrap();
+    let queued = service.start(OWNER_ID, policy.id, false).await.unwrap();
     assert!(service.plan_next().await.unwrap());
     *harness.gateway.drift.lock().unwrap() = true;
     assert!(service.execute_next().await.unwrap());
     assert!(service.execute_next().await.unwrap());
-    let result = service.store.run(queued.run.id).await.unwrap();
+    let result = service.store.run(OWNER_ID, queued.run.id).await.unwrap();
     assert_eq!(result.writes.len(), 4);
     assert!(
         result
@@ -988,10 +1116,10 @@ async fn partial_native_reply_reads_back_only_the_omission() {
     *harness.gateway.partial.lock().unwrap() = true;
     let service = &harness.service;
     let policy = harness.save(policy(false)).await;
-    let queued = service.start(policy.id, false).await.unwrap();
+    let queued = service.start(OWNER_ID, policy.id, false).await.unwrap();
     assert!(service.plan_next().await.unwrap());
     assert!(service.execute_next().await.unwrap());
-    let result = service.store.run(queued.run.id).await.unwrap();
+    let result = service.store.run(OWNER_ID, queued.run.id).await.unwrap();
     assert_eq!(
         result
             .writes
@@ -1026,9 +1154,9 @@ async fn a_finished_scan_retires_only_confirmed_absences() {
         .unwrap()
         .insert("40".into(), 3);
     let catalog = &harness.service.catalog;
-    catalog.store.queue(DESTINATION).await.unwrap();
+    catalog.store.queue(OWNER_ID, DESTINATION).await.unwrap();
     assert!(catalog.scan_next().await.unwrap());
-    let items = catalog.store.items(&[DESTINATION]).await.unwrap();
+    let items = catalog.store.items(OWNER_ID, &[DESTINATION]).await.unwrap();
     assert_eq!(
         items
             .iter()
@@ -1073,7 +1201,7 @@ async fn a_native_catalog_cannot_fill_both_roles_via_different_distribution_sour
     }
     let error = harness
         .service
-        .save_policy(None, policy(true))
+        .save_policy(OWNER_ID, None, policy(true))
         .await
         .unwrap_err();
     assert!(error.message.contains("same native catalog"), "{error}");
@@ -1097,7 +1225,7 @@ async fn aliased_destinations() -> Harness {
         .unwrap();
     harness.scan().await;
     let catalog = &harness.service.catalog;
-    catalog.store.queue(ALIAS).await.unwrap();
+    catalog.store.queue(OWNER_ID, ALIAS).await.unwrap();
     assert!(catalog.scan_next().await.unwrap());
     harness
 }
@@ -1105,8 +1233,8 @@ async fn aliased_destinations() -> Harness {
 async fn queue_alias(service: &SyncService, target: Uuid) {
     let mut draft = policy(false);
     draft.request.destinations = vec![target];
-    let saved = service.save_policy(None, draft).await.unwrap();
-    service.start(saved.id, false).await.unwrap();
+    let saved = service.save_policy(OWNER_ID, None, draft).await.unwrap();
+    service.start(OWNER_ID, saved.id, false).await.unwrap();
     assert!(service.plan_next().await.unwrap());
 }
 
@@ -1159,7 +1287,13 @@ async fn alias_delivery_must_not_target_the_same_account_twice() {
     let harness = aliased_destinations().await;
     let mut draft = policy(true);
     draft.request.destinations.push(ALIAS);
-    assert!(harness.service.save_policy(None, draft).await.is_err());
+    assert!(
+        harness
+            .service
+            .save_policy(OWNER_ID, None, draft)
+            .await
+            .is_err()
+    );
 }
 
 fn policy(enabled: bool) -> PolicyDraft {

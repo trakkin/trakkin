@@ -38,6 +38,7 @@ enum PlanMode {
 #[derive(FromRow)]
 pub struct PlanningRun {
     pub id: Uuid,
+    pub user_id: Uuid,
     pub policy_id: Option<Uuid>,
     pub policy_revision: i64,
     lease: Uuid,
@@ -46,6 +47,7 @@ pub struct PlanningRun {
 
 #[derive(FromRow)]
 struct DuePolicy {
+    user_id: Uuid,
     #[sqlx(flatten)]
     policy: Policy,
     scheduled_at: Option<OffsetDateTime>,
@@ -83,23 +85,29 @@ impl PlanMode {
 }
 
 impl SyncStore {
-    pub async fn queue_run(&self, policy_id: Uuid, preview: bool) -> Result<RunDetail, Error> {
+    pub async fn queue_run(
+        &self,
+        user_id: Uuid,
+        policy_id: Uuid,
+        preview: bool,
+    ) -> Result<RunDetail, Error> {
         let mut tx = self.0.begin().await?;
         let policy = sqlx::query_as(
             r#"
 SELECT id, revision, name, enabled, review, schedule, request
 FROM sync_policies
-WHERE id = $1
+WHERE id = $1 AND user_id = $2
 FOR UPDATE
 "#,
         )
         .bind(policy_id)
+        .bind(user_id)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(Error::Changed)?;
-        let run = enqueue(&mut tx, &policy, RunTrigger::Manual, preview).await?;
+        let run = enqueue(&mut tx, user_id, &policy, RunTrigger::Manual, preview).await?;
         tx.commit().await?;
-        self.run(run).await
+        self.run(user_id, run).await
     }
 
     pub async fn queue_due(&self) -> Result<bool, Error> {
@@ -108,7 +116,7 @@ FOR UPDATE
         let due: Option<DuePolicy> = sqlx::query_as(
             r#"
 SELECT
-    p.id, p.revision, p.name, p.enabled, p.review,
+    p.user_id, p.id, p.revision, p.name, p.enabled, p.review,
     p.schedule, p.request, p.next_run_at AS scheduled_at,
     p.pending_at, p.pending_trigger, p.pending_review
 FROM sync_policies p
@@ -151,7 +159,7 @@ LIMIT 1
             due.scheduled_at
         };
         policy.draft.review |= due.pending_review;
-        enqueue(&mut tx, &policy, trigger, false).await?;
+        enqueue(&mut tx, due.user_id, &policy, trigger, false).await?;
         sqlx::query(
             r#"
 UPDATE sync_policies
@@ -195,6 +203,7 @@ FROM next
 WHERE r.id = next.id
 RETURNING
     r.id,
+    r.user_id,
     r.policy_id,
     COALESCE(r.policy_revision, 0) AS policy_revision,
     r.planning_lease AS lease, r.plan_mode AS mode
@@ -301,6 +310,7 @@ WHERE id = $1
 
 async fn enqueue(
     tx: &mut PgConnection,
+    user_id: Uuid,
     policy: &Policy,
     trigger: RunTrigger,
     preview: bool,
@@ -309,12 +319,13 @@ async fn enqueue(
     sqlx::query(
         r#"
 INSERT INTO sync_runs (
-    id, policy_id, policy_revision, name, rules,
+    id, user_id, policy_id, policy_revision, name, rules,
     status, plan_mode, trigger
-) VALUES ($1, $2, $3, $4, $5, 'queued', $6, $7)
+) VALUES ($1, $2, $3, $4, $5, $6, 'queued', $7, $8)
 "#,
     )
     .bind(id)
+    .bind(user_id)
     .bind(policy.id)
     .bind(policy.revision)
     .bind(&policy.draft.name)

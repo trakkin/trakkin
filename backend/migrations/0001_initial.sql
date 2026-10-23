@@ -1,9 +1,16 @@
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
 CREATE TABLE app_users (
-    id UUID PRIMARY KEY,
-    name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 120)
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 120),
+    admin BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp
 );
+
+CREATE UNIQUE INDEX app_owner ON app_users (admin) WHERE admin;
+
+INSERT INTO app_users (id, name, admin)
+VALUES ('00000000-0000-0000-0000-000000000001', 'Administrator', TRUE);
 
 CREATE TABLE login_setup (
     singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
@@ -248,6 +255,7 @@ FOR EACH ROW EXECUTE FUNCTION activate_provider_deployment();
 
 CREATE TABLE connections (
     id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES app_users (id) ON DELETE CASCADE,
     provider_id TEXT NOT NULL CHECK (provider_id <> ''),
     display_name TEXT NOT NULL CHECK (display_name <> ''),
     status TEXT NOT NULL CHECK (
@@ -258,6 +266,22 @@ CREATE TABLE connections (
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL
 );
+
+CREATE INDEX connections_user ON connections (user_id);
+
+CREATE FUNCTION guard_connection_owner()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.user_id IS DISTINCT FROM OLD.user_id THEN
+        RAISE EXCEPTION 'Connections cannot be moved between users' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER connection_owner_immutable
+BEFORE UPDATE OF user_id ON connections
+FOR EACH ROW EXECUTE FUNCTION guard_connection_owner();
 
 CREATE TABLE connection_settings (
     connection_id UUID NOT NULL REFERENCES connections (id) ON DELETE CASCADE,
@@ -330,6 +354,35 @@ CREATE TABLE accounts (
     UNIQUE (connection_id, provider_key_namespace, provider_key_value),
     UNIQUE (id, connection_id)
 );
+
+CREATE FUNCTION guard_account_owner()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+DECLARE
+    owner_id UUID;
+    provider_identity TEXT;
+BEGIN
+    SELECT user_id, provider_id INTO owner_id, provider_identity
+    FROM connections WHERE id = NEW.connection_id;
+    PERFORM pg_advisory_xact_lock(hashtextextended(
+        jsonb_build_array(provider_identity, NEW.provider_key_namespace, NEW.provider_key_value)::text, 194
+    ));
+    IF EXISTS (
+        SELECT 1 FROM accounts a JOIN connections c ON c.id = a.connection_id
+        WHERE a.provider_key_namespace = NEW.provider_key_namespace
+            AND a.provider_key_value = NEW.provider_key_value
+            AND c.provider_id = provider_identity AND c.user_id <> owner_id
+    ) THEN
+        RAISE EXCEPTION 'This account is already connected by another user'
+            USING ERRCODE='23505', CONSTRAINT='account_owner';
+    END IF;
+    RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER account_owner BEFORE INSERT OR UPDATE OF connection_id,
+provider_key_namespace,
+provider_key_value ON accounts
+FOR EACH ROW EXECUTE FUNCTION guard_account_owner();
 
 CREATE TABLE sources (
     id UUID PRIMARY KEY,
@@ -617,6 +670,7 @@ FOR EACH ROW EXECUTE FUNCTION initialize_catalog_revision();
 
 CREATE TABLE sync_policies (
     id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES app_users (id) ON DELETE CASCADE,
     revision BIGINT NOT NULL DEFAULT 1 CHECK (revision > 0),
     name TEXT NOT NULL,
     enabled BOOLEAN NOT NULL,
@@ -646,6 +700,7 @@ CREATE INDEX sync_policies_by_source ON sync_policy_sources (source_id, role);
 
 CREATE TABLE sync_runs (
     id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES app_users (id) ON DELETE CASCADE,
     policy_id UUID REFERENCES sync_policies (id) ON DELETE SET NULL,
     policy_revision BIGINT,
     name TEXT NOT NULL,
@@ -673,9 +728,11 @@ CREATE TABLE sync_runs (
         AND ((status = 'planning') = (planning_lease IS NOT NULL))
     )
 );
-CREATE INDEX sync_run_history ON sync_runs (created_at DESC, id DESC);
+CREATE INDEX sync_run_history ON sync_runs (
+    user_id, created_at DESC, id DESC
+);
 CREATE INDEX sync_runs_by_policy ON sync_runs (
-    policy_id, created_at DESC, id DESC
+    user_id, policy_id, created_at DESC, id DESC
 );
 CREATE UNIQUE INDEX sync_one_active_run ON sync_runs (policy_id)
 WHERE status IN ('queued', 'planning', 'applying', 'awaiting_review');

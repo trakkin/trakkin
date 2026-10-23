@@ -76,7 +76,7 @@ const fields = $derived.by(() => {
     <span class="shrink-0 tabular-nums">{records.toLocaleString()} {records === 1n ? "mapping" : "mappings"}</span>
     <span aria-hidden="true">&middot;</span>
     {#if local}
-      <span class="truncate">Your own mappings</span>
+      <span class="truncate">Shared across accounts</span>
     {:else}
       <span
         class="truncate"

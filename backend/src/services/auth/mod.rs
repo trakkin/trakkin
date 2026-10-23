@@ -66,7 +66,9 @@ fn invalid(message: &str) -> ApplicationError {
 }
 
 fn warn_disabled() {
-    tracing::warn!("Authentication is disabled. Anyone who can reach Trakkin has access.");
+    tracing::warn!(
+        "Authentication is disabled. Anyone who can reach Trakkin has administrator access to the shared workspace."
+    );
 }
 
 fn setup_code() -> Result<[u8; 32], ApplicationError> {

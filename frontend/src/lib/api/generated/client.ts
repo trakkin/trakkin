@@ -979,6 +979,7 @@ export interface SelectConnectionSourcesRequest {
 }
 
 export interface User {
+  admin: boolean;
   id: string;
   name: string;
 }

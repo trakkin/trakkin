@@ -2,6 +2,7 @@ use std::{path::Path, sync::Arc};
 
 use trakkin::{
     adapters::provider::library::Gateway,
+    models::auth::OWNER_ID,
     services::{catalog::CatalogService, sync::SyncService},
     storage::{
         catalog::CatalogStore, database::DatabaseRuntime, mappings::MappingStore, sync::SyncStore,
@@ -20,7 +21,7 @@ pub async fn open(db: &DatabaseRuntime, root: &Path, gateway: Arc<dyn Gateway>) 
 
 pub async fn scan(catalog: &CatalogService, sources: impl IntoIterator<Item = Uuid>) {
     for source in sources {
-        catalog.store.queue(source).await.unwrap();
+        catalog.store.queue(OWNER_ID, source).await.unwrap();
         assert!(catalog.scan_next().await.unwrap());
     }
 }

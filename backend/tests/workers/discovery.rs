@@ -1,9 +1,12 @@
 #![cfg(feature = "embedded-database")]
 
 use tempfile::tempdir;
-use trakkin::storage::{
-    database::DatabaseRuntime,
-    discovery::{ConnectionDiscoveryStore, DiscoveryError},
+use trakkin::{
+    models::auth::OWNER_ID,
+    storage::{
+        database::DatabaseRuntime,
+        discovery::{ConnectionDiscoveryStore, DiscoveryError},
+    },
 };
 use uuid::Uuid;
 
@@ -17,9 +20,10 @@ async fn requests_coalesce_claims_are_exclusive_and_cancellation_is_scoped() {
     for id in [a, b] {
         sqlx::query(
             "INSERT INTO connections (
-    id, provider_id, display_name, status, created_at, updated_at
+    id, user_id, provider_id, display_name, status, created_at, updated_at
 ) VALUES (
     $1,
+    $2,
     'fixture',
     'Fixture',
     'pending',
@@ -29,25 +33,36 @@ async fn requests_coalesce_claims_are_exclusive_and_cancellation_is_scoped() {
 ",
         )
         .bind(id)
+        .bind(OWNER_ID)
         .execute(&database.pool())
         .await
         .unwrap();
     }
-    let first = store.enqueue(a, Uuid::new_v4(), None).await.unwrap();
+    let first = store
+        .enqueue(OWNER_ID, a, Uuid::new_v4(), None)
+        .await
+        .unwrap();
     assert_eq!(
-        store.enqueue(a, Uuid::new_v4(), None).await.unwrap().id,
+        store
+            .enqueue(OWNER_ID, a, Uuid::new_v4(), None)
+            .await
+            .unwrap()
+            .id,
         first.id
     );
-    let second = store.enqueue(b, Uuid::new_v4(), None).await.unwrap();
+    let second = store
+        .enqueue(OWNER_ID, b, Uuid::new_v4(), None)
+        .await
+        .unwrap();
     let (one, two) = tokio::join!(store.claim(), store.claim());
     assert_ne!(one.unwrap().unwrap().id, two.unwrap().unwrap().id);
     assert!(store.claim().await.unwrap().is_none());
     assert!(matches!(
-        store.cancel(b, first.id).await,
+        store.cancel(OWNER_ID, b, first.id).await,
         Err(DiscoveryError::NotFound)
     ));
     assert_eq!(
-        store.cancel(a, first.id).await.unwrap().status,
+        store.cancel(OWNER_ID, a, first.id).await.unwrap().status,
         "cancelling"
     );
     let cancelled = store.finish(first.id, None).await.unwrap();
@@ -59,14 +74,21 @@ async fn requests_coalesce_claims_are_exclusive_and_cancellation_is_scoped() {
         .unwrap();
     assert_eq!(failed.status, "failed");
     assert_eq!(failed.error.as_deref(), Some("safe provider failure"));
-    let replacement = store.enqueue(a, Uuid::new_v4(), None).await.unwrap();
+    let replacement = store
+        .enqueue(OWNER_ID, a, Uuid::new_v4(), None)
+        .await
+        .unwrap();
     assert_ne!(replacement.id, first.id);
     assert!(matches!(
-        store.cancel(a, first.id).await,
+        store.cancel(OWNER_ID, a, first.id).await,
         Err(DiscoveryError::NotFound)
     ));
     assert_eq!(
-        store.cancel(a, replacement.id).await.unwrap().status,
+        store
+            .cancel(OWNER_ID, a, replacement.id)
+            .await
+            .unwrap()
+            .status,
         "cancelled"
     );
     assert!(store.claim().await.unwrap().is_none());
@@ -80,9 +102,10 @@ async fn discovery_preserves_request_provenance() {
     let connection = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO connections (
-    id, provider_id, display_name, status, created_at, updated_at
+    id, user_id, provider_id, display_name, status, created_at, updated_at
 ) VALUES (
     $1,
+    $2,
     'fixture',
     'Fixture',
     'pending',
@@ -92,13 +115,14 @@ async fn discovery_preserves_request_provenance() {
 ",
     )
     .bind(connection)
+    .bind(OWNER_ID)
     .execute(&database.pool())
     .await
     .unwrap();
     let store = ConnectionDiscoveryStore::new(database.pool());
     let request = Uuid::new_v4();
     store
-        .enqueue(connection, Uuid::new_v4(), Some(request))
+        .enqueue(OWNER_ID, connection, Uuid::new_v4(), Some(request))
         .await
         .unwrap();
     assert_eq!(

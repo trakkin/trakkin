@@ -18,6 +18,7 @@ pub(super) struct PermittedWrite {
 
 #[derive(FromRow)]
 struct RunEvidence {
+    user_id: Uuid,
     #[sqlx(json(nullable))]
     content_evidence: Option<ContentEvidence>,
 }
@@ -98,7 +99,7 @@ WHERE
 pub(super) async fn content_current(tx: &mut PgConnection, run: Uuid) -> Result<bool, Error> {
     let row: RunEvidence = sqlx::query_as(
         r#"
-SELECT content_evidence
+SELECT user_id, content_evidence
 FROM sync_runs
 WHERE id = $1
 "#,
@@ -131,7 +132,7 @@ FOR NO KEY UPDATE OF p
         return Ok(false);
     };
     policy.draft.enabled = true;
-    match check_routes(tx, Some(policy.id), &policy.draft).await {
+    match check_routes(tx, row.user_id, Some(policy.id), &policy.draft).await {
         Ok(()) => {}
         Err(Error::Invalid(_)) => return Ok(false),
         Err(error) => return Err(error),
@@ -143,7 +144,9 @@ FOR NO KEY UPDATE OF p
         return Ok(false);
     }
     let sources = evidence.basis.iter().map(|row| row.id).collect::<Vec<_>>();
-    let current = crate::storage::catalog::revisions(tx, &sources, &evidence.inputs, true).await?;
+    let current =
+        crate::storage::catalog::revisions(tx, row.user_id, &sources, &evidence.inputs, true)
+            .await?;
     Ok(current.len() == evidence.basis.len()
         && current.iter().zip(&evidence.basis).all(|(now, prior)| {
             now.compatible(prior)

@@ -61,6 +61,7 @@ pub struct FindingItemsPage {
 impl SyncStore {
     pub async fn findings(
         &self,
+        user_id: Uuid,
         run: Option<Uuid>,
         cursor: Option<Uuid>,
     ) -> Result<FindingsPage, Error> {
@@ -70,7 +71,7 @@ WITH latest AS (
     SELECT DISTINCT ON (policy_id) id
     FROM sync_runs
     WHERE
-        $1 IS NULL AND policy_id IS NOT NULL
+        $2 IS NULL AND user_id = $1 AND policy_id IS NOT NULL
         AND status NOT IN ('queued', 'planning', 'cancelled')
     ORDER BY policy_id, created_at DESC, id DESC
 )
@@ -82,17 +83,19 @@ SELECT
 FROM sync_finding_groups g
 JOIN sync_runs r ON r.id = g.run_id
 WHERE
-    (r.id = $1 OR ($1 IS NULL AND r.id IN (SELECT id FROM latest)))
-    AND ($2 IS NULL OR (r.created_at, g.id) < (
+    r.user_id = $1
+    AND (r.id = $2 OR ($2 IS NULL AND r.id IN (SELECT id FROM latest)))
+    AND ($3 IS NULL OR (r.created_at, g.id) < (
         SELECT anchor.created_at, pointer.id
         FROM sync_finding_groups pointer
         JOIN sync_runs anchor ON anchor.id = pointer.run_id
-        WHERE pointer.id = $2
+        WHERE pointer.id = $3 AND anchor.user_id = $1
     ))
 ORDER BY r.created_at DESC, g.id DESC
-LIMIT $3
+LIMIT $4
 "#,
         )
+        .bind(user_id)
         .bind(run)
         .bind(cursor)
         .bind((GROUP_PAGE + 1) as i64)
@@ -109,18 +112,22 @@ LIMIT $3
 
     pub async fn finding_items(
         &self,
+        user_id: Uuid,
         group: Uuid,
         cursor: Option<i32>,
     ) -> Result<FindingItemsPage, Error> {
         let mut items: Vec<FindingItem> = sqlx::query_as(
             r#"
-SELECT position, title, item_key, reference, detail
-FROM sync_finding_items
-WHERE group_id = $1 AND position > $2
-ORDER BY position
-LIMIT $3
+SELECT i.position, i.title, i.item_key, i.reference, i.detail
+FROM sync_finding_items i
+JOIN sync_finding_groups g ON g.id = i.group_id
+JOIN sync_runs r ON r.id = g.run_id
+WHERE r.user_id = $1 AND i.group_id = $2 AND i.position > $3
+ORDER BY i.position
+LIMIT $4
 "#,
         )
+        .bind(user_id)
         .bind(group)
         .bind(cursor.unwrap_or(0))
         .bind((ITEM_PAGE + 1) as i64)

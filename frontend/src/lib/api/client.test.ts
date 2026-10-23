@@ -146,7 +146,7 @@ test("a session change cancels a response still decoding its JSON body", async (
   const pending = generatedFetch("/api/v1/connections");
   await decoding.promise;
   setSession({
-    user: { id: "11111111-1111-4111-8111-111111111111", name: "Reader" },
+    user: { id: "11111111-1111-4111-8111-111111111111", name: "Reader", admin: false },
     setupRequired: false,
     authenticationDisabled: false,
     canDisableAuthentication: false,

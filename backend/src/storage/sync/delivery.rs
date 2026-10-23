@@ -12,6 +12,7 @@ use crate::models::{
 #[derive(FromRow)]
 pub struct Delivery {
     pub source_id: Uuid,
+    pub user_id: Uuid,
     run_id: Uuid,
     lease: Uuid,
 }
@@ -20,6 +21,7 @@ pub struct Delivery {
 pub struct ClaimedWrite {
     pub id: Uuid,
     pub run_id: Uuid,
+    pub user_id: Uuid,
     pub source_id: Uuid,
     #[sqlx(json)]
     pub document: ProposedWrite,
@@ -41,6 +43,7 @@ struct Candidate {
     source_id: Uuid,
     catalog: String,
     run_id: Uuid,
+    user_id: Uuid,
 }
 
 impl SyncStore {
@@ -48,11 +51,11 @@ impl SyncStore {
         let mut tx = self.0.begin().await?;
         let candidate: Option<Candidate> = sqlx::query_as(
             r#"
-SELECT s.id AS source_id, s.catalog, work.run_id
+SELECT s.id AS source_id, s.catalog, work.run_id, work.user_id
 FROM sync_catalogs s
 CROSS JOIN
     LATERAL (
-        SELECT w.run_id, r.created_at
+        SELECT w.run_id, r.user_id, r.created_at
         FROM sync_writes w
         JOIN sync_runs r ON r.id = w.run_id
         WHERE
@@ -84,6 +87,7 @@ LIMIT 1
             source_id,
             catalog,
             run_id,
+            user_id,
         }) = candidate
         else {
             return Ok(None);
@@ -114,6 +118,7 @@ ON CONFLICT DO NOTHING
         tx.commit().await?;
         Ok((acquired.rows_affected() == 1).then_some(Delivery {
             source_id,
+            user_id,
             run_id,
             lease,
         }))
@@ -160,7 +165,7 @@ WHERE
     w.id = next.id AND r.id = w.run_id
     AND w.status IN ('queued', 'dispatching', 'reading_back')
 RETURNING
-    w.id, w.run_id, w.source_id, w.document, r.rules,
+    w.id, w.run_id, r.user_id, w.source_id, w.document, r.rules,
     w.status, w.attempts, w.delivery_lease AS lease
 "#,
         )
@@ -275,8 +280,14 @@ RETURNING w.id, w.attempts
                 .bind(write.run_id)
                 .fetch_one(&mut *tx)
                 .await?;
-        let live =
-            crate::storage::catalog::revisions(&mut tx, &[write.source_id], &[], false).await?;
+        let live = crate::storage::catalog::revisions(
+            &mut tx,
+            write.user_id,
+            &[write.source_id],
+            &[],
+            false,
+        )
+        .await?;
         let cached: Option<Json<Item>> = sqlx::query_scalar(
             r#"
 SELECT document FROM catalog_items

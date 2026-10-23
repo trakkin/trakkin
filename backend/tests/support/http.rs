@@ -140,6 +140,7 @@ fn unsupported_provider_operation<T>() -> ProviderApiFuture<'static, T> {
 impl ConnectionInteraction for StaticConnectionInteraction {
     fn inspect_connection(
         &self,
+        _user_id: uuid::Uuid,
         _command: InspectConnection,
     ) -> ConnectionFuture<'_, ConnectionInspection, ApplicationError> {
         Box::pin(async {
@@ -163,6 +164,7 @@ impl ConnectionInteraction for StaticConnectionInteraction {
 
     fn start_connection_authentication(
         &self,
+        _user_id: uuid::Uuid,
         command: StartConnectionAuthentication,
     ) -> ConnectionFuture<'_, StartedConnectionAuthentication, ApplicationError> {
         Box::pin(async move {
@@ -199,6 +201,7 @@ impl ConnectionInteraction for StaticConnectionInteraction {
 
     fn continue_connection_authentication(
         &self,
+        _user_id: uuid::Uuid,
         _command: ContinueConnectionAuthentication,
     ) -> ConnectionFuture<'_, AdapterAuthenticationStep, ApplicationError> {
         Box::pin(async {
@@ -216,6 +219,7 @@ impl ConnectionInteraction for StaticConnectionInteraction {
 
     fn cancel_connection_authentication(
         &self,
+        _user_id: uuid::Uuid,
         _command: CancelConnectionAuthentication,
     ) -> ConnectionFuture<'_, (), ApplicationError> {
         Box::pin(async { Ok(()) })

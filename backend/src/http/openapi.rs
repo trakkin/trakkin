@@ -44,8 +44,9 @@ use crate::{
     info(
         title = "Trakkin API",
         description = "Sign in with a local password or OpenID Connect and send the session cookie \
-            with subsequent requests. With authentication disabled, everyone has access and no \
-            cookie is required.\n\n\
+            with subsequent requests. Each user has a private workspace. Administrators manage \
+            providers and mappings.\n\n\
+            With authentication disabled, everyone shares administrator access and no cookie is required.\n\n\
             Trakkin rejects cross-site writes. Use the `X-Request-ID` response header to find a failed \
             request in the server log."
     ),

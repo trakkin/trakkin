@@ -1,5 +1,5 @@
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{
         DefaultBodyLimit, Path, Query, State,
         rejection::{JsonRejection, QueryRejection},
@@ -21,9 +21,12 @@ use crate::{
         error::{ErrorResponse, HttpError},
         state::HttpState,
     },
-    models::mappings::{
-        DecideMapping, MappingStateSnapshot, QueryMappings, SaveMappingSource,
-        SetMappingSourceEnabled, TargetMapping, TargetMappingSource,
+    models::{
+        auth::User,
+        mappings::{
+            DecideMapping, MappingStateSnapshot, QueryMappings, SaveMappingSource,
+            SetMappingSourceEnabled, TargetMapping, TargetMappingSource,
+        },
     },
 };
 
@@ -35,15 +38,18 @@ type StateResult = Result<Json<MappingStateResponse>, HttpError>;
 
 pub(super) fn router() -> Router<HttpState> {
     Router::new()
-        .route("/api/v1/mappings", get(query_mappings).post(save_mapping))
+        .route("/api/v1/mappings", get(query_mappings))
         .route("/api/v1/mappings/state", get(mapping_state))
-        .route(
-            "/api/v1/mappings/sources",
-            get(mapping_sources).post(create_mapping_source),
-        )
+        .route("/api/v1/mappings/sources", get(mapping_sources))
+}
+
+pub(super) fn administration() -> Router<HttpState> {
+    Router::new()
+        .route("/api/v1/mappings", post(save_mapping))
         .route("/api/v1/mappings/{claim_id}", delete(delete_mapping))
         .route("/api/v1/mappings/{claim_id}/decision", post(decide_mapping))
         .route("/api/v1/mappings/{claim_id}/revert", post(revert_mapping))
+        .route("/api/v1/mappings/sources", post(create_mapping_source))
         .route("/api/v1/mappings/sources/order", put(order_mapping_sources))
         .route(
             "/api/v1/mappings/sources/local/export",
@@ -115,6 +121,7 @@ pub(super) async fn mapping_state(State(state): State<HttpState>) -> StateResult
 )]
 pub(super) async fn query_mappings(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     parameters: Result<Query<MappingQueryParameters>, QueryRejection>,
 ) -> Result<Json<MappingPage>, HttpError> {
     let Query(parameters) = parameters.map_err(invalid_query)?;
@@ -122,6 +129,7 @@ pub(super) async fn query_mappings(
         .application
         .mappings
         .query(QueryMappings {
+            user_id: user.id,
             expected_fingerprint: parameters.expected_fingerprint,
             source: parameters.source,
             search: parameters.search,

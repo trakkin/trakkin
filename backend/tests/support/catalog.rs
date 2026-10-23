@@ -52,13 +52,14 @@ pub async fn seed_source(pool: &PgPool, source: Uuid) {
     let account = account_id(source);
     sqlx::query(
         "INSERT INTO connections (
-    id, provider_id, display_name, status, created_at, updated_at
+    id, user_id, provider_id, display_name, status, created_at, updated_at
 ) VALUES (
-    $1, 'fixture', 'Fixture', 'ready', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    $1, $2, 'fixture', 'Fixture', 'ready', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 )
 ",
     )
     .bind(connection)
+    .bind(trakkin::models::auth::OWNER_ID)
     .execute(pool)
     .await
     .unwrap();

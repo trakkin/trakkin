@@ -13,6 +13,11 @@ use crate::{
     services::connections::{ConnectionDirectoryEntry, ConnectionSourceSummary},
 };
 
+enum SourceScope {
+    Connection(Uuid),
+    User(Uuid),
+}
+
 #[derive(FromRow)]
 struct ConnectionDirectoryRow {
     #[sqlx(flatten)]
@@ -37,6 +42,7 @@ struct ConnectionSourceSummaryRow {
 impl PostgresConnectionRepository {
     pub async fn directory(
         &self,
+        user_id: Uuid,
     ) -> Result<Vec<ConnectionDirectoryEntry>, ConnectionPersistenceError> {
         let mut transaction = self
             .pool
@@ -50,14 +56,17 @@ impl PostgresConnectionRepository {
     c.status,
     c.created_at,
     c.updated_at,
+    c.user_id,
     p.metadata
 FROM connections c LEFT JOIN providers p ON p.provider_id = c.provider_id
+WHERE c.user_id = $1
 ORDER BY c.created_at, c.id
 ",
         )
+        .bind(user_id)
         .fetch_all(&mut *transaction)
         .await?;
-        let rows = source_query(None)
+        let rows = source_query(SourceScope::User(user_id))
             .build_query_as::<ConnectionSourceSummaryRow>()
             .fetch_all(&mut *transaction)
             .await?;
@@ -101,7 +110,7 @@ ORDER BY c.created_at, c.id
         if !exists {
             return Err(ConnectionPersistenceError::ConnectionNotFound);
         }
-        source_query(Some(connection_id))
+        source_query(SourceScope::Connection(connection_id))
             .build_query_as::<ConnectionSourceSummaryRow>()
             .fetch_all(&self.pool)
             .await?
@@ -185,17 +194,19 @@ WHERE id = $1
     }
 }
 
-fn source_query(connection: Option<Uuid>) -> QueryBuilder<Postgres> {
+fn source_query(scope: SourceScope) -> QueryBuilder<Postgres> {
     let mut query = QueryBuilder::new(
         "SELECT s.connection_id, s.id AS source_id, s.account_id, a.display_name AS account_display_name,
     s.display_name, s.kind_namespace, s.kind_name, s.availability, s.included
 FROM sources s
 JOIN accounts a ON a.id = s.account_id
-WHERE s.removed_at IS NULL AND a.removed_at IS NULL",
+JOIN connections c ON c.id = s.connection_id
+WHERE s.removed_at IS NULL AND a.removed_at IS NULL AND ",
     );
-    if let Some(id) = connection {
-        query.push(" AND s.connection_id = ").push_bind(id);
-    }
+    match scope {
+        SourceScope::Connection(id) => query.push("s.connection_id = ").push_bind(id),
+        SourceScope::User(id) => query.push("c.user_id = ").push_bind(id),
+    };
     query.push(" ORDER BY s.connection_id, a.display_name, s.display_name, s.id");
     query
 }

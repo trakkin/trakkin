@@ -46,7 +46,7 @@ pub(super) async fn verify_setup(
 #[utoipa::path(
     post, path = "/api/v1/auth/setup/password",
     tag = "authentication",
-    summary = "Create the administrator",
+    summary = "Create the first administrator",
     description = "Sets the administrator's username and password and signs them in.",
     request_body = SetupPassword,
     responses(
@@ -96,8 +96,8 @@ pub(super) async fn setup_oidc(
     post, path = "/api/v1/auth/setup/without-authentication",
     tag = "authentication",
     summary = "Finish setup without sign-in",
-    description = "Only for trusted networks. Everyone who can reach this instance gains access. \
-        Requires a valid setup code.",
+    description = "Only for trusted networks. Everyone who can reach this instance gains administrator \
+        access to the shared workspace. Requires a valid setup code.",
     request_body = SetupCode,
     responses(
         (status = 204, description = "Authentication disabled."),

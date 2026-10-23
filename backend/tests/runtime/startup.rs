@@ -2,6 +2,7 @@
 
 use tempfile::tempdir;
 use trakkin::{
+    models::auth::OWNER_ID,
     runtime::host::Host,
     storage::{database::DatabaseRuntime, discovery::ConnectionDiscoveryStore},
 };
@@ -16,9 +17,10 @@ async fn startup_requeues_interrupted_discovery_and_preserves_cancellation() {
     for connection in connections {
         sqlx::query(
             "INSERT INTO connections (
-    id, provider_id, display_name, status, created_at, updated_at
+    id, user_id, provider_id, display_name, status, created_at, updated_at
 ) VALUES (
     $1,
+    $2,
     'fixture',
     'Fixture',
     'pending',
@@ -28,22 +30,26 @@ async fn startup_requeues_interrupted_discovery_and_preserves_cancellation() {
 ",
         )
         .bind(connection)
+        .bind(OWNER_ID)
         .execute(&database.pool())
         .await
         .unwrap();
         store
-            .enqueue(connection, Uuid::new_v4(), None)
+            .enqueue(OWNER_ID, connection, Uuid::new_v4(), None)
             .await
             .unwrap();
     }
     let first = store.claim().await.unwrap().unwrap();
     let second = store.claim().await.unwrap().unwrap();
-    store.cancel(second.connection_id, second.id).await.unwrap();
+    store
+        .cancel(OWNER_ID, second.connection_id, second.id)
+        .await
+        .unwrap();
     database.shutdown().await.unwrap();
     let host = Host::start(directory.path()).await.unwrap();
     assert_eq!(
         host.discovery()
-            .latest(first.connection_id)
+            .get_for_user(OWNER_ID, first.connection_id)
             .await
             .unwrap()
             .unwrap()
@@ -52,7 +58,7 @@ async fn startup_requeues_interrupted_discovery_and_preserves_cancellation() {
     );
     assert_eq!(
         host.discovery()
-            .latest(second.connection_id)
+            .get_for_user(OWNER_ID, second.connection_id)
             .await
             .unwrap()
             .unwrap()

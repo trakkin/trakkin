@@ -26,6 +26,7 @@ pub type ConnectionFuture<'a, T, E> = Pin<Box<dyn Future<Output = Result<T, E>> 
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CreateConnection {
+    pub user_id: Uuid,
     pub connection_id: Uuid,
     pub provider_id: String,
     pub display_name: String,
@@ -54,6 +55,7 @@ pub enum ConnectionStatus {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConnectionSummary {
+    pub user_id: Uuid,
     pub connection_id: Uuid,
     pub provider_id: String,
     pub display_name: String,
@@ -234,21 +236,25 @@ pub struct OpenedConnection {
 pub trait ConnectionInteraction: Send + Sync {
     fn inspect_connection(
         &self,
+        user_id: Uuid,
         command: InspectConnection,
     ) -> ConnectionFuture<'_, ConnectionInspection, ApplicationError>;
 
     fn start_connection_authentication(
         &self,
+        user_id: Uuid,
         command: StartConnectionAuthentication,
     ) -> ConnectionFuture<'_, StartedConnectionAuthentication, ApplicationError>;
 
     fn continue_connection_authentication(
         &self,
+        user_id: Uuid,
         command: ContinueConnectionAuthentication,
     ) -> ConnectionFuture<'_, AdapterAuthenticationStep, ApplicationError>;
 
     fn cancel_connection_authentication(
         &self,
+        user_id: Uuid,
         command: CancelConnectionAuthentication,
     ) -> ConnectionFuture<'_, (), ApplicationError>;
 }

@@ -21,20 +21,25 @@ const FLOW_COOKIE: &str = "trakkin_oidc";
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Access {
     SignIn,
-    SignedIn,
+    Personal,
+    Administration,
+}
+
+fn forbidden(message: &str) -> HttpError {
+    HttpError(ApplicationError::new(
+        ApplicationErrorCode::AccessDenied,
+        message,
+    ))
 }
 
 pub(super) async fn authorize(
     State((auth, access)): State<(Arc<AuthService>, Access)>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Result<Response, HttpError> {
     let shared = auth.disabled().await?;
     if shared && access == Access::SignIn {
-        return Err(HttpError(ApplicationError::new(
-            ApplicationErrorCode::AccessDenied,
-            "Authentication is disabled on this instance",
-        )));
+        return Err(forbidden("Authentication is disabled on this instance"));
     }
     if access == Access::SignIn {
         return Ok(next.run(request).await);
@@ -51,6 +56,10 @@ pub(super) async fn authorize(
     {
         return Err(sign_in_required());
     }
+    if access == Access::Administration && !user.admin {
+        return Err(forbidden("Administrator access is required"));
+    }
+    request.extensions_mut().insert(user);
     Ok(next.run(request).await)
 }
 

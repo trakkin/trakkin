@@ -50,6 +50,7 @@ struct SettingRow {
 
 #[derive(FromRow)]
 struct ConnectionSummaryRow {
+    user_id: Uuid,
     id: Uuid,
     provider_id: String,
     display_name: String,
@@ -58,14 +59,21 @@ struct ConnectionSummaryRow {
     updated_at: OffsetDateTime,
 }
 
-pub(crate) async fn connection_exists(
+pub(crate) async fn owns_connection(
     pool: &PgPool,
+    user_id: Uuid,
     connection: Uuid,
 ) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM connections WHERE id = $1)")
-        .bind(connection)
-        .fetch_one(pool)
-        .await
+    sqlx::query_scalar(
+        "SELECT EXISTS(
+    SELECT 1 FROM connections
+    WHERE user_id = $1 AND id = $2
+)",
+    )
+    .bind(user_id)
+    .bind(connection)
+    .fetch_one(pool)
+    .await
 }
 
 impl ConnectionMasterKey {
@@ -83,11 +91,12 @@ impl PostgresConnectionRepository {
         }
     }
 
-    pub(crate) async fn require_connection(
+    pub(crate) async fn require_ownership(
         &self,
+        user_id: Uuid,
         connection: Uuid,
     ) -> Result<(), ConnectionPersistenceError> {
-        if !connection_exists(&self.pool, connection).await? {
+        if !owns_connection(&self.pool, user_id, connection).await? {
             return Err(ConnectionPersistenceError::ConnectionNotFound);
         }
         Ok(())
@@ -99,24 +108,30 @@ impl PostgresConnectionRepository {
     ) -> Result<(), ConnectionPersistenceError> {
         validate_connection_input(&command)?;
         let mut transaction = self.pool.begin().await?;
-        sqlx::query(
+        let changed = sqlx::query(
             "INSERT INTO connections (
-    id, provider_id, display_name, status, created_at, updated_at
-) VALUES ($1, $2, $3, 'pending', $4, $4)
+    id, provider_id, display_name, status, created_at, updated_at, user_id
+) VALUES ($1, $2, $3, 'pending', $4, $4, $5)
 ON CONFLICT (id) DO UPDATE SET
     provider_id = excluded.provider_id,
     secret_revision = connections.secret_revision + 1,
     display_name = excluded.display_name,
     status = 'pending',
     updated_at = excluded.updated_at
+WHERE connections.user_id = excluded.user_id
 ",
         )
         .bind(command.connection_id)
         .bind(&command.provider_id)
         .bind(&command.display_name)
         .bind(command.created_at)
+        .bind(command.user_id)
         .execute(&mut *transaction)
-        .await?;
+        .await?
+        .rows_affected();
+        if changed == 0 {
+            return Err(ConnectionPersistenceError::InvalidConnection);
+        }
         sqlx::query(
             "DELETE FROM connection_settings WHERE connection_id = $1
 ",
@@ -229,7 +244,7 @@ WHERE id = $2 AND status <> 'disabled'
     ) -> Result<Vec<ConnectionSummary>, ConnectionPersistenceError> {
         sqlx::query_as::<_, ConnectionSummaryRow>(
             "SELECT
-    id, provider_id, display_name, status, created_at, updated_at
+    id, provider_id, display_name, status, created_at, updated_at, user_id
 FROM connections
 ORDER BY created_at, id
 ",
@@ -247,7 +262,7 @@ ORDER BY created_at, id
     ) -> Result<Option<ConnectionSummary>, ConnectionPersistenceError> {
         sqlx::query_as::<_, ConnectionSummaryRow>(
             "SELECT
-    id, provider_id, display_name, status, created_at, updated_at
+    id, provider_id, display_name, status, created_at, updated_at, user_id
 FROM connections
 WHERE id = $1
 ",
@@ -272,7 +287,7 @@ WHERE id = $1
 SET display_name = $1, updated_at = $2
 WHERE id = $3
 RETURNING
-    id, provider_id, display_name, status, created_at, updated_at
+    id, provider_id, display_name, status, created_at, updated_at, user_id
 ",
         )
         .bind(display_name)
@@ -330,7 +345,7 @@ SET
     updated_at = $1
 WHERE id = $2
 RETURNING
-    id, provider_id, display_name, status, created_at, updated_at
+    id, provider_id, display_name, status, created_at, updated_at, user_id
 ",
         )
         .bind(command.reconfigured_at)
@@ -361,6 +376,7 @@ fn validate_connection_input(command: &CreateConnection) -> Result<(), Connectio
 impl ConnectionSummaryRow {
     fn into_summary(self) -> Result<ConnectionSummary, ConnectionPersistenceError> {
         Ok(ConnectionSummary {
+            user_id: self.user_id,
             connection_id: self.id,
             provider_id: self.provider_id,
             display_name: self.display_name,

@@ -114,20 +114,26 @@ impl CatalogStore {
         Self(pool)
     }
 
-    pub async fn require(&self, source: Uuid) -> Result<(), Error> {
-        let exists: bool = sqlx::query_scalar(
+    pub async fn owns(&self, user_id: Uuid, source: Uuid) -> Result<(), Error> {
+        let owned: bool = sqlx::query_scalar(
             r#"
 SELECT EXISTS(
     SELECT 1
-    FROM sources
-    WHERE id = $1 AND included AND removed_at IS NULL
+    FROM sources s
+    JOIN connections c ON c.id = s.connection_id
+    WHERE
+        s.id = $1
+        AND c.user_id = $2
+        AND s.included
+        AND s.removed_at IS NULL
 )
 "#,
         )
         .bind(source)
+        .bind(user_id)
         .fetch_one(&self.0)
         .await?;
-        exists.then_some(()).ok_or(Error::Unavailable)
+        owned.then_some(()).ok_or(Error::Unavailable)
     }
 
     pub async fn target(&self, source: Uuid) -> Result<SourceTarget, Error> {
@@ -154,8 +160,8 @@ WHERE
         Ok(row.into())
     }
 
-    pub async fn queue(&self, source: Uuid) -> Result<Scan, Error> {
-        self.require(source).await?;
+    pub async fn queue(&self, user_id: Uuid, source: Uuid) -> Result<Scan, Error> {
+        self.owns(user_id, source).await?;
         sqlx::query(
             r#"
 INSERT INTO catalog_scans (
@@ -168,11 +174,13 @@ VALUES (gen_random_uuid(), $1, 'queued') ON CONFLICT DO NOTHING
         .bind(source)
         .execute(&self.0)
         .await?;
-        self.latest(source).await?.ok_or(Error::Unavailable)
+        self.latest(user_id, source)
+            .await?
+            .ok_or(Error::Unavailable)
     }
 
-    pub async fn latest(&self, source: Uuid) -> Result<Option<Scan>, Error> {
-        self.require(source).await?;
+    pub async fn latest(&self, user_id: Uuid, source: Uuid) -> Result<Option<Scan>, Error> {
+        self.owns(user_id, source).await?;
         Ok(sqlx::query_as(
             r#"
 SELECT
@@ -470,9 +478,9 @@ WHERE id = $1 AND status = 'running'
         Ok(())
     }
 
-    pub async fn items(&self, sources: &[Uuid]) -> Result<Vec<(Uuid, Item)>, Error> {
+    pub async fn items(&self, user_id: Uuid, sources: &[Uuid]) -> Result<Vec<(Uuid, Item)>, Error> {
         for &source in sources {
-            self.require(source).await?;
+            self.owns(user_id, source).await?;
         }
         snapshot::items(&mut *self.0.acquire().await?, sources).await
     }

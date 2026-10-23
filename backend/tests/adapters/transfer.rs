@@ -26,6 +26,7 @@ use trakkin::{
         sessions::ProcessSessionRegistry,
     },
     models::{
+        auth::OWNER_ID,
         catalog::{Field, ItemValue},
         mappings::QueryMappings,
         providers::{ProviderFuture, ProviderLaunchResolver, ProviderLaunchTarget},
@@ -154,6 +155,7 @@ async fn connect(
     let connection = Uuid::new_v4();
     let repo = PostgresConnectionRepository::new(pool.clone(), ConnectionMasterKey::new([7; 32]));
     repo.store_connection(CreateConnection {
+        user_id: OWNER_ID,
         connection_id: connection,
         provider_id: target.provider_id.clone(),
         display_name: id.into(),
@@ -182,7 +184,7 @@ async fn connect(
             sessions.clone(),
         ),
     );
-    jobs.enqueue(connection, Uuid::new_v4(), None)
+    jobs.enqueue(OWNER_ID, connection, Uuid::new_v4(), None)
         .await
         .unwrap();
     assert!(worker.cycle().await.unwrap());
@@ -378,6 +380,7 @@ async fn transfer(case: Case, provider: ListProvider) {
         "access_token",
     )
     .await;
+    let user_id = OWNER_ID;
     let gateway = Arc::new(ProcessGateway::new(sessions.clone()));
     let service = sync::open(&db, &dir.path().join("mappings"), gateway).await;
     let mappings = &service.preview.mappings;
@@ -425,14 +428,27 @@ async fn transfer(case: Case, provider: ListProvider) {
     assert_eq!(context.denials.len(), usize::from(case == Case::Denied));
     let scan = || sync::scan(&service.catalog, [source, destination]);
     scan().await;
-    let visible = mappings
-        .query(QueryMappings {
-            catalog_only: true,
-            limit: 1,
-            ..mapping_query()
-        })
+    let query = |user_id| QueryMappings {
+        user_id,
+        catalog_only: true,
+        limit: 1,
+        ..mapping_query()
+    };
+    let isolated = Uuid::new_v4();
+    sqlx::query("INSERT INTO app_users (id, name) VALUES ($1, 'Isolated')")
+        .bind(isolated)
+        .execute(&pool)
         .await
         .unwrap();
+    assert!(
+        mappings
+            .query(query(isolated))
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    let visible = mappings.query(query(user_id)).await.unwrap();
     let record = &visible.items[0];
     assert!(record.in_catalog);
     assert!(!record.catalog_items.is_empty());
@@ -453,7 +469,7 @@ async fn transfer(case: Case, provider: ListProvider) {
         let item = service
             .catalog
             .store
-            .item(matched.source_id, &matched.item_key)
+            .item(user_id, matched.source_id, &matched.item_key)
             .await
             .unwrap();
         let expected = match provider {
@@ -465,6 +481,15 @@ async fn transfer(case: Case, provider: ListProvider) {
             [ScalarValue::Text(expected.into())]
         );
     }
+    let outside = mappings
+        .query(QueryMappings {
+            catalog_only: false,
+            ..query(isolated)
+        })
+        .await
+        .unwrap();
+    assert!(!outside.items[0].in_catalog);
+    assert!(outside.items[0].catalog_items.is_empty());
     let request = PreviewRequest {
         sources: vec![source],
         destinations: vec![destination],
@@ -480,6 +505,7 @@ async fn transfer(case: Case, provider: ListProvider) {
     };
     let policy = service
         .save_policy(
+            user_id,
             None,
             PolicyDraft {
                 name: "First".into(),
@@ -492,16 +518,16 @@ async fn transfer(case: Case, provider: ListProvider) {
         .await
         .unwrap();
     let run = service
-        .start(policy.id, case != Case::Automatic)
+        .start(user_id, policy.id, case != Case::Automatic)
         .await
         .unwrap()
         .run
         .id;
     assert!(service.plan_next().await.unwrap());
-    let planned = service.store.run(run).await.unwrap();
+    let planned = service.store.run(user_id, run).await.unwrap();
     if case.gap() || matches!(case, Case::Unknown | Case::Renumbered | Case::Denied) {
         assert!(planned.writes.is_empty());
-        let preview = service.preview_request(&request).await.unwrap();
+        let preview = service.preview_request(user_id, &request).await.unwrap();
         assert!(preview.writes.is_empty());
         let has = |kind| {
             preview
@@ -566,12 +592,18 @@ async fn transfer(case: Case, provider: ListProvider) {
     assert!(!service.execute_next().await.unwrap());
     service
         .store
-        .review(run, planned.run.review_token, None, ReviewDecision::Approve)
+        .review(
+            user_id,
+            run,
+            planned.run.review_token,
+            None,
+            ReviewDecision::Approve,
+        )
         .await
         .unwrap();
     assert!(service.execute_next().await.unwrap());
     assert_eq!(
-        service.store.run(run).await.unwrap().writes[0].status,
+        service.store.run(user_id, run).await.unwrap().writes[0].status,
         WriteStatus::Applied
     );
     assert_eq!(progress.load(Ordering::SeqCst), 1);
@@ -579,7 +611,7 @@ async fn transfer(case: Case, provider: ListProvider) {
     assert!(
         service
             .preview
-            .preview(&request)
+            .preview(user_id, &request)
             .await
             .unwrap()
             .writes
@@ -600,7 +632,7 @@ async fn transfer(case: Case, provider: ListProvider) {
         destinations: vec![source],
         ..request
     };
-    let preview = service.preview_request(&reverse).await.unwrap();
+    let preview = service.preview_request(user_id, &reverse).await.unwrap();
     assert!(preview.writes.is_empty());
     assert!(
         preview

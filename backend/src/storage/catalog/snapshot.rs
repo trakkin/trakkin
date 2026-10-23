@@ -44,6 +44,7 @@ WHERE source_id = $1 AND profile IS DISTINCT FROM $2
 
     pub(crate) async fn capture(
         &self,
+        user_id: Uuid,
         sources: &[Uuid],
         inputs: &[Uuid],
     ) -> Result<Snapshot, Error> {
@@ -51,15 +52,20 @@ WHERE source_id = $1 AND profile IS DISTINCT FROM $2
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             .execute(&mut *tx)
             .await?;
-        let snapshot = Snapshot::read(&mut tx, sources, inputs).await?;
+        let snapshot = Snapshot::read(&mut tx, user_id, sources, inputs).await?;
         tx.commit().await?;
         Ok(snapshot)
     }
 }
 
 impl Snapshot {
-    async fn read(tx: &mut PgConnection, sources: &[Uuid], inputs: &[Uuid]) -> Result<Self, Error> {
-        let basis = revisions(tx, sources, inputs, false).await?;
+    async fn read(
+        tx: &mut PgConnection,
+        user_id: Uuid,
+        sources: &[Uuid],
+        inputs: &[Uuid],
+    ) -> Result<Self, Error> {
+        let basis = revisions(tx, user_id, sources, inputs, false).await?;
         if basis.len() != sources.len() {
             return Err(Error::Unavailable);
         }
@@ -87,6 +93,7 @@ WHERE source_id = any($1) AND profile IS NOT NULL
 
 pub(crate) async fn revisions(
     tx: &mut PgConnection,
+    user_id: Uuid,
     sources: &[Uuid],
     inputs: &[Uuid],
     lock: bool,
@@ -123,7 +130,7 @@ SELECT
     exists(
         SELECT 1 FROM (
             SELECT status FROM catalog_scans
-            WHERE source_id = s.id AND s.id = any($2) AND status <> 'queued'
+            WHERE source_id = s.id AND s.id = any($3) AND status <> 'queued'
             ORDER BY revision DESC LIMIT 1
         ) scan WHERE status IN ('running', 'partial', 'failed')
     ) AS incomplete,
@@ -134,13 +141,14 @@ JOIN connections c ON c.id = s.connection_id
 JOIN provider_deployments d ON d.provider_id = c.provider_id
 JOIN catalog_source_updates u ON u.source_id = s.id
 WHERE
-    s.id = any($1)
+    c.user_id = $1 AND s.id = any($2)
     AND s.included AND s.availability = 'available'
     AND c.status = 'ready'
     AND a.removed_at IS NULL AND s.removed_at IS NULL
 ORDER BY s.id
 "#,
     )
+    .bind(user_id)
     .bind(sources)
     .bind(inputs)
     .fetch_all(tx)

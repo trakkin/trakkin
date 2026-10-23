@@ -5,10 +5,11 @@ use uuid::Uuid;
 use crate::{models::auth, services::auth as service};
 
 #[derive(Clone, Serialize, ToSchema)]
-#[schema(description = "The signed-in user.")]
+#[schema(description = "The user whose data is available to this request.")]
 pub(crate) struct User {
     pub id: Uuid,
     pub name: String,
+    pub admin: bool,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -57,7 +58,7 @@ pub struct SetupCode {
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-#[schema(description = "The setup code and credentials for the administrator.")]
+#[schema(description = "The setup code and credentials for the first administrator.")]
 pub struct SetupPassword {
     pub code: String,
     pub credentials: Credentials,
@@ -78,6 +79,7 @@ impl From<auth::User> for User {
         Self {
             id: source.id,
             name: source.name,
+            admin: source.admin,
         }
     }
 }

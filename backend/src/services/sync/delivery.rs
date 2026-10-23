@@ -92,7 +92,10 @@ impl SyncService {
     }
 
     async fn deliver(&self, delivery: &Delivery) -> Result<(), ApplicationError> {
-        let target = self.catalog.target(delivery.source_id).await;
+        let target = self
+            .catalog
+            .target(delivery.user_id, delivery.source_id)
+            .await;
         let profile = match &target {
             Ok(target) => self.catalog.profile(target).await,
             Err(error) => Err(error.clone()),
@@ -237,7 +240,11 @@ impl SyncService {
             Err(error) => return Err(error.clone()),
         };
         {
-            let cached = self.catalog.store.item(target.id, &current.key).await?;
+            let cached = self
+                .catalog
+                .store
+                .item(write.user_id, target.id, &current.key)
+                .await?;
             if current.interpretation() != write.document.interpretation
                 || !cached.same_interpretation(&current)
             {
@@ -366,7 +373,11 @@ impl SyncService {
                     if item.key == write.document.item_key
                         && matches_fields(&item, &write.document.fields) =>
                 {
-                    let cached = self.catalog.store.item(target.id, &item.key).await?;
+                    let cached = self
+                        .catalog
+                        .store
+                        .item(write.user_id, target.id, &item.key)
+                        .await?;
                     if item.interpretation() != write.document.interpretation
                         || !cached.same_interpretation(&item)
                     {
@@ -433,7 +444,11 @@ impl SyncService {
             ));
         }
         if let Some(item) = item {
-            let cached = self.catalog.store.item(target.id, &item.key).await?;
+            let cached = self
+                .catalog
+                .store
+                .item(write.user_id, target.id, &item.key)
+                .await?;
             if item.interpretation() == write.document.interpretation
                 && cached.same_interpretation(&item)
             {

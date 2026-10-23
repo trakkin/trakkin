@@ -1,7 +1,10 @@
 use std::path::Path;
 
 use trakkin::{
-    models::mappings::{MappingSource, QueryMappings, SaveMappingSource},
+    models::{
+        auth::OWNER_ID,
+        mappings::{MappingSource, QueryMappings, SaveMappingSource},
+    },
     storage::{database::DatabaseRuntime, mappings::MappingStore},
 };
 
@@ -51,6 +54,7 @@ pub async fn mapping_source(store: &MappingStore, id: &str) -> MappingSource {
 
 pub fn mapping_query() -> QueryMappings {
     QueryMappings {
+        user_id: OWNER_ID,
         expected_fingerprint: None,
         source: None,
         search: None,

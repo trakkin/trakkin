@@ -7,6 +7,8 @@ use crate::{
 
 #[derive(Debug, Error)]
 pub enum ConnectionPersistenceError {
+    #[error("This account is already connected by another user")]
+    AccountOwnerConflict,
     #[error("provider changed during the connection operation")]
     ProviderDeploymentChanged,
     #[error("source discovery no longer owns publication")]
@@ -65,6 +67,9 @@ impl From<ConnectionConfigurationError> for ConnectionPersistenceError {
 impl IntoApplicationError for ConnectionPersistenceError {
     fn into_application_error(self) -> ApplicationError {
         match self {
+            Self::AccountOwnerConflict => {
+                ApplicationError::new(ApplicationErrorCode::ProviderConflict, self.to_string())
+            }
             Self::ProviderDeploymentChanged => ApplicationError::new(
                 ApplicationErrorCode::ProviderConflict,
                 "provider changed during the connection operation",

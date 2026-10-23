@@ -10,7 +10,7 @@ const WRITE_PAGE: usize = 25;
 
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-#[schema(description = "Runs matching the filters, newest first.")]
+#[schema(description = "Runs in your workspace matching the filters, newest first.")]
 pub struct RunsPage {
     pub runs: Vec<Run>,
     pub next_cursor: Option<Uuid>,
@@ -36,6 +36,7 @@ struct Details {
 impl SyncStore {
     pub async fn runs(
         &self,
+        user_id: Uuid,
         policy: Option<Uuid>,
         status: Option<RunStatus>,
         cursor: Option<Uuid>,
@@ -52,17 +53,19 @@ SELECT
     )::bigint AS finding_count
 FROM sync_runs r
 WHERE
-    ($1 IS NULL OR r.policy_id = $1)
-    AND ($2 IS NULL OR r.status = $2)
-    AND ($3 IS NULL OR (r.created_at, r.id) < (
+    r.user_id = $1
+    AND ($2 IS NULL OR r.policy_id = $2)
+    AND ($3 IS NULL OR r.status = $3)
+    AND ($4 IS NULL OR (r.created_at, r.id) < (
         SELECT anchor.created_at, anchor.id
         FROM sync_runs anchor
-        WHERE anchor.id = $3
+        WHERE anchor.id = $4 AND anchor.user_id = $1
     ))
 ORDER BY r.created_at DESC, r.id DESC
-LIMIT $4
+LIMIT $5
 "#,
         )
+        .bind(user_id)
         .bind(policy)
         .bind(status)
         .bind(cursor)
@@ -75,7 +78,7 @@ LIMIT $4
         Ok(RunsPage { runs, next_cursor })
     }
 
-    pub async fn run(&self, id: Uuid) -> Result<RunDetail, Error> {
+    pub async fn run(&self, user_id: Uuid, id: Uuid) -> Result<RunDetail, Error> {
         let details: Details = sqlx::query_as(
             r#"
 SELECT
@@ -103,14 +106,15 @@ CROSS JOIN
             WHERE run_id = r.id
         ) w
     ) counts
-WHERE r.id = $1
+WHERE r.user_id = $1 AND r.id = $2
 "#,
         )
+        .bind(user_id)
         .bind(id)
         .fetch_optional(&self.0)
         .await?
         .ok_or(Error::Changed)?;
-        let page = self.run_writes(id, None).await?;
+        let page = self.run_writes(user_id, id, None).await?;
         let (coverage, mapping_revision, request) = details
             .content_evidence
             .map(|evidence| {
@@ -132,17 +136,25 @@ WHERE r.id = $1
         })
     }
 
-    pub async fn run_writes(&self, run: Uuid, cursor: Option<Uuid>) -> Result<WritesPage, Error> {
+    pub async fn run_writes(
+        &self,
+        user_id: Uuid,
+        run: Uuid,
+        cursor: Option<Uuid>,
+    ) -> Result<WritesPage, Error> {
         let mut rows: Vec<WriteDetail> = sqlx::query_as(
             r#"
 SELECT
-    id, document, status, error, attempts, outcome, resolution, effect_receipts
-FROM sync_writes
-WHERE run_id = $1 AND ($2 IS NULL OR id > $2)
-ORDER BY id
-LIMIT $3
+    w.id, w.document, w.status, w.error, w.attempts, w.outcome, w.resolution,
+    w.effect_receipts
+FROM sync_writes w
+JOIN sync_runs r ON w.run_id = r.id
+WHERE r.user_id = $1 AND r.id = $2 AND ($3 IS NULL OR w.id > $3)
+ORDER BY w.id
+LIMIT $4
 "#,
         )
+        .bind(user_id)
         .bind(run)
         .bind(cursor)
         .bind((WRITE_PAGE + 1) as i64)

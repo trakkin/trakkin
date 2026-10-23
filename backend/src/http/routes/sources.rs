@@ -1,5 +1,5 @@
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::State,
     routing::{get, post},
 };
@@ -13,6 +13,7 @@ use crate::{
         state::HttpState,
     },
     models::{
+        auth::User,
         catalog::ContentAddress,
         mappings::{ItemMapping, ResolveMappingUnits},
     },
@@ -62,11 +63,12 @@ pub(super) fn router() -> Router<HttpState> {
             description = "The page size or cursor is invalid for this query.",
             body = ErrorResponse
         ),
-        (status = 404, description = "The library is unavailable.", body = ErrorResponse)
+        (status = 404, description = "The library is unavailable in this workspace.", body = ErrorResponse)
     )
 )]
 pub(super) async fn get_catalog(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     ApiPath(source): ApiPath<Uuid>,
     ApiQuery(browse): ApiQuery<Browse>,
 ) -> Result<Json<Page>, HttpError> {
@@ -74,7 +76,7 @@ pub(super) async fn get_catalog(
         .application
         .catalog
         .store
-        .browse(source, browse)
+        .browse(user.id, source, browse)
         .await
         .map_err(crate::error::ApplicationError::from)?;
     Ok(Json(page.into()))
@@ -89,11 +91,12 @@ pub(super) async fn get_catalog(
     responses(
         (status = 200, description = "The item and its observed tracking state.", body = Item),
         (status = 400, description = "The source ID or item key is invalid.", body = ErrorResponse),
-        (status = 404, description = "The library or item is unavailable.", body = ErrorResponse)
+        (status = 404, description = "The library or item is unavailable in this workspace.", body = ErrorResponse)
     )
 )]
 pub(super) async fn get_item(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     ApiPath(path): ApiPath<ItemPath>,
 ) -> Result<Json<Item>, HttpError> {
     let key = decode_hex_namespace(&path.key, "itemKey")?;
@@ -101,7 +104,7 @@ pub(super) async fn get_item(
         .application
         .catalog
         .store
-        .item(path.source_id, &key)
+        .item(user.id, path.source_id, &key)
         .await
         .map_err(crate::error::ApplicationError::from)?;
     Ok(Json(item.into()))
@@ -119,11 +122,12 @@ pub(super) async fn get_item(
     responses(
         (status = 200, description = "The latest scan for this library.", body = Scan),
         (status = 400, description = "The library ID is invalid.", body = ErrorResponse),
-        (status = 404, description = "The library is unavailable.", body = ErrorResponse)
+        (status = 404, description = "The library is unavailable in this workspace.", body = ErrorResponse)
     )
 )]
 pub(super) async fn start_scan(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     ApiPath(source): ApiPath<Uuid>,
 ) -> Result<Json<Scan>, HttpError> {
     Ok(Json(
@@ -131,7 +135,7 @@ pub(super) async fn start_scan(
             .application
             .catalog
             .store
-            .queue(source)
+            .queue(user.id, source)
             .await
             .map_err(crate::error::ApplicationError::from)?,
     ))
@@ -152,11 +156,12 @@ pub(super) async fn start_scan(
             body = Option<Scan>
         ),
         (status = 400, description = "The library ID is invalid.", body = ErrorResponse),
-        (status = 404, description = "The library is unavailable.", body = ErrorResponse)
+        (status = 404, description = "The library is unavailable in this workspace.", body = ErrorResponse)
     )
 )]
 pub(super) async fn latest_scan(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     ApiPath(source): ApiPath<Uuid>,
 ) -> Result<Json<Option<Scan>>, HttpError> {
     Ok(Json(
@@ -164,7 +169,7 @@ pub(super) async fn latest_scan(
             .application
             .catalog
             .store
-            .latest(source)
+            .latest(user.id, source)
             .await
             .map_err(crate::error::ApplicationError::from)?,
     ))
@@ -182,16 +187,17 @@ pub(super) async fn latest_scan(
     responses(
         (status = 200, description = "The capabilities reported by the provider.", body = Profile),
         (status = 400, description = "The library ID is invalid.", body = ErrorResponse),
-        (status = 404, description = "The library is unavailable.", body = ErrorResponse),
+        (status = 404, description = "The library is unavailable in this workspace.", body = ErrorResponse),
         (status = 503, description = "The provider is unavailable.", body = ErrorResponse)
     )
 )]
 pub(super) async fn profile(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     ApiPath(source): ApiPath<Uuid>,
 ) -> Result<Json<Profile>, HttpError> {
     let catalog = &state.application.catalog;
-    let target = catalog.target(source).await?;
+    let target = catalog.target(user.id, source).await?;
     Ok(Json(catalog.profile(&target).await?.into()))
 }
 
@@ -205,11 +211,12 @@ pub(super) async fn profile(
     responses(
         (status = 200, description = "The item's identifiers.", body = ItemIdentifiers),
         (status = 400, description = "The source ID or item key is invalid.", body = ErrorResponse),
-        (status = 404, description = "The library or item is unavailable.", body = ErrorResponse)
+        (status = 404, description = "The library or item is unavailable in this workspace.", body = ErrorResponse)
     )
 )]
 pub(super) async fn item_identifiers(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     ApiPath(path): ApiPath<ItemPath>,
 ) -> Result<Json<ItemIdentifiers>, HttpError> {
     let key = decode_hex_namespace(&path.key, "itemKey")?;
@@ -217,7 +224,7 @@ pub(super) async fn item_identifiers(
         .application
         .catalog
         .store
-        .item(path.source_id, &key)
+        .item(user.id, path.source_id, &key)
         .await
         .map_err(crate::error::ApplicationError::from)?;
     let located = |addresses: Vec<&ContentAddress>| {
@@ -272,11 +279,12 @@ pub(super) async fn item_identifiers(
     responses(
         (status = 200, description = "Mapping claims grouped by content address.", body = [ItemMapping]),
         (status = 400, description = "The source ID or item key is invalid.", body = ErrorResponse),
-        (status = 404, description = "The library or item is unavailable.", body = ErrorResponse)
+        (status = 404, description = "The library or item is unavailable in this workspace.", body = ErrorResponse)
     )
 )]
 pub(super) async fn item_mappings(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     ApiPath(path): ApiPath<ItemPath>,
 ) -> Result<Json<Vec<ItemMapping>>, HttpError> {
     let key = decode_hex_namespace(&path.key, "itemKey")?;
@@ -284,7 +292,7 @@ pub(super) async fn item_mappings(
         .application
         .catalog
         .store
-        .item(path.source_id, &key)
+        .item(user.id, path.source_id, &key)
         .await
         .map_err(crate::error::ApplicationError::from)?;
     let mappings = state

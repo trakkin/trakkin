@@ -76,7 +76,7 @@ pub struct AdapterSecretPatchRequest {
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[schema(description = "The new display name.")]
+#[schema(description = "The new display name in this workspace.")]
 pub struct RenameConnectionRequest {
     pub display_name: String,
 }
@@ -273,7 +273,9 @@ pub struct AuthenticationAccountResponse {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-#[schema(description = "A provider configuration. Secret values are never returned.")]
+#[schema(
+    description = "A provider configuration in a workspace. Secret values are never returned."
+)]
 pub struct ConnectionResponse {
     pub id: String,
     #[doc = "Provider ID in the form `<source UUID>/<published ID>`."]

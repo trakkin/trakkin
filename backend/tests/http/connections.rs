@@ -8,7 +8,7 @@ pub mod support;
 use tempfile::tempdir;
 use trakkin::{
     adapters::{provider::AdapterProcess, sessions::ProcessSessionRegistry},
-    models::value::ScalarValue,
+    models::{auth::OWNER_ID, value::ScalarValue},
     storage::{
         connections::{ConnectionMasterKey, PostgresConnectionRepository},
         database::DatabaseRuntime,
@@ -59,7 +59,7 @@ async fn invalid_configuration_changes_preserve_ready_connections() {
                 reconfigured_at: timestamp(0),
             };
             let error = service
-                .reconfigure_connection(command)
+                .reconfigure_connection(OWNER_ID, command)
                 .await
                 .expect_err("invalid keys rejected");
             assert_eq!(error.code, ApplicationErrorCode::InvalidRequest);
@@ -74,15 +74,18 @@ async fn invalid_configuration_changes_preserve_ready_connections() {
             );
         }
     }
-    let reconfigure = service.reconfigure_connection(ReconfigureConnection {
-        connection_id: CONNECTION_ID,
-        settings: vec![AdapterSetting {
-            key: "account".into(),
-            value: ScalarValue::Text("another account".into()),
-        }],
-        secret_patches: Vec::new(),
-        reconfigured_at: timestamp(1),
-    });
+    let reconfigure = service.reconfigure_connection(
+        OWNER_ID,
+        ReconfigureConnection {
+            connection_id: CONNECTION_ID,
+            settings: vec![AdapterSetting {
+                key: "account".into(),
+                value: ScalarValue::Text("another account".into()),
+            }],
+            secret_patches: Vec::new(),
+            reconfigured_at: timestamp(1),
+        },
+    );
     assert_eq!(reconfigure.await.unwrap().status, ConnectionStatus::Pending);
     assert_eq!(
         repository
@@ -214,6 +217,7 @@ async fn discovery_preserves_source_choices_and_leaves_new_sources_unselected() 
         PostgresConnectionRepository::new(database.pool(), ConnectionMasterKey::new([7; 32]));
     repository
         .store_connection(CreateConnection {
+            user_id: OWNER_ID,
             connection_id: CONNECTION_ID,
             provider_id: "fixture".into(),
             display_name: "Home Library".into(),
@@ -274,10 +278,17 @@ async fn discovery_preserves_source_choices_and_leaves_new_sources_unselected() 
     snapshot.discovered.sources.push(movies);
     snapshot.published_at = timestamp(2);
     let store = ConnectionDiscoveryStore::new(database.pool());
+    let user_id = OWNER_ID;
     let cancelled = uuid::Uuid::new_v4();
-    store.enqueue(CONNECTION_ID, cancelled, None).await.unwrap();
+    store
+        .enqueue(user_id, CONNECTION_ID, cancelled, None)
+        .await
+        .unwrap();
     assert_eq!(store.claim().await.unwrap().unwrap().id, cancelled);
-    store.cancel(CONNECTION_ID, cancelled).await.unwrap();
+    store
+        .cancel(user_id, CONNECTION_ID, cancelled)
+        .await
+        .unwrap();
     snapshot.discovery_id = Some(cancelled);
     assert!(matches!(
         repository
@@ -287,7 +298,10 @@ async fn discovery_preserves_source_choices_and_leaves_new_sources_unselected() 
     ));
     store.finish(cancelled, None).await.unwrap();
     let successor = uuid::Uuid::new_v4();
-    store.enqueue(CONNECTION_ID, successor, None).await.unwrap();
+    store
+        .enqueue(user_id, CONNECTION_ID, successor, None)
+        .await
+        .unwrap();
     assert_eq!(store.claim().await.unwrap().unwrap().id, successor);
     assert!(matches!(
         repository

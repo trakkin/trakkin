@@ -20,12 +20,15 @@ pub(super) fn router(state: HttpState) -> Router<HttpState> {
             authorize,
         ))
     };
-    let application = Router::new()
+    let personal = Router::new()
         .merge(connections::router())
         .merge(mappings::router())
         .merge(providers::router())
         .merge(sources::router())
         .merge(sync::router());
+    let administration = Router::new()
+        .merge(mappings::administration())
+        .merge(providers::administration());
     let sign_in = auth::router().merge(setup::router());
     let authentication = Router::new()
         .route("/api/v1/auth/session", get(auth::session))
@@ -34,7 +37,8 @@ pub(super) fn router(state: HttpState) -> Router<HttpState> {
 
     Router::new()
         .merge(authentication)
-        .merge(protect(Access::SignedIn, application))
+        .merge(protect(Access::Personal, personal))
+        .merge(protect(Access::Administration, administration))
         .route(
             "/api/v1/openapi.json",
             get(crate::http::openapi::get_openapi),

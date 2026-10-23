@@ -16,6 +16,7 @@ use tempfile::tempdir;
 use trakkin::{
     error::ApplicationErrorCode,
     models::{
+        auth::OWNER_ID,
         catalog::{ContentAddress, Item, MetadataField},
         mappings::{
             DecideMapping, LOCAL_SOURCE, OrderMappingSources, QueryMappings, ResolveMappingUnits,
@@ -29,9 +30,61 @@ use trakkin::{
     },
 };
 use trakkin_fixtures::git::{GitServer, claim_id};
+use uuid::Uuid;
 
 const ORIGINAL: &str = "example.identities://title/tt0133093 <=> example.registry://movie/603";
 const CORRECTION: &str = "example.identities://title/tt0133093 <=> example.registry://movie/604";
+
+#[tokio::test]
+async fn connections_and_remote_accounts_cannot_cross_user_boundaries() {
+    let (_directory, database) = catalog::seeded_database().await;
+    let pool = database.pool();
+    let other: Uuid =
+        sqlx::query_scalar("INSERT INTO app_users (name) VALUES ('Reader') RETURNING id")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let original = catalog::connection_id(catalog::SOURCE);
+    let moved = sqlx::query("UPDATE connections SET user_id = $1 WHERE id = $2")
+        .bind(other)
+        .bind(original)
+        .execute(&pool)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        moved.as_database_error().unwrap().code().as_deref(),
+        Some("23514")
+    );
+
+    let connection = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO connections (
+    id, user_id, provider_id, display_name, status, created_at, updated_at
+) VALUES ($1, $2, 'fixture', 'Books', 'ready', now(), now())",
+    )
+    .bind(connection)
+    .bind(other)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let duplicate = sqlx::query(
+        "INSERT INTO accounts (
+    id, connection_id, provider_key_namespace, provider_key_value,
+    display_name, first_seen_at, last_seen_at
+) VALUES ($1, $2, 'fixture', $3, 'Account', now(), now())",
+    )
+    .bind(Uuid::new_v4())
+    .bind(connection)
+    .bind(catalog::account_id(catalog::SOURCE).to_string())
+    .execute(&pool)
+    .await
+    .unwrap_err();
+    assert_eq!(
+        duplicate.as_database_error().unwrap().constraint(),
+        Some("account_owner")
+    );
+    database.shutdown().await.unwrap();
+}
 
 #[tokio::test]
 async fn invalid_entries_reject_the_entire_mapping_submission() {
@@ -312,7 +365,7 @@ async fn persistent_mapping_queries_keep_literal_search_and_cursor_scope() {
 }
 
 #[tokio::test]
-async fn catalog_examples_prefer_direct_identifiers_and_follow_tracking() {
+async fn catalog_examples_prefer_direct_identifiers_and_follow_user_visibility() {
     let (directory, database) = catalog::seeded_database().await;
     let pool = database.pool();
     let store = MappingStore::open(pool.clone(), &directory.path().join("mappings"))
@@ -362,7 +415,10 @@ async fn catalog_examples_prefer_direct_identifiers_and_follow_tracking() {
     assert!(item.direct);
     assert_eq!(item.reference, reference);
     assert_eq!(item.title, "The Matrix");
-    let details = catalog.item(item.source_id, &item.item_key).await.unwrap();
+    let details = catalog
+        .item(OWNER_ID, item.source_id, &item.item_key)
+        .await
+        .unwrap();
     assert_eq!(details.metadata, movie.metadata);
     assert_eq!(
         item.connection_id,
@@ -370,7 +426,10 @@ async fn catalog_examples_prefer_direct_identifiers_and_follow_tracking() {
     );
     movie.metadata.clear();
     catalog.record(&destination, &movie).await.unwrap();
-    let updated = catalog.item(item.source_id, &item.item_key).await.unwrap();
+    let updated = catalog
+        .item(OWNER_ID, item.source_id, &item.item_key)
+        .await
+        .unwrap();
     assert!(updated.metadata.is_empty());
 
     sqlx::query("UPDATE catalog_items SET tracked = FALSE WHERE source_id = $1")

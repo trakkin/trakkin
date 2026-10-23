@@ -1,5 +1,5 @@
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::State,
     http::StatusCode,
     routing::{get, post},
@@ -17,7 +17,7 @@ use crate::{
         error::{ApiPath, ApiQuery, ErrorResponse, HttpError, JsonBody},
         state::HttpState,
     },
-    models::sync::ReviewDecision,
+    models::{auth::User, sync::ReviewDecision},
     storage::sync::{FindingItemsPage, FindingsPage, RunStatus, RunsPage},
 };
 
@@ -154,13 +154,14 @@ pub(super) fn router() -> Router<HttpState> {
 )]
 pub(super) async fn preview(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     JsonBody(request): JsonBody<PreviewRequest>,
 ) -> Result<Json<Preview>, HttpError> {
     Ok(Json(
         state
             .application
             .sync
-            .preview_request(&request.into())
+            .preview_request(user.id, &request.into())
             .await?
             .into(),
     ))
@@ -172,18 +173,19 @@ pub(super) async fn preview(
     summary = "List synchronization policies",
     description = "Includes disabled policies. Use the returned revision when editing a policy.",
     responses(
-        (status = 200, description = "Policies.", body = [Policy]),
+        (status = 200, description = "Policies in this workspace.", body = [Policy]),
     )
 )]
 pub(super) async fn policies(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
 ) -> Result<Json<Vec<Policy>>, HttpError> {
     Ok(Json(
         state
             .application
             .sync
             .store
-            .policies()
+            .policies(user.id)
             .await
             .map_err(ApplicationError::from)?
             .into_iter()
@@ -206,13 +208,14 @@ pub(super) async fn policies(
 )]
 pub(super) async fn create_policy(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     JsonBody(policy): JsonBody<PolicyDraft>,
 ) -> Result<Json<Policy>, HttpError> {
     Ok(Json(
         state
             .application
             .sync
-            .save_policy(None, policy.into())
+            .save_policy(user.id, None, policy.into())
             .await?
             .into(),
     ))
@@ -234,6 +237,7 @@ pub(super) async fn create_policy(
 )]
 pub(super) async fn update_policy(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     ApiPath(id): ApiPath<Uuid>,
     JsonBody(update): JsonBody<UpdatePolicy>,
 ) -> Result<Json<Policy>, HttpError> {
@@ -241,7 +245,7 @@ pub(super) async fn update_policy(
         state
             .application
             .sync
-            .save_policy(Some((id, update.revision)), update.policy.into())
+            .save_policy(user.id, Some((id, update.revision)), update.policy.into())
             .await?
             .into(),
     ))
@@ -251,7 +255,7 @@ pub(super) async fn update_policy(
     delete, path = "/api/v1/sync/policies/{id}",
     tag = "synchronization",
     summary = "Delete a synchronization policy",
-    description = "Stops future runs of this policy. Existing run records remain \
+    description = "Stops future runs of this policy. Existing run records remain in the workspace \
         history.",
     params(("id" = Uuid, Path, description = "Policy ID.")),
     responses(
@@ -261,13 +265,14 @@ pub(super) async fn update_policy(
 )]
 pub(super) async fn remove_policy(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     ApiPath(id): ApiPath<Uuid>,
 ) -> Result<StatusCode, HttpError> {
     state
         .application
         .sync
         .store
-        .remove_policy(id)
+        .remove_policy(user.id, id)
         .await
         .map_err(ApplicationError::from)?;
     Ok(StatusCode::NO_CONTENT)
@@ -293,6 +298,7 @@ pub(super) async fn remove_policy(
 )]
 pub(super) async fn start(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     ApiPath(id): ApiPath<Uuid>,
     JsonBody(start): JsonBody<Start>,
 ) -> Result<Json<RunDetail>, HttpError> {
@@ -300,7 +306,7 @@ pub(super) async fn start(
         state
             .application
             .sync
-            .start(id, start.preview)
+            .start(user.id, id, start.preview)
             .await?
             .into(),
     ))
@@ -313,12 +319,13 @@ pub(super) async fn start(
     description = "Runs appear newest first. Keep the same filters when following a cursor.",
     params(RunsQuery),
     responses(
-        (status = 200, description = "Up to 25 runs.", body = RunsPage),
+        (status = 200, description = "Up to 25 runs in this workspace.", body = RunsPage),
         (status = 400, description = "The policy ID, status filter or cursor is invalid.", body = ErrorResponse)
     )
 )]
 pub(super) async fn runs(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     ApiQuery(query): ApiQuery<RunsQuery>,
 ) -> Result<Json<RunsPage>, HttpError> {
     Ok(Json(
@@ -326,7 +333,7 @@ pub(super) async fn runs(
             .application
             .sync
             .store
-            .runs(query.policy_id, query.status, query.cursor)
+            .runs(user.id, query.policy_id, query.status, query.cursor)
             .await
             .map_err(ApplicationError::from)?,
     ))
@@ -342,11 +349,12 @@ pub(super) async fn runs(
     responses(
         (status = 200, description = "Run status and up to 25 writes.", body = RunDetail),
         (status = 400, description = "The run ID is invalid.", body = ErrorResponse),
-        (status = 409, description = "The run is no longer available.", body = ErrorResponse)
+        (status = 409, description = "The run is no longer available in this workspace.", body = ErrorResponse)
     )
 )]
 pub(super) async fn run(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     ApiPath(id): ApiPath<Uuid>,
 ) -> Result<Json<RunDetail>, HttpError> {
     Ok(Json(
@@ -354,7 +362,7 @@ pub(super) async fn run(
             .application
             .sync
             .store
-            .run(id)
+            .run(user.id, id)
             .await
             .map_err(ApplicationError::from)?
             .into(),
@@ -378,6 +386,7 @@ pub(super) async fn run(
 )]
 pub(super) async fn run_writes(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     ApiPath(id): ApiPath<Uuid>,
     ApiQuery(query): ApiQuery<PageQuery>,
 ) -> Result<Json<WritesPage>, HttpError> {
@@ -386,7 +395,7 @@ pub(super) async fn run_writes(
             .application
             .sync
             .store
-            .run_writes(id, query.cursor)
+            .run_writes(user.id, id, query.cursor)
             .await
             .map_err(ApplicationError::from)?
             .into(),
@@ -407,6 +416,7 @@ pub(super) async fn run_writes(
 )]
 pub(super) async fn findings(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     ApiQuery(query): ApiQuery<FindingsQuery>,
 ) -> Result<Json<FindingsPage>, HttpError> {
     Ok(Json(
@@ -414,7 +424,7 @@ pub(super) async fn findings(
             .application
             .sync
             .store
-            .findings(query.run_id, query.cursor)
+            .findings(user.id, query.run_id, query.cursor)
             .await
             .map_err(ApplicationError::from)?,
     ))
@@ -433,6 +443,7 @@ pub(super) async fn findings(
 )]
 pub(super) async fn finding_items(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     ApiPath(id): ApiPath<Uuid>,
     ApiQuery(query): ApiQuery<ItemPageQuery>,
 ) -> Result<Json<FindingItemsPage>, HttpError> {
@@ -441,7 +452,7 @@ pub(super) async fn finding_items(
             .application
             .sync
             .store
-            .finding_items(id, query.cursor)
+            .finding_items(user.id, id, query.cursor)
             .await
             .map_err(ApplicationError::from)?,
     ))
@@ -463,6 +474,7 @@ pub(super) async fn finding_items(
 )]
 pub(super) async fn resolve_attempt(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     ApiPath(id): ApiPath<Uuid>,
     JsonBody(request): JsonBody<ResolveAttempt>,
 ) -> Result<Json<RunDetail>, HttpError> {
@@ -471,7 +483,13 @@ pub(super) async fn resolve_attempt(
             .application
             .sync
             .store
-            .resolve_attempt(id, request.write, request.attempt, request.action.into())
+            .resolve_attempt(
+                user.id,
+                id,
+                request.write,
+                request.attempt,
+                request.action.into(),
+            )
             .await
             .map_err(ApplicationError::from)?
             .into(),
@@ -498,6 +516,7 @@ pub(super) async fn resolve_attempt(
 )]
 pub(super) async fn review(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     ApiPath(id): ApiPath<Uuid>,
     JsonBody(review): JsonBody<Review>,
 ) -> Result<Json<RunDetail>, HttpError> {
@@ -507,6 +526,7 @@ pub(super) async fn review(
             .sync
             .store
             .review(
+                user.id,
                 id,
                 review.review_token,
                 review.writes.as_deref(),
@@ -533,13 +553,14 @@ pub(super) async fn review(
 )]
 pub(super) async fn cancel(
     State(state): State<HttpState>,
+    Extension(user): Extension<User>,
     ApiPath(id): ApiPath<Uuid>,
 ) -> Result<StatusCode, HttpError> {
     state
         .application
         .sync
         .store
-        .cancel(id)
+        .cancel(user.id, id)
         .await
         .map_err(ApplicationError::from)?;
     Ok(StatusCode::NO_CONTENT)

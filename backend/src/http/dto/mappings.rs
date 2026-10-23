@@ -35,7 +35,7 @@ pub(crate) struct MappingResult {
     pub sources: Vec<String>,
     #[doc = "Source that supplied the returned record."]
     pub selected_source: Option<String>,
-    #[doc = "Whether an endpoint is present in your catalog."]
+    #[doc = "Whether an endpoint is present in your workspace's catalog."]
     pub in_catalog: bool,
     #[doc = "One tracked item per matching reference, up to four references. Direct identifiers take precedence over positions in a sequence."]
     pub catalog_items: Vec<MappingCatalogItem>,
@@ -43,7 +43,7 @@ pub(crate) struct MappingResult {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-#[schema(description = "An example from your catalog, not evidence that a mapping is correct.")]
+#[schema(description = "An example from your workspace, not evidence that a mapping is correct.")]
 pub(crate) struct MappingCatalogItem {
     pub reference: String,
     #[doc = "True for a direct item identifier. Otherwise the reference identifies a sequence used by this item."]
@@ -116,7 +116,7 @@ pub struct MappingQueryParameters {
     pub operator: Option<MappingOperator>,
     #[doc = "Exact media reference on either side of a claim."]
     pub endpoint: Option<String>,
-    #[doc = "Only include claims with an endpoint in your catalog."]
+    #[doc = "Only include claims with an endpoint in this workspace's catalog."]
     #[serde(default)]
     pub catalog_only: bool,
     #[doc = "Maximum records per page. Defaults to 50. A large record can shorten the page."]

@@ -55,6 +55,7 @@ impl ConnectionDiscoveryStore {
 
     pub async fn enqueue(
         &self,
+        user_id: Uuid,
         connection: Uuid,
         id: Uuid,
         request_id: Option<Uuid>,
@@ -63,11 +64,12 @@ impl ConnectionDiscoveryStore {
         let exists = sqlx::query_scalar::<_, Uuid>(
             "SELECT id
 FROM connections
-WHERE id = $1
+WHERE id = $1 AND user_id = $2
 FOR UPDATE
 ",
         )
         .bind(connection)
+        .bind(user_id)
         .fetch_optional(&mut *tx)
         .await?;
         if exists.is_none() {
@@ -113,11 +115,12 @@ RETURNING *
         Ok(job)
     }
 
-    pub async fn latest(
+    pub async fn get_for_user(
         &self,
+        user_id: Uuid,
         connection: Uuid,
     ) -> Result<Option<ConnectionDiscovery>, DiscoveryError> {
-        if !super::connections::connection_exists(&self.pool, connection).await? {
+        if !super::connections::owns_connection(&self.pool, user_id, connection).await? {
             return Err(DiscoveryError::ConnectionNotFound);
         }
         self.get(connection).await
@@ -153,6 +156,7 @@ WHERE discovery.connection_id = next.connection_id RETURNING discovery.*
 
     pub async fn cancel(
         &self,
+        user_id: Uuid,
         connection: Uuid,
         id: Uuid,
     ) -> Result<ConnectionDiscovery, DiscoveryError> {
@@ -170,11 +174,17 @@ WHERE discovery.connection_id = next.connection_id RETURNING discovery.*
     END
 WHERE
     connection_id = $1 AND id = $2
+    AND EXISTS (
+        SELECT 1
+        FROM connections
+        WHERE id = $1 AND user_id = $3
+    )
 RETURNING *
 ",
         )
         .bind(connection)
         .bind(id)
+        .bind(user_id)
         .fetch_optional(&self.pool)
         .await?
         .ok_or(DiscoveryError::NotFound)

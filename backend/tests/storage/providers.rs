@@ -11,9 +11,12 @@ use time::OffsetDateTime;
 use trakkin::{
     adapters::sessions::ProcessSessionRegistry,
     error::ApplicationErrorCode,
-    models::providers::{
-        ChangeProviderSourceTrust, ChangeProviderUpdatePolicy, ProviderLaunchResolver,
-        ProviderRegistryApi, ProviderUpdatePolicy, RemoveProvider, RemoveProviderSource,
+    models::{
+        auth::OWNER_ID,
+        providers::{
+            ChangeProviderSourceTrust, ChangeProviderUpdatePolicy, ProviderLaunchResolver,
+            ProviderRegistryApi, ProviderUpdatePolicy, RemoveProvider, RemoveProviderSource,
+        },
     },
     services::{
         connections::{MarkAuthenticationCancelled, SaveAuthenticationStep},
@@ -62,10 +65,11 @@ async fn active_oci_deployment_fences_authentication_without_publisher_enrollmen
     let connection_id = Uuid::from_u128(112);
     sqlx::query(
         "INSERT INTO connections (
-    id, provider_id, display_name, status, created_at, updated_at
+    id, user_id, provider_id, display_name, status, created_at, updated_at
 ) VALUES (
     $1,
     $2,
+    $3,
     'Trusted connection',
     'ready',
     clock_timestamp(),
@@ -74,6 +78,7 @@ async fn active_oci_deployment_fences_authentication_without_publisher_enrollmen
 ",
     )
     .bind(connection_id)
+    .bind(OWNER_ID)
     .bind(&provider_id)
     .execute(&database.pool())
     .await
@@ -211,10 +216,11 @@ async fn revoked_sources_fence_runtime_instances_without_removing_installed_data
     let connection_id = Uuid::from_u128(122);
     sqlx::query(
         "INSERT INTO connections (
-    id, provider_id, display_name, status, created_at, updated_at
+    id, user_id, provider_id, display_name, status, created_at, updated_at
 ) VALUES (
     $1,
     $2,
+    $3,
     'Retained connection',
     'ready',
     clock_timestamp(),
@@ -223,6 +229,7 @@ async fn revoked_sources_fence_runtime_instances_without_removing_installed_data
 ",
     )
     .bind(connection_id)
+    .bind(OWNER_ID)
     .bind(&provider_id)
     .execute(&database.pool())
     .await

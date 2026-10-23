@@ -87,6 +87,7 @@ pub(super) async fn page(
             "mapping query limit must be between 1 and 1000",
         ));
     }
+    let user_id = query.user_id;
     let limit = query.limit as usize;
     let mut cursor = resume(connection, &query, &state).await?;
     sqlx::query("SET LOCAL statement_timeout = '5s'")
@@ -117,7 +118,7 @@ pub(super) async fn page(
     };
     Ok(MappingPage {
         fingerprint: state.fingerprint,
-        items: load_records(connection, ids).await?,
+        items: load_records(connection, user_id, ids).await?,
         next_cursor,
     })
 }
@@ -144,13 +145,17 @@ async fn resume(
             "SELECT u.source_id, u.addresses
              FROM catalog_source_updates AS u
              JOIN sources AS s ON s.id = u.source_id
-             WHERE s.removed_at IS NULL
+             JOIN connections AS c ON c.id = s.connection_id
+             WHERE c.user_id = $1 AND s.removed_at IS NULL
              ORDER BY u.source_id",
         )
+        .bind(query.user_id)
         .fetch_all(&mut *connection)
         .await
         .map_err(database_error)?;
-        Some(sha256(&serde_json::to_vec(&versions).map_err(json_error)?))
+        Some(sha256(
+            &serde_json::to_vec(&(query.user_id, versions)).map_err(json_error)?,
+        ))
     } else {
         None
     };
@@ -255,7 +260,12 @@ WHERE claim.claim_id > ",
                 SELECT DISTINCT unnest(i.address_roots) AS reference
                 FROM catalog_items i
                 JOIN sources s ON s.id = i.source_id AND s.removed_at IS NULL
-                WHERE i.tracked AND i.removed_at IS NULL
+                JOIN connections c ON c.id = s.connection_id
+                WHERE i.tracked AND i.removed_at IS NULL AND c.user_id = ",
+        )
+        .push_bind(query.user_id)
+        .push(
+            "
             ) catalog
             JOIN mapping_endpoints endpoint
               ON endpoint.reference_hash = mapping_reference_hash(catalog.reference)
@@ -271,6 +281,7 @@ WHERE claim.claim_id > ",
 
 async fn load_records(
     connection: &mut PgConnection,
+    user_id: uuid::Uuid,
     ids: Vec<String>,
 ) -> Result<Vec<MappingResult>, ApplicationError> {
     if ids.is_empty() {
@@ -314,7 +325,7 @@ async fn load_records(
                                 ON s.id = i.source_id AND s.removed_at IS NULL
                             JOIN
                                 connections c
-                                ON c.id = s.connection_id
+                                ON c.id = s.connection_id AND c.user_id = $2
                             WHERE
                                 i.removed_at IS NULL AND i.tracked
                                 AND i.address_roots @> ARRAY[endpoint.reference]
@@ -336,6 +347,7 @@ async fn load_records(
         "#,
     )
     .bind(ids)
+    .bind(user_id)
     .fetch_all(connection)
     .await
     .map_err(query_error)?;

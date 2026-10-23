@@ -69,6 +69,10 @@ pub(super) struct ReleasePath {
 }
 
 pub(super) fn router() -> Router<HttpState> {
+    Router::new().route("/api/v1/providers", get(list_providers))
+}
+
+pub(super) fn administration() -> Router<HttpState> {
     Router::new()
         .route(
             "/api/v1/provider-sources",
@@ -94,10 +98,7 @@ pub(super) fn router() -> Router<HttpState> {
             "/api/v1/provider-sources/{source_id}/providers/{provider_id}/releases/{version}",
             get(inspect_provider_release),
         )
-        .route(
-            "/api/v1/providers",
-            get(list_providers).post(install_provider),
-        )
+        .route("/api/v1/providers", post(install_provider))
         .route("/api/v1/providers/{provider_id}", delete(remove_provider))
         .route(
             "/api/v1/providers/{provider_id}/update",

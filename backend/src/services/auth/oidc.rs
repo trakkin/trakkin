@@ -8,14 +8,14 @@ use std::{
 use openidconnect::{
     AuthorizationCode, ClientId, ClientSecret, CsrfToken, EndpointMaybeSet, EndpointNotSet,
     EndpointSet, HttpRequest, HttpResponse, IssuerUrl, Nonce, PkceCodeChallenge, PkceCodeVerifier,
-    RedirectUrl, TokenResponse,
+    RedirectUrl, Scope, TokenResponse,
     core::{CoreAuthenticationFlow, CoreClient, CoreProviderMetadata},
 };
 use trakkin_web::PublicUrl;
 use url::Url;
 use uuid::Uuid;
 
-use super::{AuthService, invalid, random_token};
+use super::{AuthService, invalid, random_token, username};
 use crate::{
     error::ApplicationError,
     models::auth::{OWNER_ID, OidcClient, OidcSettings, secure_endpoint},
@@ -48,6 +48,7 @@ struct VerifiedLogin {
     pub settings: OidcSettings,
     pub purpose: Purpose,
     pub subject: String,
+    pub name: String,
 }
 
 struct Flow {
@@ -148,6 +149,7 @@ impl Oidc {
                 CsrfToken::new_random,
                 Nonce::new_random,
             )
+            .add_scope(Scope::new("profile".into()))
             .set_pkce_challenge(challenge)
             .url();
         let mut flows = self.flows.lock().expect("OIDC flows lock");
@@ -207,10 +209,14 @@ impl Oidc {
         {
             return Err(failed());
         }
+        let name = claims
+            .preferred_username()
+            .map_or(subject, |value| value.as_str());
         Ok(VerifiedLogin {
             settings: flow.settings,
             purpose: flow.purpose,
             subject: subject.to_owned(),
+            name: name.to_owned(),
         })
     }
 }
@@ -292,11 +298,7 @@ impl AuthService {
         let provider = &login.settings.issuer;
         let subject = &login.subject;
         match login.purpose {
-            Purpose::SignIn => self
-                .store
-                .identity(provider, subject)
-                .await?
-                .ok_or_else(failed),
+            Purpose::SignIn => self.external_user(provider, subject, &login.name).await,
             Purpose::Setup => {
                 self.setup_external(
                     provider,
@@ -318,5 +320,25 @@ impl AuthService {
             .setup_owner("admin", Login::External { provider, subject }, settings)
             .await?;
         Ok(OWNER_ID)
+    }
+
+    async fn external_user(
+        &self,
+        provider: &str,
+        subject: &str,
+        display_name: &str,
+    ) -> Result<Uuid, ApplicationError> {
+        if let Some(id) = self.store.identity(provider, subject).await? {
+            return Ok(id);
+        }
+        let name = username(display_name).unwrap_or("External account");
+        let login = Login::External { provider, subject };
+        if let Some(id) = self.store.create_user(name, login).await? {
+            return Ok(id);
+        }
+        self.store
+            .identity(provider, subject)
+            .await?
+            .ok_or_else(|| ApplicationError::internal("Account creation failed"))
     }
 }

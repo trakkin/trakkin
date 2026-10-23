@@ -83,6 +83,7 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
 
     async fn inspect(
         &self,
+        user_id: Uuid,
         command: InspectConnection,
     ) -> Result<ConnectionInspection, ConnectionCoordinatorError<L::Error>> {
         let access = self
@@ -90,6 +91,10 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
             .read(command.connection_id)
             .await
             .map_err(ConnectionCoordinatorError::Admission)?;
+        self.repository
+            .require_ownership(user_id, command.connection_id)
+            .await
+            .map_err(ConnectionCoordinatorError::Repository)?;
         let stored = self.stored_connection(command.connection_id).await?;
         let deployment = self.connection_deployment(&stored.provider_id).await?;
         let ready = if stored.status == ConnectionStatus::Ready {
@@ -153,9 +158,14 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
 
     async fn start_authentication(
         &self,
+        user_id: Uuid,
         command: StartConnectionAuthentication,
     ) -> Result<StartedConnectionAuthentication, ConnectionCoordinatorError<L::Error>> {
         let transition = self.transition(command.connection_id).await?;
+        self.repository
+            .require_ownership(user_id, command.connection_id)
+            .await
+            .map_err(ConnectionCoordinatorError::Repository)?;
         if let Some(auth) = transition.authentication() {
             if auth.expires_at > OffsetDateTime::now_utc() {
                 match self
@@ -220,11 +230,17 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
 
     async fn continue_authentication(
         &self,
+        user_id: Uuid,
         command: ContinueConnectionAuthentication,
     ) -> Result<AdapterAuthenticationStep, ConnectionCoordinatorError<L::Error>> {
         let transition = self.transition(command.connection_id).await?;
         let stored = self
-            .load_authentication(&transition, command.authentication_id, command.continued_at)
+            .load_authentication(
+                user_id,
+                &transition,
+                command.authentication_id,
+                command.continued_at,
+            )
             .await?;
         let credentials = self
             .stored_connection(command.connection_id)
@@ -255,11 +271,17 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
 
     async fn cancel_authentication(
         &self,
+        user_id: Uuid,
         command: CancelConnectionAuthentication,
     ) -> Result<(), ConnectionCoordinatorError<L::Error>> {
         let transition = self.transition(command.connection_id).await?;
         let stored = self
-            .load_authentication(&transition, command.authentication_id, command.cancelled_at)
+            .load_authentication(
+                user_id,
+                &transition,
+                command.authentication_id,
+                command.cancelled_at,
+            )
             .await?;
         let credentials = self
             .stored_connection(command.connection_id)
@@ -298,10 +320,15 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
 
     async fn load_authentication(
         &self,
+        user_id: Uuid,
         transition: &ConnectionTransition<'_, L::Session>,
         id: Uuid,
         at: OffsetDateTime,
     ) -> Result<StoredAuthenticationSession, ConnectionCoordinatorError<L::Error>> {
+        self.repository
+            .require_ownership(user_id, transition.connection)
+            .await
+            .map_err(ConnectionCoordinatorError::Repository)?;
         let stored = self
             .repository
             .load_authentication_session(id)
@@ -714,23 +741,25 @@ where
 {
     fn inspect_connection(
         &self,
+        user_id: Uuid,
         command: InspectConnection,
     ) -> ConnectionFuture<'_, ConnectionInspection, ApplicationError> {
         Box::pin(async move {
             let connection_id = command.connection_id;
-            let result = self.inspect(command).await;
+            let result = self.inspect(user_id, command).await;
             interaction_result(result, "InspectConnection", connection_id, None)
         })
     }
 
     fn start_connection_authentication(
         &self,
+        user_id: Uuid,
         command: StartConnectionAuthentication,
     ) -> ConnectionFuture<'_, StartedConnectionAuthentication, ApplicationError> {
         Box::pin(async move {
             let connection_id = command.connection_id;
             let authentication_id = command.authentication_id;
-            let result = self.start_authentication(command).await;
+            let result = self.start_authentication(user_id, command).await;
             interaction_result(
                 result,
                 "StartAuthentication",
@@ -742,12 +771,13 @@ where
 
     fn continue_connection_authentication(
         &self,
+        user_id: Uuid,
         command: ContinueConnectionAuthentication,
     ) -> ConnectionFuture<'_, AdapterAuthenticationStep, ApplicationError> {
         Box::pin(async move {
             let connection_id = command.connection_id;
             let authentication_id = command.authentication_id;
-            let result = self.continue_authentication(command).await;
+            let result = self.continue_authentication(user_id, command).await;
             interaction_result(
                 result,
                 "ContinueAuthentication",
@@ -759,12 +789,13 @@ where
 
     fn cancel_connection_authentication(
         &self,
+        user_id: Uuid,
         command: CancelConnectionAuthentication,
     ) -> ConnectionFuture<'_, (), ApplicationError> {
         Box::pin(async move {
             let connection_id = command.connection_id;
             let authentication_id = command.authentication_id;
-            let result = self.cancel_authentication(command).await;
+            let result = self.cancel_authentication(user_id, command).await;
             interaction_result(
                 result,
                 "CancelAuthentication",

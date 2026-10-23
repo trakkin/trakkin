@@ -297,7 +297,12 @@ impl Host {
             let connection_id = connection.connection_id;
             if let Err(error) = self
                 .discovery
-                .enqueue(connection_id, crate::random_uuid()?, None)
+                .enqueue(
+                    connection.user_id,
+                    connection_id,
+                    crate::random_uuid()?,
+                    None,
+                )
                 .await
             {
                 tracing::warn!(%connection_id, %error, "could not queue connection recovery");
@@ -370,6 +375,7 @@ impl RunningHost {
 #[cfg(all(test, feature = "embedded-database"))]
 mod tests {
     use super::{AuthConfig, ConnectionMasterKey, Host, HostError, PublicUrl};
+    use crate::models::auth::OWNER_ID;
 
     async fn remove_remote_sources(pool: &sqlx::PgPool) {
         sqlx::query("DELETE FROM provider_sources")
@@ -534,11 +540,12 @@ mod tests {
         ] {
             sqlx::query(
                 "INSERT INTO connections (
-    id, provider_id, display_name, status, created_at, updated_at
-) VALUES ($1, $2, 'Fixture', $3, to_timestamp(0), to_timestamp(0))
+    id, user_id, provider_id, display_name, status, created_at, updated_at
+) VALUES ($1, $2, $3, 'Fixture', $4, to_timestamp(0), to_timestamp(0))
 ",
             )
             .bind(id)
+            .bind(OWNER_ID)
             .bind(provider)
             .bind(status)
             .execute(&pool)
@@ -547,12 +554,12 @@ mod tests {
         }
         let discovery = host.discovery().clone();
         let existing = discovery
-            .enqueue(first, Uuid::new_v4(), None)
+            .enqueue(OWNER_ID, first, Uuid::new_v4(), None)
             .await
             .unwrap();
         for (connection, order) in [(first, 0.0), (unavailable, 1.0), (second, 2.0)] {
             discovery
-                .enqueue(connection, Uuid::new_v4(), None)
+                .enqueue(OWNER_ID, connection, Uuid::new_v4(), None)
                 .await
                 .unwrap();
             sqlx::query(

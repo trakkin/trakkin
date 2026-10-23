@@ -65,8 +65,8 @@ impl Browse {
 }
 
 impl CatalogStore {
-    pub async fn item(&self, source: Uuid, key: &str) -> Result<Item, Error> {
-        self.require(source).await?;
+    pub async fn item(&self, user_id: Uuid, source: Uuid, key: &str) -> Result<Item, Error> {
+        self.owns(user_id, source).await?;
         let Json(item) = sqlx::query_scalar(
             r#"
 SELECT document
@@ -85,8 +85,8 @@ WHERE
         Ok(item)
     }
 
-    pub async fn browse(&self, source: Uuid, browse: Browse) -> Result<Page, Error> {
-        self.require(source).await?;
+    pub async fn browse(&self, user_id: Uuid, source: Uuid, browse: Browse) -> Result<Page, Error> {
+        self.owns(user_id, source).await?;
         let limit = browse.page_size()?;
         let scope = browse.scope(source);
         let (order, key) = browse

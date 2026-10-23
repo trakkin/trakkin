@@ -8,6 +8,7 @@ pub const OWNER_ID: Uuid = Uuid::from_u128(1);
 pub struct User {
     pub id: Uuid,
     pub name: String,
+    pub admin: bool,
 }
 
 #[derive(Deserialize)]
@@ -30,7 +31,8 @@ impl User {
     pub(crate) fn shared() -> Self {
         Self {
             id: OWNER_ID,
-            name: "Everyone".into(),
+            name: "Shared workspace".into(),
+            admin: true,
         }
     }
 }

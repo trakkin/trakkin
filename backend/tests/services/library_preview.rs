@@ -18,6 +18,7 @@ use trakkin::{
         Error, Gateway, ItemPage, ItemResult, Lookup, SourceTarget, Write, WriteOutcome,
     },
     models::{
+        auth::OWNER_ID,
         catalog::{
             CapabilityProfile, ContentAddress, Extent, Field, FieldProfile, FieldValue, Item,
             ItemValue, Profile, State,
@@ -182,7 +183,7 @@ async fn browsing_a_branch_stays_in_its_library_across_pages() {
     unrelated.parent = Some("2".into());
     store.record(&other, &unrelated).await.unwrap();
 
-    store.queue(FIRST).await.unwrap();
+    store.queue(OWNER_ID, FIRST).await.unwrap();
     let scan = store.claim().await.unwrap().unwrap();
     let items: Vec<_> = (1..=103)
         .map(|number| {
@@ -212,15 +213,18 @@ async fn browsing_a_branch_stays_in_its_library_across_pages() {
         limit: Some(100),
         cursor,
     };
-    let first = store.browse(FIRST, query(None)).await.unwrap();
+    let first = store.browse(OWNER_ID, FIRST, query(None)).await.unwrap();
     assert_eq!(first.entries.len(), 100);
     let mut changed = query(first.next_cursor.clone());
     changed.parent = None;
     assert!(matches!(
-        store.browse(FIRST, changed).await,
+        store.browse(OWNER_ID, FIRST, changed).await,
         Err(trakkin::storage::catalog::Error::Invalid(_))
     ));
-    let last = store.browse(FIRST, query(first.next_cursor)).await.unwrap();
+    let last = store
+        .browse(OWNER_ID, FIRST, query(first.next_cursor))
+        .await
+        .unwrap();
     assert_eq!(last.entries.len(), 1);
     assert!(last.next_cursor.is_none());
     for (index, entry) in first.entries.iter().chain(&last.entries).enumerate() {
@@ -228,7 +232,7 @@ async fn browsing_a_branch_stays_in_its_library_across_pages() {
     }
     let mut titled = query(None);
     titled.search = Some("sheet 2".into());
-    let found = store.browse(FIRST, titled).await.unwrap();
+    let found = store.browse(OWNER_ID, FIRST, titled).await.unwrap();
     assert_eq!(found.entries.len(), 11);
     assert_eq!(found.entries[0].item.key, "2");
     database.shutdown().await.unwrap();
@@ -238,14 +242,18 @@ async fn browsing_a_branch_stays_in_its_library_across_pages() {
 async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_once() {
     let (directory, database) = support::seeded_database().await;
     support::seed_source(&database.pool(), SECOND).await;
+    let user_id = OWNER_ID;
     let gateway = Arc::new(Fixture::default());
     let service = sync::open(&database, directory.path(), gateway.clone()).await;
     let catalog = &service.catalog;
     sync::scan(catalog, [FIRST, SECOND, TRACKER]).await;
     gateway.partial.store(true, Ordering::SeqCst);
-    catalog.store.queue(FIRST).await.unwrap();
+    catalog.store.queue(user_id, FIRST).await.unwrap();
     assert!(catalog.scan_next().await.unwrap());
-    assert_eq!(catalog.store.items(&[FIRST]).await.unwrap().len(), 6);
+    assert_eq!(
+        catalog.store.items(user_id, &[FIRST]).await.unwrap().len(),
+        6
+    );
 
     let mappings = &service.preview.mappings;
     let saved = mappings
@@ -264,7 +272,11 @@ async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_o
         (ProgressCounting::Highest, 10),
         (ProgressCounting::Cumulative, 8),
     ] {
-        let preview = service.preview.preview(&request(counting)).await.unwrap();
+        let preview = service
+            .preview
+            .preview(user_id, &request(counting))
+            .await
+            .unwrap();
         assert_eq!(
             preview.writes.len(),
             1,
@@ -286,6 +298,7 @@ async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_o
     }
     let policy = service
         .save_policy(
+            user_id,
             None,
             PolicyDraft {
                 name: "Merge fixture".into(),
@@ -297,17 +310,18 @@ async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_o
         )
         .await
         .unwrap();
-    let queued = service.start(policy.id, true).await.unwrap();
+    let queued = service.start(user_id, policy.id, true).await.unwrap();
     assert_eq!(queued.run.status, RunStatus::Queued);
     assert!(queued.writes.is_empty());
     assert!(service.plan_next().await.unwrap());
-    let run = service.store.run(queued.run.id).await.unwrap();
+    let run = service.store.run(user_id, queued.run.id).await.unwrap();
     assert_ne!(queued.run.review_token, run.run.review_token);
     assert_eq!(run.run.status, RunStatus::Previewed);
     *gateway.tracker_progress.lock().unwrap() = 1;
     let status = service
         .store
         .review(
+            user_id,
             run.run.id,
             run.run.review_token,
             None,
@@ -317,13 +331,14 @@ async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_o
         .unwrap();
     assert_eq!(status.run.status, RunStatus::Applying);
     assert!(service.execute_next().await.unwrap());
-    let revised = service.store.run(run.run.id).await.unwrap();
+    let revised = service.store.run(user_id, run.run.id).await.unwrap();
     assert_eq!(revised.run.status, RunStatus::AwaitingReview);
     assert_ne!(run.run.review_token, revised.run.review_token);
     assert!(
         service
             .store
             .review(
+                user_id,
                 run.run.id,
                 run.run.review_token,
                 None,
@@ -340,6 +355,7 @@ async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_o
     service
         .store
         .review(
+            user_id,
             run.run.id,
             revised.run.review_token,
             None,
@@ -348,33 +364,34 @@ async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_o
         .await
         .unwrap();
     assert!(service.execute_next().await.unwrap());
-    let confirmed = service.store.run(run.run.id).await.unwrap();
+    let confirmed = service.store.run(user_id, run.run.id).await.unwrap();
     assert_eq!(confirmed.writes[0].status, WriteStatus::Applied);
     assert_eq!(gateway.writes.load(Ordering::SeqCst), 1);
     assert!(!service.execute_next().await.unwrap());
     assert!(
         service
             .preview
-            .preview(&request(ProgressCounting::Contiguous))
+            .preview(user_id, &request(ProgressCounting::Contiguous))
             .await
             .unwrap()
             .writes
             .is_empty()
     );
-    let stale_addresses = service.start(policy.id, true).await.unwrap();
+    let stale_addresses = service.start(user_id, policy.id, true).await.unwrap();
     assert!(service.plan_next().await.unwrap());
     gateway.partial.store(false, Ordering::SeqCst);
     gateway.extra_sheet.store(true, Ordering::SeqCst);
-    service.catalog.store.queue(FIRST).await.unwrap();
+    service.catalog.store.queue(user_id, FIRST).await.unwrap();
     assert!(service.catalog.scan_next().await.unwrap());
     assert!(
         service
             .store
             .review(
+                user_id,
                 stale_addresses.run.id,
                 service
                     .store
-                    .run(stale_addresses.run.id)
+                    .run(user_id, stale_addresses.run.id)
                     .await
                     .unwrap()
                     .run
@@ -387,7 +404,7 @@ async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_o
     );
     let extended = service
         .preview
-        .preview(&request(ProgressCounting::Contiguous))
+        .preview(user_id, &request(ProgressCounting::Contiguous))
         .await
         .unwrap();
     assert_eq!(extended.writes[0].fields[0].value, ItemValue::Count(6));
@@ -402,7 +419,7 @@ async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_o
         saved.evaluation_revision
     );
 
-    let stale_mappings = service.start(policy.id, true).await.unwrap();
+    let stale_mappings = service.start(user_id, policy.id, true).await.unwrap();
     assert!(service.plan_next().await.unwrap());
     service
         .preview
@@ -420,10 +437,11 @@ async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_o
         service
             .store
             .review(
+                user_id,
                 stale_mappings.run.id,
                 service
                     .store
-                    .run(stale_mappings.run.id)
+                    .run(user_id, stale_mappings.run.id)
                     .await
                     .unwrap()
                     .run
@@ -435,11 +453,11 @@ async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_o
             .is_err()
     );
     gateway.conflicting_address.store(true, Ordering::SeqCst);
-    service.catalog.store.queue(FIRST).await.unwrap();
+    service.catalog.store.queue(user_id, FIRST).await.unwrap();
     assert!(service.catalog.scan_next().await.unwrap());
     let conflict = service
         .preview
-        .preview(&request(ProgressCounting::Contiguous))
+        .preview(user_id, &request(ProgressCounting::Contiguous))
         .await
         .unwrap();
     assert!(conflict.writes.is_empty());
@@ -455,7 +473,7 @@ async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_o
     sync::scan(catalog, [FIRST, SECOND]).await;
     let shared = service
         .preview
-        .preview(&request(ProgressCounting::Contiguous))
+        .preview(user_id, &request(ProgressCounting::Contiguous))
         .await
         .unwrap();
     assert!(shared.writes.is_empty());

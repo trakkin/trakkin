@@ -172,10 +172,15 @@ async fn partial_episode_creates_survive_restart_without_bypassing_an_id_denial(
     sync::scan(&service.catalog, [SOURCE, DESTINATION]).await;
     let mut draft = policy(true);
     draft.request.rules.create_entries = true;
-    let policy = service.save_policy(None, draft).await.unwrap();
-    let run = service.start(policy.id, true).await.unwrap().run.id;
+    let policy = service.save_policy(OWNER_ID, None, draft).await.unwrap();
+    let run = service
+        .start(OWNER_ID, policy.id, true)
+        .await
+        .unwrap()
+        .run
+        .id;
     assert!(service.plan_next().await.unwrap());
-    let plan = service.store.run(run).await.unwrap();
+    let plan = service.store.run(OWNER_ID, run).await.unwrap();
     assert_eq!(
         plan.writes.len(),
         2,
@@ -184,7 +189,13 @@ async fn partial_episode_creates_survive_restart_without_bypassing_an_id_denial(
     );
     service
         .store
-        .review(run, plan.run.review_token, None, ReviewDecision::Approve)
+        .review(
+            OWNER_ID,
+            run,
+            plan.run.review_token,
+            None,
+            ReviewDecision::Approve,
+        )
         .await
         .unwrap();
     assert!(service.execute_next().await.unwrap());
@@ -198,7 +209,7 @@ async fn partial_episode_creates_survive_restart_without_bypassing_an_id_denial(
     let mut created = gateway.0.lock().unwrap().clone();
     created.sort();
     assert_eq!(created, ["2", "8"]);
-    let result = service.store.run(run).await.unwrap();
+    let result = service.store.run(OWNER_ID, run).await.unwrap();
     assert!(
         result
             .writes

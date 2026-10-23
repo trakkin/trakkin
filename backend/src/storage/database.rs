@@ -539,10 +539,22 @@ SELECT
         .await
         .unwrap();
         assert_eq!(addresses, "127.0.0.1");
+        let user_id = crate::models::auth::OWNER_ID;
+        sqlx::query("UPDATE app_users SET name = 'Personal' WHERE id = $1")
+            .bind(user_id)
+            .execute(&external.pool())
+            .await
+            .unwrap();
         external.shutdown().await.expect("external pool shuts down");
         let reopened = DatabaseRuntime::connect(&url)
             .await
             .expect("same schema reopens");
+        let name: String = sqlx::query_scalar("SELECT name FROM app_users WHERE id = $1")
+            .bind(user_id)
+            .fetch_one(&reopened.pool())
+            .await
+            .unwrap();
+        assert_eq!(name, "Personal");
         let sources: i64 = sqlx::query_scalar("SELECT count(*) FROM provider_sources")
             .fetch_one(&reopened.pool())
             .await
@@ -558,11 +570,13 @@ SELECT
             DatabaseRuntime::connect(&url).await,
             Err(super::DatabaseError::Migration(_))
         ));
-        let sources: i64 = sqlx::query_scalar("SELECT count(*) FROM provider_sources")
-            .fetch_one(&reopened.pool())
-            .await
-            .unwrap();
-        assert_eq!(sources, 0, "a rejected schema keeps its data");
+        let preserved: bool =
+            sqlx::query_scalar("SELECT name = 'Personal' FROM app_users WHERE id = $1")
+                .bind(user_id)
+                .fetch_one(&reopened.pool())
+                .await
+                .unwrap();
+        assert!(preserved);
         reopened.shutdown().await.unwrap();
         embedded
             .shutdown()

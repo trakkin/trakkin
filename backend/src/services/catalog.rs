@@ -165,8 +165,12 @@ impl CatalogService {
         Ok(false)
     }
 
-    pub async fn target(&self, source: Uuid) -> Result<SourceTarget, ApplicationError> {
-        self.store.require(source).await?;
+    pub async fn target(
+        &self,
+        user_id: Uuid,
+        source: Uuid,
+    ) -> Result<SourceTarget, ApplicationError> {
+        self.store.owns(user_id, source).await?;
         Ok(self.store.target(source).await?)
     }
 }
