@@ -101,4 +101,24 @@ test("shared access needs confirmation and has no account or sign-out controls",
   await page.reload();
   await expect(page.getByText("No sources selected")).toBeVisible();
   await expect(page.getByRole("button", { name: "Account", exact: true })).toHaveCount(0);
+  await page.goto("/admin/users");
+  await expect(page.getByText("Turn on sign-in to manage users.")).toBeVisible();
+});
+
+test("people without administrator access can't open administration", async ({ page }) => {
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/auth/session")
+      return json(route, {
+        user: { ...administrator, admin: false },
+        setupRequired: false,
+        authenticationDisabled: false,
+        canDisableAuthentication: false,
+        password: true,
+        oidc: false,
+      });
+    return fallback(route);
+  });
+  await page.goto("/admin/users");
+  await expect(page.getByText("Only administrators can open this page.")).toBeVisible();
 });

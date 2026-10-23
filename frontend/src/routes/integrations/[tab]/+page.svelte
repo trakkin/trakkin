@@ -1,4 +1,5 @@
 <script lang="ts">
+import { currentUser } from "$/lib/state/session";
 import type { PageProps as Props } from "$/routes/integrations/[tab]/$types";
 import ConnectionsWorkspace from "$/routes/integrations/connections/ConnectionsWorkspace.svelte";
 import ProviderWorkspace from "$/routes/integrations/providers/ProviderWorkspace.svelte";
@@ -32,8 +33,10 @@ function selectTab(tab: string) {
     <div class="page-gutter shrink-0 border-b border-border-subtle">
       <Tabs.List aria-label="Integration views">
         <Tabs.Trigger value="connections">Connections</Tabs.Trigger>
-        <Tabs.Trigger value="providers">Providers</Tabs.Trigger>
-        <Tabs.Trigger value="sources">Sources</Tabs.Trigger>
+        {#if $currentUser?.admin}
+          <Tabs.Trigger value="providers">Providers</Tabs.Trigger>
+          <Tabs.Trigger value="sources">Sources</Tabs.Trigger>
+        {/if}
       </Tabs.List>
     </div>
     <Tabs.Content

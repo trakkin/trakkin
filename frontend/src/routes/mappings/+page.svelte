@@ -16,6 +16,7 @@ import {
 } from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
 import { mappingFilters } from "$/lib/api/mappings";
+import { currentUser } from "$/lib/state/session";
 import MappingEditor from "$/routes/mappings/MappingEditor.svelte";
 import MappingNavigation from "$/routes/mappings/MappingNavigation.svelte";
 import MappingRecord from "$/routes/mappings/MappingRecord.svelte";
@@ -227,7 +228,7 @@ async function removeMapping(): Promise<void> {
   title="Mappings"
   refresh={{ label: "Refresh mappings", busy: loading, disabled: busy, onclick: loadState }}
 >
-  <MappingNavigation />
+  {#if $currentUser?.admin}<MappingNavigation />{/if}
   {#if errorMessage && mappingState}<Notice banner>{errorMessage}</Notice>{/if}
   {#if loading && !mappingState}
     <LoadingState label="Loading mappings&hellip;" />
@@ -242,12 +243,12 @@ async function removeMapping(): Promise<void> {
       sources={mappingSources}
       {filters}
     >
-      <Button
-        id="new-mapping"
-        disabled={busy}
-        onclick={() => openEditor()}
-        icon={Plus}>New mapping</Button
-      >
+      {#if $currentUser?.admin}<Button
+          id="new-mapping"
+          disabled={busy}
+          onclick={() => openEditor()}
+          icon={Plus}>New mapping</Button
+        >{/if}
     </MappingSearch>
     {#if queryError && currentPage?.items.length}<Notice banner>{queryError}</Notice>{/if}
     {#if queryLoading && !currentPage}
@@ -270,17 +271,22 @@ async function removeMapping(): Promise<void> {
         role="status"
         icon={Waypoints}
         title="No mappings found"
-        description="Link two titles yourself or import mappings from a Git repository."
+        description={$currentUser?.admin
+          ? "Link two titles yourself or import mappings from a Git repository."
+          : "An administrator can add shared mappings."}
       >
         {#snippet actions()}
-          <Button
-            size="sm"
-            href={resolve("/mappings/sources")}>Add mapping source<ArrowRight size={14} /></Button
-          >
+          {#if $currentUser?.admin}<Button
+              size="sm"
+              href={resolve("/mappings/sources")}>Add mapping source<ArrowRight size={14} /></Button
+            >{/if}
         {/snippet}
       </EmptyState>
     {:else}
-      <div class="min-h-0 flex-1 overflow-y-auto">
+      <div
+        class="min-h-0 flex-1 overflow-y-auto"
+        style:--mapping-actions-width={$currentUser?.admin ? "6rem" : "0px"}
+      >
         <div
           aria-hidden="true"
           class="page-gutter sticky top-0 z-1 hidden border-b border-border-subtle bg-surface-raised py-2 text-meta font-medium text-text-muted sm:block"
@@ -290,7 +296,7 @@ async function removeMapping(): Promise<void> {
             <span class="hidden xl:block">Source</span>
             <span>Status</span>
           </div>
-          <span class="absolute top-2 right-(--page-gutter)">Actions</span>
+          {#if $currentUser?.admin}<span class="absolute top-2 right-(--page-gutter)">Actions</span>{/if}
         </div>
         <ul
           aria-label="Mapping claims"

@@ -1,0 +1,304 @@
+<script lang="ts">
+import { getErrorMessage } from "$/lib/api/client";
+import { deleteUser, listUsers, revokeSessions, setUserAccess, type Account } from "$/lib/api/generated/client";
+import { formatTimestamp } from "$/lib/presentation/format";
+import AccountEditor from "$/routes/admin/users/AccountEditor.svelte";
+import { Ellipsis, UserPlus } from "@lucide/svelte";
+import {
+  AlertDialog,
+  Button,
+  Chip,
+  Dialog,
+  DropdownMenu,
+  IconButton,
+  LoadingState,
+  MetadataGrid,
+  NoResults,
+  Notice,
+  PageFrame,
+  SearchToolbar,
+  Select,
+  Table,
+  UnavailableState,
+} from "@trakkin/svelte";
+import { onMount } from "svelte";
+
+type Confirmation = {
+  title: string;
+  variant: "danger" | "primary";
+  label: string;
+  description: string;
+  run: () => Promise<unknown>;
+};
+
+let users = $state.raw<Account[]>();
+let loading = $state(false);
+let error = $state("");
+let message = $state("");
+let editing = $state(false);
+let editingAccount = $state<Account>();
+let opener = $state<HTMLElement>();
+let confirming = $state(false);
+let confirmation = $state<Confirmation>();
+let busy = $state(false);
+let actionError = $state("");
+
+let search = $state("");
+let status = $state("all");
+let selected = $state<Account>();
+const statuses = [
+  { value: "all", label: "All accounts" },
+  { value: "active", label: "Active" },
+  { value: "disabled", label: "Disabled" },
+];
+const query = $derived(search.trim().toLowerCase());
+const visible = $derived(
+  users?.filter(
+    (user) =>
+      (status === "all" || user.disabled === (status === "disabled")) && user.name.toLowerCase().includes(query),
+  ) ?? [],
+);
+
+function methods(user: Account) {
+  return [user.password && "Password", user.oidc && "OpenID Connect"].filter(Boolean).join(" and ") || "None";
+}
+
+async function load() {
+  loading = true;
+  error = "";
+  try {
+    users = await listUsers();
+  } catch (cause) {
+    error = getErrorMessage(cause, "Could not load accounts.");
+  } finally {
+    loading = false;
+  }
+}
+
+function edit(account?: Account) {
+  if (document.activeElement instanceof HTMLElement) opener = document.activeElement;
+  editingAccount = account;
+  message = "";
+  editing = true;
+}
+
+function ask(account: Account, action: "access" | "revoke" | "delete") {
+  message = "";
+  actionError = "";
+  const choices = {
+    access: {
+      title: account.disabled ? `Enable ${account.name}'s account?` : `Disable ${account.name}'s account?`,
+      label: account.disabled ? "Enable account" : "Disable account",
+      description: account.disabled
+        ? "They'll be able to sign in again."
+        : "They'll be signed out on all devices and won't be able to sign back in. Their data will be kept.",
+      run: () => setUserAccess(account.id, { disabled: !account.disabled }),
+    },
+    revoke: {
+      title: `Sign ${account.name} out on all devices?`,
+      label: "Sign out everywhere",
+      description: "They can sign back in at any time.",
+      run: () => revokeSessions(account.id),
+    },
+    delete: {
+      title: `Delete ${account.name}'s account?`,
+      label: "Delete account",
+      description: "This permanently deletes their workspace, connections, saved credentials and sync history.",
+      run: () => deleteUser(account.id),
+    },
+  };
+  confirmation = {
+    variant: action === "access" && account.disabled ? "primary" : "danger",
+    ...choices[action],
+  };
+  confirming = true;
+}
+
+async function confirm() {
+  if (!confirmation || busy) return;
+  busy = true;
+  actionError = "";
+  try {
+    await confirmation.run();
+    confirming = false;
+    await load();
+  } catch (cause) {
+    actionError = getErrorMessage(cause, "Could not update the account.");
+  } finally {
+    busy = false;
+  }
+}
+
+onMount(() => void load());
+</script>
+
+<PageFrame
+  title="Users"
+  refresh={{ label: "Refresh users", busy: loading, onclick: load }}
+>
+  {#if error}
+    <UnavailableState
+      title="Accounts unavailable"
+      message={error}
+      retry={load}
+    />
+  {:else if !users}
+    <LoadingState label="Loading accounts&hellip;" />
+  {:else}
+    <SearchToolbar
+      label="User filters"
+      searchLabel="Search users"
+      placeholder="Search by name"
+      bind:value={search}
+    >
+      {#snippet filters()}
+        <Select
+          ariaLabel="Account status"
+          items={statuses}
+          bind:value={status}
+          class="min-w-0 flex-1 sm:w-40 sm:flex-none"
+        />
+      {/snippet}
+      {#snippet actions()}
+        <Button
+          icon={UserPlus}
+          variant="primary"
+          onclick={() => edit()}>Create account</Button
+        >
+      {/snippet}
+    </SearchToolbar>
+    <div class="page-gutter @container min-h-0 flex-1 space-y-3 overflow-y-auto py-4 sm:py-5">
+      {#if message}<Notice tone="success">{message}</Notice>{/if}
+      {#if visible.length}
+        <Table label="Users">
+          {#snippet headings()}
+            <th>User</th>
+            <th>Status</th>
+            <th>Role</th>
+            <th>Sign-in</th>
+            <th>Sessions</th>
+            <th>Last sign-in</th>
+            <th
+              class="sticky right-0 w-12 bg-surface-raised @max-3xl:border-l @max-3xl:shadow-[-8px_0_10px_-2px_var(--surface-raised)]"
+              ><span class="sr-only">Actions</span></th
+            >
+          {/snippet}
+          {#each visible as user (user.id)}
+            <tr class="bg-surface-panel hover:bg-surface-raised! focus-within:bg-surface-raised!">
+              <td>
+                <button
+                  class="block max-w-52 cursor-pointer truncate text-left font-medium hover:underline"
+                  title={user.name}
+                  onclick={() => (selected = user)}>{user.name}</button
+                >
+              </td>
+              <td
+                ><Chip
+                  status
+                  size="xs"
+                  tone={user.disabled ? "warning" : "success"}>{user.disabled ? "Disabled" : "Active"}</Chip
+                ></td
+              >
+              <td>{user.admin ? "Administrator" : "Member"}</td>
+              <td class="text-text-muted">{methods(user)}</td>
+              <td class="tabular-nums">{user.activeSessions}</td>
+              <td class="text-meta text-text-muted">{formatTimestamp(user.lastSignInAt, "Never")}</td>
+              <td
+                class="sticky right-0 bg-inherit @max-3xl:border-l @max-3xl:shadow-[-8px_0_10px_-2px_var(--surface-panel)]"
+              >
+                {#if !user.admin}
+                  <DropdownMenu.Root>
+                    <DropdownMenu.Trigger>
+                      {#snippet child({ props })}<IconButton
+                          {...props}
+                          icon={Ellipsis}
+                          size="xs"
+                          label={`Actions for ${user.name}`}
+                        />{/snippet}
+                    </DropdownMenu.Trigger>
+                    <DropdownMenu.Content align="end">
+                      {#if user.password}<DropdownMenu.Item onSelect={() => edit(user)}
+                          >Reset password</DropdownMenu.Item
+                        >{/if}
+                      {#if user.activeSessions}<DropdownMenu.Item onSelect={() => ask(user, "revoke")}
+                          >Sign out everywhere</DropdownMenu.Item
+                        >{/if}
+                      <DropdownMenu.Item onSelect={() => ask(user, "access")}
+                        >{user.disabled ? "Enable account" : "Disable account"}</DropdownMenu.Item
+                      >
+                      <DropdownMenu.Item onSelect={() => ask(user, "delete")}>Delete account</DropdownMenu.Item>
+                    </DropdownMenu.Content>
+                  </DropdownMenu.Root>
+                {/if}
+              </td>
+            </tr>
+          {/each}
+        </Table>
+      {:else}
+        <NoResults
+          title="No matching users"
+          onclear={() => {
+            search = "";
+            status = "all";
+          }}
+        />
+      {/if}
+    </div>
+  {/if}
+</PageFrame>
+
+<Dialog.Root
+  open={!!selected}
+  onOpenChange={(open) => {
+    if (!open) selected = undefined;
+  }}
+>
+  <Dialog.Drawer>
+    {#if selected}
+      {@const detail = selected}
+      <Dialog.Header
+        title={detail.name}
+        closeLabel="Close account details"
+        onclose={() => (selected = undefined)}
+      >
+        {#snippet description()}{detail.admin ? "Administrator" : "Member"} &middot; {detail.disabled
+            ? "Disabled"
+            : "Active"}{/snippet}
+      </Dialog.Header>
+      <Dialog.Body>
+        <MetadataGrid
+          items={[
+            ["Sign-in", methods(detail)],
+            ["Active sessions", String(detail.activeSessions)],
+            ["Last sign-in", formatTimestamp(detail.lastSignInAt, "Never")],
+            ["Account ID", detail.id],
+          ]}
+        />
+      </Dialog.Body>
+    {/if}
+  </Dialog.Drawer>
+</Dialog.Root>
+
+<AccountEditor
+  bind:open={editing}
+  account={editingAccount}
+  title={editingAccount ? "Reset password" : "Create account"}
+  {opener}
+  onsaved={(result) => {
+    message = result;
+    void load();
+  }}
+/>
+
+{#if confirmation}
+  <AlertDialog.Root bind:open={confirming}>
+    <AlertDialog.Confirm
+      title={confirmation.title}
+      variant={confirmation.variant}
+      confirmLabel={confirmation.label}
+      {busy}
+      error={actionError}
+      onconfirm={confirm}>{confirmation.description}</AlertDialog.Confirm
+    >
+  </AlertDialog.Root>
+{/if}

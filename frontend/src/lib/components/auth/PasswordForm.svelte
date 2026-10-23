@@ -6,22 +6,25 @@ import { onMount } from "svelte";
 
 type Props = {
   label: string;
+  backLabel?: string;
+  accountName?: string;
   onsave: (credentials: Credentials) => Promise<void>;
   onback: () => void;
   busy?: boolean;
 };
 
-let { label, onsave, onback, busy = $bindable(false) }: Props = $props();
+let { label, backLabel = "Back", accountName, onsave, onback, busy = $bindable(false) }: Props = $props();
 const minimumLength = 8;
 const hint = $props.id();
 let confirmInput = $state<HTMLInputElement>();
 let input = $state<HTMLInputElement>();
+let passwordInput = $state<HTMLInputElement>();
 let username = $state("");
 let password = $state("");
 let confirmation = $state("");
 let error = $state("");
 
-onMount(() => input?.focus());
+onMount(() => (input ?? passwordInput)?.focus());
 
 async function submit(event: SubmitEvent) {
   event.preventDefault();
@@ -35,7 +38,7 @@ async function submit(event: SubmitEvent) {
   busy = true;
   error = "";
   try {
-    await onsave({ username: username.trim(), password });
+    await onsave({ username: accountName ?? username.trim(), password });
   } catch (cause) {
     error = getErrorMessage(cause, "Could not save your password.");
   } finally {
@@ -48,21 +51,24 @@ async function submit(event: SubmitEvent) {
   class="space-y-4"
   onsubmit={submit}
 >
-  <Field label="Username">
-    <TextInput
-      bind:ref={input}
-      bind:value={username}
-      name="username"
-      autocomplete="username"
-      autocapitalize="none"
-      spellcheck={false}
-      disabled={busy}
-      required
-    />
-  </Field>
+  {#if !accountName}
+    <Field label="Username">
+      <TextInput
+        bind:ref={input}
+        bind:value={username}
+        name="username"
+        autocomplete="username"
+        autocapitalize="none"
+        spellcheck={false}
+        disabled={busy}
+        required
+      />
+    </Field>
+  {/if}
   <div class="space-y-1.5">
     <Field label="Password">
       <TextInput
+        bind:ref={passwordInput}
         name="password"
         type="password"
         autocomplete="new-password"
@@ -95,7 +101,7 @@ async function submit(event: SubmitEvent) {
     <Button
       variant="ghost"
       onclick={onback}
-      disabled={busy}>Back</Button
+      disabled={busy}>{backLabel}</Button
     >
     <Button
       variant="primary"

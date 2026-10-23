@@ -6,6 +6,7 @@ import { PagedResults } from "$/lib/api/paged-results.svelte";
 import type { SourceDirectory } from "$/lib/api/source-directory";
 import ResultsFooter from "$/lib/components/ResultsFooter.svelte";
 import { isSimpleReference } from "$/lib/presentation/synchronization";
+import { currentUser } from "$/lib/state/session";
 import FindingItemActions from "$/routes/synchronization/FindingItemActions.svelte";
 import FindingMapping from "$/routes/synchronization/FindingMapping.svelte";
 import { resolve } from "$app/paths";
@@ -41,7 +42,7 @@ $effect(() => {
   {id}
   class="space-y-3 border-t border-border-subtle px-3.5 py-3 sm:px-4"
 >
-  {#if finding.kind === "no_destination_match"}
+  {#if finding.kind === "no_destination_match" && $currentUser?.admin}
     <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
       <p class="min-w-0 flex-[1_1_15rem] text-meta text-text-muted">
         Match an item below to a title in the destination library, or check your mapping sources.
@@ -101,7 +102,7 @@ $effect(() => {
               <p class="wrap-anywhere text-label font-medium">{title}</p>
               {#if libraryUrl || mappingUrl}
                 <div class="col-start-2 flex items-center gap-1">
-                  {#if mappingUrl && item.reference && isSimpleReference(item.reference)}
+                  {#if $currentUser?.admin && mappingUrl && item.reference && isSimpleReference(item.reference)}
                     <Button
                       size="sm"
                       variant="secondary"

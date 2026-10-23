@@ -2,5 +2,6 @@
 @import "@trakkin/svelte/styles.css";
 
 @utility mapping-claim-grid {
-  @apply grid min-w-0 pr-24 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1 text-label sm:grid-cols-[minmax(0,1fr)_4.75rem] xl:grid-cols-[minmax(0,1fr)_9rem_4.75rem];
+  padding-right: var(--mapping-actions-width, 0);
+  @apply grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1 text-label sm:grid-cols-[minmax(0,1fr)_4.75rem] xl:grid-cols-[minmax(0,1fr)_9rem_4.75rem];
 }

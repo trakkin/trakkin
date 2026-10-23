@@ -2,6 +2,7 @@
 import type { MappingResult, MappingSourceResponse as MappingSource } from "$/lib/api/generated/client";
 import CatalogMatches from "$/lib/components/mappings/CatalogMatches.svelte";
 import MappingOperator from "$/lib/components/mappings/MappingOperator.svelte";
+import { currentUser } from "$/lib/state/session";
 import { Ban, ChevronRight, Library, Pencil, RotateCcw, Trash, Undo2 } from "@lucide/svelte";
 import { Chip, IconButton, MetadataGrid } from "@trakkin/svelte";
 
@@ -117,34 +118,34 @@ const hasMatches = $derived(!!claim.catalogItems?.length);
       {/if}
     </div>
   </details>
-  <div class="control-group absolute top-3.5 right-(--page-gutter) sm:top-2.5">
-    <IconButton
-      disabled={busy}
-      label={upstream ? "Replace mapping" : "Edit mapping"}
-      onclick={onedit}
-      size="xs"
-      icon={Pencil}
-    />
-    {#if claim.rejected || upstream}<IconButton
+  {#if $currentUser?.admin}<div class="control-group absolute top-3.5 right-(--page-gutter) sm:top-2.5">
+      <IconButton
         disabled={busy}
-        label={claim.rejected ? "Restore mapping" : "Suppress mapping"}
-        onclick={ondecision}
+        label={upstream ? "Replace mapping" : "Edit mapping"}
+        onclick={onedit}
         size="xs"
-        icon={claim.rejected ? Undo2 : Ban}
-      />{/if}
-    {#if !upstream}<IconButton
-        disabled={busy}
-        label="Delete mapping"
-        onclick={() => onremove("delete")}
-        size="xs"
-        icon={Trash}
-      />{/if}
-    {#if upstream && claim.sources.includes("local")}<IconButton
-        disabled={busy}
-        label="Revert to upstream"
-        onclick={() => onremove("revert")}
-        size="xs"
-        icon={RotateCcw}
-      />{/if}
-  </div>
+        icon={Pencil}
+      />
+      {#if claim.rejected || upstream}<IconButton
+          disabled={busy}
+          label={claim.rejected ? "Restore mapping" : "Suppress mapping"}
+          onclick={ondecision}
+          size="xs"
+          icon={claim.rejected ? Undo2 : Ban}
+        />{/if}
+      {#if !upstream}<IconButton
+          disabled={busy}
+          label="Delete mapping"
+          onclick={() => onremove("delete")}
+          size="xs"
+          icon={Trash}
+        />{/if}
+      {#if upstream && claim.sources.includes("local")}<IconButton
+          disabled={busy}
+          label="Revert to upstream"
+          onclick={() => onremove("revert")}
+          size="xs"
+          icon={RotateCcw}
+        />{/if}
+    </div>{/if}
 </li>

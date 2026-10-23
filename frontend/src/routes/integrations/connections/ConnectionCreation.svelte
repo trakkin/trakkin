@@ -9,7 +9,7 @@ import {
   listProviderSources,
 } from "$/lib/api/generated/client";
 import { type ProviderChoice, providerChoices } from "$/lib/presentation/providers";
-import { sessionRequest } from "$/lib/state/session";
+import { currentUser, sessionRequest } from "$/lib/state/session";
 import { providerReleaseWorkflow } from "$/routes/integrations/providers/provider-release-workflow.svelte";
 import ProviderReleaseReview from "$/routes/integrations/providers/ProviderReleaseReview.svelte";
 import ReleasePolicy from "$/routes/integrations/providers/ReleasePolicy.svelte";
@@ -72,7 +72,10 @@ async function loadProviders(signal: AbortSignal) {
   loadingProviders = true;
   providerError = "";
   try {
-    const result = await Promise.all([listProviders({ signal }), listProviderSources({ signal })]);
+    const result = await Promise.all([
+      listProviders({ signal }),
+      $currentUser?.admin ? listProviderSources({ signal }) : [],
+    ]);
     if (!signal.aborted) {
       [installed, repositories] = result;
       providers = providerChoices(installed, repositories);
@@ -179,12 +182,14 @@ async function submit(event: SubmitEvent) {
           compact
           icon={PackageOpen}
           title="No providers available."
-          description="Check that a source you trust lists a provider for this service."
+          description={$currentUser?.admin
+            ? "Check that a source you trust lists a provider for this service."
+            : "Ask an administrator to install a provider for your service."}
         >
-          {#snippet actions()}<Button
-              size="sm"
-              href={resolve("/integrations/sources")}>View provider sources<ArrowRight size={13} /></Button
-            >{/snippet}
+          {#snippet actions()}{#if $currentUser?.admin}<Button
+                size="sm"
+                href={resolve("/integrations/sources")}>View provider sources<ArrowRight size={13} /></Button
+              >{/if}{/snippet}
         </EmptyState>
       {:else if installation}
         {#if release.loading}<LoadingState

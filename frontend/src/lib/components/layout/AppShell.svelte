@@ -1,6 +1,6 @@
 <script lang="ts">
 import AccountControls from "$/lib/components/layout/AccountControls.svelte";
-import { navigation } from "$/lib/components/layout/navigation";
+import { accessIssue, navigation as pages } from "$/lib/components/layout/navigation";
 import { session } from "$/lib/state/session";
 import { goto } from "$app/navigation";
 import { page } from "$app/state";
@@ -15,6 +15,8 @@ type Props = {
 let { children }: Props = $props();
 
 const year = new Date().getFullYear();
+const navigation = $derived(pages.filter(({ href }) => !accessIssue(href, $session)));
+const denied = $derived(accessIssue(page.url.pathname, $session));
 const current = $derived(
   navigation.find(({ href }) => page.url.pathname === href || page.url.pathname.startsWith(href + "/"))?.href,
 );
@@ -42,5 +44,9 @@ const current = $derived(
       <AccountControls />
     {/if}
   {/snippet}
-  {@render children()}
+  {#if denied}
+    <p class="p-6 text-label text-text-muted">{denied}</p>
+  {:else}
+    {@render children()}
+  {/if}
 </WorkspaceShell>
