@@ -67,7 +67,7 @@ pub(super) async fn setup_password(
             input.credentials.password,
         )
         .await?;
-    Ok(session_response(issue(auth, &headers, id).await?))
+    Ok(session_response(issue(auth, &headers, id, None).await?))
 }
 
 #[utoipa::path(

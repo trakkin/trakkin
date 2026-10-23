@@ -1,3 +1,7 @@
+mod accounts;
+
+pub(crate) use accounts::{Account, AccountChange};
+
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -167,8 +171,10 @@ SELECT
         username: &str,
     ) -> Result<Option<(Uuid, String)>, ApplicationError> {
         sqlx::query_as(
-            "SELECT user_id, password_hash FROM login_identities
-WHERE provider = 'password' AND subject = $1",
+            "SELECT i.user_id, i.password_hash FROM login_identities AS i
+INNER JOIN app_users AS u ON i.user_id = u.id
+WHERE
+    i.provider = 'password' AND i.subject = $1 AND NOT u.disabled",
         )
         .bind(username)
         .fetch_optional(&self.pool)
@@ -237,9 +243,43 @@ WHERE provider = 'password' AND subject = $1",
         user: Uuid,
         token: &str,
         previous: Option<&str>,
+        password: Option<&str>,
         seconds: i64,
     ) -> Result<(), ApplicationError> {
         let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        let account = sqlx::query(
+            "UPDATE app_users SET last_sign_in_at = current_timestamp
+WHERE id = $1 AND NOT disabled",
+        )
+        .bind(user)
+        .execute(&mut *tx)
+        .await
+        .map_err(unavailable)?;
+        let denied = || {
+            ApplicationError::new(
+                ApplicationErrorCode::SignInRequired,
+                "Sign-in is unavailable for this account",
+            )
+        };
+        if account.rows_affected() == 0 {
+            return Err(denied());
+        }
+        if let Some(hash) = password {
+            let valid: bool = sqlx::query_scalar(
+                "SELECT EXISTS(
+    SELECT 1 FROM login_identities
+    WHERE user_id = $1 AND provider = 'password' AND password_hash = $2
+) AS valid",
+            )
+            .bind(user)
+            .bind(hash)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+            if !valid {
+                return Err(denied());
+            }
+        }
         sqlx::query(
             "DELETE FROM login_sessions
 WHERE expires_at <= current_timestamp OR token_hash = $1",
@@ -266,7 +306,9 @@ VALUES ($1, $2, current_timestamp + $3::BIGINT * INTERVAL '1 second')",
             "SELECT u.id, u.name, u.admin
 FROM login_sessions AS s
 INNER JOIN app_users AS u ON s.user_id = u.id
-WHERE s.token_hash = $1 AND s.expires_at > current_timestamp",
+WHERE
+    s.token_hash = $1 AND s.expires_at > current_timestamp
+    AND NOT u.disabled",
         )
         .bind(Sha256::digest(token).as_slice())
         .fetch_optional(&self.pool)

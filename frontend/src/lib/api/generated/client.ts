@@ -1,6 +1,21 @@
 import { generatedEmptyFetch } from "../client.ts";
 import { generatedFetch } from "../client.ts";
 import { generatedTextFetch } from "../client.ts";
+export interface Account {
+  activeSessions: number;
+  admin: boolean;
+  disabled: boolean;
+  id: string;
+  lastSignInAt?: number | null;
+  name: string;
+  oidc: boolean;
+  password: boolean;
+}
+
+export interface AccountAccess {
+  disabled: boolean;
+}
+
 export type Signed64 = string;
 
 export type HexBytes = string;
@@ -828,6 +843,10 @@ export interface ReconfigureConnectionRequest {
 
 export interface RenameConnectionRequest {
   displayName: string;
+}
+
+export interface ResetPassword {
+  password: string;
 }
 
 export interface ResolveAttempt {
@@ -2706,5 +2725,127 @@ export const runWrites = async (
   return generatedFetch<WritesPage>(getRunWritesUrl(id, params), {
     ...options,
     method: "GET",
+  });
+};
+
+export const getListUsersUrl = () => {
+  return `/api/v1/users`;
+};
+
+export const listUsers = async (options?: Parameters<typeof generatedFetch>[1]): Promise<Account[]> => {
+  return generatedFetch<Account[]>(getListUsersUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getCreateUserUrl = () => {
+  return `/api/v1/users`;
+};
+
+export const createUser = (credentials: Credentials, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedEmptyFetch<void>(getCreateUserUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(credentials),
+  });
+};
+
+export const getDeleteUserUrl = (id: string) => {
+  return `/api/v1/users/${encodeURIComponent(String(id))}`;
+};
+
+export const deleteUser = (id: string, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
+  return generatedEmptyFetch<void>(getDeleteUserUrl(id), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
+export const getSetUserAccessUrl = (id: string) => {
+  return `/api/v1/users/${encodeURIComponent(String(id))}/access`;
+};
+
+export const setUserAccess = (
+  id: string,
+  accountAccess: AccountAccess,
+  options?: Parameters<typeof generatedEmptyFetch>[1],
+) => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedEmptyFetch<void>(getSetUserAccessUrl(id), {
+    ...options,
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(accountAccess),
+  });
+};
+
+export const getResetPasswordUrl = (id: string) => {
+  return `/api/v1/users/${encodeURIComponent(String(id))}/password`;
+};
+
+export const resetPassword = (
+  id: string,
+  resetPasswordBody: ResetPassword,
+  options?: Parameters<typeof generatedEmptyFetch>[1],
+) => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedEmptyFetch<void>(getResetPasswordUrl(id), {
+    ...options,
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(resetPasswordBody),
+  });
+};
+
+export const getRevokeSessionsUrl = (id: string) => {
+  return `/api/v1/users/${encodeURIComponent(String(id))}/sessions`;
+};
+
+export const revokeSessions = (id: string, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
+  return generatedEmptyFetch<void>(getRevokeSessionsUrl(id), {
+    ...options,
+    method: "DELETE",
   });
 };

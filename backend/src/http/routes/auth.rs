@@ -77,8 +77,10 @@ pub(super) async fn login(
     JsonBody(input): JsonBody<Credentials>,
 ) -> Result<Response, HttpError> {
     let auth = &state.application.auth;
-    let id = auth.login(&input.username, input.password).await?;
-    Ok(session_response(issue(auth, &headers, id).await?))
+    let (id, hash) = auth.login(&input.username, input.password).await?;
+    Ok(session_response(
+        issue(auth, &headers, id, Some(&hash)).await?,
+    ))
 }
 
 #[utoipa::path(
@@ -139,7 +141,7 @@ async fn finish_oidc(auth: &AuthService, headers: &HeaderMap, query: Callback) -
         .finish_oidc(flow_token(headers)?, &query.state?, query.code?)
         .await
         .ok()?;
-    let cookie = issue(auth, headers, user).await.ok()?;
+    let cookie = issue(auth, headers, user, None).await.ok()?;
     let redirect = Redirect::to(&auth.public_url.path("/"));
     Some(([(header::SET_COOKIE, cookie)], redirect).into_response())
 }

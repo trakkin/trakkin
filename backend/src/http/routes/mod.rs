@@ -1,3 +1,4 @@
+pub(super) mod accounts;
 pub(super) mod auth;
 pub(super) mod connections;
 pub(super) mod mappings;
@@ -30,13 +31,14 @@ pub(super) fn router(state: HttpState) -> Router<HttpState> {
         .merge(mappings::administration())
         .merge(providers::administration());
     let sign_in = auth::router().merge(setup::router());
-    let authentication = Router::new()
+    let accounts = Router::new()
         .route("/api/v1/auth/session", get(auth::session))
         .merge(protect(Access::SignIn, sign_in))
+        .merge(protect(Access::Accounts, accounts::router()))
         .layer(DefaultBodyLimit::max(8192));
 
     Router::new()
-        .merge(authentication)
+        .merge(accounts)
         .merge(protect(Access::Personal, personal))
         .merge(protect(Access::Administration, administration))
         .route(

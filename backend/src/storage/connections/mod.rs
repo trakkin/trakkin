@@ -8,7 +8,7 @@ mod snapshot;
 mod sources;
 
 pub use error::ConnectionPersistenceError;
-pub(crate) use secrets::{decrypt_secret, encrypt_secret};
+pub(crate) use secrets::{clear_connection_secrets, decrypt_secret, encrypt_secret};
 
 use serde_json::Value;
 use sqlx::{FromRow, PgPool, Postgres, Transaction};
@@ -23,7 +23,7 @@ use crate::{
     },
 };
 use codec::{decode_value, encode_value};
-use secrets::{apply_secret_patches, clear_connection_secrets, set_secret};
+use secrets::{apply_secret_patches, set_secret};
 
 #[derive(Clone)]
 pub struct ConnectionMasterKey([u8; 32]);

@@ -60,7 +60,7 @@ ORDER BY bindings.setting_key
     }
 }
 
-pub(super) async fn clear_connection_secrets(
+pub(crate) async fn clear_connection_secrets(
     transaction: &mut Transaction<'_, Postgres>,
     connection_id: Uuid,
 ) -> Result<(), ConnectionPersistenceError> {

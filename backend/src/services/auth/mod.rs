@@ -12,6 +12,7 @@ use crate::{
     storage::auth::AuthStore,
 };
 
+pub(crate) use crate::storage::auth::{Account, AccountChange};
 pub(crate) use oidc::{Authorization, FLOW_SECONDS, OIDC_CALLBACK};
 
 pub(crate) const SESSION_SECONDS: i64 = 24 * 60 * 60;
@@ -211,12 +212,25 @@ impl AuthService {
         &self,
         previous: Option<&str>,
         user: Uuid,
+        password: Option<&str>,
     ) -> Result<String, ApplicationError> {
         let token = random_token()?;
         self.store
-            .start_session(user, &token, previous, SESSION_SECONDS)
+            .start_session(user, &token, previous, password, SESSION_SECONDS)
             .await?;
         Ok(token)
+    }
+
+    pub(crate) async fn accounts(&self) -> Result<Vec<Account>, ApplicationError> {
+        self.store.accounts().await
+    }
+
+    pub(crate) async fn change_account(
+        &self,
+        user: Uuid,
+        change: AccountChange,
+    ) -> Result<Vec<Uuid>, ApplicationError> {
+        self.store.change_account(user, change).await
     }
 
     pub(crate) async fn logout(&self, token: Option<&str>) -> Result<(), ApplicationError> {

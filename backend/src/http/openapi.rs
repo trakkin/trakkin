@@ -33,7 +33,7 @@ use crate::{
             value::ScalarValueDto,
         },
         error::{ErrorResponse, FieldProblemResponse, HttpError, RetryAfterResponse},
-        routes::{auth, connections, mappings, providers, setup, sources, sync},
+        routes::{accounts, auth, connections, mappings, providers, setup, sources, sync},
         state::HttpState,
     },
     storage::discovery::ConnectionDiscovery,
@@ -45,7 +45,7 @@ use crate::{
         title = "Trakkin API",
         description = "Sign in with a local password or OpenID Connect and send the session cookie \
             with subsequent requests. Each user has a private workspace. Administrators manage \
-            providers and mappings.\n\n\
+            accounts, providers and mappings.\n\n\
             With authentication disabled, everyone shares administrator access and no cookie is required.\n\n\
             Trakkin rejects cross-site writes. Use the `X-Request-ID` response header to find a failed \
             request in the server log."
@@ -59,6 +59,12 @@ use crate::{
         setup::setup_password,
         setup::setup_oidc,
         setup::setup_without_authentication,
+        accounts::list_users,
+        accounts::create_user,
+        accounts::set_user_access,
+        accounts::reset_password,
+        accounts::revoke_sessions,
+        accounts::delete_user,
         connections::list_connections,
         connections::create_connection,
         connections::rename_connection,
@@ -182,7 +188,7 @@ use crate::{
         ConnectionDiscovery
     )),
     tags(
-        (name = "authentication", description = "Sign in and sign out."),
+        (name = "authentication", description = "Sign in, sign out and provision local accounts."),
         (name = "providers", description = "Install and manage the programs Trakkin runs to communicate with external services."),
         (name = "connections", description = "A connection stores the settings and credentials a provider uses to discover libraries."),
         (name = "catalog", description = "Browse stored library items or request changes to a provider's tracking data."),
@@ -213,10 +219,10 @@ fn document(authentication_enabled: bool) -> utoipa::openapi::OpenApi {
             SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(SESSION_COOKIE))),
         );
     } else {
-        document
-            .paths
-            .paths
-            .retain(|url, _| url == "/api/v1/auth/session" || !url.starts_with("/api/v1/auth/"));
+        document.paths.paths.retain(|url, _| {
+            url == "/api/v1/auth/session"
+                || !(url.starts_with("/api/v1/auth/") || url.starts_with("/api/v1/users"))
+        });
     }
     let error = |description: &str| {
         RefOr::T(

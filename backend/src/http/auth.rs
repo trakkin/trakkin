@@ -23,6 +23,7 @@ pub(super) enum Access {
     SignIn,
     Personal,
     Administration,
+    Accounts,
 }
 
 fn forbidden(message: &str) -> HttpError {
@@ -38,7 +39,7 @@ pub(super) async fn authorize(
     next: Next,
 ) -> Result<Response, HttpError> {
     let shared = auth.disabled().await?;
-    if shared && access == Access::SignIn {
+    if shared && matches!(access, Access::SignIn | Access::Accounts) {
         return Err(forbidden("Authentication is disabled on this instance"));
     }
     if access == Access::SignIn {
@@ -56,7 +57,7 @@ pub(super) async fn authorize(
     {
         return Err(sign_in_required());
     }
-    if access == Access::Administration && !user.admin {
+    if matches!(access, Access::Administration | Access::Accounts) && !user.admin {
         return Err(forbidden("Administrator access is required"));
     }
     request.extensions_mut().insert(user);
@@ -133,8 +134,11 @@ pub(super) async fn issue(
     auth: &AuthService,
     headers: &HeaderMap,
     user: Uuid,
+    password: Option<&str>,
 ) -> Result<HeaderValue, HttpError> {
-    let token = auth.start_session(session_token(headers), user).await?;
+    let token = auth
+        .start_session(session_token(headers), user, password)
+        .await?;
     Ok(set_cookie(auth, SESSION_COOKIE, &token, SESSION_SECONDS))
 }
 

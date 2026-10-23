@@ -8,7 +8,6 @@ use openidconnect::{
 };
 use reqwest::{Client, Response};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use tempfile::tempdir;
 use url::Url;
 use uuid::Uuid;
@@ -146,6 +145,7 @@ async fn assert_shared(client: &Client, api: &str) {
         "auth/logout",
         "auth/oidc",
         "auth/setup/password",
+        "users",
     ] {
         let response = client.post(format!("{api}/{path}")).send().await.unwrap();
         assert_eq!(response.status(), 403, "{path}");
@@ -264,32 +264,36 @@ async fn sessions_isolate_accounts_and_cannot_override_ownership() {
     let address = available_address();
     let child = host_command(directory.path(), &address).spawn().unwrap();
     wait_until_listening(&address).await;
+    let credentials = json!({"username": "Reader", "password": "test-only reader"});
+    let create = || request(&address, "POST", "/api/v1/users", Some(credentials.clone()));
+    let injected =
+        json!({"username": "Reader", "password": "test-only reader", "userId": Uuid::new_v4()});
+    assert_eq!(
+        request(&address, "POST", "/api/v1/users", Some(injected))
+            .await
+            .0,
+        400
+    );
+    assert_eq!(create().await.0, 204);
+    assert_eq!(create().await.0, 400);
     stop_host(child).await;
 
     let database = isolated::start(directory.path()).await;
     let pool = database.pool();
-    let hash: String = sqlx::query_scalar(
-        "SELECT password_hash FROM login_identities WHERE provider = 'password'",
+    let reader_id: Uuid = sqlx::query_scalar(
+        "SELECT user_id FROM login_identities
+WHERE provider = 'password' AND subject = 'reader'",
     )
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert!(hash.starts_with("$argon2id$"));
-    let reader_id: Uuid =
-        sqlx::query_scalar("INSERT INTO app_users (name) VALUES ('Reader') RETURNING id")
+    assert_ne!(reader_id, trakkin::models::auth::OWNER_ID);
+    let hash: String =
+        sqlx::query_scalar("SELECT password_hash FROM login_identities WHERE subject = 'reader'")
             .fetch_one(&pool)
             .await
             .unwrap();
-    let token = "ab".repeat(32);
-    sqlx::query(
-        "INSERT INTO login_sessions (token_hash, user_id, expires_at)
-VALUES ($1, $2, now() + INTERVAL '1 hour')",
-    )
-    .bind(Sha256::digest(&token).as_slice())
-    .bind(reader_id)
-    .execute(&pool)
-    .await
-    .unwrap();
+    assert!(hash.starts_with("$argon2id$"));
     let connection = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO connections (
@@ -299,6 +303,28 @@ VALUES ($1, $2, 'fixture', 'Private books', 'disabled', now(), now())",
     )
     .bind(connection)
     .bind(reader_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let secret = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO encrypted_secrets (id, nonce, ciphertext, created_at, updated_at)
+VALUES ($1, $2, $3, now(), now())",
+    )
+    .bind(secret)
+    .bind([0u8; 24].as_slice())
+    .bind([1u8; 32].as_slice())
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO connection_secret_bindings (
+    connection_id, setting_key, secret_id, updated_at
+)
+VALUES ($1, 'key', $2, now())",
+    )
+    .bind(connection)
+    .bind(secret)
     .execute(&pool)
     .await
     .unwrap();
@@ -328,16 +354,18 @@ VALUES ($1, $2, 'fixture', 'Private books', 'disabled', now(), now())",
         status_code(
             login()
                 .header("origin", "https://other.example")
-                .json(&json!({"username": "admin", "password": super::ADMIN_PASSWORD}))
+                .json(&credentials)
         )
         .await,
         403
     );
     assert_eq!(
-        status_code(login().json(&json!({"username": "admin", "password": "wrong"}))).await,
+        status_code(login().json(&json!({"username": "Reader", "password": "wrong"}))).await,
         401
     );
-    let reader = format!("trakkin_session={token}");
+    let signed_in = login().json(&credentials).send().await.unwrap();
+    assert_eq!(signed_in.status(), 204);
+    let reader = cookie(&signed_in);
     let get = |path: &str| {
         client
             .get(format!("{api}/{path}"))
@@ -356,15 +384,40 @@ VALUES ($1, $2, 'fixture', 'Private books', 'disabled', now(), now())",
         status_code(get("connections").header("x-trakkin-user", Uuid::new_v4().to_string())).await,
         401
     );
-    assert_eq!(status_code(get("provider-sources")).await, 403);
-    for path in ["mappings", "providers", "provider-sources"] {
-        assert_eq!(status_code(post(path).json(&json!({}))).await, 403);
+    for path in ["users", "provider-sources"] {
+        assert_eq!(status_code(get(path)).await, 403);
+    }
+    for path in ["users", "mappings", "providers", "provider-sources"] {
+        assert_eq!(status_code(post(path).json(&credentials)).await, 403);
     }
     assert_eq!(status_code(post("auth/logout")).await, 204);
     assert_eq!(status_code(get("connections")).await, 401);
+    assert_eq!(
+        request(
+            &address,
+            "DELETE",
+            &format!("/api/v1/users/{reader_id}"),
+            None
+        )
+        .await
+        .0,
+        204
+    );
     stop_host(child).await;
 
     let database = isolated::start(directory.path()).await;
+    let removed: bool = sqlx::query_scalar(
+        "
+SELECT
+    NOT EXISTS (SELECT 1 FROM connections WHERE id = $1)
+    AND NOT EXISTS (SELECT 1 FROM encrypted_secrets WHERE id = $2)",
+    )
+    .bind(connection)
+    .bind(secret)
+    .fetch_one(&database.pool())
+    .await
+    .unwrap();
+    assert!(removed);
     sqlx::query("UPDATE login_sessions SET expires_at = now() - INTERVAL '1 hour'")
         .execute(&database.pool())
         .await

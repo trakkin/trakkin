@@ -8,7 +8,7 @@ use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
-use super::{AuthService, invalid, username};
+use super::{AccountChange, AuthService, invalid, username};
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::auth::OWNER_ID,
@@ -109,11 +109,43 @@ impl AuthService {
         Ok(OWNER_ID)
     }
 
+    pub(crate) async fn create_user(
+        &self,
+        name: &str,
+        password: String,
+    ) -> Result<(), ApplicationError> {
+        let name = username(name)?;
+        let hash = hash_password(password).await?;
+        let login = Login::Password {
+            username: &name.to_lowercase(),
+            hash: &hash,
+        };
+        self.store
+            .create_user(name, login)
+            .await?
+            .ok_or_else(|| invalid("This username is already in use"))?;
+        Ok(())
+    }
+
+    pub(crate) async fn reset_password(
+        &self,
+        id: Uuid,
+        password: String,
+    ) -> Result<(), ApplicationError> {
+        self.store
+            .change_account(
+                id,
+                AccountChange::ResetPassword(hash_password(password).await?),
+            )
+            .await?;
+        Ok(())
+    }
+
     pub(crate) async fn login(
         &self,
         name: &str,
         password: String,
-    ) -> Result<Uuid, ApplicationError> {
+    ) -> Result<(Uuid, String), ApplicationError> {
         let denied = || {
             ApplicationError::new(
                 ApplicationErrorCode::SignInRequired,
@@ -126,13 +158,13 @@ impl AuthService {
         }
         self.attempts.record(&key)?;
         let account = self.store.password(&key).await?;
-        let id = password_work(move || {
+        let verified = password_work(move || {
             let argon = Argon2::default();
             match account {
                 Some((id, hash)) => argon
                     .verify_password(password.as_bytes(), hash.as_str())
                     .ok()
-                    .map(|()| id),
+                    .map(|()| (id, hash)),
                 None => {
                     let _ = argon.hash_password(password.as_bytes());
                     None
@@ -142,6 +174,6 @@ impl AuthService {
         .await?
         .ok_or_else(denied)?;
         self.attempts.clear(&key);
-        Ok(id)
+        Ok(verified)
     }
 }

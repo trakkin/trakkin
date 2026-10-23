@@ -200,6 +200,16 @@ impl ConnectionService {
             .map_err(IntoApplicationError::into_application_error)
     }
 
+    pub(crate) async fn retire_deleted(&self, ids: Vec<Uuid>) {
+        for id in ids {
+            if let Ok(transition) = self.sessions.transition(id).await
+                && transition.retire_all().await.is_err()
+            {
+                tracing::warn!(connection.id = %id, "Deleted account session retirement failed");
+            }
+        }
+    }
+
     pub async fn delete_connection(
         &self,
         user_id: Uuid,

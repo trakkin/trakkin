@@ -3,7 +3,8 @@ use serde_json::{Value, json};
 use tempfile::tempdir;
 
 use super::{
-    available_address, host_command, json_response, status_code, stop_host, wait_until_listening,
+    available_address, cookie, host_command, json_response, status_code, stop_host,
+    wait_until_listening,
 };
 
 #[tokio::test(flavor = "multi_thread")]
@@ -95,15 +96,18 @@ async fn public_url_mounts_only_the_application_and_scopes_browser_credentials()
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn administrators_choose_when_a_source_is_checked() {
+async fn administrators_manage_users_and_sessions_without_exposing_credentials() {
     let directory = tempdir().unwrap();
     let address = available_address();
     let host = host_command(directory.path(), &address).spawn().unwrap();
     wait_until_listening(&address).await;
+    let api = format!("http://{address}/api/v1");
     let owner = address.admin().await;
     let client = Client::new();
     let admin = |request: RequestBuilder| request.header("cookie", owner);
-    let sources = format!("http://{address}/api/v1/provider-sources");
+    let users = format!("{api}/users");
+    let list = || admin(client.get(&users));
+    let sources = format!("{api}/provider-sources");
     let source = &json_response(admin(client.get(&sources))).await[0];
     assert_eq!(
         source["checks"],
@@ -124,5 +128,79 @@ async fn administrators_choose_when_a_source_is_checked() {
         json_response(admin(client.get(&sources))).await[0]["checks"],
         schedule
     );
+    let create =
+        admin(client.post(&users)).json(&json!({"username":"Alice","password":"first password"}));
+    assert_eq!(status_code(create).await, 204);
+    let accounts = json_response(list()).await;
+    let owner_id = accounts[0]["id"].as_str().unwrap();
+    let user = format!("{users}/{}", accounts[1]["id"].as_str().unwrap());
+    assert_eq!(accounts[1]["name"], "Alice");
+    assert_eq!(accounts[1]["activeSessions"], 0);
+    assert_eq!(
+        status_code(admin(client.delete(format!("{users}/{owner_id}")))).await,
+        400
+    );
+    let login = |password: &str| {
+        client
+            .post(format!("{api}/auth/login"))
+            .json(&json!({"username":"Alice","password":password}))
+    };
+    let logged_in = login("first password").send().await.unwrap();
+    assert!(
+        logged_in.headers()["set-cookie"]
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=86400")
+    );
+    let member = cookie(&logged_in);
+    assert_eq!(
+        status_code(
+            client
+                .put(&checks)
+                .header("cookie", &member)
+                .json(&schedule)
+        )
+        .await,
+        403
+    );
+    assert_eq!(
+        status_code(client.get(&users).header("cookie", &member)).await,
+        403
+    );
+    let active = json_response(list()).await;
+    assert!(active[1]["lastSignInAt"].is_number());
+    assert_eq!(active[1]["activeSessions"], 1);
+    let check = |session: &str| {
+        client
+            .get(format!("{api}/connections"))
+            .header("cookie", session)
+    };
+    assert_eq!(
+        status_code(admin(client.delete(format!("{user}/sessions")))).await,
+        204
+    );
+    assert_eq!(status_code(check(&member)).await, 401);
+    let member = cookie(&login("first password").send().await.unwrap());
+    assert_eq!(
+        status_code(
+            admin(client.put(format!("{user}/password")))
+                .json(&json!({"password":"second password"}))
+        )
+        .await,
+        204
+    );
+    assert_eq!(status_code(check(&member)).await, 401);
+    assert_eq!(status_code(login("first password")).await, 401);
+    let member = cookie(&login("second password").send().await.unwrap());
+    let access =
+        |disabled| admin(client.put(format!("{user}/access"))).json(&json!({"disabled":disabled}));
+    assert_eq!(status_code(access(true)).await, 204);
+    assert_eq!(status_code(check(&member)).await, 401);
+    assert_eq!(status_code(login("second password")).await, 401);
+    assert_eq!(status_code(access(false)).await, 204);
+    assert_eq!(status_code(login("second password")).await, 204);
+    assert_eq!(status_code(admin(client.delete(&user))).await, 204);
+    assert_eq!(json_response(list()).await.as_array().unwrap().len(), 1);
+    assert_eq!(status_code(login("second password")).await, 401);
     stop_host(host).await;
 }
