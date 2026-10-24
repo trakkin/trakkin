@@ -3,8 +3,8 @@ import type { MappingSourceResponse } from "$/lib/api/generated/client";
 import type { MappingFilters } from "$/lib/api/mappings";
 import { goto } from "$app/navigation";
 import { page } from "$app/state";
-import { X } from "@lucide/svelte";
-import { Button, FilterSwitch, SearchToolbar, Select } from "@trakkin/svelte";
+import { Database, GitCompareArrows, Hash } from "@lucide/svelte";
+import { FilterSearch, FilterSwitch, PageToolbar, type FilterEditor } from "@trakkin/svelte";
 import type { Snippet } from "svelte";
 
 type Props = {
@@ -13,69 +13,113 @@ type Props = {
   children: Snippet;
 };
 
-let { sources, filters: applied, children }: Props = $props();
+let { sources, filters, children }: Props = $props();
 const appliedText = $derived(page.url.searchParams.get("q") ?? "");
 let text = $derived(appliedText);
 
-const relationships = [
-  { value: "all", label: "All relationships" },
-  { value: "equivalence", label: "Equivalence" },
-  { value: "implication", label: "Implication" },
-];
-const origins = $derived([
-  { value: "all", label: "All sources" },
-  ...sources.map(({ id, displayName }) => ({ value: id, label: id === "local" ? "Local changes" : displayName })),
+const is = { label: "is", arity: "one" } as const;
+const icons = { source: Database, endpoint: Hash, operator: GitCompareArrows };
+type Field = {
+  name: keyof typeof icons;
+  group: keyof typeof icons;
+  label: string;
+  operators: (typeof is)[];
+  options?: { value: string; label: string }[];
+};
+const fields = $derived<Field[]>([
+  {
+    name: "source",
+    group: "source",
+    label: "Source",
+    operators: [is],
+    options: sources.map(({ id, displayName }) => ({
+      value: id,
+      label: id === "local" ? "Local changes" : displayName,
+    })),
+  },
+  {
+    name: "operator",
+    group: "operator",
+    label: "Relationship",
+    operators: [is],
+    options: [
+      { value: "equivalence", label: "Equivalence" },
+      { value: "implication", label: "Implication" },
+    ],
+  },
+  { name: "endpoint", group: "endpoint", label: "Reference", operators: [is] },
 ]);
+const applied = $derived(
+  fields.flatMap((field) => {
+    const value = filters[field.name];
+    return value ? [{ field, operator: is, values: [value] }] : [];
+  }),
+);
+const editor: FilterEditor<Field> = {
+  flat: true,
+  suggestions(fields, step, input) {
+    const needle = input.trim().toLowerCase();
+    const matches = (label: string) => label.toLowerCase().includes(needle);
+    if (!step || step.kind === "fields")
+      return fields
+        .filter((field) => matches(field.label))
+        .map((field) => ({
+          label: field.label,
+          group: field.group,
+          detail: field.name === "endpoint" ? "Exact match" : undefined,
+          choose: () => ({ kind: "value", field, operator: is }),
+        }));
+    const field = step.field;
+    return (field.options ?? (needle ? [{ label: input, value: input }] : []))
+      .filter((option) => matches(option.label) || matches(option.value))
+      .map(({ value, label }) => ({ label, choose: () => ({ field, operator: is, values: [value] }) }));
+  },
+  placeholder: (step) => (step.kind === "fields" ? "Find a filter" : step.field.label),
+  icon: (group) => icons[group],
+  editInput: ({ field, values }) => (field.options ? "" : values[0]),
+  filterLabel: ({ field, values }) =>
+    field.label + ": " + (field.options?.find((item) => item.value === values[0])?.label ?? values[0]),
+};
 
-function filter(name: "source" | "operator" | "endpoint" | "catalog" | "q", value = "", replaceState = false) {
+function update(conditions = applied, catalog = filters.catalogOnly, replaceState = false) {
   const url = new URL(page.url);
-  if (value) url.searchParams.set(name, value);
-  else url.searchParams.delete(name);
-  void goto(url, { keepFocus: true, noScroll: true, replaceState });
+  for (const field of fields) url.searchParams.delete(field.name);
+  for (const { field, values } of conditions) url.searchParams.set(field.name, values[0]);
+  if (catalog) url.searchParams.set("catalog", "true");
+  else url.searchParams.delete("catalog");
+  if (text.trim()) url.searchParams.set("q", text);
+  else url.searchParams.delete("q");
+  if (url.search !== page.url.search) void goto(url, { keepFocus: true, noScroll: true, replaceState });
 }
 
 $effect(() => {
   if (text === appliedText) return;
-  const timer = setTimeout(() => filter("q", text.trim(), true), 250);
+  const timer = setTimeout(() => update(applied, filters.catalogOnly, true), 250);
   return () => clearTimeout(timer);
 });
 </script>
 
-<SearchToolbar
-  label="Mapping filters"
-  searchLabel="Search mappings"
-  placeholder="Search records and notes"
-  bind:value={text}
->
-  {#snippet filters()}
-    <Select
-      ariaLabel="Source"
-      class="min-w-0 flex-1 sm:w-44 sm:flex-none"
-      items={origins}
-      value={applied.source ?? "all"}
-      onValueChange={(value) => filter("source", value === "all" ? "" : value)}
-    />
-    <Select
-      ariaLabel="Relationship"
-      class="min-w-0 flex-1 sm:w-44 sm:flex-none"
-      items={relationships}
-      value={applied.operator ?? "all"}
-      onValueChange={(value) => filter("operator", value === "all" ? "" : value)}
-    />
-    <FilterSwitch
-      label="In catalog"
-      checked={!!applied.catalogOnly}
-      onCheckedChange={(checked) => filter("catalog", checked ? "true" : "")}
-    />
-    {#if applied.endpoint}
-      <Button
-        size="sm"
-        variant="ghost"
-        icon={X}
-        aria-label={`Remove reference ${applied.endpoint}`}
-        onclick={() => filter("endpoint")}><code class="max-w-60 truncate">{applied.endpoint}</code></Button
-      >
-    {/if}
-  {/snippet}
-  {#snippet actions()}{@render children()}{/snippet}
-</SearchToolbar>
+<PageToolbar label="Mapping filters">
+  <div class="@container">
+    <div class="flex min-w-0 flex-wrap items-center gap-2">
+      <FilterSearch
+        class="basis-full @xl:flex-1"
+        label="Mappings"
+        placeholder="Search records and notes"
+        {text}
+        {fields}
+        filters={applied}
+        {editor}
+        oninput={(value) => (text = value)}
+        onsubmit={() => update()}
+        onfilter={(conditions) => update(conditions)}
+      />
+      <FilterSwitch
+        label="In catalog"
+        checked={!!filters.catalogOnly}
+        onCheckedChange={(checked) => update(applied, checked)}
+      />
+      <div class="ml-auto">{@render children()}</div>
+    </div>
+  </div>
+</PageToolbar>

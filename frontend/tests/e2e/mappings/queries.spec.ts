@@ -5,7 +5,9 @@ import { fallback, json, localMappingSource, mockApi } from "$tests/support/api"
 import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
 import { catalogEntry } from "$tests/support/catalog";
 
-test("filters combine source, relationship and text with catalog context", async ({ page }) => {
+test("mapping hints combine source, relationship and exact reference filters with catalog context", async ({
+  page,
+}) => {
   const requests: URL[] = [];
   const example = {
     reference: "example.registry://movie/603",
@@ -63,22 +65,36 @@ test("filters combine source, relationship and text with catalog context", async
   const url = new URL((await link.getAttribute("href"))!, page.url());
   expect(url.pathname).toBe("/catalog");
   expect(url.searchParams.get("source")).toBe("films");
-  const search = page.getByRole("textbox", { name: "Search mappings" });
+  const search = page.getByRole("search", { name: "Mappings search" });
   for (const [field, value] of [
     ["Source", "Local changes"],
     ["Relationship", "Equivalence"],
   ]) {
-    await page.getByRole("button", { name: field, exact: true }).click();
-    await page.getByRole("option", { name: value, exact: true }).click();
+    await search.getByRole("button", { name: "Add filter" }).click();
+    await search.getByRole("option", { name: field, exact: true }).click();
+    await search.getByRole("option", { name: value, exact: true }).click();
+    await expect(search.getByRole("button", { name: "Edit " + field + ": " + value })).toBeVisible();
   }
-  await expect.poll(() => requests.at(-1)?.searchParams.get("operator")).toBe("equivalence");
+  const input = search.getByRole("combobox");
+  await input.fill("/ref");
+  await input.press("Enter");
+  await input.fill("example.registry://movie/603");
+  await input.press("Enter");
+  await expect.poll(() => requests.at(-1)?.searchParams.get("endpoint")).toBe(example.reference);
+  expect(requests.at(-1)?.searchParams.get("operator")).toBe("equivalence");
   expect(requests.at(-1)?.searchParams.get("source")).toBe("local");
-  await search.fill("Matrix & notes");
+  await input.fill("Matrix & notes");
   await expect.poll(() => requests.at(-1)?.searchParams.get("search")).toBe("Matrix & notes");
   await page.reload();
-  await expect(search).toHaveValue("Matrix & notes");
-  await page.getByRole("button", { name: "Clear search" }).click();
-  await expect(page).toHaveURL(/\/mappings\?source=local&operator=equivalence$/);
+  await expect(input).toHaveValue("Matrix & notes");
+  await search.getByRole("button", { name: "Clear filters" }).click();
+  await expect(page).toHaveURL(/\/mappings\?q=Matrix\+%26\+notes$/);
+  await search.getByRole("button", { name: "Clear mappings search" }).click();
+  await expect(page).toHaveURL(/\/mappings$/);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("/");
+  await expect(input).toBeFocused();
   await expectNoHorizontalOverflow(page);
 });
 
@@ -143,13 +159,12 @@ test("mapping views navigate to paginated local changes and preserve other filte
   expect(requests.at(-1)?.searchParams.get("source")).toBe("local");
   expect(requests.at(-1)?.searchParams.get("cursor")).toBe("next");
   await page.goto("/mappings?source=local&endpoint=a%3A%2F%2F1");
-  await page.getByRole("button", { name: "Source", exact: true }).click();
-  await page.getByRole("option", { name: "All sources", exact: true }).click();
+  await page.getByRole("button", { name: "Remove Source: Local changes", exact: true }).click();
   await expect(page).toHaveURL(/\/mappings\?endpoint=a%3A%2F%2F1$/);
   await expect.poll(() => requests.at(-1)?.searchParams.has("source")).toBe(false);
   expect(requests.at(-1)?.searchParams.get("endpoint")).toBe("a://1");
   await page.goto("/mappings?source=local&endpoint=a%3A%2F%2F1");
-  await page.getByRole("button", { name: "Remove reference a://1", exact: true }).click();
+  await page.getByRole("button", { name: "Remove Reference: a://1", exact: true }).click();
   await expect(page).toHaveURL(/\/mappings\?source=local$/);
   await expect.poll(() => requests.at(-1)?.searchParams.has("endpoint")).toBe(false);
   expect(requests.at(-1)?.searchParams.get("source")).toBe("local");
@@ -192,7 +207,7 @@ test("claims remain searchable and paginated with visible decisions", async ({ p
   await expect(list).toContainText("movie/604");
   expect(queries.at(-1)?.searchParams.get("expectedFingerprint")).toBe(fingerprint);
   await page.getByRole("button", { name: "Previous page" }).click();
-  await page.getByRole("textbox", { name: "Search mappings" }).fill("Matrix");
+  await page.getByRole("combobox", { name: "Search mappings" }).fill("Matrix");
   await expect.poll(() => queries.at(-1)?.searchParams.get("search")).toBe("Matrix");
   expect(queries.at(-1)?.searchParams.has("cursor")).toBe(false);
   await expectNoHorizontalOverflow(page);
@@ -374,7 +389,7 @@ test("search cancels the pending continuation for the previous mapping query", a
     await page.getByRole("button", { name: "Next page", exact: true }).click();
     const request = await pending;
     const aborted = page.waitForEvent("requestfailed", (failed) => failed === request);
-    await page.getByRole("textbox", { name: "Search mappings" }).fill("revised");
+    await page.getByRole("combobox", { name: "Search mappings" }).fill("revised");
     await aborted;
     await expect(claims).toContainText(corrected);
     await expect(claims).not.toContainText(original);
