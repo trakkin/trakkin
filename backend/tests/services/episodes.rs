@@ -1,5 +1,9 @@
 use trakkin::{
-    models::mappings::{SaveMapping, SaveMappingSource},
+    models::{
+        catalog::RatingScale,
+        mappings::{SaveMapping, SaveMappingSource},
+    },
+    services::sync::{Resolver, Selected, Selection},
     storage::mappings::MappingUpdates,
 };
 
@@ -39,8 +43,8 @@ fn episode(key: &str, source: bool, tracked: bool) -> Item {
         state: Some(State {
             tracked,
             fields: vec![FieldValue {
-                field: Field::Completed,
-                value: ItemValue::Flag(tracked),
+                field: Field::Rating,
+                value: tracked.then(|| ItemValue::Rating(key.into())),
                 changed_at: None,
             }],
             revision: None,
@@ -77,8 +81,15 @@ impl Gateway for Episodes {
                 id: "episode".into(),
                 creatable: target.id == DESTINATION,
                 fields: vec![FieldProfile {
-                    field: Field::Completed,
+                    field: Field::Rating,
                     writable: target.id == DESTINATION,
+                    clearable: false,
+                    scale: Some(RatingScale {
+                        minimum: "0".into(),
+                        minimum_exclusive: false,
+                        maximum: "10".into(),
+                        step: "1".into(),
+                    }),
                 }],
             }],
             ..Default::default()
@@ -172,6 +183,10 @@ async fn partial_episode_creates_survive_restart_without_bypassing_an_id_denial(
     sync::scan(&service.catalog, [SOURCE, DESTINATION]).await;
     let mut draft = policy(true);
     draft.request.rules.create_entries = true;
+    draft.request.selections = vec![Selected {
+        data: Selection::Rating,
+        resolver: Resolver::Precedence,
+    }];
     let policy = service.save_policy(OWNER_ID, None, draft).await.unwrap();
     let run = service
         .start(OWNER_ID, policy.id, true)

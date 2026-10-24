@@ -63,7 +63,7 @@ fn counted(key: &str, own: &str, alternates: &[&str], progress: u32) -> Item {
             field: Field::Progress {
                 axis: "episode".into(),
             },
-            value: Value::Count(progress),
+            value: Some(Value::Count(progress)),
             changed_at: None,
         }],
         revision: None,
@@ -144,7 +144,7 @@ fn progressed(
                 .fields
                 .into_iter()
                 .filter_map(move |value| match (value.field, value.value) {
-                    (Field::Progress { .. }, Value::Count(count)) => {
+                    (Field::Progress { .. }, Some(Value::Count(count))) => {
                         Some((write.item_key.clone(), count))
                     }
                     _ => None,

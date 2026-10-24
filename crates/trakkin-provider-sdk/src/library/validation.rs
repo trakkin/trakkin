@@ -70,11 +70,17 @@ pub(super) fn profile(profile: &Profile) -> Result<()> {
                 return Err(data("missing field kind"));
             };
             if !fields.insert(key)
+                || field.clearable && !field.writable
                 || field.writable && profile.maximum_writes == 0
                 || matches!(key,field::Kind::Progress(axis) if !valid_key(axis))
                 || matches!(key, field::Kind::NamedFlag(name) | field::Kind::NamedCount(name) if field.writable || !NativeRef::is_valid(name))
             {
                 return Err(data("invalid field capability"));
+            }
+            if matches!(key, field::Kind::Rating(())) != field.scale.is_some()
+                || field.scale.as_ref().is_some_and(|s| !s.valid())
+            {
+                return Err(data("invalid rating scale"));
             }
         }
     }
@@ -148,7 +154,7 @@ pub(super) fn writes(writes: &[Write]) -> Result<Vec<String>> {
         }
         let mut fields = HashSet::new();
         for value in &write.fields {
-            let key = field_value(&value.field, &value.value)
+            let key = field_value(&value.field, &value.value, value.clear)
                 .map_err(|_| Failure::invalid("invalid write field value"))?;
             if matches!(key, field::Kind::NamedFlag(_) | field::Kind::NamedCount(_)) {
                 return Err(Failure::invalid("named fields have no write semantics"));
@@ -254,7 +260,11 @@ fn item(item: &Item) -> Result<()> {
             {
                 return Err(data("invalid observation timestamp"));
             }
-            if !fields.insert(field_value(&value.field, &value.value)?) {
+            if !fields.insert(field_value(
+                &value.field,
+                &value.value,
+                value.confirmed_empty,
+            )?) {
                 return Err(data("duplicate item field"));
             }
         }
@@ -279,7 +289,11 @@ fn valid_counter(counter: &CounterAddress) -> bool {
         && counter.ticks_per_unit > 0
 }
 
-fn field_value<'a>(field: &'a Option<Field>, value: &Option<Value>) -> Result<&'a field::Kind> {
+fn field_value<'a>(
+    field: &'a Option<Field>,
+    value: &Option<Value>,
+    empty: bool,
+) -> Result<&'a field::Kind> {
     use field::Kind as Field;
     use value::Kind as Value;
     let field = field
@@ -297,11 +311,14 @@ fn field_value<'a>(field: &'a Option<Field>, value: &Option<Value>) -> Result<&'
         Field::Status(()) => {
             |value| matches!(value, Value::Status(status) if *status != Status::Unspecified as i32)
         }
+        Field::Rating(()) => {
+            |value| matches!(value, Value::Rating(rating) if canonical_rating(rating).is_some())
+        }
     };
-    if !value
-        .as_ref()
-        .and_then(|value| value.kind.as_ref())
-        .is_some_and(accepts)
+    if value.is_none() != empty
+        || value
+            .as_ref()
+            .is_some_and(|value| !value.kind.as_ref().is_some_and(accepts))
     {
         return Err(data("field value does not match its type"));
     }
@@ -437,6 +454,17 @@ mod tests {
             }])
             .is_err()
         );
+    }
+
+    #[test]
+    fn omissions_are_neither_empty_observations_nor_clear_commands() {
+        let rating = field::Kind::Rating(());
+        let key = Some(Field::new(rating));
+        assert!(field_value(&key, &None, false).is_err());
+        assert!(field_value(&key, &None, true).is_ok());
+        let invalid = Some(Value { kind: None });
+        assert!(field_value(&key, &invalid, true).is_err());
+        assert!(field_value(&key, &invalid, false).is_err());
     }
 
     #[test]

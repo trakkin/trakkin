@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::catalog::{FieldValue, MutationContract, ProgressCounter, Selection};
+use super::catalog::{FieldValue, MutationContract, ProgressCounter, RatingScale, Selection};
 use crate::{
     models::{catalog::Field, schedule, sync},
     services::sync::{self as service, FindingSummary, Findings},
@@ -62,8 +62,11 @@ pub(crate) struct Contributor {
     pub observation: Option<FieldValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress_counter: Option<Box<ProgressCounter>>,
+    pub scale: Option<RatingScale>,
     #[doc = "The field this observation helped determine."]
     pub destination_field: Option<Field>,
+    #[doc = "The rating was rounded to a step on the destination scale."]
+    pub rounded: bool,
     #[doc = "The identifier from another namespace that matched the source item to this destination, when its own identifiers did not."]
     pub matched_via: Option<String>,
 }
@@ -97,7 +100,7 @@ pub(crate) struct ProposedWrite {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[doc = "Destination counters with fractional units, captured when this change was planned."]
     pub progress_counters: Vec<ProgressCounter>,
-    #[doc = "Requested field values."]
+    #[doc = "Requested field values. Null requests a clear."]
     pub fields: Vec<FieldValue>,
     pub contributors: BTreeSet<Contributor>,
     #[doc = "Observed values that must still match when the write is approved."]
@@ -143,12 +146,13 @@ pub(crate) struct Policy {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[schema(
-    description = "`precedence` follows source order. `latest` compares provider change times. `union` combines progress coverage. Statuses also support `unanimous`."
+    description = "`precedence` follows source order. `latest` compares provider change times. `union` combines progress coverage. Ratings also support `maximum` and `unanimous`."
 )]
 pub(crate) enum Resolver {
     Union,
     Precedence,
     Latest,
+    Maximum,
     Unanimous,
 }
 
@@ -171,6 +175,10 @@ pub(crate) struct Rules {
     pub remove_completion: bool,
     #[doc = "Allow changing a completed status to another status."]
     pub regress_status: bool,
+    #[doc = "Allow a confirmed blank to clear a rating or status."]
+    pub clear_values: bool,
+    #[doc = "Allow a different rating to replace an existing one."]
+    pub overwrite_ratings: bool,
     #[doc = "Allow adding a matched item to the destination library."]
     pub create_entries: bool,
     #[doc = "Infer a tracking status from progress."]
@@ -323,7 +331,9 @@ impl From<sync::Contributor> for Contributor {
             progress_counter: source
                 .progress_counter
                 .map(|value| Box::new((*value).into())),
+            scale: source.scale.map(Into::into),
             destination_field: source.destination_field,
+            rounded: source.rounded,
             matched_via: source.matched_via,
         }
     }
@@ -418,6 +428,7 @@ impl From<sync::Resolver> for Resolver {
             sync::Resolver::Union => Self::Union,
             sync::Resolver::Precedence => Self::Precedence,
             sync::Resolver::Latest => Self::Latest,
+            sync::Resolver::Maximum => Self::Maximum,
             sync::Resolver::Unanimous => Self::Unanimous,
         }
     }
@@ -429,6 +440,7 @@ impl From<Resolver> for sync::Resolver {
             Resolver::Union => Self::Union,
             Resolver::Precedence => Self::Precedence,
             Resolver::Latest => Self::Latest,
+            Resolver::Maximum => Self::Maximum,
             Resolver::Unanimous => Self::Unanimous,
         }
     }
@@ -457,6 +469,8 @@ impl From<sync::Rules> for Rules {
         Self {
             remove_completion: source.remove_completion,
             regress_status: source.regress_status,
+            clear_values: source.clear_values,
+            overwrite_ratings: source.overwrite_ratings,
             create_entries: source.create_entries,
             derive_status: source.derive_status,
         }
@@ -468,6 +482,8 @@ impl From<Rules> for sync::Rules {
         Self {
             remove_completion: source.remove_completion,
             regress_status: source.regress_status,
+            clear_values: source.clear_values,
+            overwrite_ratings: source.overwrite_ratings,
             create_entries: source.create_entries,
             derive_status: source.derive_status,
         }

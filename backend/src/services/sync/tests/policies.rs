@@ -43,7 +43,7 @@ fn channel_contract_requires_evidence_in_the_selected_direction() {
         (&flag, &counter, true),
         (&counter, &counter, true),
         (&counter, &flag, false),
-        (&Field::Status, &Field::Status, true),
+        (&Field::Rating, &Field::Rating, true),
     ] {
         assert_eq!(
             routes::compatible(routes::channel(output).unwrap(), input, output),
@@ -80,6 +80,15 @@ fn policies_allow_chains_but_reject_cycles_aliases_and_native_side_effect_feedba
             side_effects
         )
         .is_err()
+    );
+    let return_rating = request(B, A, Selection::Rating);
+    assert!(
+        validate_routes(
+            [(&forward, true), (&return_rating, true)],
+            Some,
+            side_effects
+        )
+        .is_ok()
     );
     let return_status = request(B, A, Selection::Status);
     assert!(

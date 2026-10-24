@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use serde::Serialize;
 use sqlx::{PgConnection, types::Json};
@@ -6,7 +9,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{CatalogStore, Error, advance, check_target};
-use crate::models::catalog::{Item, SourceTarget};
+use crate::models::catalog::{FieldValue, Item, SourceTarget};
 
 #[derive(Default)]
 pub(super) struct Changes {
@@ -14,9 +17,19 @@ pub(super) struct Changes {
     pub addresses: bool,
 }
 
+pub(super) struct Observation<'a> {
+    pub scan: Option<ScanStamp>,
+    pub write: Option<ConfirmedWrite<'a>>,
+}
+
 pub(super) struct ScanStamp {
     pub id: Uuid,
     pub started_at: OffsetDateTime,
+}
+
+pub(super) struct ConfirmedWrite<'a> {
+    id: Uuid,
+    fields: &'a [FieldValue],
 }
 
 #[derive(sqlx::FromRow)]
@@ -34,7 +47,9 @@ struct Document<'a> {
     item_key: &'a str,
     parent_key: Option<&'a str>,
     title: &'a str,
-    document: &'a Item,
+    document: Cow<'a, Item>,
+    #[serde(skip)]
+    fields: &'a [FieldValue],
     sort_order: &'a [i64],
     item_references: Vec<&'a str>,
     address_roots: BTreeSet<String>,
@@ -51,7 +66,7 @@ impl Changes {
 impl CatalogStore {
     pub async fn record(&self, target: &SourceTarget, item: &Item) -> Result<(), Error> {
         let mut tx = self.0.begin().await?;
-        record_observation(&mut tx, target, item).await?;
+        record_observation(&mut tx, target, item, None).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -61,9 +76,14 @@ pub(crate) async fn record_observation(
     tx: &mut PgConnection,
     target: &SourceTarget,
     item: &Item,
+    change: Option<(Uuid, &[FieldValue])>,
 ) -> Result<(), Error> {
     check_target(tx, target).await?;
-    record_items(tx, target.id, std::slice::from_ref(item), None).await?;
+    let observation = Observation {
+        scan: None,
+        write: change.map(|(id, fields)| ConfirmedWrite { id, fields }),
+    };
+    record_items(tx, target.id, std::slice::from_ref(item), observation).await?;
     Ok(())
 }
 
@@ -71,7 +91,7 @@ pub(super) async fn record_items(
     tx: &mut PgConnection,
     source: Uuid,
     items: &[Item],
-    scan: Option<ScanStamp>,
+    observation: Observation<'_>,
 ) -> Result<Changes, Error> {
     let mut changed = Changes::default();
     if items.is_empty() {
@@ -99,11 +119,16 @@ WHERE source_id = $1 AND item_key = any($2)
         .into_iter()
         .map(|entry| (entry.item_key.clone(), entry))
         .collect::<BTreeMap<_, _>>();
+    let scan = observation.scan.as_ref().map(|scan| scan.id);
     let mut sightings = Vec::with_capacity(items.len());
     let mut updated = Vec::new();
+    let confirmed = observation
+        .write
+        .as_ref()
+        .is_some_and(|write| !write.fields.is_empty());
     for item in items {
         let prior = previous.get(&item.key);
-        if let (Some(scan), Some(entry)) = (&scan, prior) {
+        if let (Some(scan), Some(entry)) = (&observation.scan, prior) {
             if entry.scan_id == Some(scan.id) {
                 return Err(Error::Invalid(
                     "Catalog page repeated an earlier item".into(),
@@ -117,7 +142,7 @@ WHERE source_id = $1 AND item_key = any($2)
             }
         }
         sightings.push(item.key.as_str());
-        if let (Some(scan), Some(entry)) = (&scan, prior)
+        if let (Some(scan), Some(entry)) = (&observation.scan, prior)
             && entry.observed_at > scan.started_at
         {
             continue;
@@ -125,22 +150,31 @@ WHERE source_id = $1 AND item_key = any($2)
         let old = prior
             .filter(|entry| entry.removed_at.is_none())
             .map(|entry| &entry.document);
-        if old == Some(item) {
+        let mut document = Cow::Borrowed(item);
+        if item.rating_scale.is_none()
+            && let Some(scale) = old
+                .filter(|previous| previous.capability_profile == item.capability_profile)
+                .and_then(|previous| previous.rating_scale.as_ref())
+        {
+            document.to_mut().rating_scale = Some(scale.clone());
+        }
+        if !confirmed && old == Some(document.as_ref()) {
             continue;
         }
         let tracked = item.state.as_ref().is_none_or(|state| state.tracked);
         let state_changed = observations_changed(old, item);
         let addresses_changed = old.is_none_or(|previous| {
-            !previous.same_interpretation(item)
+            !previous.same_interpretation(&document)
                 || previous.state.as_ref().is_none_or(|state| state.tracked) != tracked
         });
-        changed.state |= state_changed;
+        changed.state |= confirmed || state_changed;
         changed.addresses |= addresses_changed;
         updated.push(Document {
             item_key: &item.key,
             parent_key: item.parent.as_deref(),
             title: &item.title,
-            document: item,
+            document,
+            fields: item.state.as_ref().map_or(&[], |state| &state.fields),
             sort_order: &item.order,
             item_references: item.references().collect(),
             address_roots: item.address_roots(),
@@ -212,13 +246,85 @@ ON CONFLICT (source_id, item_key) DO UPDATE SET
 "#,
     )
     .bind(source)
-    .bind(scan.as_ref().map(|scan| scan.id))
+    .bind(scan)
     .bind(now)
     .bind(sightings)
-    .bind(scan.map(|scan| scan.started_at))
+    .bind(observation.scan.as_ref().map(|scan| scan.started_at))
     .execute(&mut *tx)
     .await?;
+    record_origins(tx, source, &updated, &previous, observation.write).await?;
     Ok(changed)
+}
+
+async fn record_origins(
+    tx: &mut PgConnection,
+    source: Uuid,
+    updates: &[Document<'_>],
+    previous: &BTreeMap<String, Previous>,
+    write: Option<ConfirmedWrite<'_>>,
+) -> Result<(), Error> {
+    let mut items = Vec::new();
+    let mut fields = Vec::new();
+    for update in updates {
+        let Some(old) = previous.get(update.item_key) else {
+            continue;
+        };
+        for prior in old.document.state.iter().flat_map(|state| &state.fields) {
+            if !update.fields.contains(prior) {
+                items.push(update.item_key);
+                fields.push(Json(&prior.field));
+            }
+        }
+    }
+    if !fields.is_empty() {
+        sqlx::query(
+            "DELETE FROM catalog_field_origins
+WHERE source_id = $1 AND (item_key, field_key) IN (
+    SELECT * FROM unnest($2::text[], $3::jsonb[])
+)",
+        )
+        .bind(source)
+        .bind(items)
+        .bind(fields)
+        .execute(&mut *tx)
+        .await?;
+    }
+    if let Some(write) = write {
+        for update in updates {
+            let fields = update
+                .fields
+                .iter()
+                .filter(|field| {
+                    previous
+                        .get(update.item_key)
+                        .and_then(|old| old.document.state.as_ref())
+                        .and_then(|state| state.value(&field.field))
+                        != Some(&field.value)
+                })
+                .filter(|field| {
+                    write
+                        .fields
+                        .iter()
+                        .any(|v| v.field == field.field && v.value == field.value)
+                })
+                .map(|v| Json(&v.field))
+                .collect::<Vec<_>>();
+            sqlx::query(
+                "INSERT INTO catalog_field_origins (source_id, item_key, field_key, write_id)
+SELECT $1 AS source_id, $2 AS item_key, field_key, $4 AS write_id
+FROM unnest($3::jsonb[]) AS fields (field_key)
+ON CONFLICT (source_id, item_key, field_key) DO UPDATE
+    SET write_id = excluded.write_id",
+            )
+            .bind(source)
+            .bind(update.item_key)
+            .bind(fields)
+            .bind(write.id)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    Ok(())
 }
 
 fn observations_changed(previous: Option<&Item>, next: &Item) -> bool {

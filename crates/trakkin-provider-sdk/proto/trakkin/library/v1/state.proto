@@ -10,8 +10,9 @@ message Field {
     google.protobuf.Empty completed = 1;
     string progress = 2;
     google.protobuf.Empty status = 3;
-    string named_flag = 4;
-    string named_count = 5;
+    google.protobuf.Empty rating = 4;
+    string named_flag = 5;
+    string named_count = 6;
   }
 }
 
@@ -30,6 +31,7 @@ message Value {
     bool flag = 1;
     uint32 count = 2;
     Status status = 3;
+    string rating = 4;
   }
 }
 
@@ -37,6 +39,7 @@ message Observation {
   Field field = 1;
   Value value = 2;
   google.protobuf.Timestamp changed_at = 3;
+  bool confirmed_empty = 4;
 }
 
 message State {

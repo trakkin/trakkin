@@ -41,6 +41,7 @@ pub enum Resolver {
     Union,
     Precedence,
     Latest,
+    Maximum,
     Unanimous,
 }
 
@@ -55,6 +56,8 @@ pub struct Selected {
 pub struct Rules {
     pub remove_completion: bool,
     pub regress_status: bool,
+    pub clear_values: bool,
+    pub overwrite_ratings: bool,
     pub create_entries: bool,
     pub derive_status: bool,
 }
@@ -72,6 +75,7 @@ impl Selection {
         use Resolver::*;
         match self {
             Self::Progress => &[Union, Precedence, Latest],
+            Self::Rating => &[Precedence, Latest, Maximum, Unanimous],
             Self::Status => &[Precedence, Latest, Unanimous],
         }
     }
@@ -114,14 +118,25 @@ pub(crate) fn validate_request(request: &PreviewRequest) -> Result<(), Applicati
 }
 
 pub(crate) fn allowed(rules: &Rules, state: Option<&State>, next: &FieldValue) -> bool {
-    let current = state.and_then(|state| state.value(&next.field));
-    match (&next.field, current, &next.value) {
-        (Field::Progress { .. }, Some(Value::Count(old)), Value::Count(new)) if new < old => false,
-        (Field::Completed, Some(Value::Flag(true)), Value::Flag(false)) => rules.remove_completion,
-        (_, Some(Value::Status(Status::Completed)), Value::Status(new))
+    let current = state
+        .and_then(|state| state.value(&next.field))
+        .and_then(Option::as_ref);
+    match (&next.field, current, next.value.as_ref()) {
+        (Field::Progress { .. }, Some(Value::Count(old)), Some(Value::Count(new))) if new < old => {
+            false
+        }
+        (Field::Rating | Field::Status, Some(_), None) => rules.clear_values,
+        (_, _, None) => false,
+        (Field::Completed, Some(Value::Flag(true)), Some(Value::Flag(false))) => {
+            rules.remove_completion
+        }
+        (_, Some(Value::Status(Status::Completed)), Some(Value::Status(new)))
             if *new != Status::Completed =>
         {
             rules.regress_status
+        }
+        (_, Some(Value::Rating(old)), Some(Value::Rating(new))) if old != new => {
+            rules.overwrite_ratings
         }
         _ => true,
     }

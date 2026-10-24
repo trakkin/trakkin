@@ -48,7 +48,7 @@ async fn malicious_get_replies_cannot_become_absences() {
     let mut bad = item("b");
     bad.state = Some(State {
         fields: vec![Observation::new(
-            field::Kind::Completed(()),
+            field::Kind::Rating(()),
             value::Kind::Count(5),
         )],
         ..Default::default()

@@ -1,15 +1,18 @@
 export const policy = {
   onCreate: {
     progress: ["progress", "status"],
+    rating: ["rating", "status"],
     status: ["status"],
   },
   onDerive: {
     progress: ["progress", "status"],
+    rating: ["rating"],
     status: ["status"],
   },
   progressCounting: "contiguous",
   resolvers: {
     progress: ["union", "precedence", "latest"],
+    rating: ["precedence", "latest", "maximum", "unanimous"],
     status: ["precedence", "latest", "unanimous"],
   },
   routes: [
@@ -29,14 +32,21 @@ export const policy = {
       write: "progress",
     },
     {
+      data: "rating",
+      read: "rating",
+      write: "rating",
+    },
+    {
       data: "status",
       read: "status",
       write: "status",
     },
   ],
   rules: {
+    clearValues: false,
     createEntries: false,
     deriveStatus: false,
+    overwriteRatings: false,
     regressStatus: false,
     removeCompletion: false,
   },

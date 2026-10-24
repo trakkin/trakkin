@@ -832,10 +832,22 @@ CREATE TABLE sync_deliveries (
     expires_at TIMESTAMPTZ NOT NULL
 );
 
+CREATE TABLE catalog_field_origins (
+    source_id UUID NOT NULL,
+    item_key TEXT NOT NULL,
+    field_key JSONB NOT NULL,
+    write_id UUID NOT NULL REFERENCES sync_writes (id) ON DELETE CASCADE,
+    PRIMARY KEY (source_id, item_key, field_key),
+    FOREIGN KEY (source_id, item_key)
+    REFERENCES catalog_items (source_id, item_key) ON DELETE CASCADE
+);
+
 CREATE FUNCTION clear_removed_item() RETURNS TRIGGER
 LANGUAGE plpgsql AS $$
 BEGIN
     NEW.document := jsonb_set(NEW.document, '{state}', 'null');
+    DELETE FROM catalog_field_origins
+    WHERE source_id = NEW.source_id AND item_key = NEW.item_key;
     RETURN NEW;
 END
 $$;

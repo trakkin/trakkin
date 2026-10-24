@@ -165,7 +165,7 @@ impl<'a> Facts<'a> {
             for field in fields::scalar_fields(selected.data) {
                 decisions.insert(
                     field.clone(),
-                    fields::resolve(&matches, &request.sources, field, selected.resolver),
+                    fields::resolve(item, &matches, &request.sources, field, selected.resolver),
                 );
             }
             if selected.data != Selection::Progress {
@@ -253,7 +253,7 @@ fn known(field: Field, value: Value, contributors: BTreeSet<Contributor>) -> Res
     Resolution::Known(Decision {
         value: FieldValue {
             field,
-            value,
+            value: Some(value),
             changed_at: None,
         },
         contributors,
@@ -321,7 +321,7 @@ impl Authority<'_> {
         for (field, resolution) in decisions {
             match resolution {
                 Resolution::Known(decision) => accepted.extend(self.assess(decision, findings)),
-                Resolution::Conflict => findings.item(
+                Resolution::Conflict | Resolution::Invalid => findings.item(
                     FindingKind::Conflict,
                     self.destination,
                     self.item,
@@ -339,7 +339,8 @@ impl Authority<'_> {
             .item
             .state
             .as_ref()
-            .and_then(|state| state.value(&Field::Status));
+            .and_then(|state| state.value(&Field::Status))
+            .and_then(Option::as_ref);
         if self.request.rules.derive_status
             && !direct_status
             && !advance.is_empty()
@@ -360,7 +361,7 @@ impl Authority<'_> {
             let inferred = Decision {
                 value: FieldValue {
                     field: Field::Status,
-                    value: Value::Status(status),
+                    value: Some(Value::Status(status)),
                     changed_at: None,
                 },
                 contributors,
@@ -478,10 +479,10 @@ pub(super) fn plan_with_graph(
             && item.state.as_ref().is_some_and(|state| {
                 state.tracked
                     && state.fields.iter().any(|value| {
-                        request
-                            .selections
-                            .iter()
-                            .any(|selected| Some(selected.data) == routes::channel(&value.field))
+                        value.value.is_some()
+                            && request.selections.iter().any(|selected| {
+                                Some(selected.data) == routes::channel(&value.field)
+                            })
                     })
             })
             && !matched_sources.contains(&(*source, item.key.clone()))
@@ -502,6 +503,7 @@ pub(super) fn field_name(field: &Field) -> String {
         Field::Progress { axis } => return format!("Progress ({axis})"),
         Field::Completed => "Completion",
         Field::Status => "List status",
+        Field::Rating => "Rating",
         Field::NamedFlag { reference } | Field::NamedCount { reference } => reference,
     }
     .into()

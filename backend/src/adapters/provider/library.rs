@@ -216,6 +216,13 @@ impl Gateway for ProcessGateway {
                                 Ok(FieldProfile {
                                     field,
                                     writable: supported && value.writable,
+                                    clearable: supported && value.clearable,
+                                    scale: value.scale.map(|scale| RatingScale {
+                                        minimum: scale.minimum,
+                                        minimum_exclusive: scale.minimum_exclusive,
+                                        maximum: scale.maximum,
+                                        step: scale.step,
+                                    }),
                                 })
                             })
                             .collect::<Result<_, Error>>()?,
@@ -319,6 +326,7 @@ impl Gateway for ProcessGateway {
 fn channel(channel: i32) -> Option<Selection> {
     Some(match wire::Channel::try_from(channel) {
         Ok(wire::Channel::Progress) => Selection::Progress,
+        Ok(wire::Channel::Rating) => Selection::Rating,
         Ok(wire::Channel::Status) => Selection::Status,
         _ => return None,
     })
@@ -368,8 +376,10 @@ fn item(value: wire::Item) -> Result<Item, Error> {
             })
             .collect(),
         state: value.state.map(state).transpose()?,
+        rating_scale: None,
         anchors: Default::default(),
         trusted: Default::default(),
+        upstream: Default::default(),
     })
 }
 
@@ -409,9 +419,12 @@ fn state(state: wire::State) -> Result<State, Error> {
             .into_iter()
             .filter(|value| !matches!(value.value.as_ref().and_then(|v| v.kind.as_ref()), Some(wire::value::Kind::Status(status)) if wire::Status::try_from(*status).is_err()))
             .map(|value| {
+                if value.confirmed_empty != value.value.is_none() {
+                    return Err(Error::Invalid("ambiguous field observation"));
+                }
                 Ok(FieldValue {
                     field: field(value.field)?,
-                    value: decode_value(value.value)?,
+                    value: value.value.map(decode_value).transpose()?,
                     changed_at: value.changed_at.map(milliseconds).transpose()?,
                 })
             })
@@ -425,17 +438,21 @@ fn field(field: Option<wire::Field>) -> Result<Field, Error> {
         Some(Kind::Completed(())) => Ok(Field::Completed),
         Some(Kind::Progress(axis)) => Ok(Field::Progress { axis }),
         Some(Kind::Status(())) => Ok(Field::Status),
+        Some(Kind::Rating(())) => Ok(Field::Rating),
         Some(Kind::NamedCount(reference)) => Ok(Field::NamedCount { reference }),
         Some(Kind::NamedFlag(reference)) => Ok(Field::NamedFlag { reference }),
         None => Err(Error::Invalid("missing field")),
     }
 }
 
-fn decode_value(value: Option<wire::Value>) -> Result<Value, Error> {
+fn decode_value(value: wire::Value) -> Result<Value, Error> {
     use wire::value::Kind;
-    match value.and_then(|value| value.kind) {
+    match value.kind {
         Some(Kind::Flag(value)) => Ok(Value::Flag(value)),
         Some(Kind::Count(value)) => Ok(Value::Count(value)),
+        Some(Kind::Rating(value)) => wire::canonical_rating(&value)
+            .map(Value::Rating)
+            .ok_or(Error::Invalid("invalid rating")),
         Some(Kind::Status(value)) => Ok(Value::Status(match wire::Status::try_from(value) {
             Ok(wire::Status::Planning) => Status::Planning,
             Ok(wire::Status::Active) => Status::Active,
@@ -466,14 +483,16 @@ fn encode_field_value(value: FieldValue) -> Result<wire::FieldValue, Error> {
         Field::Completed => Kind::Completed(()),
         Field::Progress { axis } => Kind::Progress(axis),
         Field::Status => Kind::Status(()),
+        Field::Rating => Kind::Rating(()),
         Field::NamedCount { .. } | Field::NamedFlag { .. } => {
             return Err(Error::Invalid("named fields are read-only"));
         }
     };
     Ok(wire::FieldValue {
+        clear: value.value.is_none(),
         field: Some(wire::Field::new(field)),
-        value: Some(wire::Value {
-            kind: Some(encode_value(value.value)),
+        value: value.value.map(|value| wire::Value {
+            kind: Some(encode_value(value)),
         }),
     })
 }
@@ -483,6 +502,7 @@ fn encode_value(value: Value) -> wire::value::Kind {
     match value {
         Value::Flag(value) => Kind::Flag(value),
         Value::Count(value) => Kind::Count(value),
+        Value::Rating(value) => Kind::Rating(value),
         Value::Status(value) => Kind::Status(match value {
             Status::Planning => wire::Status::Planning,
             Status::Active => wire::Status::Active,

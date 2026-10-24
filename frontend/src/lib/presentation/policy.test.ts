@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Field, FieldProfile, Profile } from "$/lib/api/generated/client";
 import { dataSafeguards, dataSupport } from "$/lib/presentation/policy";
 
-const writable = (field: Field): FieldProfile => ({ field, writable: true });
+const writable = (field: Field): FieldProfile => ({ field, writable: true, clearable: false });
 const fields = [writable({ kind: "progress", axis: "episode" }), writable({ kind: "completed" })];
 
 const profile = (...fields: FieldProfile[]): Profile => ({
@@ -33,6 +33,7 @@ test("support counts only directional routes, never a counter as individual evid
 });
 
 test("write rules appear only for selected data that a destination can change", () => {
-  assert.equal(dataSafeguards(["progress"], fields).progress?.[0]?.rule, "removeCompletion");
+  const settings = dataSafeguards(["progress"], fields);
+  assert.equal(settings.progress?.[0]?.rule, "removeCompletion");
   assert.deepEqual(dataSafeguards(["progress"], [fields[0]]), {});
 });

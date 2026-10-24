@@ -581,7 +581,7 @@ async fn transfer(case: Case, provider: ListProvider) {
             axis: "episode".into()
         }
     );
-    assert_eq!(write.fields[0].value, ItemValue::Count(1));
+    assert_eq!(write.fields[0].value, Some(ItemValue::Count(1)));
     assert!(
         write
             .contributors

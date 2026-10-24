@@ -6,7 +6,7 @@ use std::{
 use uuid::Uuid;
 
 use super::{
-    ContentEvidence, FindingKind, Findings, Preview, PreviewRequest,
+    ContentEvidence, FindingKind, Findings, Preview, PreviewRequest, Selection,
     acquire::{self, Acquisition},
     content::{self, Matching},
     coverage::Graph,
@@ -14,8 +14,8 @@ use super::{
     policy::validate_request,
 };
 use crate::{
-    error::ApplicationError,
-    models::catalog::{Item, Profile},
+    error::{ApplicationError, ApplicationErrorCode},
+    models::catalog::{Field, Item, Profile},
     services::catalog::CatalogService,
     storage::{
         catalog::Snapshot,
@@ -48,8 +48,8 @@ fn interpret(
         let Some(profile) = profiles.get(source) else {
             continue;
         };
-        profile.apply_to(item);
-        let capabilities = profile.capabilities_for(item);
+        let observed_scale = item.rating_scale.take();
+        let capabilities = profile.apply_to(item);
         if request.sources.contains(source)
             && let Some(state) = &mut item.state
         {
@@ -58,9 +58,24 @@ fn interpret(
                     .and_then(|caps| caps.field(&value.field))
                     .is_some()
             });
+            if observed_scale != item.rating_scale
+                && state.fields.iter().any(|v| v.field == Field::Rating)
+                && selected(request, Selection::Rating)
+            {
+                return Err(ApplicationError::new(
+                    ApplicationErrorCode::InvalidProviderData,
+                    format!(
+                        "Rating scale changed for source {source}; rescan before transferring scores"
+                    ),
+                ));
+            }
         }
     }
     Ok(())
+}
+
+fn selected(request: &PreviewRequest, data: Selection) -> bool {
+    request.selections.iter().any(|s| s.data == data)
 }
 
 fn libraries(request: &PreviewRequest) -> Vec<Uuid> {

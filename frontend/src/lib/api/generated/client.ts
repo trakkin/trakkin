@@ -189,10 +189,22 @@ export type Field =
     }
   | {
       kind: "status";
+    }
+  | {
+      kind: "rating";
     };
 
+export interface RatingScale {
+  maximum: string;
+  minimum: string;
+  minimum_exclusive: boolean;
+  step: string;
+}
+
 export interface FieldProfile {
+  clearable: boolean;
   field: Field;
+  scale?: RatingScale | null;
   writable: boolean;
 }
 
@@ -340,12 +352,16 @@ export type ItemValue =
   | {
       kind: "status";
       value: Status;
+    }
+  | {
+      kind: "rating";
+      value: string;
     };
 
 export interface FieldValue {
   changedAt?: number | null;
   field: Field;
-  value: ItemValue;
+  value: ItemValue | null;
 }
 
 export interface Contributor {
@@ -355,6 +371,8 @@ export interface Contributor {
   matchedVia?: string | null;
   observation?: FieldValue | null;
   progressCounter?: ProgressCounter | null;
+  rounded: boolean;
+  scale?: RatingScale | null;
   source: string;
 }
 
@@ -384,6 +402,7 @@ export type Selection = (typeof Selection)[keyof typeof Selection];
 
 export const Selection = {
   progress: "progress",
+  rating: "rating",
   status: "status",
 } as const;
 
@@ -447,6 +466,7 @@ export interface Item {
   metadata: ItemMetadata;
   order: number[];
   parent?: string | null;
+  ratingScale?: RatingScale | null;
   state?: State | null;
   title: string;
 }
@@ -680,8 +700,10 @@ export const ProgressCounting = {
 } as const;
 
 export interface Rules {
+  clearValues?: boolean;
   createEntries?: boolean;
   deriveStatus?: boolean;
+  overwriteRatings?: boolean;
   regressStatus?: boolean;
   removeCompletion?: boolean;
 }
@@ -692,6 +714,7 @@ export const Resolver = {
   union: "union",
   precedence: "precedence",
   latest: "latest",
+  maximum: "maximum",
   unanimous: "unanimous",
 } as const;
 
@@ -764,7 +787,7 @@ export interface Profile {
   lookupNamespaces: string[];
   maximumWrites: number;
   mutation?: MutationContract | null;
-  writeEffects?: Partial<Record<"progress" | "status", WriteEffect>>;
+  writeEffects?: Partial<Record<"progress" | "rating" | "status", WriteEffect>>;
 }
 
 export interface ProviderActivationResponse {
@@ -920,9 +943,11 @@ export interface Review {
 }
 
 export interface ReviewImpact {
+  clearances: number;
   completionChanges: number;
   entries: number;
   pending: number;
+  ratingChanges: number;
   statusChanges: number;
 }
 

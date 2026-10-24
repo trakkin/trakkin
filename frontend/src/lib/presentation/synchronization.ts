@@ -62,8 +62,9 @@ export function fieldLabel(field: Field): string {
   return sentenceLabel(field.kind);
 }
 
-export function valueLabel(value?: ItemValue, counter?: ProgressCounter | null): string {
-  if (!value) return "Unknown";
+export function valueLabel(value?: ItemValue | null, counter?: ProgressCounter | null): string {
+  if (value === undefined) return "Unknown";
+  if (value === null) return "Empty";
   if (counter && value.kind === "count")
     return `${formatProgress(value.value, counter.ticksPerUnit)} ${counter.axis} (${countLabel(value.value, "tick")})`;
   if (value.kind === "flag") return value.value ? "Yes" : "No";
@@ -79,8 +80,8 @@ export function writeChanges(write: ProposedWrite) {
     return {
       key: fieldKey(after.field),
       label: fieldLabel(after.field),
-      before: valueLabel(before?.value, counter),
-      after: valueLabel(after.value, counter),
+      before: valueLabel(before ? (before.value ?? null) : undefined, counter),
+      after: valueLabel(after.value ?? null, counter),
     };
   });
 }

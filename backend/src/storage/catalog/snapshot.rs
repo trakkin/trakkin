@@ -81,7 +81,8 @@ WHERE source_id = any($1) AND profile IS NOT NULL
         .into_iter()
         .map(|(id, Json(profile))| (id, profile))
         .collect();
-        let items = items(tx, sources).await?;
+        let mut items = items(tx, sources).await?;
+        restore_origins(tx, inputs, &mut items).await?;
 
         Ok(Snapshot {
             profiles,
@@ -169,4 +170,49 @@ pub(super) async fn items(
         .into_iter()
         .map(|(source, Json(item))| (source, item))
         .collect())
+}
+
+async fn restore_origins(
+    tx: &mut PgConnection,
+    inputs: &[Uuid],
+    items: &mut [(Uuid, Item)],
+) -> Result<(), Error> {
+    use crate::models::{catalog::Field, sync::ProposedWrite};
+    let mut query = QueryBuilder::new(
+        "SELECT o.source_id, o.item_key, o.field_key, w.document
+         FROM catalog_field_origins o JOIN sync_writes w ON w.id = o.write_id
+         WHERE w.outcome = 'changed' AND o.source_id = any(",
+    );
+    query.push_bind(inputs).push(")");
+    let proofs: Vec<(Uuid, String, Json<Field>, Json<ProposedWrite>)> =
+        query.build_query_as().fetch_all(tx).await?;
+    for (source, key, Json(field), Json(write)) in proofs {
+        let Ok(index) = items.binary_search_by(|(id, item)| (id, &item.key).cmp(&(&source, &key)))
+        else {
+            continue;
+        };
+        let item = &mut items[index].1;
+        if item.interpretation() != write.interpretation
+            || !write.fields.iter().any(|v| {
+                v.field == field
+                    && item.state.as_ref().and_then(|state| state.value(&field)) == Some(&v.value)
+            })
+        {
+            continue;
+        }
+        let mut origins = write
+            .contributors
+            .into_iter()
+            .filter(|c| c.destination_field.as_ref() == Some(&field));
+        if let Some(origin) = origins.next()
+            && origins.next().is_none()
+            && origin
+                .observation
+                .as_ref()
+                .is_some_and(|v| v.field == field)
+        {
+            item.upstream.insert(field, origin);
+        }
+    }
+    Ok(())
 }

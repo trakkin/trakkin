@@ -25,6 +25,7 @@ pub struct SourceTarget {
 pub enum Selection {
     #[default]
     Progress,
+    Rating,
     Status,
 }
 
@@ -41,10 +42,14 @@ pub struct Item {
     pub alternates: Vec<ContentAddress>,
     pub extents: Vec<Extent>,
     pub state: Option<State>,
+    #[serde(default)]
+    pub rating_scale: Option<RatingScale>,
     #[serde(skip)]
     pub anchors: BTreeMap<Uuid, ContentAddress>,
     #[serde(skip)]
     pub trusted: BTreeSet<String>,
+    #[serde(skip)]
+    pub upstream: BTreeMap<Field, crate::models::sync::Contributor>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
@@ -89,7 +94,8 @@ pub struct State {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FieldValue {
     pub field: Field,
-    pub value: ItemValue,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub value: Option<ItemValue>,
     pub changed_at: Option<i64>,
 }
 
@@ -106,6 +112,7 @@ pub enum Field {
     Completed,
     Progress { axis: String },
     Status,
+    Rating,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
@@ -114,6 +121,7 @@ pub enum ItemValue {
     Flag(bool),
     Count(u32),
     Status(Status),
+    Rating(String),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
@@ -168,6 +176,16 @@ pub struct CapabilityProfile {
 pub struct FieldProfile {
     pub field: Field,
     pub writable: bool,
+    pub clearable: bool,
+    pub scale: Option<RatingScale>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
+pub struct RatingScale {
+    pub minimum: String,
+    pub minimum_exclusive: bool,
+    pub maximum: String,
+    pub step: String,
 }
 
 impl Item {
@@ -186,6 +204,7 @@ impl Item {
             addresses,
             alternates,
             extents,
+            &self.rating_scale,
         );
         hex::encode(Sha256::digest(
             serde_json::to_vec(&identity).expect("item identity serializes"),
@@ -195,6 +214,7 @@ impl Item {
     pub fn same_interpretation(&self, other: &Self) -> bool {
         self.capability_profile == other.capability_profile
             && self.same_content(other)
+            && self.rating_scale == other.rating_scale
             && self.extents.len() == other.extents.len()
             && self
                 .extents
@@ -330,7 +350,7 @@ impl State {
         self.fields.iter().find(|value| &value.field == field)
     }
 
-    pub fn value(&self, field: &Field) -> Option<&ItemValue> {
+    pub fn value(&self, field: &Field) -> Option<&Option<ItemValue>> {
         self.observation(field).map(|value| &value.value)
     }
 }
@@ -342,11 +362,21 @@ impl CapabilityProfile {
             .find(|capability| capability.field == *field)
     }
 
+    pub(crate) fn rating_scale(&self) -> Option<&RatingScale> {
+        self.field(&Field::Rating)?.scale.as_ref()
+    }
+
     pub(crate) fn can_write(&self, value: &FieldValue) -> bool {
-        !matches!(
+        if matches!(
             value.field,
             Field::NamedFlag { .. } | Field::NamedCount { .. }
-        ) && self.field(&value.field).is_some_and(|field| field.writable)
+        ) {
+            return false;
+        }
+        let Some(field) = self.field(&value.field) else {
+            return false;
+        };
+        field.writable && (value.value.is_some() || field.clearable)
     }
 }
 
@@ -367,7 +397,7 @@ impl Profile {
             .is_some_and(|(namespace, _)| self.identity_namespaces.contains(namespace))
     }
 
-    pub(crate) fn apply_to(&self, item: &mut Item) {
+    pub(crate) fn apply_to(&self, item: &mut Item) -> Option<&CapabilityProfile> {
         let (addresses, undeclared): (Vec<_>, Vec<_>) = std::mem::take(&mut item.addresses)
             .into_iter()
             .partition(|address| address.root().is_none_or(|root| self.declares(&root)));
@@ -377,6 +407,11 @@ impl Profile {
                 ContentAddress::Counter(counter) => ContentAddress::reference(counter.reference),
                 address => address,
             }));
+        let capabilities = self.capabilities_for(item);
+        item.rating_scale = capabilities
+            .and_then(CapabilityProfile::rating_scale)
+            .cloned();
+        capabilities
     }
 
     pub(crate) fn semantic_profile(&self) -> String {
@@ -396,8 +431,22 @@ impl Profile {
     }
 }
 
+impl RatingScale {
+    pub(crate) fn convert(&self, value: &str, to: &Self) -> Option<String> {
+        let scale = |s: &Self| trakkin_provider_sdk::library::RatingScale {
+            minimum: s.minimum.clone(),
+            minimum_exclusive: s.minimum_exclusive,
+            maximum: s.maximum.clone(),
+            step: s.step.clone(),
+        };
+        scale(self).convert(value, &scale(to))
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use serde_json::{from_value, json};
+
     use super::*;
 
     #[test]
@@ -423,8 +472,21 @@ mod tests {
             .get_mut(&Selection::Status)
             .unwrap()
             .affects
-            .clear();
+            .insert(Selection::Rating);
         assert_ne!(fingerprint, profile.fingerprint());
+    }
+
+    #[test]
+    fn missing_or_malformed_fields_cannot_become_clear_commands() {
+        let field = json!({"kind": "rating"});
+        assert!(from_value::<FieldValue>(json!({"field":field})).is_err());
+        assert!(from_value::<FieldValue>(json!({"field":field,"value":{}})).is_err());
+        assert!(
+            from_value::<FieldValue>(json!({"field":field,"value":null}))
+                .unwrap()
+                .value
+                .is_none()
+        );
     }
 
     #[test]

@@ -1,10 +1,12 @@
 mod client;
+mod rating;
 mod service;
 mod validation;
 
 pub use crate::common::{Context, Failure, FailureKind, Key};
 pub use crate::wire::trakkin::library::v1::*;
 pub use client::{Client, ClientError};
+pub use rating::canonical_rating;
 pub use service::{Service, remaining_budget, require_budget};
 
 use crate::codec::Wire;
@@ -145,7 +147,18 @@ impl Observation {
     }
 
     pub fn confirms(&self, command: &FieldValue) -> bool {
-        self.field == command.field && self.value == command.value
+        self.field == command.field
+            && self.value == command.value
+            && self.confirmed_empty == command.clear
+            && self.confirmed_empty == self.value.is_none()
+    }
+
+    pub fn empty(field: field::Kind) -> Self {
+        Self {
+            field: Some(Field::new(field)),
+            confirmed_empty: true,
+            ..Default::default()
+        }
     }
 }
 
@@ -154,6 +167,15 @@ impl FieldValue {
         Self {
             field: Some(Field::new(field)),
             value: Some(Value { kind: Some(value) }),
+            clear: false,
+        }
+    }
+
+    pub fn clear(field: field::Kind) -> Self {
+        Self {
+            field: Some(Field::new(field)),
+            value: None,
+            clear: true,
         }
     }
 }

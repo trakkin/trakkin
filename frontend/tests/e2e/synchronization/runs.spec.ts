@@ -26,6 +26,8 @@ test("previews proposed progress and approves the run explicitly", async ({ page
     impact: {
       pending: 9,
       entries: 2,
+      clearances: 0,
+      ratingChanges: 1,
       statusChanges: 2,
       completionChanges: 0,
     },
@@ -65,6 +67,7 @@ test("previews proposed progress and approves the run explicitly", async ({ page
             {
               source: sourceId,
               itemKey: "episode/5",
+              rounded: false,
               observation: { field: { kind: "progress", axis: "position" }, value: { kind: "count", value: 10 } },
               progressCounter: {
                 reference: "example.source://item/5",

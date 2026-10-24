@@ -159,10 +159,14 @@ impl Gateway for Fixture {
                     FieldProfile {
                         field: Field::Status,
                         writable: true,
+                        clearable: false,
+                        scale: None,
                     },
                     FieldProfile {
                         field: progress(),
                         writable: true,
+                        clearable: false,
+                        scale: None,
                     },
                 ],
             }],
@@ -215,7 +219,7 @@ impl Gateway for Fixture {
                     .fields
                     .iter()
                     .find_map(|f| match f.value {
-                        ItemValue::Count(n) => Some(n),
+                        Some(ItemValue::Count(n)) => Some(n),
                         _ => None,
                     })
                     .unwrap_or(0);
@@ -522,7 +526,7 @@ WHERE source_id = $1
         preview
             .writes
             .iter()
-            .all(|write| write.document.fields[0].value != ItemValue::Count(9))
+            .all(|write| write.document.fields[0].value != Some(ItemValue::Count(9)))
     );
     writer.commit().await.unwrap();
     assert!(
@@ -698,6 +702,44 @@ WHERE source_id = $1
             .count(),
         1
     );
+    let applied = result
+        .writes
+        .iter()
+        .find(|write| write.outcome.as_deref() == Some("changed"))
+        .unwrap();
+    let key = &applied.document.item_key;
+    let target = service.catalog.store.target(DESTINATION).await.unwrap();
+    let pool = harness.database.pool();
+    let written_by = || {
+        sqlx::query_scalar::<_, Uuid>(
+            r#"
+SELECT write_id
+FROM catalog_field_origins
+WHERE
+    source_id = $1
+    AND item_key = $2
+    AND field_key ->> 'kind' = 'progress'
+"#,
+        )
+        .bind(DESTINATION)
+        .bind(key)
+        .fetch_optional(&pool)
+    };
+    assert_eq!(written_by().await.unwrap(), Some(applied.id));
+    service
+        .catalog
+        .store
+        .record(&target, &item(key, 5))
+        .await
+        .unwrap();
+    assert_eq!(written_by().await.unwrap(), Some(applied.id));
+    service
+        .catalog
+        .store
+        .record(&target, &item(key, 6))
+        .await
+        .unwrap();
+    assert_eq!(written_by().await.unwrap(), None);
 }
 
 #[tokio::test]
@@ -804,7 +846,7 @@ async fn complete_scan_does_not_replace_observations_made_after_it_started() {
     assert_eq!(keys, ["10", "30", "40", "99"]);
     assert_eq!(
         current[0].1.state.as_ref().unwrap().value(&progress()),
-        Some(&ItemValue::Count(9))
+        Some(&Some(ItemValue::Count(9)))
     );
 }
 
@@ -1089,11 +1131,11 @@ async fn review_impact_counts_unseen_pages_and_excludes_decided_writes() {
         .unwrap();
     let mut example = plan.writes.pop().unwrap();
     example.fields.push(FieldValue {
-        field: Field::Status,
-        value: ItemValue::Status(trakkin::models::catalog::Status::Paused),
+        field: Field::Rating,
+        value: None,
         changed_at: None,
     });
-    example.effects.channels.insert(Selection::Status);
+    example.effects.channels.insert(Selection::Rating);
     plan.writes = (0..30)
         .map(|n| {
             let mut write = example.clone();
@@ -1106,7 +1148,8 @@ async fn review_impact_counts_unseen_pages_and_excludes_decided_writes() {
     assert!(first.next_write_cursor.is_some());
     assert!(first.writes.len() < 30);
     assert_eq!(first.impact.pending, 30);
-    assert_eq!(first.impact.status_changes, 30);
+    assert_eq!(first.impact.rating_changes, 30);
+    assert_eq!(first.impact.clearances, 30);
     let remaining = store
         .review(
             OWNER_ID,
@@ -1141,7 +1184,7 @@ async fn review_impact_counts_unseen_pages_and_excludes_decided_writes() {
         .await
         .unwrap();
     assert_eq!(done.impact.pending, 0);
-    assert_eq!(done.impact.status_changes, 0);
+    assert_eq!(done.impact.clearances, 0);
     assert!(harness.gateway.received_batches.lock().unwrap().is_empty());
 }
 
@@ -1268,7 +1311,7 @@ async fn a_finished_scan_retires_only_confirmed_absences() {
     );
     assert_eq!(
         items[2].1.state.as_ref().unwrap().value(&progress()),
-        Some(&ItemValue::Count(3))
+        Some(&Some(ItemValue::Count(3)))
     );
     assert_eq!(
         *harness.gateway.reads.lock().unwrap(),
@@ -1435,7 +1478,7 @@ fn item(key: &str, count: u32) -> Item {
             revision: Some(format!("rev-{count}")),
             fields: vec![FieldValue {
                 field: progress(),
-                value: ItemValue::Count(count),
+                value: Some(ItemValue::Count(count)),
                 changed_at: None,
             }],
         }),

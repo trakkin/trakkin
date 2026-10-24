@@ -32,10 +32,11 @@ const document = $derived(write.document);
         {#if contributor.observation}
           <p class="text-text-secondary">
             {fieldLabel(contributor.observation.field)}: {valueLabel(
-              contributor.observation.value,
+              contributor.observation.value ?? null,
               contributor.progressCounter,
             )}
             {#if contributor.destinationField}&rarr; {fieldLabel(contributor.destinationField)}{/if}
+            {#if contributor.rounded}(rounded to the destination scale){/if}
           </p>
         {/if}
       </div>

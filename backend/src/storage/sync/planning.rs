@@ -340,11 +340,22 @@ INSERT INTO sync_runs (
 pub(super) fn review_impact(write: &ProposedWrite) -> Vec<&'static str> {
     [
         ("entry", write.operation == Operation::Create),
+        (
+            "clear",
+            write.fields.iter().any(|field| field.value.is_none()),
+        ),
+        (
+            "rating",
+            write
+                .fields
+                .iter()
+                .any(|field| field.field == Field::Rating),
+        ),
         ("status", write.affects(Selection::Status)),
         (
             "completions",
             write.fields.iter().any(|field| {
-                field.field == Field::Completed && field.value == ItemValue::Flag(false)
+                field.field == Field::Completed && field.value == Some(ItemValue::Flag(false))
             }),
         ),
     ]

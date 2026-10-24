@@ -34,7 +34,7 @@ fn a_counter_is_one_measurement_not_an_unreported_tail() {
         let write = &preview.writes[0];
         assert_eq!(
             write.fields[0].value,
-            Value::Count(expected),
+            Some(Value::Count(expected)),
             "{resolver:?}"
         );
         assert!(
@@ -76,7 +76,7 @@ fn gaps_never_create_or_change_status_and_counting_is_explicit() {
                             revision: None,
                             fields: vec![FieldValue {
                                 field: Field::Completed,
-                                value: Value::Flag(true),
+                                value: Some(Value::Flag(true)),
                                 changed_at: None,
                             }],
                         }),
@@ -117,7 +117,7 @@ fn gaps_never_create_or_change_status_and_counting_is_explicit() {
                     preview.writes[0]
                         .fields
                         .iter()
-                        .any(|value| value.value == Value::Count(count))
+                        .any(|value| value.value == Some(Value::Count(count)))
                 );
             }
         }
@@ -139,7 +139,7 @@ fn disagreement_and_equal_progress_cannot_supply_inferred_status() {
     let preview = plan(&request, &items, []);
     assert_eq!(preview.writes.len(), 1);
     assert_eq!(preview.writes[0].fields.len(), 1);
-    assert_eq!(preview.writes[0].fields[0].value, Value::Count(3));
+    assert_eq!(preview.writes[0].fields[0].value, Some(Value::Count(3)));
     request.selections = policy::selections();
     assert!(
         plan(
@@ -174,17 +174,17 @@ fn projected_progress_only_advances_compatible_counters_and_extents_do_not_prove
                     field: Field::Progress {
                         axis: "position".into(),
                     },
-                    value: Value::Count(count),
+                    value: Some(Value::Count(count)),
                     changed_at: None,
                 },
                 FieldValue {
                     field: Field::Status,
-                    value: Value::Status(Status::Active),
+                    value: Some(Value::Status(Status::Active)),
                     changed_at: None,
                 },
                 FieldValue {
                     field: Field::Completed,
-                    value: Value::Flag(false),
+                    value: Some(Value::Flag(false)),
                     changed_at: None,
                 },
             ],
@@ -203,7 +203,7 @@ fn projected_progress_only_advances_compatible_counters_and_extents_do_not_prove
     let advanced = preview(counter(10, true), counter(2, true));
     assert_eq!(advanced.writes.len(), 1);
     assert_eq!(advanced.writes[0].fields.len(), 1);
-    assert_eq!(advanced.writes[0].fields[0].value, Value::Count(10));
+    assert_eq!(advanced.writes[0].fields[0].value, Some(Value::Count(10)));
     for (from, to) in [
         (counter(2, true), counter(10, true)),
         (counter(10, false), counter(2, true)),
@@ -213,8 +213,8 @@ fn projected_progress_only_advances_compatible_counters_and_extents_do_not_prove
     }
     let mut finished = counter(10, true);
     let state = finished.state.as_mut().unwrap();
-    state.fields[1].value = Value::Status(Status::Completed);
-    state.fields[2].value = Value::Flag(true);
+    state.fields[1].value = Some(Value::Status(Status::Completed));
+    state.fields[2].value = Some(Value::Flag(true));
     let mut unbound = counter(2, false);
     unbound
         .state
@@ -237,7 +237,7 @@ fn projected_progress_only_advances_compatible_counters_and_extents_do_not_prove
     );
     assert_eq!(
         explicit.writes[0].fields[0].value,
-        Value::Status(Status::Completed)
+        Some(Value::Status(Status::Completed))
     );
 }
 
@@ -252,7 +252,7 @@ fn inconsistent_aliases_never_promote_a_weaker_observation() {
             tracked: true,
             fields: vec![FieldValue {
                 field: Field::Completed,
-                value: Value::Flag(flag),
+                value: Some(Value::Flag(flag)),
                 changed_at: None,
             }],
             ..Default::default()
@@ -302,30 +302,44 @@ fn explicit_unwatched_units_win_by_precedence_or_comparable_time_but_not_union()
             revision: None,
             fields: vec![FieldValue {
                 field: Field::Completed,
-                value: Value::Flag(completed),
+                value: Some(Value::Flag(completed)),
                 changed_at,
             }],
         }),
         ..Default::default()
     };
     for (resolver, changed_at, expected) in [
-        (Resolver::Union, Some(200), true),
-        (Resolver::Precedence, Some(200), false),
-        (Resolver::Latest, Some(200), true),
-        (Resolver::Latest, None, false),
+        (Resolver::Union, Some(200), Some(true)),
+        (Resolver::Precedence, Some(200), Some(false)),
+        (Resolver::Latest, Some(200), Some(true)),
+        (Resolver::Latest, None, Some(false)),
     ] {
         let items = [
             (A, item("A", false, Some(100))),
             (B, item("B", true, changed_at)),
-            (TRACKER, item("Destination", !expected, None)),
+            (
+                TRACKER,
+                Item {
+                    state: Some(State {
+                        tracked: true,
+                        ..Default::default()
+                    }),
+                    ..item("Destination", false, None)
+                },
+            ),
         ];
+        let mut items = items;
+        items[2].1.state.as_mut().unwrap().fields.push(FieldValue {
+            field: Field::Completed,
+            value: None,
+            changed_at: None,
+        });
         let preview = plan(
             &PreviewRequest {
                 sources: vec![A, B],
                 destinations: vec![TRACKER],
                 progress_counting: ProgressCounting::Contiguous,
                 rules: Rules {
-                    remove_completion: true,
                     derive_status: false,
                     ..Default::default()
                 },
@@ -338,8 +352,15 @@ fn explicit_unwatched_units_win_by_precedence_or_comparable_time_but_not_union()
             [],
         );
         assert_eq!(
-            preview.writes[0].fields[0].value,
-            Value::Flag(expected),
+            preview
+                .writes
+                .first()
+                .and_then(|write| write.fields.first())
+                .and_then(|field| match field.value {
+                    Some(Value::Flag(flag)) => Some(flag),
+                    _ => None,
+                }),
+            expected,
             "{resolver:?}"
         );
         assert_eq!(

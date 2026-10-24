@@ -18,7 +18,7 @@ use crate::{
         providers::ProviderDeployment,
     },
 };
-use observations::{ScanStamp, record_items};
+use observations::{Observation, ScanStamp, record_items};
 
 #[derive(Clone)]
 pub struct CatalogStore(PgPool);
@@ -370,10 +370,13 @@ SELECT EXISTS(
             &mut tx,
             target.id,
             items,
-            Some(ScanStamp {
-                id: scan,
-                started_at,
-            }),
+            Observation {
+                scan: Some(ScanStamp {
+                    id: scan,
+                    started_at,
+                }),
+                write: None,
+            },
         )
         .await?;
         let mut removed = false;

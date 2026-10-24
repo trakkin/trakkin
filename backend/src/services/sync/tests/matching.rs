@@ -49,7 +49,7 @@ fn preview_merges_partial_libraries_through_an_explicit_mapping() {
                             tracked: true,
                             fields: vec![FieldValue {
                                 field: Field::Completed,
-                                value: Value::Flag(true),
+                                value: Some(Value::Flag(true)),
                                 changed_at: None,
                             }],
                             revision: None,
@@ -97,7 +97,7 @@ fn preview_merges_partial_libraries_through_an_explicit_mapping() {
         assert_eq!(plan.writes.len(), 1);
         assert_eq!(
             plan.writes[0].fields[0].value,
-            Value::Count(expected),
+            Some(Value::Count(expected)),
             "{mode:?}"
         );
         assert_eq!(
@@ -134,7 +134,7 @@ async fn coordinate_only_content_matches_without_a_corpus_and_denials_block_shar
             tracked: true,
             fields: vec![FieldValue {
                 field: Field::Completed,
-                value: Value::Flag(completed),
+                value: Some(Value::Flag(completed)),
                 changed_at: None,
             }],
             ..State::default()
@@ -165,7 +165,7 @@ async fn coordinate_only_content_matches_without_a_corpus_and_denials_block_shar
     assert!(relations.is_empty());
     assert_eq!(
         plan(&request, &items, []).writes[0].fields[0].value,
-        Value::Flag(true)
+        Some(Value::Flag(true))
     );
     items[1].1 = item(None, "remaster", false);
     assert!(plan(&request, &items, []).writes.is_empty());
@@ -231,21 +231,21 @@ fn structural_addresses_preserve_combined_and_partial_coverage() {
         },
         selections: policy::selections(),
     };
-    let item = |reference: &str, completed: bool| Item {
+    let item = |reference: &str, completed: Option<bool>| Item {
         key: reference.into(),
         addresses: vec![ContentAddress::reference(reference)],
         state: Some(State {
             tracked: true,
             fields: vec![FieldValue {
                 field: Field::Completed,
-                value: Value::Flag(completed),
+                value: completed.map(Value::Flag),
                 changed_at: None,
             }],
             ..Default::default()
         }),
         ..Default::default()
     };
-    let items = [(A, item(LOCAL, true)), (B, item(TARGET, false))];
+    let items = [(A, item(LOCAL, Some(true))), (B, item(TARGET, None))];
     for (selector, complete) in [("1..2", true), ("1", false)] {
         let weight = if complete { " @2" } else { "" };
         let statement = parse(&format!(
@@ -256,7 +256,7 @@ fn structural_addresses_preserve_combined_and_partial_coverage() {
         let result = plan(&request, &items, [&address, &reviewed]);
         assert_eq!(result.writes.len(), if complete { 1 } else { 0 });
         if complete {
-            assert_eq!(result.writes[0].fields[0].value, Value::Flag(true));
+            assert_eq!(result.writes[0].fields[0].value, Some(Value::Flag(true)));
         }
     }
 }
@@ -282,7 +282,7 @@ fn measured_progress_maps_exactly_before_rounding_to_destination_ticks() {
                 field: Field::Progress {
                     axis: "position".into(),
                 },
-                value: Value::Count(ticks),
+                value: Some(Value::Count(ticks)),
                 changed_at: None,
             }],
             ..Default::default()
@@ -306,7 +306,7 @@ fn measured_progress_maps_exactly_before_rounding_to_destination_ticks() {
         assert!(plan(&request, &items, []).writes.is_empty());
         let preview = plan(&request, &items, [&mapping]);
         let write = &preview.writes[0];
-        assert_eq!(write.fields[0].value, Value::Count(expected));
+        assert_eq!(write.fields[0].value, Some(Value::Count(expected)));
         let destination = write.progress_counters.first();
         assert_eq!(
             destination.map(|c| c.ticks_per_unit.get()),
@@ -329,31 +329,31 @@ fn measured_progress_maps_exactly_before_rounding_to_destination_ticks() {
         (TRACKER, measured("source://1", "share", 0, 100, 100)),
     ];
     let preview = plan(&request, &items, []);
-    assert_eq!(preview.writes[0].fields[0].value, Value::Count(33));
+    assert_eq!(preview.writes[0].fields[0].value, Some(Value::Count(33)));
     let items = [
         (A, measured("source://1", "share", 2, 3, 3)),
         (TRACKER, measured("source://1", "share", 0, 100, 50)),
     ];
     assert_eq!(
         plan(&request, &items, []).writes[0].fields[0].value,
-        Value::Count(50)
+        Some(Value::Count(50))
     );
 }
 
 #[test]
 fn an_unfinished_series_does_not_imply_an_unwatched_episode() {
-    let tracked = |completed: bool| {
+    let tracked = |completed: Option<bool>| {
         Some(State {
             tracked: true,
             fields: vec![FieldValue {
                 field: Field::Completed,
-                value: Value::Flag(completed),
+                value: completed.map(Value::Flag),
                 changed_at: None,
             }],
             ..Default::default()
         })
     };
-    let item = |reference: &str, episodes: Option<u32>, completed: bool| Item {
+    let item = |reference: &str, episodes: Option<u32>, completed: Option<bool>| Item {
         key: reference.into(),
         addresses: std::iter::once(ContentAddress::reference(reference))
             .chain(episodes.map(|_| ContentAddress::counter(reference, "episode", "episode")))
@@ -380,7 +380,7 @@ fn an_unfinished_series_does_not_imply_an_unwatched_episode() {
                 destinations: vec![TRACKER],
                 progress_counting: ProgressCounting::Contiguous,
                 rules: Rules {
-                    remove_completion: true,
+                    derive_status: false,
                     ..Default::default()
                 },
                 selections: vec![Selected {
@@ -396,34 +396,34 @@ fn an_unfinished_series_does_not_imply_an_unwatched_episode() {
             .iter()
             .flat_map(|write| &write.fields)
             .find(|field| field.field == Field::Completed)
-            .map(|field| field.value.clone())
+            .and_then(|field| field.value.clone())
     };
-    let entry = || item("example.anime://media/1", Some(3), true);
-    let series = |completed| item("example.tv://series/1", Some(3), completed);
+    let entry = || item("example.anime://media/1", Some(3), Some(true));
+    let series = || item("example.tv://series/1", Some(3), None);
     let whole = "example.anime://media/1 <=> example.tv://series/1";
     let episodes = "example.anime://media/1 :: episode(episode=1..3) <=> example.tv://series/1 :: episode(episode=1..3)";
-    assert_eq!(completion(entry(), series(false), &[whole]), None);
+    assert_eq!(completion(entry(), series(), &[whole]), None);
     assert_eq!(
-        completion(entry(), series(false), &[whole, episodes]),
+        completion(entry(), series(), &[whole, episodes]),
         Some(Value::Flag(true))
     );
     assert_eq!(
         completion(
-            item("example.anime://media/2", None, true),
-            item("example.tv://movie/2", None, false),
+            item("example.anime://media/2", None, Some(true)),
+            item("example.tv://movie/2", None, None),
             &["example.anime://media/2 <=> example.tv://movie/2"],
         ),
         Some(Value::Flag(true))
     );
-    let unfinished = || item("example.anime://media/1", Some(3), false);
+    let unfinished = || item("example.anime://media/1", Some(3), Some(false));
     assert_eq!(
-        completion(unfinished(), series(true), &[whole]),
+        completion(unfinished(), series(), &[whole]),
         Some(Value::Flag(false))
     );
     assert_eq!(
         completion(
             unfinished(),
-            item("example.tv://special/3", Some(1), true),
+            item("example.tv://special/3", Some(1), None),
             &[
                 "example.anime://media/1 :: episode(episode=3) <=> example.tv://special/3 :: episode(episode=1)"
             ],

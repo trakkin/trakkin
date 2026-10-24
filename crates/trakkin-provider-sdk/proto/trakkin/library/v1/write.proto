@@ -11,6 +11,7 @@ import "trakkin/library/v1/state.proto";
 message FieldValue {
   Field field = 1;
   Value value = 2;
+  bool clear = 3;
 }
 
 enum Operation {

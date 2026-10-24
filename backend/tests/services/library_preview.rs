@@ -118,6 +118,8 @@ impl Gateway for Fixture {
                     fields: vec![FieldProfile {
                         field: Field::Completed,
                         writable: false,
+                        clearable: false,
+                        scale: None,
                     }],
                     creatable: false,
                 }],
@@ -131,6 +133,8 @@ impl Gateway for Fixture {
                 fields: vec![FieldProfile {
                     field: axis(),
                     writable: true,
+                    clearable: false,
+                    scale: None,
                 }],
                 creatable: true,
             }],
@@ -157,7 +161,7 @@ impl Gateway for Fixture {
         let [
             FieldValue {
                 field,
-                value: ItemValue::Count(progress),
+                value: Some(ItemValue::Count(progress)),
                 ..
             },
         ] = write.fields.as_slice()
@@ -285,7 +289,7 @@ async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_o
         );
         assert_eq!(
             preview.writes[0].fields[0].value,
-            ItemValue::Count(expected)
+            Some(ItemValue::Count(expected))
         );
         assert_eq!(
             preview.writes[0]
@@ -349,7 +353,7 @@ async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_o
     );
     assert_eq!(
         revised.writes[0].document.before[0].value,
-        ItemValue::Count(1)
+        Some(ItemValue::Count(1))
     );
     assert_eq!(gateway.writes.load(Ordering::SeqCst), 0);
     service
@@ -407,7 +411,10 @@ async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_o
         .preview(user_id, &request(ProgressCounting::Contiguous))
         .await
         .unwrap();
-    assert_eq!(extended.writes[0].fields[0].value, ItemValue::Count(6));
+    assert_eq!(
+        extended.writes[0].fields[0].value,
+        Some(ItemValue::Count(6))
+    );
     assert_eq!(
         service
             .preview
@@ -524,7 +531,7 @@ fn sheet(number: u32) -> Item {
             tracked: true,
             fields: vec![FieldValue {
                 field: Field::Completed,
-                value: ItemValue::Flag(true),
+                value: Some(ItemValue::Flag(true)),
                 changed_at: None,
             }],
             revision: None,
@@ -551,7 +558,7 @@ fn counter(progress: u32) -> Item {
             tracked: true,
             fields: vec![FieldValue {
                 field: axis(),
-                value: ItemValue::Count(progress),
+                value: Some(ItemValue::Count(progress)),
                 changed_at: None,
             }],
             revision: Some(progress.to_string()),

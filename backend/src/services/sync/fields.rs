@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use rust_decimal::Decimal;
 use trakkin_mappings_language::Domain;
 use uuid::Uuid;
 
@@ -7,7 +8,7 @@ use super::{
     Contributor, Resolver, Selection,
     coverage::{Graph, UnitKey, item_units},
 };
-use crate::models::catalog::{Field, FieldValue, Item};
+use crate::models::catalog::{Field, FieldValue, Item, ItemValue};
 
 #[derive(Default)]
 pub(super) struct Observations<'a>(BTreeMap<UnitKey, Vec<(Uuid, &'a Item)>>);
@@ -21,6 +22,7 @@ pub(super) struct Decision {
 pub(super) enum Resolution {
     Missing,
     Conflict,
+    Invalid,
     Known(Decision),
 }
 
@@ -59,11 +61,13 @@ impl<'a> Observations<'a> {
 pub(super) fn scalar_fields(selection: Selection) -> &'static [Field] {
     match selection {
         Selection::Progress => &[],
+        Selection::Rating => &[Field::Rating],
         Selection::Status => &[Field::Status],
     }
 }
 
 pub(super) fn resolve(
+    target: &Item,
     matches: &[(Uuid, &Item)],
     sources: &[Uuid],
     field: &Field,
@@ -80,20 +84,39 @@ pub(super) fn resolve(
             else {
                 continue;
             };
-            let contributor = Contributor::observed(source, item, observed);
+            let mut contributor = item
+                .upstream
+                .get(field)
+                .cloned()
+                .unwrap_or_else(|| Contributor::observed(source, item, observed));
+            let mut value = contributor
+                .observation
+                .clone()
+                .unwrap_or_else(|| observed.clone());
+            if let Some(ItemValue::Rating(rating)) = &mut value.value {
+                let Some((from, to)) = contributor.scale.as_ref().zip(target.rating_scale.as_ref())
+                else {
+                    return Resolution::Invalid;
+                };
+                let Some(converted) = from.convert(rating, to) else {
+                    return Resolution::Invalid;
+                };
+                contributor.rounded = to.convert(&converted, from) != from.convert(rating, from);
+                *rating = converted;
+            }
             match &mut candidate {
                 None => {
                     candidate = Some(Decision {
-                        value: observed.clone(),
+                        value,
                         contributors: BTreeSet::from([contributor]),
                         fallback: false,
                     })
                 }
-                Some(prior) if prior.value.value == observed.value => {
+                Some(prior) if prior.value.value == value.value => {
                     prior.value.changed_at = prior
                         .value
                         .changed_at
-                        .zip(observed.changed_at)
+                        .zip(value.changed_at)
                         .map(|(a, b)| a.max(b));
                     prior.contributors.insert(contributor);
                 }
@@ -122,9 +145,25 @@ pub(super) fn resolve(
                 chosen.fallback = true
             }
             Resolver::Latest if other.value.changed_at > chosen.value.changed_at => chosen = other,
+            Resolver::Maximum
+                if score(other.value.value.as_ref()) > score(chosen.value.value.as_ref()) =>
+            {
+                chosen = other
+            }
             _ => {}
         }
     }
+    if resolver == Resolver::Maximum && score(chosen.value.value.as_ref()).is_none() {
+        return Resolution::Invalid;
+    }
     chosen.value.changed_at = None;
     Resolution::Known(chosen)
+}
+
+fn score(value: Option<&ItemValue>) -> Option<Decimal> {
+    match value? {
+        ItemValue::Count(value) => Some(Decimal::from(*value)),
+        ItemValue::Rating(value) => value.parse().ok(),
+        _ => None,
+    }
 }

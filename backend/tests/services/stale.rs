@@ -216,7 +216,7 @@ async fn stale_run_supersedes_only_unsent_work_and_replans_once_for_review() {
         assert_eq!(runs.len(), 1);
         let new = service.store.run(OWNER_ID, runs[0].id).await.unwrap();
         assert!(new.writes.iter().any(|w| w.document.item_key == changed
-            && w.document.fields[0].value == ItemValue::Count(11)));
+            && w.document.fields[0].value == Some(ItemValue::Count(11))));
         service.store.cancel(OWNER_ID, new.run.id).await.unwrap();
         assert!(
             service

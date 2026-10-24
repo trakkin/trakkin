@@ -44,12 +44,12 @@ pub(super) fn list_entry(count: u32, status: Status) -> Item {
                     field: Field::Progress {
                         axis: "episode".into(),
                     },
-                    value: Value::Count(count),
+                    value: Some(Value::Count(count)),
                     changed_at: None,
                 },
                 FieldValue {
                     field: Field::Status,
-                    value: Value::Status(status),
+                    value: Some(Value::Status(status)),
                     changed_at: None,
                 },
             ],

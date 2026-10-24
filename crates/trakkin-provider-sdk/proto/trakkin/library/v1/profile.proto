@@ -7,9 +7,18 @@ import "trakkin/common/v1/error.proto";
 import "trakkin/common/v1/identity.proto";
 import "trakkin/library/v1/state.proto";
 
+message RatingScale {
+  string minimum = 1;
+  string maximum = 2;
+  string step = 3;
+  bool minimum_exclusive = 4;
+}
+
 message FieldProfile {
   Field field = 1;
   bool writable = 2;
+  bool clearable = 3;
+  RatingScale scale = 4;
 }
 
 message CapabilityProfile {
@@ -21,7 +30,8 @@ message CapabilityProfile {
 enum Channel {
   CHANNEL_UNSPECIFIED = 0;
   CHANNEL_PROGRESS = 1;
-  CHANNEL_STATUS = 2;
+  CHANNEL_RATING = 2;
+  CHANNEL_STATUS = 3;
 }
 
 message WriteEffect {

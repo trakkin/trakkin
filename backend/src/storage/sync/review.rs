@@ -269,7 +269,13 @@ WHERE
             .fetch_one(&mut *tx)
             .await?;
             let changed = *mutated && proven && write.status == WriteStatus::Dispatching;
-            crate::storage::catalog::record_observation(&mut tx, target, item).await?;
+            crate::storage::catalog::record_observation(
+                &mut tx,
+                target,
+                item,
+                changed.then_some((write.id, write.document.fields.as_slice())),
+            )
+            .await?;
             sqlx::query(
                 r#"
 UPDATE sync_writes w SET

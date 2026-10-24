@@ -39,6 +39,7 @@ export const strategies: Record<Resolver, { label: string; description?: string 
     label: "Use the latest change",
     description: "Use the most recent change reported by a source. If times are missing or tied, use source order.",
   },
+  maximum: { label: "Use the highest value" },
   unanimous: { label: "Require agreement", description: "Only sync a value if all sources that report it agree." },
 };
 

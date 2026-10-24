@@ -56,7 +56,7 @@ test("configures a route first and limits data and resolvers to that route's cap
       {
         id: "playable",
         creatable: false,
-        fields: [{ field: { kind: "completed" }, writable: true }],
+        fields: [{ field: { kind: "completed" }, writable: true, clearable: false }],
       },
     ],
     maximumWrites: 5,
@@ -68,7 +68,7 @@ test("configures a route first and limits data and resolvers to that route's cap
       {
         id: "counter",
         creatable: true,
-        fields: [{ field: { kind: "progress", axis: "episode" }, writable: true }],
+        fields: [{ field: { kind: "progress", axis: "episode" }, writable: true, clearable: false }],
       },
     ],
   };

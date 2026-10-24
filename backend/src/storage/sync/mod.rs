@@ -115,6 +115,9 @@ pub struct ReviewImpact {
     pub pending: i64,
     #[doc = "Writes that would add a new library entry."]
     pub entries: i64,
+    #[doc = "Writes that would clear at least one field."]
+    pub clearances: i64,
+    pub rating_changes: i64,
     pub status_changes: i64,
     pub completion_changes: i64,
 }

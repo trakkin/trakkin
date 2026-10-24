@@ -27,6 +27,7 @@ httpdate = { version = "1.0.3", optional = true }
 prost.workspace = true
 prost-types = "0.14.4"
 reqwest = { workspace = true, optional = true }
+rust_decimal.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true

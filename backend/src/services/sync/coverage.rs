@@ -378,7 +378,7 @@ impl Coverage {
         else {
             return Ok(());
         };
-        if value.value != Value::Flag(!negative) {
+        if value.value != Some(Value::Flag(!negative)) {
             return Ok(());
         }
         let mut units = item_units(item);
@@ -407,8 +407,10 @@ impl Coverage {
         };
         for value in &state.fields {
             let intervals: Vec<_> = match (&value.field, &value.value) {
-                (Field::Completed, Value::Flag(value)) if *value != negative => item_units(item),
-                (Field::Progress { axis: field }, Value::Count(count))
+                (Field::Completed, Some(Value::Flag(value))) if *value != negative => {
+                    item_units(item)
+                }
+                (Field::Progress { axis: field }, Some(Value::Count(count)))
                     if *count > 0 || negative =>
                 {
                     item.counters()

@@ -50,7 +50,9 @@ pub struct Contributor {
     pub observation: Option<FieldValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress_counter: Option<Box<ProgressCounter>>,
+    pub scale: Option<crate::models::catalog::RatingScale>,
     pub destination_field: Option<Field>,
+    pub rounded: bool,
     pub matched_via: Option<String>,
 }
 
@@ -128,7 +130,12 @@ impl Contributor {
             changed_at: value.changed_at,
             observation: Some(value.clone()),
             progress_counter: item.scaled_counter(&value.field).cloned().map(Box::new),
+            scale: item
+                .rating_scale
+                .clone()
+                .filter(|_| value.field == Field::Rating),
             destination_field: None,
+            rounded: false,
             matched_via: None,
         }
     }

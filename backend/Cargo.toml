@@ -83,6 +83,7 @@ postgresql_embedded = { version = "0.21.0", default-features = false, optional =
   "theseus",
 ] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream"] }
+rust_decimal = { version = "1.43.0", default-features = false, features = ["serde", "std"] }
 rustix = { version = "1.1.5", default-features = false, features = ["fs"] }
 semver = { version = "1.0.28", features = ["serde"] }
 serde = { version = "1.0.228", features = ["derive"] }
@@ -125,7 +126,7 @@ trakkin-provider-release = { path = "../crates/trakkin-provider-release" }
 trakkin-provider-sdk = { path = "../crates/trakkin-provider-sdk", features = ["schema"] }
 trakkin-web = { path = "../crates/trakkin-web" }
 url = { version = "2.5.8", features = ["serde"] }
-utoipa = { version = "6.0.0", features = ["uuid"] }
+utoipa = { version = "6.0.0", features = ["decimal", "uuid"] }
 uuid = { version = "1.28.0", features = ["serde", "v4"] }
 
 [dev-dependencies]

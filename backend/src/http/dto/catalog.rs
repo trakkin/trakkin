@@ -22,6 +22,7 @@ use crate::{
 pub(crate) enum Selection {
     #[default]
     Progress,
+    Rating,
     Status,
 }
 
@@ -49,6 +50,8 @@ pub(crate) struct Item {
     pub extents: Vec<Extent>,
     #[doc = "The provider's tracking state, if known."]
     pub state: Option<State>,
+    #[serde(default)]
+    pub rating_scale: Option<RatingScale>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -121,7 +124,7 @@ pub(crate) struct Extent {
 pub(crate) struct State {
     #[doc = "Whether the item belongs to the user's library."]
     pub tracked: bool,
-    #[doc = "An absent field is unknown."]
+    #[doc = "An absent field is unknown. A field with a null value is known to be blank."]
     pub fields: Vec<FieldValue>,
     #[doc = "Opaque provider revision used to detect concurrent changes when supported."]
     pub revision: Option<String>,
@@ -132,18 +135,21 @@ pub(crate) struct State {
 #[schema(description = "A single observation or requested change.")]
 pub(crate) struct FieldValue {
     pub field: Field,
-    pub value: ItemValue,
+    #[doc = "Null means a confirmed blank in an observation and a request to clear the field in a write."]
+    #[schema(required = true)]
+    pub value: Option<ItemValue>,
     #[doc = "When the provider says this value changed, in Unix milliseconds."]
     pub changed_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, ToSchema)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
-#[schema(description = "The value kind depends on the field.")]
+#[schema(description = "The value kind depends on the field. Ratings use decimal strings.")]
 pub(crate) enum ItemValue {
     Flag(bool),
     Count(u32),
     Status(Status),
+    Rating(String),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, ToSchema)]
@@ -215,6 +221,21 @@ pub(crate) struct CapabilityProfile {
 pub(crate) struct FieldProfile {
     pub field: Field,
     pub writable: bool,
+    #[doc = "Whether a write can explicitly clear the value."]
+    pub clearable: bool,
+    #[doc = "For ratings, the range and step accepted by this provider."]
+    pub scale: Option<RatingScale>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, ToSchema)]
+#[schema(
+    description = "Rating bounds and step are decimal strings. `minimum_exclusive` indicates that the lower bound itself is not a valid rating."
+)]
+pub(crate) struct RatingScale {
+    pub minimum: String,
+    pub minimum_exclusive: bool,
+    pub maximum: String,
+    pub step: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -239,6 +260,7 @@ impl From<catalog::Selection> for Selection {
     fn from(source: catalog::Selection) -> Self {
         match source {
             catalog::Selection::Progress => Self::Progress,
+            catalog::Selection::Rating => Self::Rating,
             catalog::Selection::Status => Self::Status,
         }
     }
@@ -248,6 +270,7 @@ impl From<Selection> for catalog::Selection {
     fn from(source: Selection) -> Self {
         match source {
             Selection::Progress => Self::Progress,
+            Selection::Rating => Self::Rating,
             Selection::Status => Self::Status,
         }
     }
@@ -270,6 +293,7 @@ impl From<catalog::Item> for Item {
             alternates: source.alternates.into_iter().map(Into::into).collect(),
             extents: source.extents.into_iter().map(Into::into).collect(),
             state: source.state.map(Into::into),
+            rating_scale: source.rating_scale.map(Into::into),
         }
     }
 }
@@ -328,7 +352,7 @@ impl From<catalog::FieldValue> for FieldValue {
     fn from(source: catalog::FieldValue) -> Self {
         Self {
             field: source.field,
-            value: source.value.into(),
+            value: source.value.map(Into::into),
             changed_at: source.changed_at,
         }
     }
@@ -340,6 +364,7 @@ impl From<catalog::ItemValue> for ItemValue {
             catalog::ItemValue::Flag(value) => Self::Flag(value),
             catalog::ItemValue::Count(value) => Self::Count(value),
             catalog::ItemValue::Status(value) => Self::Status(value.into()),
+            catalog::ItemValue::Rating(value) => Self::Rating(value),
         }
     }
 }
@@ -412,6 +437,19 @@ impl From<catalog::FieldProfile> for FieldProfile {
         Self {
             field: source.field,
             writable: source.writable,
+            clearable: source.clearable,
+            scale: source.scale.map(Into::into),
+        }
+    }
+}
+
+impl From<catalog::RatingScale> for RatingScale {
+    fn from(source: catalog::RatingScale) -> Self {
+        Self {
+            minimum: source.minimum,
+            minimum_exclusive: source.minimum_exclusive,
+            maximum: source.maximum,
+            step: source.step,
         }
     }
 }

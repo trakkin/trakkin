@@ -21,7 +21,7 @@ fn reversible_ranges_preserve_explicit_negative_evidence() {
             tracked: true,
             fields: vec![FieldValue {
                 field: Field::Completed,
-                value: Value::Flag(flag),
+                value: Some(Value::Flag(flag)),
                 changed_at: Some(changed_at),
             }],
             revision: None,
@@ -81,7 +81,7 @@ fn coverage_limits_fail_closed_even_after_reaching_a_destination() {
             tracked: true,
             fields: vec![FieldValue {
                 field: Field::Completed,
-                value: Value::Flag(true),
+                value: Some(Value::Flag(true)),
                 changed_at: None,
             }],
             revision: None,
@@ -121,7 +121,7 @@ fn collective_open_coverage_uses_an_observed_extent_for_numeric_progress() {
             tracked: true,
             fields: vec![FieldValue {
                 field: Field::Completed,
-                value: Value::Flag(true),
+                value: Some(Value::Flag(true)),
                 changed_at: None,
             }],
             ..Default::default()
@@ -176,7 +176,7 @@ fn progress_flows_across_open_ranges_without_inventing_future_coverage() {
                 field: Field::Progress {
                     axis: "episode".into(),
                 },
-                value: Value::Count(n),
+                value: Some(Value::Count(n)),
                 changed_at: None,
             }],
             revision: None,
@@ -199,7 +199,7 @@ fn progress_flows_across_open_ranges_without_inventing_future_coverage() {
         &records,
     );
     assert_eq!(result.writes.len(), 1);
-    assert_eq!(result.writes[0].fields[0].value, Value::Count(50));
+    assert_eq!(result.writes[0].fields[0].value, Some(Value::Count(50)));
 }
 
 #[test]
@@ -244,7 +244,7 @@ fn whole_equivalence_does_not_align_alternative_counters() {
                 field: Field::Progress {
                     axis: "position".into(),
                 },
-                value: Value::Count(count),
+                value: Some(Value::Count(count)),
                 changed_at: None,
             }],
             ..Default::default()
@@ -270,8 +270,8 @@ fn whole_equivalence_does_not_align_alternative_counters() {
     assert!(plan(&request, &items, mappings).writes.is_empty());
     request.progress_counting = ProgressCounting::Highest;
     let result = plan(&request, &items, mappings);
-    assert_eq!(result.writes[0].fields[0].value, Value::Count(3));
+    assert_eq!(result.writes[0].fields[0].value, Some(Value::Count(3)));
     request.progress_counting = ProgressCounting::Cumulative;
     let result = plan(&request, &items, mappings);
-    assert_eq!(result.writes[0].fields[0].value, Value::Count(1));
+    assert_eq!(result.writes[0].fields[0].value, Some(Value::Count(1)));
 }
