@@ -1,16 +1,19 @@
 export const policy = {
   onCreate: {
+    completions: ["status", "completions"],
     progress: ["progress", "status"],
     rating: ["rating", "status"],
     status: ["status"],
   },
   onDerive: {
+    completions: ["completions"],
     progress: ["progress", "status"],
     rating: ["rating"],
     status: ["status"],
   },
   progressCounting: "contiguous",
   resolvers: {
+    completions: ["maximum", "precedence"],
     progress: ["union", "precedence", "latest"],
     rating: ["precedence", "latest", "maximum", "unanimous"],
     status: ["precedence", "latest", "unanimous"],
@@ -41,14 +44,21 @@ export const policy = {
       read: "status",
       write: "status",
     },
+    {
+      data: "completions",
+      read: "completions",
+      write: "completions",
+    },
   ],
   rules: {
     clearValues: false,
     createEntries: false,
+    decreaseCompletions: false,
     deriveStatus: false,
     overwriteRatings: false,
     regressStatus: false,
     removeCompletion: false,
+    startRepeats: false,
   },
   selections: [
     {

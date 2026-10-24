@@ -43,6 +43,7 @@ fn channel_contract_requires_evidence_in_the_selected_direction() {
         (&flag, &counter, true),
         (&counter, &counter, true),
         (&counter, &flag, false),
+        (&Field::Completions, &flag, false),
         (&Field::Rating, &Field::Rating, true),
     ] {
         assert_eq!(
@@ -65,8 +66,8 @@ fn policies_allow_chains_but_reject_cycles_aliases_and_native_side_effect_feedba
         }],
     };
     let side_effects = |native, selection| match (native, selection) {
-        (B, Selection::Progress) => &[Selection::Status][..],
-        (A, Selection::Status) => &[Selection::Progress][..],
+        (B, Selection::Progress) => &[Selection::Completions][..],
+        (A, Selection::Completions) => &[Selection::Progress][..],
         _ => &[],
     };
     let forward = request(A, B, Selection::Progress);
@@ -90,10 +91,10 @@ fn policies_allow_chains_but_reject_cycles_aliases_and_native_side_effect_feedba
         )
         .is_ok()
     );
-    let return_status = request(B, A, Selection::Status);
+    let return_completions = request(B, A, Selection::Completions);
     assert!(
         validate_routes(
-            [(&forward, true), (&return_status, true)],
+            [(&forward, true), (&return_completions, true)],
             Some,
             side_effects
         )

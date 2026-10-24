@@ -1,3 +1,5 @@
+mod passes;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use trakkin_mappings_language::Meaning;
@@ -15,6 +17,7 @@ use crate::models::{
     catalog::{Field, FieldValue, Item, ItemValue as Value, Profile, Status},
     sync::Operation,
 };
+use passes::Pass;
 
 #[derive(Default)]
 struct Progress {
@@ -25,7 +28,8 @@ struct Progress {
 
 struct Facts<'a> {
     observations: fields::Observations<'a>,
-    progress: Progress,
+    ordinary: Progress,
+    repeats: Progress,
     completed: Coverage,
     incomplete: Coverage,
 }
@@ -110,18 +114,30 @@ impl<'a> Facts<'a> {
         graph: &Graph,
     ) -> Result<Self, Incomplete> {
         let mut observations = fields::Observations::default();
-        let mut progress = Progress::default();
+        let mut ordinary = Progress::default();
+        let mut repeats = Progress::default();
         let mut completed = Coverage::default();
         let mut incomplete = Coverage::default();
-        let selected = request
+        let progress = request
             .selections
             .iter()
             .find(|selected| selected.data == Selection::Progress);
         for (source, item) in items {
             if request.sources.contains(source) {
                 observations.insert(graph, item, *source);
-                if selected.is_some() {
-                    progress.observe(item, *source)?;
+                if progress.is_some() {
+                    if passes::repeating(item) {
+                        if item
+                            .state
+                            .as_ref()
+                            .and_then(|state| state.completed_passes())
+                            .is_some()
+                        {
+                            repeats.observe(item, *source)?;
+                        }
+                        continue;
+                    }
+                    ordinary.observe(item, *source)?;
                     completed.observe_completion(item, *source, false)?;
                     incomplete.observe_completion(item, *source, true)?;
                 }
@@ -130,16 +146,20 @@ impl<'a> Facts<'a> {
         let (completed, incomplete) = settle(
             graph,
             request,
-            selected,
-            &mut progress.issues,
+            progress,
+            &mut ordinary.issues,
             completed,
             incomplete,
         )?;
-        progress.resolve(graph, request, selected)?;
+        ordinary.resolve(graph, request, progress)?;
+        if !repeats.covered.is_empty() || !repeats.uncovered.is_empty() {
+            repeats.resolve(graph, request, progress)?;
+        }
         graph.checked()?;
         Ok(Self {
             observations,
-            progress,
+            ordinary,
+            repeats,
             completed,
             incomplete,
         })
@@ -152,16 +172,36 @@ impl<'a> Facts<'a> {
         item: &Item,
         findings: &mut Findings,
         matched: &mut BTreeSet<(Uuid, String)>,
-    ) -> BTreeMap<Field, Resolution> {
+    ) -> (Pass, BTreeMap<Field, Resolution>) {
         let mut decisions = BTreeMap::new();
         let matches = self.observations.matched(item);
+        let mut pass = Pass::select(request, item, &matches);
+        let progress = if pass.uses_repeat_progress() {
+            &self.repeats
+        } else {
+            &self.ordinary
+        };
         matched.extend(matches.iter().map(|(id, item)| (*id, item.key.clone())));
-        matched.extend(
-            self.progress
-                .contributors(item)
-                .map(|c| (c.source, c.item_key.clone())),
-        );
+        for c in progress.contributors(item) {
+            matched.insert((c.source, c.item_key.clone()));
+            if pass != Pass::Ordinary
+                && !matches
+                    .iter()
+                    .any(|(id, source)| c.source == *id && c.item_key == source.key)
+            {
+                pass = Pass::Blocked;
+            }
+        }
+        if request.selections.iter().any(|s| pass.blocks(s.data)) {
+            findings.item(
+                FindingKind::Safeguard, destination, item,
+                Some("Repeat progress requires a single matching source, confirmed pass counts and compatible policy settings.".into()),
+            );
+        }
         for selected in &request.selections {
+            if pass.blocks(selected.data) {
+                continue;
+            }
             for field in fields::scalar_fields(selected.data) {
                 decisions.insert(
                     field.clone(),
@@ -171,7 +211,7 @@ impl<'a> Facts<'a> {
             if selected.data != Selection::Progress {
                 continue;
             }
-            let (conflict, fallback) = self.progress.issues.check(item);
+            let (conflict, fallback) = progress.issues.check(item);
             if conflict {
                 findings.item(
                     FindingKind::Conflict,
@@ -197,10 +237,9 @@ impl<'a> Facts<'a> {
             }
             for counter in item.counters() {
                 let axis = counter.field.as_str();
-                let measured =
-                    self.progress
-                        .covered
-                        .progress(item, counter, request.progress_counting);
+                let measured = progress
+                    .covered
+                    .progress(item, counter, request.progress_counting);
                 if let Some(progress) = &measured
                     && progress.prefix < progress.highest
                 {
@@ -214,22 +253,28 @@ impl<'a> Facts<'a> {
                     Some(m) if m.count > 0 => {
                         known(field.clone(), Value::Count(m.count), m.contributors)
                     }
+                    None if pass == Pass::Start => progress
+                        .uncovered
+                        .explicit_zero(counter)
+                        .map_or(Resolution::Missing, |proof| {
+                            known(field.clone(), Value::Count(0), proof)
+                        }),
                     _ => Resolution::Missing,
                 };
                 decisions.insert(field, decision);
             }
-            if item
-                .state
-                .as_ref()
-                .is_some_and(|state| state.value(&Field::Completed).is_some())
+            if pass == Pass::Ordinary
+                && item
+                    .state
+                    .as_ref()
+                    .is_some_and(|state| state.value(&Field::Completed).is_some())
             {
                 let completion = self
                     .completed
                     .complete(item)
                     .map(|sources| (true, sources))
                     .or_else(|| self.incomplete.denied(item).map(|sources| (false, sources)));
-                if completion.is_none() && self.progress.covered.contributors(item).next().is_some()
-                {
+                if completion.is_none() && progress.covered.contributors(item).next().is_some() {
                     findings.item(
                         FindingKind::UnsupportedDirection,
                         destination,
@@ -245,7 +290,7 @@ impl<'a> Facts<'a> {
                 );
             }
         }
-        decisions
+        (pass, decisions)
     }
 }
 
@@ -262,7 +307,7 @@ fn known(field: Field, value: Value, contributors: BTreeSet<Contributor>) -> Res
 }
 
 impl Authority<'_> {
-    fn assess(&self, decision: Decision, findings: &mut Findings) -> Option<Decision> {
+    fn assess(&self, decision: Decision, pass: Pass, findings: &mut Findings) -> Option<Decision> {
         let value = &decision.value;
         let state = self.item.state.as_ref();
         let note = |findings: &mut Findings, kind| {
@@ -289,7 +334,7 @@ impl Authority<'_> {
         }
         let reason = if self.create && !self.request.rules.create_entries {
             FindingKind::EntryCreationDisabled
-        } else if !allowed(&self.request.rules, state, value) {
+        } else if !allowed(&self.request.rules, state, value, pass == Pass::Start) {
             FindingKind::Safeguard
         } else if self.profile.is_some_and(|profile| {
             profile.maximum_writes == 0
@@ -309,7 +354,7 @@ impl Authority<'_> {
 
     fn authorize(
         &self,
-        decisions: BTreeMap<Field, Resolution>,
+        (pass, decisions): (Pass, BTreeMap<Field, Resolution>),
         completed: Option<BTreeSet<Contributor>>,
         findings: &mut Findings,
     ) -> Option<ProposedWrite> {
@@ -317,10 +362,13 @@ impl Authority<'_> {
             decisions.get(&Field::Status),
             None | Some(Resolution::Missing)
         );
+        let required = pass.required(self.item, &decisions);
         let mut accepted = Vec::new();
         for (field, resolution) in decisions {
             match resolution {
-                Resolution::Known(decision) => accepted.extend(self.assess(decision, findings)),
+                Resolution::Known(decision) => {
+                    accepted.extend(self.assess(decision, pass, findings))
+                }
                 Resolution::Conflict | Resolution::Invalid => findings.item(
                     FindingKind::Conflict,
                     self.destination,
@@ -330,9 +378,28 @@ impl Authority<'_> {
                 Resolution::Missing => {}
             }
         }
+        if required.is_none_or(|fields| {
+            fields
+                .iter()
+                .any(|field| !accepted.iter().any(|d| &d.value.field == field))
+        }) {
+            accepted.retain(|d| {
+                !matches!(
+                    d.value.field,
+                    Field::Status | Field::Progress { .. } | Field::Completions
+                )
+            });
+            findings.item(
+                FindingKind::Safeguard, self.destination, self.item,
+                Some("Repeat transition requires a complete, writable set of progress and status changes.".into()),
+            );
+        }
         let advance = accepted
             .iter()
-            .filter(|decision| matches!(decision.value.field, Field::Progress { .. }))
+            .filter(|decision| {
+                matches!(decision.value.field, Field::Progress { .. })
+                    && matches!(decision.value.value, Some(Value::Count(1..)))
+            })
             .flat_map(|d| d.contributors.iter().cloned())
             .collect::<BTreeSet<_>>();
         let current = self
@@ -367,7 +434,7 @@ impl Authority<'_> {
                 contributors,
                 fallback: false,
             };
-            accepted.extend(self.assess(inferred, findings));
+            accepted.extend(self.assess(inferred, pass, findings));
         }
         if accepted.is_empty() {
             return None;
@@ -502,6 +569,7 @@ pub(super) fn field_name(field: &Field) -> String {
     match field {
         Field::Progress { axis } => return format!("Progress ({axis})"),
         Field::Completed => "Completion",
+        Field::Completions => "Times completed",
         Field::Status => "List status",
         Field::Rating => "Rating",
         Field::NamedFlag { reference } | Field::NamedCount { reference } => reference,

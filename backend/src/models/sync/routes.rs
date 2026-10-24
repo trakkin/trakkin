@@ -9,6 +9,7 @@ use crate::models::catalog::{Field, Profile};
 pub(crate) fn channel(field: &Field) -> Option<Selection> {
     Some(match field {
         Field::Progress { .. } | Field::Completed => Selection::Progress,
+        Field::Completions => Selection::Completions,
         Field::Status => Selection::Status,
         Field::Rating => Selection::Rating,
         Field::NamedCount { .. } | Field::NamedFlag { .. } => return None,
@@ -221,6 +222,7 @@ pub fn policy_contract() -> Value {
         },
         Field::Rating,
         Field::Status,
+        Field::Completions,
     ];
     let selections = fields.iter().filter_map(channel).collect::<BTreeSet<_>>();
     let resolvers = selections

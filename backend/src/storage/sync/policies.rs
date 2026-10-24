@@ -337,7 +337,12 @@ ORDER BY s.id FOR SHARE OF u, s, c
             }
         }
     }
-    const UNKNOWN: &[Selection] = &[Selection::Progress, Selection::Rating, Selection::Status];
+    const UNKNOWN: &[Selection] = &[
+        Selection::Progress,
+        Selection::Rating,
+        Selection::Status,
+        Selection::Completions,
+    ];
     validate_routes(
         drafts
             .clone()

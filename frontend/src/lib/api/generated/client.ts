@@ -184,6 +184,9 @@ export type Field =
       kind: "completed";
     }
   | {
+      kind: "completions";
+    }
+  | {
       axis: string;
       kind: "progress";
     }
@@ -404,6 +407,7 @@ export const Selection = {
   progress: "progress",
   rating: "rating",
   status: "status",
+  completions: "completions",
 } as const;
 
 export interface EffectReceipt {
@@ -702,10 +706,12 @@ export const ProgressCounting = {
 export interface Rules {
   clearValues?: boolean;
   createEntries?: boolean;
+  decreaseCompletions?: boolean;
   deriveStatus?: boolean;
   overwriteRatings?: boolean;
   regressStatus?: boolean;
   removeCompletion?: boolean;
+  startRepeats?: boolean;
 }
 
 export type Resolver = (typeof Resolver)[keyof typeof Resolver];
@@ -787,7 +793,7 @@ export interface Profile {
   lookupNamespaces: string[];
   maximumWrites: number;
   mutation?: MutationContract | null;
-  writeEffects?: Partial<Record<"progress" | "rating" | "status", WriteEffect>>;
+  writeEffects?: Partial<Record<"progress" | "rating" | "status" | "completions", WriteEffect>>;
 }
 
 export interface ProviderActivationResponse {

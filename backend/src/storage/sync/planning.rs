@@ -354,9 +354,10 @@ pub(super) fn review_impact(write: &ProposedWrite) -> Vec<&'static str> {
         ("status", write.affects(Selection::Status)),
         (
             "completions",
-            write.fields.iter().any(|field| {
-                field.field == Field::Completed && field.value == Some(ItemValue::Flag(false))
-            }),
+            write.affects(Selection::Completions)
+                || write.fields.iter().any(|field| {
+                    field.field == Field::Completed && field.value == Some(ItemValue::Flag(false))
+                }),
         ),
     ]
     .into_iter()

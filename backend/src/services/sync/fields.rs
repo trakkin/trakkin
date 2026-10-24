@@ -63,6 +63,7 @@ pub(super) fn scalar_fields(selection: Selection) -> &'static [Field] {
         Selection::Progress => &[],
         Selection::Rating => &[Field::Rating],
         Selection::Status => &[Field::Status],
+        Selection::Completions => &[Field::Completions],
     }
 }
 

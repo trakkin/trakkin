@@ -196,7 +196,10 @@ fn projected_progress_only_advances_compatible_counters_and_extents_do_not_prove
         sources: vec![A],
         destinations: vec![B],
         progress_counting: ProgressCounting::Contiguous,
-        rules: Rules::default(),
+        rules: Rules {
+            decrease_completions: true,
+            ..Rules::default()
+        },
         selections: policy::selections(),
     };
     let preview = |from, to| plan(&request, &[(A, from), (B, to)], []);

@@ -27,6 +27,7 @@ pub enum Selection {
     Progress,
     Rating,
     Status,
+    Completions,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -110,6 +111,7 @@ pub enum Field {
     NamedFlag { reference: String },
     NamedCount { reference: String },
     Completed,
+    Completions,
     Progress { axis: String },
     Status,
     Rating,
@@ -346,6 +348,17 @@ impl ContentAddress {
 }
 
 impl State {
+    pub(crate) fn has_status(&self, status: Status) -> bool {
+        self.value(&Field::Status) == Some(&Some(ItemValue::Status(status)))
+    }
+
+    pub(crate) fn completed_passes(&self) -> Option<u32> {
+        match self.value(&Field::Completions)? {
+            Some(ItemValue::Count(total)) if *total > 0 => Some(*total),
+            _ => None,
+        }
+    }
+
     pub(crate) fn observation(&self, field: &Field) -> Option<&FieldValue> {
         self.fields.iter().find(|value| &value.field == field)
     }
@@ -472,7 +485,7 @@ mod tests {
             .get_mut(&Selection::Status)
             .unwrap()
             .affects
-            .insert(Selection::Rating);
+            .insert(Selection::Completions);
         assert_ne!(fingerprint, profile.fingerprint());
     }
 

@@ -8,11 +8,12 @@ import "google/protobuf/timestamp.proto";
 message Field {
   oneof kind {
     google.protobuf.Empty completed = 1;
-    string progress = 2;
-    google.protobuf.Empty status = 3;
-    google.protobuf.Empty rating = 4;
-    string named_flag = 5;
-    string named_count = 6;
+    google.protobuf.Empty completions = 2;
+    string progress = 3;
+    google.protobuf.Empty status = 4;
+    google.protobuf.Empty rating = 5;
+    string named_flag = 6;
+    string named_count = 7;
   }
 }
 

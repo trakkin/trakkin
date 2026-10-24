@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use super::{Selection, routes::channel};
-use crate::models::catalog::{Field, FieldValue, Item, Profile};
+use crate::models::catalog::{Field, FieldValue, Item, Profile, Status};
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,11 +47,25 @@ impl WriteEffects {
     }
 
     pub(crate) fn before(&self, item: &Item, fields: &[FieldValue]) -> Vec<FieldValue> {
+        let guard_pass = self.channels.iter().any(|c| {
+            matches!(
+                c,
+                Selection::Progress | Selection::Status | Selection::Completions
+            )
+        });
+        let guard_progress = self.channels.contains(&Selection::Status)
+            && item
+                .state
+                .as_ref()
+                .is_some_and(|state| state.has_status(Status::Repeating));
         item.state
             .iter()
             .flat_map(|state| &state.fields)
             .filter(|value| {
-                self.covers(&value.field) || fields.iter().any(|entry| entry.field == value.field)
+                self.covers(&value.field)
+                    || fields.iter().any(|entry| entry.field == value.field)
+                    || (guard_pass && matches!(value.field, Field::Status | Field::Completions))
+                    || (guard_progress && matches!(value.field, Field::Progress { .. }))
             })
             .cloned()
             .collect()

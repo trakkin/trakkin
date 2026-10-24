@@ -328,6 +328,7 @@ fn channel(channel: i32) -> Option<Selection> {
         Ok(wire::Channel::Progress) => Selection::Progress,
         Ok(wire::Channel::Rating) => Selection::Rating,
         Ok(wire::Channel::Status) => Selection::Status,
+        Ok(wire::Channel::Completions) => Selection::Completions,
         _ => return None,
     })
 }
@@ -436,6 +437,7 @@ fn field(field: Option<wire::Field>) -> Result<Field, Error> {
     use wire::field::Kind;
     match field.and_then(|field| field.kind) {
         Some(Kind::Completed(())) => Ok(Field::Completed),
+        Some(Kind::Completions(())) => Ok(Field::Completions),
         Some(Kind::Progress(axis)) => Ok(Field::Progress { axis }),
         Some(Kind::Status(())) => Ok(Field::Status),
         Some(Kind::Rating(())) => Ok(Field::Rating),
@@ -481,6 +483,7 @@ fn encode_field_value(value: FieldValue) -> Result<wire::FieldValue, Error> {
     use wire::field::Kind;
     let field = match value.field {
         Field::Completed => Kind::Completed(()),
+        Field::Completions => Kind::Completions(()),
         Field::Progress { axis } => Kind::Progress(axis),
         Field::Status => Kind::Status(()),
         Field::Rating => Kind::Rating(()),

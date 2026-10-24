@@ -350,6 +350,10 @@ impl Graph {
 }
 
 impl Coverage {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     fn spend(&mut self, cost: usize) -> Result<(), Incomplete> {
         self.1 = self.1.saturating_add(cost);
         if self.1 > MAX_WORK {
@@ -681,6 +685,19 @@ impl Coverage {
             measurement.contributors.extend(sources);
         }
         (measurement.highest > 0).then_some(measurement)
+    }
+
+    pub(super) fn explicit_zero(&self, counter: &ProgressCounter) -> Option<BTreeSet<Contributor>> {
+        let sources = self.full(&counter.interval(1)?)?;
+        sources
+            .iter()
+            .all(|source| {
+                source.observation.as_ref().is_some_and(|observation| {
+                    matches!(observation.field, Field::Progress { .. })
+                        && observation.value == Some(Value::Count(0))
+                })
+            })
+            .then_some(sources)
     }
 
     pub(super) fn denied(&self, item: &Item) -> Option<BTreeSet<Contributor>> {

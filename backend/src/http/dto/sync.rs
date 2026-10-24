@@ -168,13 +168,17 @@ pub(crate) struct Selected {
 #[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 #[schema(
-    description = "Permissions for automatic changes. Omitted options default to false. Progress never decreases."
+    description = "Permissions for automatic changes. Omitted options default to false. Progress never decreases within a pass."
 )]
 pub(crate) struct Rules {
+    #[doc = "Allow a lower repeat count."]
+    pub decrease_completions: bool,
     #[doc = "Allow clearing a completed flag."]
     pub remove_completion: bool,
     #[doc = "Allow changing a completed status to another status."]
     pub regress_status: bool,
+    #[doc = "Allow a reviewed reset when both catalogs confirm the previous pass and the source starts another."]
+    pub start_repeats: bool,
     #[doc = "Allow a confirmed blank to clear a rating or status."]
     pub clear_values: bool,
     #[doc = "Allow a different rating to replace an existing one."]
@@ -467,8 +471,10 @@ impl From<Selected> for sync::Selected {
 impl From<sync::Rules> for Rules {
     fn from(source: sync::Rules) -> Self {
         Self {
+            decrease_completions: source.decrease_completions,
             remove_completion: source.remove_completion,
             regress_status: source.regress_status,
+            start_repeats: source.start_repeats,
             clear_values: source.clear_values,
             overwrite_ratings: source.overwrite_ratings,
             create_entries: source.create_entries,
@@ -480,8 +486,10 @@ impl From<sync::Rules> for Rules {
 impl From<Rules> for sync::Rules {
     fn from(source: Rules) -> Self {
         Self {
+            decrease_completions: source.decrease_completions,
             remove_completion: source.remove_completion,
             regress_status: source.regress_status,
+            start_repeats: source.start_repeats,
             clear_values: source.clear_values,
             overwrite_ratings: source.overwrite_ratings,
             create_entries: source.create_entries,

@@ -56,6 +56,11 @@ impl Settlement {
 
     fn review(write: &ClaimedWrite, current: &Item, explanation: &str) -> Self {
         if write.document.derived_status
+            || write.document.repeat_sensitive()
+            || current
+                .state
+                .as_ref()
+                .is_some_and(|state| state.has_status(crate::models::catalog::Status::Repeating))
             || current.interpretation() != write.document.interpretation
             || !current.state.as_ref().is_some_and(|state| {
                 state.tracked != (write.document.operation == Operation::Create)
@@ -287,7 +292,9 @@ impl SyncService {
                 "The provider changed how it applies this update. Preview the policy again.",
             ));
         }
-        if matches_fields(&current, &write.document.fields) {
+        if matches_fields(&current, &write.document.fields)
+            && write.document.confirms_pass(&current)
+        {
             return Ok(Prepared::Settle(
                 Settlement::applied().observed(target, current, false),
             ));
@@ -324,13 +331,14 @@ impl SyncService {
         if create && (!capabilities.creatable || !write.rules.create_entries) {
             return Ok(blocked("Entry creation is not permitted"));
         }
+        let starting_repeat = write.document.starts_repeat();
         for value in &write.document.fields {
             if !capabilities.can_write(value) {
                 return Ok(blocked(
                     "The provider cannot write one of the selected fields",
                 ));
             }
-            if !allowed(&write.rules, current.state.as_ref(), value) {
+            if !allowed(&write.rules, current.state.as_ref(), value, starting_repeat) {
                 return Ok(blocked(
                     "A safeguard blocked this change after Trakkin checked the destination.",
                 ));
@@ -382,7 +390,8 @@ impl SyncService {
             let settlement = match outcome {
                 Some(WriteOutcome::Applied(item) | WriteOutcome::Unchanged(item))
                     if item.key == write.document.item_key
-                        && matches_fields(&item, &write.document.fields) =>
+                        && matches_fields(&item, &write.document.fields)
+                        && write.document.confirms_pass(&item) =>
                 {
                     let cached = self
                         .catalog
@@ -463,6 +472,13 @@ impl SyncService {
             if item.interpretation() == write.document.interpretation
                 && cached.same_interpretation(&item)
             {
+                if !write.document.confirms_pass(&item) {
+                    self.catalog.store.record(target, &item).await?;
+                    return Ok(Settlement::report(
+                        WriteStatus::Uncertain,
+                        "The provider did not confirm the expected repeat status, progress and completion count.",
+                    ));
+                }
                 let confirmed = write
                     .document
                     .fields

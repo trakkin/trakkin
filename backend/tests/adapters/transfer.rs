@@ -28,7 +28,7 @@ use trakkin::{
     models::{
         auth::OWNER_ID,
         catalog::{Field, ItemValue},
-        mappings::QueryMappings,
+        mappings::{QueryMappings, SaveMapping},
         providers::{ProviderFuture, ProviderLaunchResolver, ProviderLaunchTarget},
         schedule::Schedule,
         sync::ReviewDecision,
@@ -82,6 +82,7 @@ enum Case {
     Alias,
     Renumbered,
     Denied,
+    Repeating,
 }
 
 impl ListProvider {
@@ -217,6 +218,7 @@ impl Case {
     fn series(self) -> Series {
         let (title, year, episodes) = match self {
             Self::Gap | Self::Creation => ("The Last Meridian \u{b7} Part I", 2018, 12),
+            Self::Repeating => ("Signal at Dawn", 2004, 24),
             _ => ("The Last Meridian", 2018, 24),
         };
         Series {
@@ -283,10 +285,10 @@ async fn anilist(server: &MockServer, progress: Arc<AtomicU32>, case: Case) {
                 "id": 16021, "type": "ANIME", "status": "FINISHED",
                 "episodes": series.episodes, "seasonYear": series.year, "title": {"userPreferred": series.title}
             });
-            let status = if case == Case::Gap { "PAUSED" } else { "CURRENT" };
+            let status = match case { Case::Gap => "PAUSED", Case::Repeating => "REPEATING", _ => "CURRENT" };
             let mut entry = json!({
                 "id": 10, "userId": 20, "mediaId": 16021, "status": status,
-                "progress": progress.load(Ordering::SeqCst)
+                "progress": progress.load(Ordering::SeqCst), "repeat": 0
             });
             let data = match operation {
                 "ViewerIdentity" => json!({"Viewer": {"id": 20, "name": "Owner"}}),
@@ -318,7 +320,14 @@ async fn myanimelist(server: &MockServer, progress: Arc<AtomicU32>, case: Case) 
     ))
     .respond_with(move |request: &wiremock::Request| {
         let node = json!({"id":16021, "title":series.title, "status":"finished_airing", "num_episodes":series.episodes});
-        let entry = || json!({"status":"watching","num_episodes_watched":progress.load(Ordering::SeqCst)});
+        let entry = || {
+            let count = progress.load(Ordering::SeqCst);
+            if case == Case::Repeating {
+                json!({"status":"completed","num_episodes_watched":count,"num_times_rewatched":0,"is_rewatching":count!=series.episodes})
+            } else {
+                json!({"status":"watching","num_episodes_watched":count})
+            }
+        };
         let data = match (request.method.as_str(), request.url.path()) {
             ("GET", "/v2/users/@me") => json!({"id":20,"name":"Owner"}),
             ("GET", "/v2/users/@me/animelist") => json!({
@@ -330,8 +339,16 @@ async fn myanimelist(server: &MockServer, progress: Arc<AtomicU32>, case: Case) 
                 media
             }
             ("PUT", "/v2/anime/16021/my_list_status") => {
-                assert_eq!(request.body, b"num_watched_episodes=1");
-                assert_eq!(progress.swap(1, Ordering::SeqCst), 0);
+                if case == Case::Repeating {
+                    let params = url::form_urlencoded::parse(&request.body).into_owned().collect::<std::collections::BTreeMap<_,_>>();
+                    assert_eq!(params["num_watched_episodes"], "1");
+                    assert_eq!(params["status"], "completed");
+                    assert_eq!(params["is_rewatching"], "true");
+                    assert_eq!(progress.swap(1, Ordering::SeqCst), series.episodes);
+                } else {
+                    assert_eq!(request.body, b"num_watched_episodes=1");
+                    assert_eq!(progress.swap(1, Ordering::SeqCst), 0);
+                }
                 entry()
             }
             _ => return ResponseTemplate::new(400),
@@ -340,6 +357,123 @@ async fn myanimelist(server: &MockServer, progress: Arc<AtomicU32>, case: Case) 
     })
     .mount(server)
     .await;
+}
+
+#[tokio::test]
+#[ignore = "requires the cross-repository AniList and MyAnimeList fixtures"]
+async fn reviewed_repeat_starts_once_across_independent_catalogs() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = mappings::isolated_database(dir.path()).await;
+    let pool = db.pool();
+    let sessions = ProcessSessionRegistry::for_scope(pool.clone());
+    let user_id = OWNER_ID;
+    let input = MockServer::start().await;
+    let output = MockServer::start().await;
+    let episodes = Case::Repeating.series().episodes;
+    let progress = Arc::new(AtomicU32::new(episodes));
+    anilist(&input, Arc::new(AtomicU32::new(1)), Case::Repeating).await;
+    myanimelist(&output, progress.clone(), Case::Repeating).await;
+    let source = connect(
+        &pool,
+        dir.path(),
+        &sessions,
+        "dev.trakkin.anilist",
+        input.uri(),
+        "access_token",
+    )
+    .await;
+    let destination = connect(
+        &pool,
+        dir.path(),
+        &sessions,
+        "dev.trakkin.myanimelist",
+        output.uri(),
+        "access_token",
+    )
+    .await;
+    let gateway = Arc::new(ProcessGateway::new(sessions.clone()));
+    let service = sync::open(&db, &dir.path().join("mappings"), gateway).await;
+    let mappings = &service.preview.mappings;
+    let fingerprint = mappings.state().await.unwrap().fingerprint;
+    mappings.save(SaveMapping {
+        expected_fingerprint: fingerprint,
+        replaces: None,
+        record: format!("co.anilist://media/16021 <=> net.myanimelist://anime/16021\n\nco.anilist://media/16021 :: episode(episode=1..{episodes}) <=> net.myanimelist://anime/16021 :: episode(episode=1..{episodes})"),
+    }).await.unwrap();
+    sync::scan(&service.catalog, [source, destination]).await;
+    let request = PreviewRequest {
+        sources: vec![source],
+        destinations: vec![destination],
+        progress_counting: ProgressCounting::Contiguous,
+        rules: Rules {
+            start_repeats: true,
+            ..Default::default()
+        },
+        selections: vec![
+            Selected {
+                data: Selection::Progress,
+                resolver: Resolver::Union,
+            },
+            Selected {
+                data: Selection::Status,
+                resolver: Resolver::Precedence,
+            },
+        ],
+    };
+    let policy = service
+        .save_policy(
+            user_id,
+            None,
+            PolicyDraft {
+                name: "Repeat".into(),
+                enabled: true,
+                review: false,
+                schedule: Schedule::Manual,
+                request: request.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    let run = service
+        .start(user_id, policy.id, false)
+        .await
+        .unwrap()
+        .run
+        .id;
+    assert!(service.plan_next().await.unwrap());
+    let planned = service.store.run(user_id, run).await.unwrap();
+    assert_eq!(planned.run.status, RunStatus::AwaitingReview);
+    assert_eq!(planned.writes.len(), 1);
+    assert_eq!(planned.writes[0].document.fields.len(), 2);
+    assert!(!service.execute_next().await.unwrap());
+    assert_eq!(progress.load(Ordering::SeqCst), episodes);
+    service
+        .store
+        .review(
+            user_id,
+            run,
+            planned.run.review_token,
+            None,
+            ReviewDecision::Approve,
+        )
+        .await
+        .unwrap();
+    assert!(service.execute_next().await.unwrap());
+    assert_eq!(
+        service.store.run(user_id, run).await.unwrap().writes[0].status,
+        WriteStatus::Applied
+    );
+    assert_eq!(progress.load(Ordering::SeqCst), 1);
+    assert!(
+        service
+            .preview_request(user_id, &request)
+            .await
+            .unwrap()
+            .writes
+            .is_empty()
+    );
+    sessions.retire_all().await.unwrap();
+    db.shutdown().await.unwrap();
 }
 
 async fn transfer(case: Case, provider: ListProvider) {

@@ -54,8 +54,10 @@ pub struct Selected {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct Rules {
+    pub decrease_completions: bool,
     pub remove_completion: bool,
     pub regress_status: bool,
+    pub start_repeats: bool,
     pub clear_values: bool,
     pub overwrite_ratings: bool,
     pub create_entries: bool,
@@ -77,6 +79,7 @@ impl Selection {
             Self::Progress => &[Union, Precedence, Latest],
             Self::Rating => &[Precedence, Latest, Maximum, Unanimous],
             Self::Status => &[Precedence, Latest, Unanimous],
+            Self::Completions => &[Maximum, Precedence],
         }
     }
 }
@@ -117,13 +120,27 @@ pub(crate) fn validate_request(request: &PreviewRequest) -> Result<(), Applicati
     Ok(())
 }
 
-pub(crate) fn allowed(rules: &Rules, state: Option<&State>, next: &FieldValue) -> bool {
+pub(crate) fn allowed(
+    rules: &Rules,
+    state: Option<&State>,
+    next: &FieldValue,
+    starting_repeat: bool,
+) -> bool {
+    let reset = starting_repeat
+        && rules.start_repeats
+        && state.is_some_and(|s| {
+            s.tracked && s.has_status(Status::Completed) && s.completed_passes().is_some()
+        });
     let current = state
         .and_then(|state| state.value(&next.field))
         .and_then(Option::as_ref);
     match (&next.field, current, next.value.as_ref()) {
+        (Field::Status, _, Some(Value::Status(Status::Repeating))) => reset,
         (Field::Progress { .. }, Some(Value::Count(old)), Some(Value::Count(new))) if new < old => {
-            false
+            reset
+        }
+        (Field::Completions, Some(Value::Count(old)), Some(Value::Count(new))) if new < old => {
+            rules.decrease_completions
         }
         (Field::Rating | Field::Status, Some(_), None) => rules.clear_values,
         (_, _, None) => false,

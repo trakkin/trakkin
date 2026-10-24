@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::models::catalog::{Field, FieldValue, Item, ProgressCounter};
+use crate::models::catalog::{Field, FieldValue, Item, ItemValue, ProgressCounter, Status};
 
 // Bump this when the planner would choose different writes for the same libraries. Saved plans can
 // wait days for a review, and nobody should be approving a decision the planner no longer makes.
@@ -146,20 +146,62 @@ impl ProposedWrite {
         self.effects.before(item, &self.fields)
     }
 
+    pub(crate) fn starts_repeat(&self) -> bool {
+        self.fields.iter().any(|entry| {
+            entry.field == Field::Status
+                && entry.value == Some(ItemValue::Status(Status::Repeating))
+        }) && self
+            .fields
+            .iter()
+            .any(|entry| matches!(entry.field, Field::Progress { .. }))
+    }
+
+    pub(crate) fn repeat_sensitive(&self) -> bool {
+        self.starts_repeat()
+            || self.before.iter().any(|entry| {
+                entry.field == Field::Status
+                    && entry.value == Some(ItemValue::Status(Status::Repeating))
+            })
+    }
+
+    pub(crate) fn confirms_pass(&self, item: &Item) -> bool {
+        if !self.repeat_sensitive() {
+            return true;
+        }
+        let Some(state) = item.state.as_ref().filter(|state| state.tracked) else {
+            return false;
+        };
+        let progress = self.before.iter().filter_map(|value| {
+            matches!(value.field, Field::Progress { .. }).then_some(&value.field)
+        });
+        [&Field::Status, &Field::Completions]
+            .into_iter()
+            .chain(progress)
+            .all(|field| {
+                self.fields
+                    .iter()
+                    .chain(&self.before)
+                    .find(|value| &value.field == field)
+                    .is_some_and(|expected| state.value(field) == Some(&expected.value))
+            })
+    }
+
     pub fn affects(&self, channel: Selection) -> bool {
         self.effects.channels.contains(&channel)
     }
 
     pub(crate) fn needs_review(&self) -> bool {
-        self.effects.channels.iter().any(|effect| {
-            !self
-                .fields
-                .iter()
-                .any(|field| routes::channel(&field.field) == Some(*effect))
-        }) || self
-            .mutation
-            .as_ref()
-            .is_some_and(|m| !m.checks_revision || (!m.atomic && self.fields.len() > 1))
+        self.starts_repeat()
+            || self.effects.channels.iter().any(|effect| {
+                !self
+                    .fields
+                    .iter()
+                    .any(|field| routes::channel(&field.field) == Some(*effect))
+            })
+            || self
+                .mutation
+                .as_ref()
+                .is_some_and(|m| !m.checks_revision || (!m.atomic && self.fields.len() > 1))
     }
 }
 

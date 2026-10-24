@@ -24,6 +24,7 @@ pub(crate) enum Selection {
     Progress,
     Rating,
     Status,
+    Completions,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, ToSchema)]
@@ -262,6 +263,7 @@ impl From<catalog::Selection> for Selection {
             catalog::Selection::Progress => Self::Progress,
             catalog::Selection::Rating => Self::Rating,
             catalog::Selection::Status => Self::Status,
+            catalog::Selection::Completions => Self::Completions,
         }
     }
 }
@@ -272,6 +274,7 @@ impl From<Selection> for catalog::Selection {
             Selection::Progress => Self::Progress,
             Selection::Rating => Self::Rating,
             Selection::Status => Self::Status,
+            Selection::Completions => Self::Completions,
         }
     }
 }

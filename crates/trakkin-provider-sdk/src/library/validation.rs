@@ -305,7 +305,7 @@ fn field_value<'a>(
             return Err(data("invalid field reference"));
         }
         Field::NamedFlag(_) | Field::Completed(()) => |value| matches!(value, Value::Flag(_)),
-        Field::NamedCount(_) => |value| matches!(value, Value::Count(_)),
+        Field::NamedCount(_) | Field::Completions(()) => |value| matches!(value, Value::Count(_)),
         Field::Progress(axis) if !axis.is_empty() => |value| matches!(value, Value::Count(_)),
         Field::Progress(_) => return Err(data("empty progress axis")),
         Field::Status(()) => {
