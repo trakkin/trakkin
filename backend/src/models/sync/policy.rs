@@ -8,7 +8,7 @@ use super::{PreviewRequest, Selection};
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::{
-        catalog::{Field, FieldValue, ItemValue as Value, State},
+        catalog::{Field, FieldValue, ItemValue as Value, State, Status},
         schedule::Schedule,
     },
 };
@@ -41,6 +41,7 @@ pub enum Resolver {
     Union,
     Precedence,
     Latest,
+    Unanimous,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -53,7 +54,27 @@ pub struct Selected {
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct Rules {
     pub remove_completion: bool,
+    pub regress_status: bool,
     pub create_entries: bool,
+    pub derive_status: bool,
+}
+
+impl Selection {
+    pub(crate) fn operations(self, rules: &Rules) -> BTreeSet<Self> {
+        let mut operations = BTreeSet::from([self]);
+        if rules.create_entries || rules.derive_status && self == Self::Progress {
+            operations.insert(Self::Status);
+        }
+        operations
+    }
+
+    pub(crate) fn resolvers(self) -> &'static [Resolver] {
+        use Resolver::*;
+        match self {
+            Self::Progress => &[Union, Precedence, Latest],
+            Self::Status => &[Precedence, Latest, Unanimous],
+        }
+    }
 }
 
 pub(crate) fn selections() -> Vec<Selected> {
@@ -79,14 +100,14 @@ pub(crate) fn validate_request(request: &PreviewRequest) -> Result<(), Applicati
     }
     let mut seen = BTreeSet::new();
     if request.selections.is_empty()
-        || request
-            .selections
-            .iter()
-            .any(|selection| !seen.insert(selection.data))
+        || request.selections.iter().any(|selection| {
+            !seen.insert(selection.data)
+                || !selection.data.resolvers().contains(&selection.resolver)
+        })
     {
         return Err(ApplicationError::new(
             ApplicationErrorCode::InvalidRequest,
-            "invalid synchronization selection",
+            "invalid synchronization selection or resolver",
         ));
     }
     Ok(())
@@ -97,6 +118,11 @@ pub(crate) fn allowed(rules: &Rules, state: Option<&State>, next: &FieldValue) -
     match (&next.field, current, &next.value) {
         (Field::Progress { .. }, Some(Value::Count(old)), Value::Count(new)) if new < old => false,
         (Field::Completed, Some(Value::Flag(true)), Value::Flag(false)) => rules.remove_completion,
+        (_, Some(Value::Status(Status::Completed)), Value::Status(new))
+            if *new != Status::Completed =>
+        {
+            rules.regress_status
+        }
         _ => true,
     }
 }

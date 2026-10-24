@@ -1,7 +1,9 @@
+mod effects;
 pub(crate) mod policy;
 pub(crate) mod routes;
 
 pub use crate::models::catalog::Selection;
+pub use effects::WriteEffects;
 pub use policy::{Policy, PolicyDraft, Resolver, Rules, Selected};
 pub use routes::{policy_contract, validate_routes};
 pub(crate) use routes::{validate_counting, validate_support};
@@ -80,6 +82,7 @@ pub enum Operation {
 pub struct ProposedWrite {
     pub mutation: Option<crate::models::catalog::MutationContract>,
     pub interpretation: String,
+    pub derived_status: bool,
     pub references: BTreeSet<String>,
     pub destination: Uuid,
     pub item_key: String,
@@ -90,6 +93,7 @@ pub struct ProposedWrite {
     pub contributors: BTreeSet<Contributor>,
     pub before: Vec<FieldValue>,
     pub operation: Operation,
+    pub effects: WriteEffects,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, sqlx::FromRow)]
@@ -131,8 +135,22 @@ impl Contributor {
 }
 
 impl ProposedWrite {
+    pub(crate) fn guarded_values(&self, item: &Item) -> Vec<FieldValue> {
+        self.effects.before(item, &self.fields)
+    }
+
+    pub fn affects(&self, channel: Selection) -> bool {
+        self.effects.channels.contains(&channel)
+    }
+
     pub(crate) fn needs_review(&self) -> bool {
-        self.mutation
+        self.effects.channels.iter().any(|effect| {
+            !self
+                .fields
+                .iter()
+                .any(|field| routes::channel(&field.field) == Some(*effect))
+        }) || self
+            .mutation
             .as_ref()
             .is_some_and(|m| !m.checks_revision || (!m.atomic && self.fields.len() > 1))
     }

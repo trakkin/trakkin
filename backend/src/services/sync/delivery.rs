@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, time::Duration};
 
-use super::{ProposedWrite, SyncService, policy::allowed, same_values};
+use super::{ProposedWrite, SyncService, WriteEffects, policy::allowed, routes, same_values};
 use crate::{
     adapters::provider::library::{ItemResult, SourceTarget, Write, WriteOutcome},
     error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
@@ -55,7 +55,8 @@ impl Settlement {
     }
 
     fn review(write: &ClaimedWrite, current: &Item, explanation: &str) -> Self {
-        if current.interpretation() != write.document.interpretation
+        if write.document.derived_status
+            || current.interpretation() != write.document.interpretation
             || !current.state.as_ref().is_some_and(|state| {
                 state.tracked != (write.document.operation == Operation::Create)
             })
@@ -66,7 +67,7 @@ impl Settlement {
             );
         }
         let mut revised = Box::new(write.document.clone());
-        revised.before = current.observed(&revised.fields);
+        revised.before = revised.effects.before(current, &revised.fields);
         Self {
             status: WriteStatus::Review,
             explanation: Some(explanation.into()),
@@ -254,7 +255,7 @@ impl SyncService {
                 ));
             }
             if !same_values(
-                &cached.observed(&write.document.fields),
+                &write.document.guarded_values(&cached),
                 &write.document.before,
             ) {
                 return Ok(blocked(
@@ -271,7 +272,17 @@ impl SyncService {
         {
             return Ok(blocked("The provider requires a destination revision"));
         }
-        if profile.mutation != write.document.mutation {
+        let operations = write
+            .document
+            .fields
+            .iter()
+            .filter_map(|value| routes::channel(&value.field));
+        let effects = WriteEffects::new(
+            Some(profile),
+            operations,
+            write.document.operation == Operation::Create,
+        );
+        if effects != write.document.effects || profile.mutation != write.document.mutation {
             return Ok(blocked(
                 "The provider changed how it applies this update. Preview the policy again.",
             ));
@@ -282,7 +293,7 @@ impl SyncService {
             ));
         }
         if !same_values(
-            &current.observed(&write.document.fields),
+            &write.document.guarded_values(&current),
             &write.document.before,
         ) {
             self.catalog.store.record(target, &current).await?;
@@ -537,14 +548,25 @@ fn receipts(
 ) -> Vec<crate::storage::sync::EffectReceipt> {
     use crate::storage::sync::EffectReceipt;
     let applied = outcome.status == WriteStatus::Applied;
-    write
+    let mut effects = write
         .fields
         .iter()
         .map(|v| EffectReceipt {
-            field: v.field.clone(),
+            channel: routes::channel(&v.field).expect("only writable fields have receipts"),
+            field: Some(v.field.clone()),
             confirmed: applied || outcome.confirmed.contains(&v.field),
         })
-        .collect()
+        .collect::<Vec<_>>();
+    for &channel in &write.effects.channels {
+        if !effects.iter().any(|e| e.channel == channel) {
+            effects.push(EffectReceipt {
+                channel,
+                field: None,
+                confirmed: false,
+            });
+        }
+    }
+    effects
 }
 
 fn matches_fields(item: &Item, fields: &[FieldValue]) -> bool {

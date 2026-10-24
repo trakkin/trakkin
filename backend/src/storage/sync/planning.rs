@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     models::{
-        catalog::{Field, ItemValue},
+        catalog::{Field, ItemValue, Selection},
         sync::{Operation, Policy, ProposedWrite},
     },
     services::sync::{FindingKind, Findings, Preview},
@@ -340,6 +340,7 @@ INSERT INTO sync_runs (
 pub(super) fn review_impact(write: &ProposedWrite) -> Vec<&'static str> {
     [
         ("entry", write.operation == Operation::Create),
+        ("status", write.affects(Selection::Status)),
         (
             "completions",
             write.fields.iter().any(|field| {

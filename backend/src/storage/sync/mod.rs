@@ -115,6 +115,7 @@ pub struct ReviewImpact {
     pub pending: i64,
     #[doc = "Writes that would add a new library entry."]
     pub entries: i64,
+    pub status_changes: i64,
     pub completion_changes: i64,
 }
 
@@ -137,7 +138,8 @@ pub struct WriteDetail {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EffectReceipt {
-    pub field: crate::models::catalog::Field,
+    pub channel: crate::models::catalog::Selection,
+    pub field: Option<crate::models::catalog::Field>,
     pub confirmed: bool,
 }
 

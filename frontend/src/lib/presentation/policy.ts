@@ -22,11 +22,11 @@ export const selections = [
     title: "Progress",
     description: "Sync completed items or a total count, depending on what the destination tracks.",
   },
-] satisfies { kind: Selection; title: string; description: string }[];
+] satisfies { kind: Selection; title: string; description?: string }[];
 
 export const resolvers: Record<Selection, readonly Resolver[]> = policy.resolvers;
 
-export const strategies: Record<Resolver, { label: string; description: string }> = {
+export const strategies: Record<Resolver, { label: string; description?: string }> = {
   union: {
     label: "Combine progress",
     description: "Count each completed item once. If sources report totals for the same unit, use the highest total.",
@@ -39,6 +39,7 @@ export const strategies: Record<Resolver, { label: string; description: string }
     label: "Use the latest change",
     description: "Use the most recent change reported by a source. If times are missing or tied, use source order.",
   },
+  unanimous: { label: "Require agreement", description: "Only sync a value if all sources that report it agree." },
 };
 
 export function dataSafeguards(data: readonly Selection[], writableFields: readonly FieldProfile[]): DataSafeguards {

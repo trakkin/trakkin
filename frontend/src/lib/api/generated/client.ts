@@ -173,11 +173,22 @@ export interface AvailableProviderSnapshot {
 
 export type Field =
   | {
+      kind: "named_flag";
+      reference: string;
+    }
+  | {
+      kind: "named_count";
+      reference: string;
+    }
+  | {
       kind: "completed";
     }
   | {
       axis: string;
       kind: "progress";
+    }
+  | {
+      kind: "status";
     };
 
 export interface FieldProfile {
@@ -306,6 +317,17 @@ export interface ContinueAuthenticationRequest {
   values: AdapterSettingRequest[];
 }
 
+export type Status = (typeof Status)[keyof typeof Status];
+
+export const Status = {
+  planning: "planning",
+  active: "active",
+  paused: "paused",
+  dropped: "dropped",
+  completed: "completed",
+  repeating: "repeating",
+} as const;
+
 export type ItemValue =
   | {
       kind: "flag";
@@ -314,6 +336,10 @@ export type ItemValue =
   | {
       kind: "count";
       value: number;
+    }
+  | {
+      kind: "status";
+      value: Status;
     };
 
 export interface FieldValue {
@@ -354,9 +380,17 @@ export interface DeleteConnectionRequest {
   forget?: boolean;
 }
 
+export type Selection = (typeof Selection)[keyof typeof Selection];
+
+export const Selection = {
+  progress: "progress",
+  status: "status",
+} as const;
+
 export interface EffectReceipt {
+  channel: Selection;
   confirmed: boolean;
-  field: Field;
+  field?: Field | null;
 }
 
 export interface Extent {
@@ -647,14 +681,10 @@ export const ProgressCounting = {
 
 export interface Rules {
   createEntries?: boolean;
+  deriveStatus?: boolean;
+  regressStatus?: boolean;
   removeCompletion?: boolean;
 }
-
-export type Selection = (typeof Selection)[keyof typeof Selection];
-
-export const Selection = {
-  progress: "progress",
-} as const;
 
 export type Resolver = (typeof Resolver)[keyof typeof Resolver];
 
@@ -662,6 +692,7 @@ export const Resolver = {
   union: "union",
   precedence: "precedence",
   latest: "latest",
+  unanimous: "unanimous",
 } as const;
 
 export interface Selected {
@@ -704,7 +735,9 @@ export interface Policy {
 export interface ProposedWrite {
   before: FieldValue[];
   contributors: Contributor[];
+  derivedStatus: boolean;
   destination: string;
+  effects: Selection[];
   fields: FieldValue[];
   interpretation: string;
   itemKey: string;
@@ -720,12 +753,18 @@ export interface Preview {
   writes: ProposedWrite[];
 }
 
+export interface WriteEffect {
+  affects: Selection[];
+  description: string;
+}
+
 export interface Profile {
   capabilityProfiles: CapabilityProfile[];
   identityNamespaces?: string[];
   lookupNamespaces: string[];
   maximumWrites: number;
   mutation?: MutationContract | null;
+  writeEffects?: Partial<Record<"progress" | "status", WriteEffect>>;
 }
 
 export interface ProviderActivationResponse {
@@ -884,6 +923,7 @@ export interface ReviewImpact {
   completionChanges: number;
   entries: number;
   pending: number;
+  statusChanges: number;
 }
 
 export interface RollbackProviderRequest {

@@ -259,7 +259,10 @@ fn whole_equivalence_does_not_align_alternative_counters() {
         sources: vec![A],
         destinations: vec![B],
         progress_counting: ProgressCounting::Contiguous,
-        rules: Rules::default(),
+        rules: Rules {
+            derive_status: false,
+            ..Rules::default()
+        },
         selections: policy::selections(),
     };
     assert!(plan(&request, &items, [&identity]).writes.is_empty());

@@ -225,7 +225,10 @@ fn structural_addresses_preserve_combined_and_partial_coverage() {
         sources: vec![A],
         destinations: vec![B],
         progress_counting: ProgressCounting::Contiguous,
-        rules: Rules::default(),
+        rules: Rules {
+            derive_status: false,
+            ..Rules::default()
+        },
         selections: policy::selections(),
     };
     let item = |reference: &str, completed: bool| Item {
@@ -286,7 +289,8 @@ fn measured_progress_maps_exactly_before_rounding_to_destination_ticks() {
         }),
         ..Default::default()
     };
-    let request = decision_request();
+    let mut request = decision_request();
+    request.rules.derive_status = false;
     let rule =
         parse("source://1 :: share(share=1) @120 <=> reader://2 :: leaf(leaf=1..120)").unwrap();
     let mapping = evaluated(&rule.records()[0]);

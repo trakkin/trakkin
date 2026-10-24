@@ -21,7 +21,7 @@ use trakkin::{
         auth::OWNER_ID,
         catalog::{
             CapabilityProfile, ContentAddress, Field, FieldProfile, FieldValue, Item, ItemValue,
-            MutationContract, Profile, State,
+            Profile, State,
         },
         schedule::Schedule,
         sync::{AttemptAction, ReviewDecision},
@@ -141,18 +141,30 @@ impl Gateway for Fixture {
         Ok(Profile {
             identity_namespaces: ["example.tracker".into()].into(),
             maximum_writes: 2,
-            mutation: self.drift.lock().unwrap().then_some(MutationContract {
-                checks_revision: true,
-                atomic: true,
-                deduplicates_operations: false,
-            }),
+            write_effects: if *self.drift.lock().unwrap() {
+                BTreeMap::from([(
+                    Selection::Progress,
+                    trakkin::models::catalog::WriteEffect {
+                        affects: [Selection::Status].into(),
+                        description: String::new(),
+                    },
+                )])
+            } else {
+                BTreeMap::new()
+            },
             capability_profiles: vec![CapabilityProfile {
                 id: "anime".into(),
                 creatable: false,
-                fields: vec![FieldProfile {
-                    field: progress(),
-                    writable: true,
-                }],
+                fields: vec![
+                    FieldProfile {
+                        field: Field::Status,
+                        writable: true,
+                    },
+                    FieldProfile {
+                        field: progress(),
+                        writable: true,
+                    },
+                ],
             }],
             ..Default::default()
         })
@@ -1016,6 +1028,49 @@ async fn deselection_pauses_routes_and_keeps_possible_dispatches() {
 }
 
 #[tokio::test]
+async fn drift_before_preview_cannot_bypass_an_existing_status_writer() {
+    let harness = Harness::scanned().await;
+    let service = &harness.service;
+    let progress = harness.save(policy(true)).await;
+    let mut status = policy(true);
+    status.name = "Protect independent status writer".into();
+    status.request.selections = vec![Selected {
+        data: Selection::Status,
+        resolver: Resolver::Precedence,
+    }];
+    service.save_policy(OWNER_ID, None, status).await.unwrap();
+    *harness.gateway.drift.lock().unwrap() = true;
+    let queued = service.start(OWNER_ID, progress.id, false).await.unwrap();
+    assert!(service.plan_next().await.unwrap());
+    assert!(!service.execute_next().await.unwrap());
+    let result = service.store.run(OWNER_ID, queued.run.id).await.unwrap();
+    assert_eq!(result.impact.pending, 4);
+    assert_eq!(result.impact.status_changes, 4);
+    assert!(
+        service
+            .store
+            .review(
+                OWNER_ID,
+                queued.run.id,
+                result.run.review_token,
+                None,
+                ReviewDecision::Approve
+            )
+            .await
+            .is_err()
+    );
+    let blocked = service.store.run(OWNER_ID, queued.run.id).await.unwrap();
+    assert_eq!(blocked.writes.len(), 4);
+    assert!(
+        blocked
+            .writes
+            .iter()
+            .all(|write| write.status == WriteStatus::Blocked && write.attempts == 0)
+    );
+    assert!(harness.gateway.received_batches.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn review_impact_counts_unseen_pages_and_excludes_decided_writes() {
     let harness = Harness::scanned().await;
     let service = &harness.service;
@@ -1034,10 +1089,11 @@ async fn review_impact_counts_unseen_pages_and_excludes_decided_writes() {
         .unwrap();
     let mut example = plan.writes.pop().unwrap();
     example.fields.push(FieldValue {
-        field: Field::Completed,
-        value: ItemValue::Flag(false),
+        field: Field::Status,
+        value: ItemValue::Status(trakkin::models::catalog::Status::Paused),
         changed_at: None,
     });
+    example.effects.channels.insert(Selection::Status);
     plan.writes = (0..30)
         .map(|n| {
             let mut write = example.clone();
@@ -1050,7 +1106,7 @@ async fn review_impact_counts_unseen_pages_and_excludes_decided_writes() {
     assert!(first.next_write_cursor.is_some());
     assert!(first.writes.len() < 30);
     assert_eq!(first.impact.pending, 30);
-    assert_eq!(first.impact.completion_changes, 30);
+    assert_eq!(first.impact.status_changes, 30);
     let remaining = store
         .review(
             OWNER_ID,
@@ -1085,12 +1141,27 @@ async fn review_impact_counts_unseen_pages_and_excludes_decided_writes() {
         .await
         .unwrap();
     assert_eq!(done.impact.pending, 0);
-    assert_eq!(done.impact.completion_changes, 0);
+    assert_eq!(done.impact.status_changes, 0);
     assert!(harness.gateway.received_batches.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
-async fn a_changed_mutation_contract_prevents_delivery() {
+async fn expanded_effects_require_review_even_without_a_competing_policy() {
+    let harness = Harness::scanned().await;
+    let service = &harness.service;
+    let saved = harness.save(policy(true)).await;
+    *harness.gateway.drift.lock().unwrap() = true;
+    let queued = service.start(OWNER_ID, saved.id, false).await.unwrap();
+    assert!(service.plan_next().await.unwrap());
+    assert!(!service.execute_next().await.unwrap());
+    let result = service.store.run(OWNER_ID, queued.run.id).await.unwrap();
+    assert_eq!(result.impact.pending, 4);
+    assert_eq!(result.impact.status_changes, 4);
+    assert!(harness.gateway.received_batches.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn newly_declared_effect_prevents_delivery() {
     let harness = Harness::scanned().await;
     let service = &harness.service;
     let policy = harness.save(policy(false)).await;
@@ -1108,6 +1179,37 @@ async fn a_changed_mutation_contract_prevents_delivery() {
             .all(|w| w.status == WriteStatus::Blocked && w.attempts == 0)
     );
     assert!(harness.gateway.received_batches.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn partial_state_readback_keeps_individual_receipts_without_replaying() {
+    let harness = Harness::scanned().await;
+    let service = &harness.service;
+    let mut draft = policy(false);
+    draft.request.rules.derive_status = true;
+    let saved = harness.save(draft).await;
+    let run = harness.plan(&saved, false).await;
+    assert!(service.execute_next().await.unwrap());
+    let result = service.store.run(OWNER_ID, run).await.unwrap();
+    let write = result
+        .writes
+        .iter()
+        .find(|write| write.effect_receipts.iter().any(|r| r.confirmed))
+        .unwrap();
+    assert_eq!(write.status, WriteStatus::Uncertain);
+    assert_eq!(write.effect_receipts.len(), 2);
+    assert!(
+        write
+            .effect_receipts
+            .iter()
+            .all(|r| r.confirmed == (r.field == Some(progress())))
+    );
+    assert!(service.execute_next().await.unwrap());
+    assert!(!service.execute_next().await.unwrap());
+    let sent = harness.gateway.received_batches.lock().unwrap().concat();
+    let repeated = sent.iter().filter(|key| **key == write.document.item_key);
+    assert_eq!(repeated.count(), 1);
+    harness.database.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -1306,7 +1408,10 @@ fn policy(enabled: bool) -> PolicyDraft {
             sources: vec![SOURCE],
             destinations: vec![DESTINATION],
             progress_counting: ProgressCounting::Contiguous,
-            rules: Rules::default(),
+            rules: Rules {
+                derive_status: false,
+                ..Default::default()
+            },
             selections: vec![Selected {
                 data: Selection::Progress,
                 resolver: Resolver::Union,

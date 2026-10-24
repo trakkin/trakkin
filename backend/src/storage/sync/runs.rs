@@ -98,6 +98,8 @@ CROSS JOIN
             count(*) FILTER (WHERE reviewing) AS pending,
             count(*) FILTER (WHERE reviewing AND 'entry' = any(impact))
                 AS entries,
+            count(*) FILTER (WHERE reviewing AND 'status' = any(impact))
+                AS status_changes,
             count(*) FILTER (WHERE reviewing AND 'completions' = any(impact))
                 AS completion_changes
         FROM (

@@ -496,6 +496,7 @@ async fn transfer(case: Case, provider: ListProvider) {
         progress_counting: ProgressCounting::Contiguous,
         rules: Rules {
             create_entries: case == Case::Creation,
+            derive_status: case.gap(),
             ..Default::default()
         },
         selections: vec![Selected {

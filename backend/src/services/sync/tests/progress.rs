@@ -1,7 +1,9 @@
 use super::fixtures::{A, ANIME, B, TRACKER, decision_request, list_entry};
 use crate::{
     models::{
-        catalog::{ContentAddress, Extent, Field, FieldValue, Item, ItemValue as Value, State},
+        catalog::{
+            ContentAddress, Extent, Field, FieldValue, Item, ItemValue as Value, State, Status,
+        },
         sync::Operation,
     },
     services::sync::{
@@ -18,14 +20,15 @@ fn a_counter_is_one_measurement_not_an_unreported_tail() {
         (Resolver::Union, 9),
     ] {
         let mut request = decision_request();
+        request.rules.derive_status = false;
         request.selections = vec![Selected {
             data: Selection::Progress,
             resolver,
         }];
         let items = [
-            (A, list_entry(2)),
-            (B, list_entry(9)),
-            (TRACKER, list_entry(0)),
+            (A, list_entry(2, Status::Active)),
+            (B, list_entry(9, Status::Active)),
+            (TRACKER, list_entry(0, Status::Active)),
         ];
         let preview = plan(&request, &items, []);
         let write = &preview.writes[0];
@@ -52,7 +55,7 @@ fn a_counter_is_one_measurement_not_an_unreported_tail() {
 }
 
 #[test]
-fn gaps_stop_progress_and_counting_is_explicit() {
+fn gaps_never_create_or_change_status_and_counting_is_explicit() {
     for (positions, expected) in [
         (vec![2], [0, 2, 1]),
         (vec![2, 3, 5], [0, 5, 3]),
@@ -82,7 +85,7 @@ fn gaps_stop_progress_and_counting_is_explicit() {
                 )
             })
             .collect::<Vec<_>>();
-        items.push((TRACKER, list_entry(8)));
+        items.push((TRACKER, list_entry(8, Status::Paused)));
         let mut request = decision_request();
         let result = plan(&request, &items, []);
         assert!(result.writes.is_empty(), "{:?}", result.writes);
@@ -93,7 +96,7 @@ fn gaps_stop_progress_and_counting_is_explicit() {
                 .any(|(summary, _)| summary.kind == FindingKind::ProgressGap)
         );
         let target = &mut items.last_mut().unwrap().1;
-        *target = list_entry(0);
+        *target = list_entry(0, Status::Planning);
         target.state.as_mut().unwrap().tracked = false;
         for (mode, count) in [
             ProgressCounting::Contiguous,
@@ -122,6 +125,37 @@ fn gaps_stop_progress_and_counting_is_explicit() {
 }
 
 #[test]
+fn disagreement_and_equal_progress_cannot_supply_inferred_status() {
+    let mut request = decision_request();
+    request.selections.push(Selected {
+        data: Selection::Status,
+        resolver: Resolver::Unanimous,
+    });
+    let items = [
+        (A, list_entry(3, Status::Active)),
+        (B, list_entry(3, Status::Dropped)),
+        (TRACKER, list_entry(2, Status::Planning)),
+    ];
+    let preview = plan(&request, &items, []);
+    assert_eq!(preview.writes.len(), 1);
+    assert_eq!(preview.writes[0].fields.len(), 1);
+    assert_eq!(preview.writes[0].fields[0].value, Value::Count(3));
+    request.selections = policy::selections();
+    assert!(
+        plan(
+            &request,
+            &[
+                (A, list_entry(3, Status::Active)),
+                (TRACKER, list_entry(3, Status::Planning))
+            ],
+            []
+        )
+        .writes
+        .is_empty()
+    );
+}
+
+#[test]
 fn projected_progress_only_advances_compatible_counters_and_extents_do_not_prove_completion() {
     let counter = |count, bound: bool| Item {
         key: "42".into(),
@@ -141,6 +175,11 @@ fn projected_progress_only_advances_compatible_counters_and_extents_do_not_prove
                         axis: "position".into(),
                     },
                     value: Value::Count(count),
+                    changed_at: None,
+                },
+                FieldValue {
+                    field: Field::Status,
+                    value: Value::Status(Status::Active),
                     changed_at: None,
                 },
                 FieldValue {
@@ -174,7 +213,8 @@ fn projected_progress_only_advances_compatible_counters_and_extents_do_not_prove
     }
     let mut finished = counter(10, true);
     let state = finished.state.as_mut().unwrap();
-    state.fields[1].value = Value::Flag(true);
+    state.fields[1].value = Value::Status(Status::Completed);
+    state.fields[2].value = Value::Flag(true);
     let mut unbound = counter(2, false);
     unbound
         .state
@@ -182,7 +222,23 @@ fn projected_progress_only_advances_compatible_counters_and_extents_do_not_prove
         .unwrap()
         .fields
         .retain(|field| field.field != Field::Completed);
-    assert!(preview(finished, unbound).writes.is_empty());
+    let items = [(A, finished), (B, unbound)];
+    assert!(plan(&request, &items, []).writes.is_empty());
+    let explicit = plan(
+        &PreviewRequest {
+            selections: vec![Selected {
+                data: Selection::Status,
+                resolver: Resolver::Precedence,
+            }],
+            ..request
+        },
+        &items,
+        [],
+    );
+    assert_eq!(
+        explicit.writes[0].fields[0].value,
+        Value::Status(Status::Completed)
+    );
 }
 
 #[test]
@@ -207,7 +263,7 @@ fn inconsistent_aliases_never_promote_a_weaker_observation() {
         (A, episode("first", false)),
         (A, episode("alias", true)),
         (B, episode("second", true)),
-        (TRACKER, list_entry(0)),
+        (TRACKER, list_entry(0, Status::Planning)),
     ];
     for resolver in [Resolver::Latest, Resolver::Precedence, Resolver::Union] {
         let mut request = decision_request();
@@ -270,6 +326,7 @@ fn explicit_unwatched_units_win_by_precedence_or_comparable_time_but_not_union()
                 progress_counting: ProgressCounting::Contiguous,
                 rules: Rules {
                     remove_completion: true,
+                    derive_status: false,
                     ..Default::default()
                 },
                 selections: vec![Selected {

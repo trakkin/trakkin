@@ -26,6 +26,7 @@ test("previews proposed progress and approves the run explicitly", async ({ page
     impact: {
       pending: 9,
       entries: 2,
+      statusChanges: 2,
       completionChanges: 0,
     },
     run: {
@@ -52,7 +53,9 @@ test("previews proposed progress and approves the run explicitly", async ({ page
           itemKey: "42",
           references: ["example.tracker://media/42"],
           interpretation: "fixture",
+          derivedStatus: false,
           title: "Sparse show",
+          effects: ["progress"],
           progressCounters: [
             { reference: "example.tracker://media/42", field: "episode", axis: "episode", ticksPerUnit: 3 },
           ],
@@ -164,6 +167,7 @@ test("reviewing a later change keeps that page visible and refreshes the remaini
       title: "First title",
       references: [],
       interpretation: "fixture",
+      derivedStatus: false,
       fields: [{ field: { kind: "completed" }, value: { kind: "flag", value: true } }],
       before: [],
       contributors: [],

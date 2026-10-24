@@ -7,7 +7,7 @@ use uuid::Uuid;
 use super::{Error, RunTrigger, SyncStore};
 use crate::models::{
     catalog::Profile,
-    sync::{Policy, PolicyDraft, validate_routes},
+    sync::{Policy, PolicyDraft, Selection, validate_routes},
 };
 
 #[derive(FromRow)]
@@ -15,6 +15,8 @@ struct Library {
     id: Uuid,
     user_id: Uuid,
     catalog: String,
+    #[sqlx(json(nullable))]
+    profile: Option<Profile>,
 }
 
 impl SyncStore {
@@ -251,16 +253,22 @@ FROM sync_policies WHERE enabled",
         .collect::<Vec<_>>();
     let rows: Vec<Library> = sqlx::query_as(
         r#"
-SELECT s.id, c.user_id, s.catalog
+SELECT
+    s.id, c.user_id, u.profile, s.catalog
 FROM sync_catalogs s
+JOIN catalog_source_updates u ON u.source_id = s.id
 JOIN connections c ON c.id = s.connection_id
 WHERE s.removed_at IS NULL AND s.id = any($1)
-ORDER BY s.id FOR SHARE OF s, c
+ORDER BY s.id FOR SHARE OF u, s, c
 "#,
     )
     .bind(required)
     .fetch_all(&mut *tx)
     .await?;
+    let profiles = rows
+        .iter()
+        .filter_map(|row| row.profile.as_ref().map(|profile| (row.id, profile)))
+        .collect::<BTreeMap<_, _>>();
     let native = rows
         .iter()
         .map(|row| (row.id, (row.user_id, &row.catalog)))
@@ -320,11 +328,26 @@ ORDER BY s.id FOR SHARE OF s, c
         .iter()
         .map(|&index| &policies[index].draft)
         .chain(std::iter::once(draft));
+    let mut effects = BTreeMap::<_, BTreeMap<Selection, Vec<Selection>>>::new();
+    for (id, profile) in &profiles {
+        if let Some(key) = identity(*id) {
+            let known = effects.entry(key).or_default();
+            for (write, affected) in &profile.write_effects {
+                known.entry(*write).or_default().extend(&affected.affects);
+            }
+        }
+    }
+    const UNKNOWN: &[Selection] = &[Selection::Progress, Selection::Status];
     validate_routes(
         drafts
             .clone()
             .map(|policy| (&policy.request, policy.enabled)),
         identity,
+        |key, channel| {
+            effects.get(key).map_or(UNKNOWN, |effect| {
+                effect.get(&channel).map_or(&[], Vec::as_slice)
+            })
+        },
     )
     .map_err(|error| Error::Invalid(error.into()))?;
     crate::models::sync::validate_counting(drafts, identity).map_err(Error::Invalid)?;

@@ -3,17 +3,34 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{PreviewRequest, ProgressCounting, Resolver, Rules, Selection, policy};
+use super::{PreviewRequest, ProgressCounting, Rules, Selection, policy};
 use crate::models::catalog::{Field, Profile};
 
-pub(crate) fn compatible(input: &Field, output: &Field) -> bool {
-    input == output || matches!(output, Field::Progress { .. })
+pub(crate) fn channel(field: &Field) -> Option<Selection> {
+    Some(match field {
+        Field::Progress { .. } | Field::Completed => Selection::Progress,
+        Field::Status => Selection::Status,
+        Field::NamedCount { .. } | Field::NamedFlag { .. } => return None,
+    })
+}
+
+pub(crate) fn compatible(data: Selection, input: &Field, output: &Field) -> bool {
+    channel(output) == Some(data)
+        && (input == output
+            || matches!(
+                (input, output),
+                (
+                    Field::Completed | Field::Progress { .. },
+                    Field::Progress { .. }
+                )
+            ))
 }
 
 pub(crate) fn possible(
     sources: &[Uuid],
     profiles: &BTreeMap<Uuid, Profile>,
     destination: &Profile,
+    data: Selection,
 ) -> Option<bool> {
     if destination.maximum_writes == 0 {
         return Some(false);
@@ -34,7 +51,7 @@ pub(crate) fn possible(
                     .capability_profiles
                     .iter()
                     .flat_map(|profile| &profile.fields)
-                    .any(|input| compatible(&input.field, &out.field))
+                    .any(|input| compatible(data, &input.field, &out.field))
             })
         {
             return Some(true);
@@ -58,30 +75,36 @@ pub(crate) fn validate_support(
         return Err("Verify all source capabilities before enabling unattended writes".into());
     }
     for id in &draft.request.destinations {
-        match profiles
-            .get(id)
-            .and_then(|profile| possible(&draft.request.sources, profiles, profile))
-        {
-            Some(false) => {
-                return Err(format!(
-                    "Unsupported direction for {id}: a counter alone cannot establish individual completion"
-                ));
-            }
-            None if draft.enabled && !draft.review => {
-                return Err(
+        for selected in &draft.request.selections {
+            match profiles.get(id).and_then(|profile| {
+                possible(&draft.request.sources, profiles, profile, selected.data)
+            }) {
+                Some(false) => {
+                    return Err(format!(
+                        "Unsupported {:?} direction for {id}: {}",
+                        selected.data,
+                        if selected.data == Selection::Progress {
+                            "a counter alone cannot establish individual completion"
+                        } else {
+                            "no compatible input and writable field"
+                        }
+                    ));
+                }
+                None if draft.enabled && !draft.review => return Err(
                     "Verify source and destination capabilities before enabling unattended writes"
                         .into(),
-                );
+                ),
+                _ => {}
             }
-            _ => {}
         }
     }
     Ok(())
 }
 
-pub fn validate_routes<'a, Key: Copy + Ord>(
+pub fn validate_routes<'a, 'effects, Key: Copy + Ord>(
     policies: impl IntoIterator<Item = (&'a PreviewRequest, bool)>,
     native: impl Fn(Uuid) -> Option<Key>,
+    effects: impl Fn(Key, Selection) -> &'effects [Selection],
 ) -> Result<(), &'static str> {
     let mut destinations = BTreeSet::new();
     let mut edges = BTreeMap::<_, BTreeSet<_>>::new();
@@ -105,12 +128,25 @@ pub fn validate_routes<'a, Key: Copy + Ord>(
             continue;
         }
         for &destination in &receivers {
-            if !destinations.insert(destination) {
-                return Err("two enabled policies would write the same data to a catalog");
+            let mut written = BTreeSet::new();
+            for selected in &policy.selections {
+                let mut operations = selected.data.operations(&policy.rules);
+                for operation in operations.clone() {
+                    operations.extend(effects(destination, operation));
+                }
+                for &source in &sources {
+                    edges
+                        .entry((selected.data, source))
+                        .or_default()
+                        .extend(operations.iter().map(|&operation| (operation, destination)));
+                }
+                written.extend(operations);
             }
-        }
-        for &source in &sources {
-            edges.entry(source).or_default().extend(&receivers);
+            for operation in written {
+                if !destinations.insert((operation, destination)) {
+                    return Err("two enabled policies would write the same data to a catalog");
+                }
+            }
         }
     }
     validate_acyclic(&edges)
@@ -155,7 +191,12 @@ pub(crate) fn validate_counting<'a, K: Ord>(
     let mut consumed = BTreeSet::new();
     for draft in policies {
         let request = &draft.request;
-        if !draft.enabled {
+        if !draft.enabled
+            || !request
+                .selections
+                .iter()
+                .any(|s| s.data == Selection::Progress)
+        {
             continue;
         }
         if request.progress_counting != ProgressCounting::Contiguous {
@@ -177,18 +218,31 @@ pub fn policy_contract() -> Value {
         Field::Progress {
             axis: String::new(),
         },
+        Field::Status,
     ];
+    let selections = fields.iter().filter_map(channel).collect::<BTreeSet<_>>();
+    let resolvers = selections
+        .iter()
+        .map(|data| (*data, data.resolvers()))
+        .collect::<BTreeMap<_, _>>();
     let mut routes = Vec::new();
     for output in &fields {
         for input in &fields {
-            if compatible(input, output) {
-                routes.push(json!({"data":Selection::Progress,"read":json!(input)["kind"],"write":json!(output)["kind"]}));
+            if channel(output).is_some_and(|data| compatible(data, input, output)) {
+                routes.push(json!({"data":channel(output),"read":json!(input)["kind"],"write":json!(output)["kind"]}));
             }
         }
     }
+    let operations = |rules: Rules| {
+        selections
+            .iter()
+            .map(|data| (*data, data.operations(&rules)))
+            .collect::<BTreeMap<_, _>>()
+    };
     json!({
         "rules":Rules::default(), "selections":policy::selections(),
-        "progressCounting": ProgressCounting::default(), "routes":routes,
-        "resolvers":{"progress":[Resolver::Union, Resolver::Precedence, Resolver::Latest]}
+        "progressCounting": ProgressCounting::default(), "resolvers":resolvers, "routes":routes,
+        "onCreate":operations(Rules{create_entries:true, ..Rules::default()}),
+        "onDerive":operations(Rules{derive_status:true, ..Rules::default()})
     })
 }

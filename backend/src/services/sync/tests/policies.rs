@@ -1,11 +1,10 @@
 use super::fixtures::{A, B, TRACKER};
 use crate::{
-    models::{
-        catalog::Field,
-        schedule::Schedule,
-        sync::{PolicyDraft, routes},
+    models::{catalog::Field, schedule::Schedule, sync::PolicyDraft},
+    services::sync::{
+        PreviewRequest, ProgressCounting, Resolver, Rules, Selected, Selection, policy, routes,
+        validate_routes,
     },
-    services::sync::{PreviewRequest, ProgressCounting, Rules, policy, validate_routes},
 };
 
 #[test]
@@ -44,26 +43,52 @@ fn channel_contract_requires_evidence_in_the_selected_direction() {
         (&flag, &counter, true),
         (&counter, &counter, true),
         (&counter, &flag, false),
+        (&Field::Status, &Field::Status, true),
     ] {
-        assert_eq!(routes::compatible(input, output), expected);
+        assert_eq!(
+            routes::compatible(routes::channel(output).unwrap(), input, output),
+            expected
+        );
     }
 }
 
 #[test]
-fn policies_allow_chains_but_reject_cycles_and_aliases() {
-    let request = |source, destination| PreviewRequest {
+fn policies_allow_chains_but_reject_cycles_aliases_and_native_side_effect_feedback() {
+    let request = |source, destination, data| PreviewRequest {
         sources: vec![source],
         destinations: vec![destination],
         progress_counting: ProgressCounting::Contiguous,
         rules: Rules::default(),
-        selections: policy::selections(),
+        selections: vec![Selected {
+            data,
+            resolver: Resolver::Precedence,
+        }],
     };
-    let forward = request(A, B);
-    let chain = request(B, TRACKER);
-    assert!(validate_routes([(&forward, true), (&chain, true)], Some).is_ok());
-    let return_progress = request(B, A);
-    assert!(validate_routes([(&forward, true), (&return_progress, true)], Some).is_err());
-    let competing = request(TRACKER, B);
-    assert!(validate_routes([(&forward, true), (&competing, true)], Some).is_err());
-    assert!(validate_routes([(&forward, true)], |_| Some(A)).is_err());
+    let side_effects = |native, selection| match (native, selection) {
+        (B, Selection::Progress) => &[Selection::Status][..],
+        (A, Selection::Status) => &[Selection::Progress][..],
+        _ => &[],
+    };
+    let forward = request(A, B, Selection::Progress);
+    let chain = request(B, TRACKER, Selection::Progress);
+    assert!(validate_routes([(&forward, true), (&chain, true)], Some, side_effects).is_ok());
+    let return_progress = request(B, A, Selection::Progress);
+    assert!(
+        validate_routes(
+            [(&forward, true), (&return_progress, true)],
+            Some,
+            side_effects
+        )
+        .is_err()
+    );
+    let return_status = request(B, A, Selection::Status);
+    assert!(
+        validate_routes(
+            [(&forward, true), (&return_status, true)],
+            Some,
+            side_effects
+        )
+        .is_err()
+    );
+    assert!(validate_routes([(&forward, true)], |_| Some(A), side_effects).is_err());
 }

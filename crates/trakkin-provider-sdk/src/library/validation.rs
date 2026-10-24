@@ -41,6 +41,16 @@ pub(super) fn profile(profile: &Profile) -> Result<()> {
     {
         return Err(data("invalid provider limits"));
     }
+    let mut operations = HashSet::new();
+    let valid_channel = |value: i32| value != Channel::Unspecified as i32;
+    for effect in &profile.write_effects {
+        if !valid_channel(effect.write)
+            || !operations.insert(effect.write)
+            || effect.affects.iter().any(|value| !valid_channel(*value))
+        {
+            return Err(data("invalid or duplicate write effect"));
+        }
+    }
     for namespaces in [&profile.lookup_namespaces, &profile.identity_namespaces] {
         let mut seen = HashSet::new();
         if namespaces
@@ -62,6 +72,7 @@ pub(super) fn profile(profile: &Profile) -> Result<()> {
             if !fields.insert(key)
                 || field.writable && profile.maximum_writes == 0
                 || matches!(key,field::Kind::Progress(axis) if !valid_key(axis))
+                || matches!(key, field::Kind::NamedFlag(name) | field::Kind::NamedCount(name) if field.writable || !NativeRef::is_valid(name))
             {
                 return Err(data("invalid field capability"));
             }
@@ -139,6 +150,9 @@ pub(super) fn writes(writes: &[Write]) -> Result<Vec<String>> {
         for value in &write.fields {
             let key = field_value(&value.field, &value.value)
                 .map_err(|_| Failure::invalid("invalid write field value"))?;
+            if matches!(key, field::Kind::NamedFlag(_) | field::Kind::NamedCount(_)) {
+                return Err(Failure::invalid("named fields have no write semantics"));
+            }
             if !fields.insert(key) {
                 return Err(Failure::invalid("duplicate write field"));
             }
@@ -273,9 +287,16 @@ fn field_value<'a>(field: &'a Option<Field>, value: &Option<Value>) -> Result<&'
         .and_then(|field| field.kind.as_ref())
         .ok_or_else(|| data("missing field"))?;
     let accepts: fn(&value::Kind) -> bool = match field {
-        Field::Completed(()) => |value| matches!(value, Value::Flag(_)),
+        Field::NamedFlag(name) | Field::NamedCount(name) if !NativeRef::is_valid(name) => {
+            return Err(data("invalid field reference"));
+        }
+        Field::NamedFlag(_) | Field::Completed(()) => |value| matches!(value, Value::Flag(_)),
+        Field::NamedCount(_) => |value| matches!(value, Value::Count(_)),
         Field::Progress(axis) if !axis.is_empty() => |value| matches!(value, Value::Count(_)),
         Field::Progress(_) => return Err(data("empty progress axis")),
+        Field::Status(()) => {
+            |value| matches!(value, Value::Status(status) if *status != Status::Unspecified as i32)
+        }
     };
     if !value
         .as_ref()
@@ -391,6 +412,31 @@ mod tests {
         };
         counter.ticks_per_unit = 0;
         assert!(item(&entry).is_err());
+    }
+
+    #[test]
+    fn game_observations_are_typed_but_cannot_be_written() {
+        let field = field::Kind::NamedCount("games.example://stats/achievements".into());
+        let mut entry = book("adventure");
+        entry.state = Some(State {
+            tracked: true,
+            fields: vec![Observation::new(field.clone(), value::Kind::Count(8))],
+            ..Default::default()
+        });
+        item(&entry).unwrap();
+        entry.state.as_mut().unwrap().fields[0] =
+            Observation::new(field.clone(), value::Kind::Flag(true));
+        assert!(item(&entry).is_err());
+        assert!(
+            writes(&[Write {
+                operation: Operation::Update as i32,
+                item: entry.key,
+                operation_id: "1".into(),
+                fields: vec![FieldValue::new(field, value::Kind::Count(4))],
+                ..Default::default()
+            }])
+            .is_err()
+        );
     }
 
     #[test]

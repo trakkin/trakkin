@@ -25,6 +25,7 @@ pub struct SourceTarget {
 pub enum Selection {
     #[default]
     Progress,
+    Status,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -96,10 +97,15 @@ pub struct FieldValue {
     Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize, utoipa::ToSchema,
 )]
 #[serde(tag = "kind", rename_all = "snake_case")]
-#[schema(description = "Identifies a tracking field. `progress` includes its axis.")]
+#[schema(
+    description = "Identifies a tracking field. `progress` includes its axis. `named_flag` and `named_count` are read-only fields identified by a namespaced reference."
+)]
 pub enum Field {
+    NamedFlag { reference: String },
+    NamedCount { reference: String },
     Completed,
     Progress { axis: String },
+    Status,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
@@ -107,6 +113,18 @@ pub enum Field {
 pub enum ItemValue {
     Flag(bool),
     Count(u32),
+    Status(Status),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Planning,
+    Active,
+    Paused,
+    Dropped,
+    Completed,
+    Repeating,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -118,6 +136,15 @@ pub struct Profile {
     pub identity_namespaces: BTreeSet<String>,
     pub maximum_writes: u32,
     pub mutation: Option<MutationContract>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub write_effects: BTreeMap<Selection, WriteEffect>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteEffect {
+    pub affects: BTreeSet<Selection>,
+    pub description: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -238,15 +265,6 @@ impl Item {
             .collect()
     }
 
-    pub(crate) fn observed(&self, fields: &[FieldValue]) -> Vec<FieldValue> {
-        self.state
-            .iter()
-            .flat_map(|state| &state.fields)
-            .filter(|value| fields.iter().any(|other| other.field == value.field))
-            .cloned()
-            .collect()
-    }
-
     pub fn counters(&self) -> impl Iterator<Item = &ProgressCounter> {
         Self::counters_in(&self.addresses)
     }
@@ -325,7 +343,10 @@ impl CapabilityProfile {
     }
 
     pub(crate) fn can_write(&self, value: &FieldValue) -> bool {
-        self.field(&value.field).is_some_and(|field| field.writable)
+        !matches!(
+            value.field,
+            Field::NamedFlag { .. } | Field::NamedCount { .. }
+        ) && self.field(&value.field).is_some_and(|field| field.writable)
     }
 }
 
@@ -364,6 +385,9 @@ impl Profile {
         for capabilities in &mut profile.capability_profiles {
             capabilities.fields.sort_by(|a, b| a.field.cmp(&b.field));
         }
+        for effect in profile.write_effects.values_mut() {
+            effect.description.clear();
+        }
         serde_json::to_string(&profile).expect("profile serializes")
     }
 
@@ -375,6 +399,33 @@ impl Profile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn write_effect_descriptions_do_not_change_sync_semantics() {
+        let mut profile = Profile::default();
+        profile.write_effects.insert(
+            Selection::Status,
+            WriteEffect {
+                affects: [Selection::Progress].into(),
+                description: "updates progress".into(),
+            },
+        );
+        let fingerprint = profile.fingerprint();
+        profile
+            .write_effects
+            .get_mut(&Selection::Status)
+            .unwrap()
+            .description
+            .clear();
+        assert_eq!(fingerprint, profile.fingerprint());
+        profile
+            .write_effects
+            .get_mut(&Selection::Status)
+            .unwrap()
+            .affects
+            .clear();
+        assert_ne!(fingerprint, profile.fingerprint());
+    }
 
     #[test]
     fn lookup_support_does_not_turn_an_external_identifier_into_an_alias() {

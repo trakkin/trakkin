@@ -51,7 +51,7 @@ FOR UPDATE OF i
     writes.retain(|row| {
         let write = &row.document;
         write.interpretation == row.item.interpretation()
-            && same_values(&row.item.observed(&write.fields), &write.before)
+            && same_values(&write.guarded_values(&row.item), &write.before)
     });
     Ok(writes)
 }

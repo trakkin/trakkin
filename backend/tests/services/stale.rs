@@ -415,3 +415,34 @@ WHERE id = $1
         }
     }
 }
+
+#[tokio::test]
+async fn a_progress_advance_observed_before_dispatch_revokes_derived_status() {
+    let harness = Harness::start().await;
+    harness.scan().await;
+    let service = &harness.service;
+    let mut draft = policy(true);
+    draft.request.rules.derive_status = true;
+    let policy = harness.save(draft).await;
+    let run = harness.plan(&policy, false).await;
+    let planned = service.store.run(OWNER_ID, run).await.unwrap();
+    for write in planned.writes {
+        assert_eq!(write.document.fields.len(), 2);
+        harness
+            .gateway
+            .progress
+            .lock()
+            .unwrap()
+            .insert(write.document.item_key, 5);
+    }
+    while service.execute_next().await.unwrap() {}
+    let result = service.store.run(OWNER_ID, run).await.unwrap();
+    assert!(
+        result
+            .writes
+            .iter()
+            .all(|write| write.status == WriteStatus::Blocked),
+        "obsolete status inference remained approvable"
+    );
+    assert!(harness.gateway.received_batches.lock().unwrap().is_empty());
+}

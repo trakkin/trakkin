@@ -2,7 +2,7 @@
 import type { WriteDetail } from "$/lib/api/generated/client";
 import type { SourceDirectoryEntry } from "$/lib/api/source-directory";
 import MappingReferences from "$/lib/components/mappings/MappingReferences.svelte";
-import { formatInstant } from "$/lib/presentation/format";
+import { formatInstant, sentenceLabel } from "$/lib/presentation/format";
 import { fieldLabel, valueLabel } from "$/lib/presentation/synchronization";
 import { Disclosure } from "@trakkin/svelte";
 
@@ -55,7 +55,9 @@ const document = $derived(write.document);
     {/if}
     {#each write.effectReceipts ?? [] as receipt}
       <p>
-        {fieldLabel(receipt.field)}: {receipt.confirmed ? "Confirmed" : "Not confirmed"}
+        {receipt.field ? fieldLabel(receipt.field) : sentenceLabel(receipt.channel)}: {receipt.confirmed
+          ? "Confirmed"
+          : "Not confirmed"}
       </p>
     {/each}
   </div>

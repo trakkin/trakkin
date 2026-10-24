@@ -57,33 +57,35 @@ export const findingLabels: Record<FindingKind, string> = {
 export const isSimpleReference = (value: string) => /^[a-z\d][a-z\d._-]*:\/\/[\w./~%+-]+$/i.test(value);
 
 export function fieldLabel(field: Field): string {
+  if ("reference" in field) return field.reference;
   if (field.kind === "progress") return `${sentenceLabel(field.axis)} progress`;
   return sentenceLabel(field.kind);
 }
 
 export function valueLabel(value?: ItemValue, counter?: ProgressCounter | null): string {
   if (!value) return "Unknown";
-  if (value.kind === "flag") return value.value ? "Yes" : "No";
-  if (counter)
+  if (counter && value.kind === "count")
     return `${formatProgress(value.value, counter.ticksPerUnit)} ${counter.axis} (${countLabel(value.value, "tick")})`;
+  if (value.kind === "flag") return value.value ? "Yes" : "No";
   return String(value.value);
 }
 
 export function writeChanges(write: ProposedWrite) {
-  const previous = new Map(write.before.map(({ field, value }) => [fieldKey(field), value]));
+  const previous = new Map(write.before.map((field) => [fieldKey(field.field), field]));
   const counters = new Map(write.progressCounters?.map((counter) => [counter.field, counter]));
-  return write.fields.map(({ field, value }) => {
-    const key = fieldKey(field);
-    const counter = field.kind === "progress" ? counters.get(field.axis) : undefined;
+  return write.fields.map((after) => {
+    const before = previous.get(fieldKey(after.field));
+    const counter = after.field.kind === "progress" ? counters.get(after.field.axis) : undefined;
     return {
-      key,
-      label: fieldLabel(field),
-      before: valueLabel(previous.get(key), counter),
-      after: valueLabel(value, counter),
+      key: fieldKey(after.field),
+      label: fieldLabel(after.field),
+      before: valueLabel(before?.value, counter),
+      after: valueLabel(after.value, counter),
     };
   });
 }
 
 export function fieldKey(field: Field): string {
+  if ("reference" in field) return `${field.kind}:${field.reference}`;
   return field.kind === "progress" ? `${field.kind}:${field.axis}` : field.kind;
 }

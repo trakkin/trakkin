@@ -86,6 +86,8 @@ pub(crate) enum AttemptAction {
 pub(crate) struct ProposedWrite {
     pub mutation: Option<MutationContract>,
     pub interpretation: String,
+    #[doc = "The proposed status was inferred from progress."]
+    pub derived_status: bool,
     pub references: BTreeSet<String>,
     #[doc = "ID of the library to update."]
     pub destination: Uuid,
@@ -101,6 +103,8 @@ pub(crate) struct ProposedWrite {
     #[doc = "Observed values that must still match when the write is approved."]
     pub before: Vec<FieldValue>,
     pub operation: sync::Operation,
+    #[doc = "All channels the provider may change, including side effects."]
+    pub effects: BTreeSet<Selection>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -139,12 +143,13 @@ pub(crate) struct Policy {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[schema(
-    description = "`precedence` follows source order. `latest` compares provider change times. `union` combines progress coverage."
+    description = "`precedence` follows source order. `latest` compares provider change times. `union` combines progress coverage. Statuses also support `unanimous`."
 )]
 pub(crate) enum Resolver {
     Union,
     Precedence,
     Latest,
+    Unanimous,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, ToSchema)]
@@ -164,8 +169,12 @@ pub(crate) struct Selected {
 pub(crate) struct Rules {
     #[doc = "Allow clearing a completed flag."]
     pub remove_completion: bool,
+    #[doc = "Allow changing a completed status to another status."]
+    pub regress_status: bool,
     #[doc = "Allow adding a matched item to the destination library."]
     pub create_entries: bool,
+    #[doc = "Infer a tracking status from progress."]
+    pub derive_status: bool,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize, ToSchema)]
@@ -219,7 +228,7 @@ pub(crate) struct WriteDetail {
     pub id: Uuid,
 
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    #[doc = "What Trakkin has confirmed for each field of the write."]
+    #[doc = "What Trakkin has confirmed for each effect of the write."]
     pub effect_receipts: Vec<EffectReceipt>,
     #[doc = "Use the current attempt number to resolve an uncertain outcome."]
     pub attempts: i32,
@@ -235,10 +244,11 @@ pub(crate) struct WriteDetail {
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 #[schema(
-    description = "Whether one field change was confirmed. Other fields of the same write can still be unknown."
+    description = "Whether one field change was confirmed. Other effects of the same write can still be unknown."
 )]
 pub(crate) struct EffectReceipt {
-    pub field: Field,
+    pub channel: Selection,
+    pub field: Option<Field>,
     pub confirmed: bool,
 }
 
@@ -333,6 +343,7 @@ impl From<sync::ProposedWrite> for ProposedWrite {
         Self {
             mutation: source.mutation.map(Into::into),
             interpretation: source.interpretation,
+            derived_status: source.derived_status,
             references: source.references,
             destination: source.destination,
             item_key: source.item_key,
@@ -346,6 +357,12 @@ impl From<sync::ProposedWrite> for ProposedWrite {
             contributors: source.contributors.into_iter().map(Into::into).collect(),
             before: source.before.into_iter().map(Into::into).collect(),
             operation: source.operation,
+            effects: source
+                .effects
+                .channels
+                .into_iter()
+                .map(Into::into)
+                .collect(),
         }
     }
 }
@@ -401,6 +418,7 @@ impl From<sync::Resolver> for Resolver {
             sync::Resolver::Union => Self::Union,
             sync::Resolver::Precedence => Self::Precedence,
             sync::Resolver::Latest => Self::Latest,
+            sync::Resolver::Unanimous => Self::Unanimous,
         }
     }
 }
@@ -411,6 +429,7 @@ impl From<Resolver> for sync::Resolver {
             Resolver::Union => Self::Union,
             Resolver::Precedence => Self::Precedence,
             Resolver::Latest => Self::Latest,
+            Resolver::Unanimous => Self::Unanimous,
         }
     }
 }
@@ -437,7 +456,9 @@ impl From<sync::Rules> for Rules {
     fn from(source: sync::Rules) -> Self {
         Self {
             remove_completion: source.remove_completion,
+            regress_status: source.regress_status,
             create_entries: source.create_entries,
+            derive_status: source.derive_status,
         }
     }
 }
@@ -446,7 +467,9 @@ impl From<Rules> for sync::Rules {
     fn from(source: Rules) -> Self {
         Self {
             remove_completion: source.remove_completion,
+            regress_status: source.regress_status,
             create_entries: source.create_entries,
+            derive_status: source.derive_status,
         }
     }
 }
@@ -510,6 +533,7 @@ impl From<runs::WriteDetail> for WriteDetail {
 impl From<runs::EffectReceipt> for EffectReceipt {
     fn from(source: runs::EffectReceipt) -> Self {
         Self {
+            channel: source.channel.into(),
             field: source.field,
             confirmed: source.confirmed,
         }

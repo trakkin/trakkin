@@ -496,6 +496,7 @@ fn request(progress_counting: ProgressCounting) -> PreviewRequest {
         progress_counting,
         rules: Rules {
             create_entries: true,
+            derive_status: false,
             ..Rules::default()
         },
         selections: vec![Selected {

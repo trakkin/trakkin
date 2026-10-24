@@ -174,6 +174,29 @@ impl Gateway for ProcessGateway {
     async fn describe(&self, target: &SourceTarget) -> Result<Profile, Error> {
         let (_access, mut client) = self.admit(target).await?;
         let profile = client.describe(key(target), request_id()?).await?;
+        let mut unsupported = std::collections::BTreeSet::new();
+        let mut write_effects = BTreeMap::new();
+        for effect in profile.write_effects {
+            let Some(write) = channel(effect.write) else {
+                continue;
+            };
+            let Some(affects) = effect
+                .affects
+                .into_iter()
+                .map(channel)
+                .collect::<Option<_>>()
+            else {
+                unsupported.insert(write);
+                continue;
+            };
+            write_effects.insert(
+                write,
+                WriteEffect {
+                    affects,
+                    description: effect.description,
+                },
+            );
+        }
         Ok(Profile {
             capability_profiles: profile
                 .capability_profiles
@@ -181,14 +204,18 @@ impl Gateway for ProcessGateway {
                 .map(|capabilities| {
                     Ok(CapabilityProfile {
                         id: capabilities.id,
-                        creatable: capabilities.creatable,
+                        creatable: capabilities.creatable
+                            && !unsupported.contains(&Selection::Status),
                         fields: capabilities
                             .fields
                             .into_iter()
                             .map(|value| {
+                                let field = field(value.field)?;
+                                let supported = !crate::models::sync::routes::channel(&field)
+                                    .is_some_and(|op| unsupported.contains(&op));
                                 Ok(FieldProfile {
-                                    field: field(value.field)?,
-                                    writable: value.writable,
+                                    field,
+                                    writable: supported && value.writable,
                                 })
                             })
                             .collect::<Result<_, Error>>()?,
@@ -205,6 +232,7 @@ impl Gateway for ProcessGateway {
                     atomic: contract.atomic,
                     deduplicates_operations: contract.deduplicates_operations,
                 }),
+            write_effects,
         })
     }
 
@@ -244,17 +272,23 @@ impl Gateway for ProcessGateway {
     ) -> Result<BTreeMap<String, WriteOutcome>, Error> {
         let writes = writes
             .into_iter()
-            .map(|write| wire::Write {
-                operation_id: write.operation_id.as_bytes().to_vec(),
-                item: write.item,
-                fields: write.fields.into_iter().map(encode_field_value).collect(),
-                operation: match write.operation {
-                    Operation::Create => wire::Operation::Create,
-                    Operation::Update => wire::Operation::Update,
-                } as i32,
-                expected_revision: write.expected_revision,
+            .map(|write| {
+                Ok(wire::Write {
+                    operation_id: write.operation_id.as_bytes().to_vec(),
+                    item: write.item,
+                    fields: write
+                        .fields
+                        .into_iter()
+                        .map(encode_field_value)
+                        .collect::<Result<_, _>>()?,
+                    operation: match write.operation {
+                        Operation::Create => wire::Operation::Create,
+                        Operation::Update => wire::Operation::Update,
+                    } as i32,
+                    expected_revision: write.expected_revision,
+                })
             })
-            .collect();
+            .collect::<Result<Vec<_>, Error>>()?;
         let (_access, mut client) = self.admit(target).await?;
         let batch = client.write(key(target), request_id()?, writes).await?;
         batch
@@ -280,6 +314,14 @@ impl Gateway for ProcessGateway {
             })
             .collect()
     }
+}
+
+fn channel(channel: i32) -> Option<Selection> {
+    Some(match wire::Channel::try_from(channel) {
+        Ok(wire::Channel::Progress) => Selection::Progress,
+        Ok(wire::Channel::Status) => Selection::Status,
+        _ => return None,
+    })
 }
 
 fn key(target: &SourceTarget) -> wire::Key {
@@ -365,6 +407,7 @@ fn state(state: wire::State) -> Result<State, Error> {
         fields: state
             .fields
             .into_iter()
+            .filter(|value| !matches!(value.value.as_ref().and_then(|v| v.kind.as_ref()), Some(wire::value::Kind::Status(status)) if wire::Status::try_from(*status).is_err()))
             .map(|value| {
                 Ok(FieldValue {
                     field: field(value.field)?,
@@ -381,6 +424,9 @@ fn field(field: Option<wire::Field>) -> Result<Field, Error> {
     match field.and_then(|field| field.kind) {
         Some(Kind::Completed(())) => Ok(Field::Completed),
         Some(Kind::Progress(axis)) => Ok(Field::Progress { axis }),
+        Some(Kind::Status(())) => Ok(Field::Status),
+        Some(Kind::NamedCount(reference)) => Ok(Field::NamedCount { reference }),
+        Some(Kind::NamedFlag(reference)) => Ok(Field::NamedFlag { reference }),
         None => Err(Error::Invalid("missing field")),
     }
 }
@@ -390,6 +436,15 @@ fn decode_value(value: Option<wire::Value>) -> Result<Value, Error> {
     match value.and_then(|value| value.kind) {
         Some(Kind::Flag(value)) => Ok(Value::Flag(value)),
         Some(Kind::Count(value)) => Ok(Value::Count(value)),
+        Some(Kind::Status(value)) => Ok(Value::Status(match wire::Status::try_from(value) {
+            Ok(wire::Status::Planning) => Status::Planning,
+            Ok(wire::Status::Active) => Status::Active,
+            Ok(wire::Status::Paused) => Status::Paused,
+            Ok(wire::Status::Dropped) => Status::Dropped,
+            Ok(wire::Status::Completed) => Status::Completed,
+            Ok(wire::Status::Repeating) => Status::Repeating,
+            _ => return Err(Error::Invalid("unknown status")),
+        })),
         None => Err(Error::Invalid("missing value")),
     }
 }
@@ -405,18 +460,22 @@ fn milliseconds(timestamp: trakkin_provider_sdk::Timestamp) -> Result<i64, Error
         .ok_or(Error::Invalid("timestamp out of bounds"))
 }
 
-fn encode_field_value(value: FieldValue) -> wire::FieldValue {
+fn encode_field_value(value: FieldValue) -> Result<wire::FieldValue, Error> {
     use wire::field::Kind;
     let field = match value.field {
         Field::Completed => Kind::Completed(()),
         Field::Progress { axis } => Kind::Progress(axis),
+        Field::Status => Kind::Status(()),
+        Field::NamedCount { .. } | Field::NamedFlag { .. } => {
+            return Err(Error::Invalid("named fields are read-only"));
+        }
     };
-    wire::FieldValue {
+    Ok(wire::FieldValue {
         field: Some(wire::Field::new(field)),
         value: Some(wire::Value {
             kind: Some(encode_value(value.value)),
         }),
-    }
+    })
 }
 
 fn encode_value(value: Value) -> wire::value::Kind {
@@ -424,5 +483,13 @@ fn encode_value(value: Value) -> wire::value::Kind {
     match value {
         Value::Flag(value) => Kind::Flag(value),
         Value::Count(value) => Kind::Count(value),
+        Value::Status(value) => Kind::Status(match value {
+            Status::Planning => wire::Status::Planning,
+            Status::Active => wire::Status::Active,
+            Status::Paused => wire::Status::Paused,
+            Status::Dropped => wire::Status::Dropped,
+            Status::Completed => wire::Status::Completed,
+            Status::Repeating => wire::Status::Repeating,
+        } as i32),
     }
 }

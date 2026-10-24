@@ -2,7 +2,7 @@ use trakkin_mappings_language::{EvaluationBudget, Meaning, Record, evaluate};
 use uuid::Uuid;
 
 use crate::{
-    models::catalog::{ContentAddress, Field, FieldValue, Item, ItemValue as Value, State},
+    models::catalog::{ContentAddress, Field, FieldValue, Item, ItemValue as Value, State, Status},
     services::sync::{PreviewRequest, ProgressCounting, Rules, policy},
 };
 
@@ -22,13 +22,14 @@ pub(super) fn decision_request() -> PreviewRequest {
         progress_counting: ProgressCounting::Contiguous,
         rules: Rules {
             create_entries: true,
+            derive_status: true,
             ..Default::default()
         },
         selections: policy::selections(),
     }
 }
 
-pub(super) fn list_entry(count: u32) -> Item {
+pub(super) fn list_entry(count: u32, status: Status) -> Item {
     Item {
         key: "media".into(),
         addresses: vec![
@@ -38,13 +39,20 @@ pub(super) fn list_entry(count: u32) -> Item {
         state: Some(State {
             tracked: true,
             revision: None,
-            fields: vec![FieldValue {
-                field: Field::Progress {
-                    axis: "episode".into(),
+            fields: vec![
+                FieldValue {
+                    field: Field::Progress {
+                        axis: "episode".into(),
+                    },
+                    value: Value::Count(count),
+                    changed_at: None,
                 },
-                value: Value::Count(count),
-                changed_at: None,
-            }],
+                FieldValue {
+                    field: Field::Status,
+                    value: Value::Status(status),
+                    changed_at: None,
+                },
+            ],
         }),
         ..Default::default()
     }

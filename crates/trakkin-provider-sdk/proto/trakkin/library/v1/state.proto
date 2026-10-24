@@ -9,13 +9,27 @@ message Field {
   oneof kind {
     google.protobuf.Empty completed = 1;
     string progress = 2;
+    google.protobuf.Empty status = 3;
+    string named_flag = 4;
+    string named_count = 5;
   }
+}
+
+enum Status {
+  STATUS_UNSPECIFIED = 0;
+  STATUS_PLANNING = 1;
+  STATUS_ACTIVE = 2;
+  STATUS_PAUSED = 3;
+  STATUS_DROPPED = 4;
+  STATUS_COMPLETED = 5;
+  STATUS_REPEATING = 6;
 }
 
 message Value {
   oneof kind {
     bool flag = 1;
     uint32 count = 2;
+    Status status = 3;
   }
 }
 

@@ -18,6 +18,18 @@ message CapabilityProfile {
   bool creatable = 3;
 }
 
+enum Channel {
+  CHANNEL_UNSPECIFIED = 0;
+  CHANNEL_PROGRESS = 1;
+  CHANNEL_STATUS = 2;
+}
+
+message WriteEffect {
+  Channel write = 1;
+  repeated Channel affects = 2;
+  string description = 3;
+}
+
 message MutationContract {
   bool checks_revision = 1;
   bool atomic = 2;
@@ -28,8 +40,9 @@ message Profile {
   repeated CapabilityProfile capability_profiles = 1;
   repeated string lookup_namespaces = 2;
   uint32 maximum_writes = 3;
-  MutationContract mutation = 4;
-  repeated string identity_namespaces = 5;
+  repeated WriteEffect write_effects = 4;
+  MutationContract mutation = 5;
+  repeated string identity_namespaces = 6;
 }
 
 message DescribeRequest {

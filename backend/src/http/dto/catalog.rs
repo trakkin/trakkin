@@ -22,6 +22,7 @@ use crate::{
 pub(crate) enum Selection {
     #[default]
     Progress,
+    Status,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, ToSchema)]
@@ -142,6 +143,21 @@ pub(crate) struct FieldValue {
 pub(crate) enum ItemValue {
     Flag(bool),
     Count(u32),
+    Status(Status),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(
+    description = "The user's tracking status for an item, independent of whether the item is still being released."
+)]
+pub(crate) enum Status {
+    Planning,
+    Active,
+    Paused,
+    Dropped,
+    Completed,
+    Repeating,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, ToSchema)]
@@ -157,6 +173,18 @@ pub(crate) struct Profile {
     #[doc = "Maximum writes per provider request. Zero means the library is read-only."]
     pub maximum_writes: u32,
     pub mutation: Option<MutationContract>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[doc = "Other channels a write may change, keyed by the channel being written."]
+    pub write_effects: BTreeMap<Selection, WriteEffect>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "Side effects of writing a channel on this library.")]
+pub(crate) struct WriteEffect {
+    pub affects: BTreeSet<Selection>,
+    #[doc = "Provider-supplied description, without the destination name."]
+    pub description: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
@@ -211,6 +239,7 @@ impl From<catalog::Selection> for Selection {
     fn from(source: catalog::Selection) -> Self {
         match source {
             catalog::Selection::Progress => Self::Progress,
+            catalog::Selection::Status => Self::Status,
         }
     }
 }
@@ -219,6 +248,7 @@ impl From<Selection> for catalog::Selection {
     fn from(source: Selection) -> Self {
         match source {
             Selection::Progress => Self::Progress,
+            Selection::Status => Self::Status,
         }
     }
 }
@@ -309,6 +339,20 @@ impl From<catalog::ItemValue> for ItemValue {
         match source {
             catalog::ItemValue::Flag(value) => Self::Flag(value),
             catalog::ItemValue::Count(value) => Self::Count(value),
+            catalog::ItemValue::Status(value) => Self::Status(value.into()),
+        }
+    }
+}
+
+impl From<catalog::Status> for Status {
+    fn from(source: catalog::Status) -> Self {
+        match source {
+            catalog::Status::Planning => Self::Planning,
+            catalog::Status::Active => Self::Active,
+            catalog::Status::Paused => Self::Paused,
+            catalog::Status::Dropped => Self::Dropped,
+            catalog::Status::Completed => Self::Completed,
+            catalog::Status::Repeating => Self::Repeating,
         }
     }
 }
@@ -325,6 +369,20 @@ impl From<catalog::Profile> for Profile {
             identity_namespaces: source.identity_namespaces,
             maximum_writes: source.maximum_writes,
             mutation: source.mutation.map(Into::into),
+            write_effects: source
+                .write_effects
+                .into_iter()
+                .map(|(key, value)| (key.into(), value.into()))
+                .collect(),
+        }
+    }
+}
+
+impl From<catalog::WriteEffect> for WriteEffect {
+    fn from(source: catalog::WriteEffect) -> Self {
+        Self {
+            affects: source.affects.into_iter().map(Into::into).collect(),
+            description: source.description,
         }
     }
 }
