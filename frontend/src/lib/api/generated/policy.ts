@@ -1,12 +1,14 @@
 export const policy = {
   onCreate: {
     completions: ["status", "completions"],
+    dates: ["status", "dates"],
     progress: ["progress", "status"],
     rating: ["rating", "status"],
     status: ["status"],
   },
   onDerive: {
     completions: ["completions"],
+    dates: ["dates"],
     progress: ["progress", "status"],
     rating: ["rating"],
     status: ["status"],
@@ -14,6 +16,7 @@ export const policy = {
   progressCounting: "contiguous",
   resolvers: {
     completions: ["maximum", "precedence"],
+    dates: ["precedence", "latest"],
     progress: ["union", "precedence", "latest"],
     rating: ["precedence", "latest", "maximum", "unanimous"],
     status: ["precedence", "latest", "unanimous"],
@@ -43,6 +46,16 @@ export const policy = {
       data: "status",
       read: "status",
       write: "status",
+    },
+    {
+      data: "dates",
+      read: "started",
+      write: "started",
+    },
+    {
+      data: "dates",
+      read: "finished",
+      write: "finished",
     },
     {
       data: "completions",

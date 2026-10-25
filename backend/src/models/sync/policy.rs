@@ -79,6 +79,7 @@ impl Selection {
             Self::Progress => &[Union, Precedence, Latest],
             Self::Rating => &[Precedence, Latest, Maximum, Unanimous],
             Self::Status => &[Precedence, Latest, Unanimous],
+            Self::Dates => &[Precedence, Latest],
             Self::Completions => &[Maximum, Precedence],
         }
     }
@@ -142,7 +143,9 @@ pub(crate) fn allowed(
         (Field::Completions, Some(Value::Count(old)), Some(Value::Count(new))) if new < old => {
             rules.decrease_completions
         }
-        (Field::Rating | Field::Status, Some(_), None) => rules.clear_values,
+        (Field::Rating | Field::Status | Field::Started | Field::Finished, Some(_), None) => {
+            rules.clear_values
+        }
         (_, _, None) => false,
         (Field::Completed, Some(Value::Flag(true)), Some(Value::Flag(false))) => {
             rules.remove_completion

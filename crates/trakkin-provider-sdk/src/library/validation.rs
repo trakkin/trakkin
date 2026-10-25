@@ -314,6 +314,7 @@ fn field_value<'a>(
         Field::Rating(()) => {
             |value| matches!(value, Value::Rating(rating) if canonical_rating(rating).is_some())
         }
+        Field::Started(()) | Field::Finished(()) => valid_moment,
     };
     if value.is_none() != empty
         || value
@@ -323,6 +324,17 @@ fn field_value<'a>(
         return Err(data("field value does not match its type"));
     }
     Ok(field)
+}
+
+fn valid_moment(value: &value::Kind) -> bool {
+    let value::Kind::Moment(moment) = value else {
+        return false;
+    };
+    match moment.kind.as_ref() {
+        Some(moment::Kind::Instant(value)) => time::timestamp_milliseconds(*value).is_ok(),
+        Some(moment::Kind::Date(value)) => value.validate().is_ok(),
+        None => false,
+    }
 }
 
 fn valid_key(key: &str) -> bool {

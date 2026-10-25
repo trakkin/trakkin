@@ -32,7 +32,8 @@ enum Channel {
   CHANNEL_PROGRESS = 1;
   CHANNEL_RATING = 2;
   CHANNEL_STATUS = 3;
-  CHANNEL_COMPLETIONS = 4;
+  CHANNEL_DATES = 4;
+  CHANNEL_COMPLETIONS = 5;
 }
 
 message WriteEffect {

@@ -213,10 +213,18 @@ fn document(authentication_enabled: bool) -> utoipa::openapi::OpenApi {
     use utoipa::openapi::{
         Content, Ref, RefOr,
         response::ResponseBuilder,
+        schema::Schema,
         security::{ApiKey, ApiKeyValue, SecurityRequirement, SecurityScheme},
     };
 
     let mut document = ApiDocument::openapi();
+    if let Some(RefOr::T(Schema::Object(date))) = document
+        .components
+        .as_mut()
+        .and_then(|components| components.schemas.get_mut("CalendarDate"))
+    {
+        date.additional_properties = None;
+    }
     if authentication_enabled {
         document.components.as_mut().unwrap().add_security_scheme(
             "session",

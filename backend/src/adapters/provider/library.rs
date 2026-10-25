@@ -328,6 +328,7 @@ fn channel(channel: i32) -> Option<Selection> {
         Ok(wire::Channel::Progress) => Selection::Progress,
         Ok(wire::Channel::Rating) => Selection::Rating,
         Ok(wire::Channel::Status) => Selection::Status,
+        Ok(wire::Channel::Dates) => Selection::Dates,
         Ok(wire::Channel::Completions) => Selection::Completions,
         _ => return None,
     })
@@ -441,6 +442,8 @@ fn field(field: Option<wire::Field>) -> Result<Field, Error> {
         Some(Kind::Progress(axis)) => Ok(Field::Progress { axis }),
         Some(Kind::Status(())) => Ok(Field::Status),
         Some(Kind::Rating(())) => Ok(Field::Rating),
+        Some(Kind::Started(())) => Ok(Field::Started),
+        Some(Kind::Finished(())) => Ok(Field::Finished),
         Some(Kind::NamedCount(reference)) => Ok(Field::NamedCount { reference }),
         Some(Kind::NamedFlag(reference)) => Ok(Field::NamedFlag { reference }),
         None => Err(Error::Invalid("missing field")),
@@ -464,6 +467,16 @@ fn decode_value(value: wire::Value) -> Result<Value, Error> {
             Ok(wire::Status::Repeating) => Status::Repeating,
             _ => return Err(Error::Invalid("unknown status")),
         })),
+        Some(Kind::Moment(moment)) => match moment.kind {
+            Some(wire::moment::Kind::Instant(instant)) => {
+                Ok(Value::Instant(milliseconds(instant)?))
+            }
+            Some(wire::moment::Kind::Date(date)) => Ok(Value::Date(format!(
+                "{:04}-{:02}-{:02}",
+                date.year, date.month, date.day
+            ))),
+            None => Err(Error::Invalid("missing time")),
+        },
         None => Err(Error::Invalid("missing value")),
     }
 }
@@ -487,6 +500,8 @@ fn encode_field_value(value: FieldValue) -> Result<wire::FieldValue, Error> {
         Field::Progress { axis } => Kind::Progress(axis),
         Field::Status => Kind::Status(()),
         Field::Rating => Kind::Rating(()),
+        Field::Started => Kind::Started(()),
+        Field::Finished => Kind::Finished(()),
         Field::NamedCount { .. } | Field::NamedFlag { .. } => {
             return Err(Error::Invalid("named fields are read-only"));
         }
@@ -494,15 +509,17 @@ fn encode_field_value(value: FieldValue) -> Result<wire::FieldValue, Error> {
     Ok(wire::FieldValue {
         clear: value.value.is_none(),
         field: Some(wire::Field::new(field)),
-        value: value.value.map(|value| wire::Value {
-            kind: Some(encode_value(value)),
-        }),
+        value: value
+            .value
+            .map(encode_value)
+            .transpose()?
+            .map(|kind| wire::Value { kind: Some(kind) }),
     })
 }
 
-fn encode_value(value: Value) -> wire::value::Kind {
+fn encode_value(value: Value) -> Result<wire::value::Kind, Error> {
     use wire::value::Kind;
-    match value {
+    Ok(match value {
         Value::Flag(value) => Kind::Flag(value),
         Value::Count(value) => Kind::Count(value),
         Value::Rating(value) => Kind::Rating(value),
@@ -514,5 +531,28 @@ fn encode_value(value: Value) -> wire::value::Kind {
             Status::Completed => wire::Status::Completed,
             Status::Repeating => wire::Status::Repeating,
         } as i32),
-    }
+        Value::Date(value) => {
+            let date = time::Date::parse(
+                &value,
+                time::macros::format_description!("[year]-[month]-[day]"),
+            )
+            .map_err(|_| Error::Invalid("invalid date"))?;
+            let date = trakkin_provider_sdk::common::CalendarDate {
+                year: date.year(),
+                month: date.month() as i32,
+                day: date.day().into(),
+            };
+            Kind::Moment(wire::Moment {
+                kind: Some(wire::moment::Kind::Date(date)),
+            })
+        }
+        Value::Instant(value) => Kind::Moment(wire::Moment {
+            kind: Some(wire::moment::Kind::Instant(
+                trakkin_provider_sdk::Timestamp {
+                    seconds: value.div_euclid(1000),
+                    nanos: value.rem_euclid(1000) as i32 * 1_000_000,
+                },
+            )),
+        }),
+    })
 }

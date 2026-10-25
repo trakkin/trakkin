@@ -179,7 +179,7 @@ pub(crate) struct Rules {
     pub regress_status: bool,
     #[doc = "Allow a reviewed reset when both catalogs confirm the previous pass and the source starts another."]
     pub start_repeats: bool,
-    #[doc = "Allow a confirmed blank to clear a rating or status."]
+    #[doc = "Allow a confirmed blank to clear a rating, status or date."]
     pub clear_values: bool,
     #[doc = "Allow a different rating to replace an existing one."]
     pub overwrite_ratings: bool,

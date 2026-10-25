@@ -436,6 +436,15 @@ impl Authority<'_> {
             };
             accepted.extend(self.assess(inferred, pass, findings));
         }
+        if !dates_valid(self.item, accepted.iter().map(|decision| &decision.value)) {
+            accepted.retain(|d| !matches!(d.value.field, Field::Started | Field::Finished));
+            findings.item(
+                FindingKind::Safeguard,
+                self.destination,
+                self.item,
+                Some("Start date must not follow finish date.".into()),
+            );
+        }
         if accepted.is_empty() {
             return None;
         }
@@ -474,6 +483,38 @@ impl Authority<'_> {
                 Operation::Update
             },
         })
+    }
+}
+
+pub(super) fn dates_valid<'a>(
+    item: &'a Item,
+    accepted: impl Iterator<Item = &'a FieldValue> + Clone,
+) -> bool {
+    let date = |field| {
+        accepted
+            .clone()
+            .find(|d| d.field == field)
+            .map(|d| &d.value)
+            .or_else(|| item.state.as_ref()?.value(&field))
+            .and_then(Option::as_ref)
+    };
+    let day = |value: &Value| match value {
+        Value::Date(text) => time::Date::parse(
+            text,
+            time::macros::format_description!("[year]-[month]-[day]"),
+        )
+        .ok(),
+        Value::Instant(ms) => {
+            time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(*ms) * 1_000_000)
+                .ok()
+                .map(|instant| instant.date())
+        }
+        _ => None,
+    };
+    match (date(Field::Started), date(Field::Finished)) {
+        (Some(Value::Instant(start)), Some(Value::Instant(end))) => start <= end,
+        (Some(start), Some(end)) => day(start).zip(day(end)).is_some_and(|(a, b)| a <= b),
+        _ => true,
     }
 }
 
@@ -572,6 +613,8 @@ pub(super) fn field_name(field: &Field) -> String {
         Field::Completions => "Times completed",
         Field::Status => "List status",
         Field::Rating => "Rating",
+        Field::Started => "Start date",
+        Field::Finished => "Finish date",
         Field::NamedFlag { reference } | Field::NamedCount { reference } => reference,
     }
     .into()

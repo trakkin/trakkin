@@ -1,12 +1,38 @@
-use super::fixtures::{A, ANIME, B, TRACKER};
+use super::fixtures::{A, ANIME, B, TRACKER, list_entry};
 use crate::{
     models::catalog::{
-        ContentAddress, Field, FieldValue, Item, ItemValue as Value, RatingScale, State,
+        ContentAddress, Field, FieldValue, Item, ItemValue as Value, RatingScale, State, Status,
     },
     services::sync::{
-        PreviewRequest, ProgressCounting, Resolver, Rules, Selected, Selection, plan,
+        PreviewRequest, ProgressCounting, Resolver, Rules, Selected, Selection, plan, planner,
     },
 };
+
+#[test]
+fn date_order_includes_unedited_instants_and_mixed_precision() {
+    let mut target = list_entry(1, Status::Active);
+    let start = FieldValue {
+        field: Field::Started,
+        value: Some(Value::Instant(86_400_000)),
+        changed_at: None,
+    };
+    target.state.as_mut().unwrap().fields.push(start);
+    let valid = |finish| {
+        planner::dates_valid(
+            &target,
+            [&FieldValue {
+                field: Field::Finished,
+                value: finish,
+                changed_at: None,
+            }]
+            .into_iter(),
+        )
+    };
+    assert!(!valid(Some(Value::Instant(86_399_999))));
+    assert!(!valid(Some(Value::Date("1970-01-01".into()))));
+    assert!(valid(Some(Value::Date("1970-01-02".into()))));
+    assert!(valid(None));
+}
 
 #[test]
 fn destinations_normalize_ratings_before_comparing_contributors() {

@@ -12,6 +12,7 @@ pub(crate) fn channel(field: &Field) -> Option<Selection> {
         Field::Completions => Selection::Completions,
         Field::Status => Selection::Status,
         Field::Rating => Selection::Rating,
+        Field::Started | Field::Finished => Selection::Dates,
         Field::NamedCount { .. } | Field::NamedFlag { .. } => return None,
     })
 }
@@ -222,6 +223,8 @@ pub fn policy_contract() -> Value {
         },
         Field::Rating,
         Field::Status,
+        Field::Started,
+        Field::Finished,
         Field::Completions,
     ];
     let selections = fields.iter().filter_map(channel).collect::<BTreeSet<_>>();

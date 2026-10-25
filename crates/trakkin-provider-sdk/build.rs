@@ -38,9 +38,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         builder = builder.type_attribute(format!("trakkin.bootstrap.v1.{message}"), BOOTSTRAP_JSON);
     }
     builder = builder.type_attribute("trakkin.control.v1.Term", OWNED_JSON);
+    for message in ["CalendarDate", "Key"] {
+        let path = format!("trakkin.common.v1.{message}");
+        builder = builder
+            .type_attribute(&path, OWNED_JSON)
+            .type_attribute(path, JSON_SCHEMA);
+    }
     builder = builder
-        .type_attribute("trakkin.common.v1.Key", OWNED_JSON)
-        .type_attribute("trakkin.common.v1.Key", JSON_SCHEMA)
         .type_attribute(
             "trakkin.common.v1.Key",
             r#"#[derive(Ord, PartialOrd)]

@@ -195,6 +195,12 @@ export type Field =
     }
   | {
       kind: "rating";
+    }
+  | {
+      kind: "started";
+    }
+  | {
+      kind: "finished";
     };
 
 export interface RatingScale {
@@ -359,6 +365,14 @@ export type ItemValue =
   | {
       kind: "rating";
       value: string;
+    }
+  | {
+      kind: "date";
+      value: string;
+    }
+  | {
+      kind: "instant";
+      value: number;
     };
 
 export interface FieldValue {
@@ -407,6 +421,7 @@ export const Selection = {
   progress: "progress",
   rating: "rating",
   status: "status",
+  dates: "dates",
   completions: "completions",
 } as const;
 
@@ -793,7 +808,7 @@ export interface Profile {
   lookupNamespaces: string[];
   maximumWrites: number;
   mutation?: MutationContract | null;
-  writeEffects?: Partial<Record<"progress" | "rating" | "status" | "completions", WriteEffect>>;
+  writeEffects?: Partial<Record<"progress" | "rating" | "status" | "dates" | "completions", WriteEffect>>;
 }
 
 export interface ProviderActivationResponse {

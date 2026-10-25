@@ -1,10 +1,12 @@
 mod context;
+mod date;
 mod error;
 mod identity;
 mod scalar;
 pub(crate) mod time;
 
 pub use context::Context;
+pub use date::CalendarDate;
 pub use error::*;
 pub use identity::*;
 pub use scalar::ScalarValue;

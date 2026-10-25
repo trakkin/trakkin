@@ -4,6 +4,7 @@ package trakkin.library.v1;
 
 import "google/protobuf/empty.proto";
 import "google/protobuf/timestamp.proto";
+import "trakkin/common/v1/date.proto";
 
 message Field {
   oneof kind {
@@ -12,8 +13,10 @@ message Field {
     string progress = 3;
     google.protobuf.Empty status = 4;
     google.protobuf.Empty rating = 5;
-    string named_flag = 6;
-    string named_count = 7;
+    google.protobuf.Empty started = 6;
+    google.protobuf.Empty finished = 7;
+    string named_flag = 8;
+    string named_count = 9;
   }
 }
 
@@ -27,12 +30,20 @@ enum Status {
   STATUS_REPEATING = 6;
 }
 
+message Moment {
+  oneof kind {
+    google.protobuf.Timestamp instant = 1;
+    trakkin.common.v1.CalendarDate date = 2;
+  }
+}
+
 message Value {
   oneof kind {
     bool flag = 1;
     uint32 count = 2;
     Status status = 3;
     string rating = 4;
+    Moment moment = 5;
   }
 }
 

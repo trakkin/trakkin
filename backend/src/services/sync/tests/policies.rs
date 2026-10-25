@@ -44,6 +44,7 @@ fn channel_contract_requires_evidence_in_the_selected_direction() {
         (&counter, &counter, true),
         (&counter, &flag, false),
         (&Field::Completions, &flag, false),
+        (&Field::Started, &Field::Finished, false),
         (&Field::Rating, &Field::Rating, true),
     ] {
         assert_eq!(

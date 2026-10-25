@@ -27,6 +27,7 @@ pub enum Selection {
     Progress,
     Rating,
     Status,
+    Dates,
     Completions,
 }
 
@@ -115,6 +116,8 @@ pub enum Field {
     Progress { axis: String },
     Status,
     Rating,
+    Started,
+    Finished,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
@@ -124,6 +127,8 @@ pub enum ItemValue {
     Count(u32),
     Status(Status),
     Rating(String),
+    Date(String),
+    Instant(i64),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]

@@ -341,6 +341,7 @@ ORDER BY s.id FOR SHARE OF u, s, c
         Selection::Progress,
         Selection::Rating,
         Selection::Status,
+        Selection::Dates,
         Selection::Completions,
     ];
     validate_routes(

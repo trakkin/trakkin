@@ -18,12 +18,15 @@ use crate::{
     Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize, ToSchema,
 )]
 #[serde(rename_all = "snake_case")]
-#[schema(description = "A group of data to synchronize.")]
+#[schema(
+    description = "A group of data to synchronize. For example, `dates` covers start and finish dates."
+)]
 pub(crate) enum Selection {
     #[default]
     Progress,
     Rating,
     Status,
+    Dates,
     Completions,
 }
 
@@ -145,12 +148,16 @@ pub(crate) struct FieldValue {
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, ToSchema)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
-#[schema(description = "The value kind depends on the field. Ratings use decimal strings.")]
+#[schema(
+    description = "The value kind depends on the field. Ratings use decimal strings, dates use `YYYY-MM-DD`, and instants use Unix milliseconds."
+)]
 pub(crate) enum ItemValue {
     Flag(bool),
     Count(u32),
     Status(Status),
     Rating(String),
+    Date(String),
+    Instant(i64),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, ToSchema)]
@@ -263,6 +270,7 @@ impl From<catalog::Selection> for Selection {
             catalog::Selection::Progress => Self::Progress,
             catalog::Selection::Rating => Self::Rating,
             catalog::Selection::Status => Self::Status,
+            catalog::Selection::Dates => Self::Dates,
             catalog::Selection::Completions => Self::Completions,
         }
     }
@@ -274,6 +282,7 @@ impl From<Selection> for catalog::Selection {
             Selection::Progress => Self::Progress,
             Selection::Rating => Self::Rating,
             Selection::Status => Self::Status,
+            Selection::Dates => Self::Dates,
             Selection::Completions => Self::Completions,
         }
     }
@@ -368,6 +377,8 @@ impl From<catalog::ItemValue> for ItemValue {
             catalog::ItemValue::Count(value) => Self::Count(value),
             catalog::ItemValue::Status(value) => Self::Status(value.into()),
             catalog::ItemValue::Rating(value) => Self::Rating(value),
+            catalog::ItemValue::Date(value) => Self::Date(value),
+            catalog::ItemValue::Instant(value) => Self::Instant(value),
         }
     }
 }
