@@ -57,3 +57,16 @@ pub(super) fn list_entry(count: u32, status: Status) -> Item {
         ..Default::default()
     }
 }
+
+pub(super) fn observed_item(fields: Vec<FieldValue>) -> Item {
+    Item {
+        key: "show".into(),
+        addresses: vec![ContentAddress::reference(ANIME)],
+        state: Some(State {
+            tracked: true,
+            fields,
+            revision: None,
+        }),
+        ..Default::default()
+    }
+}

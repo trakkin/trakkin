@@ -65,9 +65,15 @@ pub struct Rules {
 }
 
 impl Selection {
+    pub(crate) fn can_create_entry(self) -> bool {
+        self != Self::Notes
+    }
+
     pub(crate) fn operations(self, rules: &Rules) -> BTreeSet<Self> {
         let mut operations = BTreeSet::from([self]);
-        if rules.create_entries || rules.derive_status && self == Self::Progress {
+        if rules.create_entries && self.can_create_entry()
+            || rules.derive_status && self == Self::Progress
+        {
             operations.insert(Self::Status);
         }
         operations
@@ -79,6 +85,7 @@ impl Selection {
             Self::Progress => &[Union, Precedence, Latest],
             Self::Rating => &[Precedence, Latest, Maximum, Unanimous],
             Self::Status => &[Precedence, Latest, Unanimous],
+            Self::Notes => &[Unanimous, Precedence],
             Self::Dates => &[Precedence, Latest],
             Self::Completions => &[Maximum, Precedence],
         }
@@ -132,9 +139,11 @@ pub(crate) fn allowed(
         && state.is_some_and(|s| {
             s.tracked && s.has_status(Status::Completed) && s.completed_passes().is_some()
         });
-    let current = state
-        .and_then(|state| state.value(&next.field))
-        .and_then(Option::as_ref);
+    let observed = state.and_then(|state| state.value(&next.field));
+    if next.field == Field::Note && observed.is_none() {
+        return false;
+    }
+    let current = observed.and_then(Option::as_ref);
     match (&next.field, current, next.value.as_ref()) {
         (Field::Status, _, Some(Value::Status(Status::Repeating))) => reset,
         (Field::Progress { .. }, Some(Value::Count(old)), Some(Value::Count(new))) if new < old => {
@@ -143,9 +152,11 @@ pub(crate) fn allowed(
         (Field::Completions, Some(Value::Count(old)), Some(Value::Count(new))) if new < old => {
             rules.decrease_completions
         }
-        (Field::Rating | Field::Status | Field::Started | Field::Finished, Some(_), None) => {
-            rules.clear_values
-        }
+        (
+            Field::Note | Field::Rating | Field::Status | Field::Started | Field::Finished,
+            Some(_),
+            None,
+        ) => rules.clear_values,
         (_, _, None) => false,
         (Field::Completed, Some(Value::Flag(true)), Some(Value::Flag(false))) => {
             rules.remove_completion

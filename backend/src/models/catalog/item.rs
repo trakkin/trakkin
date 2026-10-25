@@ -29,6 +29,7 @@ pub enum Selection {
     Status,
     Dates,
     Completions,
+    Notes,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -111,6 +112,7 @@ pub struct FieldValue {
 pub enum Field {
     NamedFlag { reference: String },
     NamedCount { reference: String },
+    Note,
     Completed,
     Completions,
     Progress { axis: String },
@@ -124,6 +126,7 @@ pub enum Field {
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum ItemValue {
     Flag(bool),
+    Text(String),
     Count(u32),
     Status(Status),
     Rating(String),
@@ -184,6 +187,7 @@ pub struct FieldProfile {
     pub field: Field,
     pub writable: bool,
     pub clearable: bool,
+    pub note_limit: Option<u32>,
     pub scale: Option<RatingScale>,
 }
 
@@ -394,7 +398,18 @@ impl CapabilityProfile {
         let Some(field) = self.field(&value.field) else {
             return false;
         };
-        field.writable && (value.value.is_some() || field.clearable)
+        match (&value.field, &value.value) {
+            (Field::Note, Some(ItemValue::Text(text))) => {
+                field.writable
+                    && !text.is_empty()
+                    && !text.contains('\0')
+                    && field
+                        .note_limit
+                        .is_none_or(|limit| text.chars().count() <= limit as usize)
+            }
+            (Field::Note, Some(_)) => false,
+            _ => field.writable && (value.value.is_some() || field.clearable),
+        }
     }
 }
 

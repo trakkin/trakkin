@@ -217,6 +217,7 @@ impl Gateway for ProcessGateway {
                                     field,
                                     writable: supported && value.writable,
                                     clearable: supported && value.clearable,
+                                    note_limit: value.note_limit,
                                     scale: value.scale.map(|scale| RatingScale {
                                         minimum: scale.minimum,
                                         minimum_exclusive: scale.minimum_exclusive,
@@ -330,6 +331,7 @@ fn channel(channel: i32) -> Option<Selection> {
         Ok(wire::Channel::Status) => Selection::Status,
         Ok(wire::Channel::Dates) => Selection::Dates,
         Ok(wire::Channel::Completions) => Selection::Completions,
+        Ok(wire::Channel::Notes) => Selection::Notes,
         _ => return None,
     })
 }
@@ -437,6 +439,7 @@ fn state(state: wire::State) -> Result<State, Error> {
 fn field(field: Option<wire::Field>) -> Result<Field, Error> {
     use wire::field::Kind;
     match field.and_then(|field| field.kind) {
+        Some(Kind::Note(())) => Ok(Field::Note),
         Some(Kind::Completed(())) => Ok(Field::Completed),
         Some(Kind::Completions(())) => Ok(Field::Completions),
         Some(Kind::Progress(axis)) => Ok(Field::Progress { axis }),
@@ -454,6 +457,7 @@ fn decode_value(value: wire::Value) -> Result<Value, Error> {
     use wire::value::Kind;
     match value.kind {
         Some(Kind::Flag(value)) => Ok(Value::Flag(value)),
+        Some(Kind::Text(value)) => Ok(Value::Text(value)),
         Some(Kind::Count(value)) => Ok(Value::Count(value)),
         Some(Kind::Rating(value)) => wire::canonical_rating(&value)
             .map(Value::Rating)
@@ -495,6 +499,7 @@ fn milliseconds(timestamp: trakkin_provider_sdk::Timestamp) -> Result<i64, Error
 fn encode_field_value(value: FieldValue) -> Result<wire::FieldValue, Error> {
     use wire::field::Kind;
     let field = match value.field {
+        Field::Note => Kind::Note(()),
         Field::Completed => Kind::Completed(()),
         Field::Completions => Kind::Completions(()),
         Field::Progress { axis } => Kind::Progress(axis),
@@ -521,6 +526,7 @@ fn encode_value(value: Value) -> Result<wire::value::Kind, Error> {
     use wire::value::Kind;
     Ok(match value {
         Value::Flag(value) => Kind::Flag(value),
+        Value::Text(value) => Kind::Text(value),
         Value::Count(value) => Kind::Count(value),
         Value::Rating(value) => Kind::Rating(value),
         Value::Status(value) => Kind::Status(match value {

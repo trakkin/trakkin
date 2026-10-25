@@ -61,6 +61,7 @@ impl<'a> Observations<'a> {
 pub(super) fn scalar_fields(selection: Selection) -> &'static [Field] {
     match selection {
         Selection::Progress => &[],
+        Selection::Notes => &[Field::Note],
         Selection::Rating => &[Field::Rating],
         Selection::Status => &[Field::Status],
         Selection::Dates => &[Field::Started, Field::Finished],

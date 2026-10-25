@@ -28,6 +28,7 @@ pub(crate) enum Selection {
     Status,
     Dates,
     Completions,
+    Notes,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, ToSchema)]
@@ -153,6 +154,7 @@ pub(crate) struct FieldValue {
 )]
 pub(crate) enum ItemValue {
     Flag(bool),
+    Text(String),
     Count(u32),
     Status(Status),
     Rating(String),
@@ -231,6 +233,8 @@ pub(crate) struct FieldProfile {
     pub writable: bool,
     #[doc = "Whether a write can explicitly clear the value."]
     pub clearable: bool,
+    #[doc = "Maximum number of Unicode scalar values in a note."]
+    pub note_limit: Option<u32>,
     #[doc = "For ratings, the range and step accepted by this provider."]
     pub scale: Option<RatingScale>,
 }
@@ -272,6 +276,7 @@ impl From<catalog::Selection> for Selection {
             catalog::Selection::Status => Self::Status,
             catalog::Selection::Dates => Self::Dates,
             catalog::Selection::Completions => Self::Completions,
+            catalog::Selection::Notes => Self::Notes,
         }
     }
 }
@@ -284,6 +289,7 @@ impl From<Selection> for catalog::Selection {
             Selection::Status => Self::Status,
             Selection::Dates => Self::Dates,
             Selection::Completions => Self::Completions,
+            Selection::Notes => Self::Notes,
         }
     }
 }
@@ -374,6 +380,7 @@ impl From<catalog::ItemValue> for ItemValue {
     fn from(source: catalog::ItemValue) -> Self {
         match source {
             catalog::ItemValue::Flag(value) => Self::Flag(value),
+            catalog::ItemValue::Text(value) => Self::Text(value),
             catalog::ItemValue::Count(value) => Self::Count(value),
             catalog::ItemValue::Status(value) => Self::Status(value.into()),
             catalog::ItemValue::Rating(value) => Self::Rating(value),
@@ -452,6 +459,7 @@ impl From<catalog::FieldProfile> for FieldProfile {
             field: source.field,
             writable: source.writable,
             clearable: source.clearable,
+            note_limit: source.note_limit,
             scale: source.scale.map(Into::into),
         }
     }

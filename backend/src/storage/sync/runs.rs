@@ -105,7 +105,9 @@ CROSS JOIN
             count(*) FILTER (WHERE reviewing AND 'status' = any(impact))
                 AS status_changes,
             count(*) FILTER (WHERE reviewing AND 'completions' = any(impact))
-                AS completion_changes
+                AS completion_changes,
+            count(*) FILTER (WHERE reviewing AND 'note' = any(impact))
+                AS note_changes
         FROM (
             SELECT impact, status = 'review' AS reviewing
             FROM sync_writes

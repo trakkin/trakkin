@@ -157,15 +157,24 @@ impl Gateway for Fixture {
                 creatable: false,
                 fields: vec![
                     FieldProfile {
+                        field: Field::Note,
+                        writable: true,
+                        clearable: true,
+                        note_limit: Some(12),
+                        scale: None,
+                    },
+                    FieldProfile {
                         field: Field::Status,
                         writable: true,
                         clearable: false,
+                        note_limit: None,
                         scale: None,
                     },
                     FieldProfile {
                         field: progress(),
                         writable: true,
                         clearable: false,
+                        note_limit: None,
                         scale: None,
                     },
                 ],
@@ -1109,6 +1118,36 @@ async fn drift_before_preview_cannot_bypass_an_existing_status_writer() {
             .iter()
             .all(|write| write.status == WriteStatus::Blocked && write.attempts == 0)
     );
+    assert!(harness.gateway.received_batches.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn replacing_a_note_requires_review() {
+    let harness = Harness::scanned().await;
+    let service = &harness.service;
+    let catalog = &service.catalog.store;
+    for (id, note) in [(SOURCE, "  new  "), (DESTINATION, "old")] {
+        let target = catalog.target(id).await.unwrap();
+        let mut entry = item("10", 0);
+        entry.state.as_mut().unwrap().fields.push(FieldValue {
+            field: Field::Note,
+            value: Some(ItemValue::Text(note.into())),
+            changed_at: None,
+        });
+        catalog.record(&target, &entry).await.unwrap();
+    }
+
+    let mut draft = policy(true);
+    draft.request.selections = vec![Selected {
+        data: Selection::Notes,
+        resolver: Resolver::Unanimous,
+    }];
+    let policy = harness.save(draft).await;
+    let id = harness.plan(&policy, false).await;
+    let detail = service.store.run(OWNER_ID, id).await.unwrap();
+    assert_eq!(detail.run.status, RunStatus::AwaitingReview);
+    assert_eq!(detail.impact.pending, 1);
+    assert_eq!(detail.impact.note_changes, 1);
     assert!(harness.gateway.received_batches.lock().unwrap().is_empty());
 }
 

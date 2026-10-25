@@ -17,6 +17,7 @@ message Field {
     google.protobuf.Empty finished = 7;
     string named_flag = 8;
     string named_count = 9;
+    google.protobuf.Empty note = 10;
   }
 }
 
@@ -44,6 +45,7 @@ message Value {
     Status status = 3;
     string rating = 4;
     Moment moment = 5;
+    string text = 6;
   }
 }
 

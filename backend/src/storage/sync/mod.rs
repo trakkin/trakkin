@@ -120,6 +120,7 @@ pub struct ReviewImpact {
     pub rating_changes: i64,
     pub status_changes: i64,
     pub completion_changes: i64,
+    pub note_changes: i64,
 }
 
 #[derive(Debug, Serialize, FromRow)]

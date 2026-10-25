@@ -19,6 +19,7 @@ message FieldProfile {
   bool writable = 2;
   bool clearable = 3;
   RatingScale scale = 4;
+  optional uint32 note_limit = 5;
 }
 
 message CapabilityProfile {
@@ -34,6 +35,7 @@ enum Channel {
   CHANNEL_STATUS = 3;
   CHANNEL_DATES = 4;
   CHANNEL_COMPLETIONS = 5;
+  CHANNEL_NOTES = 6;
 }
 
 message WriteEffect {

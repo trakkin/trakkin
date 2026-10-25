@@ -77,6 +77,12 @@ pub(super) fn profile(profile: &Profile) -> Result<()> {
             {
                 return Err(data("invalid field capability"));
             }
+            if field
+                .note_limit
+                .is_some_and(|limit| limit == 0 || !matches!(key, field::Kind::Note(())))
+            {
+                return Err(data("invalid note limit"));
+            }
             if matches!(key, field::Kind::Rating(())) != field.scale.is_some()
                 || field.scale.as_ref().is_some_and(|s| !s.valid())
             {
@@ -304,6 +310,9 @@ fn field_value<'a>(
         Field::NamedFlag(name) | Field::NamedCount(name) if !NativeRef::is_valid(name) => {
             return Err(data("invalid field reference"));
         }
+        Field::Note(()) => {
+            |value| matches!(value, Value::Text(text) if !text.is_empty() && !text.contains('\0'))
+        }
         Field::NamedFlag(_) | Field::Completed(()) => |value| matches!(value, Value::Flag(_)),
         Field::NamedCount(_) | Field::Completions(()) => |value| matches!(value, Value::Count(_)),
         Field::Progress(axis) if !axis.is_empty() => |value| matches!(value, Value::Count(_)),
@@ -466,6 +475,18 @@ mod tests {
             }])
             .is_err()
         );
+    }
+
+    #[test]
+    fn notes_distinguish_text_from_clear() {
+        let field = Some(Field::new(field::Kind::Note(())));
+        field_value(&field, &None, true).unwrap();
+        for (text, valid) in [("a\nb", true), ("", false), ("a\0b", false)] {
+            let value = Some(Value {
+                kind: Some(value::Kind::Text(text.into())),
+            });
+            assert_eq!(field_value(&field, &value, false).is_ok(), valid);
+        }
     }
 
     #[test]

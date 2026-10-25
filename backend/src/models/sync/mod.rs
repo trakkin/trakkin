@@ -190,8 +190,17 @@ impl ProposedWrite {
         self.effects.channels.contains(&channel)
     }
 
+    fn replaces_note(&self) -> bool {
+        self.fields.iter().any(|field| field.field == Field::Note)
+            && self
+                .before
+                .iter()
+                .any(|field| field.field == Field::Note && field.value.is_some())
+    }
+
     pub(crate) fn needs_review(&self) -> bool {
         self.starts_repeat()
+            || self.replaces_note()
             || self.effects.channels.iter().any(|effect| {
                 !self
                     .fields

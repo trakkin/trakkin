@@ -26,7 +26,12 @@ pub(super) fn required(
     items: &[(Uuid, Item)],
     profiles: &BTreeMap<Uuid, Profile>,
 ) -> Result<BTreeMap<Uuid, Vec<String>>, ApplicationError> {
-    if !request.rules.create_entries {
+    if !request.rules.create_entries
+        || !request
+            .selections
+            .iter()
+            .any(|selection| selection.data.can_create_entry())
+    {
         return Ok(BTreeMap::new());
     }
     let mut coverage = Coverage::default();

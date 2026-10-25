@@ -340,6 +340,7 @@ INSERT INTO sync_runs (
 pub(super) fn review_impact(write: &ProposedWrite) -> Vec<&'static str> {
     [
         ("entry", write.operation == Operation::Create),
+        ("note", write.affects(Selection::Notes)),
         (
             "clear",
             write.fields.iter().any(|field| field.value.is_none()),

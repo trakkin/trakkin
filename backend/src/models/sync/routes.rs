@@ -10,6 +10,7 @@ pub(crate) fn channel(field: &Field) -> Option<Selection> {
     Some(match field {
         Field::Progress { .. } | Field::Completed => Selection::Progress,
         Field::Completions => Selection::Completions,
+        Field::Note => Selection::Notes,
         Field::Status => Selection::Status,
         Field::Rating => Selection::Rating,
         Field::Started | Field::Finished => Selection::Dates,
@@ -217,6 +218,7 @@ pub(crate) fn validate_counting<'a, K: Ord>(
 
 pub fn policy_contract() -> Value {
     let fields = [
+        Field::Note,
         Field::Completed,
         Field::Progress {
             axis: String::new(),

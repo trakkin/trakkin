@@ -609,6 +609,7 @@ pub(super) fn plan_with_graph(
 pub(super) fn field_name(field: &Field) -> String {
     match field {
         Field::Progress { axis } => return format!("Progress ({axis})"),
+        Field::Note => "Note",
         Field::Completed => "Completion",
         Field::Completions => "Times completed",
         Field::Status => "List status",

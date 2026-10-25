@@ -343,6 +343,7 @@ ORDER BY s.id FOR SHARE OF u, s, c
         Selection::Status,
         Selection::Dates,
         Selection::Completions,
+        Selection::Notes,
     ];
     validate_routes(
         drafts

@@ -1,4 +1,4 @@
-use super::fixtures::{A, ANIME, B, TRACKER, list_entry};
+use super::fixtures::{A, ANIME, B, TRACKER, list_entry, observed_item};
 use crate::{
     models::catalog::{
         ContentAddress, Field, FieldValue, Item, ItemValue as Value, RatingScale, State, Status,
@@ -96,4 +96,43 @@ fn destinations_normalize_ratings_before_comparing_contributors() {
         ..request
     };
     assert!(plan(&blocked, &items, []).writes.is_empty());
+}
+
+#[test]
+fn notes_preserve_text_and_guard_unknown_overwritten_and_cleared_values() {
+    let note = |text: Option<&str>| FieldValue {
+        field: Field::Note,
+        value: text.map(|text| Value::Text(text.into())),
+        changed_at: None,
+    };
+    let changes = |source: Vec<FieldValue>, destination: Vec<FieldValue>, clear| {
+        let request = PreviewRequest {
+            sources: vec![A],
+            destinations: vec![B],
+            progress_counting: ProgressCounting::Contiguous,
+            rules: Rules {
+                clear_values: clear,
+                ..Default::default()
+            },
+            selections: vec![Selected {
+                data: Selection::Notes,
+                resolver: Resolver::Unanimous,
+            }],
+        };
+        plan(
+            &request,
+            &[(A, observed_item(source)), (B, observed_item(destination))],
+            [],
+        )
+        .writes
+    };
+    let text = note(Some("  line one\nline two  "));
+    assert!(changes(vec![], vec![text.clone()], true).is_empty());
+    assert!(changes(vec![text.clone()], vec![], true).is_empty());
+    assert!(changes(vec![note(None)], vec![text.clone()], false).is_empty());
+    assert!(changes(vec![note(None)], vec![text.clone()], true)[0].needs_review());
+    assert!(changes(vec![note(Some("another"))], vec![text.clone()], false)[0].needs_review());
+    let add = changes(vec![text.clone()], vec![note(None)], false);
+    assert_eq!(add[0].fields, [text]);
+    assert!(!add[0].needs_review());
 }

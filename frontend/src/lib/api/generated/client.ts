@@ -181,6 +181,9 @@ export type Field =
       reference: string;
     }
   | {
+      kind: "note";
+    }
+  | {
       kind: "completed";
     }
   | {
@@ -213,6 +216,7 @@ export interface RatingScale {
 export interface FieldProfile {
   clearable: boolean;
   field: Field;
+  noteLimit?: number | null;
   scale?: RatingScale | null;
   writable: boolean;
 }
@@ -355,6 +359,10 @@ export type ItemValue =
       value: boolean;
     }
   | {
+      kind: "text";
+      value: string;
+    }
+  | {
       kind: "count";
       value: number;
     }
@@ -423,6 +431,7 @@ export const Selection = {
   status: "status",
   dates: "dates",
   completions: "completions",
+  notes: "notes",
 } as const;
 
 export interface EffectReceipt {
@@ -808,7 +817,7 @@ export interface Profile {
   lookupNamespaces: string[];
   maximumWrites: number;
   mutation?: MutationContract | null;
-  writeEffects?: Partial<Record<"progress" | "rating" | "status" | "dates" | "completions", WriteEffect>>;
+  writeEffects?: Partial<Record<"progress" | "rating" | "status" | "dates" | "completions" | "notes", WriteEffect>>;
 }
 
 export interface ProviderActivationResponse {
@@ -967,6 +976,7 @@ export interface ReviewImpact {
   clearances: number;
   completionChanges: number;
   entries: number;
+  noteChanges: number;
   pending: number;
   ratingChanges: number;
   statusChanges: number;
