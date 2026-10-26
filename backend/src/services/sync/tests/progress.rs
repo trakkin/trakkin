@@ -195,6 +195,7 @@ fn projected_progress_only_advances_compatible_counters_and_extents_do_not_prove
     let request = PreviewRequest {
         sources: vec![A],
         destinations: vec![B],
+        memberships: Vec::new(),
         progress_counting: ProgressCounting::Contiguous,
         rules: Rules {
             decrease_completions: true,
@@ -229,6 +230,7 @@ fn projected_progress_only_advances_compatible_counters_and_extents_do_not_prove
     assert!(plan(&request, &items, []).writes.is_empty());
     let explicit = plan(
         &PreviewRequest {
+            memberships: Vec::new(),
             selections: vec![Selected {
                 data: Selection::Status,
                 resolver: Resolver::Precedence,
@@ -341,6 +343,7 @@ fn explicit_unwatched_units_win_by_precedence_or_comparable_time_but_not_union()
             &PreviewRequest {
                 sources: vec![A, B],
                 destinations: vec![TRACKER],
+                memberships: Vec::new(),
                 progress_counting: ProgressCounting::Contiguous,
                 rules: Rules {
                     derive_status: false,

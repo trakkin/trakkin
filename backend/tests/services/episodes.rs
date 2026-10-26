@@ -84,6 +84,7 @@ impl Gateway for Episodes {
                     field: Field::Rating,
                     writable: target.id == DESTINATION,
                     clearable: false,
+                    list: None,
                     note_limit: None,
                     scale: Some(RatingScale {
                         minimum: "0".into(),

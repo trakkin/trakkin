@@ -29,6 +29,7 @@ pub enum Selection {
     Status,
     Dates,
     Completions,
+    Membership,
     Notes,
 }
 
@@ -112,6 +113,7 @@ pub struct FieldValue {
 pub enum Field {
     NamedFlag { reference: String },
     NamedCount { reference: String },
+    Membership { list: String },
     Note,
     Completed,
     Completions,
@@ -181,12 +183,22 @@ pub struct CapabilityProfile {
     pub creatable: bool,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListProfile {
+    pub label: String,
+    pub semantic: Option<String>,
+    pub removable: bool,
+    pub auto_consumed: bool,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FieldProfile {
     pub field: Field,
     pub writable: bool,
     pub clearable: bool,
+    pub list: Option<ListProfile>,
     pub note_limit: Option<u32>,
     pub scale: Option<RatingScale>,
 }
@@ -399,6 +411,16 @@ impl CapabilityProfile {
             return false;
         };
         match (&value.field, &value.value) {
+            (Field::Membership { .. }, Some(ItemValue::Flag(member))) => {
+                field.list.as_ref().is_some_and(|list| {
+                    if *member {
+                        field.writable
+                    } else {
+                        list.removable
+                    }
+                })
+            }
+            (Field::Membership { .. }, _) => false,
             (Field::Note, Some(ItemValue::Text(text))) => {
                 field.writable
                     && !text.is_empty()

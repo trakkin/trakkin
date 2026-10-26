@@ -198,6 +198,13 @@ impl<'a> Facts<'a> {
                 Some("Repeat progress requires a single matching source, confirmed pass counts and compatible policy settings.".into()),
             );
         }
+        for route in request
+            .memberships
+            .iter()
+            .filter(|route| route.destination == destination)
+        {
+            decisions.insert(route.output(), fields::membership(item, &matches, route));
+        }
         for selected in &request.selections {
             if pass.blocks(selected.data) {
                 continue;
@@ -582,21 +589,26 @@ pub(super) fn plan_with_graph(
             &mut findings,
         ));
     }
-    let unmatched = items.iter().filter(|(source, item)| {
-        request.sources.contains(source)
-            && item.state.as_ref().is_some_and(|state| {
-                state.tracked
-                    && state.fields.iter().any(|value| {
-                        value.value.is_some()
-                            && request.selections.iter().any(|selected| {
-                                Some(selected.data) == routes::channel(&value.field)
-                            })
-                    })
-            })
-            && !matched_sources.contains(&(*source, item.key.clone()))
-    });
-    for (source, item) in unmatched {
-        findings.item(FindingKind::NoDestinationMatch, *source, item, None);
+    if !request.memberships.is_empty() || !request.selections.is_empty() {
+        let unmatched = items.iter().filter(|(source, item)| {
+            request.sources.contains(source)
+                && item.state.as_ref().is_some_and(|state| {
+                    state.tracked
+                        && state.fields.iter().any(|value| {
+                            value.value.is_some()
+                                && (request.selections.iter().any(|selected| {
+                                    Some(selected.data) == routes::channel(&value.field)
+                                }) || request
+                                    .memberships
+                                    .iter()
+                                    .any(|route| route.includes(*source, value)))
+                        })
+                })
+                && !matched_sources.contains(&(*source, item.key.clone()))
+        });
+        for (source, item) in unmatched {
+            findings.item(FindingKind::NoDestinationMatch, *source, item, None);
+        }
     }
     graph.checked()?;
     Ok(Preview {
@@ -609,6 +621,7 @@ pub(super) fn plan_with_graph(
 pub(super) fn field_name(field: &Field) -> String {
     match field {
         Field::Progress { axis } => return format!("Progress ({axis})"),
+        Field::Membership { list } => return format!("List ({list})"),
         Field::Note => "Note",
         Field::Completed => "Completion",
         Field::Completions => "Times completed",

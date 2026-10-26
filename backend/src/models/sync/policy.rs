@@ -86,6 +86,7 @@ impl Selection {
             Self::Rating => &[Precedence, Latest, Maximum, Unanimous],
             Self::Status => &[Precedence, Latest, Unanimous],
             Self::Notes => &[Unanimous, Precedence],
+            Self::Membership => &[],
             Self::Dates => &[Precedence, Latest],
             Self::Completions => &[Maximum, Precedence],
         }
@@ -113,8 +114,21 @@ pub(crate) fn validate_request(request: &PreviewRequest) -> Result<(), Applicati
             "choose distinct sources and destinations",
         ));
     }
+    let mut lists = BTreeSet::new();
+    if request.memberships.iter().any(|route| {
+        !sources.contains(&route.source)
+            || !destinations.contains(&route.destination)
+            || route.source_list.trim().is_empty()
+            || route.destination_list.trim().is_empty()
+            || !lists.insert((route.destination, &route.destination_list))
+    }) {
+        return Err(ApplicationError::new(
+            ApplicationErrorCode::InvalidRequest,
+            "Choose a source and destination list for each route and use each destination list only once",
+        ));
+    }
     let mut seen = BTreeSet::new();
-    if request.selections.is_empty()
+    if request.selections.is_empty() && request.memberships.is_empty()
         || request.selections.iter().any(|selection| {
             !seen.insert(selection.data)
                 || !selection.data.resolvers().contains(&selection.resolver)

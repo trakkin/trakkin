@@ -77,6 +77,18 @@ pub(super) fn profile(profile: &Profile) -> Result<()> {
             {
                 return Err(data("invalid field capability"));
             }
+            match (key, &field.list) {
+                (field::Kind::Membership(id), Some(list))
+                    if valid_key(id)
+                        && valid_key(&list.label)
+                        && list.semantic.as_deref().is_none_or(valid_key)
+                        && !field.clearable
+                        && (!list.removable || profile.maximum_writes > 0) => {}
+                (field::Kind::Membership(_), _) | (_, Some(_)) => {
+                    return Err(data("invalid list capability"));
+                }
+                _ => {}
+            }
             if field
                 .note_limit
                 .is_some_and(|limit| limit == 0 || !matches!(key, field::Kind::Note(())))
@@ -310,10 +322,13 @@ fn field_value<'a>(
         Field::NamedFlag(name) | Field::NamedCount(name) if !NativeRef::is_valid(name) => {
             return Err(data("invalid field reference"));
         }
+        Field::Membership(id) if empty || !valid_key(id) => return Err(data("invalid membership")),
         Field::Note(()) => {
             |value| matches!(value, Value::Text(text) if !text.is_empty() && !text.contains('\0'))
         }
-        Field::NamedFlag(_) | Field::Completed(()) => |value| matches!(value, Value::Flag(_)),
+        Field::Membership(_) | Field::NamedFlag(_) | Field::Completed(()) => {
+            |value| matches!(value, Value::Flag(_))
+        }
         Field::NamedCount(_) | Field::Completions(()) => |value| matches!(value, Value::Count(_)),
         Field::Progress(axis) if !axis.is_empty() => |value| matches!(value, Value::Count(_)),
         Field::Progress(_) => return Err(data("empty progress axis")),
@@ -475,6 +490,40 @@ mod tests {
             }])
             .is_err()
         );
+    }
+
+    #[test]
+    fn membership_requires_a_list_and_an_explicit_boolean() {
+        let key = field::Kind::Membership("queue".into());
+        let mut caps = Profile {
+            capability_profiles: vec![CapabilityProfile {
+                id: "book".into(),
+                fields: vec![FieldProfile::membership(
+                    "queue",
+                    ListProfile {
+                        label: "Want to read".into(),
+                        semantic: Some("planned".into()),
+                        ..Default::default()
+                    },
+                    false,
+                )],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        profile(&caps).unwrap();
+        caps.capability_profiles[0].fields[0].list = None;
+        assert!(profile(&caps).is_err());
+        let field = Some(Field::new(key));
+        assert!(field_value(&field, &None, true).is_err());
+        field_value(
+            &field,
+            &Some(Value {
+                kind: Some(value::Kind::Flag(false)),
+            }),
+            false,
+        )
+        .unwrap();
     }
 
     #[test]

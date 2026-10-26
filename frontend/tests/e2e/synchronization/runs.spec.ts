@@ -30,6 +30,7 @@ test("previews proposed progress and approves the run explicitly", async ({ page
       ratingChanges: 1,
       statusChanges: 2,
       completionChanges: 0,
+      listRemovals: 0,
       noteChanges: 0,
     },
     run: {

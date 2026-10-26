@@ -21,14 +21,14 @@ use trakkin::{
         auth::OWNER_ID,
         catalog::{
             CapabilityProfile, ContentAddress, Field, FieldProfile, FieldValue, Item, ItemValue,
-            Profile, State,
+            ListProfile, Profile, State,
         },
         schedule::Schedule,
         sync::{AttemptAction, ReviewDecision},
     },
     services::sync::{
-        FindingKind, Policy, PolicyDraft, PreviewRequest, ProgressCounting, Resolver, Rules,
-        Selected, Selection, SyncService,
+        FindingKind, MembershipRoute, Policy, PolicyDraft, PreviewRequest, ProgressCounting,
+        Resolver, Rules, Selected, Selection, SyncService,
     },
     storage::{
         catalog::ScanStatus,
@@ -157,9 +157,23 @@ impl Gateway for Fixture {
                 creatable: false,
                 fields: vec![
                     FieldProfile {
+                        field: list(target.id),
+                        writable: target.id == DESTINATION,
+                        clearable: false,
+                        list: Some(ListProfile {
+                            label: "Queue".into(),
+                            semantic: None,
+                            removable: target.id == DESTINATION,
+                            auto_consumed: false,
+                        }),
+                        note_limit: None,
+                        scale: None,
+                    },
+                    FieldProfile {
                         field: Field::Note,
                         writable: true,
                         clearable: true,
+                        list: None,
                         note_limit: Some(12),
                         scale: None,
                     },
@@ -167,6 +181,7 @@ impl Gateway for Fixture {
                         field: Field::Status,
                         writable: true,
                         clearable: false,
+                        list: None,
                         note_limit: None,
                         scale: None,
                     },
@@ -174,6 +189,7 @@ impl Gateway for Fixture {
                         field: progress(),
                         writable: true,
                         clearable: false,
+                        list: None,
                         note_limit: None,
                         scale: None,
                     },
@@ -1121,23 +1137,44 @@ async fn drift_before_preview_cannot_bypass_an_existing_status_writer() {
     assert!(harness.gateway.received_batches.lock().unwrap().is_empty());
 }
 
+fn list(id: Uuid) -> Field {
+    Field::Membership {
+        list: if id == SOURCE { "planned" } else { "weekend" }.into(),
+    }
+}
+
 #[tokio::test]
-async fn replacing_a_note_requires_review() {
+async fn list_removals_and_note_replacements_survive_review_and_incomplete_scans_suppress_removals()
+{
     let harness = Harness::scanned().await;
     let service = &harness.service;
     let catalog = &service.catalog.store;
-    for (id, note) in [(SOURCE, "  new  "), (DESTINATION, "old")] {
+    for (id, member, note) in [(SOURCE, false, "  new  "), (DESTINATION, true, "old")] {
         let target = catalog.target(id).await.unwrap();
         let mut entry = item("10", 0);
-        entry.state.as_mut().unwrap().fields.push(FieldValue {
-            field: Field::Note,
-            value: Some(ItemValue::Text(note.into())),
-            changed_at: None,
-        });
+        entry.state.as_mut().unwrap().fields.extend([
+            FieldValue {
+                field: list(id),
+                value: Some(ItemValue::Flag(member)),
+                changed_at: None,
+            },
+            FieldValue {
+                field: Field::Note,
+                value: Some(ItemValue::Text(note.into())),
+                changed_at: None,
+            },
+        ]);
         catalog.record(&target, &entry).await.unwrap();
     }
 
     let mut draft = policy(true);
+    draft.request.memberships = vec![MembershipRoute {
+        source: SOURCE,
+        source_list: "planned".into(),
+        destination: DESTINATION,
+        destination_list: "weekend".into(),
+        mirror: true,
+    }];
     draft.request.selections = vec![Selected {
         data: Selection::Notes,
         resolver: Resolver::Unanimous,
@@ -1147,8 +1184,29 @@ async fn replacing_a_note_requires_review() {
     let detail = service.store.run(OWNER_ID, id).await.unwrap();
     assert_eq!(detail.run.status, RunStatus::AwaitingReview);
     assert_eq!(detail.impact.pending, 1);
+    assert_eq!(detail.impact.list_removals, 1);
+    assert_eq!(detail.impact.completion_changes, 0);
     assert_eq!(detail.impact.note_changes, 1);
     assert!(harness.gateway.received_batches.lock().unwrap().is_empty());
+
+    sqlx::query("UPDATE catalog_scans SET status = 'partial' WHERE source_id = $1")
+        .bind(SOURCE)
+        .execute(&harness.database.pool())
+        .await
+        .unwrap();
+    let preview = service
+        .preview_request(OWNER_ID, &policy.draft.request)
+        .await
+        .unwrap();
+    assert_eq!(preview.writes.len(), 1);
+    assert_eq!(
+        preview.writes[0].fields,
+        [FieldValue {
+            field: Field::Note,
+            value: Some(ItemValue::Text("  new  ".into())),
+            changed_at: None
+        }]
+    );
 }
 
 #[tokio::test]
@@ -1489,6 +1547,7 @@ fn policy(enabled: bool) -> PolicyDraft {
         request: PreviewRequest {
             sources: vec![SOURCE],
             destinations: vec![DESTINATION],
+            memberships: Vec::new(),
             progress_counting: ProgressCounting::Contiguous,
             rules: Rules {
                 derive_status: false,

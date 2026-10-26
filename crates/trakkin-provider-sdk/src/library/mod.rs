@@ -137,7 +137,25 @@ impl Field {
     }
 }
 
+impl FieldProfile {
+    pub fn membership(key: impl Into<String>, list: ListProfile, writable: bool) -> Self {
+        Self {
+            field: Some(Field::new(field::Kind::Membership(key.into()))),
+            list: Some(list),
+            writable,
+            ..Default::default()
+        }
+    }
+}
+
 impl Observation {
+    pub fn membership(key: impl Into<String>, member: bool) -> Self {
+        Self::new(
+            field::Kind::Membership(key.into()),
+            value::Kind::Flag(member),
+        )
+    }
+
     pub fn new(field: field::Kind, value: value::Kind) -> Self {
         Self {
             field: Some(Field::new(field)),

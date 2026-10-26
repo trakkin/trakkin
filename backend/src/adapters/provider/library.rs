@@ -217,6 +217,12 @@ impl Gateway for ProcessGateway {
                                     field,
                                     writable: supported && value.writable,
                                     clearable: supported && value.clearable,
+                                    list: value.list.map(|list| ListProfile {
+                                        label: list.label,
+                                        semantic: list.semantic,
+                                        removable: supported && list.removable,
+                                        auto_consumed: list.auto_consumed,
+                                    }),
                                     note_limit: value.note_limit,
                                     scale: value.scale.map(|scale| RatingScale {
                                         minimum: scale.minimum,
@@ -331,6 +337,7 @@ fn channel(channel: i32) -> Option<Selection> {
         Ok(wire::Channel::Status) => Selection::Status,
         Ok(wire::Channel::Dates) => Selection::Dates,
         Ok(wire::Channel::Completions) => Selection::Completions,
+        Ok(wire::Channel::Membership) => Selection::Membership,
         Ok(wire::Channel::Notes) => Selection::Notes,
         _ => return None,
     })
@@ -439,6 +446,7 @@ fn state(state: wire::State) -> Result<State, Error> {
 fn field(field: Option<wire::Field>) -> Result<Field, Error> {
     use wire::field::Kind;
     match field.and_then(|field| field.kind) {
+        Some(Kind::Membership(list)) => Ok(Field::Membership { list }),
         Some(Kind::Note(())) => Ok(Field::Note),
         Some(Kind::Completed(())) => Ok(Field::Completed),
         Some(Kind::Completions(())) => Ok(Field::Completions),
@@ -499,6 +507,7 @@ fn milliseconds(timestamp: trakkin_provider_sdk::Timestamp) -> Result<i64, Error
 fn encode_field_value(value: FieldValue) -> Result<wire::FieldValue, Error> {
     use wire::field::Kind;
     let field = match value.field {
+        Field::Membership { list } => Kind::Membership(list),
         Field::Note => Kind::Note(()),
         Field::Completed => Kind::Completed(()),
         Field::Completions => Kind::Completions(()),

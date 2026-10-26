@@ -193,7 +193,15 @@ impl Inputs {
                 "The last scan was incomplete. Check the saved values before approving changes.",
             );
         }
-        let mut preview = plan_with_graph(request, &items, &self.graph, Some(&profiles))?;
+        let mut eligible = request.clone();
+        for route in &mut eligible.memberships {
+            if basis.iter().any(|row| {
+                row.incomplete && (row.id == route.source || row.id == route.destination)
+            }) {
+                route.mirror = false;
+            }
+        }
+        let mut preview = plan_with_graph(&eligible, &items, &self.graph, Some(&profiles))?;
         let mut evidence = ContentEvidence::for_preview(basis, request, self.mapping_revision);
         evidence.coverage = Some(crate::models::sync::PlanCoverage { items: items.len() });
         self.graph.checked()?;

@@ -6,13 +6,13 @@ use std::{
 use trakkin_mappings_language::parse;
 use uuid::Uuid;
 
-use super::fixtures::{A, B, evaluated};
+use super::fixtures::{A, B, evaluated, membership};
 use crate::{
     models::catalog::{
         ContentAddress, Field, FieldValue, Item, ItemValue as Value, Profile, State,
     },
     services::sync::{
-        FindingKind, PreviewRequest, ProgressCounting, Rules,
+        FindingKind, MembershipRoute, PreviewRequest, ProgressCounting, Rules,
         content::{self, Matching},
         plan, policy,
     },
@@ -95,9 +95,19 @@ fn request(destinations: &[Uuid]) -> PreviewRequest {
     PreviewRequest {
         sources: vec![A],
         destinations: destinations.to_vec(),
+        memberships: destinations
+            .iter()
+            .map(|&destination| MembershipRoute {
+                source: A,
+                source_list: "planned".into(),
+                destination,
+                destination_list: "weekend".into(),
+                mirror: false,
+            })
+            .collect(),
         progress_counting: ProgressCounting::Contiguous,
         rules: Rules::default(),
-        selections: policy::selections(),
+        selections: Vec::new(),
     }
 }
 
@@ -125,6 +135,7 @@ fn progressed(
     let request = PreviewRequest {
         sources: vec![source],
         destinations: vec![destination],
+        memberships: Vec::new(),
         progress_counting: ProgressCounting::Contiguous,
         rules: Rules::default(),
         selections: policy::selections(),
@@ -291,14 +302,26 @@ fn writes_name_the_identifier_used_for_their_destination() {
         (B, profile("example.tracker", true)),
         (C, profile("example.list", true)),
     ]);
+    let tracked = |item: Item, list, member| Item {
+        state: Some(State {
+            tracked: true,
+            fields: vec![membership(list, member)],
+            revision: None,
+        }),
+        ..item
+    };
     let request = request(&[B, C]);
     let mut items = [
         (
             A,
-            counted("show", "local.media://item/1", &[ENTRY, LISTED], 5),
+            tracked(
+                item("show", "local.media://item/1", &[ENTRY, LISTED]),
+                "planned",
+                true,
+            ),
         ),
-        (B, counted("entry", ENTRY, &[], 2)),
-        (C, counted("listed", LISTED, &[], 2)),
+        (B, tracked(item("entry", ENTRY, &[]), "weekend", false)),
+        (C, tracked(item("listed", LISTED, &[]), "weekend", false)),
     ];
     let matching = Matching::new(&request, &profiles);
     let (meanings, _) = content::apply(mappings(&[]), &mut items, &matching).unwrap();

@@ -9,8 +9,9 @@ mod planner;
 mod preview;
 
 pub use crate::models::sync::{
-    ContentEvidence, Contributor, Policy, PolicyDraft, PreviewRequest, ProgressCounting,
-    ProposedWrite, Resolver, Rules, Selected, Selection, policy_contract, validate_routes,
+    ContentEvidence, Contributor, MembershipRoute, Policy, PolicyDraft, PreviewRequest,
+    ProgressCounting, ProposedWrite, Resolver, Rules, Selected, Selection, policy_contract,
+    validate_routes,
 };
 pub use engine::SyncService;
 pub use findings::{FindingKind, FindingSummary, Findings};

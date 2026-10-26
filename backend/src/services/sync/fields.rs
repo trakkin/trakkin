@@ -60,13 +60,55 @@ impl<'a> Observations<'a> {
 
 pub(super) fn scalar_fields(selection: Selection) -> &'static [Field] {
     match selection {
-        Selection::Progress => &[],
+        Selection::Progress | Selection::Membership => &[],
         Selection::Notes => &[Field::Note],
         Selection::Rating => &[Field::Rating],
         Selection::Status => &[Field::Status],
         Selection::Dates => &[Field::Started, Field::Finished],
         Selection::Completions => &[Field::Completions],
     }
+}
+
+pub(super) fn membership(
+    target: &Item,
+    matches: &[(Uuid, &Item)],
+    route: &super::MembershipRoute,
+) -> Resolution {
+    let input = route.input();
+    let output = route.output();
+    let mut candidates = matches.iter().filter(|(id, _)| *id == route.source);
+    let Some((_, item)) = candidates.next() else {
+        return Resolution::Missing;
+    };
+    if candidates.next().is_some() {
+        return Resolution::Conflict;
+    }
+    let Some(observation) = item
+        .state
+        .as_ref()
+        .and_then(|state| state.observation(&input))
+    else {
+        return Resolution::Missing;
+    };
+    let Some(ItemValue::Flag(member)) = observation.value else {
+        return Resolution::Invalid;
+    };
+    if !member
+        && (!route.mirror
+            || target.state.as_ref().and_then(|s| s.value(&output))
+                != Some(&Some(ItemValue::Flag(true))))
+    {
+        return Resolution::Missing;
+    }
+    Resolution::Known(Decision {
+        value: FieldValue {
+            field: output,
+            value: Some(ItemValue::Flag(member)),
+            changed_at: None,
+        },
+        contributors: BTreeSet::from([Contributor::observed(route.source, item, observation)]),
+        fallback: false,
+    })
 }
 
 pub(super) fn resolve(

@@ -47,8 +47,24 @@ pub(crate) struct PreviewRequest {
     #[serde(default)]
     pub rules: Rules,
     #[serde(default = "default_selections")]
-    #[doc = "Defaults to progress with the union resolver."]
+    #[doc = "Defaults to progress with the union resolver. Use an empty array to sync only lists."]
     pub selections: Vec<Selected>,
+    #[serde(default)]
+    pub memberships: Vec<MembershipRoute>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(
+    description = "Copy additions between two declared lists. Mirroring also proposes removals when the source explicitly confirms absence."
+)]
+pub(crate) struct MembershipRoute {
+    pub source: Uuid,
+    pub source_list: String,
+    pub destination: Uuid,
+    pub destination_list: String,
+    #[serde(default)]
+    pub mirror: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, ToSchema)]
@@ -301,6 +317,30 @@ impl From<ProgressCounting> for sync::ProgressCounting {
     }
 }
 
+impl From<sync::MembershipRoute> for MembershipRoute {
+    fn from(route: sync::MembershipRoute) -> Self {
+        Self {
+            source: route.source,
+            source_list: route.source_list,
+            destination: route.destination,
+            destination_list: route.destination_list,
+            mirror: route.mirror,
+        }
+    }
+}
+
+impl From<MembershipRoute> for sync::MembershipRoute {
+    fn from(route: MembershipRoute) -> Self {
+        Self {
+            source: route.source,
+            source_list: route.source_list,
+            destination: route.destination,
+            destination_list: route.destination_list,
+            mirror: route.mirror,
+        }
+    }
+}
+
 impl From<sync::PreviewRequest> for PreviewRequest {
     fn from(source: sync::PreviewRequest) -> Self {
         Self {
@@ -309,6 +349,7 @@ impl From<sync::PreviewRequest> for PreviewRequest {
             progress_counting: source.progress_counting.into(),
             rules: source.rules.into(),
             selections: source.selections.into_iter().map(Into::into).collect(),
+            memberships: source.memberships.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -321,6 +362,7 @@ impl From<PreviewRequest> for sync::PreviewRequest {
             progress_counting: source.progress_counting.into(),
             rules: source.rules.into(),
             selections: source.selections.into_iter().map(Into::into).collect(),
+            memberships: source.memberships.into_iter().map(Into::into).collect(),
         }
     }
 }

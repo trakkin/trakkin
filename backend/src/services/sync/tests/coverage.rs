@@ -191,6 +191,7 @@ fn progress_flows_across_open_ranges_without_inventing_future_coverage() {
         &PreviewRequest {
             sources: vec![A],
             destinations: vec![B],
+            memberships: Vec::new(),
             rules: Rules::default(),
             progress_counting: ProgressCounting::Contiguous,
             selections: policy::selections(),
@@ -258,6 +259,7 @@ fn whole_equivalence_does_not_align_alternative_counters() {
     let mut request = PreviewRequest {
         sources: vec![A],
         destinations: vec![B],
+        memberships: Vec::new(),
         progress_counting: ProgressCounting::Contiguous,
         rules: Rules {
             derive_status: false,

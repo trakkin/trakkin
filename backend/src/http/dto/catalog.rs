@@ -28,6 +28,7 @@ pub(crate) enum Selection {
     Status,
     Dates,
     Completions,
+    Membership,
     Notes,
 }
 
@@ -227,12 +228,27 @@ pub(crate) struct CapabilityProfile {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-#[schema(description = "Permissions for one field on an item.")]
+#[schema(
+    description = "A source-local list. Its optional semantic role describes the list and never selects a synchronization route."
+)]
+pub(crate) struct ListProfile {
+    pub label: String,
+    pub semantic: Option<String>,
+    pub removable: bool,
+    pub auto_consumed: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(
+    description = "Permissions for one field on an item. For membership, writable allows additions and list.removable allows removals."
+)]
 pub(crate) struct FieldProfile {
     pub field: Field,
     pub writable: bool,
     #[doc = "Whether a write can explicitly clear the value."]
     pub clearable: bool,
+    pub list: Option<ListProfile>,
     #[doc = "Maximum number of Unicode scalar values in a note."]
     pub note_limit: Option<u32>,
     #[doc = "For ratings, the range and step accepted by this provider."]
@@ -276,6 +292,7 @@ impl From<catalog::Selection> for Selection {
             catalog::Selection::Status => Self::Status,
             catalog::Selection::Dates => Self::Dates,
             catalog::Selection::Completions => Self::Completions,
+            catalog::Selection::Membership => Self::Membership,
             catalog::Selection::Notes => Self::Notes,
         }
     }
@@ -289,6 +306,7 @@ impl From<Selection> for catalog::Selection {
             Selection::Status => Self::Status,
             Selection::Dates => Self::Dates,
             Selection::Completions => Self::Completions,
+            Selection::Membership => Self::Membership,
             Selection::Notes => Self::Notes,
         }
     }
@@ -453,12 +471,24 @@ impl From<catalog::CapabilityProfile> for CapabilityProfile {
     }
 }
 
+impl From<catalog::ListProfile> for ListProfile {
+    fn from(source: catalog::ListProfile) -> Self {
+        Self {
+            label: source.label,
+            semantic: source.semantic,
+            removable: source.removable,
+            auto_consumed: source.auto_consumed,
+        }
+    }
+}
+
 impl From<catalog::FieldProfile> for FieldProfile {
     fn from(source: catalog::FieldProfile) -> Self {
         Self {
             field: source.field,
             writable: source.writable,
             clearable: source.clearable,
+            list: source.list.map(Into::into),
             note_limit: source.note_limit,
             scale: source.scale.map(Into::into),
         }

@@ -64,6 +64,7 @@ fn destinations_normalize_ratings_before_comparing_contributors() {
     let request = PreviewRequest {
         sources: vec![A, B],
         destinations: vec![TRACKER],
+        memberships: Vec::new(),
         progress_counting: ProgressCounting::Contiguous,
         rules: Rules {
             overwrite_ratings: true,
@@ -109,6 +110,7 @@ fn notes_preserve_text_and_guard_unknown_overwritten_and_cleared_values() {
         let request = PreviewRequest {
             sources: vec![A],
             destinations: vec![B],
+            memberships: Vec::new(),
             progress_counting: ProgressCounting::Contiguous,
             rules: Rules {
                 clear_values: clear,

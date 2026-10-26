@@ -39,6 +39,19 @@ pub struct PreviewRequest {
     pub rules: Rules,
     #[serde(default = "policy::selections")]
     pub selections: Vec<Selected>,
+    #[serde(default)]
+    pub memberships: Vec<MembershipRoute>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MembershipRoute {
+    pub source: Uuid,
+    pub source_list: String,
+    pub destination: Uuid,
+    pub destination_list: String,
+    #[serde(default)]
+    pub mirror: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
@@ -122,6 +135,26 @@ pub struct ContentEvidence {
     pub(crate) planner_revision: u32,
 }
 
+impl MembershipRoute {
+    pub(crate) fn input(&self) -> Field {
+        Field::Membership {
+            list: self.source_list.clone(),
+        }
+    }
+
+    pub(crate) fn output(&self) -> Field {
+        Field::Membership {
+            list: self.destination_list.clone(),
+        }
+    }
+
+    pub(crate) fn includes(&self, source: Uuid, value: &FieldValue) -> bool {
+        self.source == source
+            && matches!(&value.field, Field::Membership { list } if list == &self.source_list)
+            && value.value == Some(ItemValue::Flag(true))
+    }
+}
+
 impl Contributor {
     pub(crate) fn observed(source: Uuid, item: &Item, value: &FieldValue) -> Self {
         Self {
@@ -190,6 +223,13 @@ impl ProposedWrite {
         self.effects.channels.contains(&channel)
     }
 
+    pub(crate) fn removes_membership(&self) -> bool {
+        self.fields.iter().any(|field| {
+            matches!(field.field, Field::Membership { .. })
+                && field.value == Some(ItemValue::Flag(false))
+        })
+    }
+
     fn replaces_note(&self) -> bool {
         self.fields.iter().any(|field| field.field == Field::Note)
             && self
@@ -200,6 +240,7 @@ impl ProposedWrite {
 
     pub(crate) fn needs_review(&self) -> bool {
         self.starts_repeat()
+            || self.removes_membership()
             || self.replaces_note()
             || self.effects.channels.iter().any(|effect| {
                 !self

@@ -87,6 +87,7 @@ fn preview_merges_partial_libraries_through_an_explicit_mapping() {
             &PreviewRequest {
                 sources: vec![A, B],
                 destinations: vec![TRACKER],
+                memberships: Vec::new(),
                 progress_counting: mode,
                 rules: Rules::default(),
                 selections: policy::selections(),
@@ -144,6 +145,7 @@ async fn coordinate_only_content_matches_without_a_corpus_and_denials_block_shar
     let request = PreviewRequest {
         sources: vec![A],
         destinations: vec![B],
+        memberships: Vec::new(),
         progress_counting: ProgressCounting::Contiguous,
         rules: Rules::default(),
         selections: policy::selections(),
@@ -224,6 +226,7 @@ fn structural_addresses_preserve_combined_and_partial_coverage() {
     let request = PreviewRequest {
         sources: vec![A],
         destinations: vec![B],
+        memberships: Vec::new(),
         progress_counting: ProgressCounting::Contiguous,
         rules: Rules {
             derive_status: false,
@@ -378,6 +381,7 @@ fn an_unfinished_series_does_not_imply_an_unwatched_episode() {
             &PreviewRequest {
                 sources: vec![A],
                 destinations: vec![TRACKER],
+                memberships: Vec::new(),
                 progress_counting: ProgressCounting::Contiguous,
                 rules: Rules {
                     derive_status: false,

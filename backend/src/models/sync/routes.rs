@@ -10,6 +10,7 @@ pub(crate) fn channel(field: &Field) -> Option<Selection> {
     Some(match field {
         Field::Progress { .. } | Field::Completed => Selection::Progress,
         Field::Completions => Selection::Completions,
+        Field::Membership { .. } => Selection::Membership,
         Field::Note => Selection::Notes,
         Field::Status => Selection::Status,
         Field::Rating => Selection::Rating,
@@ -78,6 +79,37 @@ pub(crate) fn validate_support(
     {
         return Err("Verify all source capabilities before enabling unattended writes".into());
     }
+    for route in &draft.request.memberships {
+        let input = route.input();
+        let output = route.output();
+        if !profiles.get(&route.source).is_some_and(|p| {
+            p.capability_profiles
+                .iter()
+                .any(|caps| caps.field(&input).is_some())
+        }) {
+            return Err("Choose a list declared by the selected source".into());
+        }
+        let mut lists = profiles
+            .get(&route.destination)
+            .filter(|profile| profile.maximum_writes > 0)
+            .into_iter()
+            .flat_map(|profile| &profile.capability_profiles)
+            .filter_map(|caps| caps.field(&output))
+            .filter(|field| field.writable)
+            .filter_map(|field| field.list.as_ref())
+            .peekable();
+        if lists.peek().is_none() {
+            return Err("Choose a writable destination list".into());
+        }
+        for list in lists {
+            if route.mirror && !list.removable {
+                return Err("Mirroring requires a list that supports removals".into());
+            }
+            if list.auto_consumed && !draft.review {
+                return Err("Enable review for lists that automatically remove items".into());
+            }
+        }
+    }
     for id in &draft.request.destinations {
         for selected in &draft.request.selections {
             match profiles.get(id).and_then(|profile| {
@@ -111,6 +143,20 @@ pub fn validate_routes<'a, 'effects, Key: Copy + Ord>(
     effects: impl Fn(Key, Selection) -> &'effects [Selection],
 ) -> Result<(), &'static str> {
     let mut destinations = BTreeSet::new();
+    let policies = policies.into_iter().collect::<Vec<_>>();
+    let mut lists = BTreeMap::<Key, BTreeSet<&str>>::new();
+    for (policy, _) in policies.iter().filter(|(_, enabled)| *enabled) {
+        for route in &policy.memberships {
+            for (id, list) in [
+                (route.source, &route.source_list),
+                (route.destination, &route.destination_list),
+            ] {
+                if let Some(key) = native(id) {
+                    lists.entry(key).or_default().insert(list);
+                }
+            }
+        }
+    }
     let mut edges = BTreeMap::<_, BTreeSet<_>>::new();
     for (policy, enabled) in policies {
         let sources = policy
@@ -133,21 +179,47 @@ pub fn validate_routes<'a, 'effects, Key: Copy + Ord>(
         }
         for &destination in &receivers {
             let mut written = BTreeSet::new();
-            for selected in &policy.selections {
-                let mut operations = selected.data.operations(&policy.rules);
-                for operation in operations.clone() {
-                    operations.extend(effects(destination, operation));
+            let selections = policy.selections.iter().flat_map(|selected| {
+                sources
+                    .iter()
+                    .map(move |&source| (source, selected.data, None, None))
+            });
+            let memberships = policy
+                .memberships
+                .iter()
+                .filter(|route| native(route.destination) == Some(destination))
+                .filter_map(|route| {
+                    Some((
+                        native(route.source)?,
+                        Selection::Membership,
+                        Some(route.source_list.as_str()),
+                        Some(route.destination_list.as_str()),
+                    ))
+                });
+            for (source, channel, input, output) in selections.chain(memberships) {
+                let targets = edges.entry((channel, input, source)).or_default();
+                let mut add = |operation, list| {
+                    written.insert((operation, list));
+                    targets.insert((operation, list, destination));
+                };
+                for operation in channel.operations(&policy.rules) {
+                    add(
+                        operation,
+                        output.filter(|_| operation == Selection::Membership),
+                    );
+                    for &effect in effects(destination, operation) {
+                        if effect == Selection::Membership {
+                            for &list in lists.get(&destination).into_iter().flatten() {
+                                add(effect, Some(list));
+                            }
+                        } else {
+                            add(effect, None);
+                        }
+                    }
                 }
-                for &source in &sources {
-                    edges
-                        .entry((selected.data, source))
-                        .or_default()
-                        .extend(operations.iter().map(|&operation| (operation, destination)));
-                }
-                written.extend(operations);
             }
-            for operation in written {
-                if !destinations.insert((operation, destination)) {
+            for selection in written {
+                if !destinations.insert((selection, destination)) {
                     return Err("two enabled policies would write the same data to a catalog");
                 }
             }
@@ -219,6 +291,9 @@ pub(crate) fn validate_counting<'a, K: Ord>(
 pub fn policy_contract() -> Value {
     let fields = [
         Field::Note,
+        Field::Membership {
+            list: String::new(),
+        },
         Field::Completed,
         Field::Progress {
             axis: String::new(),

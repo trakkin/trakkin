@@ -14,12 +14,20 @@ message RatingScale {
   bool minimum_exclusive = 4;
 }
 
+message ListProfile {
+  string label = 1;
+  optional string semantic = 2;
+  bool removable = 3;
+  bool auto_consumed = 4;
+}
+
 message FieldProfile {
   Field field = 1;
   bool writable = 2;
   bool clearable = 3;
   RatingScale scale = 4;
-  optional uint32 note_limit = 5;
+  ListProfile list = 5;
+  optional uint32 note_limit = 6;
 }
 
 message CapabilityProfile {
@@ -35,7 +43,8 @@ enum Channel {
   CHANNEL_STATUS = 3;
   CHANNEL_DATES = 4;
   CHANNEL_COMPLETIONS = 5;
-  CHANNEL_NOTES = 6;
+  CHANNEL_MEMBERSHIP = 6;
+  CHANNEL_NOTES = 7;
 }
 
 message WriteEffect {

@@ -5,7 +5,7 @@ use crate::{
     adapters::provider::library::{ItemResult, SourceTarget, Write, WriteOutcome},
     error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
     models::{
-        catalog::{FieldValue, Item, Profile},
+        catalog::{Field, FieldValue, Item, ItemValue, Profile},
         sync::Operation,
     },
     services::catalog::provider_error,
@@ -587,10 +587,12 @@ fn receipts(
 
 fn matches_fields(item: &Item, fields: &[FieldValue]) -> bool {
     item.state.as_ref().is_some_and(|state| {
-        state.tracked
-            && fields
-                .iter()
-                .all(|value| state.value(&value.field) == Some(&value.value))
+        fields.iter().all(|value| {
+            (state.tracked
+                || matches!(value.field, Field::Membership { .. })
+                    && value.value == Some(ItemValue::Flag(false)))
+                && state.value(&value.field) == Some(&value.value)
+        })
     })
 }
 

@@ -26,23 +26,24 @@ pub(super) fn required(
     items: &[(Uuid, Item)],
     profiles: &BTreeMap<Uuid, Profile>,
 ) -> Result<BTreeMap<Uuid, Vec<String>>, ApplicationError> {
-    if !request.rules.create_entries
-        || !request
-            .selections
-            .iter()
-            .any(|selection| selection.data.can_create_entry())
-    {
+    if !request.rules.create_entries {
         return Ok(BTreeMap::new());
     }
+    let all_items = request
+        .selections
+        .iter()
+        .any(|selection| selection.data.can_create_entry());
     let mut coverage = Coverage::default();
     let mut observations = fields::Observations::default();
-    for (source, item) in items {
-        if request.sources.contains(source) {
-            coverage.observe(item, *source, false)?;
-            observations.insert(graph, item, *source);
+    if all_items {
+        for (source, item) in items {
+            if request.sources.contains(source) {
+                coverage.observe(item, *source, false)?;
+                observations.insert(graph, item, *source);
+            }
         }
+        graph.propagate(&mut coverage, false, true)?;
     }
-    graph.propagate(&mut coverage, false, true)?;
     let reachable = coverage
         .references()
         .chain(observations.references())
@@ -59,9 +60,25 @@ pub(super) fn required(
             })
             .flat_map(|(_, item)| item.references())
             .collect::<BTreeSet<_>>();
+        let mut additions = fields::Observations::default();
+        if !all_items {
+            for (source, item) in items {
+                let Some(state) = &item.state else { continue };
+                if request.memberships.iter().any(|route| {
+                    route.destination == destination
+                        && state
+                            .fields
+                            .iter()
+                            .any(|value| route.includes(*source, value))
+                }) {
+                    additions.insert(graph, item, *source);
+                }
+            }
+        }
         let missing = reachable
             .iter()
             .copied()
+            .chain(additions.references())
             .filter(|reference| {
                 !tracked.contains(reference)
                     && reference
@@ -107,6 +124,9 @@ impl PreviewService {
         request
             .destinations
             .retain(|id| !acquired.unavailable.contains(id));
+        request
+            .memberships
+            .retain(|route| !acquired.unavailable.contains(&route.destination));
         if request.destinations.is_empty() {
             return Err(crate::storage::catalog::Error::Unavailable.into());
         }

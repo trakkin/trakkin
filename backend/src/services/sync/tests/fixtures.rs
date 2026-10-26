@@ -19,6 +19,7 @@ pub(super) fn decision_request() -> PreviewRequest {
     PreviewRequest {
         sources: vec![A, B],
         destinations: vec![TRACKER],
+        memberships: Vec::new(),
         progress_counting: ProgressCounting::Contiguous,
         rules: Rules {
             create_entries: true,
@@ -68,5 +69,13 @@ pub(super) fn observed_item(fields: Vec<FieldValue>) -> Item {
             revision: None,
         }),
         ..Default::default()
+    }
+}
+
+pub(super) fn membership(list: &str, member: bool) -> FieldValue {
+    FieldValue {
+        field: Field::Membership { list: list.into() },
+        value: Some(Value::Flag(member)),
+        changed_at: None,
     }
 }

@@ -404,6 +404,7 @@ async fn reviewed_repeat_starts_once_across_independent_catalogs() {
     let request = PreviewRequest {
         sources: vec![source],
         destinations: vec![destination],
+        memberships: Vec::new(),
         progress_counting: ProgressCounting::Contiguous,
         rules: Rules {
             start_repeats: true,
@@ -627,6 +628,7 @@ async fn transfer(case: Case, provider: ListProvider) {
     let request = PreviewRequest {
         sources: vec![source],
         destinations: vec![destination],
+        memberships: Vec::new(),
         progress_counting: ProgressCounting::Contiguous,
         rules: Rules {
             create_entries: case == Case::Creation,
@@ -765,6 +767,7 @@ async fn transfer(case: Case, provider: ListProvider) {
     let reverse = PreviewRequest {
         sources: vec![destination],
         destinations: vec![source],
+        memberships: Vec::new(),
         ..request
     };
     let preview = service.preview_request(user_id, &reverse).await.unwrap();

@@ -43,8 +43,14 @@ impl<'a> Matching<'a> {
         let routes = request
             .sources
             .iter()
-            .flat_map(|&source| request.destinations.iter().map(move |&d| (source, d)));
-        for (source, destination) in routes {
+            .flat_map(|&source| request.destinations.iter().map(move |&d| (source, d)))
+            .chain(
+                request
+                    .memberships
+                    .iter()
+                    .map(|route| (route.source, route.destination)),
+            );
+        for (source, destination) in routes.filter(|(source, destination)| source != destination) {
             counterparts.entry(source).or_default().insert(destination);
             counterparts.entry(destination).or_default().insert(source);
         }

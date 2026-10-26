@@ -17,7 +17,8 @@ message Field {
     google.protobuf.Empty finished = 7;
     string named_flag = 8;
     string named_count = 9;
-    google.protobuf.Empty note = 10;
+    string membership = 10;
+    google.protobuf.Empty note = 11;
   }
 }
 

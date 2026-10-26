@@ -9,6 +9,7 @@ use crate::models::catalog::{Field, FieldValue, Item, Profile, Status};
 #[serde(rename_all = "camelCase")]
 pub struct WriteEffects {
     pub channels: BTreeSet<Selection>,
+    pub all_lists: bool,
 }
 
 impl WriteEffects {
@@ -37,13 +38,17 @@ impl WriteEffects {
             effects.channels.insert(operation);
             if let Some(extra) = profile.and_then(|p| p.write_effects.get(&operation)) {
                 effects.channels.extend(&extra.affects);
+                effects.all_lists |= extra.affects.contains(&Selection::Membership);
             }
         }
         effects
     }
 
     fn covers(&self, field: &Field) -> bool {
-        channel(field).is_some_and(|c| self.channels.contains(&c))
+        match field {
+            Field::Membership { .. } => self.all_lists,
+            _ => channel(field).is_some_and(|c| self.channels.contains(&c)),
+        }
     }
 
     pub(crate) fn before(&self, item: &Item, fields: &[FieldValue]) -> Vec<FieldValue> {

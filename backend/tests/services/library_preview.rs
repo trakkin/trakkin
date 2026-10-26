@@ -119,6 +119,7 @@ impl Gateway for Fixture {
                         field: Field::Completed,
                         writable: false,
                         clearable: false,
+                        list: None,
                         note_limit: None,
                         scale: None,
                     }],
@@ -135,6 +136,7 @@ impl Gateway for Fixture {
                     field: axis(),
                     writable: true,
                     clearable: false,
+                    list: None,
                     note_limit: None,
                     scale: None,
                 }],
@@ -502,6 +504,7 @@ fn request(progress_counting: ProgressCounting) -> PreviewRequest {
     PreviewRequest {
         sources: vec![FIRST, SECOND],
         destinations: vec![TRACKER],
+        memberships: Vec::new(),
         progress_counting,
         rules: Rules {
             create_entries: true,

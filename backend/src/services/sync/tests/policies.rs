@@ -17,6 +17,7 @@ fn unattended_progress_cannot_reuse_a_lossy_prefix_in_either_order() {
         request: PreviewRequest {
             sources: vec![source],
             destinations: vec![destination],
+            memberships: Vec::new(),
             progress_counting: counting,
             rules: Rules::default(),
             selections: policy::selections(),
@@ -59,6 +60,7 @@ fn policies_allow_chains_but_reject_cycles_aliases_and_native_side_effect_feedba
     let request = |source, destination, data| PreviewRequest {
         sources: vec![source],
         destinations: vec![destination],
+        memberships: Vec::new(),
         progress_counting: ProgressCounting::Contiguous,
         rules: Rules::default(),
         selections: vec![Selected {

@@ -181,6 +181,10 @@ export type Field =
       reference: string;
     }
   | {
+      kind: "membership";
+      list: string;
+    }
+  | {
       kind: "note";
     }
   | {
@@ -206,6 +210,13 @@ export type Field =
       kind: "finished";
     };
 
+export interface ListProfile {
+  autoConsumed: boolean;
+  label: string;
+  removable: boolean;
+  semantic?: string | null;
+}
+
 export interface RatingScale {
   maximum: string;
   minimum: string;
@@ -216,6 +227,7 @@ export interface RatingScale {
 export interface FieldProfile {
   clearable: boolean;
   field: Field;
+  list?: ListProfile | null;
   noteLimit?: number | null;
   scale?: RatingScale | null;
   writable: boolean;
@@ -431,6 +443,7 @@ export const Selection = {
   status: "status",
   dates: "dates",
   completions: "completions",
+  membership: "membership",
   notes: "notes",
 } as const;
 
@@ -682,6 +695,14 @@ export interface MappingStateResponse {
   rejected: Unsigned64;
 }
 
+export interface MembershipRoute {
+  destination: string;
+  destinationList: string;
+  mirror?: boolean;
+  source: string;
+  sourceList: string;
+}
+
 export interface MutationContract {
   atomic: boolean;
   checksRevision: boolean;
@@ -755,6 +776,7 @@ export interface Selected {
 
 export interface PreviewRequest {
   destinations: string[];
+  memberships?: MembershipRoute[];
   progressCounting?: ProgressCounting;
   rules?: Rules;
   selections?: Selected[];
@@ -817,7 +839,9 @@ export interface Profile {
   lookupNamespaces: string[];
   maximumWrites: number;
   mutation?: MutationContract | null;
-  writeEffects?: Partial<Record<"progress" | "rating" | "status" | "dates" | "completions" | "notes", WriteEffect>>;
+  writeEffects?: Partial<
+    Record<"progress" | "rating" | "status" | "dates" | "completions" | "membership" | "notes", WriteEffect>
+  >;
 }
 
 export interface ProviderActivationResponse {
@@ -976,6 +1000,7 @@ export interface ReviewImpact {
   clearances: number;
   completionChanges: number;
   entries: number;
+  listRemovals: number;
   noteChanges: number;
   pending: number;
   ratingChanges: number;
