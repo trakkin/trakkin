@@ -1,7 +1,7 @@
 <script lang="ts">
 import { ArrowRight } from "@lucide/svelte";
 
-type Props = { changes: { key: string; label: string; before: string; after: string }[] };
+type Props = { changes: { key: string; label: string; before: string; after: string; cleared: boolean }[] };
 let { changes }: Props = $props();
 </script>
 
@@ -16,14 +16,19 @@ let { changes }: Props = $props();
         <dt class="col-span-full text-meta font-medium text-text-secondary @md:col-auto @md:text-label">
           {change.label}
         </dt>
-        <dd class="text-text-muted"><span class="sr-only">Before:&nbsp;</span>{change.before}</dd>
-        <dd class="col-span-2 grid grid-cols-subgrid items-center font-medium text-text-primary">
+        <dd class="text-text-muted whitespace-pre-wrap"><span class="sr-only">Before:&nbsp;</span>{change.before}</dd>
+        <dd
+          class={[
+            "col-span-2 grid grid-cols-subgrid items-center font-medium",
+            change.cleared ? "text-warning" : "text-text-primary",
+          ]}
+        >
           <ArrowRight
             size={14}
             aria-hidden="true"
             class="text-text-disabled"
           />
-          <span><span class="sr-only">After:&nbsp;</span>{change.after}</span>
+          <span class="whitespace-pre-wrap"><span class="sr-only">After:&nbsp;</span>{change.after}</span>
         </dd>
       </div>
     {/each}

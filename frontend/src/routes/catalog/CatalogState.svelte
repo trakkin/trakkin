@@ -21,7 +21,7 @@ const rows = $derived(stateRows(item));
     {#each rows as row (row.id)}
       <Panel class="p-3">
         <div class="text-meta text-text-muted">{fieldLabel(row.field)}</div>
-        <div class="mt-1 text-label wrap-anywhere">{valueLabel(row.value, row.counter)}</div>
+        <div class="mt-1 text-label whitespace-pre-wrap wrap-anywhere">{valueLabel(row.value, row.counter)}</div>
       </Panel>
     {:else}
       <p class="py-3 text-label text-text-muted">The provider hasn't reported any tracking data for this item.</p>

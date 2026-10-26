@@ -139,6 +139,8 @@ test("previews proposed progress and approves the run explicitly", async ({ page
   ]);
   await expect(details.getByText(/Across all pages: 9 pending/)).toBeVisible();
   await expect(details.getByText(/2 new entries/)).toBeVisible();
+  await expect(details.getByText(/1 rating change\b/)).toBeVisible();
+  await expect(details.getByText(/2 possible status changes/)).toBeVisible();
   await details.getByText("Rules used for this run").click();
   await expect(details.getByText("Mapping revision: example-revision")).toBeVisible();
   await expect(details.getByText(/Combine progress/)).toBeVisible();
@@ -172,10 +174,11 @@ test("reviewing a later change keeps that page visible and refreshes the remaini
       references: [],
       interpretation: "fixture",
       derivedStatus: false,
-      fields: [{ field: { kind: "completed" }, value: { kind: "flag", value: true } }],
+      fields: [{ field: { kind: "rating" }, value: null }],
       before: [],
       contributors: [],
-      operation: "create",
+      operation: "update",
+      effects: ["rating"],
     },
   };
   const detail = () => ({
@@ -191,7 +194,7 @@ test("reviewing a later change keeps that page visible and refreshes the remaini
     },
     writes: [change],
     nextWriteCursor: "first",
-    impact: { pending: skipped ? 1 : 2, entries: skipped ? 1 : 2 },
+    impact: { pending: skipped ? 1 : 2, clearances: skipped ? 1 : 2 },
   });
   await mockApi(page, async (route) => {
     const url = new URL(route.request().url());
@@ -224,7 +227,7 @@ test("reviewing a later change keeps that page visible and refreshes the remaini
   const dialog = page.getByRole("dialog", { name: "Two pages" });
   await dialog.getByRole("button", { name: "Load more changes" }).click();
   const later = dialog.getByRole("listitem").filter({ hasText: "Later title" });
-  await expect(later).toContainText("The provider may set defaults for the new entry.");
+  await expect(later).toContainText("This change clears a value.");
   await later.getByRole("button", { name: "Skip", exact: true }).click();
   await expect(later).toContainText("Skipped");
   await expect(later.getByRole("button", { name: "Approve" })).toHaveCount(0);

@@ -7,7 +7,7 @@ import type {
   RunStatus,
   RunTrigger,
 } from "$/lib/api/generated/client";
-import { countLabel, sentenceLabel } from "$/lib/presentation/format";
+import { countLabel, formatInstant, sentenceLabel } from "$/lib/presentation/format";
 import { formatProgress } from "$/lib/presentation/progress";
 
 export function runTone(status: RunStatus) {
@@ -68,6 +68,8 @@ export function valueLabel(value?: ItemValue | null, counter?: ProgressCounter |
   if (counter && value.kind === "count")
     return `${formatProgress(value.value, counter.ticksPerUnit)} ${counter.axis} (${countLabel(value.value, "tick")})`;
   if (value.kind === "flag") return value.value ? "Yes" : "No";
+  if (value.kind === "status") return sentenceLabel(value.value);
+  if (value.kind === "instant") return formatInstant(value.value);
   return String(value.value);
 }
 
@@ -80,6 +82,7 @@ export function writeChanges(write: ProposedWrite) {
     return {
       key: fieldKey(after.field),
       label: fieldLabel(after.field),
+      cleared: after.value == null,
       before: valueLabel(before ? (before.value ?? null) : undefined, counter),
       after: valueLabel(after.value ?? null, counter),
     };

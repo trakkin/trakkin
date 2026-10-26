@@ -35,6 +35,15 @@ const sources = $derived([
   ...new Set(document.contributors.map(({ source }) => libraries.get(source)?.source.displayName).filter(Boolean)),
 ]);
 const changes = $derived(writeChanges(document));
+const warnings = $derived.by(() => {
+  const items: string[] = [];
+  if (document.operation === "create")
+    items.push("The provider may set defaults for the new entry, including its list status.");
+  if (changes.some((change) => change.cleared)) items.push("This change clears a value.");
+  if (document.fields.some(({ value }) => value?.kind === "status" && value.value === "repeating"))
+    items.push("This starts a new pass. Progress may reset, but past completions are preserved.");
+  return items;
+});
 </script>
 
 <li class="min-w-0 space-y-2.5 border-b border-border-subtle px-(--dialog-padding) py-3.5 last:border-b-0">
@@ -79,10 +88,11 @@ const changes = $derived(writeChanges(document));
   </div>
   <ValueChanges {changes} />
   {#if write.outcome === "unchanged"}<p class="text-meta text-text-muted">Already matched.</p>{/if}
-  {#if document.operation === "create"}
-    <p class="rounded-control border border-warning/15 bg-warning/5 px-2.5 py-2 text-meta text-warning">
-      The provider may set defaults for the new entry.
-    </p>
+  {#if document.derivedStatus}<p class="text-meta text-text-muted">Status follows the new progress.</p>{/if}
+  {#if warnings.length}
+    <div class="space-y-1 rounded-control border border-warning/15 bg-warning/5 px-2.5 py-2 text-meta text-warning">
+      {#each warnings as warning}<p>{warning}</p>{/each}
+    </div>
   {/if}
   {#if write.error}<p class="wrap-anywhere text-meta text-warning">{write.error}</p>{/if}
   {#if write.resolution}<p class="text-meta text-text-secondary">{write.resolution}</p>{/if}

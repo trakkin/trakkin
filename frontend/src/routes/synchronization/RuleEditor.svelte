@@ -6,6 +6,7 @@ import type { SourceDirectory } from "$/lib/api/source-directory";
 import {
   dataSafeguards,
   dataSupport,
+  indirectEffects,
   type DataSupport,
   type ProfileResults,
   resolvers,
@@ -94,19 +95,26 @@ const activeData = $derived(
 const destinations = $derived(
   draft.request.destinations.flatMap((id) => {
     const profile = profiles[id];
-    return profile && profile !== "unavailable" ? [profile] : [];
+    return profile && profile !== "unavailable" ? [{ id, profile }] : [];
   }),
 );
 const writableFields = $derived(
-  destinations.flatMap(({ capabilityProfiles }) =>
-    capabilityProfiles.flatMap(({ fields }) => fields.filter(({ writable }) => writable)),
+  destinations.flatMap(({ profile }) =>
+    profile.capabilityProfiles.flatMap(({ fields }) => fields.filter(({ writable }) => writable)),
   ),
 );
 const countable = $derived(writableFields.some(({ field }) => field.kind === "progress"));
 const safeguards = $derived(dataSafeguards(activeData, writableFields));
 const canCreate = $derived(
-  activeData.length > 0 &&
-    destinations.some(({ capabilityProfiles }) => capabilityProfiles.some(({ creatable }) => creatable)),
+  activeData.some((kind) => kind !== "notes") &&
+    destinations.some(({ profile }) => profile.capabilityProfiles.some(({ creatable }) => creatable)),
+);
+const warnings = $derived(
+  destinations.flatMap(({ id, profile }) => {
+    const { fields, descriptions } = indirectEffects(activeData, rules, profile);
+    const name = directory.sources.find(({ source }) => source.id === id)?.source.displayName ?? id;
+    return fields.length ? [{ id, name, fields, descriptions }] : [];
+  }),
 );
 const nameMissing = $derived(attempted && !draft.name.trim());
 const sourceMissing = $derived(attempted && !draft.request.sources.length);
@@ -291,6 +299,17 @@ async function save() {
         Select at least one available data type.
       </p>{/if}
     {#if routeReady}
+      {#each warnings as warning (warning.id)}
+        <div class="space-y-1 border-l-2 border-warning/40 pl-3 text-meta wrap-anywhere">
+          <p class="text-warning">
+            {warning.name} may also change: {warning.fields.join(", ")}. A lock on any of these fields can block the
+            change.
+          </p>
+          {#each warning.descriptions as description}
+            <p class="text-text-secondary">{warning.name} {description}</p>
+          {/each}
+        </div>
+      {/each}
       <PolicyData
         {chosen}
         {support}

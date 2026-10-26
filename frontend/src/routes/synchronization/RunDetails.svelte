@@ -45,7 +45,11 @@ const impact = $derived(detail.impact);
 const risks = $derived(
   impact
     ? [
+        impact.noteChanges && countLabel(impact.noteChanges, "note change"),
         impact.entries && countLabel(impact.entries, "new entry", "new entries"),
+        impact.clearances && countLabel(impact.clearances, "change that clears a field", "changes that clear a field"),
+        impact.ratingChanges && countLabel(impact.ratingChanges, "rating change"),
+        impact.statusChanges && countLabel(impact.statusChanges, "possible status change"),
         impact.completionChanges && countLabel(impact.completionChanges, "possible completion change"),
       ]
         .filter(Boolean)
@@ -185,8 +189,9 @@ function review(decision: Api.ReviewDecision, write?: string) {
             <div class="flex flex-wrap gap-1.5">
               {#each detail.request.selections ?? [] as selected (selected.data)}
                 <Chip size="xs"
-                  >{sentenceLabel(selected.data)}: {strategies[selected.resolver].label} &middot;
-                  {sentenceLabel(detail.request.progressCounting ?? "contiguous")}</Chip
+                  >{sentenceLabel(selected.data)}: {strategies[selected.resolver].label}{selected.data === "progress"
+                    ? " \u00b7 " + sentenceLabel(detail.request.progressCounting ?? "contiguous")
+                    : ""}</Chip
                 >
               {/each}
             </div>

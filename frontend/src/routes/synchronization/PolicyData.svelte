@@ -1,7 +1,7 @@
 <script lang="ts">
 import type { ProgressCounting, Resolver, Rules, Selected, Selection } from "$/lib/api/generated/client";
 import { type DataSafeguards, type DataSupport, resolvers, selections, strategies } from "$/lib/presentation/policy";
-import { Play } from "@lucide/svelte";
+import { CalendarDays, NotebookPen, ListChecks, Play, Repeat2, Star } from "@lucide/svelte";
 import { Checkbox, Chip, Panel, Select } from "@trakkin/svelte";
 
 type Props = {
@@ -29,6 +29,14 @@ let {
 }: Props = $props();
 
 const id = $props.id();
+const icons = {
+  progress: Play,
+  rating: Star,
+  status: ListChecks,
+  dates: CalendarDays,
+  completions: Repeat2,
+  notes: NotebookPen,
+};
 const countingOptions: { value: ProgressCounting; label: string; description: string }[] = [
   { value: "contiguous", label: "Stop at the first gap", description: "If 1, 2, and 4 are complete, sync 2." },
   { value: "highest", label: "Use the highest number", description: "If 1, 2, and 4 are complete, sync 4." },
@@ -54,9 +62,11 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
       {@const descriptionId = `${id}-${data.kind}-description`}
       {@const label = `Sync ${data.title.toLowerCase()}`}
       {@const checked = !!selected && capability.availability !== "unsupported"}
+      {@const Icon = icons[data.kind]}
       {@const options = resolvers[data.kind]}
-      {@const resolvable = enabled && capability.sources.capable > 1}
-      {@const showCounting = enabled && countable}
+      {@const strategy = selected && strategies[selected.resolver]}
+      {@const resolvable = enabled && capability.sources.capable > 1 && options.length > 1}
+      {@const showCounting = data.kind === "progress" && enabled && countable}
       {@const controls = safeguards[data.kind] ?? []}
       <Panel
         role="group"
@@ -72,7 +82,7 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
                   ? "border-accent/15 bg-accent/8 text-accent"
                   : "border-border-subtle bg-surface-raised text-text-disabled",
               ]}
-              ><Play
+              ><Icon
                 size={16}
                 aria-hidden="true"
               /></span
@@ -82,15 +92,15 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
                 class="shrink-0 text-label font-semibold"
                 class:text-text-muted={!enabled}>{data.title}</span
               >
-              <span
-                id={descriptionId}
-                class="min-w-0 wrap-anywhere border-l border-border-subtle pl-2.5 text-meta leading-[var(--text-label--line-height)] text-text-muted"
-                >{description}</span
-              >
+              {#if description}<span
+                  id={descriptionId}
+                  class="min-w-0 wrap-anywhere border-l border-border-subtle pl-2.5 text-meta leading-[var(--text-label--line-height)] text-text-muted"
+                  >{description}</span
+                >{/if}
             </span>
             <Checkbox
               aria-label={label}
-              aria-describedby={descriptionId}
+              aria-describedby={description ? descriptionId : undefined}
               {checked}
               disabled={!enabled}
               onCheckedChange={() => onselection(data.kind)}
@@ -116,7 +126,9 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
                   items={options.map((value) => ({ value, label: strategies[value].label }))}
                   onValueChange={(value) => onresolver(data.kind, value as Resolver)}
                 />
-                <p class="text-meta leading-5 text-text-muted">{strategies[selected.resolver].description}</p>
+                {#if strategy?.description}<p class="text-meta leading-5 text-text-muted">
+                    {strategy.description}
+                  </p>{/if}
               </div>
             {/if}
             {#if showCounting}
@@ -162,10 +174,14 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
                     <Checkbox
                       class="mt-0.5"
                       title={control.label}
-                      checked={!rules[control.rule]}
-                      onCheckedChange={(checked) => (rules[control.rule] = !checked)}
+                      checked={control.inverted ? !rules[control.rule] : rules[control.rule]}
+                      onCheckedChange={(checked) => (rules[control.rule] = control.inverted ? !checked : checked)}
                     />
-                    <span class="min-w-0 text-label font-medium">{control.label}</span>
+                    <span class="min-w-0">
+                      <span class="block text-label font-medium">{control.label}</span>
+                      {#if control.description}<span class="block text-meta text-text-muted">{control.description}</span
+                        >{/if}
+                    </span>
                   </label>
                 {/each}
               </fieldset>

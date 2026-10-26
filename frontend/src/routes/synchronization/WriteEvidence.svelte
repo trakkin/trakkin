@@ -43,6 +43,7 @@ const document = $derived(write.document);
     {/each}
     <p>Destination key: {document.itemKey}</p>
     {#if document.references.length}<MappingReferences references={document.references} />{/if}
+    {#if document.effects.length}<p>May affect: {document.effects.map(sentenceLabel).join(", ")}</p>{/if}
     <p>Operation: {write.id} &middot; Delivery attempts: {write.attempts}</p>
     {#if document.mutation}
       <p>

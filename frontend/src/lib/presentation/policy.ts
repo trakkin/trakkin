@@ -1,7 +1,7 @@
 import type { Field, FieldProfile, Profile, Resolver, Rules, Selection } from "$/lib/api/generated/client";
 import { policy } from "$/lib/api/generated/policy";
 
-export type Safeguard = { rule: keyof Rules; label: string };
+export type Safeguard = { rule: keyof Rules; label: string; inverted?: boolean; description?: string };
 
 export type DataSafeguards = Partial<Record<Selection, Safeguard[]>>;
 
@@ -22,6 +22,15 @@ export const selections = [
     title: "Progress",
     description: "Sync completed items or a total count, depending on what the destination tracks.",
   },
+  { kind: "rating", title: "Ratings", description: "Trakkin converts ratings to the destination's scale." },
+  { kind: "status", title: "List status" },
+  { kind: "dates", title: "Start and finish dates" },
+  { kind: "completions", title: "Times completed" },
+  {
+    kind: "notes",
+    title: "Notes",
+    description: "Copy plain text to private entries. Replacing or clearing a note requires review.",
+  },
 ] satisfies { kind: Selection; title: string; description?: string }[];
 
 export const resolvers: Record<Selection, readonly Resolver[]> = policy.resolvers;
@@ -33,7 +42,7 @@ export const strategies: Record<Resolver, { label: string; description?: string 
   },
   precedence: {
     label: "Follow source order",
-    description: "Use the first source that reports this field. A count of zero counts.",
+    description: "Use the first source that reports this field. Zero and an explicit blank both count.",
   },
   latest: {
     label: "Use the latest change",
@@ -45,8 +54,58 @@ export const strategies: Record<Resolver, { label: string; description?: string 
 
 export function dataSafeguards(data: readonly Selection[], writableFields: readonly FieldProfile[]): DataSafeguards {
   const result: DataSafeguards = {};
-  if (data.includes("progress") && writableFields.some(({ field }) => field.kind === "completed"))
-    result.progress = [{ rule: "removeCompletion", label: "Keep completed items complete" }];
+  function add(card: Selection, safeguard: Safeguard) {
+    (result[card] ??= []).push(safeguard);
+  }
+  const writes = (kind: Field["kind"]) => writableFields.some(({ field }) => field.kind === kind);
+  const progress = data.includes("progress");
+  const completions = data.includes("completions");
+  const derivedStatus = progress && writes("status");
+  if (completions) {
+    add("completions", {
+      rule: "decreaseCompletions",
+      label: "Keep higher completion counts",
+      inverted: true,
+    });
+  }
+  if (progress && writes("completed"))
+    add("progress", { rule: "removeCompletion", label: "Keep completed items complete", inverted: true });
+  if (derivedStatus) add("progress", { rule: "deriveStatus", label: "Fill in status from progress" });
+  if (data.includes("status") || derivedStatus) {
+    add(data.includes("status") ? "status" : "progress", {
+      rule: "regressStatus",
+      label: "Keep titles marked Completed",
+      inverted: true,
+    });
+  }
+  if (progress && data.includes("status") && writes("status") && writes("progress")) {
+    add("status", {
+      rule: "startRepeats",
+      label: "Review starting a repeat",
+      description:
+        "Allow a new pass to reset progress and change Completed to Repeating when both sources confirm the same number of completions. Each reset needs approval.",
+    });
+  }
+  if (data.includes("rating")) add("rating", { rule: "overwriteRatings", label: "Replace existing ratings" });
+
+  const clearable = (["rating", "status", "dates", "notes"] as const).filter(
+    (card) =>
+      data.includes(card) &&
+      writableFields.some(
+        ({ field, clearable }) =>
+          clearable && policy.routes.some((route) => route.data === card && route.write === field.kind),
+      ),
+  );
+  const [first, ...others] = clearable;
+  if (first) {
+    const labels = { rating: "ratings", status: "list status", dates: "dates", notes: "notes" };
+    add(first, {
+      rule: "clearValues",
+      label: "Keep existing values when the source reports a blank",
+      inverted: true,
+      description: others.length ? `Also applies to ${others.map((card) => labels[card]).join(" and ")}.` : undefined,
+    });
+  }
   return result;
 }
 
@@ -113,9 +172,39 @@ export function dataSupport(
   sources = summarize(sourceIds, profiles, (source) => possible.some((route) => read(source, route.read)));
   destinations = summarize(destinationIds, profiles, (target) => possible.some((route) => write(target, route.write)));
   if (!missingSources && destinations.total > destinations.capable + missingTargets)
-    return format("unsupported", "A total count doesn't say which items you completed.");
+    return format(
+      "unsupported",
+      data === "progress"
+        ? "A total count doesn't say which items you completed."
+        : "Source and destination fields do not match.",
+    );
   if (sources.loading || destinations.loading) return format("loading");
   if (sources.unavailable || destinations.unavailable)
     return format("unknown", "Trakkin couldn't check support for this data.");
   return format("available");
+}
+
+export function indirectEffects(selected: Selection[], rules: Rules, profile: Profile) {
+  const operations = new Set(selected);
+  for (const data of selected) {
+    if (rules.createEntries && profile.capabilityProfiles.some((capabilities) => capabilities.creatable)) {
+      for (const operation of policy.onCreate[data]) operations.add(operation);
+    }
+    if (rules.deriveStatus && supportsField(profile, "write", (field) => field.kind === "status")) {
+      for (const operation of policy.onDerive[data]) operations.add(operation);
+    }
+  }
+  const affected = new Set(operations);
+  const descriptions = new Set<string>();
+  for (const operation of operations) {
+    const effect = profile.writeEffects?.[operation];
+    if (!effect) continue;
+    for (const field of effect.affects) affected.add(field);
+    const description = effect.description.trim();
+    if (description && effect.affects.some((field) => !selected.includes(field))) descriptions.add(description);
+  }
+  const fields = selections
+    .filter(({ kind }) => !selected.includes(kind) && affected.has(kind))
+    .map(({ title }) => title);
+  return { fields, descriptions: [...descriptions] };
 }

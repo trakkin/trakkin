@@ -64,11 +64,20 @@ test("configures a route first and limits data and resolvers to that route's cap
   };
   const countProfile: Profile = {
     ...completionProfile,
+    writeEffects: {
+      status: {
+        affects: ["progress", "dates", "completions"],
+        description: "may record plays when an entry is completed.",
+      },
+    },
     capabilityProfiles: [
       {
         id: "counter",
         creatable: true,
-        fields: [{ field: { kind: "progress", axis: "episode" }, writable: true, clearable: false }],
+        fields: [
+          { field: { kind: "progress", axis: "episode" }, writable: true, clearable: false },
+          { field: { kind: "status" }, writable: true, clearable: false },
+        ],
       },
     ],
   };
@@ -196,9 +205,31 @@ test("configures a route first and limits data and resolvers to that route's cap
   expect(saved).toBeUndefined();
   await progressToggle.click();
   await expect(highest).toBeChecked();
-  await expect(progressToggle).toHaveAccessibleDescription(
-    "Sync completed items or a total count, depending on what the destination tracks.",
-  );
+  const deriveStatus = progress.getByRole("checkbox", { name: "Fill in status from progress" });
+  await expect(deriveStatus).not.toBeChecked();
+  await deriveStatus.click();
+  await expect(deriveStatus).toBeChecked();
+  const effects = page.getByText(/may also change: List status, Start and finish dates, Times completed/);
+  await expect(effects).toBeVisible();
+  const explanation = page.getByText(/may record plays when an entry is completed/);
+  await expect(explanation).toBeVisible();
+  await deriveStatus.click();
+  await expect(effects).toHaveCount(0);
+  await expect(explanation).toHaveCount(0);
+  await expect(progress.getByRole("checkbox", { name: "Fill in dates from progress" })).toHaveCount(0);
+  const descriptions = [
+    ["Progress", "Sync completed items or a total count, depending on what the destination tracks.", true],
+    ["List status", "No selected source can provide this data.", false],
+    ["Ratings", "No source can send this data and no destination can receive it.", false],
+  ] as const;
+  for (const [option, text, available] of descriptions) {
+    const card = page.getByRole("group", { name: option, exact: true });
+    const checkbox = card.getByRole("checkbox", { name: `Sync ${option.toLowerCase()}`, exact: true });
+    const description = card.getByText(text, { exact: true });
+    if (!available) await expect(checkbox).toBeDisabled();
+    await expect(checkbox).toHaveAccessibleDescription(text);
+    await expect(description).toBeVisible();
+  }
   await expect(expression).toHaveValue("20 7 * * 3,5");
   const backupChoice = readFrom.getByRole("checkbox", { name: new RegExp(backupLibrary) });
   await backupChoice.click();
@@ -207,6 +238,7 @@ test("configures a route first and limits data and resolvers to that route's cap
   await priority.getByRole("button", { name: `Move ${backupLibrary} up` }).click();
   await expect(rows.first()).toHaveAccessibleName(backupLibrary);
   expect(saved).toBeUndefined();
+  await expect(deriveStatus).not.toBeChecked();
   await expectNoHorizontalOverflow(page);
   const resolver = progress.getByRole("button", { name: "Progress resolver" });
   await expect(resolver).toBeEnabled();
@@ -228,7 +260,7 @@ test("configures a route first and limits data and resolvers to that route's cap
       review: false,
       schedule: { kind: "cron", expression: "20 7 * * 3,5" },
       request: {
-        rules: { createEntries: false },
+        rules: { deriveStatus: false, createEntries: false },
         sources: [secondSource, sourceId],
         destinations: [destination],
         progressCounting: "highest",
@@ -252,7 +284,7 @@ test("disabling a timer preserves its expression and clearing it saves a manual 
           {
             id: "playable",
             creatable: false,
-            fields: [{ field: { kind: "completed" }, writable: true }],
+            fields: [{ field: { kind: "completed" }, writable: true, clearable: false }],
           },
         ],
         maximumWrites: 5,
