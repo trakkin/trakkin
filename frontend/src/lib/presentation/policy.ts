@@ -1,4 +1,4 @@
-import type { Field, FieldProfile, Profile, Resolver, Rules, Selection } from "$/lib/api/generated/client";
+import type { Field, FieldProfile, ListProfile, Profile, Resolver, Rules, Selection } from "$/lib/api/generated/client";
 import { policy } from "$/lib/api/generated/policy";
 
 export type Safeguard = { rule: keyof Rules; label: string; inverted?: boolean; description?: string };
@@ -16,7 +16,7 @@ export type DataSupport = {
   reason?: string;
 };
 
-export const selections = [
+export const selections: { kind: Selection; title: string; description?: string }[] = [
   {
     kind: "progress",
     title: "Progress",
@@ -26,12 +26,13 @@ export const selections = [
   { kind: "status", title: "List status" },
   { kind: "dates", title: "Start and finish dates" },
   { kind: "completions", title: "Times completed" },
+  { kind: "membership", title: "List membership" },
   {
     kind: "notes",
     title: "Notes",
     description: "Copy plain text to private entries. Replacing or clearing a note requires review.",
   },
-] satisfies { kind: Selection; title: string; description?: string }[];
+];
 
 export const resolvers: Record<Selection, readonly Resolver[]> = policy.resolvers;
 
@@ -207,4 +208,34 @@ export function indirectEffects(selected: Selection[], rules: Rules, profile: Pr
     .filter(({ kind }) => !selected.includes(kind) && affected.has(kind))
     .map(({ title }) => title);
   return { fields, descriptions: [...descriptions] };
+}
+
+export function listOptions(
+  ids: string[],
+  profiles: ProfileResults,
+  names: Map<string, string>,
+  role: "read" | "write",
+) {
+  return ids.flatMap((id) => {
+    const profile = profiles[id];
+    if (!profile || profile === "unavailable" || (role === "write" && !profile.maximumWrites)) return [];
+    const lists = new Map<string, ListProfile>();
+    for (const { fields } of profile.capabilityProfiles) {
+      for (const { field, list, writable } of fields) {
+        if (field.kind !== "membership" || !list || (role === "write" && !writable)) continue;
+        const existing = lists.get(field.list);
+        if (existing) {
+          existing.removable &&= list.removable;
+          existing.autoConsumed ||= list.autoConsumed;
+        } else {
+          lists.set(field.list, { ...list });
+        }
+      }
+    }
+    return Array.from(lists, ([key, list]) => {
+      const semantic = list.semantic === list.label.toLowerCase() ? undefined : list.semantic;
+      const label = [names.get(id) ?? id, list.label, semantic].filter(Boolean).join(" \u00b7 ");
+      return { ...list, id, key, value: JSON.stringify([id, key]), label };
+    });
+  });
 }

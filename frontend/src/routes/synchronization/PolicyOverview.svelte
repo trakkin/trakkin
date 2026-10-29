@@ -88,7 +88,11 @@ function describe(ids: string[]) {
         <p class="flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-text-muted">
           <span
             >{selections
-              .filter(({ kind }) => data.some((value) => value.data === kind))
+              .filter(({ kind }) =>
+                kind === "membership"
+                  ? policy.draft.request.memberships?.length
+                  : data.some((value) => value.data === kind),
+              )
               .map(({ title }) => title)
               .join(" \u00b7 ")}</span
           >

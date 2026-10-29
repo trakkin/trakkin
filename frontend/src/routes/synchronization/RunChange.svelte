@@ -39,6 +39,8 @@ const warnings = $derived.by(() => {
   const items: string[] = [];
   if (document.operation === "create")
     items.push("The provider may set defaults for the new entry, including its list status.");
+  if (document.fields.some(({ field, value }) => field.kind === "membership" && value?.kind === "flag" && !value.value))
+    items.push("This change removes the item from a list.");
   if (changes.some((change) => change.cleared)) items.push("This change clears a value.");
   if (document.fields.some(({ value }) => value?.kind === "status" && value.value === "repeating"))
     items.push("This starts a new pass. Progress may reset, but past completions are preserved.");

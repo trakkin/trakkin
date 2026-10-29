@@ -36,6 +36,7 @@ const icons = {
   dates: CalendarDays,
   completions: Repeat2,
   notes: NotebookPen,
+  membership: ListChecks,
 };
 const countingOptions: { value: ProgressCounting; label: string; description: string }[] = [
   { value: "contiguous", label: "Stop at the first gap", description: "If 1, 2, and 4 are complete, sync 2." },
@@ -54,7 +55,7 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
     </p>
   {/if}
   <div class="grid items-start gap-2.5 xl:grid-cols-2">
-    {#each selections as data (data.kind)}
+    {#each selections.filter(({ kind }) => kind !== "membership") as data (data.kind)}
       {@const selected = chosen.find((item) => item.data === data.kind)}
       {@const capability = support[data.kind]}
       {@const enabled = capability.availability === "available"}

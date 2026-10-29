@@ -45,6 +45,7 @@ const impact = $derived(detail.impact);
 const risks = $derived(
   impact
     ? [
+        impact.listRemovals && countLabel(impact.listRemovals, "list removal"),
         impact.noteChanges && countLabel(impact.noteChanges, "note change"),
         impact.entries && countLabel(impact.entries, "new entry", "new entries"),
         impact.clearances && countLabel(impact.clearances, "change that clears a field", "changes that clear a field"),
@@ -187,6 +188,13 @@ function review(decision: Api.ReviewDecision, write?: string) {
               </p>
             {/if}
             <div class="flex flex-wrap gap-1.5">
+              {#each detail.request.memberships ?? [] as route (JSON.stringify( [route.destination, route.destinationList] ))}
+                <Chip size="xs"
+                  >{route.sourceList} &rarr; {route.destinationList} &middot; {route.mirror
+                    ? "Mirror"
+                    : "Additions"}</Chip
+                >
+              {/each}
               {#each detail.request.selections ?? [] as selected (selected.data)}
                 <Chip size="xs"
                   >{sentenceLabel(selected.data)}: {strategies[selected.resolver].label}{selected.data === "progress"

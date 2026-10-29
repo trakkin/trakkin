@@ -57,6 +57,7 @@ export const findingLabels: Record<FindingKind, string> = {
 export const isSimpleReference = (value: string) => /^[a-z\d][a-z\d._-]*:\/\/[\w./~%+-]+$/i.test(value);
 
 export function fieldLabel(field: Field): string {
+  if (field.kind === "membership") return `List \u00b7 ${field.list}`;
   if ("reference" in field) return field.reference;
   if (field.kind === "progress") return `${sentenceLabel(field.axis)} progress`;
   return sentenceLabel(field.kind);
@@ -90,6 +91,7 @@ export function writeChanges(write: ProposedWrite) {
 }
 
 export function fieldKey(field: Field): string {
+  if (field.kind === "membership") return `membership:${field.list}`;
   if ("reference" in field) return `${field.kind}:${field.reference}`;
   return field.kind === "progress" ? `${field.kind}:${field.axis}` : field.kind;
 }

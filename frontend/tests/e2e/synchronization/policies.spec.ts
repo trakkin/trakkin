@@ -367,3 +367,66 @@ test("can move an unchecked library without losing the saved priority of other s
   await expect(rows.nth(1)).toHaveAccessibleName(archiveLibrary);
   await expect(rows.nth(2)).toHaveAccessibleName(mainLibrary);
 });
+
+test("a list-only policy mirrors removals only when explicitly selected", async ({ page }) => {
+  let saved: unknown;
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/connections")
+      return json(route, [
+        { ...connection, sources: [source, { ...source, id: destination, displayName: trackingLibrary }] },
+      ]);
+    if (path.endsWith("/profile")) {
+      const writable = path.includes(destination);
+      return json(route, {
+        capabilityProfiles: [
+          {
+            id: "entry",
+            creatable: false,
+            fields: [
+              {
+                field: { kind: "membership", list: writable ? "custom:Weekend" : "planned" },
+                writable,
+                clearable: false,
+                list: { label: writable ? "Weekend" : "Planned", removable: writable, autoConsumed: false },
+              },
+            ],
+          },
+        ],
+        maximumWrites: 5,
+        lookupNamespaces: [],
+      } satisfies Profile);
+    }
+    if (path === `/api/v1/sync/policies/${policy.id}` && route.request().method() === "PUT") {
+      saved = route.request().postDataJSON();
+      return json(route, policy);
+    }
+    if (path === "/api/v1/sync/policies") return json(route, [policy]);
+    return fallback(route);
+  });
+  await page.goto("/synchronization");
+  await page.getByRole("button", { name: "Edit policy" }).click();
+  const lists = page.getByRole("group", { name: "List membership" });
+  await lists.getByLabel("Source list").click();
+  await page.getByRole("option", { name: /Planned/ }).click();
+  await lists.getByLabel("Destination list").click();
+  await page.getByRole("option", { name: /Weekend/ }).click();
+  await lists.getByRole("button", { name: "Connect lists" }).click();
+  const mirror = lists.getByRole("checkbox", { name: /Mirror this list/ });
+  await expect(mirror).not.toBeChecked();
+  await mirror.check();
+  await expectNoHorizontalOverflow(page);
+  await page.getByRole("button", { name: "Save policy" }).click();
+  await expect
+    .poll(() => saved)
+    .toMatchObject({
+      policy: {
+        request: {
+          selections: [],
+          memberships: [
+            { source: sourceId, sourceList: "planned", destination, destinationList: "custom:Weekend", mirror: true },
+          ],
+        },
+      },
+    });
+});

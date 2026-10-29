@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Field, FieldProfile, Profile } from "$/lib/api/generated/client";
-import { dataSafeguards, dataSupport, indirectEffects } from "$/lib/presentation/policy";
+import { dataSafeguards, dataSupport, indirectEffects, listOptions } from "$/lib/presentation/policy";
 
 const writable = (field: Field, clearable = false): FieldProfile => ({ field, clearable, writable: true });
 const fields = [
@@ -89,4 +89,47 @@ test("protects derived status on Progress and moves shared rules when a data car
   assert.equal(settings.dates?.[0]?.rule, "clearValues");
   assert.equal(settings.progress, undefined);
   assert.equal(settings.rating, undefined);
+});
+
+test("list choices keep source-specific keys and filter read-only destinations", () => {
+  const planned: FieldProfile = {
+    field: { kind: "membership", list: "planned" },
+    list: { label: "Later", semantic: "watchlist", removable: false, autoConsumed: true },
+    writable: false,
+    clearable: false,
+  };
+  const weekend = {
+    ...writable({ kind: "membership", list: "custom:Weekend" }),
+    list: { label: "Weekend", removable: true, autoConsumed: false },
+  };
+  const library = profile(planned, weekend);
+  library.capabilityProfiles.push({ ...library.capabilityProfiles[0], id: "private" });
+  const choices = (role: "read" | "write") =>
+    listOptions(["a", "b"], { a: library, b: profile(planned) }, new Map(), role);
+  assert.deepEqual(
+    choices("read").map((option) => option.label),
+    ["a · Later · watchlist", "a · Weekend", "b · Later · watchlist"],
+  );
+  assert.deepEqual(
+    choices("write").map((option) => option.key),
+    ["custom:Weekend"],
+  );
+});
+
+test("list options combine restrictions across writable item types regardless of order", () => {
+  const weekend = {
+    ...writable({ kind: "membership", list: "weekend" }),
+    list: { label: "Weekend", removable: true, autoConsumed: false },
+  };
+  const restricted = { ...weekend, list: { ...weekend.list, removable: false, autoConsumed: true } };
+  const library = profile(weekend);
+  library.capabilityProfiles.push({ ...library.capabilityProfiles[0], id: "movie", fields: [restricted] });
+  const options = () => listOptions(["a"], { a: library }, new Map(), "write");
+  const [choice] = options();
+  assert.equal(choice.removable, false);
+  assert.equal(choice.autoConsumed, true);
+  library.capabilityProfiles.reverse();
+  assert.deepEqual(options(), [choice]);
+  assert.equal(weekend.list.removable, true);
+  assert.equal(weekend.list.autoConsumed, false);
 });

@@ -15,6 +15,7 @@ import {
 import { cronFieldCountError } from "$/lib/presentation/policy-schedule";
 import { sessionRequest } from "$/lib/state/session";
 import PolicyData from "$/routes/synchronization/PolicyData.svelte";
+import PolicyMemberships from "$/routes/synchronization/PolicyMemberships.svelte";
 import PolicyRoute from "$/routes/synchronization/PolicyRoute.svelte";
 import PolicySchedule from "$/routes/synchronization/PolicySchedule.svelte";
 import { CalendarClock, Layers, Workflow } from "@lucide/svelte";
@@ -89,13 +90,17 @@ const selectedIds = $derived([...draft.request.sources, ...draft.request.destina
 const checking = $derived(selectedIds.some((id) => profiles[id] === undefined));
 const unavailable = $derived(selectedIds.some((id) => profiles[id] === "unavailable"));
 const effective = $derived(chosen.filter(({ data }) => ["available", "unknown"].includes(support[data].availability)));
+const memberships = $derived(draft.request.memberships ?? []);
 const activeData = $derived(
   chosen.filter(({ data }) => support[data].availability === "available").map(({ data }) => data),
 );
 const destinations = $derived(
   draft.request.destinations.flatMap((id) => {
     const profile = profiles[id];
-    return profile && profile !== "unavailable" ? [{ id, profile }] : [];
+    if (!profile || profile === "unavailable") return [];
+    const data = [...activeData];
+    if (memberships.some((route) => route.destination === id)) data.push("membership");
+    return [{ id, profile, data }];
   }),
 );
 const writableFields = $derived(
@@ -106,12 +111,14 @@ const writableFields = $derived(
 const countable = $derived(writableFields.some(({ field }) => field.kind === "progress"));
 const safeguards = $derived(dataSafeguards(activeData, writableFields));
 const canCreate = $derived(
-  activeData.some((kind) => kind !== "notes") &&
-    destinations.some(({ profile }) => profile.capabilityProfiles.some(({ creatable }) => creatable)),
+  destinations.some(
+    ({ data, profile }) =>
+      data.some((kind) => kind !== "notes") && profile.capabilityProfiles.some(({ creatable }) => creatable),
+  ),
 );
 const warnings = $derived(
-  destinations.flatMap(({ id, profile }) => {
-    const { fields, descriptions } = indirectEffects(activeData, rules, profile);
+  destinations.flatMap(({ id, profile, data }) => {
+    const { fields, descriptions } = indirectEffects(data, rules, profile);
     const name = directory.sources.find(({ source }) => source.id === id)?.source.displayName ?? id;
     return fields.length ? [{ id, name, fields, descriptions }] : [];
   }),
@@ -119,7 +126,7 @@ const warnings = $derived(
 const nameMissing = $derived(attempted && !draft.name.trim());
 const sourceMissing = $derived(attempted && !draft.request.sources.length);
 const destinationMissing = $derived(attempted && !draft.request.destinations.length);
-const dataMissing = $derived(attempted && routeReady && !checking && !effective.length);
+const dataMissing = $derived(attempted && routeReady && !checking && !effective.length && !memberships.length);
 const scheduleProblem = $derived.by(() => {
   if (!attempted || draft.schedule.kind !== "cron") return "";
   const { expression } = draft.schedule;
@@ -153,7 +160,10 @@ function toggle(role: "sources" | "destinations", id: string) {
   const values = draft.request[role];
   const opposite = role === "sources" ? draft.request.destinations : draft.request.sources;
   if (opposite.includes(id)) return;
-  draft.request[role] = values.includes(id) ? values.filter((value) => value !== id) : [...values, id];
+  if (values.includes(id)) {
+    draft.request[role] = values.filter((value) => value !== id);
+    draft.request.memberships = memberships.filter((route) => route.source !== id && route.destination !== id);
+  } else draft.request[role] = [...values, id];
 }
 
 function select(data: Selection) {
@@ -310,6 +320,14 @@ async function save() {
           {/each}
         </div>
       {/each}
+      <PolicyMemberships
+        {directory}
+        {profiles}
+        sources={draft.request.sources}
+        destinations={draft.request.destinations}
+        routes={memberships}
+        onroutes={(routes) => (draft.request.memberships = routes)}
+      />
       <PolicyData
         {chosen}
         {support}
