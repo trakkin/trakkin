@@ -137,7 +137,11 @@ async function refresh() {
               label="Loading state&hellip;"
             />
           {:else if !error}
-            <CatalogState {item} />
+            <CatalogState
+              {sourceId}
+              inspection={item}
+              onchanged={refresh}
+            />
           {/if}
         {/if}
       </Tabs.Content>

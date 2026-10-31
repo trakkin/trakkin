@@ -42,7 +42,10 @@ const warnings = $derived.by(() => {
   if (document.fields.some(({ field, value }) => field.kind === "membership" && value?.kind === "flag" && !value.value))
     items.push("This change removes the item from a list.");
   if (changes.some((change) => change.cleared)) items.push("This change clears a value.");
-  if (document.fields.some(({ value }) => value?.kind === "status" && value.value === "repeating"))
+  if (
+    document.origin === "policy" &&
+    document.fields.some(({ value }) => value?.kind === "status" && value.value === "repeating")
+  )
     items.push("This starts a new pass. Progress may reset, but past completions are preserved.");
   return items;
 });
@@ -57,8 +60,8 @@ const warnings = $derived.by(() => {
           size={13}
           aria-hidden="true"
         />
-        {#if sources.length}
-          <span>{sources.join(", ")}</span>
+        {#if document.origin !== "policy" || sources.length}
+          <span>{document.origin === "edit" ? "Catalog edit" : sources.join(", ")}</span>
           <ArrowRight
             size={12}
             aria-hidden="true"
@@ -134,6 +137,15 @@ const warnings = $derived.by(() => {
           disabled={busy}
           onclick={() => onreview({ action: "skip" })}>Skip</Button
         >
+        {#if document.fields.length}
+          <Button
+            size="sm"
+            variant="ghost"
+            title="Skip and lock these fields until the sources change"
+            disabled={busy}
+            onclick={() => onreview({ action: "skip_and_lock", mode: "until_sources_change" })}>Skip and lock</Button
+          >
+        {/if}
         <Button
           size="sm"
           icon={Check}
