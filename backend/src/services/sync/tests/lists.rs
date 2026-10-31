@@ -1,13 +1,16 @@
 use super::fixtures::{A, ANIME, B, TRACKER, membership, observed_item};
 use crate::{
     models::{
-        catalog::{CapabilityProfile, ContentAddress, FieldProfile, ListProfile, Profile},
+        catalog::{
+            CapabilityProfile, ContentAddress, Field, FieldProfile, FieldValue, ItemValue as Value,
+            ListProfile, Profile, WriteEffect,
+        },
         schedule::Schedule,
-        sync::{MembershipRoute, PolicyDraft},
+        sync::{Lock, LockMode, MembershipRoute, PolicyDraft, WriteEffects},
     },
     services::sync::{
-        PreviewRequest, ProgressCounting, Rules, acquire, coverage::Graph, plan, policy, routes,
-        validate_routes,
+        PreviewRequest, ProgressCounting, Rules, Selection, acquire, coverage::Graph, plan, policy,
+        routes, validate_routes,
     },
 };
 
@@ -60,6 +63,50 @@ fn lists_are_bound_explicitly_and_only_confirmed_absence_can_remove() {
         proof.destination_field.as_ref(),
         Some(&removals[0].fields[0].field)
     );
+}
+
+#[test]
+fn a_mixed_write_guards_only_the_lists_it_can_change() {
+    let weekend = membership("weekend", false);
+    let other = membership("other", true);
+    let note = FieldValue {
+        field: Field::Note,
+        value: Some(Value::Text("saved".into())),
+        changed_at: None,
+    };
+    let item = observed_item(vec![weekend.clone(), other.clone(), note.clone()]);
+    let fields = [membership("weekend", true), note.clone()];
+    let lock = Lock {
+        item_key: item.key.clone(),
+        mode: LockMode::Permanent,
+        value: other,
+        baseline: None,
+    };
+    let locks = std::slice::from_ref(&lock);
+    let effects = WriteEffects::new(None, [Selection::Membership, Selection::Notes], false);
+    assert_eq!(effects.before(&item, &fields), [weekend, note]);
+    assert!(!effects.blocked_by_lock(locks, &fields, false));
+    assert!(!effects.blocked_by_lock(locks, &fields, true));
+    assert!(effects.blocked_by_lock(locks, &[membership("other", false)], false));
+
+    let profile = Profile {
+        write_effects: [(
+            Selection::Status,
+            WriteEffect {
+                affects: [Selection::Membership].into(),
+                description: "Changes the planned list".into(),
+            },
+        )]
+        .into(),
+        ..Default::default()
+    };
+    let effects = WriteEffects::new(
+        Some(&profile),
+        [Selection::Membership, Selection::Notes],
+        true,
+    );
+    assert!(effects.blocked_by_lock(locks, &fields, false));
+    assert!(effects.before(&item, &fields).contains(&lock.value));
 }
 
 #[test]

@@ -27,6 +27,7 @@ pub enum FindingKind {
     LookupFailed,
     MappingDiagnostic,
     IdentifierConflict,
+    Locked,
     PlanningFailed,
 }
 

@@ -9,7 +9,16 @@ use crate::models::{
     sync::LibraryRevision,
 };
 
+const MAX_SCOPE: usize = 4096;
+
+#[derive(Clone, Copy)]
+pub(crate) enum Scope<'a> {
+    All,
+    Related(&'a [String]),
+}
+
 pub(crate) struct Snapshot {
+    pub scope_revision: Option<String>,
     pub basis: Vec<LibraryRevision>,
     pub items: Vec<(Uuid, Item)>,
     pub profiles: BTreeMap<Uuid, Profile>,
@@ -42,17 +51,38 @@ WHERE source_id = $1 AND profile IS DISTINCT FROM $2
         Ok(())
     }
 
+    pub(crate) async fn basis(
+        &self,
+        user_id: Uuid,
+        sources: &[Uuid],
+        inputs: &[Uuid],
+    ) -> Result<Vec<LibraryRevision>, Error> {
+        let basis = revisions(
+            &mut *self.0.acquire().await?,
+            user_id,
+            sources,
+            inputs,
+            false,
+        )
+        .await?;
+        if basis.len() != sources.len() {
+            return Err(Error::Unavailable);
+        }
+        Ok(basis)
+    }
+
     pub(crate) async fn capture(
         &self,
         user_id: Uuid,
         sources: &[Uuid],
         inputs: &[Uuid],
+        scope: Scope<'_>,
     ) -> Result<Snapshot, Error> {
         let mut tx = self.0.begin().await?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             .execute(&mut *tx)
             .await?;
-        let snapshot = Snapshot::read(&mut tx, user_id, sources, inputs).await?;
+        let snapshot = Snapshot::read(&mut tx, user_id, sources, inputs, scope).await?;
         tx.commit().await?;
         Ok(snapshot)
     }
@@ -64,6 +94,7 @@ impl Snapshot {
         user_id: Uuid,
         sources: &[Uuid],
         inputs: &[Uuid],
+        selection: Scope<'_>,
     ) -> Result<Self, Error> {
         let basis = revisions(tx, user_id, sources, inputs, false).await?;
         if basis.len() != sources.len() {
@@ -81,10 +112,12 @@ WHERE source_id = any($1) AND profile IS NOT NULL
         .into_iter()
         .map(|(id, Json(profile))| (id, profile))
         .collect();
-        let mut items = items(tx, sources).await?;
-        restore_origins(tx, inputs, &mut items).await?;
+        let (scope_revision, scope) = selection.resolve(tx, sources).await?.unzip();
+        let mut items = items(tx, sources, scope.as_deref()).await?;
+        restore_origins(tx, inputs, &mut items, scope.is_some()).await?;
 
         Ok(Snapshot {
+            scope_revision,
             profiles,
             basis,
             items,
@@ -127,6 +160,7 @@ SELECT
         a.provider_key_value, s.provider_key_namespace, s.provider_key_value,
         s.kind_namespace, s.kind_name
     )::text, 'UTF8')), 'hex') AS identity,
+    u.addresses,
     u.profile_fingerprint AS profile,
     exists(
         SELECT 1 FROM (
@@ -156,14 +190,78 @@ ORDER BY s.id
     .await
 }
 
+impl Scope<'_> {
+    async fn resolve(
+        self,
+        tx: &mut PgConnection,
+        sources: &[Uuid],
+    ) -> Result<Option<(String, Vec<String>)>, Error> {
+        let Self::Related(seeds) = self else {
+            return Ok(None);
+        };
+        let revision: String = sqlx::query_scalar("SELECT revision FROM mapping_evaluation")
+            .fetch_one(&mut *tx)
+            .await?;
+        let roots = related_roots(tx, sources, seeds).await?;
+        Ok(roots.map(|roots| (revision, roots)))
+    }
+}
+
+async fn related_roots(
+    tx: &mut PgConnection,
+    sources: &[Uuid],
+    seeds: &[String],
+) -> Result<Option<Vec<String>>, Error> {
+    if seeds.is_empty() || seeds.len() > MAX_SCOPE {
+        return Ok(None);
+    }
+    let roots: Vec<String> = sqlx::query_scalar(
+        r#"
+WITH RECURSIVE connected (reference) AS (
+    SELECT unnest($1::text[]) AS reference
+    UNION
+    SELECT neighbor.reference
+    FROM connected root
+    CROSS JOIN LATERAL (
+        SELECT unnest(i.address_roots) AS reference
+        FROM catalog_items i
+        WHERE
+            i.source_id = any($2) AND i.removed_at IS NULL
+            AND i.address_roots @> ARRAY[root.reference]
+        UNION ALL
+        SELECT other.reference
+        FROM mapping_endpoints e
+        JOIN mapping_claims USING (source_id, claim_id)
+        JOIN mapping_endpoints other USING (source_id, claim_id)
+        WHERE
+            e.reference_hash = mapping_reference_hash(root.reference)
+            AND e.reference = root.reference
+    ) neighbor
+)
+
+SELECT reference FROM connected LIMIT $3
+"#,
+    )
+    .bind(seeds)
+    .bind(sources)
+    .bind((MAX_SCOPE + 1) as i64)
+    .fetch_all(tx)
+    .await?;
+    Ok((roots.len() <= MAX_SCOPE).then_some(roots))
+}
+
 pub(super) async fn items(
     tx: &mut PgConnection,
     sources: &[Uuid],
+    scope: Option<&[String]>,
 ) -> Result<Vec<(Uuid, Item)>, Error> {
     let mut query = QueryBuilder::new(
         "SELECT source_id, document FROM catalog_items WHERE removed_at IS NULL AND source_id = any(",
     );
     query.push_bind(sources).push(")");
+    if let Some(roots) = scope {
+        query.push(" AND address_roots && ").push_bind(roots);
+    }
     query.push(r#" ORDER BY source_id, item_key COLLATE "C""#);
     let rows: Vec<(Uuid, Json<Item>)> = query.build_query_as().fetch_all(tx).await?;
     Ok(rows
@@ -176,6 +274,7 @@ async fn restore_origins(
     tx: &mut PgConnection,
     inputs: &[Uuid],
     items: &mut [(Uuid, Item)],
+    scoped: bool,
 ) -> Result<(), Error> {
     use crate::models::{catalog::Field, sync::ProposedWrite};
     let mut query = QueryBuilder::new(
@@ -184,6 +283,19 @@ async fn restore_origins(
          WHERE w.outcome = 'changed' AND o.source_id = any(",
     );
     query.push_bind(inputs).push(")");
+    if scoped {
+        let (ids, keys): (Vec<_>, Vec<_>) = items
+            .iter()
+            .filter(|(id, _)| inputs.contains(id))
+            .map(|(id, item)| (*id, item.key.as_str()))
+            .unzip();
+        query
+            .push(" AND (o.source_id, o.item_key) IN (SELECT * FROM unnest(")
+            .push_bind(ids)
+            .push("::uuid[], ")
+            .push_bind(keys)
+            .push("::text[]))");
+    }
     let proofs: Vec<(Uuid, String, Json<Field>, Json<ProposedWrite>)> =
         query.build_query_as().fetch_all(tx).await?;
     for (source, key, Json(field), Json(write)) in proofs {
@@ -215,4 +327,61 @@ async fn restore_origins(
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, feature = "embedded-database"))]
+#[tokio::test]
+async fn scoped_replay_follows_mapping_chains_aliases_and_denials() {
+    use crate::{
+        models::mappings::SaveMapping,
+        storage::{database::DatabaseRuntime, mappings::MappingStore},
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let db = DatabaseRuntime::start(directory.path()).await.unwrap();
+    let pool = db.pool();
+    let mappings = MappingStore::open(pool.clone(), directory.path())
+        .await
+        .unwrap();
+    mappings
+        .save(SaveMapping {
+            expected_fingerprint: mappings.state().await.unwrap().fingerprint,
+            record: "a://1 <=> b://2\n\n# Different works\nc://3 !<=> d://4".into(),
+            replaces: None,
+        })
+        .await
+        .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::raw_sql(
+        "CREATE TEMP TABLE catalog_items (source_id uuid, address_roots text[], removed_at timestamptz) ON COMMIT DROP",
+    ).execute(&mut *tx).await.unwrap();
+    let source = Uuid::new_v4();
+    sqlx::query(
+        r#"
+INSERT INTO catalog_items (source_id, address_roots, removed_at) VALUES
+($1, ARRAY['b://2', 'c://3'], NULL),
+($1, ARRAY['c://3', 'gone://5'], now()),
+($2, ARRAY['a://1', 'foreign://6'], NULL),
+($1, ARRAY['unrelated://7'], NULL)
+"#,
+    )
+    .bind(source)
+    .bind(Uuid::new_v4())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let mut roots = related_roots(&mut tx, &[source], &["a://1".into()])
+        .await
+        .unwrap()
+        .unwrap();
+    roots.sort();
+    assert_eq!(roots, ["a://1", "b://2", "c://3", "d://4"]);
+    assert!(
+        related_roots(&mut tx, &[source], &[])
+            .await
+            .unwrap()
+            .is_none()
+    );
+    tx.rollback().await.unwrap();
+    db.shutdown().await.unwrap();
 }

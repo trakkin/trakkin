@@ -726,7 +726,8 @@ CREATE TABLE sync_runs (
         'schedule',
         'source_change',
         'mapping_update',
-        'policy_save'
+        'policy_save',
+        'edit'
     )),
     plan_mode TEXT CHECK (plan_mode IN ('preview', 'review', 'apply')),
     planning_lease UUID,
@@ -855,3 +856,11 @@ $$;
 CREATE TRIGGER clear_removed_item BEFORE UPDATE OF removed_at ON catalog_items
 FOR EACH ROW WHEN (new.removed_at IS NOT NULL)
 EXECUTE FUNCTION clear_removed_item();
+
+CREATE TABLE catalog_locks (
+    catalog TEXT NOT NULL,
+    item_key TEXT NOT NULL,
+    field_key TEXT NOT NULL,
+    document JSONB NOT NULL,
+    PRIMARY KEY (catalog, item_key, field_key)
+);

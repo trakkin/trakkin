@@ -8,7 +8,7 @@ pub use policy::{Policy, PolicyDraft, Resolver, Rules, Selected};
 pub use routes::{policy_contract, validate_routes};
 pub(crate) use routes::{validate_counting, validate_support};
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -69,12 +69,25 @@ pub struct Contributor {
     pub matched_via: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(
+    description = "A `permanent` lock must be removed explicitly. `until_sources_change` lets synchronization resume when the sources propose a different value."
+)]
+pub enum LockMode {
+    Permanent,
+    UntilSourcesChange,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, utoipa::ToSchema)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-#[schema(description = "`approve` queues changes. `skip` rejects proposals.")]
+#[schema(
+    description = "`approve` queues changes. `skip` rejects proposals. `skip_and_lock` also protects the current destination values."
+)]
 pub enum ReviewDecision {
     Approve,
     Skip,
+    SkipAndLock { mode: LockMode },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -84,12 +97,31 @@ pub enum AttemptAction {
     Acknowledge,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Lock {
+    pub item_key: String,
+    pub mode: LockMode,
+    pub value: FieldValue,
+    pub baseline: Option<FieldValue>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[schema(description = "The provider operation.")]
 pub enum Operation {
     Update,
     Create,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(
+    description = "The action that produced a proposal, independent of the operation being sent."
+)]
+pub enum WriteOrigin {
+    Policy,
+    Edit,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -108,7 +140,10 @@ pub struct ProposedWrite {
     pub contributors: BTreeSet<Contributor>,
     pub before: Vec<FieldValue>,
     pub operation: Operation,
+    pub origin: WriteOrigin,
     pub effects: WriteEffects,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locks: Vec<Lock>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, sqlx::FromRow)]
@@ -116,6 +151,7 @@ pub(crate) struct LibraryRevision {
     pub id: Uuid,
     pub(crate) identity: String,
     pub profile: Option<String>,
+    pub(crate) addresses: i64,
     pub(crate) observations: i64,
     pub incomplete: bool,
 }
@@ -128,6 +164,7 @@ pub struct PlanCoverage {
 #[derive(Debug, Deserialize, Serialize)]
 pub struct ContentEvidence {
     pub(crate) request: Option<PreviewRequest>,
+    pub(crate) baseline_policies: BTreeMap<Uuid, i64>,
     pub(crate) basis: Vec<LibraryRevision>,
     pub(crate) inputs: Vec<Uuid>,
     pub(crate) mapping_revision: String,
@@ -179,6 +216,11 @@ impl ProposedWrite {
         self.effects.before(item, &self.fields)
     }
 
+    pub(crate) fn blocked(&self, locks: &[Lock]) -> bool {
+        self.effects
+            .blocked_by_lock(locks, &self.fields, self.origin == WriteOrigin::Edit)
+    }
+
     pub(crate) fn starts_repeat(&self) -> bool {
         self.fields.iter().any(|entry| {
             entry.field == Field::Status
@@ -198,7 +240,7 @@ impl ProposedWrite {
     }
 
     pub(crate) fn confirms_pass(&self, item: &Item) -> bool {
-        if !self.repeat_sensitive() {
+        if self.origin != WriteOrigin::Policy || !self.repeat_sensitive() {
             return true;
         }
         let Some(state) = item.state.as_ref().filter(|state| state.tracked) else {
@@ -240,8 +282,8 @@ impl ProposedWrite {
 
     pub(crate) fn needs_review(&self) -> bool {
         self.starts_repeat()
-            || self.removes_membership()
-            || self.replaces_note()
+            || self.origin == WriteOrigin::Policy
+                && (self.removes_membership() || self.replaces_note())
             || self.effects.channels.iter().any(|effect| {
                 !self
                     .fields
@@ -266,6 +308,18 @@ impl LibraryRevision {
 }
 
 impl ContentEvidence {
+    pub(crate) fn from_basis(basis: Vec<LibraryRevision>) -> Self {
+        Self {
+            planner_revision: PLANNER_REVISION,
+            basis,
+            request: None,
+            inputs: Vec::new(),
+            mapping_revision: String::new(),
+            coverage: None,
+            baseline_policies: Default::default(),
+        }
+    }
+
     pub(crate) fn for_preview(
         basis: Vec<LibraryRevision>,
         request: &PreviewRequest,
@@ -273,11 +327,9 @@ impl ContentEvidence {
     ) -> Self {
         Self {
             request: Some(request.clone()),
-            basis,
             inputs: request.sources.clone(),
             mapping_revision,
-            coverage: None,
-            planner_revision: PLANNER_REVISION,
+            ..Self::from_basis(basis)
         }
     }
 

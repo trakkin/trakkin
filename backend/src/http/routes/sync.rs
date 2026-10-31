@@ -71,6 +71,11 @@ pub(super) struct ResolveAttempt {
             "reviewToken": "7c848bc9-32a5-4443-b458-ad8c4c6ed930",
             "writes": ["3b9384a5-65f5-4486-adde-dac0bc95177a"],
             "decision": {"action": "approve"}
+        }),
+        json!({
+            "reviewToken": "7c848bc9-32a5-4443-b458-ad8c4c6ed930",
+            "writes": ["3b9384a5-65f5-4486-adde-dac0bc95177a"],
+            "decision": {"action": "skip_and_lock", "mode": "until_sources_change"}
         })
     )
 )]
@@ -142,7 +147,7 @@ pub(super) fn router() -> Router<HttpState> {
     post, path = "/api/v1/sync/preview",
     tag = "synchronization",
     summary = "Preview synchronization without starting a run",
-    description = "Uses the saved catalog and mappings. It does not contact providers or save a \
+    description = "Uses the saved catalog, mappings and locks. It does not contact providers or save a \
         run for later approval. To review a saved plan, start a policy run with `preview` set to \
         `true`.",
     request_body = PreviewRequest,
@@ -501,7 +506,7 @@ pub(super) async fn resolve_attempt(
     tag = "synchronization",
     summary = "Review selected writes",
     description = "Review up to 1,000 writes together. Approval fails for the \
-        entire selection if any target is missing or has changed since planning.",
+        entire selection if any target is missing, locked or has changed since planning.",
     params(("id" = Uuid, Path, description = "Synchronization run ID.")),
     request_body = Review,
     responses(

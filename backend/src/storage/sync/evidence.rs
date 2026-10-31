@@ -1,10 +1,12 @@
-use sqlx::{FromRow, PgConnection};
+use std::collections::BTreeMap;
+
+use sqlx::{FromRow, PgConnection, types::Json};
 use uuid::Uuid;
 
 use super::{Error, WriteStatus, policies::check_routes, review::settle};
 use crate::models::{
     catalog::Item,
-    sync::{ContentEvidence, Policy, ProposedWrite, same_values},
+    sync::{ContentEvidence, Lock, Policy, ProposedWrite, same_values},
 };
 
 #[derive(FromRow)]
@@ -21,6 +23,7 @@ struct RunEvidence {
     user_id: Uuid,
     #[sqlx(json(nullable))]
     content_evidence: Option<ContentEvidence>,
+    manual: bool,
 }
 
 pub(super) async fn permitted_writes(
@@ -48,10 +51,34 @@ FOR UPDATE OF i
     .bind(status)
     .fetch_all(&mut *tx)
     .await?;
+    let locks: Vec<(Uuid, Json<Lock>)> = sqlx::query_as(
+        r#"
+SELECT w.id, l.document
+FROM catalog_locks l
+JOIN sync_catalogs s USING (catalog)
+JOIN sync_writes w
+    ON w.source_id = s.id AND w.item_key = l.item_key
+WHERE
+    w.run_id = $1 AND w.status = $3
+    AND ($2::UUID[] IS NULL OR w.id = ANY($2))
+"#,
+    )
+    .bind(run)
+    .bind(ids)
+    .bind(status)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut grouped = BTreeMap::<_, Vec<_>>::new();
+    for (id, Json(lock)) in locks {
+        grouped.entry(id).or_default().push(lock);
+    }
     writes.retain(|row| {
         let write = &row.document;
         write.interpretation == row.item.interpretation()
             && same_values(&write.guarded_values(&row.item), &write.before)
+            && grouped
+                .get(&row.id)
+                .is_none_or(|locks| !write.blocked(locks))
     });
     Ok(writes)
 }
@@ -99,7 +126,7 @@ WHERE
 pub(super) async fn content_current(tx: &mut PgConnection, run: Uuid) -> Result<bool, Error> {
     let row: RunEvidence = sqlx::query_as(
         r#"
-SELECT user_id, content_evidence
+SELECT user_id, content_evidence, trigger = 'edit' AS manual
 FROM sync_runs
 WHERE id = $1
 "#,
@@ -110,46 +137,87 @@ WHERE id = $1
     let Some(evidence) = row.content_evidence else {
         return Ok(false);
     };
+    evidence_current(tx, row.user_id, &evidence, (!row.manual).then_some(run)).await
+}
+
+pub(super) async fn evidence_current(
+    tx: &mut PgConnection,
+    user_id: Uuid,
+    evidence: &ContentEvidence,
+    policy_run: Option<Uuid>,
+) -> Result<bool, Error> {
     if !evidence.compatible() {
         return Ok(false);
     }
-    sqlx::query("SELECT pg_advisory_xact_lock_shared(34122)")
-        .execute(&mut *tx)
-        .await?;
-    let live: Option<Policy> = sqlx::query_as(
-        r#"
+    if let Some(run) = policy_run {
+        sqlx::query("SELECT pg_advisory_xact_lock_shared(34122)")
+            .execute(&mut *tx)
+            .await?;
+        let live: Option<Policy> = sqlx::query_as(
+            r#"
 SELECT p.id, p.revision, p.name, p.enabled, p.review, p.schedule, p.request
 FROM sync_policies p
 JOIN sync_runs r ON r.policy_id = p.id
 WHERE r.id = $1 AND p.revision = r.policy_revision
 FOR NO KEY UPDATE OF p
 "#,
-    )
-    .bind(run)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some(mut policy) = live else {
-        return Ok(false);
-    };
-    policy.draft.enabled = true;
-    match check_routes(tx, row.user_id, Some(policy.id), &policy.draft).await {
-        Ok(()) => {}
-        Err(Error::Invalid(_)) => return Ok(false),
-        Err(error) => return Err(error),
-    }
-    let revision: String = sqlx::query_scalar("SELECT revision FROM mapping_evaluation FOR SHARE")
-        .fetch_one(&mut *tx)
+        )
+        .bind(run)
+        .fetch_optional(&mut *tx)
         .await?;
-    if revision != evidence.mapping_revision {
-        return Ok(false);
+        let Some(mut policy) = live else {
+            return Ok(false);
+        };
+        policy.draft.enabled = true;
+        match check_routes(tx, user_id, Some(policy.id), &policy.draft).await {
+            Ok(()) => {}
+            Err(Error::Invalid(_)) => return Ok(false),
+            Err(error) => return Err(error),
+        }
+    }
+    if !evidence.baseline_policies.is_empty() {
+        sqlx::query("SELECT pg_advisory_xact_lock(34122)")
+            .execute(&mut *tx)
+            .await?;
+        let destinations = evidence
+            .basis
+            .iter()
+            .filter(|row| !evidence.inputs.contains(&row.id))
+            .map(|row| row.id)
+            .collect::<Vec<_>>();
+        let policies: Vec<(Uuid, i64)> = sqlx::query_as(
+            r#"
+SELECT p.id, p.revision
+FROM sync_policies p
+JOIN sync_policy_sources s ON s.policy_id = p.id
+WHERE p.enabled AND s.source_id = ANY($1) AND s.role = 'destination'
+ORDER BY p.id
+FOR SHARE OF p
+"#,
+        )
+        .bind(destinations)
+        .fetch_all(&mut *tx)
+        .await?;
+        if policies.into_iter().collect::<BTreeMap<_, _>>() != evidence.baseline_policies {
+            return Ok(false);
+        }
+    }
+    if policy_run.is_some() || !evidence.baseline_policies.is_empty() {
+        let revision: String =
+            sqlx::query_scalar("SELECT revision FROM mapping_evaluation FOR SHARE")
+                .fetch_one(&mut *tx)
+                .await?;
+        if revision != evidence.mapping_revision {
+            return Ok(false);
+        }
     }
     let sources = evidence.basis.iter().map(|row| row.id).collect::<Vec<_>>();
     let current =
-        crate::storage::catalog::revisions(tx, row.user_id, &sources, &evidence.inputs, true)
-            .await?;
+        crate::storage::catalog::revisions(tx, user_id, &sources, &evidence.inputs, true).await?;
     Ok(current.len() == evidence.basis.len()
         && current.iter().zip(&evidence.basis).all(|(now, prior)| {
             now.compatible(prior)
                 && (now.observations == prior.observations || !evidence.inputs.contains(&now.id))
+                && (now.addresses == prior.addresses || evidence.coverage.is_some())
         }))
 }

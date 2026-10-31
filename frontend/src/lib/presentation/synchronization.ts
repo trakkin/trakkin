@@ -35,6 +35,7 @@ const runTriggers: Record<RunTrigger, string> = {
   source_change: "Library changed",
   mapping_update: "Mappings changed",
   policy_save: "Policy saved",
+  edit: "Catalog edit",
 };
 export const triggerLabel = (trigger: RunTrigger) => runTriggers[trigger];
 
@@ -51,6 +52,7 @@ export const findingLabels: Record<FindingKind, string> = {
   lookup_failed: "Destination lookup failed",
   mapping_diagnostic: "Mapping issues",
   identifier_conflict: "Conflicting identifiers",
+  locked: "Locked fields",
   planning_failed: "Planning failed",
 };
 

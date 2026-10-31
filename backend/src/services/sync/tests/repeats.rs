@@ -1,7 +1,14 @@
 use super::fixtures::{A, ANIME, B, TRACKER, decision_request, list_entry};
 use crate::{
-    models::catalog::{ContentAddress, Field, FieldValue, Item, ItemValue as Value, Status},
-    services::sync::{PreviewRequest, Resolver, Selected, Selection, plan, policy},
+    models::{
+        catalog::{ContentAddress, Field, FieldValue, Item, ItemValue as Value, Status},
+        sync::{Lock, LockMode},
+    },
+    services::sync::{
+        PreviewRequest, Resolver, Selected, Selection, plan,
+        planner::{build_graph, plan_with_graph},
+        policy,
+    },
 };
 
 fn pass_entry(status: Status, completed: u32, progress: u32) -> Item {
@@ -164,5 +171,32 @@ fn pass_changes_require_all_declared_counters_including_unchanged_ones() {
         assert!(write.confirms_pass(&entry(from, passes, progress, Some(3))));
         assert!(!write.confirms_pass(&entry(from, passes, progress, None)));
         assert!(!write.confirms_pass(&entry(from, passes, progress, Some(0))));
+    }
+}
+
+#[test]
+fn a_locked_counter_blocks_the_entire_repeat_transition() {
+    let items = [
+        (A, pass_entry(Status::Repeating, 1, 1)),
+        (TRACKER, pass_entry(Status::Completed, 1, 12)),
+    ];
+    let target = &items[1].1;
+    for field in &target.state.as_ref().unwrap().fields[..2] {
+        let lock = Lock {
+            item_key: target.key.clone(),
+            value: field.clone(),
+            mode: LockMode::Permanent,
+            baseline: None,
+        };
+        let locks = [((TRACKER, target.key.clone()), vec![lock])].into();
+        let result = plan_with_graph(
+            &repeat_request(),
+            &items,
+            &build_graph(&items, []),
+            None,
+            &locks,
+        )
+        .unwrap();
+        assert!(result.writes.is_empty());
     }
 }

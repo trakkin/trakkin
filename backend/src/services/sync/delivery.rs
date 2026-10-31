@@ -6,7 +6,7 @@ use crate::{
     error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
     models::{
         catalog::{Field, FieldValue, Item, ItemValue, Profile},
-        sync::Operation,
+        sync::{Operation, WriteOrigin},
     },
     services::catalog::provider_error,
     storage::sync::{ClaimedWrite, Delivery, WriteStatus},
@@ -56,11 +56,11 @@ impl Settlement {
 
     fn review(write: &ClaimedWrite, current: &Item, explanation: &str) -> Self {
         if write.document.derived_status
-            || write.document.repeat_sensitive()
-            || current
-                .state
-                .as_ref()
-                .is_some_and(|state| state.has_status(crate::models::catalog::Status::Repeating))
+            || (write.document.origin == WriteOrigin::Policy
+                && (write.document.repeat_sensitive()
+                    || current.state.as_ref().is_some_and(|state| {
+                        state.has_status(crate::models::catalog::Status::Repeating)
+                    })))
             || current.interpretation() != write.document.interpretation
             || !current.state.as_ref().is_some_and(|state| {
                 state.tracked != (write.document.operation == Operation::Create)
@@ -292,6 +292,13 @@ impl SyncService {
                 "The provider changed how it applies this update. Preview the policy again.",
             ));
         }
+        let locks = self
+            .store
+            .locks(write.source_id, &write.document.item_key)
+            .await?;
+        if write.document.blocked(&locks) {
+            return Ok(blocked("A field this change would affect is now locked."));
+        }
         if matches_fields(&current, &write.document.fields)
             && write.document.confirms_pass(&current)
         {
@@ -328,6 +335,9 @@ impl SyncService {
                 "The item was added to or removed from the destination after planning.",
             ));
         }
+        if let Err(error) = super::engine::validate_fields(&current, &write.document.fields) {
+            return Ok(blocked(&error.message));
+        }
         if create && (!capabilities.creatable || !write.rules.create_entries) {
             return Ok(blocked("Entry creation is not permitted"));
         }
@@ -338,7 +348,9 @@ impl SyncService {
                     "The provider cannot write one of the selected fields",
                 ));
             }
-            if !allowed(&write.rules, current.state.as_ref(), value, starting_repeat) {
+            if write.document.origin == WriteOrigin::Policy
+                && !allowed(&write.rules, current.state.as_ref(), value, starting_repeat)
+            {
                 return Ok(blocked(
                     "A safeguard blocked this change after Trakkin checked the destination.",
                 ));

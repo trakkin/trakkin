@@ -136,19 +136,22 @@ pub(crate) struct State {
     pub revision: Option<String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-#[schema(description = "A single observation or requested change.")]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(
+    description = "A single observation or requested change. The `value` key is required even when its value is null."
+)]
 pub(crate) struct FieldValue {
     pub field: Field,
-    #[doc = "Null means a confirmed blank in an observation and a request to clear the field in a write."]
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[doc = "Null means a confirmed blank in an observation and an explicit request to clear the field in an edit."]
     #[schema(required = true)]
     pub value: Option<ItemValue>,
-    #[doc = "When the provider says this value changed, in Unix milliseconds."]
+    #[doc = "When the provider says this value changed, in Unix milliseconds. Omit on edits."]
     pub changed_at: Option<i64>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, ToSchema)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize, ToSchema)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 #[schema(
     description = "The value kind depends on the field. Ratings use decimal strings, dates use `YYYY-MM-DD`, and instants use Unix milliseconds."
@@ -163,7 +166,7 @@ pub(crate) enum ItemValue {
     Instant(i64),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[schema(
     description = "The user's tracking status for an item, independent of whether the item is still being released."
@@ -394,6 +397,16 @@ impl From<catalog::FieldValue> for FieldValue {
     }
 }
 
+impl From<FieldValue> for catalog::FieldValue {
+    fn from(source: FieldValue) -> Self {
+        Self {
+            field: source.field,
+            value: source.value.map(Into::into),
+            changed_at: source.changed_at,
+        }
+    }
+}
+
 impl From<catalog::ItemValue> for ItemValue {
     fn from(source: catalog::ItemValue) -> Self {
         match source {
@@ -408,6 +421,20 @@ impl From<catalog::ItemValue> for ItemValue {
     }
 }
 
+impl From<ItemValue> for catalog::ItemValue {
+    fn from(source: ItemValue) -> Self {
+        match source {
+            ItemValue::Flag(value) => Self::Flag(value),
+            ItemValue::Text(value) => Self::Text(value),
+            ItemValue::Count(value) => Self::Count(value),
+            ItemValue::Status(value) => Self::Status(value.into()),
+            ItemValue::Rating(value) => Self::Rating(value),
+            ItemValue::Date(value) => Self::Date(value),
+            ItemValue::Instant(value) => Self::Instant(value),
+        }
+    }
+}
+
 impl From<catalog::Status> for Status {
     fn from(source: catalog::Status) -> Self {
         match source {
@@ -417,6 +444,19 @@ impl From<catalog::Status> for Status {
             catalog::Status::Dropped => Self::Dropped,
             catalog::Status::Completed => Self::Completed,
             catalog::Status::Repeating => Self::Repeating,
+        }
+    }
+}
+
+impl From<Status> for catalog::Status {
+    fn from(source: Status) -> Self {
+        match source {
+            Status::Planning => Self::Planning,
+            Status::Active => Self::Active,
+            Status::Paused => Self::Paused,
+            Status::Dropped => Self::Dropped,
+            Status::Completed => Self::Completed,
+            Status::Repeating => Self::Repeating,
         }
     }
 }

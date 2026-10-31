@@ -4,10 +4,11 @@ use uuid::Uuid;
 use super::{
     ClaimedWrite, Error, RunDetail, RunStatus, SyncStore, WriteStatus,
     evidence::{content_current, permitted_writes, supersede},
+    locks::{field_key, save_lock},
 };
 use crate::models::{
-    catalog::{Item, SourceTarget},
-    sync::{AttemptAction, ProposedWrite, ReviewDecision},
+    catalog::{FieldValue, Item, SourceTarget},
+    sync::{AttemptAction, Lock, ProposedWrite, ReviewDecision, WriteOrigin},
 };
 
 impl SyncStore {
@@ -26,7 +27,7 @@ impl SyncStore {
         if !valid_selection {
             return Err(Error::Invalid("Select writes to review.".into()));
         }
-        let requires_evidence = matches!(decision, ReviewDecision::Approve);
+        let requires_evidence = !matches!(decision, ReviewDecision::Skip);
         let mut tx = self.0.begin().await?;
         let status: RunStatus = sqlx::query_scalar(
             r#"
@@ -78,7 +79,7 @@ WHERE
         .bind(writes)
         .bind(match decision {
             ReviewDecision::Approve => WriteStatus::Queued,
-            ReviewDecision::Skip => WriteStatus::Skipped,
+            ReviewDecision::Skip | ReviewDecision::SkipAndLock { .. } => WriteStatus::Skipped,
         })
         .execute(&mut *tx)
         .await?
@@ -88,8 +89,33 @@ WHERE
                 || writes.is_some_and(|ids| ids.len() != permitted.len()))
         {
             return Err(Error::Invalid(
-                "A destination has changed. Cancel this run and preview the policy again.".into(),
+                "A destination has changed or is locked. Cancel this run and preview the policy again.".into(),
             ));
+        }
+        if let ReviewDecision::SkipAndLock { mode } = decision {
+            for row in permitted {
+                let write = row.document;
+                for baseline in write.fields {
+                    let value = row
+                        .item
+                        .state
+                        .as_ref()
+                        .and_then(|state| state.value(&baseline.field))
+                        .cloned()
+                        .flatten();
+                    let lock = Lock {
+                        item_key: write.item_key.clone(),
+                        mode,
+                        value: FieldValue {
+                            field: baseline.field.clone(),
+                            value,
+                            changed_at: None,
+                        },
+                        baseline: Some(baseline),
+                    };
+                    save_lock(&mut tx, write.destination, &lock).await?;
+                }
+            }
         }
         settle(&mut tx, run).await?;
         tx.commit().await?;
@@ -259,6 +285,7 @@ WHERE
                 .execute(&mut *tx)
                 .await?;
         }
+        let mut changed = false;
         if let Some((target, item, mutated)) = observed {
             let proven: bool = sqlx::query_scalar(
                 "SELECT coalesce(before_revision = i.revision, false)
@@ -268,7 +295,7 @@ WHERE
             .bind(write.id)
             .fetch_one(&mut *tx)
             .await?;
-            let changed = *mutated && proven && write.status == WriteStatus::Dispatching;
+            changed = *mutated && proven && write.status == WriteStatus::Dispatching;
             crate::storage::catalog::record_observation(
                 &mut tx,
                 target,
@@ -294,6 +321,53 @@ WHERE w.id = $1 AND w.source_id = i.source_id AND w.item_key = i.item_key
             .bind(write.status == WriteStatus::ReadingBack || error.is_some() || *mutated)
             .execute(&mut *tx)
             .await?;
+        }
+        if status == WriteStatus::Applied {
+            for lock in write
+                .document
+                .locks
+                .iter()
+                .filter(|_| changed || write.document.origin == WriteOrigin::Edit)
+            {
+                save_lock(&mut tx, write.source_id, lock).await?;
+            }
+            if write.document.origin == WriteOrigin::Policy {
+                for field in &write.document.fields {
+                    let key = field_key(&field.field);
+                    let lock: Option<Json<Lock>> = sqlx::query_scalar(
+                        r#"
+SELECT document FROM catalog_locks
+WHERE
+    catalog = (SELECT catalog FROM sync_catalogs WHERE id = $1)
+    AND item_key = $2 AND field_key = $3
+FOR UPDATE
+"#,
+                    )
+                    .bind(write.source_id)
+                    .bind(&write.document.item_key)
+                    .bind(&key)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+                    if let Some(Json(lock)) = lock
+                        && matches!(lock.mode, super::LockMode::UntilSourcesChange)
+                        && lock.baseline.as_ref().map(|b| &b.value) != Some(&field.value)
+                    {
+                        sqlx::query(
+                            r#"
+DELETE FROM catalog_locks
+WHERE
+    catalog = (SELECT catalog FROM sync_catalogs WHERE id = $1)
+    AND item_key = $2 AND field_key = $3
+"#,
+                        )
+                        .bind(write.source_id)
+                        .bind(&write.document.item_key)
+                        .bind(key)
+                        .execute(&mut *tx)
+                        .await?;
+                    }
+                }
+            }
         }
         settle(&mut tx, write.run_id).await?;
         tx.commit().await?;

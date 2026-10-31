@@ -1,11 +1,13 @@
 mod delivery;
 mod evidence;
 mod findings;
+mod locks;
 mod planning;
 mod policies;
 mod review;
 mod runs;
 
+pub use crate::models::sync::{Lock, LockMode};
 pub use delivery::{ClaimedWrite, Delivery};
 pub use findings::{Finding, FindingItem, FindingItemsPage, FindingsPage};
 pub use planning::RunTrigger;
@@ -21,7 +23,7 @@ use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::{schedule::ScheduleError, sync::ProposedWrite},
 };
-use evidence::supersede;
+use evidence::{evidence_current, supersede};
 
 #[derive(Clone)]
 pub struct SyncStore(PgPool);
@@ -78,10 +80,10 @@ pub enum WriteStatus {
 
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 #[serde(rename_all = "camelCase")]
-#[schema(description = "One execution of a policy.")]
+#[schema(description = "One execution of a policy, catalog edit.")]
 pub struct Run {
     pub id: Uuid,
-    #[doc = "Absent for removed policies."]
+    #[doc = "Absent for catalog edits and removed policies."]
     pub policy_id: Option<Uuid>,
     pub trigger: RunTrigger,
     pub review_token: Uuid,

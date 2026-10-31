@@ -1,4 +1,5 @@
 mod acquire;
+mod baselines;
 mod content;
 mod coverage;
 mod delivery;
@@ -13,12 +14,13 @@ pub use crate::models::sync::{
     ProgressCounting, ProposedWrite, Resolver, Rules, Selected, Selection, policy_contract,
     validate_routes,
 };
-pub use engine::SyncService;
+pub use engine::{Edit, SyncService};
 pub use findings::{FindingKind, FindingSummary, Findings};
 pub use planner::plan;
 pub use preview::PreviewService;
 
 use serde::Serialize;
+use uuid::Uuid;
 
 use crate::models::sync::{WriteEffects, policy, routes, same_values};
 
@@ -29,6 +31,15 @@ pub struct Preview {
     pub findings: Findings,
     #[serde(skip)]
     pub(crate) evidence: Option<ContentEvidence>,
+}
+
+pub async fn edit_evidence(
+    store: &crate::storage::catalog::CatalogStore,
+    user_id: Uuid,
+    source: Uuid,
+) -> Result<ContentEvidence, crate::error::ApplicationError> {
+    let basis = store.basis(user_id, &[source], &[]).await?;
+    Ok(ContentEvidence::from_basis(basis))
 }
 
 #[cfg(test)]

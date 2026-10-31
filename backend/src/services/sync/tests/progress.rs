@@ -4,11 +4,11 @@ use crate::{
         catalog::{
             ContentAddress, Extent, Field, FieldValue, Item, ItemValue as Value, State, Status,
         },
-        sync::Operation,
+        sync::{Lock, LockMode, Operation, WriteEffects},
     },
     services::sync::{
         FindingKind, PreviewRequest, ProgressCounting, Resolver, Rules, Selected, Selection, plan,
-        policy,
+        planner, policy,
     },
 };
 
@@ -292,6 +292,44 @@ fn inconsistent_aliases_never_promote_a_weaker_observation() {
             );
         }
     }
+}
+
+#[test]
+fn no_status_depends_on_a_locked_progress_advance() {
+    let items = [
+        (A, list_entry(5, Status::Active)),
+        (TRACKER, list_entry(0, Status::Planning)),
+    ];
+    let mut request = decision_request();
+    request.selections = vec![Selected {
+        data: Selection::Progress,
+        resolver: Resolver::Union,
+    }];
+    let graph = planner::build_graph(&items, []);
+    let lock = Lock {
+        item_key: "media".into(),
+        mode: LockMode::Permanent,
+        value: items[1].1.state.as_ref().unwrap().fields[0].clone(),
+        baseline: None,
+    };
+    let locks =
+        std::collections::BTreeMap::from([((TRACKER, lock.item_key.clone()), vec![lock.clone()])]);
+    let preview = planner::plan_with_graph(&request, &items, &graph, None, &locks).unwrap();
+    assert!(preview.writes.is_empty());
+    assert!(
+        preview
+            .findings
+            .groups()
+            .any(|(group, _)| group.kind == FindingKind::Locked)
+    );
+    let effects = WriteEffects::new(None, [Selection::Rating, Selection::Progress], false);
+    assert!(effects.blocked_by_lock(std::slice::from_ref(&lock), &[], true));
+    assert!(effects.blocked_by_lock(std::slice::from_ref(&lock), &[], false));
+    assert!(!effects.blocked_by_lock(
+        std::slice::from_ref(&lock),
+        std::slice::from_ref(&lock.value),
+        true
+    ));
 }
 
 #[test]

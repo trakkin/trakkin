@@ -1,4 +1,7 @@
-use trakkin::models::{catalog::Extent, mappings::SaveMapping};
+use trakkin::{
+    models::catalog::Extent, models::mappings::SaveMapping, services::sync::Edit,
+    storage::sync::LockMode,
+};
 
 use super::*;
 
@@ -248,6 +251,58 @@ async fn stale_run_supersedes_only_unsent_work_and_replans_once_for_review() {
     }
 }
 
+async fn matching_catalogs() -> Harness {
+    let harness = Harness::start().await;
+    harness
+        .gateway
+        .progress
+        .lock()
+        .unwrap()
+        .extend(["10", "20", "30", "40"].map(|key| (key.into(), 5)));
+    harness.scan().await;
+    harness
+}
+
+#[tokio::test]
+async fn skipping_and_locking_captures_the_observed_value_and_proposed_baseline() {
+    let harness = Harness::scanned().await;
+    let service = &harness.service;
+    let saved = harness.save(policy(true)).await;
+    let run = harness.plan(&saved, true).await;
+    let detail = service.store.run(OWNER_ID, run).await.unwrap();
+    let write = &detail.writes[0];
+    let decision = ReviewDecision::SkipAndLock {
+        mode: LockMode::UntilSourcesChange,
+    };
+    let result = service
+        .store
+        .review(
+            OWNER_ID,
+            run,
+            detail.run.review_token,
+            Some(&[write.id]),
+            decision,
+        )
+        .await
+        .unwrap();
+    assert!(
+        result
+            .writes
+            .iter()
+            .any(|row| row.id == write.id && row.status == WriteStatus::Skipped)
+    );
+    let locks = service
+        .store
+        .locks(DESTINATION, &write.document.item_key)
+        .await
+        .unwrap();
+    assert_eq!(locks.len(), 1);
+    assert!(matches!(locks[0].mode, LockMode::UntilSourcesChange));
+    assert_eq!(locks[0].value.value, write.document.before[0].value);
+    assert_eq!(locks[0].baseline.as_ref(), write.document.fields.first());
+    harness.database.shutdown().await.unwrap();
+}
+
 #[tokio::test]
 async fn approving_a_batch_requires_every_destination_item_to_still_exist() {
     let harness = Harness::scanned().await;
@@ -302,7 +357,7 @@ async fn approving_a_batch_requires_every_destination_item_to_still_exist() {
 #[tokio::test]
 async fn stale_observations_block_review_and_dispatch() {
     for change in [
-        "profile", "state", "extent", "account", "excluded", "mapping", "planner",
+        "profile", "state", "extent", "account", "excluded", "mapping", "lock", "planner",
     ] {
         for approve_first in [false, true] {
             let harness = Harness::scanned().await;
@@ -351,6 +406,12 @@ async fn stale_observations_block_review_and_dispatch() {
                     sqlx::query("UPDATE sources SET included = FALSE WHERE id = $1")
                         .bind(SOURCE)
                         .execute(&pool)
+                        .await
+                        .unwrap();
+                }
+                "lock" => {
+                    service
+                        .put_lock(OWNER_ID, DESTINATION, "10", LockMode::Permanent, progress())
                         .await
                         .unwrap();
                 }
@@ -417,6 +478,48 @@ WHERE id = $1
 }
 
 #[tokio::test]
+async fn an_undeclared_source_field_cannot_supply_a_temporary_baseline() {
+    let harness = Harness::scanned().await;
+    let service = &harness.service;
+    harness.save(policy(true)).await;
+    sqlx::query(
+        r#"
+UPDATE catalog_source_updates
+SET
+    profile
+    = jsonb_set(profile, '{capabilityProfiles,0,fields}', '[]'),
+    revision = revision + 1
+WHERE source_id = $1
+"#,
+    )
+    .bind(SOURCE)
+    .execute(&harness.database.pool())
+    .await
+    .unwrap();
+    let before = harness
+        .gateway
+        .descriptions
+        .load(std::sync::atomic::Ordering::Relaxed);
+    let result = service
+        .put_lock(
+            OWNER_ID,
+            DESTINATION,
+            "10",
+            LockMode::UntilSourcesChange,
+            progress(),
+        )
+        .await;
+    assert!(result.is_err(), "suppressed progress produced a baseline");
+    assert_eq!(
+        before,
+        harness
+            .gateway
+            .descriptions
+            .load(std::sync::atomic::Ordering::Relaxed)
+    );
+}
+
+#[tokio::test]
 async fn a_progress_advance_observed_before_dispatch_revokes_derived_status() {
     let harness = Harness::start().await;
     harness.scan().await;
@@ -444,5 +547,101 @@ async fn a_progress_advance_observed_before_dispatch_revokes_derived_status() {
             .all(|write| write.status == WriteStatus::Blocked),
         "obsolete status inference remained approvable"
     );
+    assert!(harness.gateway.received_batches.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn temporary_locks_follow_the_mapping_chain_to_the_source_counter() {
+    let harness = matching_catalogs().await;
+    let service = &harness.service;
+    let destination = service.catalog.store.target(DESTINATION).await.unwrap();
+    let mut copy = item("copy", 1);
+    copy.key = "10".into();
+    service
+        .catalog
+        .store
+        .record(&destination, &copy)
+        .await
+        .unwrap();
+    let mappings = &service.preview.mappings;
+    mappings.save(SaveMapping {
+        expected_fingerprint: mappings.state().await.unwrap().fingerprint,
+        record: "example.tracker://media/10 :: episode(episode=1..) <=> example.bridge://series/1 :: episode(episode=1..)\n\n\
+                 example.bridge://series/1 :: episode(episode=1..) <=> example.tracker://media/copy :: episode(episode=1..)".into(),
+        replaces: None,
+    }).await.unwrap();
+    harness.save(policy(true)).await;
+    let lock = service
+        .put_lock(
+            OWNER_ID,
+            DESTINATION,
+            "10",
+            LockMode::UntilSourcesChange,
+            progress(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(lock.baseline.unwrap().value, Some(ItemValue::Count(5)));
+    harness.database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn equal_source_intention_is_a_baseline_and_is_fenced_until_dispatch() {
+    let harness = Harness::start().await;
+    harness
+        .gateway
+        .progress
+        .lock()
+        .unwrap()
+        .insert("10".into(), 5);
+    harness.scan().await;
+    let service = &harness.service;
+    let mode = LockMode::UntilSourcesChange;
+    assert!(
+        service
+            .put_lock(OWNER_ID, DESTINATION, "10", mode, progress())
+            .await
+            .is_err()
+    );
+    harness.save(policy(true)).await;
+    let lock = service
+        .put_lock(OWNER_ID, DESTINATION, "10", mode, progress())
+        .await
+        .unwrap();
+    assert_eq!(lock.baseline.unwrap().value, Some(ItemValue::Count(5)));
+    let edit = service
+        .edit(
+            OWNER_ID,
+            DESTINATION,
+            "10",
+            Edit {
+                fields: vec![FieldValue {
+                    field: progress(),
+                    value: Some(ItemValue::Count(4)),
+                    changed_at: None,
+                }],
+                lock: Some(mode),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        edit.writes[0].document.locks[0]
+            .baseline
+            .as_ref()
+            .unwrap()
+            .value,
+        Some(ItemValue::Count(5))
+    );
+    let target = service.catalog.target(OWNER_ID, SOURCE).await.unwrap();
+    service
+        .catalog
+        .store
+        .record(&target, &item("10", 6))
+        .await
+        .unwrap();
+    assert!(service.execute_next().await.unwrap());
+    let result = service.store.run(OWNER_ID, edit.run.id).await.unwrap();
+    assert_eq!(result.writes[0].status, WriteStatus::Blocked);
     assert!(harness.gateway.received_batches.lock().unwrap().is_empty());
 }

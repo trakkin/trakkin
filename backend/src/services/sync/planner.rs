@@ -13,9 +13,12 @@ use super::{
     policy::allowed,
     routes,
 };
-use crate::models::{
-    catalog::{Field, FieldValue, Item, ItemValue as Value, Profile, Status},
-    sync::Operation,
+use crate::{
+    models::{
+        catalog::{Field, FieldValue, Item, ItemValue as Value, Profile, Status},
+        sync::{Operation, WriteOrigin},
+    },
+    storage::sync::Lock,
 };
 use passes::Pass;
 
@@ -40,6 +43,7 @@ struct Authority<'a> {
     item: &'a Item,
     anchored: &'a BTreeMap<(Uuid, &'a str), &'a Item>,
     profile: Option<&'a Profile>,
+    locks: &'a [Lock],
     create: bool,
 }
 
@@ -313,6 +317,37 @@ fn known(field: Field, value: Value, contributors: BTreeSet<Contributor>) -> Res
     })
 }
 
+pub(super) fn resolved_values(
+    request: &PreviewRequest,
+    items: &[(Uuid, Item)],
+    graph: &Graph,
+    destination: Uuid,
+) -> Result<BTreeMap<String, BTreeMap<Field, FieldValue>>, Incomplete> {
+    let facts = Facts::capture(request, items, graph)?;
+    Ok(items
+        .iter()
+        .filter(|(id, _)| *id == destination)
+        .map(|(_, item)| {
+            let values = facts
+                .decide(
+                    request,
+                    destination,
+                    item,
+                    &mut Findings::default(),
+                    &mut BTreeSet::new(),
+                )
+                .1
+                .into_iter()
+                .filter_map(|(field, resolution)| match resolution {
+                    Resolution::Known(decision) => Some((field, decision.value)),
+                    _ => None,
+                })
+                .collect();
+            (item.key.clone(), values)
+        })
+        .collect())
+}
+
 impl Authority<'_> {
     fn assess(&self, decision: Decision, pass: Pass, findings: &mut Findings) -> Option<Decision> {
         let value = &decision.value;
@@ -352,6 +387,10 @@ impl Authority<'_> {
                     })
         }) {
             FindingKind::UnsupportedField
+        } else if WriteEffects::new(self.profile, routes::channel(&value.field), self.create)
+            .blocked_by_lock(self.locks, std::slice::from_ref(value), false)
+        {
+            FindingKind::Locked
         } else {
             return Some(decision);
         };
@@ -489,6 +528,8 @@ impl Authority<'_> {
             } else {
                 Operation::Update
             },
+            origin: WriteOrigin::Policy,
+            locks: Vec::new(),
         })
     }
 }
@@ -530,7 +571,14 @@ pub fn plan<'a>(
     items: &[(Uuid, Item)],
     meanings: impl IntoIterator<Item = &'a Meaning>,
 ) -> Preview {
-    plan_with_graph(request, items, &build_graph(items, meanings), None).unwrap_or_else(|_| {
+    plan_with_graph(
+        request,
+        items,
+        &build_graph(items, meanings),
+        None,
+        &BTreeMap::new(),
+    )
+    .unwrap_or_else(|_| {
         let mut findings = Findings::default();
         findings.note(
             FindingKind::PlanningFailed,
@@ -550,6 +598,7 @@ pub(super) fn plan_with_graph(
     items: &[(Uuid, Item)],
     graph: &Graph,
     profiles: Option<&BTreeMap<Uuid, Profile>>,
+    locks: &BTreeMap<(Uuid, String), Vec<Lock>>,
 ) -> Result<Preview, Incomplete> {
     let facts = Facts::capture(request, items, graph)?;
     let anchored = items
@@ -581,6 +630,9 @@ pub(super) fn plan_with_graph(
             item,
             anchored: &anchored,
             profile,
+            locks: locks
+                .get(&(*destination, item.key.clone()))
+                .map_or(&[], Vec::as_slice),
             create: item.state.as_ref().is_some_and(|state| !state.tracked),
         };
         writes.extend(authority.authorize(

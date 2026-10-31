@@ -435,6 +435,18 @@ export interface DeleteConnectionRequest {
   forget?: boolean;
 }
 
+export type LockMode = (typeof LockMode)[keyof typeof LockMode];
+
+export const LockMode = {
+  permanent: "permanent",
+  until_sources_change: "until_sources_change",
+} as const;
+
+export interface Edit {
+  fields: FieldValue[];
+  lock?: LockMode | null;
+}
+
 export type Selection = (typeof Selection)[keyof typeof Selection];
 
 export const Selection = {
@@ -549,6 +561,7 @@ export const FindingKind = {
   lookup_failed: "lookup_failed",
   mapping_diagnostic: "mapping_diagnostic",
   identifier_conflict: "identifier_conflict",
+  locked: "locked",
   planning_failed: "planning_failed",
 } as const;
 
@@ -609,6 +622,13 @@ export interface ItemIdentifiers {
 export interface ItemMapping {
   claimIds: string[];
   unitKey: string;
+}
+
+export interface Lock {
+  baseline?: FieldValue | null;
+  itemKey: string;
+  mode: LockMode;
+  value: FieldValue;
 }
 
 export interface LoginRedirect {
@@ -807,6 +827,13 @@ export interface Policy {
   revision: number;
 }
 
+export type WriteOrigin = (typeof WriteOrigin)[keyof typeof WriteOrigin];
+
+export const WriteOrigin = {
+  policy: "policy",
+  edit: "edit",
+} as const;
+
 export interface ProposedWrite {
   before: FieldValue[];
   contributors: Contributor[];
@@ -816,8 +843,10 @@ export interface ProposedWrite {
   fields: FieldValue[];
   interpretation: string;
   itemKey: string;
+  locks?: Lock[];
   mutation?: MutationContract | null;
   operation: Operation;
+  origin: WriteOrigin;
   progressCounters?: ProgressCounter[];
   references: string[];
   title: string;
@@ -988,6 +1017,10 @@ export type ReviewDecision =
     }
   | {
       action: "skip";
+    }
+  | {
+      action: "skip_and_lock";
+      mode: LockMode;
     };
 
 export interface Review {
@@ -1034,6 +1067,7 @@ export const RunTrigger = {
   source_change: "source_change",
   mapping_update: "mapping_update",
   policy_save: "policy_save",
+  edit: "edit",
 } as const;
 
 export interface Run {
@@ -1142,6 +1176,11 @@ export interface Session {
   password: boolean;
   setupRequired: boolean;
   user?: User | null;
+}
+
+export interface SetLock {
+  field: Field;
+  mode: LockMode;
 }
 
 export interface SetMappingSourceEnabledRequest {
@@ -2499,6 +2538,38 @@ export const getItem = async (
   });
 };
 
+export const getEditItemUrl = (sourceId: string, key: string) => {
+  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items/${encodeURIComponent(String(key))}/edits`;
+};
+
+export const editItem = async (
+  sourceId: string,
+  key: string,
+  edit: Edit,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<RunDetail> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<RunDetail>(getEditItemUrl(sourceId, key), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(edit),
+  });
+};
+
 export const getItemIdentifiersUrl = (sourceId: string, key: string) => {
   return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items/${encodeURIComponent(String(key))}/identifiers`;
 };
@@ -2511,6 +2582,85 @@ export const itemIdentifiers = async (
   return generatedFetch<ItemIdentifiers>(getItemIdentifiersUrl(sourceId, key), {
     ...options,
     method: "GET",
+  });
+};
+
+export const getItemLocksUrl = (sourceId: string, key: string) => {
+  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items/${encodeURIComponent(String(key))}/locks`;
+};
+
+export const itemLocks = async (
+  sourceId: string,
+  key: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<Lock[]> => {
+  return generatedFetch<Lock[]>(getItemLocksUrl(sourceId, key), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getSetLockUrl = (sourceId: string, key: string) => {
+  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items/${encodeURIComponent(String(key))}/locks`;
+};
+
+export const setLock = async (
+  sourceId: string,
+  key: string,
+  setLockBody: SetLock,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<Lock> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<Lock>(getSetLockUrl(sourceId, key), {
+    ...options,
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(setLockBody),
+  });
+};
+
+export const getRemoveLockUrl = (sourceId: string, key: string) => {
+  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items/${encodeURIComponent(String(key))}/locks`;
+};
+
+export const removeLock = (
+  sourceId: string,
+  key: string,
+  field: Field,
+  options?: Parameters<typeof generatedEmptyFetch>[1],
+) => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedEmptyFetch<void>(getRemoveLockUrl(sourceId, key), {
+    ...options,
+    method: "DELETE",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(field),
   });
 };
 

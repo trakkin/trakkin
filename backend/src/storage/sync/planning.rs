@@ -10,7 +10,7 @@ use super::{
 use crate::{
     models::{
         catalog::{Field, ItemValue, Selection},
-        sync::{Operation, Policy, ProposedWrite},
+        sync::{ContentEvidence, Operation, Policy, ProposedWrite, Rules, WriteOrigin},
     },
     services::sync::{FindingKind, Findings, Preview},
 };
@@ -18,13 +18,16 @@ use crate::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
-#[schema(description = "Why Trakkin queued the run.")]
+#[schema(
+    description = "Why Trakkin queued the run. `edit` identifies a direct change to a single item."
+)]
 pub enum RunTrigger {
     Manual,
     Schedule,
     SourceChange,
     MappingUpdate,
     PolicySave,
+    Edit,
 }
 
 #[derive(Clone, Copy, Debug, sqlx::Type)]
@@ -305,6 +308,45 @@ WHERE id = $1
         .await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    pub async fn create_edit(
+        &self,
+        user_id: Uuid,
+        write: ProposedWrite,
+        evidence: ContentEvidence,
+    ) -> Result<RunDetail, Error> {
+        let mut tx = self.0.begin().await?;
+        let run = crate::random_uuid()?;
+        if write.origin != WriteOrigin::Edit
+            || !evidence.basis.iter().any(|row| row.id == write.destination)
+            || !super::evidence_current(&mut tx, user_id, &evidence, None).await?
+        {
+            return Err(Error::Changed);
+        }
+        let status = if write.needs_review() {
+            RunStatus::AwaitingReview
+        } else {
+            RunStatus::Applying
+        };
+        sqlx::query(
+            r#"
+INSERT INTO sync_runs (
+    id, user_id, name, rules, status, trigger, content_evidence
+)
+VALUES ($1, $2, 'Catalog edit', $3, $5, 'edit', $4)
+"#,
+        )
+        .bind(run)
+        .bind(user_id)
+        .bind(Json(Rules::default()))
+        .bind(Json(evidence))
+        .bind(status)
+        .execute(&mut *tx)
+        .await?;
+        insert_writes(&mut tx, run, status, &[write]).await?;
+        tx.commit().await?;
+        self.run(user_id, run).await
     }
 }
 

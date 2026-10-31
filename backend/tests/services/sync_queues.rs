@@ -27,7 +27,7 @@ use trakkin::{
         sync::{AttemptAction, ReviewDecision},
     },
     services::sync::{
-        FindingKind, MembershipRoute, Policy, PolicyDraft, PreviewRequest, ProgressCounting,
+        Edit, FindingKind, MembershipRoute, Policy, PolicyDraft, PreviewRequest, ProgressCounting,
         Resolver, Rules, Selected, Selection, SyncService,
     },
     storage::{
@@ -1325,17 +1325,30 @@ async fn newly_declared_effect_prevents_delivery() {
 async fn partial_state_readback_keeps_individual_receipts_without_replaying() {
     let harness = Harness::scanned().await;
     let service = &harness.service;
-    let mut draft = policy(false);
-    draft.request.rules.derive_status = true;
-    let saved = harness.save(draft).await;
-    let run = harness.plan(&saved, false).await;
+    let edit = Edit {
+        fields: vec![
+            FieldValue {
+                field: progress(),
+                value: Some(ItemValue::Count(5)),
+                changed_at: None,
+            },
+            FieldValue {
+                field: Field::Status,
+                value: Some(ItemValue::Status(trakkin::models::catalog::Status::Active)),
+                changed_at: None,
+            },
+        ],
+        lock: None,
+    };
+    let run = service
+        .edit(OWNER_ID, DESTINATION, "10", edit)
+        .await
+        .unwrap()
+        .run
+        .id;
     assert!(service.execute_next().await.unwrap());
     let result = service.store.run(OWNER_ID, run).await.unwrap();
-    let write = result
-        .writes
-        .iter()
-        .find(|write| write.effect_receipts.iter().any(|r| r.confirmed))
-        .unwrap();
+    let write = &result.writes[0];
     assert_eq!(write.status, WriteStatus::Uncertain);
     assert_eq!(write.effect_receipts.len(), 2);
     assert!(
@@ -1344,11 +1357,8 @@ async fn partial_state_readback_keeps_individual_receipts_without_replaying() {
             .iter()
             .all(|r| r.confirmed == (r.field == Some(progress())))
     );
-    assert!(service.execute_next().await.unwrap());
     assert!(!service.execute_next().await.unwrap());
-    let sent = harness.gateway.received_batches.lock().unwrap().concat();
-    let repeated = sent.iter().filter(|key| **key == write.document.item_key);
-    assert_eq!(repeated.count(), 1);
+    assert_eq!(harness.gateway.received_batches.lock().unwrap().len(), 1);
     harness.database.shutdown().await.unwrap();
 }
 
@@ -1478,6 +1488,38 @@ async fn queue_alias(service: &SyncService, target: Uuid) {
     let saved = service.save_policy(OWNER_ID, None, draft).await.unwrap();
     service.start(OWNER_ID, saved.id, false).await.unwrap();
     assert!(service.plan_next().await.unwrap());
+}
+
+#[tokio::test]
+async fn a_lock_follows_the_remote_principal_across_credentials() {
+    let harness = aliased_destinations().await;
+    let service = &harness.service;
+    service
+        .put_lock(
+            OWNER_ID,
+            DESTINATION,
+            "10",
+            trakkin::storage::sync::LockMode::Permanent,
+            progress(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(service.store.locks(ALIAS, "10").await.unwrap().len(), 1);
+    assert!(service.store.locks(SOURCE, "10").await.unwrap().is_empty());
+    service
+        .store
+        .unlock(ALIAS, "10", &progress())
+        .await
+        .unwrap();
+    assert!(
+        service
+            .store
+            .locks(DESTINATION, "10")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    harness.database.shutdown().await.unwrap();
 }
 
 #[tokio::test]

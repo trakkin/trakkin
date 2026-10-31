@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Selection, routes::channel};
+use super::{Lock, LockMode, Selection, routes::channel};
 use crate::models::catalog::{Field, FieldValue, Item, Profile, Status};
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -49,6 +49,25 @@ impl WriteEffects {
             Field::Membership { .. } => self.all_lists,
             _ => channel(field).is_some_and(|c| self.channels.contains(&c)),
         }
+    }
+
+    pub(crate) fn blocked_by_lock(
+        &self,
+        locks: &[Lock],
+        fields: &[FieldValue],
+        manual: bool,
+    ) -> bool {
+        locks.iter().any(|lock| {
+            let Some(direct) = fields.iter().find(|value| value.field == lock.value.field) else {
+                return self.covers(&lock.value.field);
+            };
+            !manual
+                && (matches!(lock.mode, LockMode::Permanent)
+                    || lock
+                        .baseline
+                        .as_ref()
+                        .is_none_or(|baseline| baseline.value == direct.value))
+        })
     }
 
     pub(crate) fn before(&self, item: &Item, fields: &[FieldValue]) -> Vec<FieldValue> {

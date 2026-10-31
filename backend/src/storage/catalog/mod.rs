@@ -4,7 +4,7 @@ mod snapshot;
 
 pub use browse::{Browse, Entry, Page};
 pub(crate) use observations::record_observation;
-pub(crate) use snapshot::{Snapshot, revisions};
+pub(crate) use snapshot::{Scope, Snapshot, revisions};
 
 use serde::Serialize;
 use sqlx::{FromRow, PgPool};
@@ -485,7 +485,7 @@ WHERE id = $1 AND status = 'running'
         for &source in sources {
             self.owns(user_id, source).await?;
         }
-        snapshot::items(&mut *self.0.acquire().await?, sources).await
+        snapshot::items(&mut *self.0.acquire().await?, sources, None).await
     }
 }
 

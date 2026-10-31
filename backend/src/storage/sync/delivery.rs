@@ -6,7 +6,7 @@ use uuid::Uuid;
 use super::{Error, RunStatus, SyncStore, WriteStatus};
 use crate::models::{
     catalog::Item,
-    sync::{ContentEvidence, ProposedWrite, Rules},
+    sync::{ContentEvidence, ProposedWrite, Rules, WriteOrigin},
 };
 
 #[derive(FromRow)]
@@ -320,12 +320,14 @@ WHERE
     s.id = $1 AND previous.id <> $2
     AND previous.status IN ('uncertain', 'dispatching', 'reading_back')
     AND previous.attempts > 0
+    AND (previous.acknowledged_at IS NULL OR NOT $4)
     AND previous.item_key = $3
 "#,
         )
         .bind(write.source_id)
         .bind(write.id)
         .bind(&write.document.item_key)
+        .bind(write.document.origin == WriteOrigin::Edit)
         .fetch_all(&self.0)
         .await?;
         Ok(previous.iter().any(|old| {

@@ -80,6 +80,7 @@ test("previews proposed progress and approves the run explicitly", async ({ page
             },
           ],
           operation: "update",
+          origin: "policy",
         },
       },
     ],
@@ -179,6 +180,7 @@ test("reviewing a later change keeps that page visible and refreshes the remaini
       before: [],
       contributors: [],
       operation: "update",
+      origin: "policy",
       effects: ["rating"],
     },
   };

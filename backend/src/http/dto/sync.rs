@@ -6,7 +6,11 @@ use uuid::Uuid;
 
 use super::catalog::{FieldValue, MutationContract, ProgressCounter, RatingScale, Selection};
 use crate::{
-    models::{catalog::Field, schedule, sync},
+    models::{
+        catalog::Field,
+        schedule,
+        sync::{self, LockMode},
+    },
     services::sync::{self as service, FindingSummary, Findings},
     storage::sync::{self as runs, ReviewImpact, Run, WriteStatus},
 };
@@ -99,6 +103,18 @@ pub(crate) enum AttemptAction {
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(description = "Protects an observed value on a destination item from synchronization.")]
+pub(crate) struct Lock {
+    pub item_key: String,
+    pub mode: LockMode,
+    #[doc = "The destination value to keep."]
+    pub value: FieldValue,
+    #[doc = "The source value at the time of the lock. A temporary lock stops blocking when that value changes."]
+    pub baseline: Option<FieldValue>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 #[schema(
     description = "The changes planned for one destination item. A proposal is not proof that the provider applied it."
 )]
@@ -122,8 +138,12 @@ pub(crate) struct ProposedWrite {
     #[doc = "Observed values that must still match when the write is approved."]
     pub before: Vec<FieldValue>,
     pub operation: sync::Operation,
+    pub origin: sync::WriteOrigin,
     #[doc = "All channels the provider may change, including side effects."]
     pub effects: BTreeSet<Selection>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[doc = "Locks to save after successful delivery."]
+    pub locks: Vec<Lock>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -222,6 +242,30 @@ pub(crate) enum Schedule {
     Cron {
         expression: String,
     },
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(
+    description = "A manual change to one tracked item.",
+    examples(
+        json!({
+            "fields": [
+                {
+                    "field": {"kind": "progress", "axis": "episode"},
+                    "value": {"kind": "count", "value": 5}
+                }
+            ]
+        }),
+        json!({"fields": [{"field": {"kind": "rating"}, "value": null}]})
+    )
+)]
+pub(crate) struct Edit {
+    #[doc = "Supply 1 to 20 distinct writable fields without `changedAt`. Omitted fields are left alone."]
+    #[schema(min_items = 1, max_items = 20)]
+    pub fields: Vec<FieldValue>,
+    #[doc = "Protect the edited fields from synchronization after the write succeeds."]
+    pub lock: Option<LockMode>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -394,6 +438,17 @@ impl From<AttemptAction> for sync::AttemptAction {
     }
 }
 
+impl From<sync::Lock> for Lock {
+    fn from(source: sync::Lock) -> Self {
+        Self {
+            item_key: source.item_key,
+            mode: source.mode,
+            value: source.value.into(),
+            baseline: source.baseline.map(Into::into),
+        }
+    }
+}
+
 impl From<sync::ProposedWrite> for ProposedWrite {
     fn from(source: sync::ProposedWrite) -> Self {
         Self {
@@ -413,12 +468,14 @@ impl From<sync::ProposedWrite> for ProposedWrite {
             contributors: source.contributors.into_iter().map(Into::into).collect(),
             before: source.before.into_iter().map(Into::into).collect(),
             operation: source.operation,
+            origin: source.origin,
             effects: source
                 .effects
                 .channels
                 .into_iter()
                 .map(Into::into)
                 .collect(),
+            locks: source.locks.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -554,6 +611,15 @@ impl From<Schedule> for schedule::Schedule {
         match source {
             Schedule::Manual => Self::Manual,
             Schedule::Cron { expression } => Self::Cron { expression },
+        }
+    }
+}
+
+impl From<Edit> for service::Edit {
+    fn from(source: Edit) -> Self {
+        Self {
+            fields: source.fields.into_iter().map(Into::into).collect(),
+            lock: source.lock,
         }
     }
 }

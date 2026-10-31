@@ -18,10 +18,13 @@ use crate::{
     models::catalog::{Field, Item, Profile},
     services::catalog::CatalogService,
     storage::{
-        catalog::Snapshot,
+        catalog::{Scope, Snapshot},
         mappings::{ContentMappings, MappingStore},
+        sync::Lock,
     },
 };
+
+type Locks = BTreeMap<(Uuid, String), Vec<Lock>>;
 
 #[derive(Clone)]
 pub struct PreviewService {
@@ -93,7 +96,18 @@ impl PreviewService {
         user_id: Uuid,
         request: &PreviewRequest,
     ) -> Result<Preview, ApplicationError> {
-        self.capture(user_id, request).await?.plan(request, None)
+        self.with_locks(user_id, request, &BTreeMap::new()).await
+    }
+
+    pub(super) async fn with_locks(
+        &self,
+        user_id: Uuid,
+        request: &PreviewRequest,
+        locks: &Locks,
+    ) -> Result<Preview, ApplicationError> {
+        self.capture(user_id, request)
+            .await?
+            .plan(request, locks, None)
     }
 
     pub(super) async fn capture(
@@ -102,16 +116,37 @@ impl PreviewService {
         request: &PreviewRequest,
     ) -> Result<Inputs, ApplicationError> {
         validate_request(request)?;
-        let snapshot = self
-            .catalog
-            .store
-            .capture(user_id, &libraries(request), &request.sources)
-            .await?;
-        let mappings = self
-            .mappings
-            .resolve_content(&content::roots(&snapshot.items))
-            .await?;
-        Inputs::new(request, snapshot, mappings)
+        self.capture_scope(user_id, request, &libraries(request), Scope::All)
+            .await
+    }
+
+    pub(super) async fn capture_scope(
+        &self,
+        user_id: Uuid,
+        request: &PreviewRequest,
+        libraries: &[Uuid],
+        mut scope: Scope<'_>,
+    ) -> Result<Inputs, ApplicationError> {
+        loop {
+            let snapshot = self
+                .catalog
+                .store
+                .capture(user_id, libraries, &request.sources, scope)
+                .await?;
+            let mappings = self
+                .mappings
+                .resolve_content(&content::roots(&snapshot.items))
+                .await?;
+            if snapshot
+                .scope_revision
+                .as_ref()
+                .is_some_and(|revision| *revision != mappings.revision)
+            {
+                scope = Scope::All;
+                continue;
+            }
+            return Inputs::new(request, snapshot, mappings);
+        }
     }
 }
 
@@ -149,6 +184,7 @@ impl Inputs {
     pub(super) fn plan(
         mut self,
         request: &PreviewRequest,
+        locks: &Locks,
         acquisition: Option<Acquisition>,
     ) -> Result<Preview, ApplicationError> {
         if let Some(acquisition) = acquisition {
@@ -201,7 +237,7 @@ impl Inputs {
                 route.mirror = false;
             }
         }
-        let mut preview = plan_with_graph(&eligible, &items, &self.graph, Some(&profiles))?;
+        let mut preview = plan_with_graph(&eligible, &items, &self.graph, Some(&profiles), locks)?;
         let mut evidence = ContentEvidence::for_preview(basis, request, self.mapping_revision);
         evidence.coverage = Some(crate::models::sync::PlanCoverage { items: items.len() });
         self.graph.checked()?;
