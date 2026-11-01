@@ -17,10 +17,11 @@ use trakkin::{
     error::ApplicationErrorCode,
     models::{
         auth::OWNER_ID,
-        catalog::{ContentAddress, Item, MetadataField},
+        catalog::{ContentAddress, Item, MetadataField, Profile},
         mappings::{
-            DecideMapping, LOCAL_SOURCE, OrderMappingSources, QueryMappings, ResolveMappingUnits,
-            SaveMapping, SaveMappingSource, TargetMapping, TargetMappingSource,
+            CheckMapping, DecideMapping, LOCAL_SOURCE, ListMappingPositions, MappingField,
+            MappingFieldRole, OrderMappingSources, QueryMappings, ResolveMappingUnits, SaveMapping,
+            SaveMappingSource, SearchMappingEntries, TargetMapping, TargetMappingSource,
         },
         value::ScalarValue,
     },
@@ -30,6 +31,7 @@ use trakkin::{
     },
 };
 use trakkin_fixtures::git::{GitServer, claim_id};
+use trakkin_mappings_language::{StatementForm, parse_record};
 use uuid::Uuid;
 
 const ORIGINAL: &str = "example.identities://title/tt0133093 <=> example.registry://movie/603";
@@ -460,6 +462,143 @@ async fn catalog_examples_prefer_direct_identifiers_and_follow_user_visibility()
     let hidden = store.query(mapping_query()).await.unwrap().items.remove(0);
     assert!(!hidden.in_catalog);
     assert!(hidden.catalog_items.is_empty());
+}
+
+#[tokio::test]
+async fn mapping_editor_reads_entries_and_positions_from_the_users_catalog() {
+    let (directory, database) = catalog::seeded_database().await;
+    let pool = database.pool();
+    let store = MappingStore::open(pool.clone(), &directory.path().join("mappings"))
+        .await
+        .unwrap();
+    let reference = "example.registry://show/1";
+    let catalog = CatalogStore::new(pool.clone());
+    let source = catalog.target(catalog::DESTINATION).await.unwrap();
+    let show = Item {
+        key: "show".into(),
+        title: "The Expanse".into(),
+        addresses: vec![
+            ContentAddress::reference(reference),
+            ContentAddress::counter(reference, "episode", "episode"),
+        ],
+        ..Default::default()
+    };
+    catalog.record(&source, &show).await.unwrap();
+    for (key, episode) in [("e2", 2), ("e1", 1)] {
+        let item = Item {
+            key: key.into(),
+            parent: Some("show".into()),
+            title: format!("Episode {episode}"),
+            addresses: vec![ContentAddress::Selection {
+                selection: format!("{reference} :: episode(season=1, episode={episode})"),
+            }],
+            ..Default::default()
+        };
+        catalog.record(&source, &item).await.unwrap();
+    }
+
+    let search = |user_id, query: &str| {
+        store.search_entries(SearchMappingEntries {
+            user_id,
+            query: query.into(),
+        })
+    };
+    let entries = search(OWNER_ID, "expanse").await.unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].reference, reference);
+    assert_eq!(entries[0].title, "The Expanse");
+    assert_eq!(entries[0].parts[0].target, "episode");
+    assert_eq!(
+        entries[0].parts[0].fields,
+        [
+            MappingField {
+                name: "season".into(),
+                role: MappingFieldRole::Segment,
+            },
+            MappingField {
+                name: "episode".into(),
+                role: MappingFieldRole::Ordinal,
+            },
+        ]
+    );
+    assert_eq!(search(OWNER_ID, reference).await.unwrap().len(), 1);
+    let book = Item {
+        key: "book".into(),
+        title: "Leviathan Wakes".into(),
+        addresses: vec![ContentAddress::reference("example.registry://book/1")],
+        alternates: vec![ContentAddress::reference("example.other://book/9")],
+        ..Default::default()
+    };
+    catalog.record(&source, &book).await.unwrap();
+    let entries = search(OWNER_ID, "example.other://book/9").await.unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].reference, "example.other://book/9");
+    assert_eq!(
+        entries[0]
+            .identifiers
+            .iter()
+            .map(|identifier| identifier.reference.as_str())
+            .collect::<Vec<_>>(),
+        ["example.registry://book/1", "example.other://book/9"]
+    );
+    let profile = Profile {
+        lookup_namespaces: ["example.registry".into()].into(),
+        identity_namespaces: ["example.registry".into()].into(),
+        ..Profile::default()
+    };
+    sqlx::query("UPDATE catalog_source_updates SET profile = $2 WHERE source_id = $1")
+        .bind(catalog::DESTINATION)
+        .bind(sqlx::types::Json(profile))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let entries = search(OWNER_ID, "leviathan").await.unwrap();
+    assert_eq!(entries[0].reference, "example.registry://book/1");
+    assert!(search(Uuid::new_v4(), "expanse").await.unwrap().is_empty());
+    assert!(search(OWNER_ID, "%").await.unwrap().is_empty());
+
+    let positions = store
+        .positions(ListMappingPositions {
+            user_id: OWNER_ID,
+            reference: reference.into(),
+            target: "episode".into(),
+            cursor: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        positions
+            .rows
+            .iter()
+            .map(|row| row.label.as_str())
+            .collect::<Vec<_>>(),
+        ["season 1 \u{00b7} episode 1", "season 1 \u{00b7} episode 2"]
+    );
+    assert!(positions.next.is_none());
+
+    let record = parse_record(
+        &format!("{reference} <=> example.other://series/9"),
+        Default::default(),
+    )
+    .unwrap();
+    let checked = store
+        .check(CheckMapping {
+            user_id: OWNER_ID,
+            text: String::new(),
+            form: Some(StatementForm::from(record.statement())),
+        })
+        .await
+        .unwrap();
+    assert!(checked.diagnostics.is_empty());
+    assert_eq!(
+        checked.record.as_deref(),
+        Some("example.registry://show/1 <=> example.other://series/9\n")
+    );
+    assert_eq!(
+        checked.entries.keys().collect::<Vec<_>>(),
+        [&reference.to_owned()]
+    );
+    database.shutdown().await.unwrap();
 }
 
 #[tokio::test]

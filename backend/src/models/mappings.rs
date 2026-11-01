@@ -1,4 +1,7 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
+use trakkin_mappings_language::{Location, Severity, StatementForm};
 
 pub const LOCAL_SOURCE: &str = "local";
 
@@ -69,6 +72,96 @@ pub struct MappingPage {
     pub fingerprint: String,
     pub items: Vec<MappingResult>,
     pub next_cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckMapping {
+    pub user_id: uuid::Uuid,
+    pub text: String,
+    pub form: Option<StatementForm>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MappingCheck {
+    pub record: Option<String>,
+    pub form: Option<StatementForm>,
+    pub entries: BTreeMap<String, MappingEntry>,
+    pub diagnostics: Vec<MappingDiagnostic>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MappingDiagnostic {
+    pub severity: Severity,
+    pub message: String,
+    pub location: Option<Location>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SearchMappingEntries {
+    pub user_id: uuid::Uuid,
+    pub query: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MappingEntry {
+    pub reference: String,
+    pub title: String,
+    pub libraries: Vec<MappingLibrary>,
+    pub parts: Vec<MappingPart>,
+    pub identifiers: Vec<MappingIdentifier>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MappingLibrary {
+    pub source_name: String,
+    pub connection_name: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MappingIdentifier {
+    pub reference: String,
+    pub parts: Vec<MappingPart>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MappingPart {
+    pub target: String,
+    pub fields: Vec<MappingField>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MappingField {
+    pub name: String,
+    pub role: MappingFieldRole,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum MappingFieldRole {
+    Segment,
+    Ordinal,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ListMappingPositions {
+    pub user_id: uuid::Uuid,
+    pub reference: String,
+    pub target: String,
+    pub cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MappingPositions {
+    pub rows: Vec<MappingPosition>,
+    pub next: Option<String>,
+    pub complete: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MappingPosition {
+    pub coordinates: BTreeMap<String, String>,
+    pub context: BTreeMap<String, String>,
+    pub label: String,
+    pub detail: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize)]

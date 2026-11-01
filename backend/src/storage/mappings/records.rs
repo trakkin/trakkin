@@ -9,7 +9,7 @@ use trakkin_mappings_language::{
 
 use super::{ApplicationError, MAXIMUM_BATCH, MAXIMUM_CONTENT_BYTES, invalid_request};
 
-const SUBMISSION_LIMITS: Limits = Limits {
+pub(super) const SUBMISSION_LIMITS: Limits = Limits {
     bytes: MAXIMUM_CONTENT_BYTES,
     records: MAXIMUM_BATCH,
     selections_per_record: 256,

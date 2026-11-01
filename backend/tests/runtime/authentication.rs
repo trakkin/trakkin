@@ -150,14 +150,14 @@ async fn assert_shared(client: &Client, api: &str) {
         let response = client.post(format!("{api}/{path}")).send().await.unwrap();
         assert_eq!(response.status(), 403, "{path}");
     }
-    let save = || {
+    let check = || {
         client
-            .post(format!("{api}/mappings"))
-            .json(&json!({"record": "fixture://book <=> sample://one"}))
+            .post(format!("{api}/mappings/check"))
+            .json(&json!({"text": "fixture://book <=> sample://one"}))
     };
-    assert_eq!(status_code(save()).await, 400);
+    assert_eq!(status_code(check()).await, 200);
     assert_eq!(
-        status_code(save().header("origin", "https://other.example")).await,
+        status_code(check().header("origin", "https://other.example")).await,
         403
     );
 }

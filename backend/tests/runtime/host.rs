@@ -128,22 +128,22 @@ async fn external_host_starts_with_user_controlled_provider_registry_and_stops_c
     wait_until_listening(&address).await;
     let client = reqwest::Client::new();
     let cross_origin = client
-        .post(format!("http://{address}/api/v1/mappings"))
+        .post(format!("http://{address}/api/v1/mappings/check"))
         .header("origin", "https://unrelated.example")
-        .json(&json!({"record": "fixture://a <=> fixture://b"}))
+        .json(&json!({"text": "fixture://a <=> fixture://b"}))
         .send()
         .await
         .unwrap();
     assert_eq!(cross_origin.status(), 403);
     let same_origin = client
-        .post(format!("http://{address}/api/v1/mappings"))
+        .post(format!("http://{address}/api/v1/mappings/check"))
         .header("cookie", address.admin().await)
         .header("origin", format!("http://{address}"))
-        .json(&json!({"record": "fixture://a <=> fixture://b"}))
+        .json(&json!({"text": "fixture://a <=> fixture://b"}))
         .send()
         .await
         .unwrap();
-    assert_eq!(same_origin.status(), 400);
+    assert_eq!(same_origin.status(), 200);
     let official = request(&address, "GET", "/api/v1/provider-sources", None).await;
     assert_eq!(official.0, 200);
     let source = official
@@ -177,6 +177,16 @@ async fn external_host_starts_with_user_controlled_provider_registry_and_stops_c
     assert_eq!(mutation.0, 400);
     assert_eq!(mutation.1["message"], "mapping request body is invalid");
     let record = "example.identities://title/tt0133093 <=> example.registry://movie/603";
+    let check = request(
+        &address,
+        "POST",
+        "/api/v1/mappings/check",
+        Some(json!({"text": record})),
+    )
+    .await;
+    assert_eq!(check.0, 200);
+    assert_eq!(check.1["diagnostics"], json!([]));
+    assert_eq!(check.1["form"]["operator"], "<=>");
     let saved = request(
         &address,
         "POST",
@@ -309,9 +319,9 @@ async fn independent_instances_keep_private_mappings_and_keys_separate_across_re
         (&second_address, &first_address),
     ] {
         let rejected = client
-            .post(format!("http://{receiver}/api/v1/mappings"))
+            .post(format!("http://{receiver}/api/v1/mappings/check"))
             .header("origin", format!("http://{origin}"))
-            .json(&json!({"record": first_record}))
+            .json(&json!({"text": first_record}))
             .send()
             .await
             .unwrap();

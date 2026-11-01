@@ -1,4 +1,7 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
+use trakkin_mappings_language::{Location, Severity, StatementForm};
 use utoipa::{IntoParams, ToSchema};
 
 use super::scalars::Unsigned64;
@@ -66,6 +69,120 @@ pub(crate) struct MappingPage {
     pub next_cursor: Option<String>,
 }
 
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(
+    description = "Mapping text to check without saving it.",
+    examples(json!({"text": "catalog.example://film/42 <=> archive.example://movie/7", "form": null}))
+)]
+pub struct CheckMappingRequest {
+    #[doc = "Up to 1,000 mapping records. With `form`, the text supplies the notes for a single record."]
+    pub text: String,
+    #[doc = "Replaces the statement of the record in `text`."]
+    pub form: Option<StatementForm>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "The result of checking a mapping without saving it.")]
+pub(crate) struct MappingCheck {
+    #[doc = "Canonical mapping text. Null when the text cannot be read as mappings."]
+    #[schema(required = true)]
+    pub record: Option<String>,
+    #[doc = "The statement as a form. Null unless the text holds exactly one readable record."]
+    #[schema(required = true)]
+    pub form: Option<StatementForm>,
+    #[doc = "Catalog entries for the references in `form`, keyed by reference."]
+    pub entries: BTreeMap<String, MappingEntry>,
+    pub diagnostics: Vec<MappingDiagnostic>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "A problem found while checking a mapping.")]
+pub(crate) struct MappingDiagnostic {
+    pub severity: Severity,
+    pub message: String,
+    #[doc = "The selection the problem belongs to, when it belongs to one."]
+    #[schema(required = true)]
+    pub location: Option<Location>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "A tracked item from your catalog that a mapping can reference.")]
+pub(crate) struct MappingEntry {
+    pub reference: String,
+    pub title: String,
+    #[doc = "The libraries and connections that hold the item."]
+    pub detail: String,
+    #[schema(required = true)]
+    pub link: Option<String>,
+    #[doc = "Parts of the entry that a selection can narrow to, as seen in your catalog."]
+    pub parts: Vec<MappingPart>,
+    #[doc = "Every identifier of the catalog item, its own first and then its alternates in matching order. Empty when the entry describes a single reference."]
+    pub identifiers: Vec<MappingIdentifier>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "An identifier a mapping can use for a catalog item.")]
+pub(crate) struct MappingIdentifier {
+    pub reference: String,
+    pub parts: Vec<MappingPart>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "A part of an entry and the fields that select positions within it.")]
+pub(crate) struct MappingPart {
+    pub target: String,
+    pub fields: Vec<MappingField>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "A field that selects positions within an entry part.")]
+pub(crate) struct MappingField {
+    pub name: String,
+    pub role: MappingFieldRole,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(
+    description = "Segment fields group positions. The ordinal field counts positions within a segment."
+)]
+pub(crate) enum MappingFieldRole {
+    Segment,
+    Ordinal,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "A page of positions within an entry part, from your catalog.")]
+pub(crate) struct MappingPositions {
+    pub rows: Vec<MappingPosition>,
+    #[doc = "Pass this value as `cursor` to read the next page."]
+    #[schema(required = true)]
+    pub next: Option<String>,
+    #[doc = "Whether your catalog holds every position that the entry counts."]
+    pub complete: bool,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "A position within an entry part that your catalog holds.")]
+pub(crate) struct MappingPosition {
+    #[doc = "The ordinal field and its value."]
+    pub coordinates: BTreeMap<String, String>,
+    #[doc = "Segment fields and their values."]
+    pub context: BTreeMap<String, String>,
+    pub label: String,
+    #[doc = "Title of a catalog item at this position."]
+    pub detail: String,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schema(description = "A mapping document to save in the local source.")]
@@ -123,6 +240,26 @@ pub struct MappingQueryParameters {
     #[param(minimum = 1, maximum = 1000)]
     pub limit: Option<u32>,
     #[doc = "Use `nextCursor` from the previous page with the same filters."]
+    pub cursor: Option<String>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct MappingEntriesParameters {
+    #[doc = "Case-insensitive text to find in item titles, or an exact reference."]
+    pub search: String,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct MappingPositionsParameters {
+    #[doc = "Reference of the entry."]
+    pub reference: String,
+    #[doc = "Target of one of the entry's `parts`."]
+    pub target: String,
+    #[doc = "Use `next` from the previous page."]
     pub cursor: Option<String>,
 }
 
@@ -272,6 +409,111 @@ impl From<mappings::MappingPage> for MappingPage {
             fingerprint: source.fingerprint,
             items: source.items.into_iter().map(Into::into).collect(),
             next_cursor: source.next_cursor,
+        }
+    }
+}
+
+impl From<mappings::MappingCheck> for MappingCheck {
+    fn from(source: mappings::MappingCheck) -> Self {
+        Self {
+            record: source.record,
+            form: source.form,
+            entries: source
+                .entries
+                .into_iter()
+                .map(|(reference, entry)| (reference, entry.into()))
+                .collect(),
+            diagnostics: source.diagnostics.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<mappings::MappingDiagnostic> for MappingDiagnostic {
+    fn from(source: mappings::MappingDiagnostic) -> Self {
+        Self {
+            severity: source.severity,
+            message: source.message,
+            location: source.location,
+        }
+    }
+}
+
+impl From<mappings::MappingEntry> for MappingEntry {
+    fn from(source: mappings::MappingEntry) -> Self {
+        Self {
+            reference: source.reference,
+            title: source.title,
+            detail: source
+                .libraries
+                .iter()
+                .map(|library| {
+                    format!(
+                        "{} \u{00b7} {}",
+                        library.source_name, library.connection_name
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
+            link: None,
+            parts: source.parts.into_iter().map(Into::into).collect(),
+            identifiers: source.identifiers.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<mappings::MappingIdentifier> for MappingIdentifier {
+    fn from(source: mappings::MappingIdentifier) -> Self {
+        Self {
+            reference: source.reference,
+            parts: source.parts.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<mappings::MappingPart> for MappingPart {
+    fn from(source: mappings::MappingPart) -> Self {
+        Self {
+            target: source.target,
+            fields: source.fields.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<mappings::MappingField> for MappingField {
+    fn from(source: mappings::MappingField) -> Self {
+        Self {
+            name: source.name,
+            role: source.role.into(),
+        }
+    }
+}
+
+impl From<mappings::MappingFieldRole> for MappingFieldRole {
+    fn from(source: mappings::MappingFieldRole) -> Self {
+        match source {
+            mappings::MappingFieldRole::Segment => Self::Segment,
+            mappings::MappingFieldRole::Ordinal => Self::Ordinal,
+        }
+    }
+}
+
+impl From<mappings::MappingPositions> for MappingPositions {
+    fn from(source: mappings::MappingPositions) -> Self {
+        Self {
+            rows: source.rows.into_iter().map(Into::into).collect(),
+            next: source.next,
+            complete: source.complete,
+        }
+    }
+}
+
+impl From<mappings::MappingPosition> for MappingPosition {
+    fn from(source: mappings::MappingPosition) -> Self {
+        Self {
+            coordinates: source.coordinates,
+            context: source.context,
+            label: source.label,
+            detail: source.detail,
         }
     }
 }

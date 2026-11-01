@@ -648,9 +648,15 @@ CREATE TABLE catalog_items (
 CREATE INDEX catalog_items_browse ON catalog_items (
     source_id, parent_key, sort_order, item_key
 ) WHERE tracked AND removed_at IS NULL;
+CREATE INDEX catalog_items_reference ON catalog_items USING gin (
+    item_references
+);
 CREATE INDEX catalog_items_roots ON catalog_items USING gin (
     address_roots
 ) WHERE removed_at IS NULL;
+CREATE INDEX catalog_items_title ON catalog_items USING gin (
+    title gin_trgm_ops
+);
 
 CREATE TABLE catalog_sightings (
     source_id UUID NOT NULL,

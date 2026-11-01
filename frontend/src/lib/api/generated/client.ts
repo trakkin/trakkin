@@ -255,6 +255,67 @@ export interface ChangeProviderUpdatePolicyRequest {
   updatePolicy: ProviderUpdatePolicy;
 }
 
+export type Composition = (typeof Composition)[keyof typeof Composition];
+
+export const Composition = {
+  single: "single",
+  ordered: "ordered",
+  collective: "collective",
+} as const;
+
+export type ValueForm =
+  | {
+      kind: "exact";
+      value: string;
+    }
+  | {
+      kind: "range";
+      lower: string;
+      upper: string;
+    }
+  | {
+      kind: "set";
+      values: string[];
+    };
+
+export type PredicateForm = ValueForm & {
+  name: string;
+};
+
+export interface SelectionForm {
+  end: string;
+  predicates: PredicateForm[];
+  reference: string;
+  start: string;
+  target: string;
+  weight: string;
+}
+
+export interface ExpressionForm {
+  mode: Composition;
+  selections: SelectionForm[];
+}
+
+export type Operator = (typeof Operator)[keyof typeof Operator];
+
+export const Operator = {
+  "<=>": "<=>",
+  "=>": "=>",
+  "!<=>": "!<=>",
+  "!=>": "!=>",
+} as const;
+
+export interface StatementForm {
+  left: ExpressionForm;
+  operator: Operator;
+  right: ExpressionForm;
+}
+
+export interface CheckMappingRequest {
+  form?: StatementForm | null;
+  text: string;
+}
+
 export interface ConnectionDeletionImpactResponse {
   activeDiscoveryCount: Signed64;
   authenticationSessionCount: Signed64;
@@ -624,6 +685,18 @@ export interface ItemMapping {
   unitKey: string;
 }
 
+export type Side = (typeof Side)[keyof typeof Side];
+
+export const Side = {
+  left: "left",
+  right: "right",
+} as const;
+
+export interface Location {
+  index: number;
+  side: Side;
+}
+
 export interface Lock {
   baseline?: FieldValue | null;
   itemKey: string;
@@ -644,6 +717,59 @@ export interface MappingCatalogItem {
   sourceId: string;
   sourceName: string;
   title: string;
+}
+
+export type MappingFieldRole = (typeof MappingFieldRole)[keyof typeof MappingFieldRole];
+
+export const MappingFieldRole = {
+  segment: "segment",
+  ordinal: "ordinal",
+} as const;
+
+export interface MappingField {
+  name: string;
+  role: MappingFieldRole;
+}
+
+export interface MappingPart {
+  fields: MappingField[];
+  target: string;
+}
+
+export interface MappingIdentifier {
+  parts: MappingPart[];
+  reference: string;
+}
+
+export interface MappingEntry {
+  detail: string;
+  identifiers: MappingIdentifier[];
+  link: string | null;
+  parts: MappingPart[];
+  reference: string;
+  title: string;
+}
+
+export type MappingCheckEntries = { [key: string]: MappingEntry };
+
+export type Severity = (typeof Severity)[keyof typeof Severity];
+
+export const Severity = {
+  error: "error",
+  warning: "warning",
+} as const;
+
+export interface MappingDiagnostic {
+  location: Location | null;
+  message: string;
+  severity: Severity;
+}
+
+export interface MappingCheck {
+  diagnostics: MappingDiagnostic[];
+  entries: MappingCheckEntries;
+  form: StatementForm | null;
+  record: string | null;
 }
 
 export type MappingOperator = (typeof MappingOperator)[keyof typeof MappingOperator];
@@ -672,6 +798,23 @@ export interface MappingPage {
   fingerprint: string;
   items: MappingResult[];
   nextCursor?: string | null;
+}
+
+export type MappingPositionContext = { [key: string]: string };
+
+export type MappingPositionCoordinates = { [key: string]: string };
+
+export interface MappingPosition {
+  context: MappingPositionContext;
+  coordinates: MappingPositionCoordinates;
+  detail: string;
+  label: string;
+}
+
+export interface MappingPositions {
+  complete: boolean;
+  next: string | null;
+  rows: MappingPosition[];
 }
 
 export type MappingSourceKind = (typeof MappingSourceKind)[keyof typeof MappingSourceKind];
@@ -1251,6 +1394,16 @@ export type QueryMappingsParams = {
   endpoint?: string;
   catalogOnly?: boolean;
   limit?: number;
+  cursor?: string;
+};
+
+export type MappingEntriesParams = {
+  search: string;
+};
+
+export type MappingPositionsParams = {
+  reference: string;
+  target: string;
   cursor?: string;
 };
 
@@ -1862,6 +2015,86 @@ export const saveMapping = async (
     method: "POST",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(saveMappingBody),
+  });
+};
+
+export const getCheckMappingUrl = () => {
+  return `/api/v1/mappings/check`;
+};
+
+export const checkMapping = async (
+  checkMappingRequest: CheckMappingRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<MappingCheck> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<MappingCheck>(getCheckMappingUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(checkMappingRequest),
+  });
+};
+
+export const getMappingEntriesUrl = (params: MappingEntriesParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/mappings/entries?${stringifiedParams}` : `/api/v1/mappings/entries`;
+};
+
+export const mappingEntries = async (
+  params: MappingEntriesParams,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<MappingEntry[]> => {
+  return generatedFetch<MappingEntry[]>(getMappingEntriesUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getMappingPositionsUrl = (params: MappingPositionsParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/mappings/positions?${stringifiedParams}`
+    : `/api/v1/mappings/positions`;
+};
+
+export const mappingPositions = async (
+  params: MappingPositionsParams,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<MappingPositions> => {
+  return generatedFetch<MappingPositions>(getMappingPositionsUrl(params), {
+    ...options,
+    method: "GET",
   });
 };
 

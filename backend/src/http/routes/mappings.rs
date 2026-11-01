@@ -13,10 +13,11 @@ use crate::{
     error::ApplicationError,
     http::{
         dto::mappings::{
-            DecideMappingRequest, ExpectedFingerprintRequest, MappingPage, MappingQueryParameters,
-            MappingSourceResponse, MappingSourcesResponse, MappingStateResponse,
-            OrderMappingSources, SaveMapping, SaveMappingSourceRequest,
-            SetMappingSourceEnabledRequest,
+            CheckMappingRequest, DecideMappingRequest, ExpectedFingerprintRequest, MappingCheck,
+            MappingEntriesParameters, MappingEntry, MappingPage, MappingPositions,
+            MappingPositionsParameters, MappingQueryParameters, MappingSourceResponse,
+            MappingSourcesResponse, MappingStateResponse, OrderMappingSources, SaveMapping,
+            SaveMappingSourceRequest, SetMappingSourceEnabledRequest,
         },
         error::{ErrorResponse, HttpError},
         state::HttpState,
@@ -24,8 +25,9 @@ use crate::{
     models::{
         auth::User,
         mappings::{
-            DecideMapping, MappingStateSnapshot, QueryMappings, SaveMappingSource,
-            SetMappingSourceEnabled, TargetMapping, TargetMappingSource,
+            CheckMapping, DecideMapping, ListMappingPositions, MappingStateSnapshot, QueryMappings,
+            SaveMappingSource, SearchMappingEntries, SetMappingSourceEnabled, TargetMapping,
+            TargetMappingSource,
         },
     },
 };
@@ -40,6 +42,8 @@ pub(super) fn router() -> Router<HttpState> {
     Router::new()
         .route("/api/v1/mappings", get(query_mappings))
         .route("/api/v1/mappings/state", get(mapping_state))
+        .route("/api/v1/mappings/entries", get(mapping_entries))
+        .route("/api/v1/mappings/positions", get(mapping_positions))
         .route("/api/v1/mappings/sources", get(mapping_sources))
 }
 
@@ -49,6 +53,7 @@ pub(super) fn administration(audit: &super::audit::Audit) -> Router<HttpState> {
             "/api/v1/mappings",
             audit.track("Saved mapping", post(save_mapping)),
         )
+        .route("/api/v1/mappings/check", post(check_mapping))
         .route(
             "/api/v1/mappings/{claim_id}",
             audit.track("Removed mapping", delete(delete_mapping)),
@@ -166,6 +171,101 @@ pub(super) async fn query_mappings(
         })
         .await?;
     Ok(Json(page.into()))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/mappings/entries",
+    tag = "mappings",
+    summary = "Search catalog entries",
+    description = "Finds tracked items in your catalog by title or exact reference and returns one \
+        entry per direct reference. An exact reference ranks first, then exact titles, title \
+        prefixes and items without a parent. Remaining ties sort by title. Parts list the \
+        selections your catalog uses within each entry.",
+    params(MappingEntriesParameters),
+    responses(
+        (status = 200, description = "Up to 20 matching entries.", body = Vec<MappingEntry>),
+        (status = 400, description = "The query parameters are invalid.", body = ErrorResponse),
+        (status = 500, description = "Trakkin could not read your catalog.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn mapping_entries(
+    State(state): State<HttpState>,
+    Extension(user): Extension<User>,
+    parameters: Result<Query<MappingEntriesParameters>, QueryRejection>,
+) -> Result<Json<Vec<MappingEntry>>, HttpError> {
+    let Query(parameters) = parameters.map_err(invalid_query)?;
+    let entries = state
+        .application
+        .mappings
+        .search_entries(SearchMappingEntries {
+            user_id: user.id,
+            query: parameters.search,
+        })
+        .await?;
+    Ok(Json(entries.into_iter().map(Into::into).collect()))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/mappings/positions",
+    tag = "mappings",
+    summary = "List positions within an entry",
+    description = "Lists the distinct positions within a part of an entry that tracked items in \
+        your catalog select. Positions sort by their values.",
+    params(MappingPositionsParameters),
+    responses(
+        (status = 200, description = "A page of positions.", body = MappingPositions),
+        (status = 400, description = "The query parameters or cursor are invalid.", body = ErrorResponse),
+        (status = 500, description = "Trakkin could not read your catalog.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn mapping_positions(
+    State(state): State<HttpState>,
+    Extension(user): Extension<User>,
+    parameters: Result<Query<MappingPositionsParameters>, QueryRejection>,
+) -> Result<Json<MappingPositions>, HttpError> {
+    let Query(parameters) = parameters.map_err(invalid_query)?;
+    let positions = state
+        .application
+        .mappings
+        .positions(ListMappingPositions {
+            user_id: user.id,
+            reference: parameters.reference,
+            target: parameters.target,
+            cursor: parameters.cursor,
+        })
+        .await?;
+    Ok(Json(positions.into()))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/mappings/check",
+    tag = "mappings",
+    summary = "Check a mapping",
+    description = "Parses and evaluates mapping text without saving it. With a form, the form \
+        replaces the statement of the single record in the text. Problems are returned as \
+        diagnostics. A diagnostic that belongs to one selection of the form gives its location.",
+    request_body = CheckMappingRequest,
+    responses(
+        (status = 200, description = "The canonical text, its form and any problems.", body = MappingCheck),
+        (status = 400, description = "The request body is invalid.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn check_mapping(
+    State(state): State<HttpState>,
+    Extension(user): Extension<User>,
+    body: JsonBody<CheckMappingRequest>,
+) -> Result<Json<MappingCheck>, HttpError> {
+    let Json(body) = body.map_err(invalid_body)?;
+    let check = state
+        .application
+        .mappings
+        .check(CheckMapping {
+            user_id: user.id,
+            text: body.text,
+            form: body.form,
+        })
+        .await?;
+    Ok(Json(check.into()))
 }
 
 #[utoipa::path(
