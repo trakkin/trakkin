@@ -95,6 +95,7 @@ export async function fallback(route: Route) {
   if (url.pathname === "/api/v1/connections") return json(route, []);
   if (url.pathname === "/api/v1/mappings")
     return json(route, { fingerprint: "e".repeat(64), items: [], nextCursor: null });
+  if (url.pathname === "/api/v1/mappings/entries") return json(route, []);
   if (/^\/api\/v1\/sources\/[^/]+\/profile$/.test(url.pathname))
     return json(route, {
       capabilityProfiles: [],

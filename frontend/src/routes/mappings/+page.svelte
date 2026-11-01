@@ -15,7 +15,7 @@ import {
   saveMapping,
 } from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
-import { mappingFilters } from "$/lib/api/mappings";
+import { mappingDraft, mappingFilters } from "$/lib/api/mappings";
 import { currentUser } from "$/lib/state/session";
 import MappingEditor from "$/routes/mappings/MappingEditor.svelte";
 import MappingNavigation from "$/routes/mappings/MappingNavigation.svelte";
@@ -25,6 +25,7 @@ import { goto } from "$app/navigation";
 import { resolve } from "$app/paths";
 import { page as routePage } from "$app/state";
 import { ArrowRight, Plus, Waypoints } from "@lucide/svelte";
+import type { MappingDraft } from "@trakkin/mapping-editor";
 import {
   AlertDialog,
   Button,
@@ -51,6 +52,7 @@ let queryError = $state("");
 let busy = $state(false);
 let editorOpen = $state(false);
 let editing = $state<MappingResult>();
+let editorDraft = $state<MappingDraft>();
 const filtered = $derived(Object.values(filters).some(Boolean));
 let removeOpen = $state(false);
 let removeError = $state("");
@@ -152,10 +154,19 @@ function restoreFocus(event: Event): void {
   )?.focus();
 }
 
-function openEditor(claim?: MappingResult): void {
+async function openEditor(claim?: MappingResult): Promise<void> {
   if (!mappingState || busy) return;
-  editing = claim;
-  editorOpen = true;
+  queryError = "";
+  const { signal } = lifecycle;
+  try {
+    const draft = claim ? await mappingDraft(claim.canonicalRecord, signal) : { text: "", form: null, entries: {} };
+    if (signal.aborted) return;
+    editing = claim;
+    editorDraft = draft;
+    editorOpen = true;
+  } catch (error) {
+    if (!signal.aborted) queryError = message(error);
+  }
 }
 
 async function submitEditor(record: string): Promise<void> {
@@ -246,7 +257,7 @@ async function removeMapping(): Promise<void> {
       {#if $currentUser?.admin}<Button
           id="new-mapping"
           disabled={busy}
-          onclick={() => openEditor()}
+          onclick={() => void openEditor()}
           icon={Plus}>New mapping</Button
         >{/if}
     </MappingSearch>
@@ -307,7 +318,7 @@ async function removeMapping(): Promise<void> {
               {claim}
               sources={mappingSources}
               {busy}
-              onedit={() => openEditor(claim)}
+              onedit={() => void openEditor(claim)}
               ondecision={() => void changeDecision(claim)}
               onremove={(action) => confirmRemove(claim, action)}
             />
@@ -348,12 +359,14 @@ async function removeMapping(): Promise<void> {
   {/if}
 </PageFrame>
 
-<MappingEditor
-  bind:open={editorOpen}
-  record={editing?.canonicalRecord ?? ""}
-  editing={!!editing}
-  onsave={submitEditor}
-/>
+{#if editorDraft}
+  <MappingEditor
+    bind:open={editorOpen}
+    draft={editorDraft}
+    editing={!!editing}
+    onsave={submitEditor}
+  />
+{/if}
 
 <AlertDialog.Root bind:open={removeOpen}>
   <AlertDialog.Confirm

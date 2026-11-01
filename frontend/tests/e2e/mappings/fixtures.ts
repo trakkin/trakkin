@@ -1,4 +1,11 @@
-import type { MappingResult } from "$/lib/api/generated/client";
+import type {
+  CheckMappingRequest,
+  MappingCheck,
+  MappingEntry,
+  MappingResult,
+  PredicateForm,
+  SelectionForm,
+} from "$/lib/api/generated/client";
 
 export const fingerprint = "e".repeat(64);
 export const original = "example.identities://title/tt0133093 <=> example.registry://movie/603";
@@ -31,3 +38,47 @@ export const state = (items: MappingResult[], revision = fingerprint) => ({
   active: String(items.filter((item) => !item.rejected).length),
   rejected: String(items.filter((item) => item.rejected).length),
 });
+
+const scalar = (value: string) => (/^[\w.:/%+-]+$/.test(value) ? value : JSON.stringify(value));
+const selection = (reference: string): SelectionForm => ({
+  reference,
+  target: "",
+  predicates: [],
+  start: "",
+  end: "",
+  weight: "",
+});
+
+function value(item: PredicateForm) {
+  if (item.kind === "exact") return scalar(item.value);
+  if (item.kind === "range") return `${scalar(item.lower)}..${item.upper ? scalar(item.upper) : ""}`;
+  return `{${item.values.map(scalar).join(", ")}}`;
+}
+
+function selector({ reference, target, predicates }: SelectionForm) {
+  const values = predicates.map((item) => `${item.name}=${value(item)}`);
+  return target ? `${scalar(reference)} :: ${target}(${values.join(", ")})` : scalar(reference);
+}
+
+export function checked({ text, form }: CheckMappingRequest, entries: Record<string, MappingEntry> = {}): MappingCheck {
+  const lines = text.split("\n").filter((line) => line.trim());
+  const notes = lines.filter((line) => line.startsWith("#"));
+  const statements = lines.filter((line) => !line.startsWith("#"));
+  if (form) {
+    const statement = `${selector(form.left.selections[0])} ${form.operator} ${selector(form.right.selections[0])}`;
+    return { record: [...notes, statement, ""].join("\n"), form, entries, diagnostics: [] };
+  }
+  const [left, right] = statements.length === 1 ? statements[0].split(" <=> ") : [];
+  return {
+    record: `${text.trimEnd()}\n`,
+    form: right
+      ? {
+          operator: "<=>",
+          left: { mode: "single", selections: [selection(left)] },
+          right: { mode: "single", selections: [selection(right)] },
+        }
+      : null,
+    entries,
+    diagnostics: [],
+  };
+}

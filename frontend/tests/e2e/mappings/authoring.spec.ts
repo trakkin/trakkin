@@ -1,17 +1,31 @@
-import type { MappingResult } from "$/lib/api/generated/client";
-import { claim, corrected, fingerprint, original, state } from "$tests/e2e/mappings/fixtures";
+import type { CheckMappingRequest, MappingEntry, MappingResult } from "$/lib/api/generated/client";
+import { checked, claim, corrected, fingerprint, original, state } from "$tests/e2e/mappings/fixtures";
 import { fallback, json, localMappingSource, mockApi } from "$tests/support/api";
 import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
+import { pickEntry } from "$tests/support/mappings";
 
-test("mapping editor uploads multi-mapping documents and reports save failures", async ({ page }) => {
+test("mapping editor uploads multi-mapping documents, checks them as they change and reports save failures", async ({
+  page,
+}) => {
   const local = claim("private", corrected, ["local"], ["#@note Reviewed"]);
   const document = local.canonicalRecord + "\nexample.library://film/2 <=>\n  example.tracker://film/2";
+  const invalidDocument = document + "\nnot a mapping";
   let writes = 0;
   await mockApi(page, async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (path === "/api/v1/mappings/state") return json(route, state([local]));
     if (path === "/api/v1/mappings/sources") return json(route, { fingerprint, sources: [localMappingSource] });
+    if (path === "/api/v1/mappings/check") {
+      const body: CheckMappingRequest = request.postDataJSON();
+      if (!body.text.includes("not a mapping")) return json(route, checked(body));
+      return json(route, {
+        record: null,
+        form: null,
+        entries: {},
+        diagnostics: [{ severity: "error", message: "Line 6: expected a mapping", location: null }],
+      });
+    }
     if (path === "/api/v1/mappings" && request.method() === "POST") {
       writes += 1;
       expect(request.postDataJSON()).toEqual({ expectedFingerprint: fingerprint, record: `${document}\n` });
@@ -30,8 +44,7 @@ test("mapping editor uploads multi-mapping documents and reports save failures",
   await trigger.focus();
   await trigger.press("Enter");
   const editor = page.getByRole("dialog", { name: "New mapping", exact: true });
-  const save = editor.getByRole("button", { name: "Save mapping", exact: true });
-  await expect(save).toBeDisabled();
+  await expect(editor.getByRole("button", { name: "Choose an entry" })).toHaveCount(2);
   const chooser = page.waitForEvent("filechooser");
   await editor.getByRole("button", { name: "Upload file", exact: true }).press("Enter");
   await (
@@ -39,11 +52,19 @@ test("mapping editor uploads multi-mapping documents and reports save failures",
   ).setFiles({
     name: "mapping.trk",
     mimeType: "text/plain",
-    buffer: Buffer.from(document),
+    buffer: Buffer.from(invalidDocument),
   });
   const record = editor.getByRole("textbox", { name: "Mapping DSL" });
-  await expect(record).toHaveValue(document);
+  await expect(record).toHaveValue(invalidDocument);
+  await expect(editor.getByText("Line 6: expected a mapping")).toBeVisible();
+  const save = editor.getByRole("button", { name: "Save mapping", exact: true });
+  await expect(save).toBeDisabled();
   await expectNoHorizontalOverflow(page);
+  await page.keyboard.press("Escape");
+  const discard = page.getByRole("alertdialog", { name: "Discard changes?" });
+  await discard.getByRole("button", { name: "Cancel" }).click();
+  await expect(discard).toHaveCount(0);
+  await record.fill(document);
   await save.click();
   await expect(editor.getByRole("alert")).toHaveText("Line 4: duplicate mapping");
   await expect(record).toHaveValue(document);
@@ -51,6 +72,100 @@ test("mapping editor uploads multi-mapping documents and reports save failures",
   await expect(editor).toHaveCount(0);
   await expect(trigger).toBeFocused();
   expect(writes).toBe(2);
+  await expectNoHorizontalOverflow(page);
+});
+
+test("picked references drop accidental padding but keep explicitly quoted spaces", async ({ page }) => {
+  const checks: CheckMappingRequest[] = [];
+  await mockApi(page, async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/v1/mappings/state") return json(route, state([]));
+    if (path === "/api/v1/mappings/check") {
+      checks.push(request.postDataJSON());
+      return json(route, checked(request.postDataJSON()));
+    }
+    return fallback(route);
+  });
+  await page.goto("/mappings");
+  await page.getByRole("button", { name: "New mapping", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "New mapping" });
+  const choose = editor.getByRole("button", { name: "Choose an entry" }).first();
+  await pickEntry(choose, "co.anilist://media/123 ");
+  await pickEntry(choose, '"reader://entry/A "');
+  await editor.getByRole("tab", { name: "DSL" }).click();
+  await expect(editor.getByRole("textbox", { name: "Mapping DSL" })).toHaveValue(
+    'co.anilist://media/123 <=> "reader://entry/A "\n',
+  );
+  const form = checks.findLast((check) => check.form)?.form;
+  expect(form?.left.selections[0].reference).toBe("co.anilist://media/123");
+  expect(form?.right.selections[0].reference).toBe("reader://entry/A ");
+});
+
+test("guided editing picks catalog entries, narrows them to positions and checks as it changes", async ({
+  page,
+}) => {
+  const show: MappingEntry = {
+    reference: "example.tracker://show/1",
+    title: "The Expanse",
+    detail: "Shows · Fixture",
+    link: null,
+    parts: [
+      {
+        target: "episode",
+        fields: [
+          { name: "season", role: "segment" },
+          { name: "episode", role: "ordinal" },
+        ],
+      },
+    ],
+    identifiers: [],
+  };
+  await mockApi(page, async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.pathname === "/api/v1/mappings/state") return json(route, state([]));
+    if (url.pathname === "/api/v1/mappings/entries") {
+      return json(route, url.searchParams.get("search") === "expanse" ? [show] : []);
+    }
+    if (url.pathname === "/api/v1/mappings/positions") {
+      expect(Object.fromEntries(url.searchParams)).toEqual({ reference: show.reference, target: "episode" });
+      return json(route, {
+        rows: [1, 2].map((episode) => ({
+          coordinates: { episode: String(episode) },
+          context: { season: "1" },
+          label: `season 1 · episode ${episode}`,
+          detail: `Episode ${episode}`,
+        })),
+        next: null,
+        complete: true,
+      });
+    }
+    if (url.pathname === "/api/v1/mappings/check") {
+      return json(route, checked(request.postDataJSON(), { [show.reference]: show }));
+    }
+    return fallback(route);
+  });
+  await page.goto("/mappings");
+  await page.getByRole("button", { name: "New mapping", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "New mapping" });
+  const choose = editor.getByRole("button", { name: "Choose an entry" }).first();
+  await pickEntry(choose, "expanse", /The Expanse/);
+  await expect(editor.getByText("Shows · Fixture", { exact: true })).toBeVisible();
+  await editor.getByRole("button", { name: "All of it" }).click();
+  await editor.getByRole("button", { name: "Part", exact: true }).click();
+  await page.getByRole("option", { name: /^Episode/ }).click();
+  const first = editor.getByRole("button", { name: "season 1 · episode 1", exact: true });
+  await first.click();
+  await editor.getByRole("button", { name: "season 1 · episode 2", exact: true }).click({ modifiers: ["Shift"] });
+  await expect(first).toHaveAttribute("aria-pressed", "true");
+  await expect(editor.getByRole("button", { name: "season 1, episode 1–2" })).toBeVisible();
+  await pickEntry(choose, "example.registry://show/9");
+  await editor.getByRole("tab", { name: "DSL" }).click();
+  await expect(editor.getByRole("textbox", { name: "Mapping DSL" })).toHaveValue(
+    "example.tracker://show/1 :: episode(season=1, episode=1..2) <=> example.registry://show/9\n",
+  );
+  await expect(editor.getByRole("button", { name: "Save mapping", exact: true })).toBeEnabled();
   await expectNoHorizontalOverflow(page);
 });
 
@@ -77,6 +192,7 @@ test("oversized mapping imports fail locally without saving", async ({ page }) =
   });
   const editor = page.getByRole("dialog", { name: "New mapping", exact: true });
   await expect(editor.getByRole("alert")).toHaveText("Mapping files must not exceed 2 MiB.");
+  await expect(editor.getByRole("button", { name: "Choose an entry" })).toHaveCount(2);
   await expect(editor.getByRole("button", { name: "Save mapping", exact: true })).toBeDisabled();
   expect(mutations).toBe(0);
   await expectNoHorizontalOverflow(page);
@@ -112,6 +228,7 @@ test("an empty store supports creation, editing and local deletion", async ({ pa
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (path === "/api/v1/mappings/state") return json(route, state(items, revision));
+    if (path === "/api/v1/mappings/check") return json(route, checked(request.postDataJSON()));
     if (path === "/api/v1/mappings/local" && request.method() === "DELETE") {
       expect(request.postDataJSON().expectedFingerprint).toBe(revision);
       items = [];
@@ -133,15 +250,16 @@ test("an empty store supports creation, editing and local deletion", async ({ pa
   const create = page.getByRole("button", { name: "New mapping" });
   await create.click();
   const creating = page.getByRole("dialog", { name: "New mapping", exact: true });
-  await creating.getByRole("textbox", { name: "Mapping DSL" }).fill(original);
+  const choose = creating.getByRole("button", { name: "Choose an entry" }).first();
+  await pickEntry(choose, "example.identities://title/tt0133093");
+  await pickEntry(choose, "example.registry://movie/603");
   await creating.getByRole("button", { name: "Save mapping", exact: true }).click();
   await expect(creating).toHaveCount(0);
   await expect(page).toHaveURL(/\/mappings$/);
   await page.getByRole("button", { name: "Edit mapping" }).click();
   const editing = page.getByRole("dialog", { name: "Edit mapping", exact: true });
-  const record = editing.getByRole("textbox", { name: "Mapping DSL" });
-  await expect(record).toHaveValue(`${original}\n`);
-  await record.fill(corrected);
+  await expect(editing.getByText("example.registry://movie/603", { exact: true })).toBeVisible();
+  await pickEntry(editing.getByRole("button", { name: "Change entry" }).last(), "example.registry://movie/604");
   await editing.getByRole("button", { name: "Save mapping", exact: true }).click();
   await expect(editing).toHaveCount(0);
   expect(writes).toEqual([
@@ -164,6 +282,7 @@ test("editing an upstream claim adds an independent higher-priority statement an
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (path === "/api/v1/mappings/state") return json(route, state(items, revision));
+    if (path === "/api/v1/mappings/check") return json(route, checked(request.postDataJSON()));
     if (path === "/api/v1/mappings/corrected" && request.method() === "DELETE") {
       expect(request.postDataJSON()).toEqual({ expectedFingerprint: revision });
       items = [claim("original", original)];
@@ -186,6 +305,8 @@ test("editing an upstream claim adds an independent higher-priority statement an
   await page.goto("/mappings");
   await page.getByRole("button", { name: "Replace mapping" }).click();
   const editor = page.getByRole("dialog", { name: "Edit mapping", exact: true });
+  await expect(editor.getByText("example.registry://movie/603", { exact: true })).toBeVisible();
+  await editor.getByRole("tab", { name: "DSL" }).click();
   const dsl = editor.getByRole("textbox", { name: "Mapping DSL", exact: true });
   await expect(dsl).toHaveValue(`${original}\n`);
   await dsl.fill(corrected);
@@ -208,6 +329,7 @@ test("a stale write preserves the record and refreshes its revision before retry
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (path === "/api/v1/mappings/state") return json(route, state([], ++statusReads === 1 ? fingerprint : "new"));
+    if (path === "/api/v1/mappings/check") return json(route, checked(request.postDataJSON()));
     if (path === "/api/v1/mappings") {
       if (request.method() === "GET") return json(route, { fingerprint: "new", items: [], nextCursor: null });
       writes += 1;
@@ -222,6 +344,7 @@ test("a stale write preserves the record and refreshes its revision before retry
   await page.goto("/mappings");
   await page.getByRole("button", { name: "New mapping" }).click();
   const editor = page.getByRole("dialog", { name: "New mapping", exact: true });
+  await editor.getByRole("tab", { name: "DSL" }).click();
   const dsl = editor.getByRole("textbox", { name: "Mapping DSL", exact: true });
   await dsl.fill(original);
   const save = editor.getByRole("button", { name: "Save mapping", exact: true });

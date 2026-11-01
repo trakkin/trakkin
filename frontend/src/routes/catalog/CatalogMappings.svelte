@@ -5,9 +5,9 @@ import { queryMappings, type Item, type ItemIdentifiers, type MappingResult } fr
 import { mappingHref } from "$/lib/api/mappings";
 import { PagedResults } from "$/lib/api/paged-results.svelte";
 import CatalogMatches from "$/lib/components/mappings/CatalogMatches.svelte";
-import MappingOperator from "$/lib/components/mappings/MappingOperator.svelte";
 import MappingReferences from "$/lib/components/mappings/MappingReferences.svelte";
 import { ArrowUpRight, Check, GitMerge, Link2 } from "@lucide/svelte";
+import { MappingOperator } from "@trakkin/mapping-editor";
 import { Button, LoadingState, Notice, SectionHeading } from "@trakkin/svelte";
 
 type Request = { endpoint: string; cursor?: string };
@@ -146,7 +146,10 @@ function operatorLabel(operator: string) {
         <li class="py-3.5">
           <div class="flex items-center justify-between gap-2">
             <span class="inline-flex items-center gap-1.5 text-meta text-text-muted"
-              ><MappingOperator value={mapping.operator} />{operatorLabel(mapping.operator)}</span
+              ><MappingOperator
+                value={mapping.operator}
+                inline
+              />{operatorLabel(mapping.operator)}</span
             >
             {#if mapping.rejected}
               <span class="text-meta text-warning">Excluded</span>

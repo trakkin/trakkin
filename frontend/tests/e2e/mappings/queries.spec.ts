@@ -1,6 +1,6 @@
 import type { MappingResult } from "$/lib/api/generated/client";
 import { utf8Hex } from "$/lib/api/scalars";
-import { claim, corrected, fingerprint, original, state } from "$tests/e2e/mappings/fixtures";
+import { checked, claim, corrected, fingerprint, original, state } from "$tests/e2e/mappings/fixtures";
 import { fallback, json, localMappingSource, mockApi } from "$tests/support/api";
 import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
 import { catalogEntry } from "$tests/support/catalog";
@@ -342,11 +342,13 @@ test("catalog refresh reloads indicators and preserves drafts at the same corpus
   let inCatalog = false;
   const reload = Promise.withResolvers<void>();
   await mockApi(page, async (route) => {
-    const url = new URL(route.request().url());
+    const request = route.request();
+    const url = new URL(request.url());
     if (url.pathname === "/api/v1/mappings/state") {
       if (inCatalog) await reload.promise;
       return json(route, state([item]));
     }
+    if (url.pathname === "/api/v1/mappings/check") return json(route, checked(request.postDataJSON()));
     if (url.pathname === "/api/v1/mappings/sources") return json(route, { fingerprint, sources: [localMappingSource] });
     if (url.pathname === "/api/v1/mappings")
       return json(route, { fingerprint, items: [{ ...item, inCatalog }], nextCursor: null });
@@ -359,6 +361,7 @@ test("catalog refresh reloads indicators and preserves drafts at the same corpus
   await page.getByRole("button", { name: "Refresh mappings", exact: true }).click();
   await page.getByRole("button", { name: "Edit mapping", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Edit mapping", exact: true });
+  await dialog.getByRole("tab", { name: "DSL" }).click();
   const editor = dialog.getByRole("textbox", { name: "Mapping DSL", exact: true });
   await editor.fill(corrected);
   reload.resolve();

@@ -1,5 +1,6 @@
 @import "tailwindcss" source("..");
 @import "@trakkin/svelte/styles.css";
+@import "@trakkin/mapping-editor/styles.css";
 
 @utility mapping-claim-grid {
   padding-right: var(--mapping-actions-width, 0);

@@ -1,9 +1,9 @@
 <script lang="ts">
 import type { MappingResult, MappingSourceResponse as MappingSource } from "$/lib/api/generated/client";
 import CatalogMatches from "$/lib/components/mappings/CatalogMatches.svelte";
-import MappingOperator from "$/lib/components/mappings/MappingOperator.svelte";
 import { currentUser } from "$/lib/state/session";
 import { Ban, ChevronRight, Library, Pencil, RotateCcw, Trash, Undo2 } from "@lucide/svelte";
+import { MappingOperator } from "@trakkin/mapping-editor";
 import { Chip, IconButton, MetadataGrid } from "@trakkin/svelte";
 
 type Props = {
@@ -62,9 +62,10 @@ const hasMatches = $derived(!!claim.catalogItems?.length);
             ]}
             class:opacity-65={claim.rejected}
           >
-            <span class="truncate">{claim.left}</span>{" "}<MappingOperator value={claim.operator} />{" "}<span
-              class="col-span-full truncate">{claim.right}</span
-            >
+            <span class="truncate">{claim.left}</span>{" "}<MappingOperator
+              value={claim.operator}
+              inline
+            />{" "}<span class="col-span-full truncate">{claim.right}</span>
           </span>
         </span>
         {#if claim.inCatalog && !hasMatches}
