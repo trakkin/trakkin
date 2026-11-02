@@ -661,6 +661,17 @@ export interface FindingsPage {
   nextCursor?: string | null;
 }
 
+export interface IdentifierNamespace {
+  items: number;
+  namespace: string;
+}
+
+export interface IdentifierSettings {
+  ignored: string[];
+  namespaces: IdentifierNamespace[];
+  preferred: string[];
+}
+
 export interface InstallProviderRequest {
   indexDigest: string;
   providerId: string;
@@ -1319,6 +1330,11 @@ export interface Session {
   password: boolean;
   setupRequired: boolean;
   user?: User | null;
+}
+
+export interface SetIdentifierSettings {
+  ignored: string[];
+  preferred: string[];
 }
 
 export interface SetLock {
@@ -2726,6 +2742,51 @@ export const changeProviderUpdatePolicy = async (
     method: "PUT",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(changeProviderUpdatePolicyRequest),
+  });
+};
+
+export const getIdentifierSettingsUrl = (sourceId: string) => {
+  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/identifiers`;
+};
+
+export const identifierSettings = async (
+  sourceId: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<IdentifierSettings> => {
+  return generatedFetch<IdentifierSettings>(getIdentifierSettingsUrl(sourceId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getSetIdentifierSettingsUrl = (sourceId: string) => {
+  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/identifiers`;
+};
+
+export const setIdentifierSettings = async (
+  sourceId: string,
+  setIdentifierSettingsBody: SetIdentifierSettings,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<IdentifierSettings> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<IdentifierSettings>(getSetIdentifierSettingsUrl(sourceId), {
+    ...options,
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(setIdentifierSettingsBody),
   });
 };
 

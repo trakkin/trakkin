@@ -80,6 +80,43 @@ test("mapping pages load on demand, deduplicate claims, and reject mixed revisio
   expect(requests).toHaveLength(5);
 });
 
+test("match order saves the library's preferred and ignored namespaces", async ({ page }) => {
+  const entry = catalogEntry("Northstar", "movie/1");
+  const items = `/api/v1/sources/${sourceId}/items`;
+  const saved: unknown[] = [];
+  const namespaces = [
+    { namespace: "com.imdb", items: 3 },
+    { namespace: "org.themoviedb", items: 5 },
+  ];
+  await mockApi(page, async (route) => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (pathname === "/api/v1/connections") return json(route, [{ ...connection, sources: [source] }]);
+    if (pathname === items) return json(route, catalogPage([entry]));
+    if (pathname === `${items}/${utf8Hex(entry.item.key)}`) return json(route, entry.item);
+    if (pathname === `${items}/${utf8Hex(entry.item.key)}/identifiers`) return json(route, { own: [], alternates: [] });
+    if (pathname === `/api/v1/sources/${sourceId}/identifiers`) {
+      if (request.method() !== "PUT") return json(route, { preferred: [], ignored: [], namespaces });
+      saved.push(request.postDataJSON());
+      return json(route, { ...request.postDataJSON(), namespaces });
+    }
+    return fallback(route);
+  });
+  await page.goto(`/catalog?connection=${connectionId}&source=${sourceId}`);
+  await page.getByRole("button", { name: "Inspect Northstar" }).click();
+  const panel = page.getByRole("region", { name: "Catalog details for Northstar" });
+  await panel.getByRole("tab", { name: "Mappings" }).click();
+  await panel.getByRole("button", { name: "Match order" }).click();
+  const dialog = page.getByRole("dialog", { name: "Match order" });
+  await dialog.getByRole("button", { name: "Prefer org.themoviedb" }).click();
+  await expect(dialog.getByRole("region", { name: "Preferred namespaces" })).toContainText("org.themoviedb");
+  await dialog.getByRole("switch", { name: "Match through com.imdb" }).click();
+  await expect(dialog.getByRole("button", { name: "Prefer com.imdb" })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  expect(saved).toEqual([{ preferred: ["org.themoviedb"], ignored: ["com.imdb"] }]);
+});
+
 test("browses sparse hierarchy, inspects an item, and refreshes through scans", async ({ page }) => {
   const prefix = `/api/v1/sources/${sourceId}`;
   const episode = catalogEntry("Third episode", "episode/3");

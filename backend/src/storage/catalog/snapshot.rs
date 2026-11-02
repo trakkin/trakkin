@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::{CatalogStore, Error};
 use crate::models::{
-    catalog::{Item, Profile},
+    catalog::{IdentifierPrecedence, Item, Profile},
     sync::LibraryRevision,
 };
 
@@ -22,6 +22,7 @@ pub(crate) struct Snapshot {
     pub basis: Vec<LibraryRevision>,
     pub items: Vec<(Uuid, Item)>,
     pub profiles: BTreeMap<Uuid, Profile>,
+    pub precedences: BTreeMap<Uuid, IdentifierPrecedence>,
 }
 
 impl CatalogStore {
@@ -112,6 +113,22 @@ WHERE source_id = any($1) AND profile IS NOT NULL
         .into_iter()
         .map(|(id, Json(profile))| (id, profile))
         .collect();
+        let precedences = sqlx::query_as::<_, (Uuid, Vec<String>, Vec<String>)>(
+            r#"
+SELECT id, preferred_identifiers, ignored_identifiers
+FROM sources
+WHERE id = any($1)
+"#,
+        )
+        .bind(sources)
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .map(|(id, preferred, ignored)| {
+            let ignored = ignored.into_iter().collect();
+            (id, IdentifierPrecedence { preferred, ignored })
+        })
+        .collect();
         let (scope_revision, scope) = selection.resolve(tx, sources).await?.unzip();
         let mut items = items(tx, sources, scope.as_deref()).await?;
         restore_origins(tx, inputs, &mut items, scope.is_some()).await?;
@@ -119,6 +136,7 @@ WHERE source_id = any($1) AND profile IS NOT NULL
         Ok(Snapshot {
             scope_revision,
             profiles,
+            precedences,
             basis,
             items,
         })
@@ -158,7 +176,8 @@ SELECT
         c.provider_id, c.id, c.execution_revision,
         d.artifact_id, d.generation, a.id, a.provider_key_namespace,
         a.provider_key_value, s.provider_key_namespace, s.provider_key_value,
-        s.kind_namespace, s.kind_name
+        s.kind_namespace, s.kind_name,
+        s.preferred_identifiers, s.ignored_identifiers
     )::text, 'UTF8')), 'hex') AS identity,
     u.addresses,
     u.profile_fingerprint AS profile,

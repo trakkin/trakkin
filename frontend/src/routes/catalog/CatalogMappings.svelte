@@ -4,9 +4,10 @@ import { getErrorMessage } from "$/lib/api/client";
 import { queryMappings, type Item, type ItemIdentifiers, type MappingResult } from "$/lib/api/generated/client";
 import { mappingHref } from "$/lib/api/mappings";
 import { PagedResults } from "$/lib/api/paged-results.svelte";
+import IdentifierPrecedence from "$/lib/components/catalog/IdentifierPrecedence.svelte";
 import CatalogMatches from "$/lib/components/mappings/CatalogMatches.svelte";
 import MappingReferences from "$/lib/components/mappings/MappingReferences.svelte";
-import { ArrowUpRight, Check, GitMerge, Link2 } from "@lucide/svelte";
+import { ArrowUpRight, Check, GitMerge, Link2, ListOrdered } from "@lucide/svelte";
 import { MappingOperator } from "@trakkin/mapping-editor";
 import { Button, LoadingState, Notice, SectionHeading } from "@trakkin/svelte";
 
@@ -14,11 +15,12 @@ type Request = { endpoint: string; cursor?: string };
 type Cursor = { fingerprint: string; pending: Request[] };
 const batchSize = 10;
 
-type Props = { item: Item; sourceId: string };
+type Props = { item: Item; sourceId: string; sourceName: string };
 
-let { item, sourceId }: Props = $props();
+let { item, sourceId, sourceName }: Props = $props();
 let identifiers = $state<ItemIdentifiers>();
 let failure = $state("");
+let ordering = $state(false);
 const endpoints = $derived([
   ...new Set([...(identifiers?.own ?? []), ...(identifiers?.alternates ?? [])].map(({ root }) => root)),
 ]);
@@ -74,11 +76,21 @@ function operatorLabel(operator: string) {
 </script>
 
 <section aria-label="Mapping identifiers">
-  <SectionHeading
-    icon={Link2}
-    level={3}
-    class="mb-3">Identifiers</SectionHeading
-  >
+  <div class="mb-3 flex items-center gap-3">
+    <SectionHeading
+      icon={Link2}
+      level={3}
+      class="flex-1"
+    >
+      Identifiers
+    </SectionHeading>
+    <Button
+      size="xs"
+      variant="ghost"
+      icon={ListOrdered}
+      onclick={() => (ordering = true)}>Match order</Button
+    >
+  </div>
   {#if failure}
     <Notice tone="warning">
       {failure}
@@ -110,6 +122,14 @@ function operatorLabel(operator: string) {
     {/if}
   {/if}
 </section>
+{#if ordering}
+  <IdentifierPrecedence
+    {sourceId}
+    {sourceName}
+    onclose={() => (ordering = false)}
+    onsave={() => revision++}
+  />
+{/if}
 <section
   aria-label="Mapping rules"
   class="mt-5"

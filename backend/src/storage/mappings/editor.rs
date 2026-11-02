@@ -11,7 +11,7 @@ use super::{
     records::{self, SUBMISSION_LIMITS},
 };
 use crate::models::{
-    catalog::{ContentAddress, Item, Profile},
+    catalog::{ContentAddress, IdentifierPrecedence, Item, Profile},
     mappings::{
         CheckMapping, ListMappingPositions, MappingCheck, MappingDiagnostic, MappingEntry,
         MappingField, MappingFieldRole, MappingIdentifier, MappingLibrary, MappingPart,
@@ -42,6 +42,8 @@ struct CandidateRow {
     document: Item,
     #[sqlx(json(nullable))]
     profile: Option<Profile>,
+    preferred_identifiers: Vec<String>,
+    ignored_identifiers: Vec<String>,
 }
 
 #[derive(FromRow)]
@@ -106,7 +108,8 @@ impl MappingStore {
             r#"
             SELECT
                 i.source_id, s.display_name AS source_name,
-                c.display_name AS connection_name, i.document, u.profile
+                c.display_name AS connection_name, i.document, u.profile,
+                s.preferred_identifiers, s.ignored_identifiers
             FROM catalog_items i
             JOIN sources s ON s.id = i.source_id AND s.removed_at IS NULL
             JOIN connections c ON c.id = s.connection_id AND c.user_id = $1
@@ -420,8 +423,12 @@ async fn mapped_in(
 
 fn identifiers(row: &CandidateRow) -> Vec<String> {
     let item = &row.document;
+    let precedence = IdentifierPrecedence {
+        preferred: row.preferred_identifiers.clone(),
+        ignored: row.ignored_identifiers.iter().cloned().collect(),
+    };
     let mut identifiers = item.references().map(str::to_owned).collect::<Vec<_>>();
-    for alternate in &item.alternates {
+    for alternate in precedence.rank(&item.alternates) {
         if let ContentAddress::Reference { reference } = alternate
             && !identifiers.contains(reference)
         {

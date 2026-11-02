@@ -160,6 +160,24 @@ pub struct Profile {
     pub write_effects: BTreeMap<Selection, WriteEffect>,
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct IdentifierPrecedence {
+    pub preferred: Vec<String>,
+    pub ignored: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct IdentifierSettings {
+    pub precedence: IdentifierPrecedence,
+    pub namespaces: Vec<IdentifierNamespace>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct IdentifierNamespace {
+    pub namespace: String,
+    pub items: i64,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WriteEffect {
@@ -348,6 +366,11 @@ impl ContentAddress {
         }
     }
 
+    pub fn namespace(&self) -> Option<String> {
+        let root = self.root()?;
+        Some(root.split_once("://")?.0.to_owned())
+    }
+
     pub fn reference(reference: impl Into<String>) -> Self {
         Self::Reference {
             reference: reference.into(),
@@ -486,6 +509,27 @@ impl Profile {
     }
 }
 
+impl IdentifierPrecedence {
+    pub fn rank<'a>(&self, alternates: &'a [ContentAddress]) -> Vec<&'a ContentAddress> {
+        let mut ranked = alternates
+            .iter()
+            .map(|address| (address.namespace(), address))
+            .filter(|(namespace, _)| {
+                namespace
+                    .as_ref()
+                    .is_none_or(|ns| !self.ignored.contains(ns))
+            })
+            .collect::<Vec<_>>();
+        ranked.sort_by_key(|(namespace, _)| {
+            namespace
+                .as_ref()
+                .and_then(|ns| self.preferred.iter().position(|preferred| preferred == ns))
+                .unwrap_or(self.preferred.len())
+        });
+        ranked.into_iter().map(|(_, address)| address).collect()
+    }
+}
+
 impl RatingScale {
     pub(crate) fn convert(&self, value: &str, to: &Self) -> Option<String> {
         let scale = |s: &Self| trakkin_provider_sdk::library::RatingScale {
@@ -572,6 +616,30 @@ mod tests {
         reordered.alternates.reverse();
         assert!(!item.same_content(&reordered));
         assert_ne!(item.interpretation(), reordered.interpretation());
+    }
+
+    #[test]
+    fn precedence_promotes_preferred_namespaces_and_drops_ignored_ones() {
+        let alternates = [
+            ContentAddress::reference("com.thetvdb://series/1"),
+            ContentAddress::reference("org.themoviedb://tv/2"),
+            ContentAddress::reference("com.imdb://title/tt0000003"),
+            ContentAddress::Selection {
+                selection: "org.themoviedb://tv/2 :: episode(season=1, episode=1)".into(),
+            },
+        ];
+        let precedence = IdentifierPrecedence {
+            preferred: vec!["org.themoviedb".into()],
+            ignored: ["com.imdb".into()].into(),
+        };
+        assert_eq!(
+            precedence.rank(&alternates),
+            [&alternates[1], &alternates[3], &alternates[0]]
+        );
+        assert_eq!(
+            IdentifierPrecedence::default().rank(&alternates),
+            alternates.iter().collect::<Vec<_>>()
+        );
     }
 
     #[test]

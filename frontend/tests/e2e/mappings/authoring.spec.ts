@@ -102,9 +102,7 @@ test("picked references drop accidental padding but keep explicitly quoted space
   expect(form?.right.selections[0].reference).toBe("reader://entry/A ");
 });
 
-test("guided editing picks catalog entries, narrows them to positions and checks as it changes", async ({
-  page,
-}) => {
+test("guided editing picks catalog entries, narrows them to positions and checks as it changes", async ({ page }) => {
   const show: MappingEntry = {
     reference: "example.tracker://show/1",
     title: "The Expanse",

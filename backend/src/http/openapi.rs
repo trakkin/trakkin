@@ -122,6 +122,8 @@ use crate::{
         sources::item_locks,
         sources::item_mappings,
         sources::item_identifiers,
+        sources::identifier_settings,
+        sources::set_identifier_settings,
         sources::set_lock,
         sources::remove_lock,
         sources::start_scan,

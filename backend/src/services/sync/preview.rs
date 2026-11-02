@@ -158,7 +158,7 @@ impl Inputs {
     ) -> Result<Self, ApplicationError> {
         let mapping_revision = mappings.revision.clone();
         interpret(request, &mut snapshot.items, &snapshot.profiles)?;
-        let matching = Matching::new(request, &snapshot.profiles);
+        let matching = Matching::new(request, &snapshot.profiles, &snapshot.precedences);
         let (relations, findings) = content::apply(mappings, &mut snapshot.items, &matching)?;
         let graph = build_graph(&snapshot.items, relations.iter().map(Arc::as_ref));
         Ok(Self {

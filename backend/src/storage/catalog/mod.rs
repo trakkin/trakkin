@@ -1,4 +1,5 @@
 mod browse;
+mod identifiers;
 mod observations;
 mod snapshot;
 
@@ -115,6 +116,14 @@ impl CatalogStore {
     }
 
     pub async fn owns(&self, user_id: Uuid, source: Uuid) -> Result<(), Error> {
+        Self::require_owned(&self.0, user_id, source).await
+    }
+
+    async fn require_owned<'a>(
+        db: impl sqlx::PgExecutor<'a>,
+        user_id: Uuid,
+        source: Uuid,
+    ) -> Result<(), Error> {
         let owned: bool = sqlx::query_scalar(
             r#"
 SELECT EXISTS(
@@ -131,7 +140,7 @@ SELECT EXISTS(
         )
         .bind(source)
         .bind(user_id)
-        .fetch_one(&self.0)
+        .fetch_one(db)
         .await?;
         owned.then_some(()).ok_or(Error::Unavailable)
     }

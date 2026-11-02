@@ -412,6 +412,8 @@ CREATE TABLE sources (
         availability IN ('available', 'unavailable', 'removed')
     ),
     included BOOLEAN NOT NULL DEFAULT FALSE,
+    preferred_identifiers TEXT [] NOT NULL DEFAULT '{}',
+    ignored_identifiers TEXT [] NOT NULL DEFAULT '{}',
     first_seen_at TIMESTAMPTZ NOT NULL,
     last_seen_at TIMESTAMPTZ NOT NULL,
     removed_at TIMESTAMPTZ,

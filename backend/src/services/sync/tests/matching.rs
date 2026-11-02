@@ -162,7 +162,8 @@ async fn coordinate_only_content_matches_without_a_corpus_and_denials_block_shar
         .unwrap();
     assert_eq!(mappings.revision, state.evaluation_revision);
     let profiles = Default::default();
-    let matching = Matching::new(&request, &profiles);
+    let precedences = Default::default();
+    let matching = Matching::new(&request, &profiles, &precedences);
     let (relations, _) = content::apply(mappings, &mut items, &matching).unwrap();
     assert!(relations.is_empty());
     assert_eq!(

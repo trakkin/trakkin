@@ -148,6 +148,7 @@ async function refresh() {
       <Tabs.Content value="mappings">
         {#if visited.has("mappings")}<CatalogMappings
             {sourceId}
+            {sourceName}
             item={entry.item}
           />{/if}
       </Tabs.Content>

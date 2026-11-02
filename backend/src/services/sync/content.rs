@@ -16,13 +16,14 @@ use super::{
 };
 use crate::{
     error::ApplicationError,
-    models::catalog::{ContentAddress, Item, Profile},
+    models::catalog::{ContentAddress, IdentifierPrecedence, Item, Profile},
     storage::mappings::ContentMappings,
 };
 
 pub(super) struct Matching<'a> {
     counterparts: BTreeMap<Uuid, BTreeSet<Uuid>>,
     profiles: &'a BTreeMap<Uuid, Profile>,
+    precedences: &'a BTreeMap<Uuid, IdentifierPrecedence>,
 }
 
 #[derive(Default)]
@@ -38,7 +39,11 @@ struct Reach {
 }
 
 impl<'a> Matching<'a> {
-    pub(super) fn new(request: &PreviewRequest, profiles: &'a BTreeMap<Uuid, Profile>) -> Self {
+    pub(super) fn new(
+        request: &PreviewRequest,
+        profiles: &'a BTreeMap<Uuid, Profile>,
+        precedences: &'a BTreeMap<Uuid, IdentifierPrecedence>,
+    ) -> Self {
         let mut counterparts = BTreeMap::<Uuid, BTreeSet<Uuid>>::new();
         let routes = request
             .sources
@@ -57,6 +62,7 @@ impl<'a> Matching<'a> {
         Self {
             counterparts,
             profiles,
+            precedences,
         }
     }
 
@@ -334,11 +340,14 @@ fn anchor(
                 (*counterpart, (None, entries))
             })
             .collect::<BTreeMap<_, (Option<&ContentAddress>, _)>>();
+        let ranked = matching.precedences.get(library).map_or_else(
+            || item.alternates.iter().collect(),
+            |precedence| precedence.rank(&item.alternates),
+        );
         let mut anchors = BTreeMap::new();
         let mut trusted = BTreeSet::new();
-        for (candidate, unit) in item
-            .alternates
-            .iter()
+        for (candidate, unit) in ranked
+            .into_iter()
             .filter_map(|candidate| Some((candidate, address_unit(candidate)?)))
             .take_while(|(_, unit)| !unavailable.contains(unit.domain.root().as_str()))
         {

@@ -9,7 +9,8 @@ use uuid::Uuid;
 use super::fixtures::{A, B, evaluated, membership};
 use crate::{
     models::catalog::{
-        ContentAddress, Field, FieldValue, Item, ItemValue as Value, Profile, State,
+        ContentAddress, Field, FieldValue, IdentifierPrecedence, Item, ItemValue as Value, Profile,
+        State,
     },
     services::sync::{
         FindingKind, MembershipRoute, PreviewRequest, ProgressCounting, Rules,
@@ -115,9 +116,10 @@ fn anchored(
     request: &PreviewRequest,
     items: &mut [(Uuid, Item)],
     profiles: &BTreeMap<Uuid, Profile>,
+    precedences: &BTreeMap<Uuid, IdentifierPrecedence>,
     records: &[&str],
 ) -> Vec<FindingKind> {
-    let matching = Matching::new(request, profiles);
+    let matching = Matching::new(request, profiles, precedences);
     for (_, item) in items.iter_mut() {
         item.anchors.clear();
         item.trusted.clear();
@@ -145,7 +147,8 @@ fn progressed(
         (B, profile("example.tracker", true)),
         (C, profile("example.series", true)),
     ]);
-    let matching = Matching::new(&request, &profiles);
+    let precedences = BTreeMap::new();
+    let matching = Matching::new(&request, &profiles, &precedences);
     let (meanings, findings) = content::apply(context, items, &matching).unwrap();
     let progress = plan(&request, items, meanings.iter().map(Arc::as_ref))
         .writes
@@ -185,10 +188,30 @@ fn the_most_native_connected_alternate_anchors_and_disagreements_are_reported() 
         (B, item("second", "example.tracker://media/2", &[])),
     ];
     let request = request(&[B]);
-    let findings = anchored(&request, &mut items, &tracker(), &text);
+    let findings = anchored(&request, &mut items, &tracker(), &BTreeMap::new(), &text);
     assert_eq!(via(&items[0].1), [(B, SERIES)]);
     assert!(items[1].1.anchors.is_empty());
     assert_eq!(findings, [FindingKind::IdentifierConflict]);
+
+    let preferred = BTreeMap::from([(
+        A,
+        IdentifierPrecedence {
+            preferred: vec!["example.show".into()],
+            ignored: Default::default(),
+        },
+    )]);
+    anchored(&request, &mut items, &tracker(), &preferred, &text);
+    assert_eq!(via(&items[0].1), [(B, SHOW)]);
+
+    let ignored = BTreeMap::from([(
+        A,
+        IdentifierPrecedence {
+            preferred: Vec::new(),
+            ignored: ["example.series".into(), "example.show".into()].into(),
+        },
+    )]);
+    assert!(anchored(&request, &mut items, &tracker(), &ignored, &text).is_empty());
+    assert!(items[0].1.anchors.is_empty());
 }
 
 #[test]
@@ -198,6 +221,7 @@ fn alternates_anchor_toward_entries_the_destination_could_add() {
         &request(&[B]),
         &mut items,
         &tracker(),
+        &BTreeMap::new(),
         &["example.series://1 <=> example.tracker://media/1"],
     );
     assert_eq!(via(&items[0].1), [(B, SERIES)]);
@@ -209,7 +233,13 @@ fn shared_alternates_connect_without_mappings() {
         (A, item("show", "local.media://item/1", &[SHOW])),
         (B, item("entry", "example.tracker://media/9", &[SHOW])),
     ];
-    anchored(&request(&[B]), &mut items, &tracker(), &[]);
+    anchored(
+        &request(&[B]),
+        &mut items,
+        &tracker(),
+        &BTreeMap::new(),
+        &[],
+    );
     assert_eq!(via(&items[0].1), [(B, SHOW)]);
     assert_eq!(via(&items[1].1), [(A, SHOW)]);
 }
@@ -224,7 +254,7 @@ fn owning_the_same_namespace_without_lookups_does_not_connect_items() {
         (A, item("show", "local.media://server/1/item/1", &[SHOW])),
         (B, item("entry", "local.media://server/2/item/9", &[SHOW])),
     ];
-    anchored(&request(&[B]), &mut items, &profiles, &[]);
+    anchored(&request(&[B]), &mut items, &profiles, &BTreeMap::new(), &[]);
     assert_eq!(via(&items[0].1), [(B, SHOW)]);
     assert_eq!(via(&items[1].1), [(A, SHOW)]);
 }
@@ -237,7 +267,13 @@ fn each_destination_uses_its_own_first_connected_identifier() {
         (C, profile("example.tracker", true)),
     ]);
     let mut items = [(A, item("show", "example.list://anime/1", &[ENTRY]))];
-    anchored(&request(&[B, C]), &mut items, &profiles, &[]);
+    anchored(
+        &request(&[B, C]),
+        &mut items,
+        &profiles,
+        &BTreeMap::new(),
+        &[],
+    );
     assert_eq!(via(&items[0].1), [(C, ENTRY)]);
 
     let profiles = BTreeMap::from([
@@ -246,7 +282,13 @@ fn each_destination_uses_its_own_first_connected_identifier() {
         (C, profile("example.list", true)),
     ]);
     let mut items = [(A, item("show", "local.media://item/1", &[ENTRY, LISTED]))];
-    anchored(&request(&[B, C]), &mut items, &profiles, &[]);
+    anchored(
+        &request(&[B, C]),
+        &mut items,
+        &profiles,
+        &BTreeMap::new(),
+        &[],
+    );
     assert_eq!(via(&items[0].1), [(B, ENTRY), (C, LISTED)]);
 }
 
@@ -266,6 +308,7 @@ fn an_identifier_that_reaches_another_entry_never_anchors_for_any_destination() 
         &request(&[B, C]),
         &mut items,
         &profiles,
+        &BTreeMap::new(),
         &["example.list://anime/5 <=> example.tracker://media/2"],
     );
     assert_eq!(via(&items[0].1), [(B, ENTRY)]);
@@ -276,8 +319,8 @@ fn an_identifier_that_reaches_another_entry_never_anchors_for_any_destination() 
 fn quarantined_items_lose_their_anchors() {
     let mut items = [(A, item("show", "local.media://item/1", &[ENTRY]))];
     let request = request(&[B]);
-    let profiles = tracker();
-    let matching = Matching::new(&request, &profiles);
+    let (profiles, precedences) = (tracker(), BTreeMap::new());
+    let matching = Matching::new(&request, &profiles, &precedences);
     let mut context = mappings(&[]);
     context.denials = vec![evaluated(
         &parse("# Different releases\nlocal.media://item/1 !<=> example.tracker://media/1")
@@ -323,7 +366,8 @@ fn writes_name_the_identifier_used_for_their_destination() {
         (B, tracked(item("entry", ENTRY, &[]), "weekend", false)),
         (C, tracked(item("listed", LISTED, &[]), "weekend", false)),
     ];
-    let matching = Matching::new(&request, &profiles);
+    let precedences = BTreeMap::new();
+    let matching = Matching::new(&request, &profiles, &precedences);
     let (meanings, _) = content::apply(mappings(&[]), &mut items, &matching).unwrap();
     let writes = plan(&request, &items, meanings.iter().map(Arc::as_ref)).writes;
     let matched = writes

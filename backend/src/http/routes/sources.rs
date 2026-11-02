@@ -5,12 +5,13 @@ use axum::{
     routing::{get, post},
 };
 use serde::Deserialize;
+use trakkin_provider_sdk::Namespace;
 use uuid::Uuid;
 
 use crate::{
     http::{
         dto::{
-            catalog::{Item, ItemIdentifier, ItemIdentifiers, Page, Profile},
+            catalog::{IdentifierSettings, Item, ItemIdentifier, ItemIdentifiers, Page, Profile},
             sync::{Edit, Lock, RunDetail},
         },
         error::{ApiPath, ApiQuery, ErrorResponse, HttpError, JsonBody},
@@ -18,7 +19,7 @@ use crate::{
     },
     models::{
         auth::User,
-        catalog::{ContentAddress, Field},
+        catalog::{ContentAddress, Field, IdentifierPrecedence},
         mappings::{ItemMapping, ResolveMappingUnits},
         sync::LockMode,
     },
@@ -32,6 +33,16 @@ pub(super) struct ItemPath {
     source_id: Uuid,
     #[doc = "Hex-encoded UTF-8 item key. For example, `42` becomes `3432`."]
     key: String,
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(
+    description = "Namespaces to try first, in order, and namespaces never used for matching."
+)]
+pub(super) struct SetIdentifierSettings {
+    preferred: Vec<String>,
+    ignored: Vec<String>,
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -67,6 +78,10 @@ pub(super) fn router() -> Router<HttpState> {
         .route("/api/v1/sources/{source_id}/scans", post(start_scan))
         .route("/api/v1/sources/{source_id}/scans/latest", get(latest_scan))
         .route("/api/v1/sources/{source_id}/profile", get(profile))
+        .route(
+            "/api/v1/sources/{source_id}/identifiers",
+            get(identifier_settings).put(set_identifier_settings),
+        )
 }
 
 #[utoipa::path(
@@ -225,6 +240,91 @@ pub(super) async fn profile(
 }
 
 #[utoipa::path(
+    get, path = "/api/v1/sources/{source_id}/identifiers",
+    tag = "catalog",
+    summary = "Get identifier matching settings",
+    description = "Lists the namespaces among the library's alternate identifiers and the order in \
+        which synchronization tries them.",
+    params(
+        ("source_id" = Uuid, Path, description = "ID of the library returned by the connection's sources endpoint.")
+    ),
+    responses(
+        (status = 200, description = "The library's identifier settings.", body = IdentifierSettings),
+        (status = 400, description = "The library ID is invalid.", body = ErrorResponse),
+        (status = 404, description = "The library is unavailable in this workspace.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn identifier_settings(
+    State(state): State<HttpState>,
+    Extension(user): Extension<User>,
+    ApiPath(source): ApiPath<Uuid>,
+) -> Result<Json<IdentifierSettings>, HttpError> {
+    let settings = state
+        .application
+        .catalog
+        .store
+        .identifier_settings(user.id, source)
+        .await
+        .map_err(crate::error::ApplicationError::from)?;
+    Ok(Json(settings.into()))
+}
+
+#[utoipa::path(
+    put, path = "/api/v1/sources/{source_id}/identifiers",
+    tag = "catalog",
+    summary = "Change identifier matching settings",
+    description = "Sets the namespaces synchronization tries first and the namespaces it never uses \
+        when an item's own references do not connect to the other libraries.",
+    params(
+        ("source_id" = Uuid, Path, description = "ID of the library returned by the connection's sources endpoint.")
+    ),
+    request_body = SetIdentifierSettings,
+    responses(
+        (status = 200, description = "The library's updated identifier settings.", body = IdentifierSettings),
+        (status = 400, description = "A namespace is invalid or listed twice.", body = ErrorResponse),
+        (status = 404, description = "The library is unavailable in this workspace.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn set_identifier_settings(
+    State(state): State<HttpState>,
+    Extension(user): Extension<User>,
+    ApiPath(source): ApiPath<Uuid>,
+    JsonBody(settings): JsonBody<SetIdentifierSettings>,
+) -> Result<Json<IdentifierSettings>, HttpError> {
+    let mut seen = std::collections::BTreeSet::new();
+    for (path, namespaces) in [
+        ("preferred", &settings.preferred),
+        ("ignored", &settings.ignored),
+    ] {
+        if namespaces.len() > 64
+            || namespaces
+                .iter()
+                .any(|namespace| !Namespace::is_valid(namespace) || !seen.insert(namespace))
+        {
+            return Err(HttpError::invalid_field(
+                path,
+                "invalid_namespace",
+                "namespaces must be valid and listed once",
+            ));
+        }
+    }
+    let store = &state.application.catalog.store;
+    let precedence = IdentifierPrecedence {
+        preferred: settings.preferred,
+        ignored: settings.ignored.into_iter().collect(),
+    };
+    store
+        .set_identifier_precedence(user.id, source, &precedence)
+        .await
+        .map_err(crate::error::ApplicationError::from)?;
+    let settings = store
+        .identifier_settings(user.id, source)
+        .await
+        .map_err(crate::error::ApplicationError::from)?;
+    Ok(Json(settings.into()))
+}
+
+#[utoipa::path(
     get, path = "/api/v1/sources/{source_id}/items/{key}/identifiers",
     tag = "catalog",
     summary = "Get the identifiers of a catalog item",
@@ -243,11 +343,13 @@ pub(super) async fn item_identifiers(
     ApiPath(path): ApiPath<ItemPath>,
 ) -> Result<Json<ItemIdentifiers>, HttpError> {
     let key = decode_hex_namespace(&path.key, "itemKey")?;
-    let item = state
-        .application
-        .catalog
-        .store
+    let store = &state.application.catalog.store;
+    let item = store
         .item(user.id, path.source_id, &key)
+        .await
+        .map_err(crate::error::ApplicationError::from)?;
+    let precedence = store
+        .identifier_precedence(user.id, path.source_id)
         .await
         .map_err(crate::error::ApplicationError::from)?;
     let located = |addresses: Vec<&ContentAddress>| {
@@ -265,8 +367,9 @@ pub(super) async fn item_identifiers(
             .collect(),
     );
     let alternates = located(
-        item.alternates
-            .iter()
+        precedence
+            .rank(&item.alternates)
+            .into_iter()
             .filter(|address| !matches!(address, ContentAddress::Counter(_)))
             .collect(),
     );

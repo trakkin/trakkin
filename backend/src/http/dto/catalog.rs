@@ -66,7 +66,7 @@ pub(crate) struct Item {
 pub(crate) struct ItemIdentifiers {
     #[doc = "References in the namespaces the library is authoritative for."]
     pub own: Vec<ItemIdentifier>,
-    #[doc = "Equivalents in other namespaces, in the order synchronization tries them when the item's own references do not connect to the other libraries."]
+    #[doc = "Equivalents in other namespaces, in the order synchronization tries them when the item's own references do not connect to the other libraries. Ignored namespaces are omitted."]
     pub alternates: Vec<ItemIdentifier>,
 }
 
@@ -79,6 +79,28 @@ pub(crate) struct ItemIdentifier {
     pub root: String,
     #[doc = "An active mapping uses the root reference."]
     pub mapped: bool,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(
+    description = "The order in which a library's alternate identifiers are tried for matching."
+)]
+pub(crate) struct IdentifierSettings {
+    #[doc = "Namespaces tried first, in this order. Other namespaces keep the provider's order."]
+    pub preferred: Vec<String>,
+    #[doc = "Namespaces never used for matching."]
+    pub ignored: Vec<String>,
+    #[doc = "Namespaces among the library's alternates, with the number of items that have one."]
+    pub namespaces: Vec<IdentifierNamespace>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "A namespace among a library's alternate identifiers.")]
+pub(crate) struct IdentifierNamespace {
+    pub namespace: String,
+    pub items: i64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, ToSchema)]
@@ -333,6 +355,23 @@ impl From<catalog::Item> for Item {
             extents: source.extents.into_iter().map(Into::into).collect(),
             state: source.state.map(Into::into),
             rating_scale: source.rating_scale.map(Into::into),
+        }
+    }
+}
+
+impl From<catalog::IdentifierSettings> for IdentifierSettings {
+    fn from(source: catalog::IdentifierSettings) -> Self {
+        Self {
+            preferred: source.precedence.preferred,
+            ignored: source.precedence.ignored.into_iter().collect(),
+            namespaces: source
+                .namespaces
+                .into_iter()
+                .map(|namespace| IdentifierNamespace {
+                    namespace: namespace.namespace,
+                    items: namespace.items,
+                })
+                .collect(),
         }
     }
 }
