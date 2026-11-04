@@ -1,9 +1,10 @@
 mod browse;
 mod identifiers;
 mod observations;
+mod search;
 mod snapshot;
 
-pub use browse::{Browse, Entry, Page};
+pub use browse::{Ancestor, Browse, Entry, Page};
 pub(crate) use observations::record_observation;
 pub(crate) use snapshot::{Scope, Snapshot, revisions};
 

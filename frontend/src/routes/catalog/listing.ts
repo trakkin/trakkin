@@ -8,7 +8,7 @@ export type CatalogRow = {
   label: string;
   typeLabel: string;
   details: string;
-} & ({ type: "connection" | "source" } | { type: "entry"; entry: CatalogEntry });
+} & ({ type: "connection" | "source" } | { type: "entry"; entry: CatalogEntry; location: string });
 
 function counts(values: string[]) {
   const result = new Map<string, number>();
@@ -75,5 +75,6 @@ export function entryRow(entry: CatalogEntry): CatalogRow {
     label: name,
     typeLabel: entry.hasChildren ? "Collection" : "Item",
     details: entry.item.key,
+    location: entry.ancestors.map((part) => part.title).join(" / "),
   };
 }

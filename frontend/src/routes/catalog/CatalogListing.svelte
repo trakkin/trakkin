@@ -63,6 +63,10 @@ const listName = $derived(
               />
               <span class="min-w-0">
                 <span class="block truncate text-label font-medium text-text-primary">{row.name}</span>
+                {#if row.type === "entry" && row.location}<span
+                    class="block truncate text-meta text-text-muted"
+                    title={row.location}>{row.location}</span
+                  >{/if}
                 <span class="block truncate text-meta text-text-muted @xl:hidden">{row.details}</span>
               </span>
             </span>

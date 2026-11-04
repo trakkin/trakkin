@@ -94,6 +94,11 @@ export interface AdapterSettingResponse {
   value: ScalarValueDto;
 }
 
+export interface Ancestor {
+  key: string;
+  title: string;
+}
+
 export type AttemptAction = (typeof AttemptAction)[keyof typeof AttemptAction];
 
 export const AttemptAction = {
@@ -586,6 +591,7 @@ export interface Item {
 }
 
 export interface Entry {
+  ancestors: Ancestor[];
   hasChildren: boolean;
   item: Item;
 }
@@ -1425,6 +1431,7 @@ export type MappingPositionsParams = {
 
 export type GetCatalogParams = {
   parent?: string;
+  descendants?: boolean;
   search?: string;
   limit?: number;
   cursor?: string;

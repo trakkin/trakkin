@@ -307,6 +307,17 @@ pub(crate) struct Entry {
     pub item: Item,
     #[doc = "Whether the item has tracked children."]
     pub has_children: bool,
+    #[doc = "Parent chain returned for a search across levels."]
+    pub ancestors: Vec<Ancestor>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[schema(
+    description = "A parent in the path to a catalog item. Use its raw key as the `parent` query parameter."
+)]
+pub(crate) struct Ancestor {
+    pub key: String,
+    pub title: String,
 }
 
 impl From<catalog::Selection> for Selection {
@@ -599,6 +610,16 @@ impl From<browse::Entry> for Entry {
         Self {
             item: source.item.into(),
             has_children: source.has_children,
+            ancestors: source.ancestors.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<browse::Ancestor> for Ancestor {
+    fn from(source: browse::Ancestor) -> Self {
+        Self {
+            key: source.key,
+            title: source.title,
         }
     }
 }

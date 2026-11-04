@@ -89,7 +89,7 @@ pub(super) fn router() -> Router<HttpState> {
     tag = "catalog",
     summary = "Browse a library",
     description = "Reads tracked items from the local catalog. By default you get top-level items. Use \
-        `parent` to open a branch or `search` to find titles at any level.",
+        `parent` to open a branch or `descendants` to search across levels.",
     params(
         ("source_id" = Uuid, Path, description = "ID of the library returned by the connection's sources endpoint."),
         Browse
@@ -98,7 +98,7 @@ pub(super) fn router() -> Router<HttpState> {
         (status = 200, description = "A page of items in catalog order.", body = Page),
         (
             status = 400,
-            description = "The page size or cursor is invalid for this query.",
+            description = "The search, page size or cursor is invalid for this query.",
             body = ErrorResponse
         ),
         (status = 404, description = "The library is unavailable in this workspace.", body = ErrorResponse)

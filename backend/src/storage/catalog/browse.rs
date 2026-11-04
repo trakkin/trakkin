@@ -1,12 +1,15 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::{FromRow, types::Json};
+use sqlx::{FromRow, PgConnection, types::Json};
 use uuid::Uuid;
 
-use super::{CatalogStore, Error};
+use super::{CatalogStore, Error, search};
 use crate::models::catalog::Item;
 
 const MAX_PAGE_SIZE: u32 = 100;
+const MAX_ANCESTORS: usize = 32;
 
 #[derive(Deserialize, utoipa::IntoParams)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -14,7 +17,10 @@ const MAX_PAGE_SIZE: u32 = 100;
 pub struct Browse {
     #[doc = "Raw parent item key, without the hex encoding used in item paths. Omit to start at the root."]
     pub parent: Option<String>,
-    #[doc = "Case-insensitive substring of the item title, at any level."]
+    #[doc = "Include all levels below the parent instead of just its immediate children."]
+    #[serde(default)]
+    pub descendants: bool,
+    #[doc = "Case-insensitive substring of the item title."]
     pub search: Option<String>,
     #[doc = "Maximum items per page. Defaults to 60."]
     #[param(minimum = 1, maximum = 100)]
@@ -30,12 +36,18 @@ pub struct Page {
     pub next_cursor: Option<String>,
 }
 
-#[derive(Serialize, FromRow)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
-    #[sqlx(json, rename = "document")]
     pub item: Item,
     pub has_children: bool,
+    pub ancestors: Vec<Ancestor>,
+}
+
+#[derive(Serialize, FromRow)]
+pub struct Ancestor {
+    pub key: String,
+    pub title: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -44,6 +56,8 @@ struct Cursor {
     order: Vec<i64>,
     key: String,
 }
+
+type Parents = BTreeMap<String, (String, Option<String>)>;
 
 impl Browse {
     fn page_size(&self) -> Result<u32, Error> {
@@ -57,7 +71,7 @@ impl Browse {
     }
 
     fn scope(&self, source: Uuid) -> String {
-        let scope = (source, &self.parent, &self.search);
+        let scope = (source, &self.parent, self.descendants, &self.search);
         hex::encode(Sha256::digest(
             serde_json::to_vec(&scope).expect("catalog scope serializes"),
         ))
@@ -86,63 +100,104 @@ WHERE
     }
 
     pub async fn browse(&self, user_id: Uuid, source: Uuid, browse: Browse) -> Result<Page, Error> {
-        self.owns(user_id, source).await?;
+        let mut tx = self.0.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            .execute(&mut *tx)
+            .await?;
+        Self::require_owned(&mut *tx, user_id, source).await?;
         let limit = browse.page_size()?;
         let scope = browse.scope(source);
-        let (order, key) = browse
+        let after = browse
             .cursor
             .as_deref()
             .map(|text| decode_cursor(text, &scope))
-            .transpose()?
-            .unzip();
-        let mut entries: Vec<Entry> = sqlx::query_as(
-            r#"
-SELECT
-    item.document,
-    EXISTS(
-        SELECT 1
-        FROM catalog_items child
-        WHERE
-            child.source_id = item.source_id
-            AND child.parent_key = item.item_key
-            AND child.tracked
-            AND child.removed_at IS NULL
-    ) AS has_children
-FROM catalog_items item
-WHERE
-    item.source_id = $1
-    AND CASE
-        WHEN $3::text IS NULL THEN item.parent_key IS NOT DISTINCT FROM $2
-        ELSE STRPOS(LOWER(item.title), LOWER($3)) > 0
-    END
-    AND item.tracked
-    AND item.removed_at IS NULL
-    AND ($4::bigint[] IS NULL OR (item.sort_order, item.item_key) > ($4, $5))
-ORDER BY item.sort_order, item.item_key
-LIMIT $6
-"#,
-        )
-        .bind(source)
-        .bind(browse.parent)
-        .bind(browse.search.filter(|search| !search.is_empty()))
-        .bind(order)
-        .bind(key)
-        .bind(i64::from(limit) + 1)
-        .fetch_all(&self.0)
-        .await?;
-        let next_cursor = if entries.len() > limit as usize {
-            entries.truncate(limit as usize);
-            entries
-                .last()
-                .map(|entry| encode_cursor(scope, &entry.item))
+            .transpose()?;
+        let mut rows = search::list(&mut tx, source, &browse, after, limit).await?;
+        let next_cursor = if rows.len() > limit as usize {
+            rows.truncate(limit as usize);
+            rows.last().map(|row| encode_cursor(scope, &row.document))
         } else {
             None
         };
+        let parents = if browse.descendants {
+            load_parents(&mut tx, source, &rows).await?
+        } else {
+            Parents::new()
+        };
+        tx.commit().await?;
+        let entries = rows
+            .into_iter()
+            .map(|row| {
+                let item = row.document;
+                let ancestors = ancestor_trail(&parents, item.parent.as_deref());
+                Entry {
+                    item,
+                    has_children: row.has_children,
+                    ancestors,
+                }
+            })
+            .collect();
         Ok(Page {
             entries,
             next_cursor,
         })
     }
+}
+
+async fn load_parents(
+    db: &mut PgConnection,
+    source: Uuid,
+    rows: &[search::Row],
+) -> Result<Parents, Error> {
+    let mut parents = Parents::new();
+    let mut keys: BTreeSet<_> = rows
+        .iter()
+        .filter_map(|row| row.document.parent.clone())
+        .collect();
+    for _ in 0..MAX_ANCESTORS {
+        if keys.is_empty() {
+            break;
+        }
+        let batch: Vec<(String, String, Option<String>)> = sqlx::query_as(
+            r#"
+SELECT item_key, title, parent_key
+FROM catalog_items
+WHERE source_id = $1 AND item_key = ANY($2) AND removed_at IS NULL
+"#,
+        )
+        .bind(source)
+        .bind(keys.into_iter().collect::<Vec<_>>())
+        .fetch_all(&mut *db)
+        .await?;
+        keys = batch
+            .iter()
+            .filter_map(|(_, _, parent)| parent.clone())
+            .collect();
+        for (key, title, parent) in batch {
+            parents.insert(key, (title, parent));
+        }
+        keys.retain(|key| !parents.contains_key(key));
+    }
+    Ok(parents)
+}
+
+fn ancestor_trail<'a>(parents: &'a Parents, mut key: Option<&'a str>) -> Vec<Ancestor> {
+    let mut trail: Vec<Ancestor> = Vec::new();
+    while let Some(id) = key {
+        let Some((title, next)) = parents.get(id) else {
+            break;
+        };
+        if trail.len() == MAX_ANCESTORS || trail.iter().any(|ancestor| ancestor.key == id) {
+            break;
+        }
+        trail.push(Ancestor {
+            key: id.into(),
+            title: title.clone(),
+        });
+        key = next.as_deref();
+    }
+    trail.reverse();
+    trail
 }
 
 fn encode_cursor(scope: String, item: &Item) -> String {
@@ -165,4 +220,29 @@ fn decode_cursor(text: &str, scope: &str) -> Result<(Vec<i64>, String), Error> {
         return Err(Error::Invalid("cursor belongs to another query".into()));
     }
     Ok((cursor.order, cursor.key))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ancestor_trails_are_root_first_bounded_and_cycle_safe() {
+        let mut parents = BTreeMap::from([
+            ("season".into(), ("Season".into(), Some("series".into()))),
+            ("series".into(), ("Series".into(), None)),
+        ]);
+        let trail = ancestor_trail(&parents, Some("season"));
+        assert_eq!(
+            trail.iter().map(|a| a.title.as_str()).collect::<Vec<_>>(),
+            ["Series", "Season"]
+        );
+        assert!(ancestor_trail(&parents, Some("missing")).is_empty());
+        parents.get_mut("series").unwrap().1 = Some("season".into());
+        assert_eq!(ancestor_trail(&parents, Some("season")).len(), 2);
+        for i in 0..40 {
+            parents.insert(i.to_string(), (i.to_string(), Some((i + 1).to_string())));
+        }
+        assert_eq!(ancestor_trail(&parents, Some("0")).len(), MAX_ANCESTORS);
+    }
 }

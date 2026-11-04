@@ -3,6 +3,7 @@ import type { Entry, Page } from "$/lib/api/generated/client";
 export function catalogEntry(title: string, key: string, hasChildren = false): Entry {
   return {
     hasChildren,
+    ancestors: [],
     item: {
       key,
       title,

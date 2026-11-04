@@ -45,3 +45,35 @@ test("turning pages follows cursors and keeps the inspected item open", async ({
   await expect(entries.first()).toContainText("Title 0");
   await expect(previous).toBeDisabled();
 });
+
+test("a delayed page cannot replace a new search", async ({ page }) => {
+  const release = Promise.withResolvers<void>();
+  const finished = Promise.withResolvers<void>();
+  await mockApi(page, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/v1/connections") return json(route, [{ ...connection, sources: [source] }]);
+    if (url.pathname !== path) return fallback(route);
+    if (url.searchParams.get("search") === "sunrise") {
+      expect(url.searchParams.has("cursor")).toBe(false);
+      return json(route, { entries: [catalogEntry("Sunrise", "1")], nextCursor: null });
+    }
+    if (!url.searchParams.has("cursor"))
+      return json(route, { entries: [catalogEntry("First light", "0")], nextCursor: "more" });
+    await release.promise;
+    try {
+      return await json(route, { entries: [catalogEntry("Old results", "2")], nextCursor: "stale" });
+    } finally {
+      finished.resolve();
+    }
+  });
+  await page.goto(`/catalog?connection=${connectionId}&source=${sourceId}`);
+  const pager = page.getByRole("navigation", { name: "Catalog pages" });
+  await pager.getByRole("button", { name: "Next page" }).click();
+  await page.getByRole("textbox", { name: "Search catalog" }).fill("sunrise");
+  const result = page.getByRole("button", { name: "Inspect Sunrise" });
+  await expect(result).toBeVisible();
+  release.resolve();
+  await finished.promise;
+  await expect(result).toBeVisible();
+  await expect(pager).toHaveCount(0);
+});

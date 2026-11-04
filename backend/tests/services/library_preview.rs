@@ -182,13 +182,13 @@ impl Gateway for Fixture {
 }
 
 #[tokio::test]
-async fn browsing_a_branch_stays_in_its_library_across_pages() {
+async fn browsing_siblings_preserves_source_scoped_ancestors_across_pages() {
     let (_dir, database) = support::seeded_database().await;
     let store = CatalogStore::new(database.pool());
     let target = store.target(FIRST).await.unwrap();
     let other = store.target(TRACKER).await.unwrap();
     let mut unrelated = sheet(1);
-    unrelated.parent = Some("2".into());
+    unrelated.title = "Another library".into();
     store.record(&other, &unrelated).await.unwrap();
 
     store.queue(OWNER_ID, FIRST).await.unwrap();
@@ -217,6 +217,7 @@ async fn browsing_a_branch_stays_in_its_library_across_pages() {
         .unwrap();
     let query = |cursor| Browse {
         parent: Some("2".into()),
+        descendants: true,
         search: None,
         limit: Some(100),
         cursor,
@@ -224,7 +225,7 @@ async fn browsing_a_branch_stays_in_its_library_across_pages() {
     let first = store.browse(OWNER_ID, FIRST, query(None)).await.unwrap();
     assert_eq!(first.entries.len(), 100);
     let mut changed = query(first.next_cursor.clone());
-    changed.parent = None;
+    changed.search = Some("sheet".into());
     assert!(matches!(
         store.browse(OWNER_ID, FIRST, changed).await,
         Err(trakkin::storage::catalog::Error::Invalid(_))
@@ -237,12 +238,15 @@ async fn browsing_a_branch_stays_in_its_library_across_pages() {
     assert!(last.next_cursor.is_none());
     for (index, entry) in first.entries.iter().chain(&last.entries).enumerate() {
         assert_eq!(entry.item.key, (index + 3).to_string());
+        assert_eq!(
+            entry
+                .ancestors
+                .iter()
+                .map(|ancestor| ancestor.title.as_str())
+                .collect::<Vec<_>>(),
+            ["Sheet 1", "Sheet 2"]
+        );
     }
-    let mut titled = query(None);
-    titled.search = Some("sheet 2".into());
-    let found = store.browse(OWNER_ID, FIRST, titled).await.unwrap();
-    assert_eq!(found.entries.len(), 11);
-    assert_eq!(found.entries[0].item.key, "2");
     database.shutdown().await.unwrap();
 }
 
@@ -254,7 +258,30 @@ async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_o
     let gateway = Arc::new(Fixture::default());
     let service = sync::open(&database, directory.path(), gateway.clone()).await;
     let catalog = &service.catalog;
+    let store = &catalog.store;
     sync::scan(catalog, [FIRST, SECOND, TRACKER]).await;
+    for (source, text, expected) in [
+        (FIRST, "sheet", 6),
+        (FIRST, "Sheet %", 0),
+        (FIRST, "Sheet 1", 1),
+        (TRACKER, "", 1),
+    ] {
+        let page = store
+            .browse(
+                user_id,
+                source,
+                Browse {
+                    parent: None,
+                    descendants: true,
+                    search: Some(text.into()),
+                    limit: None,
+                    cursor: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(page.entries.len(), expected, "{text}");
+    }
     gateway.partial.store(true, Ordering::SeqCst);
     catalog.store.queue(user_id, FIRST).await.unwrap();
     assert!(catalog.scan_next().await.unwrap());

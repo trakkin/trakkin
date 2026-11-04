@@ -156,7 +156,7 @@ test("loads grouped findings on demand and saves an explicit item mapping", asyn
   await actions.press("ArrowDown");
   await expect(openLibrary).toBeFocused();
   await openLibrary.press("Enter");
-  await expect(page).toHaveURL(new RegExp(`source=${sourceId}`));
+  await expect(page.getByRole("region", { name: "Catalog filters" })).toBeVisible();
 });
 
 test("run history pages and cancels requests for an abandoned filter", async ({ page }) => {

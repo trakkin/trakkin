@@ -19,6 +19,7 @@ import {
   Button,
   Chip,
   EmptyState,
+  FilterSwitch,
   LoadingState,
   NoResults,
   Notice,
@@ -37,8 +38,13 @@ const location = $derived(readCatalogLocation(page.url));
 const connectionId = $derived(location.connection);
 const sourceId = $derived(location.source);
 const parent = $derived(location.path.at(-1)?.key);
+const descendants = $derived(location.descendants);
 const appliedSearch = $derived(location.search);
-const filters = $derived({ parent, search: appliedSearch.trim() || undefined });
+const options = $derived({
+  parent,
+  search: appliedSearch.trim() || undefined,
+  descendants: descendants || undefined,
+});
 const connections = $derived(connectionRows(data.sources));
 const connection = $derived(connections.find((row) => row.id === connectionId));
 const libraries = $derived(data.sources.filter((entry) => entry.connection.id === connectionId));
@@ -57,7 +63,7 @@ let query = $state("");
 let pendingSearch: string | undefined;
 let currentPage = $state.raw<CatalogPage>();
 let cursors = $state.raw<string[]>([]);
-const browse = $derived({ library: source, filters });
+const browse = $derived({ library: source, filters: options });
 let activeBrowse: typeof browse | undefined;
 let inspected = $state.raw<CatalogEntry>();
 let results = $state<HTMLDivElement>();
@@ -157,7 +163,7 @@ function clearSearch() {
 }
 
 function openSource(connection: string, source = "", replace = false) {
-  return navigate({ connection, source, path: [], search: "", entry: "" }, replace);
+  return navigate({ connection, source, path: [], descendants: false, search: "", entry: "" }, replace);
 }
 
 function focusChoice(kind: "connection" | "source", id?: string) {
@@ -215,7 +221,12 @@ function escapeDetails(event: KeyboardEvent) {
 
 function drillInto(entry: CatalogEntry) {
   if (!entry.hasChildren) return;
-  void navigate({ path: [...location.path, { key: entry.item.key, title: entryName(entry) }], entry: "" });
+  const path = descendants ? entry.ancestors : location.path;
+  void navigate({
+    path: [...path, { key: entry.item.key, title: entryName(entry) }],
+    ...(descendants ? { descendants: false, search: "" } : {}),
+    entry: "",
+  });
 }
 
 function setDepth(length: number) {
@@ -278,7 +289,13 @@ function setDepth(length: number) {
       searchLabel="Search catalog"
       placeholder="Search titles"
       bind:value={query}
-    />
+    >
+      {#snippet filters()}<FilterSwitch
+          label="Flatten"
+          checked={descendants}
+          onCheckedChange={(checked) => void navigate({ descendants: checked, entry: "" })}
+        />{/snippet}
+    </SearchToolbar>
   {/if}
   {#if errorMessage && (currentPage || !source)}
     <Notice
@@ -330,7 +347,7 @@ function setDepth(length: number) {
               message={errorMessage}
               retry={() => void loadPage([])}
             />
-          {:else if !rows.length && filters.search}
+          {:else if !rows.length && options.search}
             <NoResults
               title="No matching entries"
               clearLabel="Clear search"

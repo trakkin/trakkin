@@ -56,7 +56,7 @@ async function search() {
   const signal = request.start(scope);
   searching = true;
   try {
-    const result = await getCatalog(library, { search: query.trim(), limit: 16 }, { signal });
+    const result = await getCatalog(library, { search: query.trim(), descendants: true, limit: 16 }, { signal });
     if (!signal.aborted)
       entries = result.entries.flatMap(({ item }) => {
         const references = itemReferences(item).filter(

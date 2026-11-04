@@ -1,10 +1,11 @@
-type Ancestor = { key: string; title: string };
+import type { Ancestor } from "$/lib/api/generated/client";
 
 export type CatalogLocation = {
   connection: string;
   source: string;
   path: Ancestor[];
   search: string;
+  descendants: boolean;
   entry: string;
 };
 
@@ -25,6 +26,7 @@ export function readCatalogLocation(url: URL): CatalogLocation {
     source,
     path,
     search: source ? (url.searchParams.get("q") ?? "") : "",
+    descendants: Boolean(source) && url.searchParams.get("scope") === "descendants",
     entry: source ? (url.searchParams.get("entry") ?? "") : "",
   };
 }
@@ -48,6 +50,7 @@ export function catalogUrl(current: URL, location: CatalogLocation): URL {
     source: location.source,
     path: location.path.length ? JSON.stringify(location.path) : "",
     q: location.search,
+    scope: location.descendants ? "descendants" : "",
     entry: location.entry,
   };
   for (const [key, value] of Object.entries(values)) {
