@@ -8,6 +8,7 @@ import { triggerLabel } from "$/lib/presentation/synchronization";
 import { sessionRequest } from "$/lib/state/session";
 import ActivityConnection from "$/routes/activity/ActivityConnection.svelte";
 import ActivityEvidence from "$/routes/activity/ActivityEvidence.svelte";
+import ActivityMetadata from "$/routes/activity/ActivityMetadata.svelte";
 import { resolve } from "$app/paths";
 import { BookOpen, GitMerge } from "@lucide/svelte";
 import { Button, Chip, Dialog, LoadingState, Notice } from "@trakkin/svelte";
@@ -137,6 +138,10 @@ $effect(() => {
                 {evidence}
               />
             {/if}
+            <ActivityMetadata
+              event={shown}
+              {evidence}
+            />
           </div>
         </Dialog.Body>
       {/key}

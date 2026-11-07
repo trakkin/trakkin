@@ -66,6 +66,9 @@ test("inspecting observed changes preserves the timeline", async ({ page }) => {
     "Before: 0.5 episode (1 tick)",
     "After: 2/3 episode (2 ticks)",
   ]);
+  await drawer.getByText("Technical details").click();
+  await expect(drawer.getByText("episode/1", { exact: true })).toBeVisible();
+  await expect(drawer.getByLabel("Recorded event data")).toContainText('"kind": "completed"');
   await drawer.getByRole("button", { name: "Close activity details" }).click();
   await expect(row).toBeVisible();
   await expectNoHorizontalOverflow(page);
@@ -169,7 +172,7 @@ test("opens the completed run from an earlier request for review", async ({ page
   await expect(page).not.toHaveURL(/\?run=/);
 });
 
-test("shows the scan failure once", async ({ page }) => {
+test("shows the scan failure once and keeps the technical details", async ({ page }) => {
   const scan = {
     ...observed,
     kind: "scan",
@@ -194,4 +197,6 @@ test("shows the scan failure once", async ({ page }) => {
   const drawer = page.getByRole("dialog", { name: "Activity details" });
   await expect(drawer.getByText("3 items scanned")).toBeVisible();
   await expect(drawer.getByText(scan.summary, { exact: true })).toHaveCount(1);
+  await drawer.getByText("Technical details").click();
+  await expect(drawer.getByText("scan-1", { exact: true })).toBeVisible();
 });
