@@ -13,7 +13,7 @@ import { Button, EmptyState } from "@trakkin/svelte";
   description={page.status === 404 ? "Check the address or open a page from the navigation." : page.error?.message}
 >
   {#snippet actions()}<Button
-      href={resolve("/catalog")}
-      size="sm"><ArrowLeft size={14} />Back to catalog</Button
+      href={resolve("/activity")}
+      size="sm"><ArrowLeft size={14} />Back to activity</Button
     >{/snippet}
 </EmptyState>

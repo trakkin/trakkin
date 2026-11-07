@@ -29,7 +29,7 @@ test("first run presents one decision at a time and opens the workspace", async 
     expect(configured).toBe(true);
     return fallback(route);
   });
-  await page.goto("/catalog");
+  await page.goto("/activity");
   await expect(page.getByRole("heading", { name: "Welcome to Trakkin" })).toBeVisible();
   await expect(page.getByLabel("Username")).toHaveCount(0);
   const setupCode = page.getByLabel("Setup code");
@@ -56,7 +56,7 @@ test("first run presents one decision at a time and opens the workspace", async 
   await expect(page.getByRole("alert")).toContainText("passwords don't match");
   await page.getByLabel("Confirm password").fill("my test password");
   await submit.click();
-  await expect(page.getByText("No sources selected")).toBeVisible();
+  await expect(page.getByText("No highlights yet")).toBeVisible();
   expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(code);
 });
 
@@ -84,7 +84,7 @@ test("shared access needs confirmation and has no account or sign-out controls",
     expect(shared).toBe(true);
     return fallback(route);
   });
-  await page.goto("/catalog");
+  await page.goto("/activity");
   await page.getByLabel("Setup code").fill(code);
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   const skip = page.getByRole("button", { name: "Continue without sign-in" });
@@ -97,9 +97,9 @@ test("shared access needs confirmation and has no account or sign-out controls",
   expect(shared).toBe(false);
   await skip.click();
   await dialog.getByRole("button", { name: "Disable sign-in" }).click();
-  await expect(page.getByText("No sources selected")).toBeVisible();
+  await expect(page.getByText("No highlights yet")).toBeVisible();
   await page.reload();
-  await expect(page.getByText("No sources selected")).toBeVisible();
+  await expect(page.getByText("No highlights yet")).toBeVisible();
   await expect(page.getByRole("button", { name: "Account", exact: true })).toHaveCount(0);
   await page.goto("/admin/users");
   await expect(page.getByText("Turn on sign-in to manage users.")).toBeVisible();

@@ -1,6 +1,6 @@
 import type { Session } from "$/lib/api/generated/client";
 import { resolve } from "$app/paths";
-import { Cable, ClipboardList, Library, RefreshCw, Settings, Users, Waypoints } from "@lucide/svelte";
+import { Activity, Cable, ClipboardList, Library, RefreshCw, Settings, Users, Waypoints } from "@lucide/svelte";
 import type { NavigationItem } from "@trakkin/svelte";
 
 const adminPages = new Set<string>([
@@ -11,6 +11,7 @@ const adminPages = new Set<string>([
 ]);
 
 export const navigation: NavigationItem[] = [
+  { href: resolve("/activity"), icon: Activity, label: "Activity" },
   { href: resolve("/catalog"), icon: Library, label: "Catalog" },
   { href: resolve("/synchronization"), icon: RefreshCw, label: "Synchronization" },
   { href: resolve("/integrations"), icon: Cable, label: "Integrations" },

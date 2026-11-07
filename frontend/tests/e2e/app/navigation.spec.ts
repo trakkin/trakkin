@@ -8,8 +8,8 @@ test("integration tabs and composers follow browser history and reload", async (
     return fallback(route);
   });
   await page.goto("/");
-  await expect(page).toHaveURL(/\/catalog$/);
-  await expect(page.getByRole("heading", { name: "Catalog", exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/activity$/);
+  await expect(page.getByRole("heading", { name: "Activity", exact: true })).toBeVisible();
   if ((page.viewportSize()?.width ?? 0) < 1024) {
     await page.getByRole("button", { name: "Open navigation" }).click();
     await page.getByRole("menuitem", { name: "Integrations", exact: true }).click();

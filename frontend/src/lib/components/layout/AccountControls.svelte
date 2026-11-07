@@ -15,7 +15,7 @@ async function signOut() {
   try {
     await logout();
     clearSession();
-    location.replace(resolve("/catalog"));
+    location.replace(resolve("/activity"));
   } catch (cause) {
     signingOut = false;
     error = getErrorMessage(cause, "Could not sign out.");
