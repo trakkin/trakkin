@@ -276,11 +276,26 @@ CREATE TABLE connections (
     ),
     execution_revision BIGINT NOT NULL DEFAULT 1 CHECK (execution_revision > 0),
     secret_revision BIGINT NOT NULL DEFAULT 0 CHECK (secret_revision >= 0),
+    callback_key UUID NOT NULL DEFAULT gen_random_uuid() UNIQUE,
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL
 );
 
 CREATE INDEX connections_user ON connections (user_id);
+
+CREATE FUNCTION rotate_callback_key() RETURNS TRIGGER
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.execution_revision IS DISTINCT FROM OLD.execution_revision THEN
+        NEW.callback_key := gen_random_uuid();
+    END IF;
+    RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER connections_rotate_callback_key
+BEFORE UPDATE OF execution_revision ON connections
+FOR EACH ROW EXECUTE FUNCTION rotate_callback_key();
 
 CREATE FUNCTION guard_connection_owner()
 RETURNS TRIGGER LANGUAGE plpgsql AS $$

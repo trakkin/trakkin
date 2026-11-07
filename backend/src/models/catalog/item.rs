@@ -157,6 +157,7 @@ pub struct Profile {
     pub maximum_writes: u32,
     pub mutation: Option<MutationContract>,
     pub watch: bool,
+    pub callbacks: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub write_effects: BTreeMap<Selection, WriteEffect>,
 }
@@ -503,6 +504,7 @@ impl Profile {
             effect.description.clear();
         }
         profile.watch = false;
+        profile.callbacks = false;
         serde_json::to_string(&profile).expect("profile serializes")
     }
 

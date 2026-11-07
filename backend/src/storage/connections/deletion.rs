@@ -129,10 +129,13 @@ FOR UPDATE
                 .bind(command.connection_id)
                 .execute(&mut *transaction)
                 .await?;
-            sqlx::query("UPDATE connections SET status = 'pending' WHERE id = $1")
-                .bind(command.connection_id)
-                .execute(&mut *transaction)
-                .await?;
+            sqlx::query(
+                "UPDATE connections SET status = 'pending', callback_key = gen_random_uuid()
+WHERE id = $1",
+            )
+            .bind(command.connection_id)
+            .execute(&mut *transaction)
+            .await?;
         }
         transaction.commit().await?;
         Ok(())

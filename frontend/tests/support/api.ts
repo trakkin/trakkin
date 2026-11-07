@@ -98,6 +98,7 @@ export async function fallback(route: Route) {
   if (url.pathname === "/api/v1/mappings/entries") return json(route, []);
   if (/^\/api\/v1\/sources\/[^/]+\/profile$/.test(url.pathname))
     return json(route, {
+      callbacks: false,
       capabilityProfiles: [],
       maximumWrites: 0,
       lookupNamespaces: [],

@@ -63,10 +63,11 @@ message Profile {
   repeated CapabilityProfile capability_profiles = 1;
   repeated string lookup_namespaces = 2;
   bool watch = 3;
-  uint32 maximum_writes = 4;
-  repeated WriteEffect write_effects = 5;
-  MutationContract mutation = 6;
-  repeated string identity_namespaces = 7;
+  bool callbacks = 4;
+  uint32 maximum_writes = 5;
+  repeated WriteEffect write_effects = 6;
+  MutationContract mutation = 7;
+  repeated string identity_namespaces = 8;
 }
 
 message DescribeRequest {

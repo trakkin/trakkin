@@ -4,6 +4,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 
 const target = process.env.TRAKKIN_APP_API_PROXY_TARGET ?? "http://127.0.0.1:8725";
+const routes = ["/api", "/callbacks"];
 
 export default defineConfig({
   plugins: [
@@ -36,6 +37,6 @@ export default defineConfig({
     }),
   ],
   build: { assetsInlineLimit: 0, license: { fileName: "licenses.txt" } },
-  server: { proxy: target ? { "/api": target } : undefined },
+  server: { proxy: target ? Object.fromEntries(routes.map((path) => [path, target])) : undefined },
   preview: { host: "0.0.0.0", port: 5173 },
 });

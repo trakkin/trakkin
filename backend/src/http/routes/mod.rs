@@ -1,6 +1,7 @@
 pub(super) mod accounts;
 mod audit;
 pub(super) mod auth;
+pub(super) mod callbacks;
 pub(super) mod connections;
 pub(super) mod instance;
 pub(super) mod mappings;
@@ -24,6 +25,7 @@ pub(super) fn router(state: HttpState) -> Router<HttpState> {
         ))
     };
     let personal = Router::new()
+        .merge(callbacks::administration())
         .merge(connections::router())
         .merge(mappings::router())
         .merge(providers::router())
@@ -56,4 +58,5 @@ pub(super) fn router(state: HttpState) -> Router<HttpState> {
             state,
             super::router::check_origin,
         ))
+        .merge(callbacks::router())
 }

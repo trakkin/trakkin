@@ -54,6 +54,11 @@ pub struct ChangeSignal {
     pub rescan: bool,
 }
 
+pub struct Callback {
+    pub media_type: Vec<u8>,
+    pub body: Vec<u8>,
+}
+
 pub type Signals = futures_util::stream::BoxStream<'static, Result<ChangeSignal, Error>>;
 
 #[derive(Debug, thiserror::Error)]
@@ -94,6 +99,14 @@ pub trait Gateway: Send + Sync {
     ) -> Result<BTreeMap<String, WriteOutcome>, Error>;
 
     async fn watch(&self, _: &SourceTarget) -> Result<Signals, Error> {
+        Err(wire::ClientError::Provider(wire::Failure::unsupported()).into())
+    }
+
+    async fn callback(
+        &self,
+        _: &SourceTarget,
+        _: Callback,
+    ) -> Result<(u16, Vec<ChangeSignal>), Error> {
         Err(wire::ClientError::Provider(wire::Failure::unsupported()).into())
     }
 }
@@ -260,6 +273,7 @@ impl Gateway for ProcessGateway {
                     deduplicates_operations: contract.deduplicates_operations,
                 }),
             watch: profile.watch,
+            callbacks: profile.callbacks,
             write_effects,
         })
     }
@@ -311,6 +325,38 @@ impl Gateway for ProcessGateway {
             })
             .take_until(retired.cancelled_owned())
             .boxed())
+    }
+
+    async fn callback(
+        &self,
+        target: &SourceTarget,
+        callback: Callback,
+    ) -> Result<(u16, Vec<ChangeSignal>), Error> {
+        let (_access, mut client) = self.admit(target).await?;
+        let response = client
+            .callback(wire::CallbackRequest {
+                method: "POST".into(),
+                path: "/callback".into(),
+                headers: vec![wire::CallbackHeader {
+                    name: "content-type".into(),
+                    value: callback.media_type,
+                }],
+                body: callback.body,
+                ..Default::default()
+            })
+            .await?;
+        let status = u16::try_from(response.status)
+            .ok()
+            .filter(|status| (200..=599).contains(status))
+            .ok_or(Error::Invalid("invalid callback status"))?;
+        Ok((
+            status,
+            response
+                .signals
+                .into_iter()
+                .map(signal)
+                .collect::<Result<_, _>>()?,
+        ))
     }
 
     async fn write_batch(

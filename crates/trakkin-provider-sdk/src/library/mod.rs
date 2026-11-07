@@ -39,6 +39,10 @@ pub trait LibraryProvider: Send + Sync + 'static {
         Err(Failure::unsupported())
     }
 
+    async fn callback(&self, _: CallbackRequest) -> Result<CallbackResponse> {
+        Err(Failure::unsupported())
+    }
+
     async fn write(&self, _: Key, _: Vec<Write>) -> Result<Writes> {
         Err(Failure::unsupported())
     }

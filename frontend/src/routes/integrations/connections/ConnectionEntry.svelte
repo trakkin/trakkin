@@ -9,9 +9,11 @@ import {
 } from "$/lib/api/connections";
 import {
   cancelSourceDiscovery,
+  getCallbackEndpoint,
   getSourceDiscovery,
   inspectConnection,
   reconfigureConnection,
+  profile as sourceProfile,
   startSourceDiscovery,
 } from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
@@ -24,7 +26,17 @@ import ConnectionSources from "$/routes/integrations/connections/ConnectionSourc
 import { configurationInput, type FieldDrafts, inspectionDrafts } from "$/routes/integrations/connections/fields";
 import SchemaFields from "$/routes/integrations/connections/SchemaFields.svelte";
 import { CircleCheck, ExternalLink, KeyRound, Pencil, Save, Server, Trash } from "@lucide/svelte";
-import { Button, CopyButton, IconButton, LoadingState, Notice, Select, Spinner, Tabs } from "@trakkin/svelte";
+import {
+  Button,
+  CopyButton,
+  IconButton,
+  LoadingState,
+  Notice,
+  Select,
+  Spinner,
+  Tabs,
+  TextInput,
+} from "@trakkin/svelte";
 import { onDestroy, untrack } from "svelte";
 
 type Props = {
@@ -53,8 +65,35 @@ const discovering = $derived(discovery !== undefined);
 let error = $state("");
 let settingsError = $state("");
 const settingsRequest = latestRequest();
+let callbackUrl = $state("");
 const controller = new AbortController();
 const connectionSignal = AbortSignal.any([controller.signal, sessionRequest().signal]);
+$effect(() => {
+  const candidates =
+    expanded && section === "settings" && connection.status === "ready"
+      ? sources.filter((source) => source.included && source.availability === "available")
+      : [];
+  const current = new AbortController();
+  const signal = AbortSignal.any([current.signal, connectionSignal]);
+  const id = connection.id;
+  callbackUrl = "";
+  void (async () => {
+    for (const source of candidates) {
+      try {
+        const result = await sourceProfile(source.id, { signal });
+        if (signal.aborted) return;
+        if (result.callbacks) {
+          const { path } = await getCallbackEndpoint(id, { signal });
+          if (!signal.aborted) callbackUrl = new URL(path, window.location.href).href;
+          return;
+        }
+      } catch {
+        if (signal.aborted) return;
+      }
+    }
+  })();
+  return () => current.abort();
+});
 const auth = authenticationSession({
   connectionId: untrack(() => connection.id),
   signal: connectionSignal,
@@ -311,6 +350,19 @@ function cancelDiscovery() {
               <p class="mt-3 text-label text-text-muted">This provider has no configurable fields.</p>
             {/if}
           </section>
+
+          {#if callbackUrl}<section
+              aria-label="Provider callbacks"
+              class="page-gutter border-t border-border-subtle py-3"
+            >
+              <h3 class="text-label font-medium text-text-primary">Provider callbacks</h3>
+              <TextInput
+                class="mt-3 font-mono text-meta"
+                aria-label="Provider callback URL"
+                readonly
+                value={callbackUrl}
+              />
+            </section>{/if}
           <section class="page-gutter border-t border-border-subtle py-3">
             <h3 class="text-label font-medium text-text-primary">Authentication</h3>
             {#if authentication?.status === "completed"}

@@ -176,6 +176,10 @@ export interface AvailableProviderSnapshot {
   versions: string[];
 }
 
+export interface CallbackEndpoint {
+  path: string;
+}
+
 export type Field =
   | {
       kind: "named_flag";
@@ -1023,6 +1027,7 @@ export interface WriteEffect {
 }
 
 export interface Profile {
+  callbacks: boolean;
   capabilityProfiles: CapabilityProfile[];
   identityNamespaces?: string[];
   lookupNamespaces: string[];
@@ -1985,6 +1990,20 @@ export const selectConnectionSources = async (
     method: "PUT",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(selectConnectionSourcesRequest),
+  });
+};
+
+export const getGetCallbackEndpointUrl = (id: string) => {
+  return `/api/v1/connections/${encodeURIComponent(String(id))}/callback-endpoint`;
+};
+
+export const getCallbackEndpoint = async (
+  id: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<CallbackEndpoint> => {
+  return generatedFetch<CallbackEndpoint>(getGetCallbackEndpointUrl(id), {
+    ...options,
+    method: "GET",
   });
 };
 

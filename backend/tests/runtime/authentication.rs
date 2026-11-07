@@ -355,6 +355,17 @@ VALUES ($1, 'key', $2, now())",
         .await
         .unwrap();
     assert_eq!(admin_list.json::<Value>().await.unwrap(), json!([]));
+    assert_eq!(
+        request(
+            &address,
+            "GET",
+            &format!("/api/v1/connections/{connection}/callback-endpoint"),
+            None
+        )
+        .await
+        .0,
+        400
+    );
     let login = || client.post(format!("{api}/auth/login"));
     assert_eq!(
         status_code(

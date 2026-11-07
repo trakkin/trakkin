@@ -37,6 +37,15 @@ async fn public_url_mounts_only_the_application_and_scopes_browser_credentials()
             "{path}"
         );
     }
+    let callback = "/callbacks/v1/00000000-0000-0000-0000-000000000001";
+    assert_eq!(
+        status_code(client.post(format!("{origin}{callback}"))).await,
+        404
+    );
+    assert_eq!(
+        status_code(client.post(format!("{base}{callback}"))).await,
+        400
+    );
     let redirect = client
         .get(format!("{base}?q=a%20b&v=1"))
         .send()

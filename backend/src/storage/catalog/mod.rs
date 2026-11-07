@@ -272,6 +272,51 @@ LIMIT 32 ON CONFLICT DO NOTHING
         Ok(queued.rows_affected() > 0)
     }
 
+    pub async fn callback_key(
+        &self,
+        user_id: Uuid,
+        connection: Uuid,
+    ) -> Result<Option<Uuid>, Error> {
+        Ok(sqlx::query_scalar(
+            r#"
+SELECT callback_key
+FROM connections
+WHERE
+    id = $1
+    AND user_id = $2
+    AND status = 'ready'
+"#,
+        )
+        .bind(connection)
+        .bind(user_id)
+        .fetch_optional(&self.0)
+        .await?)
+    }
+
+    pub(crate) async fn callback_sources(&self, key: Uuid) -> Result<Vec<SourceTarget>, Error> {
+        let rows = sqlx::query_as::<_, TargetRow>(
+            r#"
+SELECT
+    s.id, c.id AS connection, c.provider_id AS provider,
+    d.artifact_id, d.generation, s.provider_key_namespace AS namespace,
+    s.provider_key_value AS key, c.execution_revision AS revision
+FROM sources s
+JOIN connections c ON c.id = s.connection_id
+JOIN provider_deployments d ON d.provider_id = c.provider_id
+WHERE
+    c.callback_key = $1
+    AND s.included AND s.removed_at IS NULL
+    AND s.availability = 'available'
+    AND c.status = 'ready'
+ORDER BY s.id
+"#,
+        )
+        .bind(key)
+        .fetch_all(&self.0)
+        .await?;
+        Ok(rows.into_iter().map(Into::into).collect())
+    }
+
     pub(crate) async fn queue_signal(&self, target: &SourceTarget) -> Result<(), Error> {
         let mut tx = self.0.begin().await?;
         check_target(&mut tx, target).await?;

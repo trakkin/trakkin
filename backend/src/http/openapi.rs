@@ -36,7 +36,8 @@ use crate::{
         },
         error::{ErrorResponse, FieldProblemResponse, HttpError, RetryAfterResponse},
         routes::{
-            accounts, auth, connections, instance, mappings, providers, setup, sources, sync,
+            accounts, auth, callbacks, connections, instance, mappings, providers, setup, sources,
+            sync,
         },
         state::HttpState,
     },
@@ -70,6 +71,7 @@ use crate::{
         accounts::revoke_sessions,
         accounts::delete_user,
         instance::audit_history,
+        callbacks::get_callback_endpoint,
         connections::list_connections,
         connections::create_connection,
         connections::rename_connection,

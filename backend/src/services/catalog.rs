@@ -7,7 +7,7 @@ use trakkin_provider_sdk::library::MAXIMUM_PAGE_SIZE;
 use uuid::Uuid;
 
 use crate::{
-    adapters::provider::library::{ChangeSignal, Gateway, ItemResult, SourceTarget},
+    adapters::provider::library::{Callback, ChangeSignal, Gateway, ItemResult, SourceTarget},
     error::{ApplicationError, ApplicationErrorCode},
     models::catalog::Profile,
     storage::catalog::{CatalogStore, Scan, ScanStatus},
@@ -183,6 +183,29 @@ impl CatalogService {
                 .await?;
         }
         Ok(())
+    }
+
+    pub async fn callback(&self, key: Uuid, callback: Callback) -> Result<u16, ApplicationError> {
+        let sources = self.store.callback_sources(key).await?;
+        let Some(target) = sources.first() else {
+            return Ok(404);
+        };
+        let (status, signals) = self
+            .gateway
+            .callback(target, callback)
+            .await
+            .map_err(provider_error)?;
+        if (200..300).contains(&status) {
+            for signal in signals {
+                if let Some(target) = sources
+                    .iter()
+                    .find(|target| target.namespace == signal.namespace && target.key == signal.key)
+                {
+                    self.signal(target, signal).await?;
+                }
+            }
+        }
+        Ok(status)
     }
 
     async fn signal(

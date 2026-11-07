@@ -60,6 +60,7 @@ test("configures a route first and limits data and resolvers to that route's cap
       },
     ],
     watch: false,
+    callbacks: false,
     maximumWrites: 5,
     lookupNamespaces: [],
   };
@@ -289,6 +290,7 @@ test("disabling a timer preserves its expression and clearing it saves a manual 
           },
         ],
         watch: false,
+        callbacks: false,
         maximumWrites: 5,
         lookupNamespaces: [],
       });
@@ -396,6 +398,7 @@ test("a list-only policy mirrors removals only when explicitly selected", async 
           },
         ],
         watch: false,
+        callbacks: false,
         maximumWrites: 5,
         lookupNamespaces: [],
       } satisfies Profile);

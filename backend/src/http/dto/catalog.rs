@@ -217,6 +217,8 @@ pub(crate) struct Profile {
     pub mutation: Option<MutationContract>,
     #[doc = "The provider can report changes while Trakkin is listening."]
     pub watch: bool,
+    #[doc = "The provider can receive change notifications through a callback URL."]
+    pub callbacks: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[doc = "Other channels a write may change, keyed by the channel being written."]
     pub write_effects: BTreeMap<Selection, WriteEffect>,
@@ -526,6 +528,7 @@ impl From<catalog::Profile> for Profile {
             maximum_writes: source.maximum_writes,
             mutation: source.mutation.map(Into::into),
             watch: source.watch,
+            callbacks: source.callbacks,
             write_effects: source
                 .write_effects
                 .into_iter()

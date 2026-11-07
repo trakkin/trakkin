@@ -22,7 +22,10 @@ use tokio::{io::AsyncWriteExt, net::UnixListener};
 use trakkin::{
     adapters::{
         contract::AdapterSecret,
-        provider::{AdapterProcessLauncher, library::ProcessGateway},
+        provider::{
+            AdapterProcessLauncher,
+            library::{Callback, ProcessGateway},
+        },
         sessions::ProcessSessionRegistry,
     },
     models::{
@@ -34,6 +37,7 @@ use trakkin::{
         sync::ReviewDecision,
     },
     services::{
+        catalog::CatalogService,
         connections::{ConnectionCoordinator, CreateConnection, discovery::DiscoveryWorker},
         sync::{
             FindingKind, PolicyDraft, PreviewRequest, ProgressCounting, Resolver, Rules, Selected,
@@ -41,7 +45,9 @@ use trakkin::{
         },
     },
     storage::{
+        catalog::CatalogStore,
         connections::{ConnectionMasterKey, PostgresConnectionRepository},
+        database::DatabaseRuntime,
         discovery::ConnectionDiscoveryStore,
         mappings::MappingUpdates,
         sync::{RunStatus, WriteStatus},
@@ -106,6 +112,7 @@ impl ProviderLaunchResolver for ResolverFixture {
 #[tokio::test]
 #[ignore = "requires the cross-repository provider fixtures"]
 async fn native_transfers() {
+    webhook().await;
     for case in [
         Case::Reviewed,
         Case::Automatic,
@@ -357,6 +364,110 @@ async fn myanimelist(server: &MockServer, progress: Arc<AtomicU32>, case: Case) 
     })
     .mount(server)
     .await;
+}
+
+async fn webhook() {
+    eprintln!("Plex callback");
+    let dir = tempfile::tempdir().unwrap();
+    let db = DatabaseRuntime::start(dir.path()).await.unwrap();
+    let pool = db.pool();
+    let sessions = ProcessSessionRegistry::for_scope(pool.clone());
+    let server = MockServer::start().await;
+    plex(&server, Case::Reviewed).await;
+    for (route, body) in [
+        ("/api/v2/user", json!({"id":7,"username":"Member"})),
+        (
+            "/identity",
+            json!({"MediaContainer":{"machineIdentifier":"example"}}),
+        ),
+        (
+            "/api/v2/resources",
+            json!([{"name":"Example","provides":"server","clientIdentifier":"example","accessToken":"fixture","owned":false,"connections":[]}]),
+        ),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(route))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&server)
+            .await;
+    }
+    let source = connect(
+        &pool,
+        dir.path(),
+        &sessions,
+        PLEX,
+        server.uri(),
+        "account_token",
+    )
+    .await;
+    let catalog = CatalogService {
+        store: CatalogStore::new(pool.clone()),
+        gateway: Arc::new(ProcessGateway::new(sessions.clone())),
+    };
+    let target = catalog.store.target(source).await.unwrap();
+    let key = catalog
+        .store
+        .callback_key(OWNER_ID, target.connection)
+        .await
+        .unwrap()
+        .unwrap();
+    let payload = |account| json!({"Account":{"id":account},"Server":{"uuid":"example"},"event":"library.new","Metadata":{"librarySectionID":1,"ratingKey":"21"}});
+    let callback = |account| {
+        Callback{media_type:b"multipart/form-data; boundary=example".to_vec(), body:format!("--example\r\nContent-Disposition: form-data; name=\"payload\"\r\n\r\n{}\r\n--example--\r\n",payload(account)).into_bytes()}
+    };
+    assert_eq!(catalog.callback(key, callback(8)).await.unwrap(), 403);
+    assert!(
+        catalog
+            .store
+            .items(OWNER_ID, &[source])
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    for _ in 0..2 {
+        assert_eq!(catalog.callback(key, callback(7)).await.unwrap(), 204);
+    }
+    let items = catalog.store.items(OWNER_ID, &[source]).await.unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].1.key, "21");
+    assert!(catalog.scan_next().await.unwrap());
+    assert!(!catalog.scan_next().await.unwrap());
+    assert!(
+        catalog
+            .store
+            .items(OWNER_ID, &[source])
+            .await
+            .unwrap()
+            .len()
+            > 1
+    );
+    sqlx::query("UPDATE sources SET included = FALSE WHERE id = $1")
+        .bind(source)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(catalog.callback(key, callback(7)).await.unwrap(), 404);
+    assert!(
+        catalog.gateway.describe(&target).await.is_err(),
+        "excluded library still admitted"
+    );
+    sqlx::query("UPDATE sources SET included = TRUE WHERE id = $1")
+        .bind(source)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE connections SET execution_revision = execution_revision + 1 WHERE id = $1")
+        .bind(target.connection)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(catalog.callback(key, callback(7)).await.unwrap(), 404);
+    assert!(
+        catalog.gateway.describe(&target).await.is_err(),
+        "old connection still admitted"
+    );
+    sessions.retire_all().await.unwrap();
+    db.shutdown().await.unwrap();
 }
 
 #[tokio::test]

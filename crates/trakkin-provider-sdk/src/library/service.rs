@@ -189,6 +189,31 @@ impl<T: LibraryProvider> library_service_server::LibraryService for Service<T> {
         Ok(Response::new(Box::pin(stream)))
     }
 
+    async fn callback(
+        &self,
+        request: Request<CallbackRequest>,
+    ) -> std::result::Result<Response<CallbackResponse>, RpcStatus> {
+        let request = request.into_inner();
+        let context = crate::codec::required::<Context>(request.context.clone()).map_err(status)?;
+        if request.body.len() > 3 * 1024 * 1024 || request.headers.len() > 128 {
+            return Err(RpcStatus::resource_exhausted("callback is too large"));
+        }
+        let response = tokio::time::timeout(
+            context.remaining().map_err(status)?,
+            self.provider.callback(request),
+        )
+        .await
+        .map_err(|_| RpcStatus::deadline_exceeded("callback deadline elapsed"))?
+        .map_err(status)?;
+        if !(100..=599).contains(&response.status) || response.headers.len() > 128 {
+            return Err(RpcStatus::data_loss("invalid callback response"));
+        }
+        for signal in &response.signals {
+            validation::signal(signal).map_err(status)?;
+        }
+        Ok(Response::new(response))
+    }
+
     async fn write(
         &self,
         request: Request<WriteRequest>,

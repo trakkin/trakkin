@@ -373,3 +373,45 @@ test("resumes active discovery beside its connection and cancels that task direc
   expect(cancelled).toBe(true);
   expect(starts).toBe(0);
 });
+
+for (const callbacks of [false, true]) {
+  test(`connection callbacks are ${callbacks ? "visible directly when supported" : "hidden when unsupported"}`, async ({
+    page,
+  }) => {
+    const callbackPath = "/callbacks/v1/12e6fdce-af39-4d41-ac43-0392681ade0c";
+    let endpointReads = 0;
+    await mockApi(page, async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === "/api/v1/connections") return json(route, [{ ...connection, sources: [source] }]);
+      if (path === `/api/v1/connections/${connectionId}/callback-endpoint`) {
+        endpointReads += 1;
+        return json(route, { path: callbackPath });
+      }
+      if (path === `/api/v1/connections/${connectionId}/sources`) return json(route, [source]);
+      if (path === `/api/v1/connections/${connectionId}/inspection`)
+        return json(route, {
+          fields: [],
+          settings: [],
+          configuredSecretKeys: [],
+          fieldProblems: [],
+          authenticationMethods: [],
+        });
+      if (path === `/api/v1/sources/${sourceId}/profile`) return json(route, { callbacks });
+      return fallback(route);
+    });
+    await page.goto("/integrations/connections");
+    await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
+    await page.getByRole("tab", { name: "Settings & account", exact: true }).click();
+    if (callbacks) {
+      const section = page.getByRole("region", { name: "Provider callbacks", exact: true });
+      await expect(section.getByRole("textbox", { name: "Provider callback URL" })).toHaveValue(
+        new URL(callbackPath, page.url()).href,
+      );
+      await expect(section.locator("summary")).toHaveCount(0);
+      expect(endpointReads).toBeGreaterThan(0);
+    } else {
+      await expect(page.getByRole("textbox", { name: "Provider callback URL" })).toHaveCount(0);
+      expect(endpointReads).toBe(0);
+    }
+  });
+}

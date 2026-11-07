@@ -111,6 +111,28 @@ where
         )
     }
 
+    pub async fn callback(
+        &mut self,
+        mut request: CallbackRequest,
+    ) -> std::result::Result<CallbackResponse, ClientError> {
+        request.context = Some(Context::with_timeout("callback", self.timeout)?.into_wire());
+        let mut request = Request::new(request);
+        self.token.apply(&mut request);
+        request.set_timeout(self.timeout);
+        let response = tokio::time::timeout(self.timeout, self.client.callback(request))
+            .await
+            .map_err(|_| tonic::Status::deadline_exceeded("callback deadline elapsed"))??
+            .into_inner();
+        if !(200..=599).contains(&response.status)
+            || response.headers.len() > 128
+            || response.signals.len() > MAXIMUM_PAGE_SIZE as usize
+        {
+            return Err(tonic::Status::data_loss("invalid callback reply").into());
+        }
+        response.signals.iter().try_for_each(validation::signal)?;
+        Ok(response)
+    }
+
     method!(write, WriteRequest, write_response => Writes, writes: Vec<Write>; mutation, {
         let keys=validation::writes(&writes)?;
         move |mut result| {validation::write_results(&keys,&mut result)?;Ok::<_,Failure>(result)}
