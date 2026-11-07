@@ -16,6 +16,17 @@ async fn queuing_repair_does_not_hide_a_failed_scan() {
     store.fail(scan.id, "fixture interrupted").await.unwrap();
     let repair = store.queue(OWNER_ID, SOURCE).await.unwrap();
     assert!(repair.last_complete_at.is_some());
+    let attention = ActivityStore::new(harness.database.pool())
+        .page(OWNER_ID, TimelineFilter::Attention, None, None, None)
+        .await
+        .unwrap();
+    assert!(
+        attention
+            .events
+            .iter()
+            .any(|event| event.source_id == Some(SOURCE)
+                && event.summary.as_deref() == Some("fixture interrupted"))
+    );
     let run = service.start(OWNER_ID, saved.id, false).await.unwrap();
     assert!(service.plan_next().await.unwrap());
     assert_eq!(

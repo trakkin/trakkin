@@ -5,9 +5,10 @@ use super::{
     ClaimedWrite, Error, RunDetail, RunStatus, SyncStore, WriteStatus,
     evidence::{content_current, permitted_writes, supersede},
     locks::{field_key, save_lock},
+    runs::record_activity,
 };
 use crate::models::{
-    catalog::{FieldValue, Item, SourceTarget},
+    catalog::{Field, FieldValue, Item, Selection, SourceTarget},
     sync::{AttemptAction, Lock, ProposedWrite, ReviewDecision, WriteOrigin},
 };
 
@@ -200,6 +201,38 @@ WHERE
         if updated.rows_affected() != 1 {
             return Err(Error::Changed);
         }
+        sqlx::query(
+            r#"
+INSERT INTO activity (
+    user_id,
+    kind,
+    status,
+    source_id,
+    item_key,
+    run_id,
+    write_id,
+    title,
+    summary,
+    attempt
+)
+SELECT
+    $1 AS user_id,
+    'write' AS kind,
+    status,
+    source_id,
+    item_key,
+    run_id,
+    id AS write_id,
+    title,
+    resolution AS summary,
+    attempts AS attempt
+FROM sync_writes WHERE id = $2
+"#,
+        )
+        .bind(user_id)
+        .bind(write)
+        .execute(&mut *tx)
+        .await?;
         settle(&mut tx, run).await?;
         tx.commit().await?;
         self.run(user_id, run).await
@@ -322,6 +355,31 @@ WHERE w.id = $1 AND w.source_id = i.source_id AND w.item_key = i.item_key
             .execute(&mut *tx)
             .await?;
         }
+        sqlx::query(
+            r#"
+INSERT INTO activity (
+    user_id,
+    kind, status, source_id, item_key, run_id, write_id,
+    title, summary, details
+)
+VALUES ($1, 'write', $2, $3, $4, $5, $6, $7, $8, $9)
+"#,
+        )
+        .bind(write.user_id)
+        .bind(status)
+        .bind(write.source_id)
+        .bind(&write.document.item_key)
+        .bind(write.run_id)
+        .bind(write.id)
+        .bind(&write.document.title)
+        .bind(error)
+        .bind(
+            (!write.document.affects(Selection::Notes)
+                && !write.document.before.iter().any(|v| v.field == Field::Note))
+            .then_some(Json(&write.document)),
+        )
+        .execute(&mut *tx)
+        .await?;
         if status == WriteStatus::Applied {
             for lock in write
                 .document
@@ -376,7 +434,11 @@ WHERE
 }
 
 pub(super) async fn settle(tx: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    let previous: RunStatus = sqlx::query_scalar("SELECT status FROM sync_runs WHERE id = $1")
+        .bind(run)
+        .fetch_one(&mut *tx)
+        .await?;
+    let status: Option<RunStatus> = sqlx::query_scalar(
         r#"
 UPDATE sync_runs
 SET
@@ -416,10 +478,14 @@ SET
 WHERE
     id = $1
     AND status <> 'cancelled'
+RETURNING status
 "#,
     )
     .bind(run)
-    .execute(tx)
+    .fetch_optional(&mut *tx)
     .await?;
+    if status.is_some_and(|status| status != previous && status != RunStatus::Applying) {
+        record_activity(tx, run, None).await?;
+    }
     Ok(())
 }

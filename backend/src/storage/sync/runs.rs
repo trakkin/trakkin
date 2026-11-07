@@ -1,4 +1,5 @@
 use serde::Serialize;
+use sqlx::PgConnection;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -178,4 +179,24 @@ LIMIT $4
             next_cursor,
         })
     }
+}
+
+pub(super) async fn record_activity(
+    tx: &mut PgConnection,
+    run: Uuid,
+    summary: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"
+INSERT INTO activity (user_id, kind, status, run_id, title, summary)
+SELECT user_id, 'run' AS kind, status, id, name, $2 AS summary
+FROM sync_runs
+WHERE id = $1
+"#,
+    )
+    .bind(run)
+    .bind(summary)
+    .execute(tx)
+    .await?;
+    Ok(())
 }

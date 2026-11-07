@@ -36,8 +36,8 @@ use crate::{
         },
         error::{ErrorResponse, FieldProblemResponse, HttpError, RetryAfterResponse},
         routes::{
-            accounts, auth, callbacks, connections, instance, mappings, providers, setup, sources,
-            sync,
+            accounts, activity, auth, callbacks, connections, instance, mappings, providers, setup,
+            sources, sync,
         },
         state::HttpState,
     },
@@ -145,9 +145,12 @@ use crate::{
         sync::resolve_attempt,
         sync::review,
         sync::cancel,
+        activity::list_activity,
+        activity::get_activity,
         get_openapi
     ),
     components(schemas(
+        crate::storage::activity::TimelineFilter,
         ErrorResponse,
         FieldProblemResponse,
         CreateConnectionRequest,
@@ -221,6 +224,7 @@ use crate::{
         (name = "catalog", description = "Browse stored library items or request changes to a provider's tracking data."),
         (name = "mappings", description = "Mappings tell Trakkin how references from different catalogs relate to the same content."),
         (name = "synchronization", description = "Preview changes, run saved policies and review writes before delivery."),
+        (name = "activity", description = "The workspace timeline records observations and the decisions Trakkin made from them."),
         (name = "contract", description = "The machine-readable API definition for this instance.")
     )
 )]

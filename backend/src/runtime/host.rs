@@ -176,6 +176,7 @@ impl Host {
         let sync =
             crate::services::sync::SyncService::new(catalog.clone(), mappings.clone(), sync_store);
         let application = Application {
+            activity: crate::storage::activity::ActivityStore::new(pool.clone()),
             auth: Arc::new(auth),
             instance: InstanceService::new(pool.clone(), public_url),
             sync: sync.clone(),

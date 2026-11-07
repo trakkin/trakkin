@@ -124,7 +124,7 @@ async fn callback(
     let auth = &state.application.auth;
     let mut response = match finish_oidc(auth, &headers, query).await {
         Some(response) => response,
-        None => Redirect::to(&auth.public_url.path("/catalog?signin=failed")).into_response(),
+        None => Redirect::to(&auth.public_url.path("/activity?signin=failed")).into_response(),
     };
     response
         .headers_mut()

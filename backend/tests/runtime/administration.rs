@@ -25,7 +25,7 @@ async fn public_url_mounts_only_the_application_and_scopes_browser_credentials()
     wait_until_listening(&address).await;
     for path in [
         "/",
-        "/catalog",
+        "/activity",
         "/api/v1/auth/session",
         "/team/reader2/api/v1/auth/session",
         "/team/reader/api/missing",

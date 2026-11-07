@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use super::{
     EffectReceipt, Error, RunDetail, RunStatus, SyncStore, WriteStatus, findings::insert_findings,
+    runs::record_activity,
 };
 use crate::{
     models::{
@@ -266,17 +267,18 @@ FOR UPDATE
         } else {
             plan
         };
-        let (status, writes, findings, evidence) = match plan {
+        let (status, writes, findings, summary, evidence) = match plan {
             Ok(plan) => (
                 run.mode.status(plan.writes.is_empty()),
                 plan.writes,
                 plan.findings,
+                None,
                 plan.evidence,
             ),
             Err(message) => {
                 let mut findings = Findings::default();
-                findings.note(FindingKind::PlanningFailed, None, message);
-                (RunStatus::Failed, Vec::new(), findings, None)
+                findings.note(FindingKind::PlanningFailed, None, &message);
+                (RunStatus::Failed, Vec::new(), findings, Some(message), None)
             }
         };
         let status = if status == RunStatus::Applying
@@ -306,6 +308,7 @@ WHERE id = $1
         .bind(evidence.map(Json))
         .execute(&mut *tx)
         .await?;
+        record_activity(&mut tx, run.id, summary.as_deref()).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -345,6 +348,7 @@ VALUES ($1, $2, 'Catalog edit', $3, $5, 'edit', $4)
         .execute(&mut *tx)
         .await?;
         insert_writes(&mut tx, run, status, &[write]).await?;
+        record_activity(&mut tx, run, None).await?;
         tx.commit().await?;
         self.run(user_id, run).await
     }

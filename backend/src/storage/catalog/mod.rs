@@ -440,7 +440,7 @@ LIMIT $4
         terminal: Option<ScanStatus>,
     ) -> Result<(), Error> {
         let mut tx = self.0.begin().await?;
-        check_target(&mut tx, target).await?;
+        let user_id = check_target(&mut tx, target).await?;
         let started_at: time::OffsetDateTime = sqlx::query_scalar(
             r#"
 SELECT started_at
@@ -470,12 +470,14 @@ SELECT EXISTS(
         let changes = record_items(
             &mut tx,
             target.id,
+            user_id,
             items,
             Observation {
                 scan: Some(ScanStamp {
                     id: scan,
                     started_at,
                 }),
+                activity: initialized,
                 write: None,
             },
         )
@@ -536,6 +538,31 @@ WHERE
         } else if !changes.any() && !initialized && terminal.is_some() {
             advance(&mut tx, target.id, false).await?;
         }
+        if let Some(status) = terminal {
+            sqlx::query(
+                r#"
+INSERT INTO activity (
+    user_id,
+    kind, status, source_id, title, scan_id, scan_item_count
+)
+SELECT
+    $1 AS user_id,
+    'scan' AS kind,
+    $2 AS status,
+    s.id,
+    s.display_name,
+    scan.id AS scan_id, scan.item_count AS scan_item_count
+FROM catalog_scans scan
+JOIN sources s ON s.id = scan.source_id
+WHERE scan.id = $3
+"#,
+            )
+            .bind(user_id)
+            .bind(status)
+            .bind(scan)
+            .execute(&mut *tx)
+            .await?;
+        }
         tx.commit().await?;
         Ok(())
     }
@@ -570,9 +597,30 @@ WHERE
     pub async fn fail(&self, scan: Uuid, message: &str) -> Result<(), Error> {
         sqlx::query(
             r#"
-UPDATE catalog_scans
-SET status = 'failed', error = $2, finished_at = CURRENT_TIMESTAMP
-WHERE id = $1 AND status = 'running'
+WITH failed AS (
+    UPDATE catalog_scans
+    SET status = 'failed', error = $2, finished_at = CURRENT_TIMESTAMP
+    WHERE
+        id = $1
+        AND status = 'running'
+    RETURNING id, source_id, item_count
+)
+
+INSERT INTO activity (
+    user_id,
+    kind, status, source_id, title, summary, scan_id, scan_item_count
+)
+SELECT
+    c.user_id,
+    'scan' AS kind,
+    'failed' AS status,
+    s.id,
+    s.display_name,
+    $2 AS summary,
+    failed.id AS scan_id, failed.item_count AS scan_item_count
+FROM failed
+JOIN sources s ON s.id = failed.source_id
+JOIN connections c ON c.id = s.connection_id
 "#,
         )
         .bind(scan)
@@ -593,10 +641,10 @@ WHERE id = $1 AND status = 'running'
 pub(crate) async fn check_target(
     tx: &mut sqlx::PgConnection,
     target: &SourceTarget,
-) -> Result<(), Error> {
-    sqlx::query(
+) -> Result<Uuid, Error> {
+    sqlx::query_scalar(
         r#"
-SELECT s.id
+SELECT c.user_id
 FROM sources s
 JOIN connections c ON c.id = s.connection_id
 JOIN provider_deployments d ON d.provider_id = c.provider_id
@@ -623,8 +671,7 @@ FOR SHARE OF c, d
     .bind(target.deployment.artifact_id)
     .fetch_optional(tx)
     .await?
-    .ok_or(Error::Changed)?;
-    Ok(())
+    .ok_or(Error::Changed)
 }
 
 async fn advance(tx: &mut sqlx::PgConnection, source: Uuid, addresses: bool) -> Result<i64, Error> {

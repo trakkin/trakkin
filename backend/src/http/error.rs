@@ -260,7 +260,8 @@ fn status(code: ApplicationErrorCode) -> StatusCode {
         | ApplicationErrorCode::InvalidField
         | ApplicationErrorCode::CatalogCursorInvalid
         | ApplicationErrorCode::ProviderInvalidInput => StatusCode::BAD_REQUEST,
-        ApplicationErrorCode::ConnectionNotFound
+        ApplicationErrorCode::ActivityNotFound
+        | ApplicationErrorCode::ConnectionNotFound
         | ApplicationErrorCode::ProviderNotFound
         | ApplicationErrorCode::AuthenticationNotFound
         | ApplicationErrorCode::SourceNotFound

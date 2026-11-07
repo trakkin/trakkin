@@ -31,6 +31,7 @@ use trakkin::{
         Resolver, Rules, Selected, Selection, SyncService,
     },
     storage::{
+        activity::{ActivityStore, TimelineFilter},
         catalog::ScanStatus,
         connections::{ConnectionMasterKey, PostgresConnectionRepository},
         database::DatabaseRuntime,
@@ -471,6 +472,55 @@ async fn a_policy_with_an_impossible_timer_reports_the_expression_field() {
     };
     assert_eq!(problem.path, "schedule.expression");
     assert_eq!(problem.code, "invalid_cron");
+}
+
+#[tokio::test]
+async fn finished_reviews_leave_the_queue_but_stay_in_activity() {
+    let harness = Harness::scanned().await;
+    let activity = ActivityStore::new(harness.database.pool());
+    let policy = harness
+        .save(PolicyDraft {
+            review: true,
+            ..policy(false)
+        })
+        .await;
+    let run = harness.plan(&policy, false).await;
+    let request = async |filter| {
+        activity
+            .page(OWNER_ID, filter, None, None, None)
+            .await
+            .unwrap()
+            .events
+            .into_iter()
+            .find(|event| event.run_id == Some(run) && event.status == "awaiting_review")
+            .map(|event| event.id)
+    };
+    let event = request(TimelineFilter::Review).await.unwrap();
+    let store = &harness.service.store;
+    let detail = store.run(OWNER_ID, run).await.unwrap();
+    let remaining = store
+        .review(
+            OWNER_ID,
+            run,
+            detail.run.review_token,
+            Some(&[detail.writes[0].id]),
+            ReviewDecision::Skip,
+        )
+        .await
+        .unwrap();
+    assert_eq!(request(TimelineFilter::Review).await, Some(event));
+    store
+        .review(
+            OWNER_ID,
+            run,
+            remaining.run.review_token,
+            None,
+            ReviewDecision::Approve,
+        )
+        .await
+        .unwrap();
+    assert_eq!(request(TimelineFilter::Review).await, None);
+    assert_eq!(request(TimelineFilter::All).await, Some(event));
 }
 
 #[tokio::test]

@@ -1,4 +1,5 @@
 pub(super) mod accounts;
+pub(super) mod activity;
 mod audit;
 pub(super) mod auth;
 pub(super) mod callbacks;
@@ -25,6 +26,7 @@ pub(super) fn router(state: HttpState) -> Router<HttpState> {
         ))
     };
     let personal = Router::new()
+        .merge(activity::router())
         .merge(callbacks::administration())
         .merge(connections::router())
         .merge(mappings::router())

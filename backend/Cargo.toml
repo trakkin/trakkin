@@ -11,6 +11,10 @@ publish = false
 autotests = false
 
 [[test]]
+name = "activity_details"
+path = "tests/services/activity.rs"
+
+[[test]]
 name = "connection_acquisition_http"
 path = "tests/http/connections.rs"
 

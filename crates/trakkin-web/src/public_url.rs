@@ -100,7 +100,7 @@ mod tests {
 
     #[test]
     fn accepts_root_and_nested_public_urls() {
-        assert_eq!(PublicUrl::default().path("/catalog"), "/catalog");
+        assert_eq!(PublicUrl::default().path("/activity"), "/activity");
         for (base, prefix) in [
             ("https://example.test", ""),
             ("https://example.test/", ""),

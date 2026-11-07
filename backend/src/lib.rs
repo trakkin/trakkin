@@ -11,6 +11,7 @@ pub mod workers;
 
 #[derive(Clone)]
 pub struct Application {
+    pub activity: storage::activity::ActivityStore,
     pub auth: std::sync::Arc<services::auth::AuthService>,
     pub instance: services::instance::InstanceService,
     pub sync: services::sync::SyncService,

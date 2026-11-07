@@ -887,3 +887,22 @@ CREATE TABLE catalog_locks (
     document JSONB NOT NULL,
     PRIMARY KEY (catalog, item_key, field_key)
 );
+
+CREATE TABLE activity (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES app_users (id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL,
+    source_id UUID,
+    item_key TEXT,
+    run_id UUID,
+    write_id UUID,
+    title TEXT NOT NULL,
+    summary TEXT,
+    scan_id UUID,
+    scan_item_count INTEGER,
+    attempt INTEGER,
+    details JSONB,
+    occurred_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp
+);
+CREATE INDEX activity_timeline ON activity (user_id, occurred_at DESC, id);

@@ -9,7 +9,10 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{CatalogStore, Error, advance, check_target};
-use crate::models::catalog::{FieldValue, Item, SourceTarget};
+use crate::{
+    models::catalog::{FieldValue, Item, SourceTarget},
+    storage::activity::ObservedChange,
+};
 
 #[derive(Default)]
 pub(super) struct Changes {
@@ -19,6 +22,7 @@ pub(super) struct Changes {
 
 pub(super) struct Observation<'a> {
     pub scan: Option<ScanStamp>,
+    pub activity: bool,
     pub write: Option<ConfirmedWrite<'a>>,
 }
 
@@ -57,6 +61,13 @@ struct Document<'a> {
     changed: bool,
 }
 
+#[derive(Serialize)]
+struct Activity<'a> {
+    item_key: &'a str,
+    title: &'a str,
+    details: ObservedChange,
+}
+
 impl Changes {
     pub fn any(&self) -> bool {
         self.state || self.addresses
@@ -78,18 +89,27 @@ pub(crate) async fn record_observation(
     item: &Item,
     change: Option<(Uuid, &[FieldValue])>,
 ) -> Result<(), Error> {
-    check_target(tx, target).await?;
+    let user_id = check_target(tx, target).await?;
     let observation = Observation {
         scan: None,
+        activity: change.is_none(),
         write: change.map(|(id, fields)| ConfirmedWrite { id, fields }),
     };
-    record_items(tx, target.id, std::slice::from_ref(item), observation).await?;
+    record_items(
+        tx,
+        target.id,
+        user_id,
+        std::slice::from_ref(item),
+        observation,
+    )
+    .await?;
     Ok(())
 }
 
 pub(super) async fn record_items(
     tx: &mut PgConnection,
     source: Uuid,
+    user_id: Uuid,
     items: &[Item],
     observation: Observation<'_>,
 ) -> Result<Changes, Error> {
@@ -122,6 +142,7 @@ WHERE source_id = $1 AND item_key = any($2)
     let scan = observation.scan.as_ref().map(|scan| scan.id);
     let mut sightings = Vec::with_capacity(items.len());
     let mut updated = Vec::new();
+    let mut activity = Vec::new();
     let confirmed = observation
         .write
         .as_ref()
@@ -169,6 +190,16 @@ WHERE source_id = $1 AND item_key = any($2)
         });
         changed.state |= confirmed || state_changed;
         changed.addresses |= addresses_changed;
+        if observation.activity
+            && (old.is_some() || tracked)
+            && let Some(details) = ObservedChange::between(old, item)
+        {
+            activity.push(Activity {
+                item_key: &item.key,
+                title: &item.title,
+                details,
+            });
+        }
         updated.push(Document {
             item_key: &item.key,
             parent_key: item.parent.as_deref(),
@@ -253,6 +284,26 @@ ON CONFLICT (source_id, item_key) DO UPDATE SET
     .execute(&mut *tx)
     .await?;
     record_origins(tx, source, &updated, &previous, observation.write).await?;
+    if !activity.is_empty() {
+        sqlx::query(
+            r#"
+INSERT INTO activity (
+    user_id, kind, status, source_id, item_key, title, details
+)
+SELECT
+    $1 AS user_id, 'change' AS kind, 'observed' AS status, $2 AS source_id,
+    entry.item_key,
+    entry.title,
+    entry.details
+FROM jsonb_to_recordset($3) AS entry (item_key text, title text, details jsonb)
+"#,
+        )
+        .bind(user_id)
+        .bind(source)
+        .bind(Json(activity))
+        .execute(tx)
+        .await?;
+    }
     Ok(changed)
 }
 

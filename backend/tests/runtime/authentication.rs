@@ -136,7 +136,7 @@ async fn assert_shared(client: &Client, api: &str) {
             .get("security")
             .is_none()
     );
-    for path in ["connections", "provider-sources"] {
+    for path in ["connections", "activity", "provider-sources"] {
         let response = client.get(format!("{api}/{path}")).send().await.unwrap();
         assert_eq!(response.status(), 200, "{path}");
     }
@@ -530,7 +530,7 @@ async fn authorize(
         &params["state"]
     };
     let callback = || client.get(format!("{base}/oidc/callback?state={state}&code={case}"));
-    let denied = format!("{prefix}/catalog?signin=failed");
+    let denied = format!("{prefix}/activity?signin=failed");
     assert_eq!(
         callback().send().await.unwrap().headers()["location"],
         denied
@@ -642,7 +642,7 @@ async fn oidc_flow(guided: bool) {
         if case.starts_with("wrong") {
             assert_eq!(
                 response.headers()["location"],
-                format!("{prefix}/catalog?signin=failed")
+                format!("{prefix}/activity?signin=failed")
             );
             continue;
         }

@@ -16,6 +16,304 @@ export interface AccountAccess {
   disabled: boolean;
 }
 
+export interface Activity {
+  connectionId?: string | null;
+  connectionName?: string | null;
+  id: string;
+  itemKey?: string | null;
+  kind: string;
+  occurredAt: number;
+  runId?: string | null;
+  sourceId?: string | null;
+  sourceName?: string | null;
+  status: string;
+  summary?: string | null;
+  title: string;
+  writeId?: string | null;
+}
+
+export type Field =
+  | {
+      kind: "named_flag";
+      reference: string;
+    }
+  | {
+      kind: "named_count";
+      reference: string;
+    }
+  | {
+      kind: "membership";
+      list: string;
+    }
+  | {
+      kind: "note";
+    }
+  | {
+      kind: "completed";
+    }
+  | {
+      kind: "completions";
+    }
+  | {
+      axis: string;
+      kind: "progress";
+    }
+  | {
+      kind: "status";
+    }
+  | {
+      kind: "rating";
+    }
+  | {
+      kind: "started";
+    }
+  | {
+      kind: "finished";
+    };
+
+export type Status = (typeof Status)[keyof typeof Status];
+
+export const Status = {
+  planning: "planning",
+  active: "active",
+  paused: "paused",
+  dropped: "dropped",
+  completed: "completed",
+  repeating: "repeating",
+} as const;
+
+export type ItemValue =
+  | {
+      kind: "flag";
+      value: boolean;
+    }
+  | {
+      kind: "text";
+      value: string;
+    }
+  | {
+      kind: "count";
+      value: number;
+    }
+  | {
+      kind: "status";
+      value: Status;
+    }
+  | {
+      kind: "rating";
+      value: string;
+    }
+  | {
+      kind: "date";
+      value: string;
+    }
+  | {
+      kind: "instant";
+      value: number;
+    };
+
+export interface FieldValue {
+  changedAt?: number | null;
+  field: Field;
+  value: ItemValue | null;
+}
+
+export interface ProgressCounter {
+  axis: string;
+  field: string;
+  reference: string;
+  ticksPerUnit: number;
+}
+
+export interface ObservedField {
+  after: FieldValue;
+  afterCounter?: ProgressCounter | null;
+  before?: FieldValue | null;
+  beforeCounter?: ProgressCounter | null;
+}
+
+export interface ObservedChange {
+  fields: ObservedField[];
+  previousTracking?: boolean | null;
+  tracking?: boolean | null;
+}
+
+export interface RatingScale {
+  maximum: string;
+  minimum: string;
+  minimum_exclusive: boolean;
+  step: string;
+}
+
+export interface Contributor {
+  changedAt?: number | null;
+  destinationField?: Field | null;
+  itemKey: string;
+  matchedVia?: string | null;
+  observation?: FieldValue | null;
+  progressCounter?: ProgressCounter | null;
+  rounded: boolean;
+  scale?: RatingScale | null;
+  source: string;
+}
+
+export type Selection = (typeof Selection)[keyof typeof Selection];
+
+export const Selection = {
+  progress: "progress",
+  rating: "rating",
+  status: "status",
+  dates: "dates",
+  completions: "completions",
+  membership: "membership",
+  notes: "notes",
+} as const;
+
+export type LockMode = (typeof LockMode)[keyof typeof LockMode];
+
+export const LockMode = {
+  permanent: "permanent",
+  until_sources_change: "until_sources_change",
+} as const;
+
+export interface Lock {
+  baseline?: FieldValue | null;
+  itemKey: string;
+  mode: LockMode;
+  value: FieldValue;
+}
+
+export interface MutationContract {
+  atomic: boolean;
+  checksRevision: boolean;
+  deduplicatesOperations: boolean;
+}
+
+export type Operation = (typeof Operation)[keyof typeof Operation];
+
+export const Operation = {
+  update: "update",
+  create: "create",
+} as const;
+
+export type WriteOrigin = (typeof WriteOrigin)[keyof typeof WriteOrigin];
+
+export const WriteOrigin = {
+  policy: "policy",
+  edit: "edit",
+} as const;
+
+export interface ProposedWrite {
+  before: FieldValue[];
+  contributors: Contributor[];
+  derivedStatus: boolean;
+  destination: string;
+  effects: Selection[];
+  fields: FieldValue[];
+  interpretation: string;
+  itemKey: string;
+  locks?: Lock[];
+  mutation?: MutationContract | null;
+  operation: Operation;
+  origin: WriteOrigin;
+  progressCounters?: ProgressCounter[];
+  references: string[];
+  title: string;
+}
+
+export interface ScanEvidence {
+  itemCount: number;
+  scanId: string;
+}
+
+export type FindingKind = (typeof FindingKind)[keyof typeof FindingKind];
+
+export const FindingKind = {
+  no_destination_match: "no_destination_match",
+  progress_gap: "progress_gap",
+  conflict: "conflict",
+  precedence_fallback: "precedence_fallback",
+  unsupported_direction: "unsupported_direction",
+  safeguard: "safeguard",
+  entry_creation_disabled: "entry_creation_disabled",
+  unsupported_field: "unsupported_field",
+  destination_unavailable: "destination_unavailable",
+  lookup_failed: "lookup_failed",
+  mapping_diagnostic: "mapping_diagnostic",
+  identifier_conflict: "identifier_conflict",
+  locked: "locked",
+  planning_failed: "planning_failed",
+} as const;
+
+export interface FindingSummary {
+  count: number;
+  kind: FindingKind;
+  sourceId?: string | null;
+}
+
+export type RunStatus = (typeof RunStatus)[keyof typeof RunStatus];
+
+export const RunStatus = {
+  queued: "queued",
+  planning: "planning",
+  previewed: "previewed",
+  awaiting_review: "awaiting_review",
+  applying: "applying",
+  completed: "completed",
+  failed: "failed",
+  cancelled: "cancelled",
+} as const;
+
+export type RunTrigger = (typeof RunTrigger)[keyof typeof RunTrigger];
+
+export const RunTrigger = {
+  manual: "manual",
+  schedule: "schedule",
+  source_change: "source_change",
+  mapping_update: "mapping_update",
+  policy_save: "policy_save",
+  edit: "edit",
+} as const;
+
+export type RunEvidenceWrites = { [key: string]: number };
+
+export interface RunEvidence {
+  findingCount: number;
+  findings: FindingSummary[];
+  policyId?: string | null;
+  status: RunStatus;
+  trigger: RunTrigger;
+  writes: RunEvidenceWrites;
+}
+
+export type ActivityEvidence =
+  | {
+      data: ObservedChange;
+      kind: "change";
+    }
+  | {
+      data: ProposedWrite;
+      kind: "write";
+    }
+  | {
+      data: ScanEvidence;
+      kind: "scan";
+    }
+  | {
+      data: RunEvidence;
+      kind: "run";
+    };
+
+export interface ActivityDetail {
+  event: Activity;
+  evidence?: ActivityEvidence | null;
+}
+
+export interface ActivityPage {
+  events: Activity[];
+  nextCursor?: string | null;
+}
+
 export type Signed64 = string;
 
 export type HexBytes = string;
@@ -180,57 +478,11 @@ export interface CallbackEndpoint {
   path: string;
 }
 
-export type Field =
-  | {
-      kind: "named_flag";
-      reference: string;
-    }
-  | {
-      kind: "named_count";
-      reference: string;
-    }
-  | {
-      kind: "membership";
-      list: string;
-    }
-  | {
-      kind: "note";
-    }
-  | {
-      kind: "completed";
-    }
-  | {
-      kind: "completions";
-    }
-  | {
-      axis: string;
-      kind: "progress";
-    }
-  | {
-      kind: "status";
-    }
-  | {
-      kind: "rating";
-    }
-  | {
-      kind: "started";
-    }
-  | {
-      kind: "finished";
-    };
-
 export interface ListProfile {
   autoConsumed: boolean;
   label: string;
   removable: boolean;
   semantic?: string | null;
-}
-
-export interface RatingScale {
-  maximum: string;
-  minimum: string;
-  minimum_exclusive: boolean;
-  step: string;
 }
 
 export interface FieldProfile {
@@ -400,13 +652,6 @@ export interface ConnectionInspectionResponse {
   settings: AdapterSettingResponse[];
 }
 
-export interface ProgressCounter {
-  axis: string;
-  field: string;
-  reference: string;
-  ticksPerUnit: number;
-}
-
 export type ContentAddress =
   | {
       kind: "reference";
@@ -422,65 +667,6 @@ export type ContentAddress =
 
 export interface ContinueAuthenticationRequest {
   values: AdapterSettingRequest[];
-}
-
-export type Status = (typeof Status)[keyof typeof Status];
-
-export const Status = {
-  planning: "planning",
-  active: "active",
-  paused: "paused",
-  dropped: "dropped",
-  completed: "completed",
-  repeating: "repeating",
-} as const;
-
-export type ItemValue =
-  | {
-      kind: "flag";
-      value: boolean;
-    }
-  | {
-      kind: "text";
-      value: string;
-    }
-  | {
-      kind: "count";
-      value: number;
-    }
-  | {
-      kind: "status";
-      value: Status;
-    }
-  | {
-      kind: "rating";
-      value: string;
-    }
-  | {
-      kind: "date";
-      value: string;
-    }
-  | {
-      kind: "instant";
-      value: number;
-    };
-
-export interface FieldValue {
-  changedAt?: number | null;
-  field: Field;
-  value: ItemValue | null;
-}
-
-export interface Contributor {
-  changedAt?: number | null;
-  destinationField?: Field | null;
-  itemKey: string;
-  matchedVia?: string | null;
-  observation?: FieldValue | null;
-  progressCounter?: ProgressCounter | null;
-  rounded: boolean;
-  scale?: RatingScale | null;
-  source: string;
 }
 
 export interface CreateConnectionRequest {
@@ -505,29 +691,10 @@ export interface DeleteConnectionRequest {
   forget?: boolean;
 }
 
-export type LockMode = (typeof LockMode)[keyof typeof LockMode];
-
-export const LockMode = {
-  permanent: "permanent",
-  until_sources_change: "until_sources_change",
-} as const;
-
 export interface Edit {
   fields: FieldValue[];
   lock?: LockMode | null;
 }
-
-export type Selection = (typeof Selection)[keyof typeof Selection];
-
-export const Selection = {
-  progress: "progress",
-  rating: "rating",
-  status: "status",
-  dates: "dates",
-  completions: "completions",
-  membership: "membership",
-  notes: "notes",
-} as const;
 
 export interface EffectReceipt {
   channel: Selection;
@@ -617,25 +784,6 @@ export interface ExpectedFingerprintRequest {
   expectedFingerprint: string;
 }
 
-export type FindingKind = (typeof FindingKind)[keyof typeof FindingKind];
-
-export const FindingKind = {
-  no_destination_match: "no_destination_match",
-  progress_gap: "progress_gap",
-  conflict: "conflict",
-  precedence_fallback: "precedence_fallback",
-  unsupported_direction: "unsupported_direction",
-  safeguard: "safeguard",
-  entry_creation_disabled: "entry_creation_disabled",
-  unsupported_field: "unsupported_field",
-  destination_unavailable: "destination_unavailable",
-  lookup_failed: "lookup_failed",
-  mapping_diagnostic: "mapping_diagnostic",
-  identifier_conflict: "identifier_conflict",
-  locked: "locked",
-  planning_failed: "planning_failed",
-} as const;
-
 export interface Finding {
   count: number;
   createdAt: number;
@@ -658,12 +806,6 @@ export interface FindingItem {
 export interface FindingItemsPage {
   items: FindingItem[];
   nextCursor?: number | null;
-}
-
-export interface FindingSummary {
-  count: number;
-  kind: FindingKind;
-  sourceId?: string | null;
 }
 
 export interface FindingsPage {
@@ -716,13 +858,6 @@ export const Side = {
 export interface Location {
   index: number;
   side: Side;
-}
-
-export interface Lock {
-  baseline?: FieldValue | null;
-  itemKey: string;
-  mode: LockMode;
-  value: FieldValue;
 }
 
 export interface LoginRedirect {
@@ -887,12 +1022,6 @@ export interface MembershipRoute {
   sourceList: string;
 }
 
-export interface MutationContract {
-  atomic: boolean;
-  checksRevision: boolean;
-  deduplicatesOperations: boolean;
-}
-
 export interface OidcClient {
   clientId: string;
   clientSecret?: string | null;
@@ -902,13 +1031,6 @@ export interface OidcClient {
 export interface OpenApiDocumentResponse {
   [key: string]: unknown;
 }
-
-export type Operation = (typeof Operation)[keyof typeof Operation];
-
-export const Operation = {
-  update: "update",
-  create: "create",
-} as const;
 
 export interface OrderMappingSources {
   expectedFingerprint: string;
@@ -989,31 +1111,6 @@ export interface Policy {
   id: string;
   nextRunAt?: number | null;
   revision: number;
-}
-
-export type WriteOrigin = (typeof WriteOrigin)[keyof typeof WriteOrigin];
-
-export const WriteOrigin = {
-  policy: "policy",
-  edit: "edit",
-} as const;
-
-export interface ProposedWrite {
-  before: FieldValue[];
-  contributors: Contributor[];
-  derivedStatus: boolean;
-  destination: string;
-  effects: Selection[];
-  fields: FieldValue[];
-  interpretation: string;
-  itemKey: string;
-  locks?: Lock[];
-  mutation?: MutationContract | null;
-  operation: Operation;
-  origin: WriteOrigin;
-  progressCounters?: ProgressCounter[];
-  references: string[];
-  title: string;
 }
 
 export interface Preview {
@@ -1212,30 +1309,6 @@ export interface RollbackProviderRequest {
   retainedArtifactId: string;
 }
 
-export type RunStatus = (typeof RunStatus)[keyof typeof RunStatus];
-
-export const RunStatus = {
-  queued: "queued",
-  planning: "planning",
-  previewed: "previewed",
-  awaiting_review: "awaiting_review",
-  applying: "applying",
-  completed: "completed",
-  failed: "failed",
-  cancelled: "cancelled",
-} as const;
-
-export type RunTrigger = (typeof RunTrigger)[keyof typeof RunTrigger];
-
-export const RunTrigger = {
-  manual: "manual",
-  schedule: "schedule",
-  source_change: "source_change",
-  mapping_update: "mapping_update",
-  policy_save: "policy_save",
-  edit: "edit",
-} as const;
-
 export interface Run {
   createdAt: number;
   findingCount: number;
@@ -1382,6 +1455,16 @@ export interface StartAuthenticationRequest {
   values: AdapterSettingRequest[];
 }
 
+export type TimelineFilter = (typeof TimelineFilter)[keyof typeof TimelineFilter];
+
+export const TimelineFilter = {
+  highlights: "highlights",
+  all: "all",
+  incoming: "incoming",
+  review: "review",
+  attention: "attention",
+} as const;
+
 export interface TrustProviderSourceRequest {
   checks?: ProviderSourceChecks | null;
   publisher?: ProviderPublisher | null;
@@ -1403,6 +1486,13 @@ export interface WritesPage {
   nextCursor?: string | null;
   writes: WriteDetail[];
 }
+
+export type ListActivityParams = {
+  filter?: TimelineFilter;
+  cursor?: string;
+  from?: number;
+  until?: number;
+};
 
 export type AuditHistoryParams = {
   before?: number;
@@ -1460,6 +1550,44 @@ export type RunsParams = {
 
 export type RunWritesParams = {
   cursor?: string;
+};
+
+export const getListActivityUrl = (params?: ListActivityParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/activity?${stringifiedParams}` : `/api/v1/activity`;
+};
+
+export const listActivity = async (
+  params?: ListActivityParams,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ActivityPage> => {
+  return generatedFetch<ActivityPage>(getListActivityUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetActivityUrl = (id: string) => {
+  return `/api/v1/activity/${encodeURIComponent(String(id))}`;
+};
+
+export const getActivity = async (
+  id: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ActivityDetail> => {
+  return generatedFetch<ActivityDetail>(getGetActivityUrl(id), {
+    ...options,
+    method: "GET",
+  });
 };
 
 export const getAuditHistoryUrl = (params?: AuditHistoryParams) => {

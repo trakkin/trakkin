@@ -1,3 +1,4 @@
+pub(super) mod activity;
 pub(super) mod auth;
 pub(super) mod catalog;
 pub(super) mod connections;
