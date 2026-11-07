@@ -2,6 +2,7 @@ monorepo_root = true
 
 [monorepo]
 config_roots = ["backend", "crates", "frontend"]
+lockfile = true
 
 [bootstrap.mise_shell_activate]
 bashrc = "activate"

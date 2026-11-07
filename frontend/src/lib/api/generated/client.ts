@@ -1,6 +1,6 @@
-import { generatedFetch } from "../client.ts";
-import { generatedEmptyFetch } from "../client.ts";
-import { generatedTextFetch } from "../client.ts";
+import { generatedFetch } from "$/lib/api/client";
+import { generatedEmptyFetch } from "$/lib/api/client";
+import { generatedTextFetch } from "$/lib/api/client";
 export interface Account {
   activeSessions: number;
   admin: boolean;
