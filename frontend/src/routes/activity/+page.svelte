@@ -4,12 +4,14 @@ import { PagedResults } from "$/lib/api/paged-results.svelte";
 import ResultsFooter from "$/lib/components/ResultsFooter.svelte";
 import { activityFilters, activityGroups } from "$/lib/presentation/activity";
 import { countLabel } from "$/lib/presentation/format";
+import ActivityDetails from "$/routes/activity/ActivityDetails.svelte";
 import ActivityRow from "$/routes/activity/ActivityRow.svelte";
 import { Activity, CalendarDays, SearchX } from "@lucide/svelte";
 import { Button, EmptyState, LoadingState, PageFrame, PageToolbar, Select, UnavailableState } from "@trakkin/svelte";
 
 let filter = $state<TimelineFilter>("highlights");
 let revision = $state(0);
+let selected = $state<string>();
 const timeline = new PagedResults<ActivityEvent, string>("Activity could not be loaded.");
 const groups = $derived(activityGroups(timeline.items));
 const overview = $derived(filter === "highlights" || filter === "all");
@@ -17,6 +19,7 @@ const overview = $derived(filter === "highlights" || filter === "all");
 $effect(() => {
   const current = filter;
   void revision;
+  selected = undefined;
   timeline.start(async (cursor, signal) => {
     const { events, nextCursor } = await listActivity({ filter: current, cursor }, { signal });
     return { items: events, nextCursor };
@@ -58,7 +61,11 @@ $effect(() => {
         </h2>
         <ol class="mt-2.5 space-y-2">
           {#each group.events as event (event.id)}
-            <ActivityRow {event} />
+            <ActivityRow
+              {event}
+              selected={selected === event.id}
+              oninspect={() => (selected = event.id)}
+            />
           {/each}
         </ol>
       </section>
@@ -93,3 +100,8 @@ $effect(() => {
       />{/if}
   </div>
 </PageFrame>
+
+<ActivityDetails
+  event={timeline.items.find((event) => event.id === selected)}
+  onclose={() => (selected = undefined)}
+/>

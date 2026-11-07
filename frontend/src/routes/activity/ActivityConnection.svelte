@@ -2,9 +2,9 @@
 import type { Activity } from "$/lib/api/generated/client";
 import { Server } from "@lucide/svelte";
 
-type Props = { event: Activity };
+type Props = { event: Activity; detailed?: boolean };
 
-let { event }: Props = $props();
+let { event, detailed = false }: Props = $props();
 const names = $derived([...new Set([event.connectionName, event.sourceName].filter(Boolean))]);
 </script>
 
@@ -18,6 +18,6 @@ const names = $derived([...new Set([event.connectionName, event.sourceName].filt
       size={13}
       class="shrink-0 text-text-muted"
     />
-    <span class="truncate">{names[0]}</span>
+    <span class={detailed ? "wrap-anywhere" : "truncate"}>{detailed ? names.join(" \u00b7 ") : names[0]}</span>
   </span>
 {/if}

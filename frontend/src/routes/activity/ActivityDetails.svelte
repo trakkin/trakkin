@@ -1,0 +1,171 @@
+<script lang="ts">
+import { catalogHref } from "$/lib/api/catalog";
+import { getErrorMessage } from "$/lib/api/client";
+import { getActivity, type Activity, type ActivityDetail } from "$/lib/api/generated/client";
+import { activityIconStyle, activityKindLabel, activityStyle } from "$/lib/presentation/activity";
+import { formatInstant, sentenceLabel } from "$/lib/presentation/format";
+import { triggerLabel } from "$/lib/presentation/synchronization";
+import { sessionRequest } from "$/lib/state/session";
+import ActivityConnection from "$/routes/activity/ActivityConnection.svelte";
+import ActivityEvidence from "$/routes/activity/ActivityEvidence.svelte";
+import { resolve } from "$app/paths";
+import { BookOpen, GitMerge } from "@lucide/svelte";
+import { Button, Chip, Dialog, LoadingState, Notice } from "@trakkin/svelte";
+
+type Props = {
+  event?: Activity;
+  onclose: () => void;
+};
+
+let { event, onclose }: Props = $props();
+let returnId: string | undefined;
+let detail = $state<ActivityDetail>();
+let loading = $state(false);
+let error = $state("");
+let revision = $state(0);
+
+const id = $derived(event?.id);
+const shown = $derived(detail?.event.id === id ? detail?.event : event);
+const evidence = $derived(detail?.event.id === id ? detail?.evidence : undefined);
+
+function close() {
+  returnId = event?.id;
+  onclose();
+}
+
+$effect(() => {
+  const selected = id;
+  void revision;
+  detail = undefined;
+  error = "";
+  loading = !!selected;
+  if (!selected) return;
+  const request = new AbortController();
+  const signal = AbortSignal.any([request.signal, sessionRequest().signal]);
+  void getActivity(selected, { signal })
+    .then((value) => {
+      if (!signal.aborted) detail = value;
+    })
+    .catch((cause) => {
+      if (!signal.aborted) error = getErrorMessage(cause, "Activity details could not be loaded.");
+    })
+    .finally(() => {
+      if (!signal.aborted) loading = false;
+    });
+  return () => request.abort();
+});
+</script>
+
+<Dialog.Root
+  open={!!event}
+  onOpenChange={(open) => {
+    if (!open) close();
+  }}
+>
+  <Dialog.Drawer
+    size="lg"
+    onCloseAutoFocus={(event) => {
+      event.preventDefault();
+      if (returnId) document.getElementById(`activity-${returnId}`)?.focus();
+    }}
+  >
+    {#if shown}
+      {@const style = activityStyle(shown)}
+      <Dialog.Header
+        title="Activity details"
+        closeLabel="Close activity details"
+        onclose={close}
+      />
+      <Dialog.Description class="sr-only">{activityKindLabel(shown.kind)}: {shown.title}</Dialog.Description>
+
+      {#key shown.id}
+        <Dialog.Body flush>
+          <section
+            aria-label="Activity overview"
+            class="grid gap-2 border-b border-border-subtle bg-surface-raised/50 p-(--dialog-padding) text-meta text-text-muted"
+          >
+            <div class="control-group flex-wrap">
+              <span class={["grid size-5 place-items-center rounded-full border", activityIconStyle[style.tone]]}
+                ><style.icon
+                  size={12}
+                  aria-hidden="true"
+                /></span
+              >
+              <span class="font-medium text-text-secondary">{activityKindLabel(shown.kind)}</span>
+              {#if shown.status !== "observed"}<Chip
+                  size="inline"
+                  tone={style.tone}
+                  status>{sentenceLabel(shown.status)}</Chip
+                >{/if}
+            </div>
+            <h2 class="text-title leading-tight font-semibold wrap-anywhere text-text-primary">{shown.title}</h2>
+            <ActivityConnection
+              event={shown}
+              detailed
+            />
+            <div class="control-group flex-wrap">
+              <time datetime={new Date(shown.occurredAt).toISOString()}>{formatInstant(shown.occurredAt)}</time>
+              {#if evidence?.kind === "run"}
+                <span>&middot; {triggerLabel(evidence.data.trigger)}</span>
+              {/if}
+            </div>
+          </section>
+          <div class="space-y-(--section-gap) p-(--dialog-padding)">
+            {#if shown.summary}<p
+                class={[
+                  "text-label leading-5 wrap-anywhere",
+                  style.tone === "danger" || style.tone === "warning" ? "text-warning" : "text-text-secondary",
+                ]}
+              >
+                {shown.summary}
+              </p>{/if}
+            {#if loading}
+              <LoadingState
+                inline
+                label="Loading activity details&hellip;"
+              />
+            {:else if error}
+              <Notice
+                >{error}{#snippet actions()}<Button
+                    size="sm"
+                    onclick={() => revision++}>Retry</Button
+                  >{/snippet}</Notice
+              >
+            {:else if evidence}
+              <ActivityEvidence
+                event={shown}
+                {evidence}
+              />
+            {/if}
+          </div>
+        </Dialog.Body>
+      {/key}
+      {#if shown.runId || (shown.connectionId && shown.sourceId)}
+        <Dialog.Footer>
+          {#if shown.connectionId && shown.sourceId}
+            <Button
+              class="flex-1 whitespace-nowrap"
+              icon={BookOpen}
+              aria-label="Open library catalog"
+              href={catalogHref(shown.connectionId, shown.sourceId)}>Open in catalog</Button
+            >
+          {/if}
+          {#if shown.runId}
+            {@const review =
+              evidence?.kind === "run"
+                ? (evidence.data.writes.review ?? 0) > 0
+                : shown.status === "review" || shown.status === "awaiting_review"}
+            <Button
+              class="flex-1 whitespace-nowrap"
+              icon={GitMerge}
+              aria-label={review ? "Review synchronization run" : "View synchronization run"}
+              variant="primary"
+              href={resolve(`/synchronization?run=${encodeURIComponent(shown.runId)}`)}
+              >{review ? "Review run" : "View run"}</Button
+            >
+          {/if}
+        </Dialog.Footer>
+      {/if}
+    {/if}
+  </Dialog.Drawer>
+</Dialog.Root>

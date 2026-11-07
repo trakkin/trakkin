@@ -2,6 +2,7 @@ import type {
   Field,
   FindingKind,
   ItemValue,
+  ObservedField,
   ProgressCounter,
   ProposedWrite,
   RunStatus,
@@ -76,19 +77,23 @@ export function valueLabel(value?: ItemValue | null, counter?: ProgressCounter |
   return String(value.value);
 }
 
+export function changeLabels({ before, after, beforeCounter, afterCounter }: ObservedField) {
+  return {
+    key: fieldKey(after.field),
+    label: fieldLabel(after.field),
+    cleared: after.value == null,
+    before: valueLabel(before ? (before.value ?? null) : undefined, beforeCounter),
+    after: valueLabel(after.value ?? null, afterCounter),
+  };
+}
+
 export function writeChanges(write: ProposedWrite) {
   const previous = new Map(write.before.map((field) => [fieldKey(field.field), field]));
   const counters = new Map(write.progressCounters?.map((counter) => [counter.field, counter]));
   return write.fields.map((after) => {
     const before = previous.get(fieldKey(after.field));
     const counter = after.field.kind === "progress" ? counters.get(after.field.axis) : undefined;
-    return {
-      key: fieldKey(after.field),
-      label: fieldLabel(after.field),
-      cleared: after.value == null,
-      before: valueLabel(before ? (before.value ?? null) : undefined, counter),
-      after: valueLabel(after.value ?? null, counter),
-    };
+    return changeLabels({ before, after, beforeCounter: counter, afterCounter: counter });
   });
 }
 

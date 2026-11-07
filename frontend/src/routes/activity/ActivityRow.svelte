@@ -1,22 +1,20 @@
 <script lang="ts">
-import { catalogHref } from "$/lib/api/catalog";
 import type { Activity } from "$/lib/api/generated/client";
 import { activityIconStyle, activityKindLabel, activityStyle } from "$/lib/presentation/activity";
 import { sentenceLabel } from "$/lib/presentation/format";
 import ActivityConnection from "$/routes/activity/ActivityConnection.svelte";
-import { resolve } from "$app/paths";
 import { ChevronRight } from "@lucide/svelte";
 import { Chip } from "@trakkin/svelte";
 
-type Props = { event: Activity };
+type Props = {
+  event: Activity;
+  selected: boolean;
+  oninspect: () => void;
+};
 
-let { event }: Props = $props();
+let { event, selected, oninspect }: Props = $props();
 const style = $derived(activityStyle(event));
 const date = $derived(new Date(event.occurredAt));
-const href = $derived.by(() => {
-  if (event.runId) return resolve(`/synchronization?run=${encodeURIComponent(event.runId)}`);
-  if (event.connectionId && event.sourceId) return catalogHref(event.connectionId, event.sourceId);
-});
 </script>
 
 <li
@@ -42,13 +40,14 @@ const href = $derived.by(() => {
       </span>
     </span>
   </span>
-  <svelte:element
-    this={href ? "a" : "div"}
-    {href}
-    class={[
-      "@container flex min-w-0 items-center gap-2 rounded-panel border border-border-subtle bg-surface-raised/55 p-2 outline-none sm:gap-3 sm:px-3",
-      href && "hover:border-border-strong hover:bg-surface-selected focus-visible:ring-2 focus-visible:ring-accent",
-    ]}
+  <button
+    id={`activity-${event.id}`}
+    type="button"
+    aria-label={`View activity: ${event.title}`}
+    aria-haspopup="dialog"
+    data-selected={selected}
+    class="@container flex min-w-0 cursor-pointer items-center gap-2 rounded-panel border border-border-subtle bg-surface-raised/55 p-2 text-left outline-none hover:border-border-strong hover:bg-surface-selected focus-visible:ring-2 focus-visible:ring-accent data-[selected=true]:border-accent/30 data-[selected=true]:bg-surface-raised sm:gap-3 sm:px-3"
+    onclick={oninspect}
   >
     <div
       class="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 @sm:grid @sm:grid-cols-[minmax(0,1fr)_auto] @sm:gap-x-3"
@@ -80,10 +79,10 @@ const href = $derived.by(() => {
           {event.summary}
         </p>{/if}
     </div>
-    {#if href}<ChevronRight
-        size={14}
-        class="shrink-0 text-text-muted"
-        aria-hidden="true"
-      />{/if}
-  </svelte:element>
+    <ChevronRight
+      size={14}
+      class="shrink-0 text-text-muted"
+      aria-hidden="true"
+    />
+  </button>
 </li>
