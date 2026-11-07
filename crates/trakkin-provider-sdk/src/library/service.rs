@@ -1,5 +1,8 @@
-use std::{future::Future, sync::Arc};
+use std::{future::Future, pin::Pin, sync::Arc};
 
+use futures_util::StreamExt;
+use tokio_stream::Stream;
+use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status as RpcStatus};
 
 use super::*;
@@ -7,11 +10,16 @@ use crate::codec::Wire;
 
 pub struct Service<T> {
     provider: Arc<T>,
+    shutdown: CancellationToken,
 }
 
 impl<T> Service<T> {
     pub fn new(provider: Arc<T>) -> Self {
-        Self { provider }
+        Self::with_shutdown(provider, CancellationToken::new())
+    }
+
+    pub(crate) fn with_shutdown(provider: Arc<T>, shutdown: CancellationToken) -> Self {
+        Self { provider, shutdown }
     }
 }
 
@@ -144,6 +152,43 @@ impl<T: LibraryProvider> library_service_server::LibraryService for Service<T> {
         response!(LookupResponse, lookup_response, result)
     }
 
+    type WatchStream =
+        Pin<Box<dyn Stream<Item = std::result::Result<WatchResponse, RpcStatus>> + Send>>;
+
+    async fn watch(
+        &self,
+        request: Request<WatchRequest>,
+    ) -> std::result::Result<Response<Self::WatchStream>, RpcStatus> {
+        let WatchRequest {
+            context,
+            source,
+            cursor,
+        } = request.into_inner();
+        let expected = source.clone();
+        let stream = self
+            .shutdown
+            .run_until_cancelled(with_deadline(context, source, |source| async move {
+                validation::validate_cursor(cursor.as_deref())?;
+                self.provider.watch(source, cursor).await
+            }))
+            .await
+            .ok_or_else(|| RpcStatus::unavailable("provider is shutting down"))?
+            .map_err(status)?;
+        let stream = stream
+            .map(move |signal| {
+                let signal = signal.map_err(status)?;
+                if signal.source != expected {
+                    return Err(RpcStatus::data_loss("signal belongs to another source"));
+                }
+                validation::signal(&signal).map_err(status)?;
+                Ok(WatchResponse {
+                    signal: Some(signal),
+                })
+            })
+            .take_until(self.shutdown.clone().cancelled_owned());
+        Ok(Response::new(Box::pin(stream)))
+    }
+
     async fn write(
         &self,
         request: Request<WriteRequest>,
@@ -161,5 +206,15 @@ impl<T: LibraryProvider> library_service_server::LibraryService for Service<T> {
         })
         .await;
         response!(WriteResponse, write_response, result)
+    }
+}
+
+fn status(failure: Failure) -> RpcStatus {
+    match failure.kind {
+        FailureKind::Unsupported => RpcStatus::unimplemented(failure.message),
+        FailureKind::InvalidInput => RpcStatus::invalid_argument(failure.message),
+        FailureKind::Permission => RpcStatus::permission_denied(failure.message),
+        FailureKind::InvalidData => RpcStatus::data_loss(failure.message),
+        _ => RpcStatus::unavailable(failure.message),
     }
 }

@@ -215,6 +215,8 @@ pub(crate) struct Profile {
     #[doc = "Maximum writes per provider request. Zero means the library is read-only."]
     pub maximum_writes: u32,
     pub mutation: Option<MutationContract>,
+    #[doc = "The provider can report changes while Trakkin is listening."]
+    pub watch: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[doc = "Other channels a write may change, keyed by the channel being written."]
     pub write_effects: BTreeMap<Selection, WriteEffect>,
@@ -523,6 +525,7 @@ impl From<catalog::Profile> for Profile {
             identity_namespaces: source.identity_namespaces,
             maximum_writes: source.maximum_writes,
             mutation: source.mutation.map(Into::into),
+            watch: source.watch,
             write_effects: source
                 .write_effects
                 .into_iter()

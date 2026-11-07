@@ -1,10 +1,13 @@
+mod watches;
+
 use std::{collections::BTreeSet, sync::Arc};
 
+use futures_util::StreamExt;
 use trakkin_provider_sdk::library::MAXIMUM_PAGE_SIZE;
 use uuid::Uuid;
 
 use crate::{
-    adapters::provider::library::{Gateway, ItemResult, SourceTarget},
+    adapters::provider::library::{ChangeSignal, Gateway, ItemResult, SourceTarget},
     error::{ApplicationError, ApplicationErrorCode},
     models::catalog::Profile,
     storage::catalog::{CatalogStore, Scan, ScanStatus},
@@ -163,6 +166,55 @@ impl CatalogService {
                 .await?;
         }
         Ok(false)
+    }
+
+    async fn watch_source(&self, user_id: Uuid, source: Uuid) -> Result<(), ApplicationError> {
+        let target = self.target(user_id, source).await?;
+        let profile = self.profile(&target).await?;
+        if !profile.watch {
+            return Err(ApplicationError::new(
+                ApplicationErrorCode::ProviderUnsupported,
+                "Library uses periodic scans",
+            ));
+        }
+        let mut events = self.gateway.watch(&target).await.map_err(provider_error)?;
+        while let Some(signal) = events.next().await {
+            self.signal(&target, signal.map_err(provider_error)?)
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn signal(
+        &self,
+        target: &SourceTarget,
+        signal: ChangeSignal,
+    ) -> Result<(), ApplicationError> {
+        if signal.namespace != target.namespace || signal.key != target.key {
+            return Ok(());
+        }
+        if signal.rescan {
+            self.store.queue_signal(target).await?;
+        }
+        if !signal.items.is_empty() {
+            let profile = self.profile(target).await?;
+            let items = self
+                .gateway
+                .get_items(target, signal.items)
+                .await
+                .map_err(provider_error)?;
+            for (key, result) in items {
+                match result {
+                    ItemResult::Found(mut item) => {
+                        profile.apply_to(&mut item);
+                        self.store.record(target, &item).await?
+                    }
+                    ItemResult::Absent => self.store.retire(target, &key).await?,
+                    ItemResult::Unavailable(_) => (),
+                }
+            }
+        }
+        Ok(())
     }
 
     pub async fn target(

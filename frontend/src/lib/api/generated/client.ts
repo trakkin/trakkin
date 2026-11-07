@@ -1028,6 +1028,7 @@ export interface Profile {
   lookupNamespaces: string[];
   maximumWrites: number;
   mutation?: MutationContract | null;
+  watch: boolean;
   writeEffects?: Partial<
     Record<"progress" | "rating" | "status" | "dates" | "completions" | "membership" | "notes", WriteEffect>
   >;

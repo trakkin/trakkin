@@ -68,6 +68,16 @@ pub enum ScanStatus {
     Failed,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, FromRow)]
+pub(crate) struct WatchKey {
+    pub source: Uuid,
+    pub user_id: Uuid,
+    pub connection: Uuid,
+    pub revision: i64,
+    pub generation: i64,
+    pub artifact: Uuid,
+}
+
 #[derive(FromRow)]
 struct TargetRow {
     id: Uuid,
@@ -211,6 +221,26 @@ LIMIT 1
         .await?)
     }
 
+    pub(crate) async fn available_sources(&self) -> Result<Vec<WatchKey>, Error> {
+        Ok(sqlx::query_as(
+            r#"
+SELECT
+    s.id AS source, c.user_id, c.id AS connection,
+    c.execution_revision AS revision, d.generation, d.artifact_id AS artifact
+FROM sources s
+JOIN connections c ON c.id = s.connection_id
+JOIN provider_deployments d ON d.provider_id = c.provider_id
+WHERE
+    s.included AND s.removed_at IS NULL
+    AND s.availability = 'available'
+    AND c.status = 'ready'
+ORDER BY s.id
+"#,
+        )
+        .fetch_all(&self.0)
+        .await?)
+    }
+
     pub async fn schedule_scans(&self) -> Result<bool, Error> {
         let queued = sqlx::query(
             r#"
@@ -240,6 +270,22 @@ LIMIT 32 ON CONFLICT DO NOTHING
         .execute(&self.0)
         .await?;
         Ok(queued.rows_affected() > 0)
+    }
+
+    pub(crate) async fn queue_signal(&self, target: &SourceTarget) -> Result<(), Error> {
+        let mut tx = self.0.begin().await?;
+        check_target(&mut tx, target).await?;
+        sqlx::query(
+            r#"
+INSERT INTO catalog_scans (id, source_id, status)
+VALUES (gen_random_uuid(), $1, 'queued') ON CONFLICT DO NOTHING
+"#,
+        )
+        .bind(target.id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     pub async fn claim(&self) -> Result<Option<Scan>, Error> {

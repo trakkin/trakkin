@@ -113,7 +113,7 @@ where
             admission.clone(),
         ))
         .add_service(InterceptedService::new(
-            LibraryServiceServer::new(library::Service::new(provider))
+            LibraryServiceServer::new(library::Service::with_shutdown(provider, stopping.clone()))
                 .max_encoding_message_size(library::MAXIMUM_MESSAGE_BYTES)
                 .max_decoding_message_size(library::MAXIMUM_MESSAGE_BYTES),
             admission,

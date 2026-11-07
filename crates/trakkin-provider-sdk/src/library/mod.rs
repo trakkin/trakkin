@@ -15,6 +15,7 @@ pub const MAXIMUM_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAXIMUM_PAGE_SIZE: u32 = 500;
 
 pub type Result<T> = std::result::Result<T, Failure>;
+pub type SignalStream = std::pin::Pin<Box<dyn tokio_stream::Stream<Item = Result<Signal>> + Send>>;
 
 #[tonic::async_trait]
 pub trait LibraryProvider: Send + Sync + 'static {
@@ -31,6 +32,10 @@ pub trait LibraryProvider: Send + Sync + 'static {
     }
 
     async fn lookup(&self, _: Key, _: Vec<String>) -> Result<Matches> {
+        Err(Failure::unsupported())
+    }
+
+    async fn watch(&self, _: Key, _: Option<String>) -> Result<SignalStream> {
         Err(Failure::unsupported())
     }
 

@@ -62,10 +62,11 @@ message MutationContract {
 message Profile {
   repeated CapabilityProfile capability_profiles = 1;
   repeated string lookup_namespaces = 2;
-  uint32 maximum_writes = 3;
-  repeated WriteEffect write_effects = 4;
-  MutationContract mutation = 5;
-  repeated string identity_namespaces = 6;
+  bool watch = 3;
+  uint32 maximum_writes = 4;
+  repeated WriteEffect write_effects = 5;
+  MutationContract mutation = 6;
+  repeated string identity_namespaces = 7;
 }
 
 message DescribeRequest {

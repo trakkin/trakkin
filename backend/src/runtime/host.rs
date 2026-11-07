@@ -261,6 +261,7 @@ impl Host {
                 .await;
             }
         });
+        workers.spawn(catalog.clone().run_watches(shutdown_receiver.clone()));
         let scans = catalog.store.clone();
         let shutdown = shutdown_receiver.clone();
         workers.spawn(async move {

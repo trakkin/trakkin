@@ -1,0 +1,23 @@
+syntax = "proto3";
+
+package trakkin.library.v1;
+
+import "trakkin/common/v1/context.proto";
+import "trakkin/common/v1/identity.proto";
+
+message Signal {
+  trakkin.common.v1.Key source = 1;
+  repeated string items = 2;
+  bool rescan = 3;
+  optional string cursor = 4;
+}
+
+message WatchRequest {
+  trakkin.common.v1.Context context = 1;
+  trakkin.common.v1.Key source = 2;
+  optional string cursor = 3;
+}
+
+message WatchResponse {
+  Signal signal = 1;
+}

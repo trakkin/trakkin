@@ -375,6 +375,28 @@ fn data(message: &str) -> Failure {
     Failure::new(FailureKind::InvalidData, message)
 }
 
+impl Signal {
+    pub fn validate(&self) -> Result<()> {
+        signal(self)
+    }
+}
+
+pub(super) fn signal(signal: &Signal) -> Result<()> {
+    signal
+        .source
+        .as_ref()
+        .ok_or_else(|| data("missing signal source"))?
+        .validate()?;
+    validate_cursor(signal.cursor.as_deref())?;
+    if signal.items.len() > MAXIMUM_PAGE_SIZE as usize
+        || signal.items.iter().collect::<HashSet<_>>().len() != signal.items.len()
+        || signal.items.iter().any(|key| !valid_key(key))
+    {
+        return Err(data("invalid signal contents"));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

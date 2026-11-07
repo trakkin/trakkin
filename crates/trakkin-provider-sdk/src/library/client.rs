@@ -89,6 +89,28 @@ where
         let requested=references.clone();
         move |result| {validation::matches(&requested,&result)?;Ok::<_,Failure>(result)}
     });
+    pub async fn watch(
+        &mut self,
+        source: Key,
+        cursor: Option<String>,
+    ) -> std::result::Result<tonic::Streaming<WatchResponse>, ClientError> {
+        source.validate()?;
+        validation::validate_cursor(cursor.as_deref())?;
+        let context = Context::with_timeout("watch", self.timeout)?;
+        let mut request = Request::new(WatchRequest {
+            context: Some(context.into_wire()),
+            source: Some(source),
+            cursor,
+        });
+        self.token.apply(&mut request);
+        Ok(
+            tokio::time::timeout(self.timeout, self.client.watch(request))
+                .await
+                .map_err(|_| tonic::Status::deadline_exceeded("library watch did not open"))??
+                .into_inner(),
+        )
+    }
+
     method!(write, WriteRequest, write_response => Writes, writes: Vec<Write>; mutation, {
         let keys=validation::writes(&writes)?;
         move |mut result| {validation::write_results(&keys,&mut result)?;Ok::<_,Failure>(result)}

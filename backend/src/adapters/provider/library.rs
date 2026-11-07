@@ -47,6 +47,15 @@ pub enum WriteOutcome {
     Uncertain(String),
 }
 
+pub struct ChangeSignal {
+    pub namespace: String,
+    pub key: String,
+    pub items: Vec<String>,
+    pub rescan: bool,
+}
+
+pub type Signals = futures_util::stream::BoxStream<'static, Result<ChangeSignal, Error>>;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
@@ -83,6 +92,10 @@ pub trait Gateway: Send + Sync {
         target: &SourceTarget,
         writes: Vec<Write>,
     ) -> Result<BTreeMap<String, WriteOutcome>, Error>;
+
+    async fn watch(&self, _: &SourceTarget) -> Result<Signals, Error> {
+        Err(wire::ClientError::Provider(wire::Failure::unsupported()).into())
+    }
 }
 
 pub struct ProcessGateway(ProcessSessionRegistry<AdapterProcess>);
@@ -246,6 +259,7 @@ impl Gateway for ProcessGateway {
                     atomic: contract.atomic,
                     deduplicates_operations: contract.deduplicates_operations,
                 }),
+            watch: profile.watch,
             write_effects,
         })
     }
@@ -277,6 +291,26 @@ impl Gateway for ProcessGateway {
                 })
             })
             .collect()
+    }
+
+    async fn watch(&self, target: &SourceTarget) -> Result<Signals, Error> {
+        use futures_util::StreamExt;
+        let access = self.0.read(target.connection).await?;
+        let (mut client, retired) = access
+            .ready_library(target, AdapterProcess::library_client)
+            .await?;
+        let stream = client.watch(key(target), None).await?;
+        Ok(stream
+            .map(|response| {
+                let response = response.map_err(wire::ClientError::Transport)?;
+                signal(
+                    response
+                        .signal
+                        .ok_or(Error::Invalid("missing change signal"))?,
+                )
+            })
+            .take_until(retired.cancelled_owned())
+            .boxed())
     }
 
     async fn write_batch(
@@ -569,5 +603,20 @@ fn encode_value(value: Value) -> Result<wire::value::Kind, Error> {
                 },
             )),
         }),
+    })
+}
+
+fn signal(signal: wire::Signal) -> Result<ChangeSignal, Error> {
+    signal
+        .validate()
+        .map_err(|_| Error::Invalid("invalid catalog signal"))?;
+    let source = signal
+        .source
+        .ok_or(Error::Invalid("missing signal source"))?;
+    Ok(ChangeSignal {
+        namespace: source.namespace,
+        key: source.value,
+        items: signal.items,
+        rescan: signal.rescan,
     })
 }

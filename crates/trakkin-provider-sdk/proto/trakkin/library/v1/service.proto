@@ -4,6 +4,7 @@ package trakkin.library.v1;
 
 import "trakkin/library/v1/item.proto";
 import "trakkin/library/v1/profile.proto";
+import "trakkin/library/v1/signal.proto";
 import "trakkin/library/v1/write.proto";
 
 service LibraryService {
@@ -12,4 +13,5 @@ service LibraryService {
   rpc GetItems(GetItemsRequest) returns (GetItemsResponse);
   rpc Lookup(LookupRequest) returns (LookupResponse);
   rpc Write(WriteRequest) returns (WriteResponse);
+  rpc Watch(WatchRequest) returns (stream WatchResponse);
 }

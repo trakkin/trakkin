@@ -101,6 +101,7 @@ export async function fallback(route: Route) {
       capabilityProfiles: [],
       maximumWrites: 0,
       lookupNamespaces: [],
+      watch: false,
     });
   if (url.pathname === "/api/v1/provider-sources") return json(route, []);
   if (/^\/api\/v1\/connections\/[^/]+\/discovery$/.test(url.pathname)) return json(route, null);

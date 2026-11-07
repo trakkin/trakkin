@@ -21,6 +21,7 @@ name = "release_fixture"
 path = "tests/fixtures/release_fixture.rs"
 
 [dependencies]
+futures-util.workspace = true
 getrandom = { workspace = true, optional = true, features = ["std"] }
 hex.workspace = true
 httpdate = { version = "1.0.3", optional = true }
