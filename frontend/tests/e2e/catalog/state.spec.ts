@@ -25,6 +25,7 @@ test("state stays readable during a lock failure and a pending review keeps its 
     if (pathname === "/api/v1/connections") return json(route, [{ ...connection, sources: [source] }]);
     if (pathname === `${base}/items`) return json(route, catalogPage([entry]));
     if (pathname === item) return json(route, entry.item);
+    if (pathname === `${item}/events`) return json(route, { events: [] });
     if (pathname === `${base}/profile`)
       return json(route, {
         maximumWrites: 1,
@@ -51,7 +52,7 @@ test("state stays readable during a lock failure and a pending review keeps its 
   await page.goto(`/catalog?connection=${connectionId}&source=${sourceId}`);
   await page.getByRole("button", { name: "Inspect Northstar" }).click();
   const panel = page.getByRole("region", { name: "Catalog details for Northstar" });
-  await panel.getByRole("tab", { name: "State" }).click();
+  await panel.getByRole("tab", { name: "State & history" }).click();
   const edit = panel.getByRole("button", { name: "Edit Rating" });
   await expect(panel.getByRole("alert")).toContainText("Locks unavailable");
   await expect(panel.getByText("7.5")).toBeVisible();

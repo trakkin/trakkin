@@ -139,6 +139,23 @@ test("browses sparse hierarchy, inspects an item, and refreshes through scans", 
       return json(route, catalogPage([episode]));
     }
     if (url.pathname === `${prefix}/items/${utf8Hex(episode.item.key)}`) return json(route, episode.item);
+    if (url.pathname === `${prefix}/items/${utf8Hex(episode.item.key)}/events`) {
+      const earlier = url.searchParams.has("before");
+      return json(route, {
+        events: [
+          {
+            id: earlier ? "earlier" : "latest",
+            event: {
+              kind: earlier ? "started" : "completed",
+              time: { kind: "date", value: earlier ? "2026-04-04" : "2026-04-05" },
+              item: episode.item.key,
+              references: [],
+            },
+          },
+        ],
+        nextCursor: earlier ? null : "00000000-0000-0000-0000-000000000001",
+      });
+    }
     if (url.pathname === `${prefix}/scans`) {
       scans += 1;
       return json(route, refreshScan("queued"));
@@ -154,6 +171,10 @@ test("browses sparse hierarchy, inspects an item, and refreshes through scans", 
   await expect(page.getByText("Episode two is missing.")).toBeVisible();
   await page.getByRole("tab", { name: "State" }).click();
   await expect(page.getByRole("region", { name: "Current state" }).getByText("Yes")).toBeVisible();
+  const history = page.getByRole("region", { name: "Activity history" });
+  await expect(history.getByText("2026-04-05")).toBeVisible();
+  await history.getByRole("button", { name: "Load earlier activity" }).click();
+  await expect(history.getByText("2026-04-04")).toBeVisible();
   expect(episodePages).toBe(1);
   await page.getByRole("button", { name: "Scan Fixture Catalog", exact: true }).click();
   await expect.poll(() => [scans, episodePages]).toEqual([1, 2]);

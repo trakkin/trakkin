@@ -4,6 +4,7 @@ import { getErrorMessage } from "$/lib/api/client";
 import { latestRequest } from "$/lib/api/latest-request";
 import CatalogMetadata from "$/lib/components/catalog/CatalogMetadata.svelte";
 import { sessionRequest } from "$/lib/state/session";
+import CatalogHistory from "$/routes/catalog/CatalogHistory.svelte";
 import CatalogMappings from "$/routes/catalog/CatalogMappings.svelte";
 import CatalogState from "$/routes/catalog/CatalogState.svelte";
 import { entryName } from "$/routes/catalog/listing";
@@ -96,7 +97,7 @@ async function refresh() {
         class="w-full justify-between"
       >
         <Tabs.Trigger value="overview">Overview</Tabs.Trigger>
-        <Tabs.Trigger value="state">State</Tabs.Trigger>
+        <Tabs.Trigger value="state">State & history</Tabs.Trigger>
         <Tabs.Trigger value="mappings">Mappings</Tabs.Trigger>
       </Tabs.List>
     </div>
@@ -143,6 +144,10 @@ async function refresh() {
               onchanged={refresh}
             />
           {/if}
+          <CatalogHistory
+            {sourceId}
+            item={entry.item}
+          />
         {/if}
       </Tabs.Content>
       <Tabs.Content value="mappings">
