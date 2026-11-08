@@ -638,6 +638,7 @@ CREATE TABLE catalog_scans (
     ),
     item_count INTEGER NOT NULL DEFAULT 0,
     confirmations_pending BOOLEAN NOT NULL DEFAULT FALSE,
+    history_error TEXT,
     requested_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
     started_at TIMESTAMPTZ,
     finished_at TIMESTAMPTZ,
@@ -906,3 +907,28 @@ CREATE TABLE activity (
     occurred_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp
 );
 CREATE INDEX activity_timeline ON activity (user_id, occurred_at DESC, id);
+
+CREATE TABLE catalog_event_cursors (
+    source_id UUID PRIMARY KEY REFERENCES sources (id) ON DELETE CASCADE,
+    connection_revision BIGINT NOT NULL,
+    deployment_generation BIGINT NOT NULL,
+    replay_cursor TEXT,
+    revision BIGINT NOT NULL,
+    completed_through TIMESTAMPTZ,
+    cursor TEXT
+);
+
+CREATE TABLE catalog_events (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    event_key TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('started', 'progressed', 'completed')),
+    item_key TEXT,
+    occurred_at TIMESTAMPTZ NOT NULL,
+    document JSONB NOT NULL,
+    deleted BOOLEAN NOT NULL DEFAULT FALSE,
+    UNIQUE (source_id, event_key)
+);
+CREATE INDEX catalog_event_history ON catalog_events (
+    source_id, item_key, occurred_at DESC, id
+);

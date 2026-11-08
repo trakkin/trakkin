@@ -110,6 +110,18 @@ impl CatalogService {
                         )
                         .await?;
                 }
+                if let Err(error) = self.collect_history(&target).await {
+                    let reason = match error.message.as_str() {
+                        "history cursor did not advance" => {
+                            "History cursor did not advance. Last completed checkpoint retained."
+                        }
+                        _ => {
+                            "History refresh failed. The next scan will resume from the last saved page."
+                        }
+                    };
+                    self.store.history_failure(scan.id, reason).await?;
+                    tracing::debug!(source = %target.id, reason, "catalog history could not be refreshed");
+                }
                 return Ok(());
             }
             cursor = page.cursor;
@@ -166,6 +178,49 @@ impl CatalogService {
                 .await?;
         }
         Ok(false)
+    }
+
+    async fn collect_history(&self, target: &SourceTarget) -> Result<(), ApplicationError> {
+        let profile = self.profile(target).await?;
+        if !profile.list_events {
+            return Ok(());
+        }
+        let mut checkpoint = self.store.history_checkpoint(target).await?;
+        let mut seen = BTreeSet::new();
+        if let Some(cursor) = &checkpoint.cursor {
+            seen.insert(cursor.clone());
+        }
+        for _ in 0..128 {
+            let page = self
+                .gateway
+                .list_events(
+                    target,
+                    checkpoint.cursor.clone(),
+                    BATCH_SIZE,
+                    None,
+                    checkpoint.replay_cursor.clone(),
+                )
+                .await
+                .map_err(provider_error)?;
+            if page
+                .cursor
+                .as_ref()
+                .is_some_and(|next| !seen.insert(next.clone()))
+            {
+                return Err(ApplicationError::new(
+                    ApplicationErrorCode::InvalidProviderData,
+                    "history cursor did not advance",
+                ));
+            }
+            checkpoint = self
+                .store
+                .commit_history_page(target, checkpoint, page)
+                .await?;
+            if checkpoint.cursor.is_none() {
+                return Ok(());
+            }
+        }
+        Ok(())
     }
 
     async fn watch_source(&self, user_id: Uuid, source: Uuid) -> Result<(), ApplicationError> {
@@ -236,6 +291,9 @@ impl CatalogService {
                     ItemResult::Unavailable(_) => (),
                 }
             }
+        }
+        if !signal.events.is_empty() {
+            self.store.record_events(target, &signal.events).await?;
         }
         Ok(())
     }

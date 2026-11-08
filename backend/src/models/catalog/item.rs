@@ -156,6 +156,7 @@ pub struct Profile {
     pub identity_namespaces: BTreeSet<String>,
     pub maximum_writes: u32,
     pub mutation: Option<MutationContract>,
+    pub list_events: bool,
     pub watch: bool,
     pub callbacks: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

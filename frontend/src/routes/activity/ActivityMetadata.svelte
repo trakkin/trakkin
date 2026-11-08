@@ -12,6 +12,7 @@ const fields = $derived([
   ["Native item key", event.itemKey],
   ["Run ID", event.runId],
   ["Write ID", event.writeId],
+  ["Provider event ID", evidence?.kind === "event" ? evidence.data.id : null],
   ["Scan ID", evidence?.kind === "scan" ? evidence.data.scanId : null],
 ]);
 </script>

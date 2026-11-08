@@ -152,6 +152,35 @@ impl<T: LibraryProvider> library_service_server::LibraryService for Service<T> {
         response!(LookupResponse, lookup_response, result)
     }
 
+    async fn list_events(
+        &self,
+        request: Request<ListEventsRequest>,
+    ) -> std::result::Result<Response<ListEventsResponse>, RpcStatus> {
+        let ListEventsRequest {
+            context,
+            source,
+            cursor,
+            limit,
+            since,
+            replay_cursor,
+        } = request.into_inner();
+        let result = with_deadline(context, source, |source| async move {
+            validation::page_request(cursor.as_deref(), limit)?;
+            if let Some(since) = since {
+                crate::common::time::timestamp_milliseconds(since)?;
+            }
+            validation::validate_cursor(replay_cursor.as_deref())?;
+            let page = self
+                .provider
+                .list_events(source, cursor.clone(), limit, since, replay_cursor)
+                .await?;
+            validation::event_page(&page, cursor.as_deref(), limit)?;
+            Ok(page)
+        })
+        .await;
+        response!(ListEventsResponse, list_events_response, result)
+    }
+
     type WatchStream =
         Pin<Box<dyn Stream<Item = std::result::Result<WatchResponse, RpcStatus>> + Send>>;
 

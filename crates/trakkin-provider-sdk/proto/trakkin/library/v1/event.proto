@@ -1,0 +1,53 @@
+syntax = "proto3";
+
+package trakkin.library.v1;
+
+import "google/protobuf/timestamp.proto";
+import "trakkin/common/v1/context.proto";
+import "trakkin/common/v1/error.proto";
+import "trakkin/common/v1/identity.proto";
+import "trakkin/library/v1/state.proto";
+
+enum EventKind {
+  EVENT_KIND_UNSPECIFIED = 0;
+  EVENT_KIND_STARTED = 1;
+  EVENT_KIND_PROGRESSED = 2;
+  EVENT_KIND_COMPLETED = 3;
+}
+
+message Progress {
+  string axis = 1;
+  uint32 count = 2;
+}
+
+message Event {
+  optional string id = 1;
+  optional string item = 2;
+  repeated string references = 3;
+  EventKind kind = 4;
+  Moment time = 5;
+  Progress progress = 6;
+}
+
+message EventPage {
+  repeated Event events = 1;
+  optional string cursor = 2;
+  optional string replay_cursor = 3;
+  repeated string deleted_ids = 4;
+}
+
+message ListEventsRequest {
+  trakkin.common.v1.Context context = 1;
+  trakkin.common.v1.Key source = 2;
+  optional string cursor = 3;
+  uint32 limit = 4;
+  google.protobuf.Timestamp since = 5;
+  optional string replay_cursor = 6;
+}
+
+message ListEventsResponse {
+  oneof outcome {
+    EventPage result = 1;
+    trakkin.common.v1.Failure failure = 2;
+  }
+}

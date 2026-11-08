@@ -97,7 +97,7 @@ const changes = $derived.by(() => {
   </section>
 {/if}
 
-{#if evidence.kind === "write" && evidence.data.references.length}
+{#if (evidence.kind === "event" || evidence.kind === "write") && evidence.data.references.length}
   <section aria-label="Related identifiers">
     <SectionHeading
       level={3}

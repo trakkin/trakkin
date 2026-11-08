@@ -15,6 +15,7 @@ const fields = [
 
 const profile = (...fields: FieldProfile[]): Profile => ({
   capabilityProfiles: [{ id: "title", creatable: false, fields }],
+  listEvents: false,
   watch: false,
   callbacks: false,
   maximumWrites: 1,

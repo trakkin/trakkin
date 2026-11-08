@@ -4,12 +4,14 @@ package trakkin.library.v1;
 
 import "trakkin/common/v1/context.proto";
 import "trakkin/common/v1/identity.proto";
+import "trakkin/library/v1/event.proto";
 
 message Signal {
   trakkin.common.v1.Key source = 1;
   repeated string items = 2;
-  bool rescan = 3;
-  optional string cursor = 4;
+  repeated Event events = 3;
+  bool rescan = 4;
+  optional string cursor = 5;
 }
 
 message WatchRequest {

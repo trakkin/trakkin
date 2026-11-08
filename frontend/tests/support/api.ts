@@ -100,6 +100,7 @@ export async function fallback(route: Route) {
     return json(route, {
       callbacks: false,
       capabilityProfiles: [],
+      listEvents: false,
       maximumWrites: 0,
       lookupNamespaces: [],
       watch: false,

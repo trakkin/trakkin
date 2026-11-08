@@ -5,7 +5,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::{
-    catalog::{FieldValue, ProgressCounter},
+    catalog::{Event, FieldValue, ProgressCounter},
     sync::ProposedWrite,
 };
 use crate::{
@@ -50,6 +50,7 @@ pub(crate) struct ActivityDetail {
     description = "The `kind` identifies the record in `data`. For a write, this is the original proposal."
 )]
 pub(crate) enum ActivityEvidence {
+    Event(Event),
     Change(ObservedChange),
     Write(Box<ProposedWrite>),
     Scan(ScanEvidence),
@@ -144,6 +145,7 @@ impl From<activity::ActivityDetail> for ActivityDetail {
 impl From<activity::ActivityEvidence> for ActivityEvidence {
     fn from(source: activity::ActivityEvidence) -> Self {
         match source {
+            activity::ActivityEvidence::Event(value) => Self::Event(value.into()),
             activity::ActivityEvidence::Change(value) => Self::Change(value.into()),
             activity::ActivityEvidence::Write(value) => Self::Write(Box::new((*value).into())),
             activity::ActivityEvidence::Scan(value) => Self::Scan(value.into()),

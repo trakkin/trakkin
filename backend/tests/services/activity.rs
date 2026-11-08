@@ -8,12 +8,15 @@ use std::collections::BTreeSet;
 use trakkin::{
     models::{
         auth::OWNER_ID,
-        catalog::{ContentAddress, Field, FieldValue, Item, ItemValue, ProgressCounter, State},
+        catalog::{
+            ContentAddress, Event, EventKind, Field, FieldValue, Item, ItemValue, Moment,
+            ProgressCounter, State,
+        },
         sync::{Operation, WriteEffects, WriteOrigin},
     },
     services::sync::{ProposedWrite, Selection, edit_evidence},
     storage::{
-        activity::{ActivityStore, TimelineFilter},
+        activity::{ActivityEvidence, ActivityStore, TimelineFilter},
         catalog::{CatalogStore, ScanStatus},
         database::DatabaseRuntime,
         sync::SyncStore,
@@ -22,7 +25,7 @@ use trakkin::{
 use uuid::Uuid;
 
 #[tokio::test]
-async fn timeline_returns_scoped_change_scan_and_run_evidence() {
+async fn timeline_returns_scoped_event_and_change_evidence() {
     let (_directory, database) = support::seeded_database().await;
     let pool = database.pool();
     let catalog = CatalogStore::new(pool.clone());
@@ -65,16 +68,38 @@ async fn timeline_returns_scoped_change_scan_and_run_evidence() {
     let mut watched = episode.clone();
     watched.state.as_mut().unwrap().fields[0].value = Some(ItemValue::Flag(true));
     catalog.record(&target, &watched).await.unwrap();
+    let finished = Event {
+        id: Some("play-42".into()),
+        item: Some(episode.key.clone()),
+        references: Vec::new(),
+        kind: EventKind::Completed,
+        time: Moment::Instant(1_765_005_000_000),
+        progress: None,
+    };
+    catalog
+        .record_events(&target, std::slice::from_ref(&finished))
+        .await
+        .unwrap();
     let page = activity
-        .page(OWNER_ID, TimelineFilter::Incoming, None, None, None)
+        .page(OWNER_ID, TimelineFilter::Highlights, None, None, None)
         .await
         .unwrap();
     let event = page.events.first().unwrap();
     assert_eq!(event.source_name.as_deref(), Some("Source"));
     assert_eq!(event.title, "First light");
+    let detail = activity.detail(OWNER_ID, event.id).await.unwrap();
+    assert!(
+        matches!(detail.evidence, Some(ActivityEvidence::Event(ref event)) if event == &finished)
+    );
     assert!(activity.detail(Uuid::new_v4(), event.id).await.is_err());
+    let events = activity
+        .page(OWNER_ID, TimelineFilter::All, None, None, None)
+        .await
+        .unwrap()
+        .events;
+    let change = events.iter().find(|event| event.kind == "change").unwrap();
     let change = activity
-        .detail(OWNER_ID, event.id)
+        .detail(OWNER_ID, change.id)
         .await
         .unwrap()
         .evidence
@@ -88,11 +113,6 @@ async fn timeline_returns_scoped_change_scan_and_run_evidence() {
         evidence["data"]["fields"][0]["after"]["value"]["value"],
         true
     );
-    let events = activity
-        .page(OWNER_ID, TimelineFilter::All, None, None, None)
-        .await
-        .unwrap()
-        .events;
     let scan_event = events.iter().find(|event| event.kind == "scan").unwrap();
     let evidence = activity
         .detail(OWNER_ID, scan_event.id)

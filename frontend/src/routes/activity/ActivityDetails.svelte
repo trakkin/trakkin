@@ -72,6 +72,8 @@ $effect(() => {
   >
     {#if shown}
       {@const style = activityStyle(shown)}
+      {@const day =
+        evidence?.kind === "event" && evidence.data.time.kind === "date" ? evidence.data.time.value : undefined}
       <Dialog.Header
         title="Activity details"
         closeLabel="Close activity details"
@@ -105,10 +107,14 @@ $effect(() => {
               detailed
             />
             <div class="control-group flex-wrap">
-              <time datetime={new Date(shown.occurredAt).toISOString()}>{formatInstant(shown.occurredAt)}</time>
+              <time datetime={day ?? new Date(shown.occurredAt).toISOString()}
+                >{day ?? formatInstant(shown.occurredAt)}</time
+              >
               {#if evidence?.kind === "run"}
                 <span>&middot; {triggerLabel(evidence.data.trigger)}</span>
-              {/if}
+              {:else if evidence?.kind === "event" && evidence.data.progress}<span
+                  >&middot; {sentenceLabel(evidence.data.progress.axis)} {evidence.data.progress.count}</span
+                >{/if}
             </div>
           </section>
           <div class="space-y-(--section-gap) p-(--dialog-padding)">

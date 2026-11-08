@@ -1,5 +1,14 @@
 import type { Activity } from "$/lib/api/generated/client";
-import { ArrowDownLeft, ArrowUpRight, Check, CircleAlert, GitMerge, ScanLine, ShieldCheck } from "@lucide/svelte";
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  Check,
+  CircleAlert,
+  GitMerge,
+  ClockArrowDown,
+  ScanLine,
+  ShieldCheck,
+} from "@lucide/svelte";
 
 type ActivityGroup = { key: string; title: string; date: string; events: Activity[] };
 
@@ -22,6 +31,7 @@ export const activityIconStyle = {
 
 export const activityKindLabel = (kind: string) =>
   ({
+    event: "History",
     change: "Library change",
     write: "Sync update",
     run: "Sync run",
@@ -34,6 +44,7 @@ export function activityStyle(event: Activity) {
   if (["failed", "uncertain", "blocked"].includes(event.status) || event.kind === "warning")
     return { icon: CircleAlert, tone: event.status === "failed" ? "danger" : "warning" } as const;
   if (event.status === "applied") return { icon: Check, tone: "success" } as const;
+  if (event.kind === "event") return { icon: ClockArrowDown, tone: "info" } as const;
   if (event.kind === "change") return { icon: ArrowDownLeft, tone: "info" } as const;
   if (event.kind === "run") return { icon: GitMerge, tone: "accent" } as const;
   if (event.kind === "scan") return { icon: ScanLine, tone: "neutral" } as const;

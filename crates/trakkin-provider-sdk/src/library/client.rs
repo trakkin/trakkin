@@ -89,6 +89,16 @@ where
         let requested=references.clone();
         move |result| {validation::matches(&requested,&result)?;Ok::<_,Failure>(result)}
     });
+    method!(list_events, ListEventsRequest, list_events_response => EventPage, cursor: Option<String>, limit: u32, since: Option<crate::Timestamp>, replay_cursor: Option<String>; bulk, {
+        validation::page_request(cursor.as_deref(),limit)?;
+        validation::validate_cursor(replay_cursor.as_deref())?;
+        let previous=cursor.clone();
+        move |page:EventPage| {
+            validation::event_page(&page,previous.as_deref(),limit)?;
+            Ok::<_,Failure>(page)
+        }
+    });
+
     pub async fn watch(
         &mut self,
         source: Key,

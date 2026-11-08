@@ -375,6 +375,49 @@ fn data(message: &str) -> Failure {
     Failure::new(FailureKind::InvalidData, message)
 }
 
+pub(super) fn event_page(page: &EventPage, previous: Option<&str>, limit: u32) -> Result<()> {
+    validate_cursor(page.cursor.as_deref())?;
+    validate_cursor(page.replay_cursor.as_deref())?;
+    if page.events.len() + page.deleted_ids.len() > limit as usize
+        || page.cursor.is_some()
+            && (page.cursor.as_deref() == previous || page.replay_cursor.is_some())
+    {
+        return Err(data("invalid event pagination"));
+    }
+    let mut ids = HashSet::new();
+    for id in &page.deleted_ids {
+        if !valid_key(id) || !ids.insert(id) {
+            return Err(data("invalid event deletion"));
+        }
+    }
+    for observed in &page.events {
+        event(observed)?;
+        if !observed.id.as_ref().is_some_and(|id| ids.insert(id)) {
+            return Err(data("history requires distinct occurrence IDs"));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn event(event: &Event) -> Result<()> {
+    if event.id.as_ref().is_some_and(|id| !valid_key(id))
+        || event.item.as_ref().is_some_and(|item| !valid_key(item))
+        || event.item.is_none() && event.references.is_empty()
+        || event
+            .references
+            .iter()
+            .any(|value| !NativeRef::is_valid(value))
+        || event.kind == EventKind::Unspecified as i32
+        || event
+            .time
+            .as_ref()
+            .is_none_or(|moment| !valid_moment(&value::Kind::Moment(*moment)))
+    {
+        return Err(data("invalid history event"));
+    }
+    Ok(())
+}
+
 impl Signal {
     pub fn validate(&self) -> Result<()> {
         signal(self)
@@ -390,11 +433,12 @@ pub(super) fn signal(signal: &Signal) -> Result<()> {
     validate_cursor(signal.cursor.as_deref())?;
     if signal.items.len() > MAXIMUM_PAGE_SIZE as usize
         || signal.items.iter().collect::<HashSet<_>>().len() != signal.items.len()
+        || signal.events.len() > MAXIMUM_PAGE_SIZE as usize
         || signal.items.iter().any(|key| !valid_key(key))
     {
         return Err(data("invalid signal contents"));
     }
-    Ok(())
+    signal.events.iter().try_for_each(event)
 }
 
 #[cfg(test)]

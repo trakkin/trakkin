@@ -122,6 +122,7 @@ use crate::{
         sources::get_item,
         sources::edit_item,
         sources::item_locks,
+        sources::item_events,
         sources::item_mappings,
         sources::item_identifiers,
         sources::identifier_settings,

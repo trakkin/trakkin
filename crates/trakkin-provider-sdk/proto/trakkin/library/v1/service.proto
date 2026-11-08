@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package trakkin.library.v1;
 
+import "trakkin/library/v1/event.proto";
 import "trakkin/library/v1/item.proto";
 import "trakkin/library/v1/profile.proto";
 import "trakkin/library/v1/signal.proto";
@@ -12,6 +13,7 @@ service LibraryService {
   rpc ListItems(ListItemsRequest) returns (ListItemsResponse);
   rpc GetItems(GetItemsRequest) returns (GetItemsResponse);
   rpc Lookup(LookupRequest) returns (LookupResponse);
+  rpc ListEvents(ListEventsRequest) returns (ListEventsResponse);
   rpc Write(WriteRequest) returns (WriteResponse);
   rpc Watch(WatchRequest) returns (stream WatchResponse);
   rpc Callback(CallbackRequest) returns (CallbackResponse);

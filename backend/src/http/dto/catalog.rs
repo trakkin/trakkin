@@ -5,6 +5,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+use uuid::Uuid;
 
 use crate::{
     models::{
@@ -215,6 +216,8 @@ pub(crate) struct Profile {
     #[doc = "Maximum writes per provider request. Zero means the library is read-only."]
     pub maximum_writes: u32,
     pub mutation: Option<MutationContract>,
+    #[doc = "The provider can return individual history events."]
+    pub list_events: bool,
     #[doc = "The provider can report changes while Trakkin is listening."]
     pub watch: bool,
     #[doc = "The provider can receive change notifications through a callback URL."]
@@ -293,6 +296,69 @@ pub(crate) struct RatingScale {
     pub minimum_exclusive: bool,
     pub maximum: String,
     pub step: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(
+    description = "An occurrence in the provider's history. Two occurrences can have the same time."
+)]
+pub(crate) struct Event {
+    #[doc = "The provider's identifier for this occurrence, when available."]
+    pub id: Option<String>,
+    #[doc = "Provider item key in the source library."]
+    pub item: Option<String>,
+    #[doc = "Content references associated with the occurrence."]
+    pub references: Vec<String>,
+    pub kind: EventKind,
+    pub time: Moment,
+    pub progress: Option<Progress>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(
+    description = "What happened at the recorded time. A progress event can include the position reached."
+)]
+pub(crate) enum EventKind {
+    Started,
+    Progressed,
+    Completed,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+#[schema(
+    description = "An exact Unix time in milliseconds or a calendar date in `YYYY-MM-DD` format when no time is known."
+)]
+pub(crate) enum Moment {
+    Instant(i64),
+    Date(String),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[schema(description = "A position expressed as a count along an axis, such as 12 episodes.")]
+pub(crate) struct Progress {
+    pub axis: String,
+    pub count: u32,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "History for a single item, most recent first.")]
+pub(crate) struct EventPage {
+    pub events: Vec<CatalogEvent>,
+    #[doc = "Pass as `before` to fetch older events."]
+    pub next_cursor: Option<Uuid>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[schema(
+    description = "A stored history occurrence. Its local UUID is separate from the provider's event ID."
+)]
+pub(crate) struct CatalogEvent {
+    pub id: Uuid,
+    pub event: Event,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -527,6 +593,7 @@ impl From<catalog::Profile> for Profile {
             identity_namespaces: source.identity_namespaces,
             maximum_writes: source.maximum_writes,
             mutation: source.mutation.map(Into::into),
+            list_events: source.list_events,
             watch: source.watch,
             callbacks: source.callbacks,
             write_effects: source
@@ -598,6 +665,65 @@ impl From<catalog::RatingScale> for RatingScale {
             minimum_exclusive: source.minimum_exclusive,
             maximum: source.maximum,
             step: source.step,
+        }
+    }
+}
+
+impl From<catalog::Event> for Event {
+    fn from(source: catalog::Event) -> Self {
+        Self {
+            id: source.id,
+            item: source.item,
+            references: source.references,
+            kind: source.kind.into(),
+            time: source.time.into(),
+            progress: source.progress.map(Into::into),
+        }
+    }
+}
+
+impl From<catalog::EventKind> for EventKind {
+    fn from(source: catalog::EventKind) -> Self {
+        match source {
+            catalog::EventKind::Started => Self::Started,
+            catalog::EventKind::Progressed => Self::Progressed,
+            catalog::EventKind::Completed => Self::Completed,
+        }
+    }
+}
+
+impl From<catalog::Moment> for Moment {
+    fn from(source: catalog::Moment) -> Self {
+        match source {
+            catalog::Moment::Instant(value) => Self::Instant(value),
+            catalog::Moment::Date(value) => Self::Date(value),
+        }
+    }
+}
+
+impl From<catalog::Progress> for Progress {
+    fn from(source: catalog::Progress) -> Self {
+        Self {
+            axis: source.axis,
+            count: source.count,
+        }
+    }
+}
+
+impl From<catalog::EventPage> for EventPage {
+    fn from(source: catalog::EventPage) -> Self {
+        Self {
+            events: source.events.into_iter().map(Into::into).collect(),
+            next_cursor: source.next_cursor,
+        }
+    }
+}
+
+impl From<catalog::CatalogEvent> for CatalogEvent {
+    fn from(source: catalog::CatalogEvent) -> Self {
+        Self {
+            id: source.id,
+            event: source.event.into(),
         }
     }
 }

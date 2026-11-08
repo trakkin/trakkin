@@ -27,9 +27,12 @@ use trakkin::{
         schedule::Schedule,
         sync::ReviewDecision,
     },
-    services::sync::{
-        FindingKind, PolicyDraft, PreviewRequest, ProgressCounting, Resolver, Rules, Selected,
-        Selection,
+    services::{
+        catalog::CatalogService,
+        sync::{
+            FindingKind, PolicyDraft, PreviewRequest, ProgressCounting, Resolver, Rules, Selected,
+            Selection,
+        },
     },
     storage::{
         catalog::{Browse, CatalogStore},
@@ -52,6 +55,11 @@ struct Fixture {
     shared_address: AtomicBool,
     tracker_progress: Mutex<u32>,
     writes: AtomicUsize,
+}
+
+#[derive(Default)]
+struct HistoryFixture {
+    stuck: AtomicBool,
 }
 
 #[tonic::async_trait]
@@ -594,6 +602,281 @@ fn counter(progress: u32) -> Item {
                 changed_at: None,
             }],
             revision: Some(progress.to_string()),
+        }),
+        ..Default::default()
+    }
+}
+
+#[tonic::async_trait]
+impl Gateway for HistoryFixture {
+    async fn list_items(
+        &self,
+        _: &SourceTarget,
+        _: Option<String>,
+        _: u32,
+    ) -> Result<ItemPage, Error> {
+        Ok(ItemPage {
+            items: vec![lecture()],
+            cursor: None,
+            complete: true,
+        })
+    }
+
+    async fn get_items(
+        &self,
+        _: &SourceTarget,
+        _: Vec<String>,
+    ) -> Result<BTreeMap<String, ItemResult>, Error> {
+        Ok(BTreeMap::from([(
+            "lecture".into(),
+            ItemResult::Found(Box::new(lecture())),
+        )]))
+    }
+
+    async fn lookup(&self, _: &SourceTarget, _: Vec<String>) -> Result<Vec<Lookup>, Error> {
+        Ok(Vec::new())
+    }
+
+    async fn describe(&self, _: &SourceTarget) -> Result<Profile, Error> {
+        Ok(Profile {
+            identity_namespaces: ["archive.private".into()].into(),
+            list_events: true,
+            capability_profiles: vec![CapabilityProfile {
+                id: "lecture".into(),
+                fields: vec![],
+                creatable: false,
+            }],
+            maximum_writes: 1,
+            ..Default::default()
+        })
+    }
+
+    async fn list_events(
+        &self,
+        _: &SourceTarget,
+        _: Option<String>,
+        _: u32,
+        _: Option<i64>,
+        _: Option<String>,
+    ) -> Result<trakkin::adapters::provider::library::Events, Error> {
+        use trakkin::models::catalog::{Event, EventKind, Moment};
+        Ok(trakkin::adapters::provider::library::Events {
+            replay_cursor: None,
+            deleted_ids: vec![],
+            events: vec![Event {
+                id: Some("play".into()),
+                item: Some("lecture".into()),
+                references: lecture().references().map(str::to_owned).collect(),
+                kind: EventKind::Completed,
+                time: Moment::Instant(1_700_000_000_000),
+                progress: None,
+            }],
+            cursor: self
+                .stuck
+                .load(Ordering::SeqCst)
+                .then(|| "private-token".into()),
+        })
+    }
+
+    async fn write_batch(
+        &self,
+        _: &SourceTarget,
+        _: Vec<Write>,
+    ) -> Result<BTreeMap<String, WriteOutcome>, Error> {
+        unreachable!("nothing is written to this library")
+    }
+}
+
+#[tokio::test]
+async fn history_pages_reconcile_corrections_late_plays_and_tombstones_by_occurrence() {
+    use trakkin::{
+        adapters::provider::library::Events,
+        models::catalog::{Event, EventKind, Moment},
+    };
+    let (_dir, database) = support::seeded_database().await;
+    let store = CatalogStore::new(database.pool());
+    let target = store.target(FIRST).await.unwrap();
+    let play = |id: &str, time| Event {
+        id: Some(id.into()),
+        item: Some("lecture".into()),
+        references: vec![],
+        kind: EventKind::Completed,
+        time: Moment::Instant(time),
+        progress: None,
+    };
+    let page = |events, deleted_ids, cursor, replay_cursor| Events {
+        events,
+        deleted_ids,
+        cursor,
+        replay_cursor,
+    };
+    let checkpoint = store.history_checkpoint(&target).await.unwrap();
+    let stale = store.history_checkpoint(&target).await.unwrap();
+    let next = store
+        .commit_history_page(
+            &target,
+            checkpoint,
+            page(
+                vec![play("a", 1000), play("b", 1000)],
+                vec![],
+                Some("page-2".into()),
+                None,
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(next.cursor.as_deref(), Some("page-2"));
+    assert!(
+        store
+            .commit_history_page(
+                &target,
+                stale,
+                page(vec![play("lost", 300)], vec![], None, None)
+            )
+            .await
+            .is_err()
+    );
+    let original = store
+        .events(OWNER_ID, FIRST, "lecture", None)
+        .await
+        .unwrap();
+    assert_eq!(original.events.len(), 2);
+    let id = original
+        .events
+        .iter()
+        .find(|e| e.event.id.as_deref() == Some("a"))
+        .unwrap()
+        .id;
+    let next = store
+        .commit_history_page(
+            &target,
+            next,
+            page(vec![play("late", 5)], vec![], None, Some("v1".into())),
+        )
+        .await
+        .unwrap();
+    assert_eq!(next.replay_cursor.as_deref(), Some("v1"));
+    store
+        .commit_history_page(
+            &target,
+            next,
+            page(
+                vec![play("a", 100)],
+                vec!["b".into()],
+                None,
+                Some("v2".into()),
+            ),
+        )
+        .await
+        .unwrap();
+    let current = store
+        .events(OWNER_ID, FIRST, "lecture", None)
+        .await
+        .unwrap();
+    assert_eq!(current.events.len(), 2);
+    assert_eq!(current.events[0].id, id);
+    assert_eq!(current.events[0].event.time, Moment::Instant(100));
+    assert_eq!(current.events[1].event.id.as_deref(), Some("late"));
+    database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_stuck_history_cursor_and_failed_checkpoint_are_visible_without_replaying_events() {
+    let (_dir, database) = support::seeded_database().await;
+    let pool = database.pool();
+    let gateway = Arc::new(HistoryFixture::default());
+    let catalog = CatalogService {
+        store: CatalogStore::new(pool.clone()),
+        gateway: gateway.clone(),
+    };
+    let refresh = || async {
+        catalog.store.queue(OWNER_ID, FIRST).await.unwrap();
+        assert!(catalog.scan_next().await.unwrap());
+        serde_json::to_value(
+            catalog
+                .store
+                .latest(OWNER_ID, FIRST)
+                .await
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let mut guard = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE catalog_event_cursors IN SHARE MODE")
+        .execute(&mut *guard)
+        .await
+        .unwrap();
+    let cancel = async {
+        loop {
+            if sqlx::query_scalar::<_, bool>(
+                r#"
+SELECT pg_cancel_backend(pid) FROM pg_locks
+WHERE relation = 'catalog_event_cursors'::regclass AND NOT granted
+"#,
+            )
+            .fetch_optional(&pool)
+            .await
+            .unwrap()
+                == Some(true)
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    };
+    let (failed, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(refresh(), cancel)
+    })
+    .await
+    .unwrap();
+    guard.rollback().await.unwrap();
+    assert_eq!(failed["status"], "complete");
+    assert!(failed["historyError"].is_string(), "{failed}");
+    assert_eq!(
+        catalog
+            .store
+            .events(OWNER_ID, FIRST, "lecture", None)
+            .await
+            .unwrap()
+            .events
+            .len(),
+        0
+    );
+    gateway.stuck.store(true, Ordering::SeqCst);
+    let stuck = refresh().await;
+    assert_eq!(stuck["historyPending"], true);
+    assert!(stuck["historyThrough"].is_null());
+    assert!(stuck["historyError"].as_str().unwrap().contains("cursor"));
+    assert!(!stuck.to_string().contains("private-token"));
+    gateway.stuck.store(false, Ordering::SeqCst);
+    let recovered = refresh().await;
+    assert!(recovered["historyError"].is_null());
+    assert_eq!(recovered["historyPending"], false);
+    assert_eq!(recovered["historyThrough"], 1_700_000_000_000i64);
+    assert_eq!(
+        catalog
+            .store
+            .events(OWNER_ID, FIRST, "lecture", None)
+            .await
+            .unwrap()
+            .events
+            .len(),
+        1
+    );
+}
+
+fn lecture() -> Item {
+    Item {
+        key: "lecture".into(),
+        capability_profile: "lecture".into(),
+        title: "Fixture lecture".into(),
+        addresses: vec![ContentAddress::reference(
+            "archive.private://collection/lecture-123",
+        )],
+        state: Some(State {
+            tracked: true,
+            ..Default::default()
         }),
         ..Default::default()
     }

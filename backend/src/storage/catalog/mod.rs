@@ -1,4 +1,5 @@
 mod browse;
+mod events;
 mod identifiers;
 mod observations;
 mod search;
@@ -39,7 +40,9 @@ pub enum Error {
 
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 #[serde(rename_all = "camelCase")]
-#[schema(description = "One pass over a library.")]
+#[schema(
+    description = "One pass over a library. A scan can finish reading items while history is still catching up."
+)]
 pub struct Scan {
     pub id: Uuid,
     pub source_id: Uuid,
@@ -49,6 +52,14 @@ pub struct Scan {
     #[sqlx(default)]
     #[doc = "Completion time of the last successful full scan, in Unix milliseconds."]
     pub last_complete_at: Option<i64>,
+    #[sqlx(default)]
+    #[doc = "History checkpoint time in Unix milliseconds."]
+    pub history_through: Option<i64>,
+    #[sqlx(default)]
+    #[doc = "The provider has another page of history to read."]
+    pub history_pending: Option<bool>,
+    #[sqlx(default)]
+    pub history_error: Option<String>,
     #[sqlx(default)]
     #[doc = "Trakkin is checking whether previously seen items missing from the listing still exist."]
     pub confirmations_pending: Option<bool>,
@@ -209,8 +220,20 @@ SELECT
         SELECT (extract(EPOCH FROM max(finished_at)) * 1000)::bigint
         FROM catalog_scans WHERE source_id = $1 AND status = 'complete'
     ) AS last_complete_at,
-    scan.confirmations_pending
+    scan.confirmations_pending, scan.history_error,
+    (extract(EPOCH FROM checkpoint.completed_through) * 1000)::bigint
+        AS history_through,
+    checkpoint.cursor IS NOT NULL AS history_pending
 FROM catalog_scans AS scan
+JOIN sources s ON s.id = scan.source_id
+JOIN connections c ON c.id = s.connection_id
+LEFT JOIN provider_deployments d ON d.provider_id = c.provider_id
+LEFT JOIN
+    catalog_event_cursors AS checkpoint
+    ON
+        scan.source_id = checkpoint.source_id
+        AND checkpoint.connection_revision = c.execution_revision
+        AND checkpoint.deployment_generation = d.generation
 WHERE scan.source_id = $1
 ORDER BY scan.revision DESC
 LIMIT 1
@@ -394,6 +417,15 @@ WHERE id = $1 AND status = 'running'
         {
             return Err(Error::Changed);
         }
+        Ok(())
+    }
+
+    pub(crate) async fn history_failure(&self, scan: Uuid, reason: &str) -> Result<(), Error> {
+        sqlx::query("UPDATE catalog_scans SET history_error = $2 WHERE id = $1")
+            .bind(scan)
+            .bind(reason)
+            .execute(&self.0)
+            .await?;
         Ok(())
     }
 

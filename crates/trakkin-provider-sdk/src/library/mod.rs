@@ -35,6 +35,17 @@ pub trait LibraryProvider: Send + Sync + 'static {
         Err(Failure::unsupported())
     }
 
+    async fn list_events(
+        &self,
+        _: Key,
+        _: Option<String>,
+        _: u32,
+        _: Option<crate::Timestamp>,
+        _: Option<String>,
+    ) -> Result<EventPage> {
+        Err(Failure::unsupported())
+    }
+
     async fn watch(&self, _: Key, _: Option<String>) -> Result<SignalStream> {
         Err(Failure::unsupported())
     }

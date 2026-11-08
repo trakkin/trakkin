@@ -47,10 +47,18 @@ pub enum WriteOutcome {
     Uncertain(String),
 }
 
+pub struct Events {
+    pub events: Vec<Event>,
+    pub cursor: Option<String>,
+    pub replay_cursor: Option<String>,
+    pub deleted_ids: Vec<String>,
+}
+
 pub struct ChangeSignal {
     pub namespace: String,
     pub key: String,
     pub items: Vec<String>,
+    pub events: Vec<Event>,
     pub rescan: bool,
 }
 
@@ -97,6 +105,17 @@ pub trait Gateway: Send + Sync {
         target: &SourceTarget,
         writes: Vec<Write>,
     ) -> Result<BTreeMap<String, WriteOutcome>, Error>;
+
+    async fn list_events(
+        &self,
+        _: &SourceTarget,
+        _: Option<String>,
+        _: u32,
+        _: Option<i64>,
+        _: Option<String>,
+    ) -> Result<Events, Error> {
+        Err(wire::ClientError::Provider(wire::Failure::unsupported()).into())
+    }
 
     async fn watch(&self, _: &SourceTarget) -> Result<Signals, Error> {
         Err(wire::ClientError::Provider(wire::Failure::unsupported()).into())
@@ -272,6 +291,7 @@ impl Gateway for ProcessGateway {
                     atomic: contract.atomic,
                     deduplicates_operations: contract.deduplicates_operations,
                 }),
+            list_events: profile.list_events,
             watch: profile.watch,
             callbacks: profile.callbacks,
             write_effects,
@@ -305,6 +325,38 @@ impl Gateway for ProcessGateway {
                 })
             })
             .collect()
+    }
+
+    async fn list_events(
+        &self,
+        target: &SourceTarget,
+        cursor: Option<String>,
+        limit: u32,
+        since: Option<i64>,
+        replay_cursor: Option<String>,
+    ) -> Result<Events, Error> {
+        let (_access, mut client) = self.admit(target).await?;
+        let page = client
+            .list_events(
+                key(target),
+                request_id()?,
+                cursor,
+                limit,
+                since.map(timestamp),
+                replay_cursor,
+            )
+            .await?;
+        Ok(Events {
+            replay_cursor: page.replay_cursor,
+            deleted_ids: page.deleted_ids,
+            events: page
+                .events
+                .into_iter()
+                .filter(|event| wire::EventKind::try_from(event.kind).is_ok())
+                .map(event)
+                .collect::<Result<_, _>>()?,
+            cursor: page.cursor,
+        })
     }
 
     async fn watch(&self, target: &SourceTarget) -> Result<Signals, Error> {
@@ -652,6 +704,41 @@ fn encode_value(value: Value) -> Result<wire::value::Kind, Error> {
     })
 }
 
+fn timestamp(value: i64) -> trakkin_provider_sdk::Timestamp {
+    trakkin_provider_sdk::Timestamp {
+        seconds: value.div_euclid(1000),
+        nanos: value.rem_euclid(1000) as i32 * 1_000_000,
+    }
+}
+
+fn event(event: wire::Event) -> Result<Event, Error> {
+    let kind = match wire::EventKind::try_from(event.kind) {
+        Ok(wire::EventKind::Started) => EventKind::Started,
+        Ok(wire::EventKind::Progressed) => EventKind::Progressed,
+        Ok(wire::EventKind::Completed) => EventKind::Completed,
+        _ => return Err(wire::ClientError::Provider(wire::Failure::unsupported()).into()),
+    };
+    let time = match event.time.and_then(|moment| moment.kind) {
+        Some(wire::moment::Kind::Instant(time)) => Moment::Instant(milliseconds(time)?),
+        Some(wire::moment::Kind::Date(date)) => Moment::Date(format!(
+            "{:04}-{:02}-{:02}",
+            date.year, date.month, date.day
+        )),
+        None => return Err(Error::Invalid("missing event time")),
+    };
+    Ok(Event {
+        id: event.id,
+        item: event.item,
+        references: event.references,
+        kind,
+        time,
+        progress: event.progress.map(|value| Progress {
+            axis: value.axis,
+            count: value.count,
+        }),
+    })
+}
+
 fn signal(signal: wire::Signal) -> Result<ChangeSignal, Error> {
     signal
         .validate()
@@ -663,6 +750,12 @@ fn signal(signal: wire::Signal) -> Result<ChangeSignal, Error> {
         namespace: source.namespace,
         key: source.value,
         items: signal.items,
+        events: signal
+            .events
+            .into_iter()
+            .filter(|event| wire::EventKind::try_from(event.kind).is_ok())
+            .map(event)
+            .collect::<Result<_, _>>()?,
         rescan: signal.rescan,
     })
 }

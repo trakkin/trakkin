@@ -126,6 +126,32 @@ test("retrying an earlier page keeps the visible timeline and resets when the fi
   await expect(page.getByRole("button", { name: /^View activity:/ })).toHaveCount(0);
 });
 
+test("history keeps provider dates and links opaque references to exact mapping searches", async ({ page }) => {
+  const event: Activity = { ...observed, kind: "event", summary: "Completed" };
+  const reference = "example.library://item/1 + 2&3";
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/activity") return json(route, { events: [event] });
+    if (path === "/api/v1/activity/" + event.id)
+      return json(route, {
+        event,
+        evidence: {
+          kind: "event",
+          data: { kind: "completed", references: [reference], time: { kind: "date", value: "2029-12-31" } },
+        },
+      } satisfies ActivityDetail);
+    return fallback(route);
+  });
+  await page.goto("/activity");
+  await page.getByRole("button", { name: "View activity: First light" }).click();
+  const drawer = page.getByRole("dialog", { name: "Activity details" });
+  await expect(drawer.locator("time")).toHaveText("2029-12-31");
+  const link = drawer.getByRole("link", { name: reference });
+  const url = new URL((await link.getAttribute("href"))!, page.url());
+  expect(url.pathname).toBe("/mappings");
+  expect(url.searchParams.get("endpoint")).toBe(reference);
+});
+
 test("opens the completed run from an earlier request for review", async ({ page }) => {
   const name = "Library sync";
   const event: Activity = {

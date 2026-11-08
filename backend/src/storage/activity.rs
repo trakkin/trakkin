@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::{
-        catalog::{Field, FieldValue, Item, ProgressCounter},
+        catalog::{Event, Field, FieldValue, Item, ProgressCounter},
         sync::ProposedWrite,
     },
     services::sync::FindingSummary,
@@ -62,6 +62,7 @@ pub struct ActivityDetail {
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", content = "data", rename_all = "snake_case")]
 pub enum ActivityEvidence {
+    Event(Event),
     Change(ObservedChange),
     Write(Box<ProposedWrite>),
     Scan(ScanEvidence),
@@ -193,9 +194,9 @@ impl ActivityStore {
         let condition = match filter {
             TimelineFilter::All => "TRUE",
             TimelineFilter::Highlights => {
-                "a.kind = 'write' OR a.status IN ('awaiting_review', 'failed', 'uncertain')"
+                "a.kind IN ('event', 'write') OR a.status IN ('awaiting_review', 'failed', 'uncertain')"
             }
-            TimelineFilter::Incoming => "a.kind = 'change'",
+            TimelineFilter::Incoming => "a.kind IN ('event', 'change')",
             TimelineFilter::Review => {
                 "a.status IN ('awaiting_review', 'review') AND EXISTS (
                     SELECT 1 FROM sync_writes w
@@ -276,6 +277,9 @@ impl ActivityStore {
                 )
             })?;
         let evidence = match (event.kind.as_str(), details.map(|value| value.0)) {
+            ("event", Some(data)) => Some(ActivityEvidence::Event(
+                serde_json::from_value(data).map_err(storage_error)?,
+            )),
             ("change", Some(data)) => Some(ActivityEvidence::Change(
                 serde_json::from_value(data).map_err(storage_error)?,
             )),

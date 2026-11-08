@@ -11,7 +11,9 @@ use uuid::Uuid;
 use crate::{
     http::{
         dto::{
-            catalog::{IdentifierSettings, Item, ItemIdentifier, ItemIdentifiers, Page, Profile},
+            catalog::{
+                EventPage, IdentifierSettings, Item, ItemIdentifier, ItemIdentifiers, Page, Profile,
+            },
             sync::{Edit, Lock, RunDetail},
         },
         error::{ApiPath, ApiQuery, ErrorResponse, HttpError, JsonBody},
@@ -45,6 +47,13 @@ pub(super) struct SetIdentifierSettings {
     ignored: Vec<String>,
 }
 
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(super) struct EventQuery {
+    #[doc = "Use `nextCursor` from the previous page to read older events."]
+    before: Option<Uuid>,
+}
+
 #[derive(Deserialize, utoipa::ToSchema)]
 #[schema(
     description = "Protect the current value of the named field. The field must have been observed on this item.",
@@ -61,6 +70,10 @@ pub(super) fn router() -> Router<HttpState> {
         .route(
             "/api/v1/sources/{source_id}/items/{key}/edits",
             post(edit_item),
+        )
+        .route(
+            "/api/v1/sources/{source_id}/items/{key}/events",
+            get(item_events),
         )
         .route(
             "/api/v1/sources/{source_id}/items/{key}/mappings",
@@ -183,7 +196,8 @@ pub(super) async fn start_scan(
     get, path = "/api/v1/sources/{source_id}/scans/latest",
     tag = "catalog",
     summary = "Check the latest library scan",
-    description = "A partial scan may leave items unconfirmed.",
+    description = "A partial scan may leave items unconfirmed. Check `historyError` separately because \
+        history can lag behind the item scan.",
     params(
         ("source_id" = Uuid, Path, description = "ID of the library returned by the connection's sources endpoint.")
     ),
@@ -427,6 +441,38 @@ pub(super) async fn edit_item(
             .sync
             .edit(user.id, path.source_id, &key, edit.into())
             .await?
+            .into(),
+    ))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/sources/{source_id}/items/{key}/events",
+    tag = "catalog",
+    summary = "Read an item's history",
+    description = "Returns stored occurrences, newest first. Use the page cursor rather than a \
+        timestamp because several events can share a time.",
+    params(ItemPath, EventQuery),
+    responses(
+        (status = 200, description = "Up to 50 occurrences and a cursor for older events.", body = EventPage),
+        (status = 400, description = "The source ID or item key is invalid.", body = ErrorResponse),
+        (status = 404, description = "The library or item is unavailable in this workspace.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn item_events(
+    State(state): State<HttpState>,
+    Extension(user): Extension<User>,
+    ApiPath(path): ApiPath<ItemPath>,
+    ApiQuery(query): ApiQuery<EventQuery>,
+) -> Result<Json<EventPage>, HttpError> {
+    let key = decode_hex_namespace(&path.key, "itemKey")?;
+    Ok(Json(
+        state
+            .application
+            .catalog
+            .store
+            .events(user.id, path.source_id, &key, query.before)
+            .await
+            .map_err(crate::error::ApplicationError::from)?
             .into(),
     ))
 }

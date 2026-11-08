@@ -32,6 +32,38 @@ export interface Activity {
   writeId?: string | null;
 }
 
+export type EventKind = (typeof EventKind)[keyof typeof EventKind];
+
+export const EventKind = {
+  started: "started",
+  progressed: "progressed",
+  completed: "completed",
+} as const;
+
+export interface Progress {
+  axis: string;
+  count: number;
+}
+
+export type Moment =
+  | {
+      kind: "instant";
+      value: number;
+    }
+  | {
+      kind: "date";
+      value: string;
+    };
+
+export interface Event {
+  id?: string | null;
+  item?: string | null;
+  kind: EventKind;
+  progress?: Progress | null;
+  references: string[];
+  time: Moment;
+}
+
 export type Field =
   | {
       kind: "named_flag";
@@ -288,6 +320,10 @@ export interface RunEvidence {
 
 export type ActivityEvidence =
   | {
+      data: Event;
+      kind: "event";
+    }
+  | {
       data: ObservedChange;
       kind: "change";
     }
@@ -497,6 +533,11 @@ export interface FieldProfile {
 export interface CapabilityProfile {
   creatable: boolean;
   fields: FieldProfile[];
+  id: string;
+}
+
+export interface CatalogEvent {
+  event: Event;
   id: string;
 }
 
@@ -778,6 +819,11 @@ export interface ErrorResponse {
   message: string;
   providerCode?: string | null;
   retry?: RetryAdviceResponse | null;
+}
+
+export interface EventPage {
+  events: CatalogEvent[];
+  nextCursor?: string | null;
 }
 
 export interface ExpectedFingerprintRequest {
@@ -1127,6 +1173,7 @@ export interface Profile {
   callbacks: boolean;
   capabilityProfiles: CapabilityProfile[];
   identityNamespaces?: string[];
+  listEvents: boolean;
   lookupNamespaces: string[];
   maximumWrites: number;
   mutation?: MutationContract | null;
@@ -1390,6 +1437,9 @@ export const ScanStatus = {
 export interface Scan {
   confirmationsPending?: boolean | null;
   error?: string | null;
+  historyError?: string | null;
+  historyPending?: boolean | null;
+  historyThrough?: number | null;
   id: string;
   itemCount: number;
   lastCompleteAt?: number | null;
@@ -1531,6 +1581,10 @@ export type GetCatalogParams = {
   search?: string;
   limit?: number;
   cursor?: string;
+};
+
+export type ItemEventsParams = {
+  before?: string;
 };
 
 export type FindingsParams = {
@@ -3016,6 +3070,34 @@ export const editItem = async (
     method: "POST",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(edit),
+  });
+};
+
+export const getItemEventsUrl = (sourceId: string, key: string, params?: ItemEventsParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items/${encodeURIComponent(String(key))}/events?${stringifiedParams}`
+    : `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items/${encodeURIComponent(String(key))}/events`;
+};
+
+export const itemEvents = async (
+  sourceId: string,
+  key: string,
+  params?: ItemEventsParams,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<EventPage> => {
+  return generatedFetch<EventPage>(getItemEventsUrl(sourceId, key, params), {
+    ...options,
+    method: "GET",
   });
 };
 
