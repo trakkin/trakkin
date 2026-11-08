@@ -34,6 +34,7 @@ message CapabilityProfile {
   string id = 1;
   repeated FieldProfile fields = 2;
   bool creatable = 3;
+  bool append_history = 4;
 }
 
 enum Channel {
@@ -43,8 +44,9 @@ enum Channel {
   CHANNEL_STATUS = 3;
   CHANNEL_DATES = 4;
   CHANNEL_COMPLETIONS = 5;
-  CHANNEL_MEMBERSHIP = 6;
-  CHANNEL_NOTES = 7;
+  CHANNEL_HISTORY = 6;
+  CHANNEL_MEMBERSHIP = 7;
+  CHANNEL_NOTES = 8;
 }
 
 message WriteEffect {
@@ -63,12 +65,13 @@ message Profile {
   repeated CapabilityProfile capability_profiles = 1;
   repeated string lookup_namespaces = 2;
   bool list_events = 3;
-  bool watch = 4;
-  bool callbacks = 5;
-  uint32 maximum_writes = 6;
-  repeated WriteEffect write_effects = 7;
-  MutationContract mutation = 8;
-  repeated string identity_namespaces = 9;
+  bool write_events = 4;
+  bool watch = 5;
+  bool callbacks = 6;
+  uint32 maximum_writes = 7;
+  repeated WriteEffect write_effects = 8;
+  MutationContract mutation = 9;
+  repeated string identity_namespaces = 10;
 }
 
 message DescribeRequest {

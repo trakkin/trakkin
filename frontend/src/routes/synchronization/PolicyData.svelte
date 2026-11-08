@@ -1,7 +1,7 @@
 <script lang="ts">
 import type { ProgressCounting, Resolver, Rules, Selected, Selection } from "$/lib/api/generated/client";
 import { type DataSafeguards, type DataSupport, resolvers, selections, strategies } from "$/lib/presentation/policy";
-import { CalendarDays, NotebookPen, ListChecks, Play, Repeat2, Star } from "@lucide/svelte";
+import { CalendarDays, ClockArrowDown, NotebookPen, ListChecks, Play, Repeat2, Star } from "@lucide/svelte";
 import { Checkbox, Chip, Panel, Select } from "@trakkin/svelte";
 
 type Props = {
@@ -37,6 +37,7 @@ const icons = {
   completions: Repeat2,
   notes: NotebookPen,
   membership: ListChecks,
+  history: ClockArrowDown,
 };
 const countingOptions: { value: ProgressCounting; label: string; description: string }[] = [
   { value: "contiguous", label: "Stop at the first gap", description: "If 1, 2, and 4 are complete, sync 2." },

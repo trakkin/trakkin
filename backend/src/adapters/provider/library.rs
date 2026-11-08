@@ -35,11 +35,16 @@ pub struct Write {
     pub operation_id: uuid::Uuid,
     pub item: String,
     pub fields: Vec<FieldValue>,
+    pub event: Option<Event>,
     pub operation: Operation,
     pub expected_revision: Option<String>,
 }
 
 pub enum WriteOutcome {
+    History {
+        native_id: String,
+        uncertainty: Option<String>,
+    },
     Applied(Box<Item>),
     Unchanged(Box<Item>),
     Conflicted(Box<Item>),
@@ -114,6 +119,10 @@ pub trait Gateway: Send + Sync {
         _: Option<i64>,
         _: Option<String>,
     ) -> Result<Events, Error> {
+        Err(wire::ClientError::Provider(wire::Failure::unsupported()).into())
+    }
+
+    async fn get_event(&self, _: &SourceTarget, _: &str, _: &str) -> Result<Event, Error> {
         Err(wire::ClientError::Provider(wire::Failure::unsupported()).into())
     }
 
@@ -251,6 +260,8 @@ impl Gateway for ProcessGateway {
                         id: capabilities.id,
                         creatable: capabilities.creatable
                             && !unsupported.contains(&Selection::Status),
+                        append_history: capabilities.append_history
+                            && !unsupported.contains(&Selection::History),
                         fields: capabilities
                             .fields
                             .into_iter()
@@ -292,6 +303,7 @@ impl Gateway for ProcessGateway {
                     deduplicates_operations: contract.deduplicates_operations,
                 }),
             list_events: profile.list_events,
+            write_events: profile.write_events && !unsupported.contains(&Selection::History),
             watch: profile.watch,
             callbacks: profile.callbacks,
             write_effects,
@@ -357,6 +369,20 @@ impl Gateway for ProcessGateway {
                 .collect::<Result<_, _>>()?,
             cursor: page.cursor,
         })
+    }
+
+    async fn get_event(
+        &self,
+        target: &SourceTarget,
+        item: &str,
+        native_id: &str,
+    ) -> Result<Event, Error> {
+        let (_access, mut client) = self.admit(target).await?;
+        event(
+            client
+                .get_event(key(target), request_id()?, item.into(), native_id.into())
+                .await?,
+        )
     }
 
     async fn watch(&self, target: &SourceTarget) -> Result<Signals, Error> {
@@ -427,9 +453,11 @@ impl Gateway for ProcessGateway {
                         .into_iter()
                         .map(encode_field_value)
                         .collect::<Result<_, _>>()?,
+                    event: write.event.map(encode_event).transpose()?,
                     operation: match write.operation {
                         Operation::Create => wire::Operation::Create,
                         Operation::Update => wire::Operation::Update,
+                        Operation::AppendEvent => wire::Operation::AppendEvent,
                     } as i32,
                     expected_revision: write.expected_revision,
                 })
@@ -443,6 +471,20 @@ impl Gateway for ProcessGateway {
             .map(|result| {
                 use wire::write_result::Outcome;
                 let outcome = match result.outcome {
+                    Some(Outcome::Applied(value))
+                        if value.key == result.item && result.native_event_id.is_some() =>
+                    {
+                        WriteOutcome::History {
+                            native_id: result.native_event_id.unwrap(),
+                            uncertainty: None,
+                        }
+                    }
+                    Some(Outcome::Uncertain(error)) if result.native_event_id.is_some() => {
+                        WriteOutcome::History {
+                            native_id: result.native_event_id.unwrap(),
+                            uncertainty: Some(error.message),
+                        }
+                    }
                     Some(Outcome::Applied(value)) if value.key == result.item => {
                         WriteOutcome::Applied(Box::new(item(value)?))
                     }
@@ -469,6 +511,7 @@ fn channel(channel: i32) -> Option<Selection> {
         Ok(wire::Channel::Status) => Selection::Status,
         Ok(wire::Channel::Dates) => Selection::Dates,
         Ok(wire::Channel::Completions) => Selection::Completions,
+        Ok(wire::Channel::History) => Selection::History,
         Ok(wire::Channel::Membership) => Selection::Membership,
         Ok(wire::Channel::Notes) => Selection::Notes,
         _ => return None,
@@ -757,5 +800,31 @@ fn signal(signal: wire::Signal) -> Result<ChangeSignal, Error> {
             .map(event)
             .collect::<Result<_, _>>()?,
         rescan: signal.rescan,
+    })
+}
+
+fn encode_event(event: Event) -> Result<wire::Event, Error> {
+    let kind = match event.kind {
+        EventKind::Started => wire::EventKind::Started,
+        EventKind::Progressed => wire::EventKind::Progressed,
+        EventKind::Completed => wire::EventKind::Completed,
+    };
+    let time = match event.time {
+        Moment::Instant(time) => Value::Instant(time),
+        Moment::Date(date) => Value::Date(date),
+    };
+    let wire::value::Kind::Moment(time) = encode_value(time)? else {
+        unreachable!()
+    };
+    Ok(wire::Event {
+        id: event.id,
+        item: event.item,
+        references: event.references,
+        kind: kind as i32,
+        time: Some(time),
+        progress: event.progress.map(|progress| wire::Progress {
+            axis: progress.axis,
+            count: progress.count,
+        }),
     })
 }

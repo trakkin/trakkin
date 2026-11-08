@@ -2,6 +2,7 @@ export const policy = {
   onCreate: {
     completions: ["status", "completions"],
     dates: ["status", "dates"],
+    history: ["history"],
     membership: ["status", "membership"],
     notes: ["notes"],
     progress: ["progress", "status"],
@@ -11,6 +12,7 @@ export const policy = {
   onDerive: {
     completions: ["completions"],
     dates: ["dates"],
+    history: ["history"],
     membership: ["membership"],
     notes: ["notes"],
     progress: ["progress", "status"],
@@ -21,6 +23,7 @@ export const policy = {
   resolvers: {
     completions: ["maximum", "precedence"],
     dates: ["precedence", "latest"],
+    history: ["merge"],
     membership: [],
     notes: ["unanimous", "precedence"],
     progress: ["union", "precedence", "latest"],

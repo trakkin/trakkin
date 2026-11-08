@@ -2,7 +2,7 @@
 import type { Activity, ActivityEvidence } from "$/lib/api/generated/client";
 import MappingReferences from "$/lib/components/mappings/MappingReferences.svelte";
 import ValueChanges from "$/lib/components/ValueChanges.svelte";
-import { sentenceLabel } from "$/lib/presentation/format";
+import { formatInstant, sentenceLabel } from "$/lib/presentation/format";
 import { changeLabels, findingLabels, writeChanges } from "$/lib/presentation/synchronization";
 import { GitCompare, Link2, RefreshCw, ScanLine } from "@lucide/svelte";
 import { Chip, SectionHeading } from "@trakkin/svelte";
@@ -46,6 +46,13 @@ const changes = $derived.by(() => {
     >
     <ValueChanges {changes} />
     {#if evidence.kind === "write"}
+      {#each evidence.data.events ?? [] as appended}
+        <p class="text-label text-text-secondary">
+          Append {appended.kind} event &middot; {appended.time.kind === "instant"
+            ? formatInstant(appended.time.value)
+            : appended.time.value}
+        </p>
+      {/each}
       {#if evidence.data.operation === "create"}<p class="text-meta text-text-muted">New library entry</p>{/if}
     {/if}
   </section>

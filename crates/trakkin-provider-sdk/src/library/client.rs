@@ -99,6 +99,12 @@ where
         }
     });
 
+    method!(get_event, GetEventRequest, get_event_response => Event, item:String, native_id:String; bulk, {
+        validation::receipt_request(&item,&native_id)?;
+        let requested=(item.clone(),native_id.clone());
+        move |event| {validation::receipt(&requested.0,&requested.1,&event)?; Ok::<_,Failure>(event)}
+    });
+
     pub async fn watch(
         &mut self,
         source: Key,

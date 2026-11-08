@@ -60,6 +60,9 @@ pub(super) fn profile(profile: &Profile) -> Result<()> {
             return Err(data("invalid or duplicate profile namespace"));
         }
     }
+    if profile.write_events && profile.maximum_writes == 0 {
+        return Err(data("event writes require a positive write limit"));
+    }
     for capabilities in &profile.capability_profiles {
         if !valid_key(&capabilities.id) || !ids.insert(&capabilities.id) {
             return Err(data("invalid or duplicate capability profile ID"));
@@ -164,11 +167,26 @@ pub(super) fn writes(writes: &[Write]) -> Result<Vec<String>> {
         if write.operation_id.is_empty()
             || write.operation_id.len() > 128
             || !operations.insert(&write.operation_id)
-            || write.operation() == Operation::Unspecified
-            || write.fields.is_empty()
+            || match write.operation() {
+                Operation::Update | Operation::Create => {
+                    write.fields.is_empty() || write.event.is_some()
+                }
+                Operation::AppendEvent => !write.fields.is_empty() || write.event.is_none(),
+                Operation::Unspecified => true,
+            }
             || write.fields.len() > 50
         {
             return Err(Failure::invalid("invalid write size"));
+        }
+        if let Some(appended) = &write.event {
+            event(appended).map_err(|_| Failure::invalid("invalid write event"))?;
+            if appended.item.as_ref() != Some(&write.item)
+                || !appended.id.as_ref().is_some_and(|id| valid_key(id))
+            {
+                return Err(Failure::invalid(
+                    "write event needs an ID and the write item",
+                ));
+            }
         }
         let mut fields = HashSet::new();
         for value in &write.fields {
@@ -207,7 +225,15 @@ pub(super) fn write_results(keys: &[String], writes: &mut Writes) -> Result<()> 
             }
             None => false,
         };
-        if valid {
+        if valid
+            && result.native_event_id.as_deref().is_none_or(|id| {
+                valid_key(id)
+                    && matches!(
+                        &result.outcome,
+                        Some(Outcome::Applied(_) | Outcome::Uncertain(_))
+                    )
+            })
+        {
             *slot = Some(result);
         }
     }
@@ -373,6 +399,23 @@ fn valid_batch(values: &[String]) -> bool {
 
 fn data(message: &str) -> Failure {
     Failure::new(FailureKind::InvalidData, message)
+}
+
+pub(super) fn receipt_request(item: &str, native_id: &str) -> Result<()> {
+    if !valid_key(item) || !valid_key(native_id) {
+        return Err(Failure::invalid("invalid event receipt"));
+    }
+    Ok(())
+}
+
+pub(super) fn receipt(item: &str, native_id: &str, observed: &Event) -> Result<()> {
+    event(observed)?;
+    if observed.item.as_deref() != Some(item) || observed.id.as_deref() != Some(native_id) {
+        return Err(data(
+            "event receipt does not match the requested occurrence",
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn event_page(page: &EventPage, previous: Option<&str>, limit: u32) -> Result<()> {

@@ -52,6 +52,9 @@ const risks = $derived(
         impact.ratingChanges && countLabel(impact.ratingChanges, "rating change"),
         impact.statusChanges && countLabel(impact.statusChanges, "possible status change"),
         impact.completionChanges && countLabel(impact.completionChanges, "possible completion change"),
+        impact.history && countLabel(impact.history, "history entry", "history entries"),
+        impact.indirectHistory &&
+          countLabel(impact.indirectHistory, "other change that may add a play", "other changes that may add a play"),
       ]
         .filter(Boolean)
         .join(" \u00b7 ")
@@ -281,6 +284,12 @@ function review(decision: Api.ReviewDecision, write?: string) {
               <p class="text-label font-medium">Across all pages: {countLabel(impact.pending, "pending change")}</p>
               {#if risks}<p class="text-meta leading-relaxed text-warning">{risks}</p>{/if}
             </div>
+            {#if impact.history}
+              <p class="text-meta text-warning">
+                Approving all changes also queues history updates. If the sync stops early, a play may show today's
+                date.
+              </p>
+            {/if}
           </div>
         {/if}
       {/snippet}

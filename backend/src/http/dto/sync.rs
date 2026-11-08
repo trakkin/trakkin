@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::catalog::{FieldValue, MutationContract, ProgressCounter, RatingScale, Selection};
+use super::catalog::{
+    Event, FieldValue, MutationContract, ProgressCounter, RatingScale, Selection,
+};
 use crate::{
     models::{
         catalog::Field,
@@ -134,6 +136,9 @@ pub(crate) struct ProposedWrite {
     pub progress_counters: Vec<ProgressCounter>,
     #[doc = "Requested field values. Null requests a clear."]
     pub fields: Vec<FieldValue>,
+    #[serde(default)]
+    #[doc = "History occurrences to append."]
+    pub events: Vec<Event>,
     pub contributors: BTreeSet<Contributor>,
     #[doc = "Observed values that must still match when the write is approved."]
     pub before: Vec<FieldValue>,
@@ -182,7 +187,7 @@ pub(crate) struct Policy {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[schema(
-    description = "`precedence` follows source order. `latest` compares provider change times. `union` combines progress coverage. Ratings also support `maximum` and `unanimous`."
+    description = "`precedence` follows source order. `latest` compares provider change times. `union` combines progress coverage and `merge` combines history events. Ratings also support `maximum` and `unanimous`."
 )]
 pub(crate) enum Resolver {
     Union,
@@ -190,6 +195,7 @@ pub(crate) enum Resolver {
     Latest,
     Maximum,
     Unanimous,
+    Merge,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, ToSchema)]
@@ -316,11 +322,12 @@ pub(crate) struct WriteDetail {
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 #[schema(
-    description = "Whether one field change was confirmed. Other effects of the same write can still be unknown."
+    description = "Whether one field change or history event was confirmed. Other effects of the same write can still be unknown."
 )]
 pub(crate) struct EffectReceipt {
     pub channel: Selection,
     pub field: Option<Field>,
+    pub event: Option<String>,
     pub confirmed: bool,
 }
 
@@ -465,6 +472,7 @@ impl From<sync::ProposedWrite> for ProposedWrite {
                 .map(Into::into)
                 .collect(),
             fields: source.fields.into_iter().map(Into::into).collect(),
+            events: source.events.into_iter().map(Into::into).collect(),
             contributors: source.contributors.into_iter().map(Into::into).collect(),
             before: source.before.into_iter().map(Into::into).collect(),
             operation: source.operation,
@@ -533,6 +541,7 @@ impl From<sync::Resolver> for Resolver {
             sync::Resolver::Latest => Self::Latest,
             sync::Resolver::Maximum => Self::Maximum,
             sync::Resolver::Unanimous => Self::Unanimous,
+            sync::Resolver::Merge => Self::Merge,
         }
     }
 }
@@ -545,6 +554,7 @@ impl From<Resolver> for sync::Resolver {
             Resolver::Latest => Self::Latest,
             Resolver::Maximum => Self::Maximum,
             Resolver::Unanimous => Self::Unanimous,
+            Resolver::Merge => Self::Merge,
         }
     }
 }
@@ -667,6 +677,7 @@ impl From<runs::EffectReceipt> for EffectReceipt {
         Self {
             channel: source.channel.into(),
             field: source.field,
+            event: source.event,
             confirmed: source.confirmed,
         }
     }

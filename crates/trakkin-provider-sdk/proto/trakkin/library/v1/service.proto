@@ -14,6 +14,7 @@ service LibraryService {
   rpc GetItems(GetItemsRequest) returns (GetItemsResponse);
   rpc Lookup(LookupRequest) returns (LookupResponse);
   rpc ListEvents(ListEventsRequest) returns (ListEventsResponse);
+  rpc GetEvent(GetEventRequest) returns (GetEventResponse);
   rpc Write(WriteRequest) returns (WriteResponse);
   rpc Watch(WatchRequest) returns (stream WatchResponse);
   rpc Callback(CallbackRequest) returns (CallbackResponse);

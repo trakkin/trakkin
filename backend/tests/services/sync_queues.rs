@@ -156,6 +156,7 @@ impl Gateway for Fixture {
             capability_profiles: vec![CapabilityProfile {
                 id: "anime".into(),
                 creatable: false,
+                append_history: false,
                 fields: vec![
                     FieldProfile {
                         field: list(target.id),
@@ -836,7 +837,11 @@ async fn recover_dispatch(reassign: bool) {
     let lease = service.store.claim_delivery().await.unwrap().unwrap();
     let writes = service.store.claim_writes(&lease, 2).await.unwrap();
     let ids: Vec<_> = writes.iter().map(|write| write.id).collect();
-    let started = service.store.mark_dispatched(&lease, &ids).await.unwrap();
+    let started = service
+        .store
+        .mark_dispatched(&lease, &ids, &[])
+        .await
+        .unwrap();
     assert_eq!(started.attempts.len(), 2);
     if reassign {
         let key = &writes[0].document.item_key;
@@ -1106,7 +1111,7 @@ async fn deselection_pauses_routes_and_keeps_possible_dispatches() {
         .unwrap();
     service
         .store
-        .mark_dispatched(&delivery, &[write.id])
+        .mark_dispatched(&delivery, &[write.id], &[])
         .await
         .unwrap();
     let repo =
@@ -1282,7 +1287,10 @@ async fn review_impact_counts_unseen_pages_and_excludes_decided_writes() {
         value: None,
         changed_at: None,
     });
-    example.effects.channels.insert(Selection::Rating);
+    example
+        .effects
+        .channels
+        .extend([Selection::History, Selection::Rating]);
     plan.writes = (0..30)
         .map(|n| {
             let mut write = example.clone();
@@ -1297,6 +1305,8 @@ async fn review_impact_counts_unseen_pages_and_excludes_decided_writes() {
     assert_eq!(first.impact.pending, 30);
     assert_eq!(first.impact.rating_changes, 30);
     assert_eq!(first.impact.clearances, 30);
+    assert_eq!(first.impact.indirect_history, 30);
+    assert_eq!(first.impact.history, 0);
     let remaining = store
         .review(
             OWNER_ID,
@@ -1308,6 +1318,7 @@ async fn review_impact_counts_unseen_pages_and_excludes_decided_writes() {
         .await
         .unwrap();
     assert_eq!(remaining.impact.pending, 29);
+    assert_eq!(remaining.impact.indirect_history, 29);
     let next = store
         .run_writes(OWNER_ID, run, first.next_write_cursor)
         .await

@@ -10,6 +10,7 @@ use super::{
     acquire::{self, Acquisition},
     content::{self, Matching},
     coverage::Graph,
+    history,
     planner::{build_graph, plan_with_graph},
     policy::validate_request,
 };
@@ -116,8 +117,14 @@ impl PreviewService {
         request: &PreviewRequest,
     ) -> Result<Inputs, ApplicationError> {
         validate_request(request)?;
-        self.capture_scope(user_id, request, &libraries(request), Scope::All)
-            .await
+        self.capture_scope(
+            user_id,
+            request,
+            &libraries(request),
+            selected(request, Selection::History),
+            Scope::All,
+        )
+        .await
     }
 
     pub(super) async fn capture_scope(
@@ -125,13 +132,14 @@ impl PreviewService {
         user_id: Uuid,
         request: &PreviewRequest,
         libraries: &[Uuid],
+        history: bool,
         mut scope: Scope<'_>,
     ) -> Result<Inputs, ApplicationError> {
         loop {
             let snapshot = self
                 .catalog
                 .store
-                .capture(user_id, libraries, &request.sources, scope)
+                .capture(user_id, libraries, &request.sources, history, scope)
                 .await?;
             let mappings = self
                 .mappings
@@ -219,6 +227,7 @@ impl Inputs {
             items,
             profiles,
             basis,
+            events,
             ..
         } = self.snapshot;
         let mut findings = self.findings;
@@ -238,6 +247,24 @@ impl Inputs {
             }
         }
         let mut preview = plan_with_graph(&eligible, &items, &self.graph, Some(&profiles), locks)?;
+        if selected(request, Selection::History) {
+            let pending = history::plan(request, &self.graph, &items, &profiles, events);
+            for write in pending.writes {
+                if locks
+                    .get(&(write.destination, write.item_key.clone()))
+                    .is_some_and(|current| write.effects.blocked_by_lock(current, &[], false))
+                {
+                    findings.write(
+                        FindingKind::Locked,
+                        &write,
+                        "History affects a locked field".into(),
+                    );
+                } else {
+                    preview.writes.push(write);
+                }
+            }
+            findings.merge(pending.findings);
+        }
         let mut evidence = ContentEvidence::for_preview(basis, request, self.mapping_revision);
         evidence.coverage = Some(crate::models::sync::PlanCoverage { items: items.len() });
         self.graph.checked()?;

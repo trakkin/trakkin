@@ -932,3 +932,25 @@ CREATE TABLE catalog_events (
 CREATE INDEX catalog_event_history ON catalog_events (
     source_id, item_key, occurred_at DESC, id
 );
+
+CREATE TABLE sync_event_dispatches (
+    catalog TEXT NOT NULL,
+    source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    item_key TEXT NOT NULL,
+    event_key TEXT NOT NULL,
+    occurred_at TIMESTAMPTZ NOT NULL,
+    native_event_id TEXT,
+    write_id UUID NOT NULL,
+    PRIMARY KEY (catalog, item_key, event_key)
+);
+CREATE INDEX sync_event_dispatch_times
+ON sync_event_dispatches (source_id, item_key, occurred_at);
+
+CREATE VIEW unattributed_events AS
+SELECT e.* FROM catalog_events e
+WHERE NOT e.deleted AND NOT EXISTS (
+    SELECT 1 FROM sync_event_dispatches d
+    WHERE
+        d.source_id = e.source_id AND d.item_key = e.item_key
+        AND d.native_event_id = e.event_key
+);

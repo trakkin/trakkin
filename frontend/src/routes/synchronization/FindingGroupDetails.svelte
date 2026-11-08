@@ -30,6 +30,7 @@ const editPolicy = new Set<Finding["kind"]>([
   "safeguard",
   "entry_creation_disabled",
   "unsupported_field",
+  "history_unsupported",
 ]);
 
 $effect(() => {

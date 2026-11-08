@@ -40,7 +40,7 @@ impl SyncService {
                     .collect::<Vec<_>>();
                 let captured = self
                     .preview
-                    .capture_scope(user, request, &libraries, Scope::Related(roots))
+                    .capture_scope(user, request, &libraries, false, Scope::Related(roots))
                     .await?;
                 if !evidence.mapping_revision.is_empty()
                     && evidence.mapping_revision != captured.mapping_revision

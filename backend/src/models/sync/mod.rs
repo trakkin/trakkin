@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::models::catalog::{Field, FieldValue, Item, ItemValue, ProgressCounter, Status};
+use crate::models::catalog::{Event, Field, FieldValue, Item, ItemValue, ProgressCounter, Status};
 
 // Bump this when the planner would choose different writes for the same libraries. Saved plans can
 // wait days for a review, and nobody should be approving a decision the planner no longer makes.
@@ -112,6 +112,7 @@ pub struct Lock {
 pub enum Operation {
     Update,
     Create,
+    AppendEvent,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, utoipa::ToSchema)]
@@ -137,6 +138,8 @@ pub struct ProposedWrite {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub progress_counters: Vec<ProgressCounter>,
     pub fields: Vec<FieldValue>,
+    #[serde(default)]
+    pub events: Vec<Event>,
     pub contributors: BTreeSet<Contributor>,
     pub before: Vec<FieldValue>,
     pub operation: Operation,
@@ -284,6 +287,7 @@ impl ProposedWrite {
         self.starts_repeat()
             || self.origin == WriteOrigin::Policy
                 && (self.removes_membership() || self.replaces_note())
+            || !self.events.is_empty()
             || self.effects.channels.iter().any(|effect| {
                 !self
                     .fields

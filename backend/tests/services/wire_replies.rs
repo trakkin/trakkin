@@ -41,6 +41,43 @@ fn item(key: &str) -> Item {
 }
 
 #[tokio::test]
+async fn receipt_checks_require_the_requested_native_occurrence_and_item() {
+    for (item, native, accepted) in [
+        ("item", "activity", true),
+        ("other", "activity", false),
+        ("item", "nearby", false),
+    ] {
+        let event = Event {
+            item: Some(item.into()),
+            id: Some(native.into()),
+            kind: EventKind::Completed as i32,
+            time: Some(Moment {
+                kind: Some(moment::Kind::Instant(trakkin_provider_sdk::Timestamp {
+                    seconds: 1700000000,
+                    nanos: 0,
+                })),
+            }),
+            ..Default::default()
+        };
+        let response = GetEventResponse {
+            outcome: Some(get_event_response::Outcome::Result(event)),
+        };
+        let mut client = Client::new(
+            reply(response),
+            LaunchToken::new("fixture").unwrap(),
+            Duration::from_secs(1),
+        );
+        assert_eq!(
+            client
+                .get_event(source(), "check", "item".into(), "activity".into())
+                .await
+                .is_ok(),
+            accepted
+        );
+    }
+}
+
+#[tokio::test]
 async fn malicious_get_replies_cannot_become_absences() {
     let absent = || ItemResult::absent("a".into());
     let mut wrong = ItemResult::found(item("other"));

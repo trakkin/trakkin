@@ -104,6 +104,7 @@ export async function fallback(route: Route) {
       maximumWrites: 0,
       lookupNamespaces: [],
       watch: false,
+      writeEvents: false,
     });
   if (url.pathname === "/api/v1/activity") return json(route, { events: [], nextCursor: null });
   if (url.pathname === "/api/v1/provider-sources") return json(route, []);

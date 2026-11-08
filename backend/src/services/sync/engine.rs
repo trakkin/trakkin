@@ -217,6 +217,7 @@ impl SyncService {
             progress_counters: item.scaled_counters(&edit.fields),
             title: item.title,
             fields: edit.fields,
+            events: Vec::new(),
             contributors: BTreeSet::new(),
             before,
             operation: Operation::Update,

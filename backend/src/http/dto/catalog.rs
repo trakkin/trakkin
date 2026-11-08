@@ -29,6 +29,7 @@ pub(crate) enum Selection {
     Status,
     Dates,
     Completions,
+    History,
     Membership,
     Notes,
 }
@@ -218,6 +219,7 @@ pub(crate) struct Profile {
     pub mutation: Option<MutationContract>,
     #[doc = "The provider can return individual history events."]
     pub list_events: bool,
+    pub write_events: bool,
     #[doc = "The provider can report changes while Trakkin is listening."]
     pub watch: bool,
     #[doc = "The provider can receive change notifications through a callback URL."]
@@ -256,6 +258,8 @@ pub(crate) struct CapabilityProfile {
     pub fields: Vec<FieldProfile>,
     #[doc = "Whether the provider can add an untracked item to the library."]
     pub creatable: bool,
+    #[doc = "Whether this type of item accepts new history events."]
+    pub append_history: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
@@ -398,6 +402,7 @@ impl From<catalog::Selection> for Selection {
             catalog::Selection::Status => Self::Status,
             catalog::Selection::Dates => Self::Dates,
             catalog::Selection::Completions => Self::Completions,
+            catalog::Selection::History => Self::History,
             catalog::Selection::Membership => Self::Membership,
             catalog::Selection::Notes => Self::Notes,
         }
@@ -412,6 +417,7 @@ impl From<Selection> for catalog::Selection {
             Selection::Status => Self::Status,
             Selection::Dates => Self::Dates,
             Selection::Completions => Self::Completions,
+            Selection::History => Self::History,
             Selection::Membership => Self::Membership,
             Selection::Notes => Self::Notes,
         }
@@ -594,6 +600,7 @@ impl From<catalog::Profile> for Profile {
             maximum_writes: source.maximum_writes,
             mutation: source.mutation.map(Into::into),
             list_events: source.list_events,
+            write_events: source.write_events,
             watch: source.watch,
             callbacks: source.callbacks,
             write_effects: source
@@ -630,6 +637,7 @@ impl From<catalog::CapabilityProfile> for CapabilityProfile {
             id: source.id,
             fields: source.fields.into_iter().map(Into::into).collect(),
             creatable: source.creatable,
+            append_history: source.append_history,
         }
     }
 }

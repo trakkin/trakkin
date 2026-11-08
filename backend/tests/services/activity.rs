@@ -137,6 +137,7 @@ async fn timeline_returns_scoped_event_and_change_evidence() {
                 title: episode.title,
                 progress_counters: Vec::new(),
                 fields: watched.state.unwrap().fields,
+                events: Vec::new(),
                 contributors: BTreeSet::new(),
                 before: episode.state.unwrap().fields,
                 operation: Operation::Update,

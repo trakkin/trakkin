@@ -197,6 +197,7 @@ export const Selection = {
   status: "status",
   dates: "dates",
   completions: "completions",
+  history: "history",
   membership: "membership",
   notes: "notes",
 } as const;
@@ -226,6 +227,7 @@ export type Operation = (typeof Operation)[keyof typeof Operation];
 export const Operation = {
   update: "update",
   create: "create",
+  append_event: "append_event",
 } as const;
 
 export type WriteOrigin = (typeof WriteOrigin)[keyof typeof WriteOrigin];
@@ -241,6 +243,7 @@ export interface ProposedWrite {
   derivedStatus: boolean;
   destination: string;
   effects: Selection[];
+  events?: Event[];
   fields: FieldValue[];
   interpretation: string;
   itemKey: string;
@@ -273,6 +276,7 @@ export const FindingKind = {
   lookup_failed: "lookup_failed",
   mapping_diagnostic: "mapping_diagnostic",
   identifier_conflict: "identifier_conflict",
+  history_unsupported: "history_unsupported",
   locked: "locked",
   planning_failed: "planning_failed",
 } as const;
@@ -531,6 +535,7 @@ export interface FieldProfile {
 }
 
 export interface CapabilityProfile {
+  appendHistory: boolean;
   creatable: boolean;
   fields: FieldProfile[];
   id: string;
@@ -740,6 +745,7 @@ export interface Edit {
 export interface EffectReceipt {
   channel: Selection;
   confirmed: boolean;
+  event?: string | null;
   field?: Field | null;
 }
 
@@ -1119,6 +1125,7 @@ export const Resolver = {
   latest: "latest",
   maximum: "maximum",
   unanimous: "unanimous",
+  merge: "merge",
 } as const;
 
 export interface Selected {
@@ -1179,8 +1186,9 @@ export interface Profile {
   mutation?: MutationContract | null;
   watch: boolean;
   writeEffects?: Partial<
-    Record<"progress" | "rating" | "status" | "dates" | "completions" | "membership" | "notes", WriteEffect>
+    Record<"progress" | "rating" | "status" | "dates" | "completions" | "history" | "membership" | "notes", WriteEffect>
   >;
+  writeEvents: boolean;
 }
 
 export interface ProviderActivationResponse {
@@ -1343,6 +1351,8 @@ export interface ReviewImpact {
   clearances: number;
   completionChanges: number;
   entries: number;
+  history: number;
+  indirectHistory: number;
   listRemovals: number;
   noteChanges: number;
   pending: number;

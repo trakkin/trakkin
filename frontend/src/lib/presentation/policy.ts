@@ -32,6 +32,7 @@ export const selections: { kind: Selection; title: string; description?: string 
     title: "Notes",
     description: "Copy plain text to private entries. Replacing or clearing a note requires review.",
   },
+  { kind: "history", title: "History", description: "Add completed plays with their original dates." },
 ];
 
 export const resolvers: Record<Selection, readonly Resolver[]> = policy.resolvers;
@@ -51,6 +52,7 @@ export const strategies: Record<Resolver, { label: string; description?: string 
   },
   maximum: { label: "Use the highest value" },
   unanimous: { label: "Require agreement", description: "Only sync a value if all sources that report it agree." },
+  merge: { label: "Merge events" },
 };
 
 export function dataSafeguards(data: readonly Selection[], writableFields: readonly FieldProfile[]): DataSafeguards {
@@ -134,12 +136,15 @@ export function dataSupport(
   profiles: ProfileResults,
 ): DataSupport {
   function read(profile: Profile, field?: Field["kind"]) {
+    if (data === "history") return profile.listEvents;
     return supportsField(profile, "read", (value) =>
       field ? value.kind === field : routes.some((route) => route.read === value.kind),
     );
   }
   function write(profile: Profile, field?: Field["kind"]) {
     if (profile.maximumWrites <= 0) return false;
+    if (data === "history")
+      return profile.writeEvents && profile.capabilityProfiles.some((capabilities) => capabilities.appendHistory);
     return supportsField(profile, "write", (value) =>
       field ? value.kind === field : routes.some((route) => route.write === value.kind),
     );
@@ -165,20 +170,24 @@ export function dataSupport(
   if (noWrite) return format("unsupported", "No selected destination can accept this data.");
   if (destinations.total > destinations.capable + missingTargets)
     return format("unsupported", "Not every destination can accept this data.");
-  const possible = routes.filter(
-    ({ read: input, write: output }) =>
-      summarize(sourceIds, profiles, (source) => read(source, input)).capable &&
-      summarize(destinationIds, profiles, (target) => write(target, output)).capable,
-  );
-  sources = summarize(sourceIds, profiles, (source) => possible.some((route) => read(source, route.read)));
-  destinations = summarize(destinationIds, profiles, (target) => possible.some((route) => write(target, route.write)));
-  if (!missingSources && destinations.total > destinations.capable + missingTargets)
-    return format(
-      "unsupported",
-      data === "progress"
-        ? "A total count doesn't say which items you completed."
-        : "Source and destination fields do not match.",
+  if (data !== "history") {
+    const possible = routes.filter(
+      ({ read: input, write: output }) =>
+        summarize(sourceIds, profiles, (source) => read(source, input)).capable &&
+        summarize(destinationIds, profiles, (target) => write(target, output)).capable,
     );
+    sources = summarize(sourceIds, profiles, (source) => possible.some((route) => read(source, route.read)));
+    destinations = summarize(destinationIds, profiles, (target) =>
+      possible.some((route) => write(target, route.write)),
+    );
+    if (!missingSources && destinations.total > destinations.capable + missingTargets)
+      return format(
+        "unsupported",
+        data === "progress"
+          ? "A total count doesn't say which items you completed."
+          : "Source and destination fields do not match.",
+      );
+  }
   if (sources.loading || destinations.loading) return format("loading");
   if (sources.unavailable || destinations.unavailable)
     return format("unknown", "Trakkin couldn't check support for this data.");

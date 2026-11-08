@@ -80,6 +80,7 @@ impl Gateway for Episodes {
             capability_profiles: vec![CapabilityProfile {
                 id: "episode".into(),
                 creatable: target.id == DESTINATION,
+                append_history: false,
                 fields: vec![FieldProfile {
                     field: Field::Rating,
                     writable: target.id == DESTINATION,

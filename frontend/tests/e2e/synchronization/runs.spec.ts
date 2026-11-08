@@ -32,6 +32,8 @@ test("previews proposed progress and approves the run explicitly", async ({ page
       completionChanges: 0,
       listRemovals: 0,
       noteChanges: 0,
+      history: 0,
+      indirectHistory: 3,
     },
     run: {
       id: runId,
@@ -142,7 +144,7 @@ test("previews proposed progress and approves the run explicitly", async ({ page
   await expect(details.getByText(/Across all pages: 9 pending/)).toBeVisible();
   await expect(details.getByText(/2 new entries/)).toBeVisible();
   await expect(details.getByText(/1 rating change\b/)).toBeVisible();
-  await expect(details.getByText(/2 possible status changes/)).toBeVisible();
+  await expect(details.getByText(/3 other changes that may add a play/)).toBeVisible();
   await details.getByText("Rules used for this run").click();
   await expect(details.getByText("Mapping revision: example-revision")).toBeVisible();
   await expect(details.getByText(/Combine progress/)).toBeVisible();

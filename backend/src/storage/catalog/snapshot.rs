@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::{CatalogStore, Error};
 use crate::models::{
-    catalog::{IdentifierPrecedence, Item, Profile},
+    catalog::{CatalogEvent, Event, IdentifierPrecedence, Item, Profile},
     sync::LibraryRevision,
 };
 
@@ -23,6 +23,7 @@ pub(crate) struct Snapshot {
     pub items: Vec<(Uuid, Item)>,
     pub profiles: BTreeMap<Uuid, Profile>,
     pub precedences: BTreeMap<Uuid, IdentifierPrecedence>,
+    pub events: Vec<(Uuid, CatalogEvent)>,
 }
 
 impl CatalogStore {
@@ -77,13 +78,14 @@ WHERE source_id = $1 AND profile IS DISTINCT FROM $2
         user_id: Uuid,
         sources: &[Uuid],
         inputs: &[Uuid],
+        history: bool,
         scope: Scope<'_>,
     ) -> Result<Snapshot, Error> {
         let mut tx = self.0.begin().await?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             .execute(&mut *tx)
             .await?;
-        let snapshot = Snapshot::read(&mut tx, user_id, sources, inputs, scope).await?;
+        let snapshot = Snapshot::read(&mut tx, user_id, sources, inputs, history, scope).await?;
         tx.commit().await?;
         Ok(snapshot)
     }
@@ -95,6 +97,7 @@ impl Snapshot {
         user_id: Uuid,
         sources: &[Uuid],
         inputs: &[Uuid],
+        history: bool,
         selection: Scope<'_>,
     ) -> Result<Self, Error> {
         let basis = revisions(tx, user_id, sources, inputs, false).await?;
@@ -129,16 +132,26 @@ WHERE id = any($1)
             (id, IdentifierPrecedence { preferred, ignored })
         })
         .collect();
-        let (scope_revision, scope) = selection.resolve(tx, sources).await?.unzip();
+        let (scope_revision, scope) = if history {
+            None
+        } else {
+            selection.resolve(tx, sources).await?
+        }
+        .unzip();
         let mut items = items(tx, sources, scope.as_deref()).await?;
         restore_origins(tx, inputs, &mut items, scope.is_some()).await?;
-
+        let events = if history {
+            history_snapshot(tx, sources, inputs).await?
+        } else {
+            Vec::new()
+        };
         Ok(Snapshot {
             scope_revision,
             profiles,
             precedences,
             basis,
             items,
+            events,
         })
     }
 }
@@ -403,4 +416,29 @@ INSERT INTO catalog_items (source_id, address_roots, removed_at) VALUES
     );
     tx.rollback().await.unwrap();
     db.shutdown().await.unwrap();
+}
+
+async fn history_snapshot(
+    tx: &mut PgConnection,
+    sources: &[Uuid],
+    inputs: &[Uuid],
+) -> Result<Vec<(Uuid, CatalogEvent)>, Error> {
+    let rows: Vec<(Uuid, Uuid, Json<Event>)> = sqlx::query_as(
+        r#"
+SELECT source_id, id, document
+FROM catalog_events
+WHERE
+    source_id = any($1) AND kind = 'completed' AND NOT deleted
+    AND (source_id = any($2) OR id IN (SELECT id FROM unattributed_events))
+ORDER BY occurred_at, source_id, event_key
+"#,
+    )
+    .bind(sources)
+    .bind(inputs)
+    .fetch_all(tx)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(source, id, Json(event))| (source, CatalogEvent { id, event }))
+        .collect())
 }

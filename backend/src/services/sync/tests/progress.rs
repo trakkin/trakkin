@@ -322,7 +322,7 @@ fn no_status_depends_on_a_locked_progress_advance() {
             .groups()
             .any(|(group, _)| group.kind == FindingKind::Locked)
     );
-    let effects = WriteEffects::new(None, [Selection::Rating, Selection::Progress], false);
+    let effects = WriteEffects::new(None, [Selection::History, Selection::Progress], false);
     assert!(effects.blocked_by_lock(std::slice::from_ref(&lock), &[], true));
     assert!(effects.blocked_by_lock(std::slice::from_ref(&lock), &[], false));
     assert!(!effects.blocked_by_lock(

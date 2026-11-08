@@ -152,6 +152,29 @@ impl<T: LibraryProvider> library_service_server::LibraryService for Service<T> {
         response!(LookupResponse, lookup_response, result)
     }
 
+    async fn get_event(
+        &self,
+        request: Request<GetEventRequest>,
+    ) -> std::result::Result<Response<GetEventResponse>, RpcStatus> {
+        let GetEventRequest {
+            context,
+            source,
+            item,
+            native_id,
+        } = request.into_inner();
+        let result = with_deadline(context, source, |source| async move {
+            validation::receipt_request(&item, &native_id)?;
+            let event = self
+                .provider
+                .get_event(source, item.clone(), native_id.clone())
+                .await?;
+            validation::receipt(&item, &native_id, &event)?;
+            Ok(event)
+        })
+        .await;
+        response!(GetEventResponse, get_event_response, result)
+    }
+
     async fn list_events(
         &self,
         request: Request<ListEventsRequest>,

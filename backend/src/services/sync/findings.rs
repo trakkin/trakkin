@@ -27,6 +27,7 @@ pub enum FindingKind {
     LookupFailed,
     MappingDiagnostic,
     IdentifierConflict,
+    HistoryUnsupported,
     Locked,
     PlanningFailed,
 }
@@ -104,6 +105,24 @@ impl Findings {
                     })
                 }),
                 detail,
+            },
+        );
+    }
+
+    pub(super) fn write(
+        &mut self,
+        kind: FindingKind,
+        write: &super::ProposedWrite,
+        detail: String,
+    ) {
+        self.push(
+            kind,
+            Some(write.destination),
+            FindingRecord {
+                title: Some(write.title.clone()),
+                item_key: Some(write.item_key.clone()),
+                detail: Some(detail),
+                ..Default::default()
             },
         );
     }

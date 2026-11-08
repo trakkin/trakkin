@@ -180,6 +180,7 @@ fn list_permissions_control_mirroring_and_unattended_writes() {
                 scale: None,
             }],
             creatable: false,
+            append_history: false,
         }],
         ..Default::default()
     };

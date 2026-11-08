@@ -25,7 +25,7 @@ use trakkin::{
         },
         mappings::SaveMapping,
         schedule::Schedule,
-        sync::ReviewDecision,
+        sync::{AttemptAction, ReviewDecision},
     },
     services::{
         catalog::CatalogService,
@@ -59,7 +59,10 @@ struct Fixture {
 
 #[derive(Default)]
 struct HistoryFixture {
-    stuck: AtomicBool,
+    calls: AtomicUsize,
+    receipt: bool,
+    observed: AtomicUsize,
+    stuck: AtomicUsize,
 }
 
 #[tonic::async_trait]
@@ -132,6 +135,7 @@ impl Gateway for Fixture {
                         scale: None,
                     }],
                     creatable: false,
+                    append_history: false,
                 }],
                 ..Default::default()
             });
@@ -149,6 +153,7 @@ impl Gateway for Fixture {
                     scale: None,
                 }],
                 creatable: true,
+                append_history: false,
             }],
             maximum_writes: 1,
             ..Default::default()
@@ -627,9 +632,13 @@ impl Gateway for HistoryFixture {
         _: &SourceTarget,
         _: Vec<String>,
     ) -> Result<BTreeMap<String, ItemResult>, Error> {
+        let mut observed = lecture();
+        if self.observed.load(Ordering::SeqCst) == 3 {
+            observed.addresses.clear();
+        }
         Ok(BTreeMap::from([(
             "lecture".into(),
-            ItemResult::Found(Box::new(lecture())),
+            ItemResult::Found(Box::new(observed)),
         )]))
     }
 
@@ -637,14 +646,16 @@ impl Gateway for HistoryFixture {
         Ok(Vec::new())
     }
 
-    async fn describe(&self, _: &SourceTarget) -> Result<Profile, Error> {
+    async fn describe(&self, target: &SourceTarget) -> Result<Profile, Error> {
         Ok(Profile {
             identity_namespaces: ["archive.private".into()].into(),
             list_events: true,
+            write_events: target.id == TRACKER,
             capability_profiles: vec![CapabilityProfile {
                 id: "lecture".into(),
                 fields: vec![],
                 creatable: false,
+                append_history: true,
             }],
             maximum_writes: 1,
             ..Default::default()
@@ -653,38 +664,77 @@ impl Gateway for HistoryFixture {
 
     async fn list_events(
         &self,
-        _: &SourceTarget,
+        target: &SourceTarget,
         _: Option<String>,
         _: u32,
         _: Option<i64>,
         _: Option<String>,
     ) -> Result<trakkin::adapters::provider::library::Events, Error> {
         use trakkin::models::catalog::{Event, EventKind, Moment};
-        Ok(trakkin::adapters::provider::library::Events {
-            replay_cursor: None,
-            deleted_ids: vec![],
-            events: vec![Event {
-                id: Some("play".into()),
+        let seen = self.observed.load(Ordering::SeqCst);
+        let events = if target.id == FIRST || seen > 0 {
+            vec![Event {
+                id: Some(
+                    if target.id == FIRST {
+                        "play-at-origin"
+                    } else if seen == 1 {
+                        "community:stranger"
+                    } else {
+                        "community:123"
+                    }
+                    .into(),
+                ),
                 item: Some("lecture".into()),
                 references: lecture().references().map(str::to_owned).collect(),
                 kind: EventKind::Completed,
                 time: Moment::Instant(1_700_000_000_000),
                 progress: None,
-            }],
-            cursor: self
-                .stuck
-                .load(Ordering::SeqCst)
-                .then(|| "private-token".into()),
+            }]
+        } else {
+            Vec::new()
+        };
+        Ok(trakkin::adapters::provider::library::Events {
+            replay_cursor: None,
+            deleted_ids: vec![],
+            events,
+            cursor: (self.stuck.load(Ordering::SeqCst) > 0).then(|| "private-token".into()),
         })
     }
 
     async fn write_batch(
         &self,
-        _: &SourceTarget,
-        _: Vec<Write>,
+        target: &SourceTarget,
+        writes: Vec<Write>,
     ) -> Result<BTreeMap<String, WriteOutcome>, Error> {
-        unreachable!("nothing is written to this library")
+        let [write] = writes
+            .try_into()
+            .unwrap_or_else(|_: Vec<_>| panic!("expected one write"));
+        assert_eq!(target.id, TRACKER);
+        assert!(write.fields.is_empty());
+        assert!(write.event.as_ref().unwrap().id.is_some());
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(BTreeMap::from([(
+            write.item,
+            if self.receipt {
+                WriteOutcome::History {
+                    native_id: "community:123".into(),
+                    uncertainty: Some("backdate interrupted".into()),
+                }
+            } else {
+                WriteOutcome::Uncertain("community response was lost".into())
+            },
+        )]))
     }
+}
+
+#[tokio::test]
+async fn deduplicates_history_ingestion_and_does_not_replay_an_uncertain_append_in_a_later_run() {
+    history_case(false).await;
+}
+
+#[tokio::test]
+async fn interrupted_backdate_needs_the_native_receipt_and_ingests_one_occurrence() {
+    history_case(true).await;
 }
 
 #[tokio::test]
@@ -843,13 +893,13 @@ WHERE relation = 'catalog_event_cursors'::regclass AND NOT granted
             .len(),
         0
     );
-    gateway.stuck.store(true, Ordering::SeqCst);
+    gateway.stuck.store(1, Ordering::SeqCst);
     let stuck = refresh().await;
     assert_eq!(stuck["historyPending"], true);
     assert!(stuck["historyThrough"].is_null());
     assert!(stuck["historyError"].as_str().unwrap().contains("cursor"));
     assert!(!stuck.to_string().contains("private-token"));
-    gateway.stuck.store(false, Ordering::SeqCst);
+    gateway.stuck.store(0, Ordering::SeqCst);
     let recovered = refresh().await;
     assert!(recovered["historyError"].is_null());
     assert_eq!(recovered["historyPending"], false);
@@ -864,6 +914,131 @@ WHERE relation = 'catalog_event_cursors'::regclass AND NOT granted
             .len(),
         1
     );
+}
+
+async fn history_case(receipt: bool) {
+    let (directory, database) = support::seeded_database().await;
+    let pool = database.pool();
+    let user_id = OWNER_ID;
+    let gateway = Arc::new(HistoryFixture {
+        receipt,
+        ..Default::default()
+    });
+    let service = sync::open(&database, directory.path(), gateway.clone()).await;
+    let catalog = &service.catalog;
+    assert!(catalog.store.schedule_scans().await.unwrap());
+    assert!(catalog.scan_next().await.unwrap());
+    assert!(catalog.scan_next().await.unwrap());
+    catalog.store.queue(user_id, FIRST).await.unwrap();
+    assert!(catalog.scan_next().await.unwrap());
+    let history = catalog
+        .store
+        .events(user_id, FIRST, "lecture", None)
+        .await
+        .unwrap();
+    assert_eq!(history.events.len(), 1);
+    let policy = service
+        .save_policy(
+            user_id,
+            None,
+            PolicyDraft {
+                name: "Merge watch history".into(),
+                enabled: true,
+                review: false,
+                schedule: Schedule::Manual,
+                request: PreviewRequest {
+                    sources: vec![FIRST],
+                    destinations: vec![TRACKER],
+                    memberships: Vec::new(),
+                    progress_counting: ProgressCounting::Contiguous,
+                    rules: Rules::default(),
+                    selections: vec![Selected {
+                        data: Selection::History,
+                        resolver: Resolver::Merge,
+                    }],
+                },
+            },
+        )
+        .await
+        .unwrap();
+    for preview in [false, true] {
+        let queued = service.start(user_id, policy.id, preview).await.unwrap();
+        assert!(service.plan_next().await.unwrap());
+        let run = service.store.run(user_id, queued.run.id).await.unwrap();
+        assert_eq!(run.writes.len(), 1);
+        assert_eq!(run.writes[0].status, WriteStatus::Review);
+        assert!(!service.execute_next().await.unwrap());
+        service
+            .store
+            .review(
+                user_id,
+                run.run.id,
+                run.run.review_token,
+                None,
+                ReviewDecision::Approve,
+            )
+            .await
+            .unwrap();
+        assert!(service.execute_next().await.unwrap());
+        let result = service.store.run(user_id, run.run.id).await.unwrap();
+        assert_eq!(result.writes[0].status, WriteStatus::Uncertain);
+        assert_eq!(gateway.calls.load(Ordering::SeqCst), 1);
+        if receipt {
+            let write = &result.writes[0];
+            assert!(
+                write
+                    .error
+                    .as_deref()
+                    .unwrap()
+                    .contains("The play may still show the date it was added.")
+            );
+            for (observed, status) in [
+                (1, WriteStatus::Uncertain),
+                (3, WriteStatus::Uncertain),
+                (2, WriteStatus::Applied),
+            ] {
+                gateway.observed.store(observed, Ordering::SeqCst);
+                service
+                    .store
+                    .resolve_attempt(user_id, run.run.id, write.id, 1, AttemptAction::CheckAgain)
+                    .await
+                    .unwrap();
+                assert!(service.execute_next().await.unwrap());
+                let checked = service.store.run(user_id, run.run.id).await.unwrap();
+                assert_eq!(checked.writes[0].status, status);
+                if status == WriteStatus::Applied {
+                    assert!(
+                        checked.writes[0]
+                            .resolution
+                            .as_deref()
+                            .unwrap()
+                            .contains("community:123")
+                    );
+                    assert_eq!(checked.run.status, RunStatus::Completed);
+                }
+            }
+            service.catalog.store.queue(user_id, TRACKER).await.unwrap();
+            assert!(service.catalog.scan_next().await.unwrap());
+            let history = service
+                .catalog
+                .store
+                .events(user_id, TRACKER, "lecture", None)
+                .await
+                .unwrap();
+            assert_eq!(history.events.len(), 1);
+            assert_eq!(history.events[0].event.id.as_deref(), Some("community:123"));
+            let saved: Vec<String> = sqlx::query_scalar(
+                "SELECT native_event_id FROM sync_event_dispatches WHERE write_id = $1",
+            )
+            .bind(write.id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            assert_eq!(saved, ["community:123"]);
+            assert_eq!(gateway.calls.load(Ordering::SeqCst), 1);
+            break;
+        }
+    }
 }
 
 fn lecture() -> Item {

@@ -5,6 +5,7 @@ package trakkin.library.v1;
 import "trakkin/common/v1/context.proto";
 import "trakkin/common/v1/error.proto";
 import "trakkin/common/v1/identity.proto";
+import "trakkin/library/v1/event.proto";
 import "trakkin/library/v1/item.proto";
 import "trakkin/library/v1/state.proto";
 
@@ -18,6 +19,7 @@ enum Operation {
   OPERATION_UNSPECIFIED = 0;
   OPERATION_UPDATE = 1;
   OPERATION_CREATE = 2;
+  OPERATION_APPEND_EVENT = 3;
 }
 
 message Write {
@@ -25,7 +27,8 @@ message Write {
   repeated FieldValue fields = 2;
   Operation operation = 3;
   optional string expected_revision = 4;
-  bytes operation_id = 5;
+  optional Event event = 5;
+  bytes operation_id = 6;
 }
 
 message WriteResult {
@@ -37,6 +40,7 @@ message WriteResult {
     trakkin.common.v1.Failure rejected = 5;
     trakkin.common.v1.Failure uncertain = 6;
   }
+  optional string native_event_id = 7;
 }
 
 message Writes {

@@ -274,4 +274,35 @@ LIMIT 51
     }
 }
 
-impl CatalogStore {}
+impl CatalogStore {
+    pub async fn nearby_event(
+        &self,
+        source: Uuid,
+        event: &Event,
+        tolerance: i64,
+    ) -> Result<bool, Error> {
+        let Some(time) = event.time.sort_timestamp() else {
+            return Ok(false);
+        };
+        Ok(sqlx::query_scalar(
+            r#"
+SELECT EXISTS(
+    SELECT 1
+    FROM unattributed_events
+    WHERE
+        source_id = $1
+        AND item_key = $2
+        AND occurred_at BETWEEN TO_TIMESTAMP($3::double precision / 1000)
+        AND TO_TIMESTAMP($4::double precision / 1000)
+        AND kind = 'completed'
+)
+"#,
+        )
+        .bind(source)
+        .bind(&event.item)
+        .bind(time.saturating_sub(tolerance))
+        .bind(time.saturating_add(tolerance))
+        .fetch_one(&self.0)
+        .await?)
+    }
+}

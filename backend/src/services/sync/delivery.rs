@@ -1,15 +1,18 @@
 use std::{collections::BTreeMap, time::Duration};
 
-use super::{ProposedWrite, SyncService, WriteEffects, policy::allowed, routes, same_values};
+use super::{
+    ProposedWrite, SyncService, WriteEffects, history::HISTORY_TOLERANCE, policy::allowed, routes,
+    same_values,
+};
 use crate::{
     adapters::provider::library::{ItemResult, SourceTarget, Write, WriteOutcome},
     error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
     models::{
-        catalog::{Field, FieldValue, Item, ItemValue, Profile},
+        catalog::{Event, EventKind, Field, FieldValue, Item, ItemValue, Moment, Profile},
         sync::{Operation, WriteOrigin},
     },
     services::catalog::provider_error,
-    storage::sync::{ClaimedWrite, Delivery, WriteStatus},
+    storage::sync::{ClaimedWrite, Delivery, HistoryReservation, WriteStatus},
 };
 
 const MAXIMUM_BATCH: usize = 32;
@@ -194,7 +197,23 @@ impl SyncService {
         mut ready: BTreeMap<uuid::Uuid, Write>,
     ) -> Result<(), ApplicationError> {
         let ids = ready.keys().copied().collect::<Vec<_>>();
-        let marked = self.store.mark_dispatched(delivery, &ids).await?;
+        let reservations: Vec<_> = ready
+            .iter()
+            .filter_map(|(&write, request)| {
+                let event = request.event.as_ref()?;
+                Some(HistoryReservation {
+                    write,
+                    item: &request.item,
+                    event: event.id.as_deref()?,
+                    time: event.time.sort_timestamp()?,
+                    tolerance: HISTORY_TOLERANCE,
+                })
+            })
+            .collect();
+        let marked = self
+            .store
+            .mark_dispatched(delivery, &ids, &reservations)
+            .await?;
         let mut requests = Vec::with_capacity(marked.attempts.len());
         let mut dispatched = Vec::with_capacity(marked.attempts.len());
         let mut waiting = Vec::new();
@@ -216,15 +235,26 @@ impl SyncService {
             self.confirm_delivery(target, profile, dispatched, outcomes)
                 .await?;
         }
-        for write in waiting {
-            let settlement = Settlement::report(
-                WriteStatus::Blocked,
-                if marked.stale_content {
-                    "The plan no longer matches the current setup or library data. Preview the policy again."
-                } else {
-                    "The policy or run changed before Trakkin could send this update."
-                },
-            );
+        for mut write in waiting {
+            let settlement = if marked.previously_reserved.contains(&write.id) {
+                write.status = WriteStatus::ReadingBack;
+                self.read_back(
+                    target,
+                    &write,
+                    None,
+                    "Trakkin won't send this play again because it may already be in the destination history",
+                )
+                .await?
+            } else {
+                Settlement::report(
+                    WriteStatus::Blocked,
+                    if marked.stale_content {
+                        "The plan no longer matches the current setup or library data. Preview the policy again."
+                    } else {
+                        "The policy or run changed before Trakkin could send this update."
+                    },
+                )
+            };
             self.settle(&write, settlement).await?;
         }
         Ok(())
@@ -237,6 +267,18 @@ impl SyncService {
         current: Option<Item>,
         profile: &Result<Profile, ApplicationError>,
     ) -> Result<Prepared, ApplicationError> {
+        let events = &write.document.events;
+        if let [event] = events.as_slice()
+            && self
+                .catalog
+                .store
+                .nearby_event(target.id, event, HISTORY_TOLERANCE)
+                .await?
+        {
+            return Ok(blocked(
+                "A play close to this time needs review. Trakkin didn't add another one.",
+            ));
+        }
         let Some(current) = current else {
             return Ok(blocked("The provider did not return the destination item"));
         };
@@ -281,7 +323,8 @@ impl SyncService {
             .document
             .fields
             .iter()
-            .filter_map(|value| routes::channel(&value.field));
+            .filter_map(|value| routes::channel(&value.field))
+            .chain((!events.is_empty()).then_some(super::Selection::History));
         let effects = WriteEffects::new(
             Some(profile),
             operations,
@@ -299,7 +342,8 @@ impl SyncService {
         if write.document.blocked(&locks) {
             return Ok(blocked("A field this change would affect is now locked."));
         }
-        if matches_fields(&current, &write.document.fields)
+        if events.is_empty()
+            && matches_fields(&current, &write.document.fields)
             && write.document.confirms_pass(&current)
         {
             return Ok(Prepared::Settle(
@@ -323,6 +367,29 @@ impl SyncService {
             ));
         };
         self.catalog.store.record(target, &current).await?;
+        if !events.is_empty() {
+            let [event] = events.as_slice() else {
+                return Ok(blocked("A history write must contain exactly one event"));
+            };
+            if !write.document.fields.is_empty()
+                || !profile.write_events
+                || !capabilities.append_history
+                || !current.state.as_ref().is_some_and(|state| state.tracked)
+            {
+                return Ok(blocked("The destination cannot append this item's history"));
+            }
+            if event.id.is_none() || event.time.sort_timestamp().is_none() {
+                return Ok(blocked("History is missing its origin or date"));
+            }
+            return Ok(Prepared::Dispatch(Write {
+                operation_id: write.id,
+                item: current.key,
+                fields: Vec::new(),
+                event: Some(event.clone()),
+                operation: Operation::AppendEvent,
+                expected_revision: current.state.and_then(|state| state.revision),
+            }));
+        }
         if self.store.has_unconfirmed_write(write).await? {
             return Ok(Prepared::Settle(Settlement::report(
                 WriteStatus::Uncertain,
@@ -360,6 +427,7 @@ impl SyncService {
             operation_id: write.id,
             item: current.key,
             fields: write.document.fields.clone(),
+            event: None,
             operation: write.document.operation,
             expected_revision: current.state.and_then(|state| state.revision),
         }))
@@ -388,6 +456,12 @@ impl SyncService {
             {
                 profile.apply_to(item);
             }
+            let event = write.document.events.first();
+            if event.is_some()
+                && let Some(WriteOutcome::History { native_id, .. }) = &outcome
+            {
+                self.store.save_receipt(&write, native_id).await?;
+            }
             if !self.store.same_destination(&write).await? {
                 self.settle(
                     &write,
@@ -400,8 +474,28 @@ impl SyncService {
                 continue;
             }
             let settlement = match outcome {
+                Some(WriteOutcome::History {
+                    native_id,
+                    uncertainty,
+                }) if event.is_some() => {
+                    if let Some(message) = uncertainty {
+                        pending.push((write, message));
+                        continue;
+                    }
+                    let mut observed = event.expect("history dispatch has one event").clone();
+                    observed.id = Some(native_id.clone());
+                    self.catalog
+                        .store
+                        .record_events(target, &[observed])
+                        .await?;
+                    Settlement::report(
+                        WriteStatus::Applied,
+                        format!("The provider confirmed this play with receipt {native_id}."),
+                    )
+                }
                 Some(WriteOutcome::Applied(item) | WriteOutcome::Unchanged(item))
-                    if item.key == write.document.item_key
+                    if event.is_none()
+                        && item.key == write.document.item_key
                         && matches_fields(&item, &write.document.fields)
                         && write.document.confirms_pass(&item) =>
                 {
@@ -475,6 +569,21 @@ impl SyncService {
                 "The destination changed after Trakkin sent the update. Check the original account.",
             ));
         }
+        if let [event] = write.document.events.as_slice() {
+            let message = message.trim_end_matches('.');
+            if item.is_none_or(|observed| {
+                observed.interpretation() != write.document.interpretation
+                    || !observed.state.is_some_and(|state| state.tracked)
+            }) {
+                return Ok(Settlement::report(
+                    WriteStatus::Uncertain,
+                    format!(
+                        "{message}. Trakkin couldn't verify the original destination. The play may still show the date it was added."
+                    ),
+                ));
+            }
+            return self.confirm_event(target, write, event, message).await;
+        }
         if let Some(item) = item {
             let cached = self
                 .catalog
@@ -511,6 +620,87 @@ impl SyncService {
             }
         }
         Ok(Settlement::report(WriteStatus::Uncertain, message))
+    }
+
+    async fn confirm_event(
+        &self,
+        target: &SourceTarget,
+        write: &ClaimedWrite,
+        event: &Event,
+        message: &str,
+    ) -> Result<Settlement, ApplicationError> {
+        let Some(native_id) = self.store.receipt(write).await? else {
+            return Ok(Settlement::report(
+                WriteStatus::Uncertain,
+                format!(
+                    "{message}. Trakkin has no receipt for this play. It may still show the date it was added."
+                ),
+            ));
+        };
+        let Moment::Instant(time) = event.time else {
+            return Ok(Settlement::report(WriteStatus::Uncertain, message));
+        };
+        let confirmed = |native: &Event| {
+            native.id.as_ref() == Some(&native_id)
+                && native.item == event.item
+                && native.kind == EventKind::Completed
+                && matches!(native.time,Moment::Instant(at) if at.div_euclid(1000)==time.div_euclid(1000))
+        };
+        let success = || {
+            Settlement::report(
+                WriteStatus::Applied,
+                format!("The play and its timestamp match receipt {native_id}."),
+            )
+        };
+        let unknown = || {
+            Settlement::report(
+                WriteStatus::Uncertain,
+                format!(
+                    "{message}. Trakkin couldn't confirm the requested time for receipt {native_id}. The play may still show the date it was added."
+                ),
+            )
+        };
+        use trakkin_provider_sdk::library::{ClientError, FailureKind};
+
+        use crate::adapters::provider::library::Error;
+        match self
+            .catalog
+            .gateway
+            .get_event(target, &write.document.item_key, &native_id)
+            .await
+        {
+            Ok(found) if confirmed(&found) => {
+                self.catalog.store.record_events(target, &[found]).await?;
+                return Ok(success());
+            }
+            Err(Error::Call(ClientError::Provider(error)))
+                if error.kind == FailureKind::Unsupported => {}
+            _ => return Ok(unknown()),
+        }
+        let mut cursor = None;
+        for _ in 0..8 {
+            let Ok(page) = self
+                .catalog
+                .gateway
+                .list_events(
+                    target,
+                    cursor,
+                    100,
+                    Some(time.saturating_sub(HISTORY_TOLERANCE)),
+                    None,
+                )
+                .await
+            else {
+                break;
+            };
+            if let Some(found) = page.events.into_iter().find(confirmed) {
+                self.catalog.store.record_events(target, &[found]).await?;
+                return Ok(success());
+            }
+            let Some(next) = page.cursor else { break };
+            cursor = Some(next);
+        }
+        Ok(unknown())
     }
 
     pub(super) async fn read_items(
@@ -582,14 +772,22 @@ fn receipts(
         .map(|v| EffectReceipt {
             channel: routes::channel(&v.field).expect("only writable fields have receipts"),
             field: Some(v.field.clone()),
+            event: None,
             confirmed: applied || outcome.confirmed.contains(&v.field),
         })
         .collect::<Vec<_>>();
+    effects.extend(write.events.iter().map(|event| EffectReceipt {
+        channel: super::Selection::History,
+        field: None,
+        event: event.id.clone(),
+        confirmed: applied,
+    }));
     for &channel in &write.effects.channels {
         if !effects.iter().any(|e| e.channel == channel) {
             effects.push(EffectReceipt {
                 channel,
                 field: None,
+                event: None,
                 confirmed: false,
             });
         }

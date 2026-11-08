@@ -29,6 +29,7 @@ pub enum Selection {
     Status,
     Dates,
     Completions,
+    History,
     Membership,
     Notes,
 }
@@ -157,6 +158,7 @@ pub struct Profile {
     pub maximum_writes: u32,
     pub mutation: Option<MutationContract>,
     pub list_events: bool,
+    pub write_events: bool,
     pub watch: bool,
     pub callbacks: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -202,6 +204,7 @@ pub struct CapabilityProfile {
     pub id: String,
     pub fields: Vec<FieldProfile>,
     pub creatable: bool,
+    pub append_history: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -576,7 +579,7 @@ mod tests {
             .get_mut(&Selection::Status)
             .unwrap()
             .affects
-            .insert(Selection::Completions);
+            .insert(Selection::History);
         assert_ne!(fingerprint, profile.fingerprint());
     }
 

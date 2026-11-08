@@ -43,6 +43,7 @@ pub enum Resolver {
     Latest,
     Maximum,
     Unanimous,
+    Merge,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -66,7 +67,7 @@ pub struct Rules {
 
 impl Selection {
     pub(crate) fn can_create_entry(self) -> bool {
-        self != Self::Notes
+        !matches!(self, Self::History | Self::Notes)
     }
 
     pub(crate) fn operations(self, rules: &Rules) -> BTreeSet<Self> {
@@ -89,6 +90,7 @@ impl Selection {
             Self::Membership => &[],
             Self::Dates => &[Precedence, Latest],
             Self::Completions => &[Maximum, Precedence],
+            Self::History => &[Merge],
         }
     }
 }

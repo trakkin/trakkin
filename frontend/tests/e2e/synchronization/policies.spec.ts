@@ -55,11 +55,13 @@ test("configures a route first and limits data and resolvers to that route's cap
     capabilityProfiles: [
       {
         id: "playable",
+        appendHistory: true,
         creatable: false,
         fields: [{ field: { kind: "completed" }, writable: true, clearable: false }],
       },
     ],
     listEvents: true,
+    writeEvents: true,
     watch: false,
     callbacks: false,
     maximumWrites: 5,
@@ -69,13 +71,14 @@ test("configures a route first and limits data and resolvers to that route's cap
     ...completionProfile,
     writeEffects: {
       status: {
-        affects: ["progress", "dates", "completions"],
+        affects: ["progress", "dates", "completions", "history"],
         description: "may record plays when an entry is completed.",
       },
     },
     capabilityProfiles: [
       {
         id: "counter",
+        appendHistory: false,
         creatable: true,
         fields: [
           { field: { kind: "progress", axis: "episode" }, writable: true, clearable: false },
@@ -83,6 +86,7 @@ test("configures a route first and limits data and resolvers to that route's cap
         ],
       },
     ],
+    writeEvents: false,
   };
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -212,7 +216,7 @@ test("configures a route first and limits data and resolvers to that route's cap
   await expect(deriveStatus).not.toBeChecked();
   await deriveStatus.click();
   await expect(deriveStatus).toBeChecked();
-  const effects = page.getByText(/may also change: List status, Start and finish dates, Times completed/);
+  const effects = page.getByText(/may also change: List status, Start and finish dates, Times completed, History/);
   await expect(effects).toBeVisible();
   const explanation = page.getByText(/may record plays when an entry is completed/);
   await expect(explanation).toBeVisible();
@@ -222,6 +226,7 @@ test("configures a route first and limits data and resolvers to that route's cap
   await expect(progress.getByRole("checkbox", { name: "Fill in dates from progress" })).toHaveCount(0);
   const descriptions = [
     ["Progress", "Sync completed items or a total count, depending on what the destination tracks.", true],
+    ["History", "No selected destination can accept this data.", false],
     ["List status", "No selected source can provide this data.", false],
     ["Ratings", "No source can send this data and no destination can receive it.", false],
   ] as const;
@@ -286,11 +291,13 @@ test("disabling a timer preserves its expression and clearing it saves a manual 
         capabilityProfiles: [
           {
             id: "playable",
+            appendHistory: false,
             creatable: false,
             fields: [{ field: { kind: "completed" }, writable: true, clearable: false }],
           },
         ],
         listEvents: false,
+        writeEvents: false,
         watch: false,
         callbacks: false,
         maximumWrites: 5,
@@ -388,6 +395,7 @@ test("a list-only policy mirrors removals only when explicitly selected", async 
         capabilityProfiles: [
           {
             id: "entry",
+            appendHistory: false,
             creatable: false,
             fields: [
               {
@@ -400,6 +408,7 @@ test("a list-only policy mirrors removals only when explicitly selected", async 
           },
         ],
         listEvents: false,
+        writeEvents: false,
         watch: false,
         callbacks: false,
         maximumWrites: 5,

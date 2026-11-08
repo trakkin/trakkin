@@ -46,7 +46,17 @@ pub(crate) fn possible(
             missing = true;
             continue;
         };
-        if destination
+        if data == Selection::History {
+            if source.list_events
+                && destination.write_events
+                && destination
+                    .capability_profiles
+                    .iter()
+                    .any(|profile| profile.append_history)
+            {
+                return Some(true);
+            }
+        } else if destination
             .capability_profiles
             .iter()
             .flat_map(|profile| &profile.fields)
@@ -304,7 +314,11 @@ pub fn policy_contract() -> Value {
         Field::Finished,
         Field::Completions,
     ];
-    let selections = fields.iter().filter_map(channel).collect::<BTreeSet<_>>();
+    let selections = fields
+        .iter()
+        .filter_map(channel)
+        .chain([Selection::History])
+        .collect::<BTreeSet<_>>();
     let resolvers = selections
         .iter()
         .map(|data| (*data, data.resolvers()))

@@ -8,7 +8,7 @@ mod review;
 mod runs;
 
 pub use crate::models::sync::{Lock, LockMode};
-pub use delivery::{ClaimedWrite, Delivery};
+pub use delivery::{ClaimedWrite, Delivery, HistoryReservation};
 pub use findings::{Finding, FindingItem, FindingItemsPage, FindingsPage};
 pub use planning::RunTrigger;
 pub use runs::{RunsPage, WritesPage};
@@ -117,6 +117,10 @@ pub struct ReviewImpact {
     pub pending: i64,
     #[doc = "Writes that would add a new library entry."]
     pub entries: i64,
+    #[doc = "Writes that explicitly append history."]
+    pub history: i64,
+    #[doc = "Writes that could add history as a side effect."]
+    pub indirect_history: i64,
     #[doc = "Writes that would clear at least one field."]
     pub clearances: i64,
     pub rating_changes: i64,
@@ -147,6 +151,7 @@ pub struct WriteDetail {
 pub struct EffectReceipt {
     pub channel: crate::models::catalog::Selection,
     pub field: Option<crate::models::catalog::Field>,
+    pub event: Option<String>,
     pub confirmed: bool,
 }
 

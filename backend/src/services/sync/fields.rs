@@ -60,7 +60,7 @@ impl<'a> Observations<'a> {
 
 pub(super) fn scalar_fields(selection: Selection) -> &'static [Field] {
     match selection {
-        Selection::Progress | Selection::Membership => &[],
+        Selection::Progress | Selection::History | Selection::Membership => &[],
         Selection::Notes => &[Field::Note],
         Selection::Rating => &[Field::Rating],
         Selection::Status => &[Field::Status],

@@ -380,6 +380,12 @@ VALUES ($1, 'write', $2, $3, $4, $5, $6, $7, $8, $9)
         )
         .execute(&mut *tx)
         .await?;
+        if write.status == WriteStatus::Dispatching
+            && !write.document.events.is_empty()
+            && matches!(status, WriteStatus::Failed | WriteStatus::Review)
+        {
+            release_event(&mut tx, write.id).await?;
+        }
         if status == WriteStatus::Applied {
             for lock in write
                 .document
@@ -487,5 +493,16 @@ RETURNING status
     if status.is_some_and(|status| status != previous && status != RunStatus::Applying) {
         record_activity(tx, run, None).await?;
     }
+    Ok(())
+}
+
+async fn release_event(tx: &mut PgConnection, write: Uuid) -> Result<(), Error> {
+    sqlx::query(
+        "DELETE FROM sync_event_dispatches
+WHERE write_id = $1 AND native_event_id IS NULL",
+    )
+    .bind(write)
+    .execute(tx)
+    .await?;
     Ok(())
 }

@@ -35,6 +35,10 @@ pub trait LibraryProvider: Send + Sync + 'static {
         Err(Failure::unsupported())
     }
 
+    async fn get_event(&self, _: Key, _: String, _: String) -> Result<Event> {
+        Err(Failure::unsupported())
+    }
+
     async fn list_events(
         &self,
         _: Key,
@@ -80,6 +84,7 @@ impl WriteResult {
     pub fn applied(item: Item) -> Self {
         Self {
             item: item.key.clone(),
+            native_event_id: None,
             outcome: Some(write_result::Outcome::Applied(item)),
         }
     }
@@ -87,6 +92,7 @@ impl WriteResult {
     pub fn unchanged(item: Item) -> Self {
         Self {
             item: item.key.clone(),
+            native_event_id: None,
             outcome: Some(write_result::Outcome::Unchanged(item)),
         }
     }
@@ -94,6 +100,7 @@ impl WriteResult {
     pub fn conflicted(item: Item) -> Self {
         Self {
             item: item.key.clone(),
+            native_event_id: None,
             outcome: Some(write_result::Outcome::Conflicted(item)),
         }
     }
@@ -101,6 +108,7 @@ impl WriteResult {
     pub fn rejected(item: String, failure: Failure) -> Self {
         Self {
             item,
+            native_event_id: None,
             outcome: Some(write_result::Outcome::Rejected(failure.into_wire())),
         }
     }
@@ -108,6 +116,7 @@ impl WriteResult {
     pub fn uncertain(item: String, failure: Failure) -> Self {
         Self {
             item,
+            native_event_id: None,
             outcome: Some(write_result::Outcome::Uncertain(failure.into_wire())),
         }
     }

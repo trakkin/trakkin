@@ -36,6 +36,20 @@ message EventPage {
   repeated string deleted_ids = 4;
 }
 
+message GetEventRequest {
+  trakkin.common.v1.Context context = 1;
+  trakkin.common.v1.Key source = 2;
+  string item = 3;
+  string native_id = 4;
+}
+
+message GetEventResponse {
+  oneof outcome {
+    Event result = 1;
+    trakkin.common.v1.Failure failure = 2;
+  }
+}
+
 message ListEventsRequest {
   trakkin.common.v1.Context context = 1;
   trakkin.common.v1.Key source = 2;

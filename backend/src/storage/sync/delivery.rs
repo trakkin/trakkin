@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sqlx::{FromRow, types::Json};
 use uuid::Uuid;
@@ -32,9 +32,18 @@ pub struct ClaimedWrite {
     pub(super) lease: Uuid,
 }
 
+pub struct HistoryReservation<'a> {
+    pub write: Uuid,
+    pub item: &'a str,
+    pub event: &'a str,
+    pub time: i64,
+    pub tolerance: i64,
+}
+
 #[derive(Default)]
 pub struct Dispatch {
     pub attempts: BTreeMap<Uuid, i32>,
+    pub previously_reserved: BTreeSet<Uuid>,
     pub stale_content: bool,
 }
 
@@ -181,6 +190,7 @@ RETURNING
         &self,
         delivery: &Delivery,
         ids: &[Uuid],
+        events: &[HistoryReservation<'_>],
     ) -> Result<Dispatch, Error> {
         if ids.is_empty() {
             return Ok(Dispatch::default());
@@ -257,11 +267,66 @@ RETURNING w.id, w.attempts
         .bind(delivery.lease)
         .fetch_all(&mut *tx)
         .await?;
-        tx.commit().await?;
-        Ok(Dispatch {
+        let mut dispatch = Dispatch {
             attempts: marked.into_iter().collect(),
+            previously_reserved: BTreeSet::new(),
             stale_content,
-        })
+        };
+        for event in events {
+            if !dispatch.attempts.contains_key(&event.write) {
+                continue;
+            }
+            let inserted = sqlx::query(
+                r#"
+INSERT INTO sync_event_dispatches (
+    source_id, item_key, event_key, occurred_at, write_id, catalog
+)
+SELECT
+    $1 AS destination, $2 AS item_key, $3 AS event_key,
+    to_timestamp($4::double precision / 1000) AS occurred_at,
+    $5 AS write_id,
+    d.catalog
+FROM sync_deliveries d
+WHERE
+    d.source_id = $1 AND d.lease = $8
+    AND NOT EXISTS (
+        SELECT 1
+        FROM unattributed_events
+        WHERE
+            source_id = $1 AND item_key = $2
+            AND occurred_at BETWEEN to_timestamp($6::double precision / 1000)
+            AND to_timestamp($7::double precision / 1000)
+            AND kind = 'completed'
+    )
+ON CONFLICT DO NOTHING
+"#,
+            )
+            .bind(delivery.source_id)
+            .bind(event.item)
+            .bind(event.event)
+            .bind(event.time)
+            .bind(event.write)
+            .bind(event.time.saturating_sub(event.tolerance))
+            .bind(event.time.saturating_add(event.tolerance))
+            .bind(delivery.lease)
+            .execute(&mut *tx)
+            .await?;
+            if inserted.rows_affected() == 0 {
+                sqlx::query(
+                    r#"
+UPDATE sync_writes SET status = 'reading_back', attempts = attempts - 1
+WHERE id = $1
+"#,
+                )
+                .bind(event.write)
+                .execute(&mut *tx)
+                .await?;
+                dispatch.attempts.remove(&event.write);
+                dispatch.previously_reserved.insert(event.write);
+            }
+        }
+        tx.commit().await?;
+        Ok(dispatch)
     }
 
     pub async fn release_delivery(&self, delivery: &Delivery) -> Result<(), Error> {
@@ -271,6 +336,41 @@ RETURNING w.id, w.attempts
             .execute(&self.0)
             .await?;
         Ok(())
+    }
+
+    pub async fn save_receipt(&self, write: &ClaimedWrite, native: &str) -> Result<(), Error> {
+        let saved = sqlx::query(
+            r#"
+UPDATE sync_event_dispatches AS receipt SET native_event_id = $2
+FROM sync_writes AS w JOIN sync_deliveries AS d ON d.source_id = w.source_id
+WHERE
+    receipt.write_id = w.id AND w.id = $1 AND w.attempts = $3
+    AND w.delivery_lease = $4
+    AND d.lease = $4
+    AND d.expires_at > current_timestamp
+    AND w.status = 'dispatching' AND receipt.native_event_id IS NULL
+"#,
+        )
+        .bind(write.id)
+        .bind(native)
+        .bind(write.attempts)
+        .bind(write.lease)
+        .execute(&self.0)
+        .await?;
+        if saved.rows_affected() != 1 {
+            return Err(Error::Changed);
+        }
+        Ok(())
+    }
+
+    pub async fn receipt(&self, write: &ClaimedWrite) -> Result<Option<String>, Error> {
+        Ok(sqlx::query_scalar(
+            "SELECT native_event_id FROM sync_event_dispatches
+WHERE write_id = $1 AND native_event_id IS NOT NULL",
+        )
+        .bind(write.id)
+        .fetch_optional(&self.0)
+        .await?)
     }
 
     pub async fn same_destination(&self, write: &ClaimedWrite) -> Result<bool, Error> {

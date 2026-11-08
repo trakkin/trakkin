@@ -6,6 +6,7 @@ mod delivery;
 mod engine;
 mod fields;
 mod findings;
+mod history;
 mod planner;
 mod preview;
 

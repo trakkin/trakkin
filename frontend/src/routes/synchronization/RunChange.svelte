@@ -3,7 +3,7 @@ import { catalogHref } from "$/lib/api/catalog";
 import type { AttemptAction, ReviewDecision, WriteDetail, WriteStatus } from "$/lib/api/generated/client";
 import type { SourceDirectoryEntry } from "$/lib/api/source-directory";
 import ValueChanges from "$/lib/components/ValueChanges.svelte";
-import { sentenceLabel } from "$/lib/presentation/format";
+import { formatInstant, sentenceLabel } from "$/lib/presentation/format";
 import { writeChanges } from "$/lib/presentation/synchronization";
 import WriteEvidence from "$/routes/synchronization/WriteEvidence.svelte";
 import { ArrowRight, ArrowUpRight, Check, Library } from "@lucide/svelte";
@@ -35,6 +35,7 @@ const sources = $derived([
   ...new Set(document.contributors.map(({ source }) => libraries.get(source)?.source.displayName).filter(Boolean)),
 ]);
 const changes = $derived(writeChanges(document));
+const history = $derived(!!document.events?.length);
 const warnings = $derived.by(() => {
   const items: string[] = [];
   if (document.operation === "create")
@@ -42,6 +43,12 @@ const warnings = $derived.by(() => {
   if (document.fields.some(({ field, value }) => field.kind === "membership" && value?.kind === "flag" && !value.value))
     items.push("This change removes the item from a list.");
   if (changes.some((change) => change.cleared)) items.push("This change clears a value.");
+  if (history && write.status === "review")
+    items.push(
+      "Adding a play may change progress or mark this item as watched. If the sync stops early, the play may keep today's date.",
+    );
+  else if (!history && document.effects.includes("history"))
+    items.push("The provider may add a play to your history even if history sync is off.");
   if (
     document.origin === "policy" &&
     document.fields.some(({ value }) => value?.kind === "status" && value.value === "repeating")
@@ -93,6 +100,11 @@ const warnings = $derived.by(() => {
   </div>
   <ValueChanges {changes} />
   {#if write.outcome === "unchanged"}<p class="text-meta text-text-muted">Already matched.</p>{/if}
+  {#each document.events ?? [] as event}
+    <p class="text-label text-text-secondary">
+      Append completion from {event.time.kind === "instant" ? formatInstant(event.time.value) : event.time.value}
+    </p>
+  {/each}
   {#if document.derivedStatus}<p class="text-meta text-text-muted">Status follows the new progress.</p>{/if}
   {#if warnings.length}
     <div class="space-y-1 rounded-control border border-warning/15 bg-warning/5 px-2.5 py-2 text-meta text-warning">

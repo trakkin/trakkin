@@ -388,6 +388,11 @@ pub(super) fn review_impact(write: &ProposedWrite) -> Vec<&'static str> {
         ("entry", write.operation == Operation::Create),
         ("remove", write.removes_membership()),
         ("note", write.affects(Selection::Notes)),
+        ("history", !write.events.is_empty()),
+        (
+            "indirect_history",
+            write.events.is_empty() && write.affects(Selection::History),
+        ),
         (
             "clear",
             write.fields.iter().any(|field| field.value.is_none()),

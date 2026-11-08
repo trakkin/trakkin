@@ -522,6 +522,7 @@ impl Authority<'_> {
             before: effects.before(self.item, &fields),
             effects,
             fields,
+            events: Vec::new(),
             contributors,
             operation: if self.create {
                 Operation::Create
@@ -641,7 +642,12 @@ pub(super) fn plan_with_graph(
             &mut findings,
         ));
     }
-    if !request.memberships.is_empty() || !request.selections.is_empty() {
+    if !request.memberships.is_empty()
+        || request
+            .selections
+            .iter()
+            .any(|selected| selected.data != Selection::History)
+    {
         let unmatched = items.iter().filter(|(source, item)| {
             request.sources.contains(source)
                 && item.state.as_ref().is_some_and(|state| {

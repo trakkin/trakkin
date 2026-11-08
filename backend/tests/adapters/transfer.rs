@@ -837,6 +837,9 @@ async fn transfer(case: Case, provider: ListProvider) {
     );
     assert_eq!(progress.load(Ordering::SeqCst), 0);
     assert_eq!(write.contributors.len(), 1);
+    if case == Case::Automatic {
+        assert!(write.affects(Selection::History));
+    }
     assert!(!service.execute_next().await.unwrap());
     service
         .store
