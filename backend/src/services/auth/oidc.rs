@@ -11,6 +11,7 @@ use openidconnect::{
     RedirectUrl, Scope, TokenResponse,
     core::{CoreAuthenticationFlow, CoreClient, CoreProviderMetadata},
 };
+use sha2::{Digest, Sha256};
 use trakkin_web::PublicUrl;
 use url::Url;
 use uuid::Uuid;
@@ -42,6 +43,10 @@ type Client = CoreClient<
 enum Purpose {
     SignIn,
     Setup,
+    Connect {
+        session: [u8; 32],
+        previous: Option<(Uuid, String)>,
+    },
 }
 
 struct VerifiedLogin {
@@ -59,6 +64,23 @@ struct Flow {
     state: CsrfToken,
     nonce: Nonce,
     verifier: PkceCodeVerifier,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "The administrator's sign-in methods, without credentials.")]
+pub struct SignInSettings {
+    has_password: bool,
+    issuer: Option<String>,
+    managed: bool,
+    pub(crate) owner_linked: bool,
+    client_id: Option<String>,
+    has_secret: bool,
+}
+
+pub(crate) enum OidcOutcome {
+    SignedIn { user: Uuid, provider: Option<Uuid> },
+    Connected,
 }
 
 pub(super) struct Oidc {
@@ -229,6 +251,33 @@ impl AuthService {
         }
     }
 
+    pub(crate) async fn sign_in_settings(
+        &self,
+        admin: Uuid,
+    ) -> Result<SignInSettings, ApplicationError> {
+        let provider = self.provider().await?;
+        let issuer = provider.as_ref().map(|settings| settings.issuer.clone());
+        let owner_linked = match issuer.as_deref() {
+            Some(provider) => self.store.has_login(admin, provider).await?,
+            None => false,
+        };
+        Ok(SignInSettings {
+            has_password: self.store.has_login(admin, "password").await?,
+            issuer,
+            owner_linked,
+            has_secret: provider.as_ref().is_some_and(|p| p.client_secret.is_some()),
+            client_id: provider.map(|p| p.client_id),
+            managed: self.managed.is_some(),
+        })
+    }
+
+    fn ensure_editable(&self) -> Result<(), ApplicationError> {
+        if self.managed.is_some() {
+            return Err(invalid("The server environment manages OpenID Connect"));
+        }
+        Ok(())
+    }
+
     fn client_settings(
         &self,
         origin: Option<&str>,
@@ -249,13 +298,15 @@ impl AuthService {
                 "Open Trakkin at its configured public URL to continue",
             ));
         }
-        OidcSettings::new(
+        let mut settings = OidcSettings::new(
             Some(&origin),
             client.issuer.trim().to_owned(),
             client.client_id.trim().to_owned(),
             client.client_secret,
         )
-        .ok_or_else(|| invalid("Enter an HTTPS issuer URL and the client ID from your provider"))
+        .ok_or_else(|| invalid("Enter an HTTPS issuer URL and the client ID from your provider"))?;
+        settings.id = Some(crate::random_uuid()?);
+        Ok(settings)
     }
 
     pub(crate) async fn setup_oidc(
@@ -288,26 +339,88 @@ impl AuthService {
             .await
     }
 
+    pub(crate) async fn connect_oidc(
+        &self,
+        token: &str,
+        origin: Option<&str>,
+        client: OidcClient,
+    ) -> Result<Authorization, ApplicationError> {
+        self.ensure_editable()?;
+        let previous = self.store.oidc().await?;
+        let keep_secret = client.client_secret.is_none();
+        let mut settings = self.client_settings(origin, client)?;
+        if let Some(old) = &previous
+            && keep_secret
+            && old.issuer == settings.issuer
+            && old.client_id == settings.client_id
+        {
+            settings.client_secret = old.client_secret.clone();
+        }
+        let previous = previous.and_then(|old| old.id.map(|id| (id, old.issuer)));
+        let session = Sha256::digest(token).into();
+        self.oidc
+            .begin(
+                &self.public_url,
+                settings,
+                Purpose::Connect { session, previous },
+            )
+            .await
+    }
+
+    pub(crate) async fn disconnect_oidc(&self, admin: Uuid) -> Result<(), ApplicationError> {
+        self.ensure_editable()?;
+        if let Some(settings) = self.store.oidc().await? {
+            self.store.disconnect_oidc(admin, &settings).await?;
+        }
+        Ok(())
+    }
+
     pub(crate) async fn finish_oidc(
         &self,
         binding: &str,
         state: &str,
         code: String,
-    ) -> Result<Uuid, ApplicationError> {
+        token: Option<&str>,
+    ) -> Result<OidcOutcome, ApplicationError> {
         let login = self.oidc.finish(binding, state, code).await?;
         let provider = &login.settings.issuer;
         let subject = &login.subject;
-        match login.purpose {
-            Purpose::SignIn => self.external_user(provider, subject, &login.name).await,
+        let user = match login.purpose {
+            Purpose::SignIn => {
+                if self.provider().await?.as_ref() != Some(&login.settings) {
+                    return Err(failed());
+                }
+                self.external_user(provider, subject, &login.name).await?
+            }
             Purpose::Setup => {
                 self.setup_external(
                     provider,
                     subject,
                     self.managed.is_none().then_some(&login.settings),
                 )
-                .await
+                .await?
             }
-        }
+            Purpose::Connect { session, previous } => {
+                self.ensure_editable()?;
+                let token = token.ok_or_else(failed)?;
+                if Sha256::digest(token).as_slice() != session {
+                    return Err(failed());
+                }
+                let user = self
+                    .session_user(Some(token))
+                    .await?
+                    .filter(|user| user.admin)
+                    .ok_or_else(failed)?;
+                self.store
+                    .connect_oidc(user.id, subject, &login.settings, previous, &session)
+                    .await?;
+                return Ok(OidcOutcome::Connected);
+            }
+        };
+        Ok(OidcOutcome::SignedIn {
+            user,
+            provider: login.settings.id,
+        })
     }
 
     pub(super) async fn setup_external(

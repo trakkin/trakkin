@@ -19,8 +19,10 @@ pub struct OidcClient {
     pub client_secret: Option<String>,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 pub struct OidcSettings {
+    #[serde(skip)]
+    pub id: Option<Uuid>,
     pub fallback_origin: Option<String>,
     pub issuer: String,
     pub client_id: String,
@@ -53,6 +55,7 @@ impl OidcSettings {
             return None;
         }
         Some(Self {
+            id: None,
             fallback_origin: origin.map(|url| url.origin().ascii_serialization()),
             issuer,
             client_id,

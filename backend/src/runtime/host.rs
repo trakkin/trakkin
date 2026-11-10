@@ -65,6 +65,8 @@ pub enum HostError {
     Discovery(#[from] DiscoveryError),
     #[error("could not allocate a recovery job ID: {0}")]
     Random(#[from] getrandom::Error),
+    #[error("instance settings could not be loaded: {0}")]
+    Instance(#[source] ApplicationError),
     #[error("authentication setup failed: {0}")]
     Authentication(#[source] ApplicationError),
     #[error("provider registry startup failed: {0}")]
@@ -93,13 +95,19 @@ impl Host {
         &self.discovery
     }
 
+    pub async fn instance(&self, public_url: PublicUrl) -> Result<InstanceService, HostError> {
+        InstanceService::start(self.database.pool(), public_url)
+            .await
+            .map_err(HostError::Instance)
+    }
+
     pub async fn into_runtime(
         self,
         data_directory: impl Into<PathBuf>,
         provider_runtime_directory: impl Into<PathBuf>,
         connection_master_key: ConnectionMasterKey,
         auth: AuthConfig,
-        public_url: PublicUrl,
+        instance: InstanceService,
     ) -> Result<RunningHost, HostError> {
         match self
             .start_runtime(
@@ -107,7 +115,7 @@ impl Host {
                 provider_runtime_directory.into(),
                 connection_master_key,
                 auth,
-                public_url,
+                instance,
             )
             .await
         {
@@ -130,13 +138,17 @@ impl Host {
         provider_runtime_directory: PathBuf,
         connection_master_key: ConnectionMasterKey,
         auth: AuthConfig,
-        public_url: PublicUrl,
+        instance: InstanceService,
     ) -> Result<HostRuntime, HostError> {
         let pool = self.database.pool();
         let auth = AuthService::start(
-            AuthStore::new(pool.clone(), connection_master_key.clone()),
+            AuthStore::new(
+                pool.clone(),
+                connection_master_key.clone(),
+                instance.preferences.subscribe(),
+            ),
             auth,
-            public_url.clone(),
+            instance.public_url.clone(),
         )
         .await
         .map_err(HostError::Authentication)?;
@@ -178,7 +190,7 @@ impl Host {
         let application = Application {
             activity: crate::storage::activity::ActivityStore::new(pool.clone()),
             auth: Arc::new(auth),
-            instance: InstanceService::new(pool.clone(), public_url),
+            instance,
             sync: sync.clone(),
             catalog: catalog.clone(),
             discovery: Arc::new(self.discovery.clone()),
@@ -577,6 +589,7 @@ WHERE connection_id = $1
             .unwrap();
         }
         let auth = AuthConfig::default();
+        let instance = host.instance(PublicUrl::default()).await.unwrap();
         let runtime = timeout(
             Duration::from_secs(4),
             host.into_runtime(
@@ -584,7 +597,7 @@ WHERE connection_id = $1
                 runtime_dir,
                 ConnectionMasterKey::new([0; 32]),
                 auth,
-                PublicUrl::default(),
+                instance,
             ),
         )
         .await
@@ -632,13 +645,14 @@ WHERE connection_id = $1
         failing_discovery_pool.close().await;
         host.discovery = super::ConnectionDiscoveryStore::new(failing_discovery_pool);
         let auth = AuthConfig::default();
+        let instance = host.instance(PublicUrl::default()).await.unwrap();
         let runtime = host
             .into_runtime(
                 directory.path(),
                 directory.path().join("runtime"),
                 ConnectionMasterKey::new([0; 32]),
                 auth,
-                PublicUrl::default(),
+                instance,
             )
             .await
             .unwrap();

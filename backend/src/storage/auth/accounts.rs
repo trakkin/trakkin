@@ -49,7 +49,14 @@ impl AuthStore {
     ) AS oidc,
     (
         SELECT COUNT(*) FROM login_sessions
-        WHERE user_id = u.id AND expires_at > CURRENT_TIMESTAMP
+        WHERE
+            user_id = u.id
+            AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP)
+            AND (
+                idle_seconds IS NULL
+                OR last_active_at + idle_seconds * INTERVAL '1 second'
+                > CURRENT_TIMESTAMP
+            )
     ) AS active_sessions,
     (EXTRACT(EPOCH FROM u.last_sign_in_at) * 1000)::BIGINT AS last_sign_in_at
 FROM app_users AS u

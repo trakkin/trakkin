@@ -1,5 +1,12 @@
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
+CREATE TABLE instance_settings (
+    singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+    options JSONB NOT NULL DEFAULT '{}'
+);
+
+INSERT INTO instance_settings (singleton) VALUES (TRUE);
+
 CREATE TABLE administration_events (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     occurred_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
@@ -8,7 +15,9 @@ CREATE TABLE administration_events (
     target TEXT,
     resource TEXT NOT NULL,
     request_id UUID,
-    status INTEGER NOT NULL
+    status INTEGER NOT NULL,
+    previous_value TEXT,
+    new_value TEXT
 );
 
 CREATE TABLE app_users (
@@ -50,7 +59,11 @@ CREATE TABLE login_oidc (
 CREATE TABLE login_sessions (
     token_hash BYTEA PRIMARY KEY,
     user_id UUID NOT NULL REFERENCES app_users (id) ON DELETE CASCADE,
-    expires_at TIMESTAMPTZ NOT NULL
+    oidc_id UUID REFERENCES login_oidc (id) ON DELETE CASCADE,
+    issued_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
+    expires_at TIMESTAMPTZ,
+    idle_seconds BIGINT,
+    last_active_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp
 );
 
 CREATE INDEX login_sessions_expiry ON login_sessions (expires_at);

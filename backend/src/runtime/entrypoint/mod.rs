@@ -75,14 +75,20 @@ async fn run_configured(configuration: Configuration) -> Result<(), MainError> {
         Some(database_url) => Host::connect(database_url).await?,
         None => start_embedded_host(&configuration.data_directory).await?,
     };
-    let listener = match TcpListener::bind(configuration.bind_address).await {
-        Ok(listener) => listener,
+    let (listener, instance) = match async {
+        let instance = host.instance(configuration.public_url).await?;
+        let listener = TcpListener::bind(configuration.bind_address).await?;
+        Ok::<_, MainError>((listener, instance))
+    }
+    .await
+    {
+        Ok(bound) => bound,
         Err(error) => {
             error!(startup.stage = "listener_bind", "Trakkin startup failed");
             let _ = host.shutdown().await.inspect_err(|error| {
                 tracing::error!(%error, "database cleanup after startup failure failed");
             });
-            return Err(error.into());
+            return Err(error);
         }
     };
     info!(bind.address = %configuration.bind_address, startup.stage = "listener_bound", "HTTP listener bound");
@@ -92,7 +98,7 @@ async fn run_configured(configuration: Configuration) -> Result<(), MainError> {
             configuration.provider_runtime_directory.path(),
             configuration.connection_master_key,
             configuration.auth,
-            configuration.public_url,
+            instance,
         )
         .await
         .inspect_err(|_| {

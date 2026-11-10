@@ -50,7 +50,7 @@ use crate::{
         title = "Trakkin API",
         description = "Sign in with a local password or OpenID Connect and send the session cookie \
             with subsequent requests. Each user has a private workspace. Administrators manage \
-            accounts, providers and mappings.\n\n\
+            accounts, instance settings, providers and mappings.\n\n\
             With authentication disabled, everyone shares administrator access and no cookie is required.\n\n\
             Trakkin rejects cross-site writes. Use the `X-Request-ID` response header to find a failed \
             request in the server log."
@@ -70,7 +70,14 @@ use crate::{
         accounts::reset_password,
         accounts::revoke_sessions,
         accounts::delete_user,
+        accounts::sign_in_settings,
+        accounts::add_password,
+        accounts::change_password,
+        accounts::connect_oidc,
+        accounts::disconnect_oidc,
+        instance::instance_settings,
         instance::audit_history,
+        instance::update_instance_settings,
         callbacks::get_callback_endpoint,
         connections::list_connections,
         connections::create_connection,
@@ -219,7 +226,7 @@ use crate::{
     )),
     tags(
         (name = "authentication", description = "Sign in, sign out and provision local accounts."),
-        (name = "settings", description = "Administrative actions apply to all workspaces."),
+        (name = "settings", description = "Instance settings apply to all workspaces."),
         (name = "providers", description = "Install and manage the programs Trakkin runs to communicate with external services."),
         (name = "connections", description = "A connection stores the settings and credentials a provider uses to discover libraries."),
         (name = "catalog", description = "Browse stored library items or request changes to a provider's tracking data."),
@@ -261,7 +268,9 @@ fn document(authentication_enabled: bool) -> utoipa::openapi::OpenApi {
     } else {
         document.paths.paths.retain(|url, _| {
             url == "/api/v1/auth/session"
-                || !(url.starts_with("/api/v1/auth/") || url.starts_with("/api/v1/users"))
+                || !(url.starts_with("/api/v1/auth/")
+                    || url.starts_with("/api/v1/users")
+                    || url.starts_with("/api/v1/settings/sign-in"))
         });
     }
     let error = |description: &str| {

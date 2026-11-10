@@ -9,13 +9,11 @@ use uuid::Uuid;
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::auth::{OidcSettings, User},
-    storage::auth::AuthStore,
+    storage::auth::{ActiveSession, AuthStore},
 };
 
-pub(crate) use crate::storage::auth::{Account, AccountChange};
-pub(crate) use oidc::{Authorization, FLOW_SECONDS, OIDC_CALLBACK};
-
-pub(crate) const SESSION_SECONDS: i64 = 24 * 60 * 60;
+pub(crate) use crate::storage::auth::{Account, AccountChange, SessionSource};
+pub(crate) use oidc::{Authorization, FLOW_SECONDS, OIDC_CALLBACK, OidcOutcome, SignInSettings};
 
 #[derive(Default)]
 pub struct AuthConfig {
@@ -181,9 +179,21 @@ impl AuthService {
         token: Option<&str>,
     ) -> Result<Option<User>, ApplicationError> {
         match token {
-            Some(token) => self.store.session(token).await,
+            Some(token) => Ok(self
+                .store
+                .session(token, false)
+                .await?
+                .map(|session| session.user)),
             None => Ok(None),
         }
+    }
+
+    pub(crate) async fn authorize(
+        &self,
+        token: &str,
+        active: bool,
+    ) -> Result<Option<ActiveSession>, ApplicationError> {
+        self.store.session(token, active).await
     }
 
     pub(crate) async fn session(&self, token: Option<&str>) -> Result<Session, ApplicationError> {
@@ -212,13 +222,14 @@ impl AuthService {
         &self,
         previous: Option<&str>,
         user: Uuid,
-        password: Option<&str>,
-    ) -> Result<String, ApplicationError> {
+        source: SessionSource,
+    ) -> Result<(String, Option<i64>), ApplicationError> {
         let token = random_token()?;
-        self.store
-            .start_session(user, &token, previous, password, SESSION_SECONDS)
+        let lifetime = self
+            .store
+            .start_session(user, &token, previous, source)
             .await?;
-        Ok(token)
+        Ok((token, lifetime))
     }
 
     pub(crate) async fn accounts(&self) -> Result<Vec<Account>, ApplicationError> {

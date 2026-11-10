@@ -7,7 +7,9 @@ use crate::{error::ApplicationError, runtime::diagnostics::request_id};
 
 #[derive(Serialize, sqlx::FromRow, ToSchema)]
 #[serde(rename_all = "camelCase")]
-#[schema(description = "Administrative action and outcome. Times are Unix milliseconds.")]
+#[schema(
+    description = "Administrative action, outcome and non-secret changes. Times are Unix milliseconds."
+)]
 pub(crate) struct AuditEvent {
     id: i64,
     occurred_at: i64,
@@ -17,6 +19,8 @@ pub(crate) struct AuditEvent {
     target: Option<String>,
     status: i32,
     request_id: Option<Uuid>,
+    previous_value: Option<String>,
+    new_value: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -37,7 +41,12 @@ pub(crate) struct Event<'a> {
 }
 
 impl Event<'_> {
-    pub async fn insert(&self, conn: &mut PgConnection) -> Result<(), ApplicationError> {
+    pub async fn insert(
+        &self,
+        conn: &mut PgConnection,
+        previous: Option<&str>,
+        new: Option<&str>,
+    ) -> Result<(), ApplicationError> {
         sqlx::query(
             "INSERT INTO administration_events (
     actor,
@@ -45,8 +54,10 @@ impl Event<'_> {
     resource,
     target,
     status,
-    request_id
-) VALUES ($1, $2, $3, $4, $5, $6)",
+    request_id,
+    previous_value,
+    new_value
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
         .bind(self.actor)
         .bind(self.action)
@@ -54,11 +65,32 @@ impl Event<'_> {
         .bind(self.target)
         .bind(i32::from(self.status))
         .bind(request_id())
+        .bind(previous)
+        .bind(new)
         .execute(conn)
         .await
         .map_err(|_| ApplicationError::internal("Could not record the administrative action"))?;
         Ok(())
     }
+}
+
+pub(crate) async fn change(
+    conn: &mut PgConnection,
+    actor: &str,
+    action: &str,
+    target: &str,
+    previous: Option<&str>,
+    new: Option<&str>,
+) -> Result<(), ApplicationError> {
+    Event {
+        actor,
+        action,
+        resource: "Configuration",
+        target: Some(target),
+        status: 200,
+    }
+    .insert(conn, previous, new)
+    .await
 }
 
 pub(crate) async fn record(
@@ -78,7 +110,7 @@ pub(crate) async fn record(
         target,
         status: 204,
     }
-    .insert(conn)
+    .insert(conn, None, None)
     .await
 }
 
@@ -95,7 +127,9 @@ pub(crate) async fn history(
     resource,
     target,
     status,
-    request_id
+    request_id,
+    previous_value,
+    new_value
 FROM administration_events
 WHERE
     ($1::BIGINT IS NULL OR id < $1)

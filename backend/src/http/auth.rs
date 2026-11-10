@@ -6,16 +6,18 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{dto::auth::LoginRedirect, error::HttpError};
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::auth::User,
-    services::auth::{AuthService, Authorization, FLOW_SECONDS, SESSION_SECONDS},
+    services::auth::{AuthService, Authorization, FLOW_SECONDS, SessionSource},
 };
 
 pub(super) const SESSION_COOKIE: &str = "trakkin_session";
+const COOKIE_LIMIT: i64 = 400 * 86400;
 const FLOW_COOKIE: &str = "trakkin_oidc";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -45,12 +47,29 @@ pub(super) async fn authorize(
     if access == Access::SignIn {
         return Ok(next.run(request).await);
     }
+    let mut renewal = None;
     let user = if shared {
         User::shared()
     } else {
-        auth.session_user(session_token(request.headers()))
+        let token = session_token(request.headers()).ok_or_else(sign_in_required)?;
+        let active = !request.headers().contains_key("x-trakkin-background");
+        let session = auth
+            .authorize(token, active)
             .await?
-            .ok_or_else(sign_in_required)?
+            .ok_or_else(sign_in_required)?;
+        if active
+            && session
+                .expires_at
+                .is_none_or(|end| (end - session.issued_at).whole_seconds() > COOKIE_LIMIT)
+        {
+            let seconds = session.expires_at.map_or(COOKIE_LIMIT, |end| {
+                (end - OffsetDateTime::now_utc())
+                    .whole_seconds()
+                    .clamp(1, COOKIE_LIMIT)
+            });
+            renewal = Some(set_cookie(&auth, SESSION_COOKIE, token, seconds));
+        }
+        session.user
     };
     if let Some(expected) = request.headers().get("x-trakkin-user")
         && expected.as_bytes() != user.id.to_string().as_bytes()
@@ -61,10 +80,16 @@ pub(super) async fn authorize(
         return Err(forbidden("Administrator access is required"));
     }
     request.extensions_mut().insert(user);
-    Ok(next.run(request).await)
+    let mut response = next.run(request).await;
+    if let Some(cookie) = renewal
+        && !response.headers().contains_key(header::SET_COOKIE)
+    {
+        response.headers_mut().append(header::SET_COOKIE, cookie);
+    }
+    Ok(response)
 }
 
-fn sign_in_required() -> HttpError {
+pub(super) fn sign_in_required() -> HttpError {
     HttpError(ApplicationError::new(
         ApplicationErrorCode::SignInRequired,
         "Sign in to continue",
@@ -134,12 +159,17 @@ pub(super) async fn issue(
     auth: &AuthService,
     headers: &HeaderMap,
     user: Uuid,
-    password: Option<&str>,
+    source: SessionSource,
 ) -> Result<HeaderValue, HttpError> {
-    let token = auth
-        .start_session(session_token(headers), user, password)
+    let (token, lifetime) = auth
+        .start_session(session_token(headers), user, source)
         .await?;
-    Ok(set_cookie(auth, SESSION_COOKIE, &token, SESSION_SECONDS))
+    Ok(set_cookie(
+        auth,
+        SESSION_COOKIE,
+        &token,
+        lifetime.unwrap_or(COOKIE_LIMIT).min(COOKIE_LIMIT),
+    ))
 }
 
 pub(super) fn session_response(cookie: HeaderValue) -> Response {

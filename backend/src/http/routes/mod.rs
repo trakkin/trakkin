@@ -37,7 +37,7 @@ pub(super) fn router(state: HttpState) -> Router<HttpState> {
     let administration = Router::new()
         .merge(mappings::administration(&audit("Mappings")))
         .merge(providers::administration(&audit("Providers")))
-        .merge(instance::router());
+        .merge(audit("Configuration").failures(instance::router()));
     let sign_in = auth::router().merge(setup::router());
     let accounts = Router::new()
         .route("/api/v1/auth/session", get(auth::session))

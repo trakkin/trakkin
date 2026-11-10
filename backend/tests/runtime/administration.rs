@@ -105,7 +105,7 @@ async fn public_url_mounts_only_the_application_and_scopes_browser_credentials()
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn administrators_manage_users_and_sessions_without_exposing_credentials() {
+async fn administrators_manage_users_sessions_and_policy_without_exposing_credentials() {
     let directory = tempdir().unwrap();
     let address = available_address();
     let host = host_command(directory.path(), &address).spawn().unwrap();
@@ -116,6 +116,7 @@ async fn administrators_manage_users_and_sessions_without_exposing_credentials()
     let admin = |request: RequestBuilder| request.header("cookie", owner);
     let users = format!("{api}/users");
     let list = || admin(client.get(&users));
+    let settings = format!("{api}/settings/instance");
     let audit = format!("{api}/admin/audit");
     let sources = format!("{api}/provider-sources");
     let source = &json_response(admin(client.get(&sources))).await[0];
@@ -150,6 +151,26 @@ async fn administrators_manage_users_and_sessions_without_exposing_credentials()
         status_code(admin(client.delete(format!("{users}/{owner_id}")))).await,
         400
     );
+    let policy = |hours, enabled: bool| {
+        admin(client.put(&settings)).json(&json!({"options":[
+            {"variable":"TRAKKIN_APP_PASSWORD_ENABLED","value":enabled.to_string()},
+            {"variable":"TRAKKIN_APP_OIDC_ALLOW_REGISTRATION","value":"false"},
+            {"variable":"TRAKKIN_APP_SESSION_LIFETIME","value":format!("{hours}h")}
+        ]}))
+    };
+    assert_eq!(status_code(policy(0, true)).await, 400);
+    assert_eq!(status_code(policy(2, false)).await, 400);
+    let policy = json_response(policy(2, true)).await;
+    let options = policy["options"].as_array().unwrap();
+    assert!(options.iter().any(
+        |setting| setting["variable"] == "TRAKKIN_APP_SESSION_LIFETIME"
+            && setting["value"] == "2h"
+            && setting["source"] == "application"
+    ));
+    assert!(options.iter().any(
+        |setting| setting["variable"] == "TRAKKIN_APP_PASSWORD_ENABLED"
+            && setting["source"] == "default"
+    ));
     let login = |password: &str| {
         client
             .post(format!("{api}/auth/login"))
@@ -160,7 +181,7 @@ async fn administrators_manage_users_and_sessions_without_exposing_credentials()
         logged_in.headers()["set-cookie"]
             .to_str()
             .unwrap()
-            .contains("Max-Age=86400")
+            .contains("Max-Age=7200")
     );
     let member = cookie(&logged_in);
     assert_eq!(
@@ -230,6 +251,12 @@ async fn administrators_manage_users_and_sessions_without_exposing_credentials()
     let request = events[0]["requestId"].as_str().unwrap();
     let related = json_response(admin(client.get(format!("{audit}?search={request}")))).await;
     assert_eq!(related, json!([events[0]]));
+    let changes = json_response(admin(client.get(format!(
+        "{audit}?resource=Configuration&search=SESSION_LIFETIME&failed=false"
+    ))))
+    .await;
+    assert_eq!(changes[0]["previousValue"], "24h");
+    assert_eq!(changes[0]["newValue"], "2h");
     let failures = json_response(admin(
         client.get(format!("{audit}?resource=Users&failed=true")),
     ))
@@ -240,4 +267,110 @@ async fn administrators_manage_users_and_sessions_without_exposing_credentials()
     let before = format!("{audit}?before={}", events[0]["id"]);
     assert_eq!(json_response(admin(client.get(before))).await[0], events[1]);
     stop_host(host).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn session_overrides_are_locked_and_background_requests_do_not_extend_idle_time() {
+    let directory = tempdir().unwrap();
+    let address = available_address();
+    let host = host_command(directory.path(), &address)
+        .env("TRAKKIN_APP_SESSION_LIFETIME", "never")
+        .env("TRAKKIN_APP_IDLE_TIMEOUT", "3s")
+        .spawn()
+        .unwrap();
+    wait_until_listening(&address).await;
+    let api = format!("http://{address}/api/v1");
+    let client = Client::new();
+    let owner = address.admin().await;
+    let get = || {
+        client
+            .get(format!("{api}/settings/instance"))
+            .header("cookie", owner)
+    };
+    let settings = get().send().await.unwrap();
+    assert!(
+        settings.headers()["set-cookie"]
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=34560000")
+    );
+    let options = settings.json::<Value>().await.unwrap();
+    assert!(
+        options["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["variable"] == "TRAKKIN_APP_SESSION_LIFETIME"
+                && s["source"] == "environment"
+                && s["value"] == "never")
+    );
+    assert_eq!(
+        status_code(
+            client
+                .put(format!("{api}/settings/instance"))
+                .header("cookie", owner)
+                .json(
+                    &json!({"options":[{"variable":"TRAKKIN_APP_IDLE_TIMEOUT","value":"never"}]})
+                )
+        )
+        .await,
+        403
+    );
+    for _ in 0..2 {
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+        assert_eq!(
+            status_code(get().header("x-trakkin-background", "true")).await,
+            200
+        );
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    assert_eq!(status_code(get()).await, 401);
+    stop_host(host).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn changing_the_administrator_password_requires_the_current_secret_and_revokes_other_sessions()
+ {
+    let directory = tempdir().unwrap();
+    let address = available_address();
+    let host = host_command(directory.path(), &address).spawn().unwrap();
+    wait_until_listening(&address).await;
+    let client = Client::new();
+    let api = format!("http://{address}/api/v1");
+    let session = address.admin().await;
+    let login = |password: &str| {
+        client
+            .post(format!("{api}/auth/login"))
+            .json(&json!({"username":"admin","password":password}))
+    };
+    let other = cookie(&login(super::ADMIN_PASSWORD).send().await.unwrap());
+    let change = |current: &str| {
+        client
+            .put(format!("{api}/settings/sign-in/password"))
+            .header("cookie", session)
+            .json(&json!({"currentPassword":current,"password":"replacement passphrase"}))
+    };
+    assert_eq!(status_code(change("incorrect")).await, 400);
+    assert_eq!(status_code(change(super::ADMIN_PASSWORD)).await, 204);
+    assert_eq!(status_code(login(super::ADMIN_PASSWORD)).await, 401);
+    assert_eq!(status_code(login("replacement passphrase")).await, 204);
+    let events = |cookie: &str| {
+        client
+            .get(format!("{api}/admin/audit"))
+            .header("cookie", cookie)
+    };
+    assert_eq!(status_code(events(&other)).await, 401);
+    let records = json_response(events(session)).await;
+    assert_eq!(records[0]["action"], "Changed administrator password");
+    assert!(!records.to_string().contains("replacement passphrase"));
+    stop_host(host).await;
+
+    let restarted = host_command(directory.path(), &address)
+        .env("TRAKKIN_APP_INITIAL_ADMIN_USERNAME", "other")
+        .spawn()
+        .unwrap();
+    wait_until_listening(&address).await;
+    assert_eq!(status_code(login(super::ADMIN_PASSWORD)).await, 401);
+    assert_eq!(status_code(login("replacement passphrase")).await, 204);
+    stop_host(restarted).await;
 }

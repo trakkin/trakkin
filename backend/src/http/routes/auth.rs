@@ -17,7 +17,7 @@ use crate::{
         error::{ApiQuery, ErrorResponse, HttpError, JsonBody},
         state::HttpState,
     },
-    services::auth::{AuthService, OIDC_CALLBACK},
+    services::auth::{AuthService, OIDC_CALLBACK, OidcOutcome, SessionSource},
 };
 
 #[derive(Deserialize)]
@@ -63,7 +63,7 @@ pub(super) async fn session(
     post, path = "/api/v1/auth/login",
     tag = "authentication",
     summary = "Sign in with a password",
-    description = "Sets an HTTP-only session cookie that lasts a day.",
+    description = "Sets an HTTP-only session cookie using the configured session lifetime.",
     request_body = Credentials,
     responses(
         (status = 204, description = "Signed in."),
@@ -77,10 +77,8 @@ pub(super) async fn login(
     JsonBody(input): JsonBody<Credentials>,
 ) -> Result<Response, HttpError> {
     let auth = &state.application.auth;
-    let (id, hash) = auth.login(&input.username, input.password).await?;
-    Ok(session_response(
-        issue(auth, &headers, id, Some(&hash)).await?,
-    ))
+    let (id, source) = auth.login(&input.username, input.password).await?;
+    Ok(session_response(issue(auth, &headers, id, source).await?))
 }
 
 #[utoipa::path(
@@ -124,7 +122,18 @@ async fn callback(
     let auth = &state.application.auth;
     let mut response = match finish_oidc(auth, &headers, query).await {
         Some(response) => response,
-        None => Redirect::to(&auth.public_url.path("/activity?signin=failed")).into_response(),
+        None => {
+            let admin = auth
+                .session_user(session_token(&headers))
+                .await
+                .is_ok_and(|user| user.is_some_and(|user| user.admin));
+            let location = if admin {
+                "/admin/configuration?signin=failed"
+            } else {
+                "/activity?signin=failed"
+            };
+            Redirect::to(&auth.public_url.path(location)).into_response()
+        }
     };
     response
         .headers_mut()
@@ -137,11 +146,25 @@ async fn callback(
 }
 
 async fn finish_oidc(auth: &AuthService, headers: &HeaderMap, query: Callback) -> Option<Response> {
-    let user = auth
-        .finish_oidc(flow_token(headers)?, &query.state?, query.code?)
+    let outcome = auth
+        .finish_oidc(
+            flow_token(headers)?,
+            &query.state?,
+            query.code?,
+            session_token(headers),
+        )
         .await
         .ok()?;
-    let cookie = issue(auth, headers, user, None).await.ok()?;
-    let redirect = Redirect::to(&auth.public_url.path("/"));
-    Some(([(header::SET_COOKIE, cookie)], redirect).into_response())
+    match outcome {
+        OidcOutcome::SignedIn { user, provider } => {
+            let cookie = issue(auth, headers, user, SessionSource::Oidc(provider))
+                .await
+                .ok()?;
+            let redirect = Redirect::to(&auth.public_url.path("/"));
+            Some(([(header::SET_COOKIE, cookie)], redirect).into_response())
+        }
+        OidcOutcome::Connected => {
+            Some(Redirect::to(&auth.public_url.path("/admin/configuration")).into_response())
+        }
+    }
 }

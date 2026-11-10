@@ -448,7 +448,9 @@ export interface AuditEvent {
   action: string;
   actor: string;
   id: number;
+  newValue?: string | null;
   occurredAt: number;
+  previousValue?: string | null;
   requestId?: string | null;
   resource: string;
   status: number;
@@ -544,6 +546,11 @@ export interface CapabilityProfile {
 export interface CatalogEvent {
   event: Event;
   id: string;
+}
+
+export interface ChangePassword {
+  currentPassword: string;
+  password: string;
 }
 
 export interface ChangeProviderSourceTrustRequest {
@@ -882,6 +889,26 @@ export interface InstallProviderRequest {
   sourceId: string;
   updatePolicy?: ProviderUpdatePolicy;
   version: string;
+}
+
+export type SettingSource = (typeof SettingSource)[keyof typeof SettingSource];
+
+export const SettingSource = {
+  default: "default",
+  application: "application",
+  environment: "environment",
+} as const;
+
+export interface Setting {
+  defaultValue: string;
+  source: SettingSource;
+  value: string;
+  variable: string;
+}
+
+export interface InstanceSettings {
+  authManaged: boolean;
+  options: Setting[];
 }
 
 export interface ItemIdentifier {
@@ -1492,6 +1519,11 @@ export interface SetMappingSourceEnabledRequest {
   expectedFingerprint: string;
 }
 
+export interface SettingChange {
+  value?: string | null;
+  variable: string;
+}
+
 export interface SetupCode {
   code: string;
 }
@@ -1504,6 +1536,15 @@ export interface SetupOidc {
 export interface SetupPassword {
   code: string;
   credentials: Credentials;
+}
+
+export interface SignInSettings {
+  clientId?: string | null;
+  hasPassword: boolean;
+  hasSecret: boolean;
+  issuer?: string | null;
+  managed: boolean;
+  ownerLinked: boolean;
 }
 
 export interface Start {
@@ -1530,6 +1571,10 @@ export interface TrustProviderSourceRequest {
   publisher?: ProviderPublisher | null;
   repositoryUrl: string;
   trustExecution?: boolean;
+}
+
+export interface UpdateInstanceSettings {
+  options: SettingChange[];
 }
 
 export interface UpdatePolicy {
@@ -2961,6 +3006,156 @@ export const changeProviderUpdatePolicy = async (
     method: "PUT",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(changeProviderUpdatePolicyRequest),
+  });
+};
+
+export const getInstanceSettingsUrl = () => {
+  return `/api/v1/settings/instance`;
+};
+
+export const instanceSettings = async (options?: Parameters<typeof generatedFetch>[1]): Promise<InstanceSettings> => {
+  return generatedFetch<InstanceSettings>(getInstanceSettingsUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getUpdateInstanceSettingsUrl = () => {
+  return `/api/v1/settings/instance`;
+};
+
+export const updateInstanceSettings = async (
+  updateInstanceSettingsBody: UpdateInstanceSettings,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<InstanceSettings> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<InstanceSettings>(getUpdateInstanceSettingsUrl(), {
+    ...options,
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(updateInstanceSettingsBody),
+  });
+};
+
+export const getSignInSettingsUrl = () => {
+  return `/api/v1/settings/sign-in`;
+};
+
+export const signInSettings = async (options?: Parameters<typeof generatedFetch>[1]): Promise<SignInSettings> => {
+  return generatedFetch<SignInSettings>(getSignInSettingsUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getConnectOidcUrl = () => {
+  return `/api/v1/settings/sign-in/oidc`;
+};
+
+export const connectOidc = async (
+  oidcClient: OidcClient,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<LoginRedirect> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<LoginRedirect>(getConnectOidcUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(oidcClient),
+  });
+};
+
+export const getDisconnectOidcUrl = () => {
+  return `/api/v1/settings/sign-in/oidc`;
+};
+
+export const disconnectOidc = (options?: Parameters<typeof generatedEmptyFetch>[1]) => {
+  return generatedEmptyFetch<void>(getDisconnectOidcUrl(), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
+export const getChangePasswordUrl = () => {
+  return `/api/v1/settings/sign-in/password`;
+};
+
+export const changePassword = (
+  changePasswordBody: ChangePassword,
+  options?: Parameters<typeof generatedEmptyFetch>[1],
+) => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedEmptyFetch<void>(getChangePasswordUrl(), {
+    ...options,
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(changePasswordBody),
+  });
+};
+
+export const getAddPasswordUrl = () => {
+  return `/api/v1/settings/sign-in/password`;
+};
+
+export const addPassword = (credentials: Credentials, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedEmptyFetch<void>(getAddPasswordUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(credentials),
   });
 };
 

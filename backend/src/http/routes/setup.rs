@@ -6,11 +6,14 @@ use axum::{
     routing::post,
 };
 
-use crate::http::{
-    auth::{issue, oidc_response, origin, session_response},
-    dto::auth::{LoginRedirect, SetupCode, SetupOidc, SetupPassword},
-    error::{ErrorResponse, HttpError, JsonBody},
-    state::HttpState,
+use crate::{
+    http::{
+        auth::{issue, oidc_response, origin, session_response},
+        dto::auth::{LoginRedirect, SetupCode, SetupOidc, SetupPassword},
+        error::{ErrorResponse, HttpError, JsonBody},
+        state::HttpState,
+    },
+    services::auth::SessionSource,
 };
 
 pub(super) fn router() -> Router<HttpState> {
@@ -67,7 +70,9 @@ pub(super) async fn setup_password(
             input.credentials.password,
         )
         .await?;
-    Ok(session_response(issue(auth, &headers, id, None).await?))
+    Ok(session_response(
+        issue(auth, &headers, id, SessionSource::Setup).await?,
+    ))
 }
 
 #[utoipa::path(

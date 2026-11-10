@@ -1,8 +1,9 @@
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::State,
-    http::StatusCode,
-    routing::{delete, get, put},
+    http::{HeaderMap, StatusCode},
+    response::Response,
+    routing::{delete, get, post, put},
 };
 use serde::Deserialize;
 use utoipa::ToSchema;
@@ -10,17 +11,27 @@ use uuid::Uuid;
 
 use crate::{
     http::{
-        dto::auth::Credentials,
+        auth::{oidc_response, origin, session_token, sign_in_required},
+        dto::auth::{Credentials, LoginRedirect, OidcClient},
         error::{ApiPath, ErrorResponse, HttpError, JsonBody},
         state::HttpState,
     },
-    services::auth::{Account, AccountChange},
+    models::auth::User,
+    services::auth::{Account, AccountChange, SignInSettings},
 };
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 #[schema(description = "A replacement password for an existing local login.")]
 pub(super) struct ResetPassword {
+    password: String,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[schema(description = "The administrator's current and replacement passwords.")]
+pub(super) struct ChangePassword {
+    current_password: String,
     password: String,
 }
 
@@ -38,6 +49,15 @@ pub(super) fn router() -> Router<HttpState> {
         .route("/api/v1/users/{id}/access", put(set_user_access))
         .route("/api/v1/users/{id}/password", put(reset_password))
         .route("/api/v1/users/{id}/sessions", delete(revoke_sessions))
+        .route("/api/v1/settings/sign-in", get(sign_in_settings))
+        .route(
+            "/api/v1/settings/sign-in/password",
+            post(add_password).put(change_password),
+        )
+        .route(
+            "/api/v1/settings/sign-in/oidc",
+            post(connect_oidc).delete(disconnect_oidc),
+        )
 }
 
 #[utoipa::path(
@@ -161,5 +181,113 @@ pub(super) async fn delete_user(
         .connections
         .retire_deleted(connections)
         .await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/settings/sign-in",
+    tag = "authentication",
+    summary = "Read sign-in settings",
+    description = "Lists the administrator's password status and instance identity provider.",
+    responses(
+        (status = 200, description = "Current sign-in settings.", body = SignInSettings)
+    )
+)]
+pub(super) async fn sign_in_settings(
+    State(state): State<HttpState>,
+    Extension(user): Extension<User>,
+) -> Result<Json<SignInSettings>, HttpError> {
+    Ok(Json(
+        state.application.auth.sign_in_settings(user.id).await?,
+    ))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/settings/sign-in/password",
+    tag = "authentication",
+    summary = "Add an administrator password",
+    description = "Adds local sign-in to an administrator who currently uses only OpenID Connect.",
+    request_body = Credentials,
+    responses(
+        (status = 204, description = "Password sign-in enabled.")
+    )
+)]
+pub(super) async fn add_password(
+    State(state): State<HttpState>,
+    Extension(user): Extension<User>,
+    JsonBody(input): JsonBody<Credentials>,
+) -> Result<StatusCode, HttpError> {
+    state
+        .application
+        .auth
+        .add_password(user.id, &input.username, input.password)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    put, path = "/api/v1/settings/sign-in/password", tag = "authentication",
+    summary = "Change the administrator password",
+    description = "Verifies the current password and ends the administrator's other sessions.",
+    request_body = ChangePassword,
+    responses(
+        (status = 204, description = "Password changed."),
+        (status = 400, description = "Invalid current or replacement password.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn change_password(
+    State(state): State<HttpState>,
+    Extension(user): Extension<User>,
+    headers: HeaderMap,
+    JsonBody(input): JsonBody<ChangePassword>,
+) -> Result<StatusCode, HttpError> {
+    let token = session_token(&headers).ok_or_else(sign_in_required)?;
+    state
+        .application
+        .auth
+        .change_password(user.id, token, input.current_password, input.password)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/settings/sign-in/oidc",
+    tag = "authentication",
+    summary = "Connect an identity provider",
+    description = "Verify the provider before enabling it. The verified identity becomes another \
+        way to sign in as this administrator.",
+    request_body = OidcClient,
+    responses(
+        (status = 200, description = "Open the authorization URL in the same browser.", body = LoginRedirect)
+    )
+)]
+pub(super) async fn connect_oidc(
+    State(state): State<HttpState>,
+    headers: HeaderMap,
+    JsonBody(input): JsonBody<OidcClient>,
+) -> Result<Response, HttpError> {
+    let auth = &state.application.auth;
+    let token = session_token(&headers).ok_or_else(sign_in_required)?;
+    let authorization = auth
+        .connect_oidc(token, origin(&headers), input.into())
+        .await?;
+    Ok(oidc_response(auth, authorization))
+}
+
+#[utoipa::path(
+    delete, path = "/api/v1/settings/sign-in/oidc",
+    tag = "authentication",
+    summary = "Disconnect the identity provider",
+    description = "Requires an administrator password. Ends sessions created through this provider \
+        without removing user data.",
+    responses(
+        (status = 204, description = "OpenID Connect disabled.")
+    )
+)]
+pub(super) async fn disconnect_oidc(
+    State(state): State<HttpState>,
+    Extension(user): Extension<User>,
+) -> Result<StatusCode, HttpError> {
+    state.application.auth.disconnect_oidc(user.id).await?;
     Ok(StatusCode::NO_CONTENT)
 }

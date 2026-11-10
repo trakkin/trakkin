@@ -15,7 +15,7 @@ pub(crate) struct User {
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[schema(
-    description = "An OpenID Connect client registered for this Trakkin origin. Omit the secret for a public client."
+    description = "An OpenID Connect client registered for this Trakkin origin. Omit the secret to retain it for the same issuer and client ID. An empty secret selects a public client."
 )]
 pub(crate) struct OidcClient {
     pub issuer: String,

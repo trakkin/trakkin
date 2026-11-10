@@ -146,6 +146,7 @@ async fn assert_shared(client: &Client, api: &str) {
         "auth/oidc",
         "auth/setup/password",
         "users",
+        "settings/sign-in/password",
     ] {
         let response = client.post(format!("{api}/{path}")).send().await.unwrap();
         assert_eq!(response.status(), 403, "{path}");
@@ -337,7 +338,7 @@ VALUES ($1, 'key', $2, now())",
         "connections",
         "mappings",
         "providers",
-        "admin/audit",
+        "settings/instance",
         "sync/runs",
     ] {
         let res = client
@@ -401,9 +402,19 @@ VALUES ($1, 'key', $2, now())",
         status_code(get("connections").header("x-trakkin-user", Uuid::new_v4().to_string())).await,
         401
     );
-    for path in ["admin/audit", "users", "provider-sources"] {
+    for path in ["settings/instance", "settings/sign-in", "provider-sources"] {
         assert_eq!(status_code(get(path)).await, 403);
     }
+    assert_eq!(
+        status_code(
+            client
+                .put(format!("{api}/settings/instance"))
+                .header("cookie", &reader)
+                .json(&json!({"options":[]}))
+        )
+        .await,
+        403
+    );
     for path in ["users", "mappings", "providers", "provider-sources"] {
         assert_eq!(status_code(post(path).json(&credentials)).await, 403);
     }
@@ -468,11 +479,12 @@ async fn authorize(
     base: &str,
     start: Response,
     case: &str,
+    session: Option<&str>,
 ) -> Response {
-    let subject = if case.ends_with("owner") {
-        "owner"
-    } else {
-        "subject"
+    let subject = match case {
+        "new-member" => "unregistered",
+        case if case.ends_with("owner") => "owner",
+        _ => "subject",
     };
     assert_eq!(start.status(), 200);
     let target = Url::parse(base).unwrap();
@@ -536,7 +548,11 @@ async fn authorize(
         denied
     );
 
-    let response = callback().header("cookie", &binding).send().await.unwrap();
+    let cookies = match session {
+        Some(session) => format!("{session}; {binding}"),
+        None => binding.clone(),
+    };
+    let response = callback().header("cookie", cookies).send().await.unwrap();
     for header in response.headers().get_all("set-cookie") {
         assert!(header.to_str().unwrap().contains(&cookie_path));
     }
@@ -609,7 +625,8 @@ async fn oidc_flow(guided: bool) {
         .build()
         .unwrap();
     let mut first = None;
-    let mut claimed = false;
+    let mut owner = String::new();
+    let mut member = String::new();
     for case in [
         "wrong-state",
         "wrong-nonce",
@@ -620,7 +637,7 @@ async fn oidc_flow(guided: bool) {
         "owner",
     ] {
         let base = format!("http://{address}{prefix}/api/v1/auth");
-        let setup = guided && !claimed;
+        let setup = guided && owner.is_empty();
         let start = if setup {
             let status = json_response(client.get(format!("{base}/session"))).await;
             assert_eq!(status["setupRequired"], true);
@@ -638,7 +655,7 @@ async fn oidc_flow(guided: bool) {
         };
         let start = start.send().await.unwrap();
         let is_owner = case.ends_with("owner");
-        let response = authorize(&server, &key, &client, &base, start, case).await;
+        let response = authorize(&server, &key, &client, &base, start, case, None).await;
         if case.starts_with("wrong") {
             assert_eq!(
                 response.headers()["location"],
@@ -657,7 +674,7 @@ async fn oidc_flow(guided: bool) {
         assert_eq!(session["password"], false);
         assert_eq!(session["user"]["admin"], is_owner);
         if is_owner {
-            claimed = true;
+            owner = cookie(&response);
             if setup {
                 stop_host(child).await;
                 prefix = "/moved/instance";
@@ -674,9 +691,165 @@ async fn oidc_flow(guided: bool) {
             assert_ne!(first.as_ref(), Some(&session["user"]));
             continue;
         }
+        member = cookie(&response);
         assert_eq!(
             first.get_or_insert(session["user"].clone()),
             &session["user"]
+        );
+    }
+    let base = format!("http://{address}{prefix}/api/v1/auth");
+    let settings = format!("http://{address}{prefix}/api/v1/settings/sign-in");
+    let methods = json_response(client.get(&settings).header("cookie", &owner)).await;
+    assert_eq!(
+        methods,
+        json!({"hasPassword": false, "issuer": issuer, "managed": !guided, "ownerLinked": true,
+               "clientId":"client","hasSecret":true})
+    );
+    let disconnect = || {
+        client
+            .delete(format!("{settings}/oidc"))
+            .header("cookie", &owner)
+    };
+    assert_eq!(status_code(disconnect()).await, 400);
+    let add = || {
+        client
+            .post(format!("{settings}/password"))
+            .header("cookie", &owner)
+            .json(&json!({"username": "admin", "password": "my backup password"}))
+    };
+    assert_eq!(status_code(add()).await, 204);
+    assert_eq!(status_code(add()).await, 400);
+    let policy = |password: bool| {
+        client.put(format!("http://{address}{prefix}/api/v1/settings/instance")).header("cookie", &owner).json(&json!({
+            "options": [{"variable":"TRAKKIN_APP_PASSWORD_ENABLED","value":password.to_string()},
+            {"variable":"TRAKKIN_APP_OIDC_ALLOW_REGISTRATION","value":"false"}]
+        }))
+    };
+    assert_eq!(status_code(policy(false)).await, 200);
+    assert_eq!(status_code(disconnect()).await, 400);
+    assert_eq!(
+        status_code(
+            client
+                .post(format!("{base}/login"))
+                .json(&json!({"username": "admin", "password": "my backup password"}))
+        )
+        .await,
+        401
+    );
+    for (case, redirect) in [
+        ("new-member", "/activity?signin=failed"),
+        ("existing-member", "/"),
+    ] {
+        let start = client.post(format!("{base}/oidc")).send().await.unwrap();
+        let response = authorize(&server, &key, &client, &base, start, case, None).await;
+        assert_eq!(
+            response.headers()["location"],
+            format!("{prefix}{redirect}")
+        );
+    }
+    assert_eq!(status_code(policy(true)).await, 200);
+    assert_eq!(
+        status_code(disconnect()).await,
+        if guided { 204 } else { 400 }
+    );
+    let current = json_response(
+        client
+            .get(format!("{base}/session"))
+            .header("cookie", &member),
+    )
+    .await;
+    assert_eq!(current["oidc"], !guided);
+    assert_eq!(current["user"].is_null(), guided);
+    assert_eq!(current["password"], true);
+    if guided {
+        assert_eq!(
+            status_code(client.get(&settings).header("cookie", &owner)).await,
+            401
+        );
+        let local = client
+            .post(format!("{base}/login"))
+            .json(&json!({"username": "admin", "password": "my backup password"}))
+            .send()
+            .await
+            .unwrap();
+        let admin = cookie(&local);
+        let connect = || {
+            client
+                .post(format!("{settings}/oidc"))
+                .header("cookie", &admin)
+                .header("origin", format!("http://{address}"))
+                .json(&json!({"issuer": issuer, "clientId": "client", "clientSecret": "secret"}))
+        };
+        let unbound = authorize(
+            &server,
+            &key,
+            &client,
+            &base,
+            connect().send().await.unwrap(),
+            "missing-session-owner",
+            None,
+        )
+        .await;
+        assert_eq!(
+            unbound.headers()["location"],
+            format!("{prefix}/activity?signin=failed")
+        );
+        let linked = authorize(
+            &server,
+            &key,
+            &client,
+            &base,
+            connect().send().await.unwrap(),
+            "connected-owner",
+            Some(&admin),
+        )
+        .await;
+        assert_eq!(
+            linked.headers()["location"],
+            format!("{prefix}/admin/configuration")
+        );
+        let update = || {
+            client
+                .post(format!("{settings}/oidc"))
+                .header("cookie", &admin)
+                .header("origin", format!("http://{address}"))
+                .json(&json!({"issuer":issuer,"clientId":"client"}))
+        };
+        let failed = authorize(
+            &server,
+            &key,
+            &client,
+            &base,
+            update().send().await.unwrap(),
+            "duplicate-subject",
+            Some(&admin),
+        )
+        .await;
+        assert_eq!(
+            failed.headers()["location"],
+            format!("{prefix}/admin/configuration?signin=failed")
+        );
+        let updated = authorize(
+            &server,
+            &key,
+            &client,
+            &base,
+            update().send().await.unwrap(),
+            "updated-owner",
+            Some(&admin),
+        )
+        .await;
+        assert_eq!(
+            updated.headers()["location"],
+            format!("{prefix}/admin/configuration")
+        );
+        let methods = json_response(client.get(&settings).header("cookie", &admin)).await;
+        assert_eq!(methods["hasSecret"], true);
+        let start = client.post(format!("{base}/oidc")).send().await.unwrap();
+        let login = authorize(&server, &key, &client, &base, start, "linked-owner", None).await;
+        assert_eq!(
+            status_code(client.get(&settings).header("cookie", cookie(&login))).await,
+            200
         );
     }
     stop_host(child).await;

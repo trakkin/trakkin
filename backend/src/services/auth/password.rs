@@ -8,7 +8,7 @@ use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
-use super::{AccountChange, AuthService, invalid, username};
+use super::{AccountChange, AuthService, SessionSource, invalid, username};
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::auth::OWNER_ID,
@@ -127,6 +127,53 @@ impl AuthService {
         Ok(())
     }
 
+    pub(crate) async fn add_password(
+        &self,
+        id: Uuid,
+        name: &str,
+        password: String,
+    ) -> Result<(), ApplicationError> {
+        let key = username(name)?.to_lowercase();
+        let hash = hash_password(password).await?;
+        self.store
+            .add_password(
+                id,
+                Login::Password {
+                    username: &key,
+                    hash: &hash,
+                },
+            )
+            .await
+    }
+
+    pub(crate) async fn change_password(
+        &self,
+        id: Uuid,
+        token: &str,
+        current: String,
+        password: String,
+    ) -> Result<(), ApplicationError> {
+        let key = id.to_string();
+        self.attempts.record(&key)?;
+        let wrong = || invalid("The current password is incorrect");
+        if current.len() > MAX_PASSWORD_BYTES {
+            return Err(wrong());
+        }
+        let hash = self.store.password_hash(id).await?.ok_or_else(wrong)?;
+        let verified = password_work(move || {
+            Argon2::default()
+                .verify_password(current.as_bytes(), hash.as_str())
+                .ok()
+                .map(|()| hash)
+        })
+        .await?
+        .ok_or_else(wrong)?;
+        self.attempts.clear(&key);
+        self.store
+            .replace_password(id, token, &verified, &hash_password(password).await?)
+            .await
+    }
+
     pub(crate) async fn reset_password(
         &self,
         id: Uuid,
@@ -145,7 +192,7 @@ impl AuthService {
         &self,
         name: &str,
         password: String,
-    ) -> Result<(Uuid, String), ApplicationError> {
+    ) -> Result<(Uuid, SessionSource), ApplicationError> {
         let denied = || {
             ApplicationError::new(
                 ApplicationErrorCode::SignInRequired,
@@ -164,7 +211,7 @@ impl AuthService {
                 Some((id, hash)) => argon
                     .verify_password(password.as_bytes(), hash.as_str())
                     .ok()
-                    .map(|()| (id, hash)),
+                    .map(|()| (id, SessionSource::Password(hash))),
                 None => {
                     let _ = argon.hash_password(password.as_bytes());
                     None
