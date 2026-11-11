@@ -75,6 +75,7 @@ export const configuration: InstanceSettings = {
   authManaged: false,
   options: Object.entries({
     PASSWORD_ENABLED: "true",
+    OIDC_ALLOW_REGISTRATION: "true",
     SESSION_LIFETIME: "24h",
     IDLE_TIMEOUT: "never",
   }).map(([key, value]) => ({ variable: `TRAKKIN_APP_${key}`, value, defaultValue: value, source: "default" })),

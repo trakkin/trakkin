@@ -3,11 +3,12 @@ import { getErrorMessage } from "$/lib/api/client";
 import { signInSettings, type SignInSettings } from "$/lib/api/generated/client";
 import { session } from "$/lib/state/session";
 import AdminSection from "$/routes/admin/AdminSection.svelte";
+import OpenIdConnect from "$/routes/admin/configuration/OpenIdConnect.svelte";
 import { setting, type SectionProps } from "$/routes/admin/configuration/options";
 import OptionsForm from "$/routes/admin/configuration/OptionsForm.svelte";
 import SettingGrid from "$/routes/admin/configuration/SettingGrid.svelte";
 import SettingRow from "$/routes/admin/configuration/SettingRow.svelte";
-import { Clock, LockKeyhole } from "@lucide/svelte";
+import { Clock, LockKeyhole, ShieldCheck } from "@lucide/svelte";
 import { LoadingState, Notice, Switch, UnavailableState } from "@trakkin/svelte";
 import { onMount } from "svelte";
 
@@ -81,6 +82,29 @@ onMount(() => {
   {/if}
 </AdminSection>
 {#if methods && !$session?.authenticationDisabled}
+  <AdminSection
+    title="OpenID Connect"
+    icon={ShieldCheck}
+    id="oidc"
+  >
+    <OpenIdConnect
+      settings={methods}
+      canDisconnect={methods.hasPassword && passwords}
+    />
+    <OptionsForm
+      options={settings.options}
+      {busy}
+      {onsave}
+      fields={[
+        {
+          key: "OIDC_ALLOW_REGISTRATION",
+          label: "Automatic registration",
+          toggle: true,
+          description: "Create an account when someone first signs in with OpenID Connect.",
+        },
+      ]}
+    />
+  </AdminSection>
   <AdminSection
     title="Sessions"
     icon={Clock}

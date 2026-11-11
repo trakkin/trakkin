@@ -29,13 +29,16 @@ test("the environment override of sign-in is read-only in a shared workspace", a
   await expect(page.getByText("Turn on sign-in to manage users.")).toBeVisible();
 });
 
-test("configuration shows defaults and explains each setting", async ({ page }) => {
+test("configuration shows defaults and keeps managed values read-only", async ({ page }) => {
   await mockApi(page, async (route) => {
     if (new URL(route.request().url()).pathname === "/api/v1/settings/sign-in")
       return json(route, {
         managed: true,
         hasPassword: true,
         ownerLinked: true,
+        issuer: "https://identity.example",
+        clientId: "trakkin",
+        hasSecret: true,
       });
     return fallback(route);
   });
@@ -45,6 +48,9 @@ test("configuration shows defaults and explains each setting", async ({ page }) 
   await expect(page.getByRole("dialog", { name: "About Session lifetime" })).toContainText("24h");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("textbox", { name: "Session lifetime" })).toHaveValue("");
+  await expect(page.getByRole("textbox", { name: "Issuer URL" })).toBeDisabled();
+  await expect(page.getByRole("textbox", { name: "Client ID" })).toHaveValue("trakkin");
+  await expect(page.getByLabel("Client secret", { exact: true })).toBeDisabled();
   await expect(page.getByRole("switch", { name: "Password sign-in" })).toBeEnabled();
   await page.getByRole("button", { name: "About Require sign-in" }).click();
   await expect(page.getByRole("dialog", { name: "About Require sign-in" })).toContainText("Restart Trakkin");
@@ -53,7 +59,7 @@ test("configuration shows defaults and explains each setting", async ({ page }) 
   await expectNoHorizontalOverflow(page);
 });
 
-test("sign-in policy protects administrator access and saves session settings", async ({ page }) => {
+test("sign-in policy protects administrator access and saves registration and session settings", async ({ page }) => {
   const settings = structuredClone(configuration);
   await mockApi(page, async (route) => {
     const request = route.request();
@@ -75,7 +81,11 @@ test("sign-in policy protects administrator access and saves session settings", 
   await page.getByRole("button", { name: "About Password sign-in" }).click();
   await expect(page.getByRole("dialog", { name: "About Password sign-in" })).toContainText("To turn off passwords");
   await page.keyboard.press("Escape");
+  const automatic = page.getByRole("switch", { name: "Automatic registration" });
+  await automatic.click();
   const save = page.getByRole("button", { name: "Save changes" });
+  await save.click();
+  await expect(save).toHaveCount(0);
   const lifetime = page.getByRole("textbox", { name: "Session lifetime" });
   await lifetime.fill("2y");
   const idle = page.getByRole("textbox", { name: "Idle timeout" });
@@ -86,6 +96,7 @@ test("sign-in policy protects administrator access and saves session settings", 
   await save.click();
   await expect(save).toHaveCount(0);
   await page.reload();
+  await expect(automatic).not.toBeChecked();
   await expect(lifetime).toHaveValue("2y");
   await expect(idle).toHaveValue("15m");
   await idle.clear();

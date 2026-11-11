@@ -1,16 +1,20 @@
 <script lang="ts">
 import { Button } from "@trakkin/svelte";
+import type { Snippet } from "svelte";
 
 type Props = {
   busy: boolean;
   saving: boolean;
   oncancel: () => void;
+  label?: string;
+  children?: Snippet;
 };
 
-let { busy, saving, oncancel }: Props = $props();
+let { busy, saving, oncancel, label = "Save changes", children }: Props = $props();
 </script>
 
-<div class="flex items-center justify-end gap-2">
+<div class="flex flex-wrap items-center justify-end gap-2">
+  {@render children?.()}
   <Button
     size="sm"
     disabled={busy}
@@ -21,6 +25,6 @@ let { busy, saving, oncancel }: Props = $props();
     size="sm"
     variant="primary"
     disabled={busy}
-    loading={saving}>Save changes</Button
+    loading={saving}>{label}</Button
   >
 </div>

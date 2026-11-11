@@ -98,7 +98,7 @@ test("member actions preserve the owner and confirm destructive changes", async 
   await expect(reader).toHaveCount(0);
 });
 
-test("an administrator changes the password after repeating it", async ({ page }) => {
+test("an administrator changes the password and edits OpenID fields directly", async ({ page }) => {
   await mockApi(page, async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -111,6 +111,14 @@ test("an administrator changes the password after repeating it", async ({ page }
         password: "replacement password",
       });
       return route.fulfill({ status: 204 });
+    }
+    if (path === "/api/v1/settings/sign-in/oidc") {
+      expect(request.postDataJSON()).toEqual({
+        issuer: "https://id.example",
+        clientId: "admin",
+        clientSecret: "example",
+      });
+      return json(route, { url: "/admin/configuration?verified=1" });
     }
     return fallback(route);
   });
@@ -126,4 +134,61 @@ test("an administrator changes the password after repeating it", async ({ page }
   await page.getByRole("dialog").getByRole("button", { name: "Change password" }).click();
   await expect(page.getByText("Password changed.", { exact: false })).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("link", { name: "Configuration", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Issuer URL" })).toBeVisible();
+  await expect(page.getByLabel("Current password", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Provider check interval")).toHaveCount(0);
+  await page.getByRole("textbox", { name: "Issuer URL" }).fill("https://id.example");
+  await page.getByRole("textbox", { name: "Client ID" }).fill("admin");
+  await page.getByLabel("Client secret", { exact: true }).fill("example");
+  await page.getByRole("button", { name: "Verify and save" }).click();
+  await expect(page).toHaveURL(/verified=1$/);
+});
+test("administrator settings keep a working sign-in method before disabling OpenID Connect", async ({ page }) => {
+  let password = false;
+  let connected = true;
+  await mockApi(page, async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/v1/users")
+      return json(route, [{ ...administrator, password, oidc: connected, activeSessions: 1, disabled: false }]);
+    if (path === "/api/v1/settings/sign-in")
+      return json(route, {
+        hasPassword: password,
+        issuer: connected ? "https://identity.example" : null,
+        managed: false,
+        ownerLinked: connected,
+        hasSecret: connected,
+        clientId: connected ? "trakkin" : null,
+      });
+    if (path === "/api/v1/settings/sign-in/password") {
+      expect(request.method()).toBe("POST");
+      expect(request.postDataJSON()).toEqual({ username: "alex", password: "my backup password" });
+      password = true;
+      return route.fulfill({ status: 204 });
+    }
+    if (path === "/api/v1/settings/sign-in/oidc") {
+      expect(request.method()).toBe("DELETE");
+      expect(password).toBe(true);
+      connected = false;
+      return route.fulfill({ status: 204 });
+    }
+    return fallback(route);
+  });
+  await page.goto("/admin/configuration");
+  await expect(page.getByRole("textbox", { name: "Issuer URL" })).toHaveValue("https://identity.example");
+  await expect(page.getByRole("button", { name: "Disconnect" })).toHaveCount(0);
+  await page.getByRole("link", { name: "Add a password in Users" }).click();
+  await page.getByRole("button", { name: "Add password" }).click();
+  const add = page.getByRole("dialog").getByRole("button", { name: "Add password" });
+  await page.getByRole("textbox", { name: "Username", exact: true }).fill("alex");
+  await page.getByLabel("New password", { exact: true }).fill("my backup password");
+  await page.getByLabel("Confirm password", { exact: true }).fill("my backup password");
+  await add.click();
+  await expect(page.getByText("Password added.")).toBeVisible();
+  await page.getByRole("link", { name: "Configuration", exact: true }).click();
+  await page.getByRole("button", { name: "Disconnect" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Disconnect" }).click();
+  await expect(page.getByRole("textbox", { name: "Issuer URL" })).toHaveValue("");
+  await expect(page.getByRole("textbox", { name: "Client ID" })).toBeEditable();
 });
