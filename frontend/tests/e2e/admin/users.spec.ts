@@ -1,4 +1,4 @@
-import { fallback, json, mockApi } from "$tests/support/api";
+import { administrator, fallback, json, mockApi } from "$tests/support/api";
 import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
 
 test("account creation checks the repeated password and returns focus to the create button", async ({ page }) => {
@@ -96,4 +96,34 @@ test("member actions preserve the owner and confirm destructive changes", async 
   await expect(confirm).toContainText("Delete Reader's account?");
   await confirm.getByRole("button", { name: "Delete account" }).click();
   await expect(reader).toHaveCount(0);
+});
+
+test("an administrator changes the password after repeating it", async ({ page }) => {
+  await mockApi(page, async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/v1/users")
+      return json(route, [{ ...administrator, password: true, oidc: false, disabled: false, activeSessions: 2 }]);
+    if (path === "/api/v1/settings/sign-in/password") {
+      expect(request.method()).toBe("PUT");
+      expect(request.postDataJSON()).toEqual({
+        currentPassword: "previous password",
+        password: "replacement password",
+      });
+      return route.fulfill({ status: 204 });
+    }
+    return fallback(route);
+  });
+  await page.goto("/admin/users");
+  await page.getByRole("row").getByRole("button", { name: "Alex", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Change password" }).click();
+  await page.getByLabel("Current password", { exact: true }).fill("previous password");
+  await page.getByLabel("New password", { exact: true }).fill("replacement password");
+  await page.getByLabel("Confirm password", { exact: true }).fill("mismatch");
+  await page.getByRole("dialog").getByRole("button", { name: "Change password" }).click();
+  await expect(page.getByRole("alert")).toContainText("don't match");
+  await page.getByLabel("Confirm password", { exact: true }).fill("replacement password");
+  await page.getByRole("dialog").getByRole("button", { name: "Change password" }).click();
+  await expect(page.getByText("Password changed.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 });

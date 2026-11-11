@@ -1,6 +1,7 @@
 import type { ConnectionDiscovery } from "$/lib/api/connections";
 import type {
   ConnectionResponse,
+  InstanceSettings,
   MappingSourceResponse as MappingSource,
   ProviderResponse,
   Scan,
@@ -70,6 +71,15 @@ export const source = {
   availability: "available",
 };
 
+export const configuration: InstanceSettings = {
+  authManaged: false,
+  options: Object.entries({
+    PASSWORD_ENABLED: "true",
+    SESSION_LIFETIME: "24h",
+    IDLE_TIMEOUT: "never",
+  }).map(([key, value]) => ({ variable: `TRAKKIN_APP_${key}`, value, defaultValue: value, source: "default" })),
+};
+
 export async function mockApi(page: Page, handler: (route: Route) => Promise<unknown>) {
   await page.route("**/api/v1/**", handler);
 }
@@ -82,6 +92,9 @@ export async function fallback(route: Route) {
   const request = route.request();
   const url = new URL(request.url());
   if (request.method() !== "GET") throw new Error(`Unexpected mutation: ${request.method()} ${url.pathname}`);
+  if (url.pathname === "/api/v1/settings/instance") return json(route, configuration);
+  if (url.pathname === "/api/v1/settings/sign-in")
+    return json(route, { ownerLinked: false, hasPassword: true, managed: false, hasSecret: false });
   if (url.pathname === "/api/v1/admin/audit") return json(route, []);
   if (url.pathname === "/api/v1/auth/session")
     return json(route, {

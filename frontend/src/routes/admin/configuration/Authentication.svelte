@@ -1,0 +1,109 @@
+<script lang="ts">
+import { getErrorMessage } from "$/lib/api/client";
+import { signInSettings, type SignInSettings } from "$/lib/api/generated/client";
+import { session } from "$/lib/state/session";
+import AdminSection from "$/routes/admin/AdminSection.svelte";
+import { setting, type SectionProps } from "$/routes/admin/configuration/options";
+import OptionsForm from "$/routes/admin/configuration/OptionsForm.svelte";
+import SettingGrid from "$/routes/admin/configuration/SettingGrid.svelte";
+import SettingRow from "$/routes/admin/configuration/SettingRow.svelte";
+import { Clock, LockKeyhole } from "@lucide/svelte";
+import { LoadingState, Notice, Switch, UnavailableState } from "@trakkin/svelte";
+import { onMount } from "svelte";
+
+let { settings, busy, onsave }: SectionProps = $props();
+let methods = $state<SignInSettings>();
+let error = $state("");
+const passwords = $derived(setting(settings.options, "PASSWORD_ENABLED").value === "true");
+
+async function load() {
+  error = "";
+  try {
+    methods = await signInSettings();
+  } catch (cause) {
+    error = getErrorMessage(cause, "Could not load sign-in methods.");
+  }
+}
+
+onMount(() => {
+  if (!$session?.authenticationDisabled) void load();
+});
+</script>
+
+{#snippet access()}
+  <SettingRow
+    label="Require sign-in"
+    variable="TRAKKIN_APP_AUTH_ENABLED"
+    managed={settings.authManaged}
+    disabledReason="Change via environment"
+    description="Set this variable to true to require sign-in or false to give everyone administrator access. Restart Trakkin to apply the change."
+  >
+    <Switch
+      aria-label="Require sign-in"
+      checked={!$session?.authenticationDisabled}
+      disabled
+    />
+  </SettingRow>
+{/snippet}
+
+<AdminSection
+  title="Authentication"
+  icon={LockKeyhole}
+  id="authentication"
+>
+  {#if $session?.authenticationDisabled}
+    <SettingGrid>{@render access()}</SettingGrid>
+    <Notice tone="warning">Anyone who can reach this server has administrator access.</Notice>
+  {:else if error}<UnavailableState
+      title="Sign-in settings unavailable"
+      message={error}
+      retry={load}
+    />
+  {:else if !methods}<LoadingState label="Loading sign-in methods&hellip;" />
+  {:else}
+    <OptionsForm
+      options={settings.options}
+      {busy}
+      {onsave}
+      fields={[
+        {
+          key: "PASSWORD_ENABLED",
+          label: "Password sign-in",
+          toggle: true,
+          disabledReason: !methods.ownerLinked && passwords ? "Your only sign-in method" : undefined,
+          description:
+            "To turn off passwords, first link your administrator account to OpenID Connect. Anyone who signs in only with a password will lose access.",
+        },
+      ]}
+    >
+      {@render access()}
+    </OptionsForm>
+  {/if}
+</AdminSection>
+{#if methods && !$session?.authenticationDisabled}
+  <AdminSection
+    title="Sessions"
+    icon={Clock}
+    id="sessions"
+  >
+    <OptionsForm
+      options={settings.options}
+      {busy}
+      {onsave}
+      fields={[
+        {
+          key: "SESSION_LIFETIME",
+          label: "Session lifetime",
+          description:
+            "How long a new session lasts, even while you're active. Enter a duration like 24h or 30d, or never.",
+        },
+        {
+          key: "IDLE_TIMEOUT",
+          label: "Idle timeout",
+          description:
+            "Sign out after a period of inactivity, such as 15m or 2h. Leave blank or enter never for no idle timeout (the default).",
+        },
+      ]}
+    />
+  </AdminSection>
+{/if}

@@ -4,7 +4,7 @@ import { deleteUser, listUsers, revokeSessions, setUserAccess, type Account } fr
 import { formatTimestamp } from "$/lib/presentation/format";
 import AdminFrame from "$/routes/admin/AdminFrame.svelte";
 import AccountEditor from "$/routes/admin/users/AccountEditor.svelte";
-import { Ellipsis, UserPlus } from "@lucide/svelte";
+import { Ellipsis, KeyRound, UserPlus } from "@lucide/svelte";
 import {
   AlertDialog,
   Button,
@@ -59,6 +59,11 @@ const visible = $derived(
   ) ?? [],
 );
 
+function passwordAction(user: Account) {
+  if (!user.admin) return "Reset password";
+  return user.password ? "Change password" : "Add password";
+}
+
 function methods(user: Account) {
   return [user.password && "Password", user.oidc && "OpenID Connect"].filter(Boolean).join(" and ") || "None";
 }
@@ -76,7 +81,8 @@ async function load() {
 }
 
 function edit(account?: Account) {
-  if (document.activeElement instanceof HTMLElement) opener = document.activeElement;
+  if (!selected && document.activeElement instanceof HTMLElement) opener = document.activeElement;
+  selected = undefined;
   editingAccount = account;
   message = "";
   editing = true;
@@ -186,7 +192,10 @@ onMount(() => void load());
                 <button
                   class="block max-w-52 cursor-pointer truncate text-left font-medium hover:underline"
                   title={user.name}
-                  onclick={() => (selected = user)}>{user.name}</button
+                  onclick={(event) => {
+                    opener = event.currentTarget;
+                    selected = user;
+                  }}>{user.name}</button
                 >
               </td>
               <td
@@ -203,7 +212,15 @@ onMount(() => void load());
               <td
                 class="sticky right-0 bg-inherit @max-3xl:border-l @max-3xl:shadow-[-8px_0_10px_-2px_var(--surface-panel)]"
               >
-                {#if !user.admin}
+                {#if user.admin}
+                  <IconButton
+                    icon={KeyRound}
+                    label={passwordAction(user)}
+                    title={passwordAction(user)}
+                    size="xs"
+                    onclick={() => edit(user)}
+                  />
+                {:else}
                   <DropdownMenu.Root>
                     <DropdownMenu.Trigger>
                       {#snippet child({ props })}<IconButton
@@ -272,6 +289,14 @@ onMount(() => void load());
           ]}
         />
       </Dialog.Body>
+      {#if detail.admin}
+        <Dialog.Footer>
+          <Button
+            icon={KeyRound}
+            onclick={() => edit(detail)}>{passwordAction(detail)}</Button
+          >
+        </Dialog.Footer>
+      {/if}
     {/if}
   </Dialog.Drawer>
 </Dialog.Root>
@@ -279,7 +304,7 @@ onMount(() => void load());
 <AccountEditor
   bind:open={editing}
   account={editingAccount}
-  title={editingAccount ? "Reset password" : "Create account"}
+  title={editingAccount ? passwordAction(editingAccount) : "Create account"}
   {opener}
   onsaved={(result) => {
     message = result;

@@ -1,5 +1,12 @@
 <script lang="ts">
-import { createUser, resetPassword, type Account, type Credentials } from "$/lib/api/generated/client";
+import {
+  addPassword,
+  changePassword,
+  createUser,
+  resetPassword,
+  type Account,
+  type Credentials,
+} from "$/lib/api/generated/client";
 import PasswordForm from "$/lib/components/auth/PasswordForm.svelte";
 import { Dialog } from "@trakkin/svelte";
 
@@ -14,14 +21,20 @@ type Props = {
 let { open = $bindable(), account, title, opener, onsaved }: Props = $props();
 let busy = $state(false);
 
-async function save(input: Credentials) {
+async function save(input: Credentials, currentPassword: string) {
   let message: string;
   if (!account) {
     await createUser(input);
     message = `Created an account for ${input.username}.`;
-  } else {
+  } else if (!account.admin) {
     await resetPassword(account.id, { password: input.password });
     message = `Password reset for ${account.name}.`;
+  } else if (account.password) {
+    await changePassword({ currentPassword, password: input.password });
+    message = "Password changed.";
+  } else {
+    await addPassword(input);
+    message = "Password added.";
   }
   open = false;
   onsaved(message);
@@ -53,13 +66,19 @@ async function save(input: Credentials) {
       onclose={() => (open = false)}
     >
       {#snippet description()}
-        {#if account}{account.name} will be signed out on all devices.{/if}
+        {#if account?.password}
+          {account.admin
+            ? "You'll be signed out on your other devices."
+            : `${account.name} will be signed out on all devices.`}
+        {/if}
       {/snippet}
     </Dialog.Header>
     <Dialog.Body>
       <PasswordForm
         label={title}
-        accountName={account?.name}
+        accountName={account?.password ? account.name : undefined}
+        verifyCurrent={account?.admin && account.password}
+        passwordLabel={account?.admin ? "New password" : "Password"}
         backLabel="Cancel"
         bind:busy
         onsave={save}

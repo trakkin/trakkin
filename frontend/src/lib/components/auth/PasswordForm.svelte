@@ -8,18 +8,30 @@ type Props = {
   label: string;
   backLabel?: string;
   accountName?: string;
-  onsave: (credentials: Credentials) => Promise<void>;
+  verifyCurrent?: boolean;
+  passwordLabel?: string;
+  onsave: (credentials: Credentials, currentPassword: string) => Promise<void>;
   onback: () => void;
   busy?: boolean;
 };
 
-let { label, backLabel = "Back", accountName, onsave, onback, busy = $bindable(false) }: Props = $props();
+let {
+  label,
+  backLabel = "Back",
+  accountName,
+  verifyCurrent = false,
+  passwordLabel = "Password",
+  onsave,
+  onback,
+  busy = $bindable(false),
+}: Props = $props();
 const minimumLength = 8;
 const hint = $props.id();
 let confirmInput = $state<HTMLInputElement>();
 let input = $state<HTMLInputElement>();
 let passwordInput = $state<HTMLInputElement>();
 let username = $state("");
+let currentPassword = $state("");
 let password = $state("");
 let confirmation = $state("");
 let error = $state("");
@@ -38,7 +50,7 @@ async function submit(event: SubmitEvent) {
   busy = true;
   error = "";
   try {
-    await onsave({ username: accountName ?? username.trim(), password });
+    await onsave({ username: accountName ?? username.trim(), password }, currentPassword);
   } catch (cause) {
     error = getErrorMessage(cause, "Could not save your password.");
   } finally {
@@ -51,7 +63,19 @@ async function submit(event: SubmitEvent) {
   class="space-y-4"
   onsubmit={submit}
 >
-  {#if !accountName}
+  {#if verifyCurrent}
+    <Field label="Current password">
+      <TextInput
+        bind:ref={input}
+        bind:value={currentPassword}
+        name="current-password"
+        type="password"
+        autocomplete="current-password"
+        disabled={busy}
+        required
+      />
+    </Field>
+  {:else if !accountName}
     <Field label="Username">
       <TextInput
         bind:ref={input}
@@ -66,7 +90,7 @@ async function submit(event: SubmitEvent) {
     </Field>
   {/if}
   <div class="space-y-1.5">
-    <Field label="Password">
+    <Field label={passwordLabel}>
       <TextInput
         bind:ref={passwordInput}
         name="password"

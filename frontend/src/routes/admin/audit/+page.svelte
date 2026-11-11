@@ -23,7 +23,7 @@ import {
 
 const resources = [
   { value: "all", label: "All areas" },
-  ...["Authentication", "Mappings", "Providers", "Users"].map((value) => ({
+  ...["Authentication", "Configuration", "Mappings", "Providers", "Users"].map((value) => ({
     value,
     label: value,
   })),
@@ -191,6 +191,18 @@ $effect(() => {
               ["Outcome", `${detail.status >= 400 ? "Failed" : "Succeeded"} (${detail.status})`],
             ]}
           />
+          {#if detail.previousValue != null || detail.newValue != null}
+            <dl class="divide-y divide-border-subtle rounded-panel border border-border-subtle">
+              <div class="p-3">
+                <dt class="text-meta text-text-muted">Before</dt>
+                <dd class="select-text font-mono">{detail.previousValue || "Default"}</dd>
+              </div>
+              <div class="p-3">
+                <dt class="text-meta text-text-muted">After</dt>
+                <dd class="select-text font-mono">{detail.newValue || "Default"}</dd>
+              </div>
+            </dl>
+          {/if}
           {#if detail.requestId}
             <div>
               <p class="text-meta text-text-muted">Request ID</p>

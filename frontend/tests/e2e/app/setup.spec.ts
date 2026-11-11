@@ -101,8 +101,8 @@ test("shared access needs confirmation and has no account or sign-out controls",
   await page.reload();
   await expect(page.getByText("No highlights yet")).toBeVisible();
   await expect(page.getByRole("button", { name: "Account", exact: true })).toHaveCount(0);
-  await page.goto("/admin/users");
-  await expect(page.getByText("Turn on sign-in to manage users.")).toBeVisible();
+  await page.goto("/admin/configuration");
+  await expect(page.getByText(/administrator access/)).toBeVisible();
 });
 
 test("people without administrator access can't open administration", async ({ page }) => {
@@ -119,7 +119,10 @@ test("people without administrator access can't open administration", async ({ p
       });
     return fallback(route);
   });
-  for (const path of ["/admin", "/admin/users", "/admin/audit"]) {
+  await page.goto("/activity");
+  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Sign-in methods" })).toHaveCount(0);
+  for (const path of ["/admin", "/admin/configuration", "/admin/users", "/admin/audit"]) {
     await page.goto(path);
     await expect(page.getByText("Only administrators can open this page.")).toBeVisible();
   }
