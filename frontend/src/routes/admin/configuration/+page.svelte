@@ -5,10 +5,16 @@ import {
   updateInstanceSettings,
   type InstanceSettings,
   type SettingChange,
+  type UpdateInstanceSettings,
 } from "$/lib/api/generated/client";
 import AdminFrame from "$/routes/admin/AdminFrame.svelte";
+import AdminSection from "$/routes/admin/AdminSection.svelte";
 import Authentication from "$/routes/admin/configuration/Authentication.svelte";
-import { LoadingState, UnavailableState } from "@trakkin/svelte";
+import NetworkSetting from "$/routes/admin/configuration/NetworkSetting.svelte";
+import SettingGrid from "$/routes/admin/configuration/SettingGrid.svelte";
+import SettingRow from "$/routes/admin/configuration/SettingRow.svelte";
+import { Database, Network } from "@lucide/svelte";
+import { LoadingState, TextInput, UnavailableState } from "@trakkin/svelte";
 import { onMount, tick } from "svelte";
 
 let settings = $state<InstanceSettings>();
@@ -31,13 +37,18 @@ async function load() {
   }
 }
 
-async function save(options: SettingChange[]) {
+async function save(input: UpdateInstanceSettings) {
   busy = true;
   try {
-    settings = await updateInstanceSettings({ options });
+    settings = await updateInstanceSettings(input);
+    return settings;
   } finally {
     busy = false;
   }
+}
+
+async function saveOptions(options: SettingChange[]) {
+  await save({ options });
 }
 
 onMount(() => void load());
@@ -53,11 +64,65 @@ onMount(() => void load());
   {:else}
     {#key revision}
       <div class="page-gutter @container min-h-0 flex-1 space-y-7 overflow-y-auto py-4 sm:py-5">
+        <AdminSection
+          title="Network"
+          icon={Network}
+          id="network"
+        >
+          <SettingGrid>
+            <NetworkSetting
+              label="Public URL"
+              type="url"
+              variable="TRAKKIN_APP_PUBLIC_URL"
+              managed={settings.publicUrlManaged}
+              required={settings.publicUrlRequired}
+              active={settings.activePublicUrl}
+              value={settings.publicUrl}
+              fallback={location.origin}
+              {busy}
+              onsave={async (publicUrl) => (await save({ publicUrl })).publicUrl}
+              description={`The address people open, for example https://trakkin.example.com. ${settings.publicUrlRequired ? "OpenID Connect requires this URL. " : ""}Changes take effect after a restart.`}
+            />
+            <NetworkSetting
+              label="Bind address and port"
+              variable="TRAKKIN_APP_BIND"
+              managed={settings.bindAddressManaged}
+              active={settings.activeBindAddress}
+              value={settings.bindAddress}
+              fallback={settings.defaultBindAddress}
+              {busy}
+              onsave={async (bindAddress) => (await save({ bindAddress })).bindAddress}
+              description="The IP address and port Trakkin listens on after a restart. Use 127.0.0.1 for local access or 0.0.0.0 for all IPv4 interfaces."
+            />
+          </SettingGrid>
+        </AdminSection>
         <Authentication
           {settings}
           {busy}
-          onsave={save}
+          onsave={saveOptions}
         />
+        <AdminSection
+          title="Database"
+          icon={Database}
+          id="database"
+        >
+          <SettingGrid
+            ><SettingRow
+              label="PostgreSQL"
+              variable="TRAKKIN_APP_DATABASE_URL"
+              managed={!settings.embedded}
+              disabledReason="Change via environment"
+              description="Set a connection URL and restart Trakkin to use external PostgreSQL. Leave it unset to use embedded PostgreSQL. Switching databases won't move your data."
+            >
+              <TextInput
+                disabled
+                aria-label="PostgreSQL"
+                value={settings.embedded ? "" : "External"}
+                placeholder="Embedded"
+              />
+            </SettingRow></SettingGrid
+          >
+        </AdminSection>
       </div>
     {/key}
   {/if}

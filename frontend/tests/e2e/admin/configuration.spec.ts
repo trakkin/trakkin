@@ -1,7 +1,54 @@
 import { configuration, fallback, json, mockApi } from "$tests/support/api";
 import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
 
-test("the environment override of sign-in is read-only in a shared workspace", async ({ page }) => {
+test("an administrator can save a public URL and undo a pending change", async ({ page }) => {
+  const address = "https://media.example.org";
+  let publicUrl: string | null = null;
+  await mockApi(page, async (route) => {
+    const request = route.request();
+    if (new URL(request.url()).pathname !== "/api/v1/settings/instance") return fallback(route);
+    if (request.method() === "PUT") {
+      const input = request.postDataJSON();
+      expect(input).toEqual({ publicUrl: publicUrl ? null : address });
+      publicUrl = input.publicUrl;
+    }
+    return json(route, {
+      publicUrl,
+      activePublicUrl: null,
+      ...configuration,
+      publicUrlManaged: false,
+      publicUrlRequired: false,
+    });
+  });
+  await page.goto("/activity");
+  if ((page.viewportSize()?.width ?? 0) < 1024) {
+    await page.getByRole("button", { name: "Open navigation" }).click();
+    await page.getByRole("menuitem", { name: "Administration" }).click();
+  } else {
+    await page.getByRole("link", { name: "Administration" }).click();
+  }
+  await expect(page).toHaveURL(/\/admin\/configuration$/);
+  const input = page.getByRole("textbox", { name: "Public URL" });
+  const save = page.getByRole("button", { name: "Save changes" });
+  await expect(save).toHaveCount(0);
+  await input.fill("http://media.example.org");
+  await expect(page.getByText(/without encryption/)).toBeVisible();
+  await input.fill(address);
+  await save.click();
+  await expect(page.getByRole("alert")).toContainText("Restart Trakkin");
+  await page.reload();
+  await expect(input).toHaveValue(address);
+  await expect(page.getByRole("alert")).toContainText(address);
+  await expect(page.getByText("Currently serving at")).toContainText(new URL(page.url()).origin);
+  await expectNoHorizontalOverflow(page);
+  await input.clear();
+  await save.click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByText("No restart needed.", { exact: false })).toBeVisible();
+});
+
+test("the environment override is read-only in a shared workspace", async ({ page }) => {
+  const url = "https://example.org";
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/v1/auth/session")
@@ -15,18 +62,54 @@ test("the environment override of sign-in is read-only in a shared workspace", a
       });
     if (path === "/api/v1/settings/instance")
       return json(route, {
+        activePublicUrl: url,
+        publicUrl: url,
         ...configuration,
         authManaged: true,
+        publicUrlManaged: true,
+        publicUrlRequired: false,
       });
     return fallback(route);
   });
   await page.goto("/admin/configuration");
+  await expect(page.getByRole("textbox", { name: "Public URL" })).toHaveValue(url);
+  await expect(page.getByRole("textbox", { name: "Public URL" })).toBeDisabled();
+  await expect(page.getByText("TRAKKIN_APP_PUBLIC_URL")).toBeVisible();
+  await expect(page.getByText("TRAKKIN_APP_BIND")).toBeVisible();
   await expect(page.getByRole("region", { name: "Authentication" })).toContainText("Set by environment");
   await expect(page.getByRole("link", { name: "Users", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Save changes" })).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
   await page.goto("/admin/users");
   await expect(page.getByText("Turn on sign-in to manage users.")).toBeVisible();
+});
+
+test("bind changes are saved independently of a managed public URL", async ({ page }) => {
+  let bindAddress: string | null = null;
+  await mockApi(page, async (route) => {
+    const request = route.request();
+    if (new URL(request.url()).pathname !== "/api/v1/settings/instance") return fallback(route);
+    if (request.method() === "PUT") {
+      expect(request.postDataJSON()).toEqual({ bindAddress: "[::1]:9090" });
+      bindAddress = request.postDataJSON().bindAddress;
+    }
+    const url = "https://example.org";
+    return json(route, {
+      ...configuration,
+      activePublicUrl: url,
+      publicUrl: url,
+      publicUrlManaged: true,
+      publicUrlRequired: false,
+      bindAddressManaged: false,
+      bindAddress,
+    });
+  });
+  await page.goto("/admin/configuration");
+  await page.getByRole("textbox", { name: "Bind address and port" }).fill("[::1]:9090");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("alert")).toContainText("[::1]:9090");
+  await expect(page.getByText("Listening on")).toContainText("127.0.0.1:8725");
+  await expectNoHorizontalOverflow(page);
 });
 
 test("configuration shows defaults and keeps managed values read-only", async ({ page }) => {
@@ -43,6 +126,11 @@ test("configuration shows defaults and keeps managed values read-only", async ({
     return fallback(route);
   });
   await page.goto("/admin/configuration");
+  const publicUrl = page.getByRole("textbox", { name: "Public URL" });
+  await expect(publicUrl).toHaveAttribute("placeholder", new URL(page.url()).origin);
+  const bind = page.getByRole("textbox", { name: "Bind address and port" });
+  await expect(bind).toHaveValue("127.0.0.1:8725");
+  await expect(bind).toBeDisabled();
   const help = page.getByRole("button", { name: "About Session lifetime" });
   await help.click();
   await expect(page.getByRole("dialog", { name: "About Session lifetime" })).toContainText("24h");
@@ -51,6 +139,7 @@ test("configuration shows defaults and keeps managed values read-only", async ({
   await expect(page.getByRole("textbox", { name: "Issuer URL" })).toBeDisabled();
   await expect(page.getByRole("textbox", { name: "Client ID" })).toHaveValue("trakkin");
   await expect(page.getByLabel("Client secret", { exact: true })).toBeDisabled();
+  await expect(page.getByRole("region", { name: "Database" })).toContainText("Change via environment");
   await expect(page.getByRole("switch", { name: "Password sign-in" })).toBeEnabled();
   await page.getByRole("button", { name: "About Require sign-in" }).click();
   await expect(page.getByRole("dialog", { name: "About Require sign-in" })).toContainText("Restart Trakkin");
