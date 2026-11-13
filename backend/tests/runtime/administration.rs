@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use tempfile::tempdir;
 
 use super::{
-    available_address, cookie, host_command, json_response, status_code, stop_host,
+    available_address, cookie, host_command, isolated, json_response, status_code, stop_host,
     wait_until_listening,
 };
 
@@ -105,6 +105,96 @@ async fn public_url_mounts_only_the_application_and_scopes_browser_credentials()
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn saved_public_url_applies_on_restart_and_survives_an_environment_override() {
+    let directory = tempdir().unwrap();
+    let address = available_address();
+    let origin = format!("http://{address}");
+    let public = format!("{origin}/team/reader");
+    let settings = format!("{origin}/api/v1/settings/instance");
+    let mounted = format!("{public}/api/v1/settings/instance");
+    let client = Client::new();
+    let start = || {
+        host_command(directory.path(), &address)
+            .env_remove("TRAKKIN_APP_PUBLIC_URL")
+            .spawn()
+            .unwrap()
+    };
+
+    let host = start();
+    wait_until_listening(&address).await;
+    let admin = address.admin().await;
+    let get = || client.get(&settings).header("cookie", admin);
+    let put = |input: Value| client.put(&settings).header("cookie", admin).json(&input);
+    let defaults = json_response(get()).await;
+    assert_eq!(defaults["activeBindAddress"], address.to_string());
+    assert!(defaults["publicUrl"].is_null());
+    let http = json_response(put(json!({"publicUrl":"http://reader.lan/path"}))).await;
+    assert_eq!(http["publicUrl"], "http://reader.lan/path");
+    assert_eq!(
+        status_code(client.put(&settings).json(&json!({"publicUrl":null}))).await,
+        401
+    );
+    assert_eq!(status_code(put(json!({"bindAddress":null}))).await, 403);
+    let pending = json_response(put(json!({"publicUrl":format!("{public}/")}))).await;
+    assert_eq!(pending["publicUrl"], public);
+    assert!(pending["activePublicUrl"].is_null());
+    for invalid in [
+        json!({}),
+        json!({"publicUrl":"https://example.org/path/../other"}),
+        json!({"publicUrl":"ftp://example.org"}),
+    ] {
+        assert_eq!(status_code(put(invalid)).await, 400);
+    }
+    assert_eq!(json_response(get()).await, pending);
+    stop_host(host).await;
+
+    let host = host_command(directory.path(), &address).spawn().unwrap();
+    wait_until_listening(&address).await;
+    let managed = json_response(get()).await;
+    assert_eq!(managed["publicUrlManaged"], true);
+    assert_eq!(managed["activePublicUrl"], origin);
+    assert_eq!(managed["publicUrl"], origin);
+    assert_eq!(status_code(put(json!({"publicUrl":null}))).await, 403);
+    stop_host(host).await;
+
+    let host = start();
+    wait_until_listening(&address).await;
+    assert_eq!(status_code(get()).await, 404);
+    let login = client
+        .post(format!("{public}/api/v1/auth/login"))
+        .json(&json!({"username":"admin", "password":super::ADMIN_PASSWORD}))
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        login.headers()["set-cookie"]
+            .to_str()
+            .unwrap()
+            .contains("; Path=/team/reader;")
+    );
+    let session = cookie(&login);
+    let active = json_response(client.get(&mounted).header("cookie", &session)).await;
+    assert_eq!(active["activePublicUrl"], public);
+    assert_eq!(active["publicUrl"], public);
+    assert_eq!(active["publicUrlManaged"], false);
+    let cleared = json_response(
+        client
+            .put(&mounted)
+            .header("cookie", &session)
+            .json(&json!({"publicUrl":null})),
+    )
+    .await;
+    assert_eq!(cleared["activePublicUrl"], public);
+    assert!(cleared["publicUrl"].is_null());
+    stop_host(host).await;
+
+    let host = start();
+    wait_until_listening(&address).await;
+    assert_eq!(json_response(get()).await, defaults);
+    stop_host(host).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn administrators_manage_users_sessions_and_policy_without_exposing_credentials() {
     let directory = tempdir().unwrap();
     let address = available_address();
@@ -118,6 +208,10 @@ async fn administrators_manage_users_sessions_and_policy_without_exposing_creden
     let list = || admin(client.get(&users));
     let settings = format!("{api}/settings/instance");
     let audit = format!("{api}/admin/audit");
+    let overview = json_response(admin(client.get(format!("{api}/admin/overview")))).await;
+    assert_eq!(overview["embedded"], true);
+    assert!(overview["databaseBytes"].as_i64().unwrap() > 0);
+    assert_eq!(overview["runningWorkers"], overview["workers"]);
     let sources = format!("{api}/provider-sources");
     let source = &json_response(admin(client.get(&sources))).await[0];
     assert_eq!(
@@ -194,7 +288,7 @@ async fn administrators_manage_users_sessions_and_policy_without_exposing_creden
         .await,
         403
     );
-    for path in ["users", "admin/audit"] {
+    for path in ["users", "admin/audit", "admin/overview"] {
         assert_eq!(
             status_code(
                 client
@@ -266,6 +360,60 @@ async fn administrators_manage_users_sessions_and_policy_without_exposing_creden
     assert!(!events.to_string().contains(&member));
     let before = format!("{audit}?before={}", events[0]["id"]);
     assert_eq!(json_response(admin(client.get(before))).await[0], events[1]);
+    stop_host(host).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn saved_listener_applies_on_restart() {
+    let directory = tempdir().unwrap();
+    let address = available_address();
+    let other = available_address();
+    let database = isolated::start(directory.path()).await;
+    sqlx::query("UPDATE instance_settings SET bind_address = $1 WHERE singleton")
+        .bind(address.to_string())
+        .execute(&database.pool())
+        .await
+        .unwrap();
+    database.shutdown().await.unwrap();
+    let command = || {
+        let mut command = host_command(directory.path(), &address);
+        command
+            .env_remove("TRAKKIN_APP_BIND")
+            .env_remove("TRAKKIN_APP_PUBLIC_URL")
+            .env("TRAKKIN_APP_AUTH_ENABLED", "false");
+        command
+    };
+    let host = command().spawn().unwrap();
+    wait_until_listening(&address).await;
+    let client = Client::new();
+    let settings = format!("http://{address}/api/v1/settings/instance");
+    let set = |value: &str| client.put(&settings).json(&json!({"bindAddress":value}));
+    for value in ["127.0.0.1:0", "https://example.org", "[::1]:98765"] {
+        assert_eq!(status_code(set(value)).await, 400);
+    }
+    let localhost = address.to_string().replace("127.0.0.1", "localhost");
+    let origin = format!("http://{localhost}");
+    let local_request = || set(&address).header("Origin", &origin);
+    assert_eq!(status_code(local_request()).await, 403);
+    assert_eq!(
+        status_code(local_request().header("Host", &localhost)).await,
+        200
+    );
+    let saved = json_response(set(&other)).await;
+    assert_eq!(saved["bindAddress"], other.to_string());
+    assert_eq!(saved["activeBindAddress"], address.to_string());
+    assert_eq!(
+        status_code(client.get(format!("http://{address}/api/v1/users"))).await,
+        403
+    );
+    stop_host(host).await;
+    let host = command().spawn().unwrap();
+    wait_until_listening(&other).await;
+    let host_url = format!("http://{other}/api/v1/settings/instance");
+    let active = json_response(client.get(&host_url)).await;
+    assert_eq!(active["activeBindAddress"], other.to_string());
+    let reset = json_response(client.put(&host_url).json(&json!({"bindAddress":null}))).await;
+    assert!(reset["bindAddress"].is_null());
     stop_host(host).await;
 }
 

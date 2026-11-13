@@ -1,15 +1,19 @@
 use std::{future::Future, time::Duration};
 
-use tokio::{task::JoinSet, time::timeout};
+use tokio::{
+    task::{AbortHandle, JoinSet},
+    time::timeout,
+};
 
 #[derive(Default)]
 pub(super) struct RuntimeWorkers {
     tasks: JoinSet<()>,
+    pub(super) handles: Vec<AbortHandle>,
 }
 
 impl RuntimeWorkers {
     pub(super) fn spawn(&mut self, task: impl Future<Output = ()> + Send + 'static) {
-        self.tasks.spawn(task);
+        self.handles.push(self.tasks.spawn(task));
     }
 
     pub(super) fn len(&self) -> usize {

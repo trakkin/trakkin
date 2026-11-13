@@ -907,8 +907,17 @@ export interface Setting {
 }
 
 export interface InstanceSettings {
+  activeBindAddress: string;
+  activePublicUrl?: string | null;
   authManaged: boolean;
+  bindAddress?: string | null;
+  bindAddressManaged: boolean;
+  defaultBindAddress: string;
+  embedded: boolean;
   options: Setting[];
+  publicUrl?: string | null;
+  publicUrlManaged: boolean;
+  publicUrlRequired: boolean;
 }
 
 export interface ItemIdentifier {
@@ -1114,6 +1123,18 @@ export interface OpenApiDocumentResponse {
 export interface OrderMappingSources {
   expectedFingerprint: string;
   sourceIds: string[];
+}
+
+export interface Overview {
+  availableBytes?: number | null;
+  databaseBytes?: number | null;
+  embedded: boolean;
+  pendingRestart: boolean;
+  runningWorkers: number;
+  totalBytes?: number | null;
+  uptimeSeconds: number;
+  version: string;
+  workers: number;
 }
 
 export interface Page {
@@ -1573,9 +1594,16 @@ export interface TrustProviderSourceRequest {
   trustExecution?: boolean;
 }
 
-export interface UpdateInstanceSettings {
-  options: SettingChange[];
-}
+export type UpdateInstanceSettings =
+  | {
+      publicUrl: string | null;
+    }
+  | {
+      bindAddress: string | null;
+    }
+  | {
+      options: SettingChange[];
+    };
 
 export interface UpdatePolicy {
   policy: PolicyDraft;
@@ -1718,6 +1746,17 @@ export const auditHistory = async (
   options?: Parameters<typeof generatedFetch>[1],
 ): Promise<AuditEvent[]> => {
   return generatedFetch<AuditEvent[]>(getAuditHistoryUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getServerOverviewUrl = () => {
+  return `/api/v1/admin/overview`;
+};
+
+export const serverOverview = async (options?: Parameters<typeof generatedFetch>[1]): Promise<Overview> => {
+  return generatedFetch<Overview>(getServerOverviewUrl(), {
     ...options,
     method: "GET",
   });

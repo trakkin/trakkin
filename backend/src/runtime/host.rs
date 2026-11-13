@@ -1,6 +1,6 @@
 #[cfg(feature = "embedded-database")]
 use std::path::Path;
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use thiserror::Error;
 use time::OffsetDateTime;
@@ -40,6 +40,7 @@ const WORKER_SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(5);
 
 pub struct Host {
     database: DatabaseRuntime,
+    started_at: OffsetDateTime,
     discovery: ConnectionDiscoveryStore,
 }
 
@@ -81,24 +82,42 @@ pub enum HostError {
 
 impl Host {
     #[cfg(feature = "embedded-database")]
-    pub async fn start(data_directory: &Path) -> Result<Self, HostError> {
+    pub async fn start(
+        data_directory: &Path,
+        started_at: OffsetDateTime,
+    ) -> Result<Self, HostError> {
         let database = DatabaseRuntime::start(data_directory).await?;
-        Self::from_database(database).await
+        Self::from_database(database, started_at).await
     }
 
-    pub async fn connect(database_url: &str) -> Result<Self, HostError> {
+    pub async fn connect(
+        database_url: &str,
+        started_at: OffsetDateTime,
+    ) -> Result<Self, HostError> {
         let database = DatabaseRuntime::connect(database_url).await?;
-        Self::from_database(database).await
+        Self::from_database(database, started_at).await
     }
 
     pub fn discovery(&self) -> &ConnectionDiscoveryStore {
         &self.discovery
     }
 
-    pub async fn instance(&self, public_url: PublicUrl) -> Result<InstanceService, HostError> {
-        InstanceService::start(self.database.pool(), public_url)
-            .await
-            .map_err(HostError::Instance)
+    pub async fn instance(
+        &self,
+        public_url: PublicUrl,
+        bind_address: Option<SocketAddr>,
+        auth: &AuthConfig,
+    ) -> Result<InstanceService, HostError> {
+        InstanceService::start(
+            self.database.pool(),
+            public_url,
+            bind_address,
+            auth.provider.is_some(),
+            self.database.is_managed(),
+            self.started_at,
+        )
+        .await
+        .map_err(HostError::Instance)
     }
 
     pub async fn into_runtime(
@@ -187,7 +206,7 @@ impl Host {
         let sync_store = crate::storage::sync::SyncStore::new(pool.clone());
         let sync =
             crate::services::sync::SyncService::new(catalog.clone(), mappings.clone(), sync_store);
-        let application = Application {
+        let mut application = Application {
             activity: crate::storage::activity::ActivityStore::new(pool.clone()),
             auth: Arc::new(auth),
             instance,
@@ -289,6 +308,7 @@ impl Host {
             })
             .await;
         });
+        application.instance.workers = std::mem::take(&mut workers.handles);
         Ok(HostRuntime {
             application: Arc::new(application),
             sessions,
@@ -331,7 +351,10 @@ impl Host {
         Ok(())
     }
 
-    async fn from_database(database: DatabaseRuntime) -> Result<Self, HostError> {
+    async fn from_database(
+        database: DatabaseRuntime,
+        started_at: OffsetDateTime,
+    ) -> Result<Self, HostError> {
         let discovery = ConnectionDiscoveryStore::new(database.pool());
         if let Err(error) = discovery.recover().await {
             let _ = database.shutdown().await.inspect_err(|error| {
@@ -341,6 +364,7 @@ impl Host {
         }
         Ok(Self {
             database,
+            started_at,
             discovery,
         })
     }
@@ -389,6 +413,8 @@ impl RunningHost {
 
 #[cfg(all(test, feature = "embedded-database"))]
 mod tests {
+    use time::OffsetDateTime;
+
     use super::{AuthConfig, ConnectionMasterKey, Host, HostError, PublicUrl};
     use crate::models::auth::OWNER_ID;
 
@@ -418,7 +444,9 @@ mod tests {
         };
 
         let directory = tempfile::tempdir().unwrap();
-        let host = Host::start(directory.path()).await.unwrap();
+        let host = Host::start(directory.path(), OffsetDateTime::now_utc())
+            .await
+            .unwrap();
         let pool = host.database.pool();
         remove_remote_sources(&pool).await;
         let source = Uuid::new_v4();
@@ -589,7 +617,10 @@ WHERE connection_id = $1
             .unwrap();
         }
         let auth = AuthConfig::default();
-        let instance = host.instance(PublicUrl::default()).await.unwrap();
+        let instance = host
+            .instance(PublicUrl::default(), None, &auth)
+            .await
+            .unwrap();
         let runtime = timeout(
             Duration::from_secs(4),
             host.into_runtime(
@@ -636,7 +667,9 @@ WHERE connection_id = $1
     #[tokio::test]
     async fn shutdown_closes_database_even_when_discovery_cleanup_fails() {
         let directory = tempfile::tempdir().unwrap();
-        let mut host = Host::start(directory.path()).await.unwrap();
+        let mut host = Host::start(directory.path(), OffsetDateTime::now_utc())
+            .await
+            .unwrap();
         let pool = host.database.pool();
         remove_remote_sources(&pool).await;
         let failing_discovery_pool = sqlx::postgres::PgPoolOptions::new()
@@ -645,7 +678,10 @@ WHERE connection_id = $1
         failing_discovery_pool.close().await;
         host.discovery = super::ConnectionDiscoveryStore::new(failing_discovery_pool);
         let auth = AuthConfig::default();
-        let instance = host.instance(PublicUrl::default()).await.unwrap();
+        let instance = host
+            .instance(PublicUrl::default(), None, &auth)
+            .await
+            .unwrap();
         let runtime = host
             .into_runtime(
                 directory.path(),

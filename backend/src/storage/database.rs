@@ -231,6 +231,10 @@ impl DatabaseRuntime {
         })
     }
 
+    pub(crate) fn is_managed(&self) -> bool {
+        self._storage_lock.is_some()
+    }
+
     pub fn pool(&self) -> PgPool {
         self.pool.clone()
     }

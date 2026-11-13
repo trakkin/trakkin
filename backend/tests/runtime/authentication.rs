@@ -410,7 +410,7 @@ VALUES ($1, 'key', $2, now())",
             client
                 .put(format!("{api}/settings/instance"))
                 .header("cookie", &reader)
-                .json(&json!({"options":[]}))
+                .json(&json!({"publicUrl":null}))
         )
         .await,
         403
@@ -605,12 +605,16 @@ async fn oidc_flow(guided: bool) {
     let (mut child, code) = if guided {
         unconfigured_host(directory.path(), &address).await
     } else {
+        let database = isolated::start(directory.path()).await;
+        sqlx::query("UPDATE instance_settings SET public_url = $1 WHERE singleton")
+            .bind(format!("http://{address}{prefix}"))
+            .execute(&database.pool())
+            .await
+            .unwrap();
+        database.shutdown().await.unwrap();
         let host = host_command(directory.path(), &address)
             .env_remove("TRAKKIN_APP_INITIAL_ADMIN_PASSWORD")
-            .env(
-                "TRAKKIN_APP_PUBLIC_URL",
-                format!("http://{address}{prefix}"),
-            )
+            .env_remove("TRAKKIN_APP_PUBLIC_URL")
             .env("TRAKKIN_APP_INITIAL_ADMIN_OIDC_SUBJECT", "owner")
             .env("TRAKKIN_APP_OIDC_ISSUER", &issuer)
             .env("TRAKKIN_APP_OIDC_CLIENT_ID", "client")
@@ -705,6 +709,22 @@ async fn oidc_flow(guided: bool) {
         json!({"hasPassword": false, "issuer": issuer, "managed": !guided, "ownerLinked": true,
                "clientId":"client","hasSecret":true})
     );
+    if !guided {
+        let instance = format!("http://{address}{prefix}/api/v1/settings/instance");
+        let current = json_response(client.get(&instance).header("cookie", &owner)).await;
+        assert_eq!(current["publicUrlRequired"], true);
+        assert_eq!(current["publicUrlManaged"], false);
+        assert_eq!(
+            status_code(
+                client
+                    .put(instance)
+                    .header("cookie", &owner)
+                    .json(&json!({"publicUrl":null}))
+            )
+            .await,
+            400
+        );
+    }
     let disconnect = || {
         client
             .delete(format!("{settings}/oidc"))

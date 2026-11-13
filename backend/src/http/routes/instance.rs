@@ -10,12 +10,13 @@ use crate::{
         state::HttpState,
     },
     models::auth::User,
-    services::instance::{InstanceSettings, UpdateInstanceSettings},
+    services::instance::{InstanceSettings, Overview, UpdateInstanceSettings},
     storage::audit::{AuditEvent, AuditQuery},
 };
 
 pub(super) fn router() -> Router<HttpState> {
     Router::new()
+        .route("/api/v1/admin/overview", get(server_overview))
         .route("/api/v1/admin/audit", get(audit_history))
         .route(
             "/api/v1/settings/instance",
@@ -28,24 +29,26 @@ pub(super) fn router() -> Router<HttpState> {
     get, path = "/api/v1/settings/instance",
     tag = "settings",
     summary = "Read instance settings",
-    description = "Check active options and environment overrides.",
+    description = "Check active network settings, pending changes and environment overrides.",
     responses(
         (status = 200, description = "Current instance settings.", body = InstanceSettings)
     )
 )]
-pub(super) async fn instance_settings(State(state): State<HttpState>) -> Json<InstanceSettings> {
-    Json(state.application.instance.settings())
+pub(super) async fn instance_settings(
+    State(state): State<HttpState>,
+) -> Result<Json<InstanceSettings>, HttpError> {
+    Ok(Json(state.application.instance.get().await?))
 }
 
 #[utoipa::path(
     put, path = "/api/v1/settings/instance",
     tag = "settings",
     summary = "Update instance settings",
-    description = "Applies options immediately. Environment overrides are read-only.",
+    description = "Applies runtime options immediately and network settings on restart. Environment overrides are read-only.",
     request_body = UpdateInstanceSettings,
     responses(
         (status = 200, description = "Saved instance settings.", body = InstanceSettings),
-        (status = 400, description = "The setting is invalid.", body = ErrorResponse),
+        (status = 400, description = "The setting is invalid or required by OpenID Connect.", body = ErrorResponse),
         (status = 403, description = "Insufficient permissions, invalid origin or environment-managed value.", body = ErrorResponse)
     )
 )]
@@ -61,6 +64,22 @@ pub(super) async fn update_instance_settings(
             .update(&user.name, input, &state.application.auth)
             .await?,
     ))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/admin/overview", tag = "settings",
+    summary = "Check server health",
+    description = "Returns runtime and storage information for this installation.",
+    responses((status = 200, description = "Server status.", body = Overview))
+)]
+pub(super) async fn server_overview(State(state): State<HttpState>) -> Json<Overview> {
+    Json(
+        state
+            .application
+            .instance
+            .overview(&state.data_directory)
+            .await,
+    )
 }
 
 #[utoipa::path(

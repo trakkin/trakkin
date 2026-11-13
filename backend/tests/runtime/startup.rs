@@ -1,6 +1,7 @@
 #![cfg(feature = "embedded-database")]
 
 use tempfile::tempdir;
+use time::OffsetDateTime;
 use trakkin::{
     models::auth::OWNER_ID,
     runtime::host::Host,
@@ -46,7 +47,9 @@ async fn startup_requeues_interrupted_discovery_and_preserves_cancellation() {
         .await
         .unwrap();
     database.shutdown().await.unwrap();
-    let host = Host::start(directory.path()).await.unwrap();
+    let host = Host::start(directory.path(), OffsetDateTime::now_utc())
+        .await
+        .unwrap();
     assert_eq!(
         host.discovery()
             .get_for_user(OWNER_ID, first.connection_id)

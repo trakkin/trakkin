@@ -141,7 +141,7 @@ impl InstanceService {
         changes: Vec<SettingChange>,
     ) -> Result<Preferences, ApplicationError> {
         let Json(mut saved): Json<Values> =
-            sqlx::query_scalar("SELECT options FROM instance_settings WHERE singleton FOR UPDATE")
+            sqlx::query_scalar("SELECT options FROM instance_settings WHERE singleton")
                 .fetch_one(&mut *connection)
                 .await
                 .map_err(unavailable)?;

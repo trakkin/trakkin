@@ -2,6 +2,8 @@ CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
 CREATE TABLE instance_settings (
     singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+    public_url TEXT,
+    bind_address TEXT,
     options JSONB NOT NULL DEFAULT '{}'
 );
 

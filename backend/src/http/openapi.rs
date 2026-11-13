@@ -76,6 +76,7 @@ use crate::{
         accounts::connect_oidc,
         accounts::disconnect_oidc,
         instance::instance_settings,
+        instance::server_overview,
         instance::audit_history,
         instance::update_instance_settings,
         callbacks::get_callback_endpoint,

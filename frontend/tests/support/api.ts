@@ -72,7 +72,14 @@ export const source = {
 };
 
 export const configuration: InstanceSettings = {
+  activeBindAddress: "127.0.0.1:8725",
+  bindAddress: "127.0.0.1:8725",
+  bindAddressManaged: true,
+  defaultBindAddress: "127.0.0.1:8725",
+  publicUrlManaged: false,
+  publicUrlRequired: false,
   authManaged: false,
+  embedded: true,
   options: Object.entries({
     PASSWORD_ENABLED: "true",
     OIDC_ALLOW_REGISTRATION: "true",

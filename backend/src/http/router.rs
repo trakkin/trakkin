@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use axum::{
     Router,
@@ -14,8 +14,8 @@ use crate::{
     http::{error::HttpError, routes, state},
 };
 
-pub fn router(application: Arc<Application>) -> Router {
-    let http_state = state::HttpState { application };
+pub fn router(application: Arc<Application>, data_directory: PathBuf) -> Router {
+    let http_state = state::state(application, data_directory);
     let public_url = http_state.public_url();
     let app = routes::router(http_state.clone())
         .fallback(async || (StatusCode::NOT_FOUND, HttpError::not_found()));

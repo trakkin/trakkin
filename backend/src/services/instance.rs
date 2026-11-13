@@ -1,9 +1,14 @@
+mod overview;
 mod preferences;
 mod settings;
 
-use std::sync::Arc;
+use std::{
+    net::{Ipv4Addr, SocketAddr},
+    sync::Arc,
+};
 
 use sqlx::PgPool;
+use time::OffsetDateTime;
 use tokio::sync::{Mutex, watch};
 use trakkin_web::PublicUrl;
 
@@ -12,16 +17,29 @@ use crate::{
     storage::audit::{self, AuditEvent},
 };
 
+pub(crate) use overview::Overview;
 pub(crate) use preferences::Preferences;
+use settings::Network;
 pub(crate) use settings::{InstanceSettings, UpdateInstanceSettings};
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub(crate) const DEFAULT_BIND: SocketAddr =
+    SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST), 8725);
 
 #[derive(Clone)]
 pub struct InstanceService {
-    pool: PgPool,
+    pub(crate) pool: PgPool,
     pub(crate) preferences: watch::Sender<Preferences>,
     changes: Arc<Mutex<()>>,
+    pub(crate) workers: Vec<tokio::task::AbortHandle>,
     pub(crate) public_url: PublicUrl,
+    pub(crate) bind_address: SocketAddr,
+    url_managed: bool,
+    bind_managed: bool,
+    public_url_required: bool,
     auth_managed: bool,
+    embedded: bool,
+    started_at: OffsetDateTime,
 }
 
 fn invalid(message: &str) -> ApplicationError {
@@ -43,13 +61,37 @@ impl InstanceService {
     pub(crate) async fn start(
         pool: PgPool,
         public_url: PublicUrl,
+        bind_address: Option<SocketAddr>,
+        public_url_required: bool,
+        embedded: bool,
+        started_at: OffsetDateTime,
     ) -> Result<Self, ApplicationError> {
+        let saved = Network::load(&pool).await?;
+        let url_managed = public_url.configured().is_some();
+        let public_url = if url_managed {
+            public_url
+        } else {
+            settings::validate_url(saved.public_url.as_deref(), public_url_required)?
+        };
+        let bind_managed = bind_address.is_some();
+        let bind_address = match (bind_address, saved.bind_address) {
+            (Some(address), _) => address,
+            (None, Some(address)) => settings::validate_bind(&address)?,
+            (None, None) => DEFAULT_BIND,
+        };
         Ok(Self {
             preferences: Preferences::load(&pool).await?,
             changes: Arc::default(),
             pool,
+            workers: Vec::new(),
             public_url,
+            bind_address,
+            url_managed,
+            bind_managed,
+            public_url_required,
             auth_managed: std::env::var_os("TRAKKIN_APP_AUTH_ENABLED").is_some(),
+            embedded,
+            started_at,
         })
     }
 

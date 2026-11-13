@@ -3,6 +3,7 @@ mod configuration;
 use std::{future::IntoFuture, io, path::Path, pin::pin, process::ExitCode, time::Duration};
 
 use thiserror::Error;
+use time::OffsetDateTime;
 use tokio::{net::TcpListener, sync::oneshot, time::timeout};
 use tracing::{debug, error, info, warn};
 
@@ -71,13 +72,21 @@ async fn run() -> Result<(), MainError> {
 }
 
 async fn run_configured(configuration: Configuration) -> Result<(), MainError> {
+    let started_at = OffsetDateTime::now_utc();
     let host = match configuration.database_url.as_deref() {
-        Some(database_url) => Host::connect(database_url).await?,
-        None => start_embedded_host(&configuration.data_directory).await?,
+        Some(database_url) => Host::connect(database_url, started_at).await?,
+        None => start_embedded_host(&configuration.data_directory, started_at).await?,
     };
     let (listener, instance) = match async {
-        let instance = host.instance(configuration.public_url).await?;
-        let listener = TcpListener::bind(configuration.bind_address).await?;
+        let mut instance = host
+            .instance(
+                configuration.public_url,
+                configuration.bind_address,
+                &configuration.auth,
+            )
+            .await?;
+        let listener = TcpListener::bind(instance.bind_address).await?;
+        instance.bind_address = listener.local_addr()?;
         Ok::<_, MainError>((listener, instance))
     }
     .await
@@ -91,7 +100,7 @@ async fn run_configured(configuration: Configuration) -> Result<(), MainError> {
             return Err(error);
         }
     };
-    info!(bind.address = %configuration.bind_address, startup.stage = "listener_bound", "HTTP listener bound");
+    info!(bind.address = %instance.bind_address, startup.stage = "listener_bound", "HTTP listener bound");
     let runtime = host
         .into_runtime(
             &configuration.data_directory,
@@ -107,7 +116,7 @@ async fn run_configured(configuration: Configuration) -> Result<(), MainError> {
                 "Trakkin startup failed"
             );
         })?;
-    let router = http::router(runtime.application());
+    let router = http::router(runtime.application(), configuration.data_directory);
     info!(startup.stage = "server_started", "HTTP server started");
     let server = {
         let (stop_server, server_shutdown) = oneshot::channel();
@@ -146,12 +155,18 @@ async fn run_configured(configuration: Configuration) -> Result<(), MainError> {
 }
 
 #[cfg(feature = "embedded-database")]
-async fn start_embedded_host(data_directory: &Path) -> Result<Host, HostError> {
-    Host::start(data_directory).await
+async fn start_embedded_host(
+    data_directory: &Path,
+    started_at: OffsetDateTime,
+) -> Result<Host, HostError> {
+    Host::start(data_directory, started_at).await
 }
 
 #[cfg(not(feature = "embedded-database"))]
-async fn start_embedded_host(_data_directory: &Path) -> Result<Host, HostError> {
+async fn start_embedded_host(
+    _data_directory: &Path,
+    _started_at: OffsetDateTime,
+) -> Result<Host, HostError> {
     Err(DatabaseError::EmbeddedDatabaseDisabled.into())
 }
 

@@ -4,7 +4,7 @@ use std::{
     env,
     fs::{self, File},
     io::{self, Read, Write},
-    net::{IpAddr, Ipv4Addr, SocketAddr},
+    net::SocketAddr,
     path::{Path, PathBuf},
 };
 
@@ -18,12 +18,10 @@ use crate::{
     storage::connections::ConnectionMasterKey,
 };
 
-const DEFAULT_BIND: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8725);
-
 pub(super) struct Configuration {
     pub(super) auth: AuthConfig,
     pub(super) public_url: PublicUrl,
-    pub(super) bind_address: SocketAddr,
+    pub(super) bind_address: Option<SocketAddr>,
     pub(super) data_directory: PathBuf,
     pub(super) database_url: Option<String>,
     pub(super) provider_runtime_directory: RuntimeDirectory,
@@ -39,8 +37,6 @@ pub(super) enum RuntimeDirectory {
 pub(super) enum ConfigurationError {
     #[error("TRAKKIN_APP_PUBLIC_URL must be an HTTP or HTTPS URL with an optional path prefix")]
     PublicUrl,
-    #[error("OpenID Connect requires a public URL. Set TRAKKIN_APP_PUBLIC_URL.")]
-    PublicUrlRequired,
     #[error(
         "OpenID Connect requires a valid TRAKKIN_APP_OIDC_ISSUER and TRAKKIN_APP_OIDC_CLIENT_ID"
     )]
@@ -90,6 +86,12 @@ fn optional_setting(name: &'static str) -> Result<Option<String>, ConfigurationE
         Err(env::VarError::NotPresent) => Ok(None),
         _ => Err(ConfigurationError::InvalidSetting(name)),
     }
+}
+
+pub(super) fn bind_address() -> Result<Option<SocketAddr>, ConfigurationError> {
+    optional_setting("TRAKKIN_APP_BIND")?
+        .map(|address| address.parse().map_err(ConfigurationError::BindAddress))
+        .transpose()
 }
 
 fn authentication() -> Result<AuthConfig, ConfigurationError> {
@@ -157,13 +159,7 @@ impl Configuration {
             .map(|value| PublicUrl::parse(&value).ok_or(ConfigurationError::PublicUrl))
             .transpose()?
             .unwrap_or_default();
-        if auth.provider.is_some() && public_url.configured().is_none() {
-            return Err(ConfigurationError::PublicUrlRequired);
-        }
-        let bind_address = optional_setting("TRAKKIN_APP_BIND")?
-            .map(|address| address.parse().map_err(ConfigurationError::BindAddress))
-            .transpose()?
-            .unwrap_or(DEFAULT_BIND);
+        let bind_address = bind_address()?;
         let data_directory = data_directory()?;
         let database_url = optional_setting("TRAKKIN_APP_DATABASE_URL")?;
         let provider_runtime_directory = match env::var_os("TRAKKIN_APP_PROVIDER_RUNTIME_DIR") {
