@@ -4,6 +4,7 @@ import {
   Activity,
   Cable,
   ClipboardList,
+  Gauge,
   Library,
   RefreshCw,
   SlidersHorizontal,
@@ -30,6 +31,7 @@ export const navigation: NavigationItem[] = [
 ];
 
 export const administration = [
+  { href: resolve("/admin"), icon: Gauge, label: "Overview" },
   {
     href: resolve("/admin/configuration"),
     icon: SlidersHorizontal,

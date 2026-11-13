@@ -1,5 +1,17 @@
+import { overview } from "$tests/e2e/admin/fixtures";
 import { fallback, json, mockApi } from "$tests/support/api";
 import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
+
+test("the overview shows the state of the server", async ({ page }) => {
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/admin/overview") return json(route, overview);
+    return fallback(route);
+  });
+  await page.goto("/admin");
+  await expect(page.getByText("4 of 4 running")).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+});
 
 test("audit filters lead to the details of an action", async ({ page }) => {
   const requestId = "11111111-2222-4333-8444-555555555555";

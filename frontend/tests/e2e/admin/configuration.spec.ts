@@ -1,3 +1,4 @@
+import { overview } from "$tests/e2e/admin/fixtures";
 import { configuration, fallback, json, mockApi } from "$tests/support/api";
 import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
 
@@ -6,6 +7,7 @@ test("an administrator can save a public URL and undo a pending change", async (
   let publicUrl: string | null = null;
   await mockApi(page, async (route) => {
     const request = route.request();
+    if (new URL(request.url()).pathname === "/api/v1/admin/overview") return json(route, overview);
     if (new URL(request.url()).pathname !== "/api/v1/settings/instance") return fallback(route);
     if (request.method() === "PUT") {
       const input = request.postDataJSON();
@@ -27,7 +29,8 @@ test("an administrator can save a public URL and undo a pending change", async (
   } else {
     await page.getByRole("link", { name: "Administration" }).click();
   }
-  await expect(page).toHaveURL(/\/admin\/configuration$/);
+  await expect(page.getByText("Server healthy")).toBeVisible();
+  await page.getByRole("link", { name: "Configuration", exact: true }).click();
   const input = page.getByRole("textbox", { name: "Public URL" });
   const save = page.getByRole("button", { name: "Save changes" });
   await expect(save).toHaveCount(0);
