@@ -642,6 +642,16 @@ export interface CheckMappingRequest {
   text: string;
 }
 
+export interface Checkpoint {
+  capturedAt: number;
+  complete: boolean;
+  id: string;
+  providerVersion?: string | null;
+  revision: number;
+  runId?: string | null;
+  scanId?: string | null;
+}
+
 export interface ConnectionDeletionImpactResponse {
   activeDiscoveryCount: Signed64;
   authenticationSessionCount: Signed64;
@@ -947,6 +957,17 @@ export interface ItemIdentifiers {
 export interface ItemMapping {
   claimIds: string[];
   unitKey: string;
+}
+
+export interface ItemVersion {
+  item: Item;
+  observedAt: number;
+  providerVersion?: string | null;
+  retired: boolean;
+  revision: number;
+  scanId?: string | null;
+  validUntil?: number | null;
+  writeId?: string | null;
 }
 
 export type Side = (typeof Side)[keyof typeof Side];
@@ -1674,6 +1695,10 @@ export type MappingPositionsParams = {
   cursor?: string;
 };
 
+export type CheckpointsParams = {
+  cursor?: string;
+};
+
 export type GetCatalogParams = {
   parent?: string;
   descendants?: boolean;
@@ -1684,6 +1709,13 @@ export type GetCatalogParams = {
 
 export type ItemEventsParams = {
   before?: string;
+};
+
+export type VersionsParams = {
+  key?: string;
+  before?: number;
+  search?: string;
+  after?: string;
 };
 
 export type FindingsParams = {
@@ -3236,6 +3268,33 @@ export const addPassword = (credentials: Credentials, options?: Parameters<typeo
   });
 };
 
+export const getCheckpointsUrl = (sourceId: string, params?: CheckpointsParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/sources/${encodeURIComponent(String(sourceId))}/checkpoints?${stringifiedParams}`
+    : `/api/v1/sources/${encodeURIComponent(String(sourceId))}/checkpoints`;
+};
+
+export const checkpoints = async (
+  sourceId: string,
+  params?: CheckpointsParams,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<Checkpoint[]> => {
+  return generatedFetch<Checkpoint[]>(getCheckpointsUrl(sourceId, params), {
+    ...options,
+    method: "GET",
+  });
+};
+
 export const getIdentifierSettingsUrl = (sourceId: string) => {
   return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/identifiers`;
 };
@@ -3523,6 +3582,33 @@ export const latestScan = async (
   options?: Parameters<typeof generatedFetch>[1],
 ): Promise<Scan | null> => {
   return generatedFetch<Scan | null>(getLatestScanUrl(sourceId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getVersionsUrl = (sourceId: string, params?: VersionsParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/sources/${encodeURIComponent(String(sourceId))}/versions?${stringifiedParams}`
+    : `/api/v1/sources/${encodeURIComponent(String(sourceId))}/versions`;
+};
+
+export const versions = async (
+  sourceId: string,
+  params?: VersionsParams,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ItemVersion[]> => {
+  return generatedFetch<ItemVersion[]>(getVersionsUrl(sourceId, params), {
     ...options,
     method: "GET",
   });

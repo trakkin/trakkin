@@ -693,7 +693,11 @@ CREATE TABLE catalog_items (
     title TEXT NOT NULL,
     item_references TEXT [] NOT NULL,
     address_roots TEXT [] NOT NULL,
-    revision BIGINT NOT NULL DEFAULT 0,
+    valid_from BIGINT NOT NULL DEFAULT 0,
+    version_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    version_artifact UUID,
+    version_write UUID,
+    version_scan UUID,
     document JSONB NOT NULL,
     tracked BOOLEAN NOT NULL,
     removed_at TIMESTAMPTZ,
@@ -860,6 +864,7 @@ CREATE TABLE sync_writes (
     delivery_lease UUID,
     dispatch_catalog TEXT,
     before_revision BIGINT,
+    after_revision BIGINT,
     outcome TEXT CHECK (
         outcome IN ('changed', 'unchanged', 'observed', 'unknown', 'rejected')
     ),
@@ -895,6 +900,11 @@ CREATE TABLE sync_deliveries (
     expires_at TIMESTAMPTZ NOT NULL
 );
 
+CREATE INDEX sync_writes_recovery ON sync_writes (
+    source_id, item_key, before_revision
+)
+WHERE before_revision IS NOT NULL;
+
 CREATE TABLE catalog_field_origins (
     source_id UUID NOT NULL,
     item_key TEXT NOT NULL,
@@ -905,19 +915,133 @@ CREATE TABLE catalog_field_origins (
     REFERENCES catalog_items (source_id, item_key) ON DELETE CASCADE
 );
 
-CREATE FUNCTION clear_removed_item() RETURNS TRIGGER
+CREATE TABLE catalog_item_versions (
+    source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    item_key TEXT NOT NULL,
+    valid_from BIGINT NOT NULL,
+    valid_until BIGINT NOT NULL CHECK (valid_until > valid_from),
+    version_at TIMESTAMPTZ NOT NULL,
+    superseded_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    version_artifact UUID,
+    version_write UUID,
+    version_scan UUID,
+    removed_at TIMESTAMPTZ,
+    document JSONB NOT NULL,
+    PRIMARY KEY (source_id, item_key, valid_from)
+);
+CREATE INDEX catalog_versions_expiry ON catalog_item_versions (superseded_at);
+CREATE INDEX catalog_versions_revision ON catalog_item_versions (
+    source_id, valid_until
+);
+
+CREATE VIEW catalog_versions AS
+SELECT
+    c.user_id, v.source_id, v.item_key, v.valid_from, v.valid_until,
+    (extract(EPOCH FROM v.version_at) * 1000)::BIGINT AS observed_at,
+    p.version AS provider_version,
+    v.version_write AS write_id,
+    v.version_scan AS scan_id,
+    v.removed_at IS NOT NULL AS retired,
+    s.included
+    AND s.availability = 'available'
+    AND c.status = 'ready' AS available,
+    v.document
+FROM (
+    SELECT
+        source_id,
+        item_key,
+        valid_from,
+        valid_until,
+        version_at,
+        version_artifact,
+        version_write, version_scan, removed_at, document
+    FROM catalog_item_versions
+    UNION ALL
+    SELECT
+        source_id,
+        item_key,
+        valid_from,
+        NULL AS valid_until,
+        version_at,
+        version_artifact,
+        version_write, version_scan, removed_at, document
+    FROM catalog_items
+) v
+JOIN sources s ON s.id = v.source_id
+JOIN connections c ON c.id = s.connection_id
+LEFT JOIN provider_installations p ON p.artifact_id = v.version_artifact;
+
+CREATE FUNCTION archive_item_version() RETURNS TRIGGER
 LANGUAGE plpgsql AS $$
 BEGIN
-    NEW.document := jsonb_set(NEW.document, '{state}', 'null');
-    DELETE FROM catalog_field_origins
-    WHERE source_id = NEW.source_id AND item_key = NEW.item_key;
+    INSERT INTO catalog_item_versions (
+        source_id, item_key, valid_from, valid_until, version_at,
+        version_artifact, version_write, version_scan, removed_at, document
+    ) VALUES (
+        OLD.source_id, OLD.item_key, OLD.valid_from, NEW.valid_from, OLD.version_at,
+        OLD.version_artifact, OLD.version_write, OLD.version_scan, OLD.removed_at,
+        jsonb_set(OLD.document, '{metadata}', '{}')
+    );
+    IF NEW.removed_at IS NOT NULL THEN
+        NEW.document := jsonb_set(NEW.document, '{state}', 'null');
+        DELETE FROM catalog_field_origins
+        WHERE source_id = NEW.source_id AND item_key = NEW.item_key;
+    END IF;
     RETURN NEW;
 END
 $$;
 
-CREATE TRIGGER clear_removed_item BEFORE UPDATE OF removed_at ON catalog_items
-FOR EACH ROW WHEN (new.removed_at IS NOT NULL)
-EXECUTE FUNCTION clear_removed_item();
+CREATE TRIGGER archive_item BEFORE UPDATE OF valid_from ON catalog_items
+FOR EACH ROW WHEN (old.valid_from <> new.valid_from)
+EXECUTE FUNCTION archive_item_version();
+
+CREATE TABLE catalog_checkpoints (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    revision BIGINT NOT NULL,
+    captured_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    artifact_id UUID NOT NULL,
+    complete BOOLEAN NOT NULL,
+    scan_id UUID UNIQUE,
+    run_id UUID,
+    UNIQUE (source_id, run_id)
+);
+CREATE INDEX catalog_checkpoint_history ON catalog_checkpoints (
+    source_id, captured_at DESC, id DESC
+);
+CREATE INDEX catalog_checkpoint_expiry ON catalog_checkpoints (captured_at);
+
+CREATE FUNCTION checkpoint_catalog(
+    library UUID, artifact UUID, scan UUID, run UUID
+)
+RETURNS VOID LANGUAGE sql AS $$
+    INSERT INTO catalog_checkpoints (source_id, revision, artifact_id, complete, scan_id, run_id)
+    SELECT u.source_id, u.revision, artifact,
+        COALESCE((
+            SELECT s.status = 'complete' AND (coalesce(s.id = scan, false) OR EXISTS (
+                SELECT 1 FROM catalog_checkpoints c WHERE c.scan_id = s.id AND c.artifact_id = artifact
+            )) FROM catalog_scans s
+            WHERE s.source_id = library AND s.status <> 'queued'
+            ORDER BY s.revision DESC LIMIT 1
+        ), FALSE) AND NOT u.restore_pending, scan, run
+    FROM catalog_source_updates u WHERE u.source_id = library
+    ON CONFLICT DO NOTHING
+$$;
+
+CREATE FUNCTION checkpoint_provider() RETURNS TRIGGER
+LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM checkpoint_catalog(s.id, OLD.artifact_id, NULL, NULL)
+    FROM sources s JOIN connections c ON c.id = s.connection_id
+    WHERE c.provider_id = OLD.provider_id AND s.removed_at IS NULL AND s.included;
+    RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER checkpoint_before_activation
+BEFORE UPDATE OF artifact_id ON provider_deployments
+FOR EACH ROW WHEN (old.artifact_id <> new.artifact_id)
+EXECUTE FUNCTION checkpoint_provider();
 
 CREATE TABLE catalog_locks (
     catalog TEXT NOT NULL,

@@ -4,10 +4,12 @@ mod identifiers;
 mod observations;
 mod search;
 mod snapshot;
+mod versions;
 
 pub use browse::{Ancestor, Browse, Entry, Page};
 pub(crate) use observations::record_observation;
 pub(crate) use snapshot::{Scope, Snapshot, revisions};
+pub use versions::{Checkpoint, Version};
 
 use serde::Serialize;
 use sqlx::{FromRow, PgPool};
@@ -505,6 +507,7 @@ SELECT EXISTS(
             user_id,
             items,
             Observation {
+                artifact: target.deployment.artifact_id,
                 scan: Some(ScanStamp {
                     id: scan,
                     started_at,
@@ -545,8 +548,9 @@ WHERE
                 r#"
 UPDATE catalog_items item
 SET
-    removed_at = clock_timestamp(),
-    revision
+    removed_at = clock_timestamp(), version_at = clock_timestamp(),
+    version_artifact = $5, version_write = NULL, version_scan = $2,
+    valid_from
     = (SELECT revision + 1 FROM catalog_source_updates WHERE source_id = $1)
 FROM catalog_sightings seen
 WHERE
@@ -560,6 +564,7 @@ WHERE
             .bind(scan)
             .bind(started_at)
             .bind(absent)
+            .bind(target.deployment.artifact_id)
             .execute(&mut *tx)
             .await?
             .rows_affected()
@@ -586,6 +591,12 @@ WHERE source_id = $1 AND restore_pending AND NOT EXISTS (
             .bind(target.id)
             .execute(&mut *tx)
             .await?;
+            sqlx::query("SELECT checkpoint_catalog($1, $2, $3, NULL)")
+                .bind(target.id)
+                .bind(target.deployment.artifact_id)
+                .bind(scan)
+                .execute(&mut *tx)
+                .await?;
         }
         if let Some(status) = terminal {
             sqlx::query(
@@ -623,8 +634,9 @@ WHERE scan.id = $3
             r#"
 UPDATE catalog_items
 SET
-    removed_at = clock_timestamp(),
-    revision
+    removed_at = clock_timestamp(), version_at = clock_timestamp(),
+    version_artifact = $3, version_write = NULL, version_scan = NULL,
+    valid_from
     = (SELECT revision + 1 FROM catalog_source_updates WHERE source_id = $1)
 WHERE
     source_id = $1
@@ -634,6 +646,7 @@ WHERE
         )
         .bind(target.id)
         .bind(key)
+        .bind(target.deployment.artifact_id)
         .execute(&mut *tx)
         .await?;
         if retired.rows_affected() > 0 {

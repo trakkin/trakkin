@@ -321,7 +321,7 @@ WHERE
         let mut changed = false;
         if let Some((target, item, mutated)) = observed {
             let proven: bool = sqlx::query_scalar(
-                "SELECT coalesce(before_revision = i.revision, false)
+                "SELECT coalesce(before_revision = i.valid_from, false)
                 FROM sync_writes w JOIN catalog_items i USING (source_id, item_key)
                 WHERE w.id = $1 FOR UPDATE OF i",
             )
@@ -339,8 +339,9 @@ WHERE
             sqlx::query(
                 r#"
 UPDATE sync_writes w SET
+    after_revision = i.valid_from,
     outcome = CASE
-        WHEN $2 AND w.before_revision <> i.revision THEN 'changed'
+        WHEN $2 AND w.before_revision <> i.valid_from THEN 'changed'
         WHEN w.status = 'uncertain' THEN 'unknown'
         WHEN $3 THEN 'observed'
         ELSE 'unchanged'

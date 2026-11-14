@@ -49,6 +49,42 @@ pub(super) struct SetIdentifierSettings {
 
 #[derive(Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
+pub(super) struct CheckpointQuery {
+    #[doc = "ID of the last checkpoint on the previous page."]
+    cursor: Option<Uuid>,
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(super) struct VersionQuery {
+    #[doc = "Original item key. Omit to search retained titles."]
+    key: Option<String>,
+    #[doc = "Return versions older than this revision."]
+    before: Option<i64>,
+    #[doc = "Text in the last tracked title."]
+    search: Option<String>,
+    #[doc = "Last item key on the previous page."]
+    after: Option<String>,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(
+    description = "A retained item observation with the provider version at capture. A retired observation does not prove that an entry was removed."
+)]
+pub(super) struct ItemVersion {
+    revision: i64,
+    valid_until: Option<i64>,
+    observed_at: i64,
+    provider_version: Option<String>,
+    write_id: Option<Uuid>,
+    scan_id: Option<Uuid>,
+    retired: bool,
+    item: Item,
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub(super) struct EventQuery {
     #[doc = "Use `nextCursor` from the previous page to read older events."]
     before: Option<Uuid>,
@@ -66,6 +102,8 @@ pub(super) struct SetLock {
 
 pub(super) fn router() -> Router<HttpState> {
     Router::new()
+        .route("/api/v1/sources/{source_id}/checkpoints", get(checkpoints))
+        .route("/api/v1/sources/{source_id}/versions", get(versions))
         .route("/api/v1/sources/{source_id}/items", get(get_catalog))
         .route(
             "/api/v1/sources/{source_id}/items/{key}/edits",
@@ -639,4 +677,91 @@ fn decode_hex_namespace(value: &str, path: &str) -> Result<String, HttpError> {
             "key namespace must be hexadecimal UTF-8",
         )
     })
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/sources/{source_id}/checkpoints",
+    tag = "catalog",
+    summary = "List library checkpoints",
+    description = "Returns up to 25 checkpoints, newest first. Pass the last ID as cursor to continue.",
+    params(
+        ("source_id" = Uuid, Path, description = "Library ID."),
+        CheckpointQuery
+    ),
+    responses(
+        (status = 200, description = "Saved checkpoints.", body = [crate::storage::catalog::Checkpoint]),
+        (status = 400, description = "Invalid library ID or cursor.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn checkpoints(
+    State(state): State<HttpState>,
+    Extension(user): Extension<User>,
+    ApiPath(source): ApiPath<Uuid>,
+    ApiQuery(query): ApiQuery<CheckpointQuery>,
+) -> Result<Json<Vec<crate::storage::catalog::Checkpoint>>, HttpError> {
+    Ok(Json(
+        state
+            .application
+            .catalog
+            .store
+            .checkpoints(user.id, source, query.cursor, 25)
+            .await
+            .map_err(crate::error::ApplicationError::from)?,
+    ))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/sources/{source_id}/versions",
+    tag = "catalog",
+    summary = "List item versions or retained entries",
+    description = "Returns up to 25 versions before a revision. Omit the key to search removed entries or all retained titles in an unavailable library. Pass the last key as after.",
+    params(
+        ("source_id" = Uuid, Path, description = "Library ID."),
+        VersionQuery
+    ),
+    responses(
+        (status = 200, description = "Saved item states.", body = [ItemVersion]),
+        (status = 400, description = "Invalid library ID or cursor.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn versions(
+    State(state): State<HttpState>,
+    Extension(user): Extension<User>,
+    ApiPath(source): ApiPath<Uuid>,
+    ApiQuery(query): ApiQuery<VersionQuery>,
+) -> Result<Json<Vec<ItemVersion>>, HttpError> {
+    let store = &state.application.catalog.store;
+    let rows = match query.key {
+        Some(key) => {
+            store
+                .versions(user.id, source, &key, query.before, 25)
+                .await
+        }
+        None => {
+            store
+                .retained_entries(
+                    user.id,
+                    source,
+                    query.search.as_deref().unwrap_or_default(),
+                    query.after.as_deref().unwrap_or_default(),
+                    25,
+                )
+                .await
+        }
+    }
+    .map_err(crate::error::ApplicationError::from)?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|v| ItemVersion {
+                revision: v.valid_from,
+                valid_until: v.valid_until,
+                observed_at: v.observed_at,
+                provider_version: v.provider_version,
+                write_id: v.write_id,
+                scan_id: v.scan_id,
+                retired: v.retired,
+                item: v.document.into(),
+            })
+            .collect(),
+    ))
 }

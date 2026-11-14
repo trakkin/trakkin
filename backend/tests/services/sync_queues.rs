@@ -1,5 +1,6 @@
 #![cfg(feature = "embedded-database")]
 
+mod checkpoints;
 mod episodes;
 #[path = "../support/mappings.rs"]
 mod mappings;
@@ -946,7 +947,7 @@ async fn unchanged_scans_refresh_only_sightings_and_reject_replayed_pages() {
     let sighting = async || {
         sqlx::query_as::<_, (i64, Option<Uuid>, time::OffsetDateTime)>(
             r#"
-SELECT item.revision, seen.scan_id, seen.observed_at
+SELECT item.valid_from, seen.scan_id, seen.observed_at
 FROM catalog_items item
 JOIN catalog_sightings seen USING (source_id, item_key)
 WHERE
@@ -958,7 +959,7 @@ WHERE
         .await
         .unwrap()
     };
-    let (revision, previous_scan, observed_at) = sighting().await;
+    let (valid_from, previous_scan, observed_at) = sighting().await;
     store.queue(OWNER_ID, DESTINATION).await.unwrap();
     let scan = store.claim().await.unwrap().unwrap();
     let item = store
@@ -975,7 +976,7 @@ WHERE
         .await
         .unwrap();
     let current = sighting().await;
-    assert_eq!(current.0, revision);
+    assert_eq!(current.0, valid_from);
     assert_ne!(current.1, previous_scan);
     assert_eq!(current.1, Some(scan.id));
     assert!(current.2 > observed_at);

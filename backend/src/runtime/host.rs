@@ -391,6 +391,23 @@ WHERE finished_at IS NULL",
             }
         });
         workers.spawn(catalog.clone().run_watches(shutdown_receiver.clone()));
+        let history = catalog.store.clone();
+        let preferences = application.instance.preferences.subscribe();
+        let mut shutdown = shutdown_receiver.clone();
+        workers.spawn(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(3600));
+            loop {
+                tokio::select! {
+                    _ = shutdown.changed() => break,
+                    _ = interval.tick() => {
+                        let days = preferences.borrow().recovery_days;
+                        if let Err(error) = history.prune_history(days).await {
+                            tracing::error!(%error, "catalog history cleanup failed");
+                        }
+                    }
+                }
+            }
+        });
         let scans = catalog.store.clone();
         let shutdown = shutdown_receiver.clone();
         workers.spawn(async move {

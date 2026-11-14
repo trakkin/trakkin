@@ -21,6 +21,7 @@ pub(super) struct Changes {
 }
 
 pub(super) struct Observation<'a> {
+    pub artifact: Uuid,
     pub scan: Option<ScanStamp>,
     pub activity: bool,
     pub write: Option<ConfirmedWrite<'a>>,
@@ -58,7 +59,7 @@ struct Document<'a> {
     item_references: Vec<&'a str>,
     address_roots: BTreeSet<String>,
     tracked: bool,
-    changed: bool,
+    version_changed: bool,
 }
 
 #[derive(Serialize)]
@@ -91,6 +92,7 @@ pub(crate) async fn record_observation(
 ) -> Result<(), Error> {
     let user_id = check_target(tx, target).await?;
     let observation = Observation {
+        artifact: target.deployment.artifact_id,
         scan: None,
         activity: change.is_none(),
         write: change.map(|(id, fields)| ConfirmedWrite { id, fields }),
@@ -210,7 +212,7 @@ WHERE source_id = $1 AND item_key = any($2)
             item_references: item.references().collect(),
             address_roots: item.address_roots(),
             tracked,
-            changed: state_changed || addresses_changed,
+            version_changed: state_changed || addresses_changed,
         });
     }
     let now: OffsetDateTime = sqlx::query_scalar("SELECT clock_timestamp()")
@@ -227,7 +229,7 @@ WHERE source_id = $1 AND item_key = any($2)
 INSERT INTO catalog_items (
     source_id, item_key, parent_key, sort_order, title, item_references,
     document, tracked, address_roots,
-    revision
+    valid_from, version_artifact, version_scan, version_write
 )
 SELECT
     $1 AS source_id, entry.item_key, entry.parent_key, entry.sort_order,
@@ -235,7 +237,8 @@ SELECT
     entry.document,
     entry.tracked,
     entry.address_roots,
-    CASE WHEN entry.changed THEN $3 ELSE 0 END AS revision
+    CASE WHEN entry.version_changed THEN $3 ELSE 0 END AS valid_from,
+    $4 AS version_artifact, $5 AS version_scan, $6 AS version_write
 FROM
     jsonb_to_recordset($2)
         AS entry (
@@ -244,20 +247,43 @@ FROM
             sort_order bigint[],
             item_references text[],
             address_roots text[],
-            tracked boolean, changed boolean
+            tracked boolean, version_changed boolean
         )
 ON CONFLICT (source_id, item_key) DO UPDATE SET
     parent_key = excluded.parent_key, sort_order = excluded.sort_order,
     title = excluded.title, item_references = excluded.item_references,
     document = excluded.document, tracked = excluded.tracked,
     address_roots = excluded.address_roots,
-    revision = greatest(catalog_items.revision, excluded.revision),
+    valid_from = greatest(catalog_items.valid_from, excluded.valid_from),
+    version_at = CASE
+        WHEN excluded.valid_from > catalog_items.valid_from
+            THEN excluded.version_at
+        ELSE catalog_items.version_at
+    END,
+    version_artifact = CASE
+        WHEN excluded.valid_from > catalog_items.valid_from
+            THEN excluded.version_artifact
+        ELSE catalog_items.version_artifact
+    END,
+    version_write = CASE
+        WHEN excluded.valid_from > catalog_items.valid_from
+            THEN excluded.version_write
+        ELSE catalog_items.version_write
+    END,
+    version_scan = CASE
+        WHEN excluded.valid_from > catalog_items.valid_from
+            THEN excluded.version_scan
+        ELSE catalog_items.version_scan
+    END,
     removed_at = NULL
 "#,
         )
         .bind(source)
         .bind(Json(&updated))
         .bind(revision)
+        .bind(observation.artifact)
+        .bind(scan)
+        .bind(observation.write.as_ref().map(|w| w.id))
         .execute(&mut *tx)
         .await?;
     }

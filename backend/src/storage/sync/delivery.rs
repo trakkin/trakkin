@@ -250,7 +250,7 @@ SET
     status = 'dispatching',
     attempts = w.attempts + 1,
     before_revision = (
-        SELECT revision FROM catalog_items i
+        SELECT valid_from FROM catalog_items i
         WHERE i.source_id = w.source_id AND i.item_key = w.item_key
     ),
     dispatch_catalog = d.catalog
@@ -324,6 +324,18 @@ WHERE id = $1
                 dispatch.attempts.remove(&event.write);
                 dispatch.previously_reserved.insert(event.write);
             }
+        }
+        if !dispatch.attempts.is_empty() {
+            sqlx::query(
+                "SELECT checkpoint_catalog(s.id, d.artifact_id, NULL, $2)
+FROM sources s JOIN connections c ON c.id = s.connection_id
+JOIN provider_deployments d ON d.provider_id = c.provider_id
+WHERE s.id = $1",
+            )
+            .bind(delivery.source_id)
+            .bind(delivery.run_id)
+            .fetch_one(&mut *tx)
+            .await?;
         }
         tx.commit().await?;
         Ok(dispatch)

@@ -155,6 +155,8 @@ use crate::{
         sync::finding_items,
         sync::resolve_attempt,
         sync::review,
+        sources::checkpoints,
+        sources::versions,
         sync::cancel,
         activity::list_activity,
         activity::get_activity,

@@ -1,0 +1,153 @@
+use super::*;
+
+#[tokio::test]
+async fn shared_history_survives_retirement() {
+    let h = Harness::scanned().await;
+    let catalog = &h.service.catalog.store;
+    let checkpoint = catalog
+        .checkpoints(OWNER_ID, DESTINATION, None, 25)
+        .await
+        .unwrap()
+        .remove(0);
+    assert!(checkpoint.complete);
+    assert!(
+        catalog
+            .checkpoints(Uuid::nil(), DESTINATION, None, 25)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    h.scan().await;
+    assert_eq!(
+        catalog
+            .versions(OWNER_ID, DESTINATION, "10", None, 25)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    let target = catalog.target(DESTINATION).await.unwrap();
+    for progress in [3, 0] {
+        catalog
+            .record(&target, &item("10", progress))
+            .await
+            .unwrap();
+    }
+    let versions = catalog
+        .versions(OWNER_ID, DESTINATION, "10", None, 25)
+        .await
+        .unwrap();
+    assert_eq!(versions.len(), 3);
+    assert_eq!(versions[1].valid_until, Some(versions[0].valid_from));
+    catalog.retire(&target, "10").await.unwrap();
+    let removed = catalog
+        .retained_entries(OWNER_ID, DESTINATION, "anime 10", "", 10)
+        .await
+        .unwrap();
+    assert_eq!(removed.len(), 1);
+    assert_eq!(removed[0].document.key, "10");
+    sqlx::query("UPDATE sources SET availability = 'removed' WHERE id = $1")
+        .bind(DESTINATION)
+        .execute(&h.database.pool())
+        .await
+        .unwrap();
+    let retained = catalog
+        .retained_entries(OWNER_ID, DESTINATION, "", "", 10)
+        .await
+        .unwrap();
+    assert_eq!(retained.len(), 4);
+    assert!(
+        catalog
+            .versions(Uuid::nil(), DESTINATION, "10", None, 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    catalog.prune_history(30).await.unwrap();
+    h.database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn activation_and_rollback_preserve_the_outgoing_versions_until_retention_expires() {
+    let h = Harness::scanned().await;
+    let pool = h.database.pool();
+    let store = &h.service.catalog.store;
+    let original = store
+        .target(DESTINATION)
+        .await
+        .unwrap()
+        .deployment
+        .artifact_id;
+    let next = Uuid::new_v4();
+    sqlx::query(
+        r#"
+INSERT INTO provider_installations (
+    artifact_id,
+    provider_id,
+    source_id,
+    version,
+    index_digest,
+    binary_digest,
+    metadata
+)
+SELECT
+    $1 AS artifact_id, provider_id, source_id, '2.0.0' AS version,
+    index_digest, binary_digest, metadata
+FROM provider_installations WHERE artifact_id = $2
+"#,
+    )
+    .bind(next)
+    .bind(original)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let activate = |id| {
+        sqlx::query(
+            "UPDATE provider_deployments
+             SET artifact_id = $1, generation = generation + 1
+             WHERE provider_id = 'fixture'",
+        )
+        .bind(id)
+    };
+    let checkpoints = || store.checkpoints(OWNER_ID, DESTINATION, None, 25);
+    let versions = || store.versions(OWNER_ID, DESTINATION, "10", None, 25);
+    let mut tx = pool.begin().await.unwrap();
+    activate(next).execute(&mut *tx).await.unwrap();
+    tx.rollback().await.unwrap();
+    assert_eq!(checkpoints().await.unwrap().len(), 1);
+    activate(next).execute(&pool).await.unwrap();
+    let saved = checkpoints().await.unwrap();
+    assert_eq!(saved.len(), 2);
+    assert!(saved[0].complete);
+    assert_eq!(saved[0].provider_version.as_deref(), Some("0.0.0"));
+    let target = store.target(DESTINATION).await.unwrap();
+    store.record(&target, &item("10", 3)).await.unwrap();
+    activate(original).execute(&pool).await.unwrap();
+    assert_eq!(
+        checkpoints().await.unwrap()[0].provider_version.as_deref(),
+        Some("2.0.0")
+    );
+    sqlx::query(
+        "UPDATE catalog_item_versions
+         SET superseded_at = current_timestamp - INTERVAL '40 days'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    store.prune_history(30).await.unwrap();
+    let history = versions().await.unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[1].provider_version.as_deref(), Some("0.0.0"));
+    assert_eq!(history[1].document.state, item("10", 0).state);
+    sqlx::query(
+        "UPDATE catalog_checkpoints
+         SET captured_at = current_timestamp - INTERVAL '40 days'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    store.prune_history(30).await.unwrap();
+    assert!(checkpoints().await.unwrap().is_empty());
+    assert_eq!(versions().await.unwrap().len(), 1);
+    h.database.shutdown().await.unwrap();
+}
