@@ -1,9 +1,13 @@
+mod online;
+
+pub(crate) use online::{BackupRun, destination, run};
+
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::{
     collections::BTreeSet,
     fs::{self, File, OpenOptions},
-    io::{self, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     path::{Component, Path, PathBuf},
 };
 
@@ -11,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+pub(crate) const LAST_BACKUP: &str = ".last-backup";
 const MANIFEST_PATH: &str = "backup.json";
 const MAX_MANIFEST_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_ENTRIES: usize = 100_000;
@@ -94,8 +99,20 @@ pub fn create(directory: &Path, destination: &Path) -> Result<(), BackupError> {
             "backup output must be outside the data directory",
         ));
     }
+    let recipient = std::env::var("TRAKKIN_APP_BACKUP_RECIPIENT").unwrap_or_default();
+    publish(&directory, destination, &recipient)?;
+    if let Err(error) = record_backup(&directory) {
+        tracing::warn!(%error, "Could not record the last successful backup time");
+    }
+    Ok(())
+}
+
+fn publish(directory: &Path, destination: &Path, recipient: &str) -> Result<(), BackupError> {
+    let parent = destination
+        .parent()
+        .ok_or(BackupError::Invalid("missing destination directory"))?;
     let mut entries = Vec::new();
-    collect(&directory, Path::new(""), &mut entries, &mut 0)?;
+    collect(directory, Path::new(""), &mut entries, &mut 0)?;
     let manifest = Manifest {
         schema: "trakkin.backup/v1".into(),
         architecture: std::env::consts::ARCH.into(),
@@ -108,8 +125,20 @@ pub fn create(directory: &Path, destination: &Path) -> Result<(), BackupError> {
     if bytes.len() as u64 > MAX_MANIFEST_BYTES {
         return Err(BackupError::Invalid("backup manifest is too large"));
     }
-    let mut temporary = tempfile::NamedTempFile::new_in(&parent)?;
-    write_archive(&directory, &manifest, &bytes, temporary.as_file_mut())?;
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    if recipient.is_empty() {
+        write_archive(directory, &manifest, &bytes, temporary.as_file_mut())?;
+    } else {
+        let key = recipient
+            .parse::<age::x25519::Recipient>()
+            .map_err(|_| BackupError::Invalid("invalid age recipient"))?;
+        let encryptor =
+            age::Encryptor::with_recipients(std::iter::once(&key as &dyn age::Recipient))
+                .map_err(|_| BackupError::Invalid("could not set up encryption"))?;
+        let mut writer = encryptor.wrap_output(temporary.as_file_mut())?;
+        write_archive(directory, &manifest, &bytes, &mut writer)?;
+        writer.finish()?;
+    }
     temporary.as_file_mut().sync_all()?;
     temporary
         .persist_noclobber(destination)
@@ -169,6 +198,19 @@ fn write_archive(
     Ok(())
 }
 
+fn record_backup(directory: &Path) -> io::Result<()> {
+    let mut stamp = tempfile::NamedTempFile::new_in(directory)?;
+    write!(
+        stamp,
+        "{}",
+        time::OffsetDateTime::now_utc().unix_timestamp()
+    )?;
+    stamp
+        .persist(directory.join(LAST_BACKUP))
+        .map_err(|error| error.error)?;
+    Ok(())
+}
+
 pub fn restore(archive_path: &Path, destination: &Path) -> Result<(), BackupError> {
     let parent = destination
         .parent()
@@ -183,7 +225,26 @@ pub fn restore(archive_path: &Path, destination: &Path) -> Result<(), BackupErro
     {
         return Err(BackupError::Invalid("archive is too large"));
     }
-    let mut archive = tar::Archive::new(BufReader::new(archive_file));
+    let mut input = BufReader::new(archive_file);
+    let reader: Box<dyn Read> = if input.fill_buf()?.starts_with(b"age-encryption.org/") {
+        let identity = std::env::var_os("TRAKKIN_APP_BACKUP_IDENTITY").ok_or(
+            BackupError::Invalid("set TRAKKIN_APP_BACKUP_IDENTITY to the age private key file"),
+        )?;
+        let identity = fs::read_to_string(identity)?
+            .lines()
+            .find_map(|line| line.trim().parse::<age::x25519::Identity>().ok())
+            .ok_or(BackupError::Invalid("missing age identity"))?;
+        let decryptor = age::Decryptor::new(input)
+            .map_err(|_| BackupError::Invalid("invalid encrypted backup"))?;
+        Box::new(
+            decryptor
+                .decrypt(std::iter::once(&identity as &dyn age::Identity))
+                .map_err(|_| BackupError::Invalid("cannot decrypt this backup"))?,
+        )
+    } else {
+        Box::new(input)
+    };
+    let mut archive = tar::Archive::new(reader);
     archive.set_ignore_zeros(true);
     let mut contents = archive.entries()?;
     let mut manifest_entry = contents
@@ -342,8 +403,12 @@ fn collect(
 }
 
 fn excluded(path: &Path) -> bool {
+    if path.starts_with(".backup-staging") {
+        return true;
+    }
     [
         ".backup.lock",
+        LAST_BACKUP,
         RESTORE_MARKER,
         "mapping-repositories",
         "postgres/runtime",
@@ -540,7 +605,10 @@ mod tests {
         )
         .unwrap();
         let archive = output.path().join("backup.tar");
+        fs::write(source.path().join(LAST_BACKUP), "0").unwrap();
         create(source.path(), &archive).unwrap();
+        let recorded = fs::read_to_string(source.path().join(LAST_BACKUP)).unwrap();
+        assert!(recorded.parse::<i64>().unwrap() > 0);
         let restored = output.path().join("restored");
         restore(&archive, &restored).unwrap();
         assert_eq!(fs::read(restored.join("master.key")).unwrap(), [7; 32]);
@@ -549,6 +617,7 @@ mod tests {
             b"retained-proof"
         );
         assert!(!restored.join("mapping-repositories").exists());
+        assert!(!restored.join(LAST_BACKUP).exists());
         assert!(
             restored
                 .join("postgres/data/pg_wal/archive_status")

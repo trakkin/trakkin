@@ -65,6 +65,7 @@ path = "tests/adapters/transfer.rs"
 required-features = ["embedded-database"]
 
 [dependencies]
+age = { version = "0.12.1", default-features = false }
 argon2 = "0.6.0"
 axum = "0.8.9"
 chacha20poly1305 = "0.11.0"

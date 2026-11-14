@@ -923,3 +923,66 @@ async fn request(
     };
     (status, body)
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn encrypted_online_backups_verify_and_restore() {
+    use age::secrecy::ExposeSecret;
+
+    let directory = tempdir().unwrap();
+    let output = tempdir().unwrap();
+    let address = available_address();
+    let key = age::x25519::Identity::generate();
+    let keyfile = output.path().join("identity");
+    std::fs::write(&keyfile, key.to_string().expose_secret()).unwrap();
+    let host = host_command(directory.path(), &address)
+        .env("TRAKKIN_APP_BACKUP_DESTINATION", output.path())
+        .env("TRAKKIN_APP_BACKUP_RECIPIENT", key.to_public().to_string())
+        .spawn()
+        .unwrap();
+    wait_until_listening(&address).await;
+    let path = "/api/v1/admin/backups";
+    assert_eq!(request(&address, "POST", path, None).await.0, 202);
+    let latest = tokio::time::timeout(std::time::Duration::from_secs(90), async {
+        loop {
+            let (_, runs) = request(&address, "GET", path, None).await;
+            if runs[0]["finishedAt"].is_number() {
+                break runs[0].clone();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(latest["error"].is_null(), "{latest}");
+    assert_eq!(latest["encrypted"], true);
+    let archive = output.path().join(format!(
+        "trakkin-{}.tar.age",
+        latest["id"].as_str().unwrap()
+    ));
+    assert_eq!(
+        std::fs::metadata(&archive).unwrap().len(),
+        latest["sizeBytes"].as_u64().unwrap()
+    );
+    let restored = output.path().join("restored");
+    let result = host_command(directory.path(), &address)
+        .arg("restore-backup")
+        .arg(&archive)
+        .arg(&restored)
+        .env("TRAKKIN_APP_BACKUP_IDENTITY", &keyfile)
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    stop_host(host).await;
+    let next = available_address();
+    let host = host_command(&restored, &next).spawn().unwrap();
+    wait_until_listening(&next).await;
+    assert_eq!(request(&next, "GET", "/api/v1/users", None).await.0, 200);
+    assert_eq!(request(&next, "GET", path, None).await.1, json!([]));
+    stop_host(host).await;
+}

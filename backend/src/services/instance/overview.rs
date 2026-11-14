@@ -5,17 +5,22 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 
 use super::{DEFAULT_BIND, InstanceService, Network, VERSION};
+use crate::runtime::backup::LAST_BACKUP;
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-#[schema(description = "Server health and storage in bytes.")]
+#[schema(
+    description = "Server health, storage in bytes and the last local backup time in Unix seconds."
+)]
 pub(crate) struct Overview {
     version: &'static str,
     uptime_seconds: i64,
     embedded: bool,
+    backups_available: bool,
     database_bytes: Option<i64>,
     available_bytes: Option<u64>,
     total_bytes: Option<u64>,
+    last_backup: Option<i64>,
     pending_restart: bool,
     workers: usize,
     running_workers: usize,
@@ -26,10 +31,19 @@ struct Maintenance {
     #[sqlx(flatten)]
     network: Network,
     database_bytes: Option<i64>,
+    last_backup: Option<OffsetDateTime>,
 }
 
 impl InstanceService {
     pub(crate) async fn overview(&self, directory: &Path) -> Overview {
+        let last_backup = if self.embedded {
+            tokio::fs::read_to_string(directory.join(LAST_BACKUP))
+                .await
+                .ok()
+                .and_then(|value| value.parse().ok())
+        } else {
+            None
+        };
         #[cfg(unix)]
         let storage = {
             let directory = directory.to_path_buf();
@@ -50,7 +64,12 @@ impl InstanceService {
             "SELECT
     public_url,
     bind_address,
-    pg_database_size(current_database()) AS database_bytes
+    pg_database_size(current_database()) AS database_bytes,
+    (
+        SELECT max(finished_at)
+        FROM instance_backups
+        WHERE size_bytes IS NOT NULL
+    ) AS last_backup
 FROM instance_settings WHERE singleton",
         )
         .fetch_one(&self.pool);
@@ -73,9 +92,11 @@ FROM instance_settings WHERE singleton",
             version: VERSION,
             uptime_seconds: (now - self.started_at).whole_seconds().max(0),
             embedded: self.embedded,
+            backups_available: self.backups_available,
             database_bytes: status.database_bytes,
             available_bytes: storage.map(|(available, _)| available),
             total_bytes: storage.map(|(_, total)| total),
+            last_backup: last_backup.max(status.last_backup.map(|v| v.unix_timestamp())),
             pending_restart,
             workers: self.workers.len(),
             running_workers: self

@@ -80,6 +80,7 @@ export const configuration: InstanceSettings = {
   publicUrlRequired: false,
   authManaged: false,
   embedded: true,
+  backupsAvailable: true,
   options: Object.entries({
     PASSWORD_ENABLED: "true",
     OIDC_ALLOW_REGISTRATION: "true",
@@ -103,7 +104,7 @@ export async function fallback(route: Route) {
   if (url.pathname === "/api/v1/settings/instance") return json(route, configuration);
   if (url.pathname === "/api/v1/settings/sign-in")
     return json(route, { ownerLinked: false, hasPassword: true, managed: false, hasSecret: false });
-  if (url.pathname === "/api/v1/admin/audit") return json(route, []);
+  if (url.pathname === "/api/v1/admin/backups" || url.pathname === "/api/v1/admin/audit") return json(route, []);
   if (url.pathname === "/api/v1/auth/session")
     return json(route, {
       user: administrator,

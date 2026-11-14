@@ -74,7 +74,14 @@ fn package_runtime(archive: &[u8], output: impl std::io::Write) -> std::io::Resu
             && !entry.header().entry_type().is_dir()
             && !matches!(
                 relative.file_stem().and_then(|name| name.to_str()),
-                Some("postgres" | "initdb" | "pg_ctl")
+                Some(
+                    "postgres"
+                        | "initdb"
+                        | "pg_ctl"
+                        | "pg_basebackup"
+                        | "pg_verifybackup"
+                        | "pg_waldump"
+                )
             )
         {
             continue;

@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, env};
+use std::{collections::BTreeMap, env, path::Path};
 
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool, types::Json};
@@ -16,6 +16,8 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("OIDC_ALLOW_REGISTRATION", "true"),
     ("SESSION_LIFETIME", "24h"),
     ("IDLE_TIMEOUT", "never"),
+    ("BACKUP_DESTINATION", ""),
+    ("BACKUP_RECIPIENT", ""),
 ];
 
 type Values = BTreeMap<String, String>;
@@ -51,12 +53,19 @@ pub(crate) struct SettingChange {
     value: Option<String>,
 }
 
+#[derive(Clone, PartialEq)]
+pub(crate) struct BackupOptions {
+    pub destination: String,
+    pub recipient: String,
+}
+
 #[derive(Clone)]
 pub(crate) struct Preferences {
     pub password_enabled: bool,
     pub allow_registration: bool,
     pub lifetime: Option<i64>,
     pub idle: Option<i64>,
+    pub backup: BackupOptions,
     pub settings: Vec<Setting>,
 }
 
@@ -122,11 +131,26 @@ impl Preferences {
                 ))
             })
         };
+        let backup = BackupOptions {
+            destination: values["BACKUP_DESTINATION"].clone(),
+            recipient: values["BACKUP_RECIPIENT"].clone(),
+        };
+        if !backup.destination.is_empty() && !Path::new(&backup.destination).is_absolute() {
+            return Err(invalid(
+                "Use an absolute backup directory outside the data directory",
+            ));
+        }
+        if !backup.recipient.is_empty() && backup.recipient.parse::<age::x25519::Recipient>().is_err() {
+            return Err(invalid(
+                "Enter an age public recipient starting with age1",
+            ));
+        }
         Ok(Self {
             password_enabled: boolean("PASSWORD_ENABLED")?,
             allow_registration: boolean("OIDC_ALLOW_REGISTRATION")?,
             lifetime: timeout("SESSION_LIFETIME")?,
             idle: timeout("IDLE_TIMEOUT")?,
+            backup,
             settings,
         })
     }
@@ -139,6 +163,7 @@ impl InstanceService {
         actor: &str,
         auth: &AuthService,
         changes: Vec<SettingChange>,
+        directory: &Path,
     ) -> Result<Preferences, ApplicationError> {
         let Json(mut saved): Json<Values> =
             sqlx::query_scalar("SELECT options FROM instance_settings WHERE singleton")
@@ -156,6 +181,9 @@ impl InstanceService {
                 .ok_or_else(|| invalid("Unknown configuration field"))?;
             if setting.source == SettingSource::Environment {
                 return Err(managed(name));
+            }
+            if name.starts_with("TRAKKIN_APP_BACKUP_") && !self.backups_available {
+                return Err(invalid("This instance requires externally managed backups"));
             }
             auth_changed |= matches!(
                 name.as_str(),
@@ -184,6 +212,11 @@ impl InstanceService {
             return Err(invalid(
                 "Sign in with OpenID Connect before turning off password sign-in.",
             ));
+        }
+        if before.backup.destination != after.backup.destination
+            && !after.backup.destination.is_empty()
+        {
+            crate::runtime::backup::destination(directory, &after.backup.destination).await?;
         }
         for (old, new) in before.settings.iter().zip(&after.settings) {
             if old.value != new.value || old.source != new.source {

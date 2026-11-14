@@ -22,7 +22,6 @@ const DATABASE_USER: &str = "trakkin";
 const POSTGRESQL_BOOTSTRAP_USER: &str = "postgres";
 #[cfg(feature = "embedded-database")]
 const POSTGRESQL_ARCHIVE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/postgresql.tar.gz"));
-#[cfg(feature = "embedded-database")]
 const POSTGRESQL_VERSION: &str = env!("TRAKKIN_APP_POSTGRESQL_VERSION");
 #[cfg(feature = "embedded-database")]
 const ENGINE_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -55,6 +54,10 @@ pub enum DatabaseError {
     Random(#[from] getrandom::Error),
 }
 
+pub(crate) fn postgres_runtime(directory: &Path) -> std::path::PathBuf {
+    directory.join("postgres/runtime").join(POSTGRESQL_VERSION)
+}
+
 impl DatabaseRuntime {
     #[cfg(feature = "embedded-database")]
     pub async fn start(data_directory: &Path) -> Result<Self, DatabaseError> {
@@ -76,7 +79,7 @@ impl DatabaseRuntime {
             );
         })?;
         let runtimes = root.join("runtime");
-        let runtime_directory = runtimes.join(POSTGRESQL_VERSION);
+        let runtime_directory = postgres_runtime(data_directory);
         let data_directory = root.join("data");
         let password_file = root.join("password");
         let pgpass_file = root.join(".pgpass");

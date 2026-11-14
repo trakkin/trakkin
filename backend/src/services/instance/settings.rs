@@ -1,4 +1,7 @@
-use std::net::{Ipv4Addr, SocketAddr};
+use std::{
+    net::{Ipv4Addr, SocketAddr},
+    path::Path,
+};
 
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -14,7 +17,7 @@ use crate::{error::ApplicationError, services::auth::AuthService, storage::audit
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-#[schema(description = "Active and pending settings, their sources.")]
+#[schema(description = "Active and pending settings, their sources and backup capabilities.")]
 pub(crate) struct InstanceSettings {
     active_public_url: Option<String>,
     public_url: Option<String>,
@@ -26,6 +29,7 @@ pub(crate) struct InstanceSettings {
     default_bind_address: String,
     options: Vec<Setting>,
     embedded: bool,
+    backups_available: bool,
     auth_managed: bool,
 }
 
@@ -102,6 +106,7 @@ impl InstanceService {
             default_bind_address: DEFAULT_BIND.to_string(),
             options: self.preferences.borrow().settings.clone(),
             embedded: self.embedded,
+            backups_available: self.backups_available,
             auth_managed: self.auth_managed,
         }
     }
@@ -115,6 +120,7 @@ impl InstanceService {
         actor: &str,
         input: UpdateInstanceSettings,
         auth: &AuthService,
+        directory: &Path,
     ) -> Result<InstanceSettings, ApplicationError> {
         let _guard = self.changes.lock().await;
         let mut tx = self.pool.begin().await.map_err(unavailable)?;
@@ -127,7 +133,9 @@ WHERE singleton FOR UPDATE",
         .map_err(unavailable)?;
         let (field, value, action, variable) = match input {
             UpdateInstanceSettings::Options(changes) => {
-                let preferences = self.change_options(&mut tx, actor, auth, changes).await?;
+                let preferences = self
+                    .change_options(&mut tx, actor, auth, changes, directory)
+                    .await?;
                 tx.commit().await.map_err(unavailable)?;
                 self.preferences.send_replace(preferences);
                 return Ok(self.settings(saved));

@@ -1,6 +1,7 @@
 use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, State},
+    http::StatusCode,
     routing::get,
 };
 
@@ -10,6 +11,7 @@ use crate::{
         state::HttpState,
     },
     models::auth::User,
+    runtime::backup::BackupRun,
     services::instance::{InstanceSettings, Overview, UpdateInstanceSettings},
     storage::audit::{AuditEvent, AuditQuery},
 };
@@ -17,6 +19,10 @@ use crate::{
 pub(super) fn router() -> Router<HttpState> {
     Router::new()
         .route("/api/v1/admin/overview", get(server_overview))
+        .route(
+            "/api/v1/admin/backups",
+            get(list_backups).post(start_backup),
+        )
         .route("/api/v1/admin/audit", get(audit_history))
         .route(
             "/api/v1/settings/instance",
@@ -61,7 +67,12 @@ pub(super) async fn update_instance_settings(
         state
             .application
             .instance
-            .update(&user.name, input, &state.application.auth)
+            .update(
+                &user.name,
+                input,
+                &state.application.auth,
+                &state.data_directory,
+            )
             .await?,
     ))
 }
@@ -98,4 +109,30 @@ pub(super) async fn audit_history(
     ApiQuery(query): ApiQuery<AuditQuery>,
 ) -> Result<Json<Vec<AuditEvent>>, HttpError> {
     Ok(Json(state.application.instance.history(query).await?))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/admin/backups", tag = "settings",
+    summary = "View backup history",
+    description = "Lists the last 100 embedded database backups, including failures.",
+    responses((status = 200, description = "Backup history.", body = [BackupRun]))
+)]
+pub(super) async fn list_backups(
+    State(state): State<HttpState>,
+) -> Result<Json<Vec<BackupRun>>, HttpError> {
+    Ok(Json(state.application.instance.backups().await?))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/admin/backups", tag = "settings",
+    summary = "Back up now",
+    description = "Start an online backup of the managed embedded database and application files.",
+    responses((status = 202, description = "Backup queued."), (status = 400, description = "Backup unavailable or already running.", body = ErrorResponse))
+)]
+pub(super) async fn start_backup(
+    State(state): State<HttpState>,
+    Extension(user): Extension<User>,
+) -> Result<StatusCode, HttpError> {
+    state.application.instance.queue_backup(&user.name).await?;
+    Ok(StatusCode::ACCEPTED)
 }

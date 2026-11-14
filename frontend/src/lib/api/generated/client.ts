@@ -516,6 +516,17 @@ export interface AvailableProviderSnapshot {
   versions: string[];
 }
 
+export interface BackupRun {
+  actor: string;
+  destination: string;
+  encrypted: boolean;
+  error?: string | null;
+  finishedAt?: number | null;
+  id: string;
+  sizeBytes?: number | null;
+  startedAt: number;
+}
+
 export interface CallbackEndpoint {
   path: string;
 }
@@ -910,6 +921,7 @@ export interface InstanceSettings {
   activeBindAddress: string;
   activePublicUrl?: string | null;
   authManaged: boolean;
+  backupsAvailable: boolean;
   bindAddress?: string | null;
   bindAddressManaged: boolean;
   defaultBindAddress: string;
@@ -1127,8 +1139,10 @@ export interface OrderMappingSources {
 
 export interface Overview {
   availableBytes?: number | null;
+  backupsAvailable: boolean;
   databaseBytes?: number | null;
   embedded: boolean;
+  lastBackup?: number | null;
   pendingRestart: boolean;
   runningWorkers: number;
   totalBytes?: number | null;
@@ -1748,6 +1762,28 @@ export const auditHistory = async (
   return generatedFetch<AuditEvent[]>(getAuditHistoryUrl(params), {
     ...options,
     method: "GET",
+  });
+};
+
+export const getListBackupsUrl = () => {
+  return `/api/v1/admin/backups`;
+};
+
+export const listBackups = async (options?: Parameters<typeof generatedFetch>[1]): Promise<BackupRun[]> => {
+  return generatedFetch<BackupRun[]>(getListBackupsUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getStartBackupUrl = () => {
+  return `/api/v1/admin/backups`;
+};
+
+export const startBackup = (options?: Parameters<typeof generatedEmptyFetch>[1]) => {
+  return generatedEmptyFetch<void>(getStartBackupUrl(), {
+    ...options,
+    method: "POST",
   });
 };
 

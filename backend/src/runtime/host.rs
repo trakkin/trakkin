@@ -104,6 +104,7 @@ impl Host {
         sqlx::raw_sql(
             r#"
 DELETE FROM login_sessions;
+DELETE FROM instance_backups;
 UPDATE connections SET status = 'unavailable'
 WHERE status IN ('ready', 'pending');
 UPDATE connection_discoveries
@@ -233,9 +234,20 @@ WHERE status IN ('queued', 'planning', 'previewed', 'awaiting_review', 'applying
         provider_runtime_directory: PathBuf,
         connection_master_key: ConnectionMasterKey,
         auth: AuthConfig,
-        instance: InstanceService,
+        mut instance: InstanceService,
     ) -> Result<HostRuntime, HostError> {
         let pool = self.database.pool();
+        instance.backups_available &= data_directory.join("master.key").is_file();
+        if instance.backups_available {
+            sqlx::query(
+                "UPDATE instance_backups SET
+    finished_at = current_timestamp, error = 'Interrupted by shutdown'
+WHERE finished_at IS NULL",
+            )
+            .execute(&pool)
+            .await
+            .map_err(DatabaseError::from)?;
+        }
         let auth = AuthService::start(
             AuthStore::new(
                 pool.clone(),
@@ -341,6 +353,14 @@ WHERE status IN ('queued', 'planning', 'previewed', 'awaiting_review', 'applying
                 .await;
             }
         });
+        if application.instance.backups_available {
+            workers.spawn(super::backup::run(
+                application.instance.clone(),
+                data_directory,
+                provider_registry,
+                shutdown_receiver.clone(),
+            ));
+        }
         workers.spawn(mapping_updates.run(shutdown_receiver.clone()));
         workers.spawn({
             let sync = sync.clone();

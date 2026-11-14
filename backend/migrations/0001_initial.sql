@@ -22,6 +22,21 @@ CREATE TABLE administration_events (
     new_value TEXT
 );
 
+CREATE TABLE instance_backups (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    started_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
+    finished_at TIMESTAMPTZ,
+    actor TEXT NOT NULL,
+    destination TEXT NOT NULL,
+    recipient TEXT NOT NULL,
+    size_bytes BIGINT,
+    error TEXT
+);
+
+CREATE UNIQUE INDEX instance_backup_active ON instance_backups (
+    (finished_at IS NULL)
+) WHERE finished_at IS NULL;
+
 CREATE TABLE app_users (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 120),

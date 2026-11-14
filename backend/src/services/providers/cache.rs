@@ -311,7 +311,7 @@ WHERE p.provider_id = $1
         Ok(destination)
     }
 
-    pub(super) async fn acquire_lifecycle_lock(
+    pub(crate) async fn acquire_lifecycle_lock(
         &self,
     ) -> Result<ProviderLifecycleLock, std::io::Error> {
         ensure_plain_directory(&self.persistent_root).await?;
