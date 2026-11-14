@@ -43,9 +43,11 @@ use crate::{
     },
 };
 use artifacts::{artifact_matches, remove_path_if_present};
-use sources::{SourceRow, provider_source_revoked};
+use sources::{SourceRow, provider_source_restore_required, provider_source_revoked};
 use support::*;
 
+pub(crate) const RESTORE_REFRESH_REQUIRED: &str =
+    "Refresh this provider source after restoring a backup.";
 const PROVIDER_EXECUTABLE: &str = "provider";
 const DEFAULT_CACHE_MAXIMUM_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const DEFAULT_CACHE_MAXIMUM_ARTIFACTS: u16 = 1024;
@@ -344,6 +346,7 @@ WHERE provider_id = $1
     source.available_providers,
     source.trusted_at,
     source.revoked_at,
+    source.restore_quarantined,
     source.automatic_checks,
     source.check_interval_minutes,
     source.last_checked_at,
@@ -501,8 +504,8 @@ WHERE provider_id = $1
                 "provider source changed during staging",
             )
         })?;
-        let revoked_at: Option<OffsetDateTime> = sqlx::query_scalar(
-            "SELECT revoked_at
+        let (quarantined, revoked_at): (bool, Option<OffsetDateTime>) = sqlx::query_as(
+            "SELECT restore_quarantined, revoked_at
 FROM provider_sources WHERE id = $1 FOR SHARE
 ",
         )
@@ -513,6 +516,9 @@ FROM provider_sources WHERE id = $1 FOR SHARE
         .ok_or_else(provider_source_not_found)?;
         if revoked_at.is_some() {
             return Err(provider_source_revoked());
+        }
+        if quarantined {
+            return Err(provider_source_restore_required());
         }
         self.validate_artifact_metadata(
             provider_id,

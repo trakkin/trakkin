@@ -103,3 +103,111 @@ async fn each_trusted_provider_source_checks_on_its_own_schedule() {
     assert!(manager.refresh_due_source(after(381)).await.unwrap());
     database.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn restored_oci_sources_require_successful_explicit_refresh_before_activation() {
+    let directory = tempfile::tempdir().unwrap();
+    let (database, mut registry) = fixtures::registry(directory.path()).await;
+    let pool = database.pool();
+    sqlx::query("DELETE FROM provider_sources")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let source_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO provider_sources (
+    id, repository_url, trusted_at, restore_quarantined, last_error
+) VALUES ($1, 'https://registry.example/providers', CURRENT_TIMESTAMP, TRUE, $2)
+",
+    )
+    .bind(source_id)
+    .bind(RESTORE_REFRESH_REQUIRED)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let releases = Arc::new(Releases::default());
+    registry.artifact_source = releases.clone();
+    let management = ProbedProviderRegistry::new(registry.clone());
+    let due = OffsetDateTime::now_utc() + time::Duration::days(1);
+    assert!(!management.refresh_due_source(due).await.unwrap());
+    assert_eq!(releases.calls.load(Ordering::SeqCst), 0);
+
+    let metadata = fixtures::metadata(&registry.platform);
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let prepared = PreparedArtifact {
+        artifact_id: Uuid::new_v4(),
+        artifact: PulledProviderArtifact {
+            metadata: serde_json::from_value(metadata.clone()).unwrap(),
+            metadata_value: metadata,
+            binary: b"fixture".to_vec(),
+            index_digest: digest.clone(),
+            manifest_digest: digest.clone(),
+            metadata_digest: digest.clone(),
+            binary_digest: digest,
+        },
+    };
+    let provider_id = format!("{source_id}/dev.trakkin.fixture");
+    let mut transaction = pool.begin().await.unwrap();
+    let blocked = registry
+        .authorize_activation(
+            &mut transaction,
+            source_id,
+            &provider_id,
+            "0.0.0",
+            &prepared,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(blocked.code, ApplicationErrorCode::ProviderConflict);
+    assert_eq!(blocked.message, RESTORE_REFRESH_REQUIRED);
+    transaction.rollback().await.unwrap();
+
+    let command = RefreshProviderSource {
+        source_id,
+        checked_at: OffsetDateTime::now_utc(),
+    };
+    let blocked = management
+        .refresh(command.clone(), false)
+        .await
+        .unwrap_err();
+    assert_eq!(blocked.code, ApplicationErrorCode::ProviderConflict);
+    assert_eq!(registry.claim_due_source(due).await.unwrap(), None);
+    releases.fail.store(true, Ordering::SeqCst);
+    assert!(
+        management
+            .refresh_provider_source(command.clone())
+            .await
+            .is_err()
+    );
+    assert_eq!(registry.claim_due_source(due).await.unwrap(), None);
+    let quarantined: bool = sqlx::query_scalar(
+        "SELECT restore_quarantined FROM provider_sources WHERE id = $1
+",
+    )
+    .bind(source_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(quarantined);
+
+    releases.fail.store(false, Ordering::SeqCst);
+    let recovered = management.refresh_provider_source(command).await.unwrap();
+    assert!(recovered.last_error.is_none());
+    assert_eq!(
+        registry.claim_due_source(due).await.unwrap(),
+        Some(source_id)
+    );
+    let mut transaction = pool.begin().await.unwrap();
+    registry
+        .authorize_activation(
+            &mut transaction,
+            source_id,
+            &provider_id,
+            "0.0.0",
+            &prepared,
+        )
+        .await
+        .unwrap();
+    transaction.rollback().await.unwrap();
+    database.shutdown().await.unwrap();
+}

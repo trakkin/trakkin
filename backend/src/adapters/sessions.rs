@@ -194,6 +194,7 @@ JOIN provider_sources source ON source.id = provider.source_id
 WHERE
     provider.provider_id = $1
     AND source.revoked_at IS NULL
+    AND NOT source.restore_quarantined
 ",
         )
         .bind(provider)
@@ -277,7 +278,7 @@ SELECT EXISTS(
         AND c.status = 'ready'
         AND c.provider_id = $5 AND c.execution_revision = $6
         AND p.artifact_id = $7 AND d.artifact_id = $7 AND d.generation = $8
-        AND origin.revoked_at IS NULL
+        AND origin.revoked_at IS NULL AND NOT origin.restore_quarantined
 )
 "#,
         )

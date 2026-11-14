@@ -154,6 +154,7 @@ pub(crate) struct LibraryRevision {
     pub id: Uuid,
     pub(crate) identity: String,
     pub profile: Option<String>,
+    pub restore_pending: bool,
     pub(crate) addresses: i64,
     pub(crate) observations: i64,
     pub incomplete: bool,
@@ -307,7 +308,9 @@ impl LibraryRevision {
     }
 
     pub fn compatible(&self, other: &Self) -> bool {
-        self.same_catalog(other) && self.incomplete == other.incomplete
+        self.same_catalog(other)
+            && self.restore_pending == other.restore_pending
+            && self.incomplete == other.incomplete
     }
 }
 
@@ -338,7 +341,9 @@ impl ContentEvidence {
     }
 
     pub(crate) fn compatible(&self) -> bool {
-        self.planner_revision == PLANNER_REVISION && !self.basis.is_empty()
+        self.planner_revision == PLANNER_REVISION
+            && !self.basis.is_empty()
+            && self.basis.iter().all(|row| !row.restore_pending)
     }
 }
 

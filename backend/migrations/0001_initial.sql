@@ -79,6 +79,7 @@ CREATE TABLE provider_sources (
     ),
     trusted_at TIMESTAMPTZ NOT NULL,
     revoked_at TIMESTAMPTZ,
+    restore_quarantined BOOLEAN NOT NULL DEFAULT FALSE,
     automatic_checks BOOLEAN NOT NULL DEFAULT TRUE,
     check_interval_minutes INTEGER NOT NULL DEFAULT 360 CHECK (
         check_interval_minutes >= 1
@@ -705,6 +706,7 @@ CREATE TABLE catalog_source_updates (
     source_id UUID PRIMARY KEY REFERENCES sources (id) ON DELETE CASCADE,
     revision BIGINT NOT NULL DEFAULT 0,
     addresses BIGINT NOT NULL DEFAULT 0,
+    restore_pending BOOLEAN NOT NULL DEFAULT FALSE,
     profile JSONB,
     profile_fingerprint TEXT
 );

@@ -1,3 +1,4 @@
+pub mod backup;
 pub mod diagnostics;
 mod entrypoint;
 pub mod host;

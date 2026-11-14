@@ -581,14 +581,20 @@ ORDER BY provider_id, generation
     .await
     .unwrap();
     database.shutdown().await.expect("database shuts down");
+    std::fs::write(directory.path().join("master.key"), [7; 32]).unwrap();
     tokio::fs::remove_dir_all(artifact_directory(&persistent_root, missing_artifact_id))
         .await
         .unwrap();
-    let database = DatabaseRuntime::start(directory.path()).await.unwrap();
+    let output = tempdir().unwrap();
+    let archive = output.path().join("backup.tar");
+    trakkin::runtime::backup::create(directory.path(), &archive).unwrap();
+    let restored = output.path().join("restored");
+    trakkin::runtime::backup::restore(&archive, &restored).unwrap();
+    let database = DatabaseRuntime::start(&restored).await.unwrap();
     let registry = PostgresProviderRegistry::new(
         database.pool(),
-        persistent_root.clone(),
-        directory.path().join("runtime"),
+        restored.join("providers"),
+        restored.join("runtime"),
     );
     registry.reconcile().await.unwrap();
     assert_eq!(
@@ -620,9 +626,9 @@ ORDER BY provider_id, generation
         .await
         .unwrap();
     assert_eq!(valid.artifact_id, valid_artifact_id);
-    assert!(valid.executable.starts_with(directory.path()));
+    assert!(valid.executable.starts_with(&restored));
     assert!(
-        artifact_directory(&persistent_root, retained_artifact_id)
+        artifact_directory(&restored.join("providers"), retained_artifact_id)
             .join("provider")
             .is_file()
     );
@@ -633,7 +639,7 @@ ORDER BY provider_id, generation
             .is_err()
     );
     write_executable(
-        &artifact_directory(&persistent_root, missing_artifact_id).join("provider"),
+        &artifact_directory(&restored.join("providers"), missing_artifact_id).join("provider"),
         b"missing-provider",
     )
     .await;

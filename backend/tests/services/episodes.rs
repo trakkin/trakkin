@@ -1,13 +1,10 @@
 use trakkin::{
-    models::{
-        catalog::RatingScale,
-        mappings::{SaveMapping, SaveMappingSource},
-    },
+    models::{catalog::RatingScale, mappings::SaveMapping},
     services::sync::{Resolver, Selected, Selection},
     storage::mappings::MappingUpdates,
 };
 
-use super::*;
+use super::{mappings::add_git_source, *};
 
 const RULES: &str = "
 a://show :: episode(order=aired, episode=1..12) <=> b://show :: episode(order=aired, episode=1..12)
@@ -147,11 +144,7 @@ impl Gateway for Episodes {
 #[tokio::test]
 async fn partial_episode_creates_survive_restart_without_bypassing_an_id_denial() {
     let dir = tempfile::tempdir().unwrap();
-    let db = DatabaseRuntime::start(dir.path()).await.unwrap();
-    sqlx::query("DELETE FROM mapping_sources WHERE kind = 'git'")
-        .execute(&db.pool())
-        .await
-        .unwrap();
+    let db = mappings::isolated_database(dir.path()).await;
     support::seed(&db.pool()).await;
     let remote = tempfile::tempdir().unwrap();
     let git = GitServer::open(remote.path()).await;
@@ -159,18 +152,7 @@ async fn partial_episode_creates_survive_restart_without_bypassing_an_id_denial(
     let gateway = Arc::new(Episodes::default());
     let service = sync::open(&db, dir.path(), gateway.clone()).await;
     let mappings = &service.preview.mappings;
-    mappings
-        .save_source(SaveMappingSource {
-            expected_fingerprint: mappings.state().await.unwrap().fingerprint,
-            id: None,
-            display_name: "Reviewed corpus".into(),
-            url: git.remote.clone(),
-            branch: "main".into(),
-            interval_minutes: 1,
-            enabled: true,
-        })
-        .await
-        .unwrap();
+    add_git_source(mappings, &git.remote).await;
     MappingUpdates::new(mappings.clone())
         .poll_due(time::OffsetDateTime::now_utc() + time::Duration::SECOND)
         .await

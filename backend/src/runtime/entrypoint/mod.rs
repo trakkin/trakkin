@@ -1,6 +1,7 @@
 mod configuration;
+mod offline;
 
-use std::{future::IntoFuture, io, path::Path, pin::pin, process::ExitCode, time::Duration};
+use std::{env, future::IntoFuture, io, path::Path, pin::pin, process::ExitCode, time::Duration};
 
 use thiserror::Error;
 use time::OffsetDateTime;
@@ -8,6 +9,7 @@ use tokio::{net::TcpListener, sync::oneshot, time::timeout};
 use tracing::{debug, error, info, warn};
 
 use super::{
+    backup::BackupError,
     diagnostics,
     host::{Host, HostError},
 };
@@ -15,11 +17,14 @@ use crate::http;
 #[cfg(not(feature = "embedded-database"))]
 use crate::storage::database::DatabaseError;
 use configuration::{Configuration, ConfigurationError};
+use offline::Command;
 
 const HTTP_SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Error)]
 enum MainError {
+    #[error(transparent)]
+    Backup(#[from] BackupError),
     #[error(transparent)]
     Configuration(#[from] ConfigurationError),
     #[error(transparent)]
@@ -31,7 +36,11 @@ enum MainError {
 }
 
 pub async fn run_from_environment() -> ExitCode {
-    match run().await {
+    let result = match Command::parse(&env::args_os().skip(1).collect::<Vec<_>>()) {
+        Ok(command) => command.execute().await,
+        Err(error) => Err(error.into()),
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             if !matches!(&error, MainError::Host(_) | MainError::Server(_)) {
@@ -42,8 +51,8 @@ pub async fn run_from_environment() -> ExitCode {
     }
 }
 
-async fn run() -> Result<(), MainError> {
-    let configuration = Configuration::load()?;
+async fn run(restore: bool) -> Result<(), MainError> {
+    let configuration = Configuration::load(restore)?;
     diagnostics::initialize().map_err(MainError::Logging)?;
     let database_mode = if configuration.database_url.is_some() {
         "external"
@@ -77,9 +86,20 @@ async fn run_configured(configuration: Configuration) -> Result<(), MainError> {
         Some(database_url) => Host::connect(database_url, started_at).await?,
         None => start_embedded_host(&configuration.data_directory, started_at).await?,
     };
+    if configuration.restore {
+        let restore = host.prepare_restore(&configuration.data_directory).await;
+        let shutdown = host.shutdown().await;
+        restore?;
+        shutdown?;
+        info!(
+            "Restore complete. Restart Trakkin and refresh your provider sources before reconnecting."
+        );
+        return Ok(());
+    }
     let (listener, instance) = match async {
         let mut instance = host
             .instance(
+                &configuration.data_directory,
                 configuration.public_url,
                 configuration.bind_address,
                 &configuration.auth,
@@ -195,6 +215,7 @@ async fn shutdown_signal() {
 impl MainError {
     fn stage(&self) -> &'static str {
         match self {
+            Self::Backup(_) => "backup",
             Self::Configuration(_) => "configuration",
             Self::Host(_) => "host_runtime",
             Self::Logging(_) => "logging",

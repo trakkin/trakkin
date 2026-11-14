@@ -194,6 +194,7 @@ SELECT
     )::text, 'UTF8')), 'hex') AS identity,
     u.addresses,
     u.profile_fingerprint AS profile,
+    u.restore_pending,
     exists(
         SELECT 1 FROM (
             SELECT status FROM catalog_scans

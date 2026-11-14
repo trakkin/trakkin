@@ -97,7 +97,7 @@ pub struct ChangeProviderSourceTrustRequest {
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schema(
-    description = "Automatic release checks for one provider source. Only trusted sources are scheduled."
+    description = "Automatic release checks for one provider source. Only trusted sources outside restore quarantine are scheduled."
 )]
 pub struct ProviderSourceChecks {
     pub enabled: bool,

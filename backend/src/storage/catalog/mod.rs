@@ -570,6 +570,23 @@ WHERE
         } else if !changes.any() && !initialized && terminal.is_some() {
             advance(&mut tx, target.id, false).await?;
         }
+        if terminal == Some(ScanStatus::Complete) {
+            sqlx::query(
+                r#"
+UPDATE catalog_source_updates
+SET restore_pending = FALSE, revision = revision + 1
+WHERE source_id = $1 AND restore_pending AND NOT EXISTS (
+    SELECT 1 FROM sync_writes
+    WHERE
+        source_id = $1 AND attempts > 0 AND acknowledged_at IS NULL
+        AND status IN ('uncertain', 'dispatching', 'reading_back')
+)
+"#,
+            )
+            .bind(target.id)
+            .execute(&mut *tx)
+            .await?;
+        }
         if let Some(status) = terminal {
             sqlx::query(
                 r#"

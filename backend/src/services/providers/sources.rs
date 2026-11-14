@@ -27,6 +27,7 @@ pub(super) struct SourceRow {
     available_providers: Json<Vec<AvailableProviderSnapshot>>,
     trusted_at: OffsetDateTime,
     revoked_at: Option<OffsetDateTime>,
+    restore_quarantined: bool,
     automatic_checks: bool,
     check_interval_minutes: i32,
     last_checked_at: Option<OffsetDateTime>,
@@ -60,6 +61,9 @@ impl SourceRow {
     }
 
     pub(super) fn trusted_snapshot(self) -> Result<ProviderSourceSnapshot, ApplicationError> {
+        if self.restore_quarantined {
+            return Err(provider_source_restore_required());
+        }
         if self.revoked_at.is_some() {
             return Err(provider_source_revoked());
         }
@@ -75,6 +79,13 @@ fn validate_checks(checks: &ProviderSourceChecks) -> Result<(), ApplicationError
         ));
     }
     Ok(())
+}
+
+pub(super) fn provider_source_restore_required() -> ApplicationError {
+    ApplicationError::new(
+        ApplicationErrorCode::ProviderConflict,
+        super::RESTORE_REFRESH_REQUIRED,
+    )
 }
 
 pub(super) fn provider_source_revoked() -> ApplicationError {
@@ -93,7 +104,7 @@ impl PostgresProviderRegistry {
             "WITH due AS (
     SELECT id FROM provider_sources
     WHERE
-        automatic_checks AND revoked_at IS NULL
+        automatic_checks AND revoked_at IS NULL AND NOT restore_quarantined
         AND (
             last_checked_at IS NULL
             OR last_checked_at + make_interval(mins => check_interval_minutes)
@@ -117,7 +128,7 @@ WHERE id = (SELECT id FROM due) RETURNING id",
             "SELECT
     id, repository_url, publisher, available_providers, trusted_at, revoked_at,
     automatic_checks, check_interval_minutes, last_checked_at,
-    last_error
+    last_error, restore_quarantined
 FROM provider_sources
 ",
         )
@@ -142,7 +153,7 @@ FROM provider_sources
             "SELECT
     id, repository_url, publisher, available_providers, trusted_at, revoked_at,
     automatic_checks, check_interval_minutes, last_checked_at,
-    last_error
+    last_error, restore_quarantined
 FROM provider_sources
 WHERE id = $1
 ",
@@ -167,7 +178,7 @@ WHERE id = $1
 RETURNING
     id, repository_url, publisher, available_providers, trusted_at, revoked_at,
     automatic_checks, check_interval_minutes, last_checked_at,
-    last_error
+    last_error, restore_quarantined
 ",
         )
         .bind(command.source_id)
@@ -191,7 +202,7 @@ WHERE id = $1
 RETURNING
     id, repository_url, publisher, available_providers, trusted_at, revoked_at,
     automatic_checks, check_interval_minutes, last_checked_at,
-    last_error",
+    last_error, restore_quarantined",
         )
         .bind(command.source_id)
         .bind(command.checks.enabled)
@@ -221,6 +232,7 @@ RETURNING
     available_providers,
     trusted_at,
     revoked_at,
+    restore_quarantined,
     automatic_checks,
     check_interval_minutes,
     last_checked_at,
@@ -308,10 +320,13 @@ RETURNING id
     pub(super) async fn discover_updates(
         &self,
         command: &RefreshProviderSource,
-        manual: bool,
+        recover_restore: bool,
     ) -> Result<(ProviderSourceSnapshot, Vec<UpdateProvider>), ApplicationError> {
         let source = self.listed_source(command.source_id).await?;
-        if !manual && (source.revoked_at.is_some() || !source.automatic_checks) {
+        if source.restore_quarantined && (!recover_restore || source.revoked_at.is_some()) {
+            return Err(provider_source_restore_required());
+        }
+        if !recover_restore && (source.revoked_at.is_some() || !source.automatic_checks) {
             return Ok((source.snapshot(), Vec::new()));
         }
         let source = source.snapshot();
@@ -338,11 +353,11 @@ WHERE id = $1
             let row = sqlx::query_as::<_, SourceRow>(
                 "UPDATE provider_sources SET
     available_providers = $2, last_checked_at = $3, last_error = NULL
-WHERE id = $1 AND revoked_at IS NOT NULL
+WHERE id = $1 AND revoked_at IS NOT NULL AND NOT restore_quarantined
 RETURNING
     id, repository_url, publisher, available_providers, trusted_at, revoked_at,
     automatic_checks, check_interval_minutes, last_checked_at,
-    last_error
+    last_error, restore_quarantined
 ",
             )
             .bind(command.source_id)
@@ -436,21 +451,23 @@ WHERE provider_id = $1 AND index_digest = $5
                 });
             }
         }
-        let refreshed = sqlx::query(
+        let recovered = sqlx::query(
             "UPDATE provider_sources
 SET
-    available_providers = $2, last_checked_at = $3, last_error = NULL
-WHERE id = $1 AND revoked_at IS NULL
+    available_providers = $2, last_checked_at = $3, last_error = NULL,
+    restore_quarantined = FALSE
+WHERE id = $1 AND (NOT restore_quarantined OR $4) AND revoked_at IS NULL
 ",
         )
         .bind(command.source_id)
         .bind(Json(&available_providers))
         .bind(command.checked_at)
+        .bind(recover_restore)
         .execute(&mut *transaction)
         .await
         .map_err(internal_error)?;
-        if refreshed.rows_affected() != 1 {
-            return Err(provider_source_revoked());
+        if recovered.rows_affected() != 1 {
+            return Err(provider_source_restore_required());
         }
         transaction.commit().await.map_err(internal_error)?;
         Ok((self.source(command.source_id).await?, automatic))

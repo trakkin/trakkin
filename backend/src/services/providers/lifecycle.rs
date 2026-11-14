@@ -2,6 +2,7 @@ use super::*;
 
 #[derive(FromRow)]
 struct CandidateAdmission {
+    restore_quarantined: bool,
     revoked_at: Option<OffsetDateTime>,
     artifact_id: Option<Uuid>,
     generation: Option<i64>,
@@ -415,9 +416,12 @@ LIMIT 1000
     pub(super) async fn refresh(
         &self,
         command: RefreshProviderSource,
-        manual: bool,
+        recover_restore: bool,
     ) -> Result<ProviderSourceSnapshot, ApplicationError> {
-        let (source, updates) = self.registry.discover_updates(&command, manual).await?;
+        let (source, updates) = self
+            .registry
+            .discover_updates(&command, recover_restore)
+            .await?;
         for update in updates {
             self.automatic_update(update).await?;
         }
@@ -484,7 +488,7 @@ WHERE
         let identity = ProviderIdentity::parse(provider_id).map_err(internal_error)?;
         let row: Option<CandidateAdmission> = sqlx::query_as(
             r#"
-SELECT s.revoked_at, p.artifact_id, d.generation
+SELECT s.restore_quarantined, s.revoked_at, p.artifact_id, d.generation
 FROM provider_sources s
 LEFT JOIN providers p ON p.provider_id = $2 AND p.source_id = s.id
 LEFT JOIN
@@ -501,6 +505,9 @@ WHERE s.id = $1
         let admission = row.ok_or_else(provider_source_not_found)?;
         if admission.revoked_at.is_some() {
             return Err(provider_source_revoked());
+        }
+        if admission.restore_quarantined {
+            return Err(provider_source_restore_required());
         }
         if admission.artifact_id != expected.map(|v| v.artifact_id)
             || admission.generation != expected.map(|v| v.generation)

@@ -1,6 +1,9 @@
 #![cfg(feature = "embedded-database")]
 
 mod episodes;
+#[path = "../support/mappings.rs"]
+mod mappings;
+mod recovery;
 mod stale;
 #[path = "../support/catalog.rs"]
 mod support;
@@ -26,16 +29,20 @@ use trakkin::{
         schedule::Schedule,
         sync::{AttemptAction, ReviewDecision},
     },
-    services::sync::{
-        Edit, FindingKind, MembershipRoute, Policy, PolicyDraft, PreviewRequest, ProgressCounting,
-        Resolver, Rules, Selected, Selection, SyncService,
+    services::{
+        catalog::CatalogService,
+        sync::{
+            Edit, FindingKind, MembershipRoute, Policy, PolicyDraft, PreviewRequest,
+            ProgressCounting, Resolver, Rules, Selected, Selection, SyncService,
+        },
     },
     storage::{
         activity::{ActivityStore, TimelineFilter},
-        catalog::ScanStatus,
+        catalog::{CatalogStore, ScanStatus},
         connections::{ConnectionMasterKey, PostgresConnectionRepository},
         database::DatabaseRuntime,
-        sync::{RunStatus, RunTrigger, WriteStatus},
+        mappings::MappingStore,
+        sync::{RunStatus, RunTrigger, SyncStore, WriteStatus},
     },
 };
 use trakkin_fixtures::git::GitServer;

@@ -98,9 +98,19 @@ fn cookie(response: &Response) -> String {
 }
 
 #[tokio::test]
-async fn invalid_settings_never_initialize_storage() {
+async fn invalid_invocations_never_initialize_storage() {
     let directory = tempdir().unwrap();
     let address = available_address();
+    for args in [["unknown", ""], ["restore", "extra"]] {
+        let status = timeout(
+            Duration::from_secs(5),
+            host_command(directory.path(), &address).args(args).status(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(!status.success());
+    }
     for name in ["TRAKKIN_APP_DATABASE_URL", "TRAKKIN_APP_MASTER_KEY"] {
         let status = host_command(directory.path(), &address)
             .env(name, " ")
@@ -116,6 +126,33 @@ async fn invalid_settings_never_initialize_storage() {
         .unwrap();
     assert!(!status.success());
     assert_eq!(directory.path().read_dir().unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn automatic_quarantine_rejects_database_and_key_overrides() {
+    let directory = tempdir().unwrap();
+    let marker = directory
+        .path()
+        .join(trakkin::runtime::backup::RESTORE_MARKER);
+    std::fs::write(&marker, "restore required").unwrap();
+    for (name, value) in [
+        (
+            "TRAKKIN_APP_DATABASE_URL",
+            "postgresql://127.0.0.1:1/other".to_owned(),
+        ),
+        ("TRAKKIN_APP_MASTER_KEY", "aa".repeat(32)),
+    ] {
+        let result = host_command(directory.path(), &available_address())
+            .env(name, value)
+            .stderr(Stdio::piped())
+            .output()
+            .await
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("managed PostgreSQL"));
+        assert!(marker.exists());
+        assert_eq!(directory.path().read_dir().unwrap().count(), 1);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -446,6 +483,207 @@ async fn external_database_survives_host_process_kill_and_recovery() {
     );
     pool.close().await;
     database.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn restore_command_preserves_private_overlays_without_serving() {
+    let directory = tempdir().unwrap();
+    let address = available_address();
+    let child = host_command(directory.path(), &address).spawn().unwrap();
+    wait_until_listening(&address).await;
+    let original_address = address.clone();
+    let state = request(&original_address, "GET", "/api/v1/mappings/state", None).await;
+    let saved = request(
+        &original_address,
+        "POST",
+        "/api/v1/mappings",
+        Some(json!({
+            "expectedFingerprint": state.1["fingerprint"],
+            "record": "example.identities://title/tt0133093 <=> example.registry://movie/603"
+        })),
+    )
+    .await;
+    assert_eq!(saved.0, 200);
+    stop_host(child).await;
+    let reserved = std::net::TcpListener::bind(&*address).unwrap();
+    let status = timeout(
+        Duration::from_secs(60),
+        host_command(directory.path(), &address)
+            .arg("restore")
+            .status(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(status.success());
+    drop(reserved);
+    let child = host_command(directory.path(), &address).spawn().unwrap();
+    wait_until_listening(&address).await;
+    let mappings = request(&address, "GET", "/api/v1/mappings", None).await;
+    assert_eq!(mappings.0, 200);
+    assert_eq!(
+        mappings.1["items"][0]["canonicalStatement"],
+        "example.identities://title/tt0133093 <=> example.registry://movie/603"
+    );
+    stop_host(child).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn offline_backup_restores_instance_data_at_a_new_location() {
+    let directory = tempdir().unwrap();
+    let output = tempdir().unwrap();
+    let address = available_address();
+    let child = host_command(directory.path(), &address).spawn().unwrap();
+    wait_until_listening(&address).await;
+    let original = address.clone();
+    let state = request(&original, "GET", "/api/v1/mappings/state", None).await;
+    let saved = request(
+        &original,
+        "POST",
+        "/api/v1/mappings",
+        Some(json!({
+            "expectedFingerprint": state.1["fingerprint"],
+            "record": "example.identities://title/tt0133093 <=> example.registry://movie/603"
+        })),
+    )
+    .await;
+    assert_eq!(saved.0, 200);
+    let publisher = json!({
+        "method": "keyless",
+        "issuer": "https://token.actions.githubusercontent.com",
+        "identities": ["https://github.com/example/library/.github/workflows/build.yaml@refs/heads/main"]
+    });
+    let listed = request(
+        &original,
+        "POST",
+        "/api/v1/provider-sources",
+        Some(json!({"repositoryUrl": "http://127.0.0.1:9/backup-fixture", "publisher": publisher})),
+    )
+    .await;
+    assert_eq!(listed.0, 201);
+    assert_eq!(listed.1["publisher"], publisher);
+    assert!(listed.1["revokedAt"].is_string());
+    let trust_path = format!(
+        "/api/v1/provider-sources/{}/trust",
+        listed.1["id"].as_str().unwrap()
+    );
+    let trusted = request(
+        &original,
+        "PUT",
+        &trust_path,
+        Some(json!({"trusted": true})),
+    )
+    .await;
+    assert_eq!(trusted.0, 200);
+    assert!(trusted.1["revokedAt"].is_null());
+    let revoked = request(
+        &original,
+        "PUT",
+        &trust_path,
+        Some(json!({"trusted": false})),
+    )
+    .await;
+    assert_eq!(revoked.0, 200);
+    assert!(revoked.1["revokedAt"].is_string());
+    let archive = output.path().join("private-backup.tar");
+    assert!(
+        !host_command(directory.path(), &address)
+            .arg("backup")
+            .arg(&archive)
+            .status()
+            .await
+            .unwrap()
+            .success()
+    );
+    assert!(!archive.exists());
+    stop_host(child).await;
+    assert!(
+        host_command(directory.path(), &address)
+            .arg("backup")
+            .arg(&archive)
+            .status()
+            .await
+            .unwrap()
+            .success()
+    );
+    let restored_directory = output.path().join("restored");
+    assert!(
+        host_command(directory.path(), &address)
+            .arg("restore-backup")
+            .arg(&archive)
+            .arg(&restored_directory)
+            .status()
+            .await
+            .unwrap()
+            .success()
+    );
+    assert!(
+        restored_directory
+            .join(trakkin::runtime::backup::RESTORE_MARKER)
+            .exists()
+    );
+    let restored_address = available_address();
+    let child = host_command(&restored_directory, &restored_address)
+        .spawn()
+        .unwrap();
+    wait_until_listening(&restored_address).await;
+    let mappings = request(&restored_address, "GET", "/api/v1/mappings", None).await;
+    assert_eq!(mappings.0, 200);
+    assert_eq!(
+        mappings.1["items"][0]["canonicalStatement"],
+        "example.identities://title/tt0133093 <=> example.registry://movie/603"
+    );
+    let sources = request(&restored_address, "GET", "/api/v1/provider-sources", None).await;
+    assert_eq!(sources.0, 200);
+    assert_eq!(sources.1.as_array().unwrap().len(), 2);
+    let retained = sources
+        .1
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|source| source["id"] == trusted.1["id"])
+        .unwrap();
+    assert_eq!(retained["id"], trusted.1["id"]);
+    assert_eq!(retained["publisher"], publisher);
+    assert_eq!(retained["revokedAt"], revoked.1["revokedAt"]);
+    assert_eq!(
+        retained["lastError"],
+        "Refresh this provider source after restoring a backup."
+    );
+    let refreshed = request(
+        &restored_address,
+        "POST",
+        &format!(
+            "/api/v1/provider-sources/{}/refresh",
+            trusted.1["id"].as_str().unwrap()
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(refreshed.0, 409);
+    assert_eq!(refreshed.1["code"], "provider_conflict");
+    let trusted_again = request(
+        &restored_address,
+        "PUT",
+        &trust_path,
+        Some(json!({"trusted": true})),
+    )
+    .await;
+    assert_eq!(trusted_again.0, 200);
+    assert!(trusted_again.1["revokedAt"].is_null());
+    assert!(
+        !restored_directory
+            .join(trakkin::runtime::backup::RESTORE_MARKER)
+            .exists()
+    );
+    stop_host(child).await;
+    let child = host_command(directory.path(), &address).spawn().unwrap();
+    wait_until_listening(&address).await;
+    assert_eq!(
+        request(&original, "GET", "/api/v1/mappings", None).await.0,
+        200
+    );
+    stop_host(child).await;
 }
 
 fn mapping_source<'a>(page: &'a Value, id: &str) -> &'a Value {

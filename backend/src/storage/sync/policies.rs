@@ -70,6 +70,29 @@ WHERE
             .execute(&mut *tx)
             .await?;
         check_routes(&mut tx, user_id, existing.map(|entry| entry.0), &draft).await?;
+        if draft.enabled {
+            let required = draft
+                .request
+                .sources
+                .iter()
+                .chain(&draft.request.destinations)
+                .copied()
+                .collect::<Vec<_>>();
+            let pending: bool = sqlx::query_scalar(
+                r#"
+SELECT EXISTS(
+    SELECT 1 FROM catalog_source_updates
+    WHERE source_id = ANY($1) AND restore_pending
+)
+"#,
+            )
+            .bind(required)
+            .fetch_one(&mut *tx)
+            .await?;
+            if pending {
+                return Err(Error::Invalid("Reconnect the restored libraries and run a full scan. Check any unconfirmed changes before enabling this policy.".into()));
+            }
+        }
         crate::models::sync::validate_support(&draft, profiles).map_err(Error::Invalid)?;
         let (id, revision) = if let Some((id, revision)) = existing {
             let revision = sqlx::query_scalar(

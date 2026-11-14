@@ -152,7 +152,7 @@ WHERE
     p.binary_digest,
     p.metadata,
     (
-        s.id IS NOT NULL AND s.revoked_at IS NULL
+        s.id IS NOT NULL AND s.revoked_at IS NULL AND NOT s.restore_quarantined
     ) AS trusted
 FROM providers p LEFT JOIN provider_sources s ON s.id = p.source_id
 WHERE p.provider_id = $1
@@ -184,6 +184,7 @@ WHERE p.provider_id = $1
         p.provider_id = $1
         AND p.artifact_id = $2
         AND s.revoked_at IS NULL
+        AND NOT s.restore_quarantined
         AND a.index_digest = p.index_digest
         AND a.manifest_digest = p.manifest_digest
         AND a.metadata_digest = p.metadata_digest

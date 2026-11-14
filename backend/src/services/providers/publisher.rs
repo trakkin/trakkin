@@ -289,7 +289,7 @@ SELECT
     $10 AS publisher,
     $11 AS bundle_digest
 FROM provider_sources
-WHERE id = $12 AND revoked_at IS NULL
+WHERE id = $12 AND revoked_at IS NULL AND NOT restore_quarantined
 "#,
         )
         .bind(prepared.artifact_id)

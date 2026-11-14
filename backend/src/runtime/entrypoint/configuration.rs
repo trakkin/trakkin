@@ -14,6 +14,7 @@ use trakkin_web::PublicUrl;
 
 use crate::{
     models::auth::OidcSettings,
+    runtime::backup::RESTORE_MARKER,
     services::auth::{AuthConfig, AuthPolicy, InitialAdmin},
     storage::connections::ConnectionMasterKey,
 };
@@ -21,6 +22,7 @@ use crate::{
 pub(super) struct Configuration {
     pub(super) auth: AuthConfig,
     pub(super) public_url: PublicUrl,
+    pub(super) restore: bool,
     pub(super) bind_address: Option<SocketAddr>,
     pub(super) data_directory: PathBuf,
     pub(super) database_url: Option<String>,
@@ -35,6 +37,10 @@ pub(super) enum RuntimeDirectory {
 
 #[derive(Debug, Error)]
 pub(super) enum ConfigurationError {
+    #[error(
+        "usage: trakkin [restore | backup DESTINATION | restore-backup ARCHIVE NEW_DATA_DIRECTORY]"
+    )]
+    Usage,
     #[error("TRAKKIN_APP_PUBLIC_URL must be an HTTP or HTTPS URL with an optional path prefix")]
     PublicUrl,
     #[error(
@@ -49,6 +55,10 @@ pub(super) enum ConfigurationError {
     InitialAdmin,
     #[error("{0} must be set to a valid nonempty value or unset")]
     InvalidSetting(&'static str),
+    #[error(
+        "this operation requires managed PostgreSQL without database/master-key overrides; unset TRAKKIN_APP_DATABASE_URL and TRAKKIN_APP_MASTER_KEY"
+    )]
+    ManagedInstanceRequired,
     #[error("TRAKKIN_APP_BIND is not a valid socket address: {0}")]
     BindAddress(#[source] std::net::AddrParseError),
     #[error("configuration I/O failed: {0}")]
@@ -153,7 +163,7 @@ fn authentication() -> Result<AuthConfig, ConfigurationError> {
 }
 
 impl Configuration {
-    pub(super) fn load() -> Result<Self, ConfigurationError> {
+    pub(super) fn load(restore: bool) -> Result<Self, ConfigurationError> {
         let auth = authentication()?;
         let public_url = optional_setting("TRAKKIN_APP_PUBLIC_URL")?
             .map(|value| PublicUrl::parse(&value).ok_or(ConfigurationError::PublicUrl))
@@ -162,6 +172,12 @@ impl Configuration {
         let bind_address = bind_address()?;
         let data_directory = data_directory()?;
         let database_url = optional_setting("TRAKKIN_APP_DATABASE_URL")?;
+        let master_key = optional_setting("TRAKKIN_APP_MASTER_KEY")?;
+        if (database_url.is_some() || master_key.is_some())
+            && data_directory.join(RESTORE_MARKER).try_exists()?
+        {
+            return Err(ConfigurationError::ManagedInstanceRequired);
+        }
         let provider_runtime_directory = match env::var_os("TRAKKIN_APP_PROVIDER_RUNTIME_DIR") {
             Some(path) if path.is_empty() => {
                 return Err(ConfigurationError::InvalidSetting(
@@ -171,13 +187,14 @@ impl Configuration {
             Some(path) => RuntimeDirectory::Configured(absolute_path(path.into())?),
             None => RuntimeDirectory::temporary()?,
         };
-        let connection_master_key = match optional_setting("TRAKKIN_APP_MASTER_KEY")? {
+        let connection_master_key = match master_key {
             Some(value) => decode_master_key(&value)?,
             None => load_or_create_master_key(&data_directory.join("master.key"))?,
         };
         Ok(Self {
             auth,
             public_url,
+            restore,
             bind_address,
             data_directory,
             database_url,
@@ -187,7 +204,7 @@ impl Configuration {
     }
 }
 
-fn data_directory() -> Result<PathBuf, ConfigurationError> {
+pub(super) fn data_directory() -> Result<PathBuf, ConfigurationError> {
     let path = env::var_os("TRAKKIN_APP_DATA_DIR").unwrap_or_else(|| ".trakkin".into());
     if path.is_empty() {
         return Err(ConfigurationError::InvalidSetting("TRAKKIN_APP_DATA_DIR"));
@@ -195,7 +212,7 @@ fn data_directory() -> Result<PathBuf, ConfigurationError> {
     absolute_path(path.into())
 }
 
-fn absolute_path(path: PathBuf) -> Result<PathBuf, ConfigurationError> {
+pub(super) fn absolute_path(path: PathBuf) -> Result<PathBuf, ConfigurationError> {
     Ok(std::path::absolute(path)?)
 }
 

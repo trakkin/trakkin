@@ -413,6 +413,7 @@ JOIN provider_sources source ON source.id = provider.source_id
 WHERE
     connection.id = $1
     AND source.revoked_at IS NULL
+    AND NOT source.restore_quarantined
 FOR SHARE OF deployment, source
 ",
     )
