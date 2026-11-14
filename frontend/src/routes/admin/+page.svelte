@@ -5,6 +5,7 @@ import { formatBytes, formatTimestamp, formatUptime } from "$/lib/presentation/f
 import { session } from "$/lib/state/session";
 import AdminFrame from "$/routes/admin/AdminFrame.svelte";
 import AdminSection from "$/routes/admin/AdminSection.svelte";
+import Maintenance from "$/routes/admin/Maintenance.svelte";
 import { resolve } from "$app/paths";
 import { Activity, ClipboardList, Database, HeartPulse } from "@lucide/svelte";
 import { Button, Chip, LoadingState, Notice, UnavailableState } from "@trakkin/svelte";
@@ -97,6 +98,8 @@ onMount(() => void load());
           >{/if}
         {#if overview.pendingRestart}<Notice tone="warning">Restart Trakkin to apply your network changes.</Notice>{/if}
       </AdminSection>
+
+      <Maintenance {overview} />
 
       <AdminSection
         title="Recent changes"

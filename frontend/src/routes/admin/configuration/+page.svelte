@@ -10,6 +10,7 @@ import {
 import AdminFrame from "$/routes/admin/AdminFrame.svelte";
 import AdminSection from "$/routes/admin/AdminSection.svelte";
 import Authentication from "$/routes/admin/configuration/Authentication.svelte";
+import Backups from "$/routes/admin/configuration/Backups.svelte";
 import NetworkSetting from "$/routes/admin/configuration/NetworkSetting.svelte";
 import SettingGrid from "$/routes/admin/configuration/SettingGrid.svelte";
 import SettingRow from "$/routes/admin/configuration/SettingRow.svelte";
@@ -123,6 +124,11 @@ onMount(() => void load());
             </SettingRow></SettingGrid
           >
         </AdminSection>
+        <Backups
+          {settings}
+          {busy}
+          onsave={saveOptions}
+        />
       </div>
     {/key}
   {/if}

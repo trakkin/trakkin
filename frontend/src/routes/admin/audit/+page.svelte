@@ -23,7 +23,7 @@ import {
 
 const resources = [
   { value: "all", label: "All areas" },
-  ...["Authentication", "Configuration", "Mappings", "Providers", "Users"].map((value) => ({
+  ...["Authentication", "Backups", "Configuration", "Mappings", "Providers", "Users"].map((value) => ({
     value,
     label: value,
   })),

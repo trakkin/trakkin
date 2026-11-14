@@ -1,5 +1,5 @@
 import { overview } from "$tests/e2e/admin/fixtures";
-import { fallback, json, mockApi } from "$tests/support/api";
+import { configuration, fallback, json, mockApi } from "$tests/support/api";
 import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
 
 test("the overview shows the state of the server", async ({ page }) => {
@@ -10,6 +10,30 @@ test("the overview shows the state of the server", async ({ page }) => {
   });
   await page.goto("/admin");
   await expect(page.getByText("4 of 4 running")).toBeVisible();
+  await expect(page.getByText("Last successful backup · Never")).toBeVisible();
+  await expect(page.getByText("Next run · Not scheduled")).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+});
+
+test("an external master key disables built-in backups across administration", async ({ page }) => {
+  await mockApi(page, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/v1/admin/overview") return json(route, { ...overview, backupsAvailable: false });
+    if (url.pathname === "/api/v1/admin/audit") {
+      expect(url.searchParams.get("limit")).toBe("5");
+      return json(route, []);
+    }
+    if (url.pathname === "/api/v1/settings/instance") return json(route, { ...configuration, backupsAvailable: false });
+    expect(url.pathname).not.toBe("/api/v1/admin/backups");
+    return fallback(route);
+  });
+  await page.goto("/admin");
+  const reason = page.getByText("Built-in backups require a locally stored master key.");
+  await expect(reason).toBeVisible();
+  await expect(page.getByRole("link", { name: "Manage backups" })).toHaveCount(0);
+  await page.getByRole("link", { name: "Configuration", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Backups" })).toContainText("locally stored master key");
+  await expect(page.getByRole("button", { name: "Back up now" })).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
 });
 

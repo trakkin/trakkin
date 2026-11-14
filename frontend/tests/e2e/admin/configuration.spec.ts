@@ -201,3 +201,45 @@ test("sign-in policy protects administrator access and saves registration and se
   await expect(lifetime).toHaveAttribute("placeholder", "24h");
   await expectNoHorizontalOverflow(page);
 });
+
+test("backup history reflects manual backups and environment settings stay locked", async ({ page }) => {
+  const settings = structuredClone(configuration);
+  const destination = settings.options.find((entry) => entry.variable === "TRAKKIN_APP_BACKUP_DESTINATION")!;
+  destination.source = "environment";
+  destination.value = "/archives";
+  let started = false;
+  await mockApi(page, async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/v1/settings/instance") return json(route, settings);
+    if (path !== "/api/v1/admin/backups") return fallback(route);
+    if (request.method() === "POST") {
+      started = true;
+      return route.fulfill({ status: 202 });
+    }
+    return json(
+      route,
+      started
+        ? [
+            {
+              id: "example",
+              actor: "Alex",
+              destination: "/archives",
+              startedAt: 100,
+              finishedAt: 1200,
+              sizeBytes: 4096,
+              removed: false,
+              encrypted: true,
+            },
+          ]
+        : [],
+    );
+  });
+  await page.goto("/admin/configuration#backups");
+  await expect(page.getByRole("textbox", { name: "Destination" })).toBeDisabled();
+  await expect(page.getByText("Unencrypted", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Back up now" }).click();
+  const row = page.getByRole("row").filter({ hasText: "Verified" });
+  await expect(row.getByRole("cell", { name: "/archives/trakkin-example.tar.age", exact: true })).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+});

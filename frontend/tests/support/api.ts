@@ -86,6 +86,12 @@ export const configuration: InstanceSettings = {
     OIDC_ALLOW_REGISTRATION: "true",
     SESSION_LIFETIME: "24h",
     IDLE_TIMEOUT: "never",
+    BACKUP_ENABLED: "false",
+    BACKUP_SCHEDULE: "0 3 * * *",
+    BACKUP_DESTINATION: "",
+    BACKUP_RETENTION_COUNT: "7",
+    BACKUP_RETENTION_DAYS: "30",
+    BACKUP_RECIPIENT: "",
   }).map(([key, value]) => ({ variable: `TRAKKIN_APP_${key}`, value, defaultValue: value, source: "default" })),
 };
 

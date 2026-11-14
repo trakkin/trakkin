@@ -9,11 +9,12 @@ type Props = {
   variable?: string;
   managed?: boolean;
   disabledReason?: string;
+  warning?: string;
   description?: string;
   children: Snippet;
 };
 
-let { label, variable, managed = false, disabledReason, description, children }: Props = $props();
+let { label, variable, managed = false, disabledReason, warning, description, children }: Props = $props();
 const hint = $derived(managed ? "Set by environment" : disabledReason);
 </script>
 
@@ -49,6 +50,7 @@ const hint = $derived(managed ? "Set by environment" : disabledReason);
         </Popover.Root>
       {/if}
       {#if hint}<span class="ml-1 text-meta text-text-muted">{hint}</span>{/if}
+      {#if warning}<span class="ml-1 text-meta text-warning">{warning}</span>{/if}
     </div>
     {#if variable}
       <div class="flex min-w-[min(9rem,100%)] flex-1 items-center justify-end gap-0.5 text-text-muted">
