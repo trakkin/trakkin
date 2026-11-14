@@ -12,6 +12,7 @@ use super::{
     backup::BackupError,
     diagnostics,
     host::{Host, HostError},
+    key_rotation::KeyRotationError,
 };
 use crate::http;
 #[cfg(not(feature = "embedded-database"))]
@@ -23,6 +24,8 @@ const HTTP_SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Error)]
 enum MainError {
+    #[error(transparent)]
+    KeyRotation(#[from] KeyRotationError),
     #[error(transparent)]
     Backup(#[from] BackupError),
     #[error(transparent)]
@@ -215,6 +218,7 @@ async fn shutdown_signal() {
 impl MainError {
     fn stage(&self) -> &'static str {
         match self {
+            Self::KeyRotation(_) => "key_rotation",
             Self::Backup(_) => "backup",
             Self::Configuration(_) => "configuration",
             Self::Host(_) => "host_runtime",

@@ -4,11 +4,12 @@ use super::{
     MainError,
     configuration::{ConfigurationError, absolute_path, data_directory},
 };
-use crate::runtime::backup;
+use crate::runtime::{backup, key_rotation};
 
 pub(super) enum Command {
     Serve,
     Restore,
+    RotateMasterKey,
     Backup(PathBuf),
     RestoreBackup(PathBuf, PathBuf),
 }
@@ -18,6 +19,7 @@ impl Command {
         match args {
             [] => Ok(Self::Serve),
             [command] if command == "restore" => Ok(Self::Restore),
+            [command] if command == "rotate-master-key" => Ok(Self::RotateMasterKey),
             [command, path] if command == "backup" && !path.is_empty() => {
                 Ok(Self::Backup(path.into()))
             }
@@ -36,6 +38,14 @@ impl Command {
         match self {
             Self::Serve => super::run(false).await,
             Self::Restore => super::run(true).await,
+            Self::RotateMasterKey => {
+                require_managed_instance()?;
+                key_rotation::rotate(&data_directory()?).await?;
+                println!(
+                    "Master key rotated. Existing backups still use the old key. Create a new backup now."
+                );
+                Ok(())
+            }
             Self::Backup(destination) => {
                 require_managed_instance()?;
                 backup::create(&data_directory()?, &absolute_path(destination)?)?;

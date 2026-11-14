@@ -156,6 +156,98 @@ async fn automatic_quarantine_rejects_database_and_key_overrides() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn offline_key_rotation_fences_startup_backup_and_live_instances() {
+    let directory = tempdir().unwrap();
+    let address = available_address();
+    let host = host_command(directory.path(), &address).spawn().unwrap();
+    wait_until_listening(&address).await;
+    let original = std::fs::read(directory.path().join("master.key")).unwrap();
+    let live = host_command(directory.path(), &address)
+        .arg("rotate-master-key")
+        .stderr(Stdio::piped())
+        .output()
+        .await
+        .unwrap();
+    assert!(!live.status.success());
+    assert!(String::from_utf8_lossy(&live.stderr).contains("data directory is in use"));
+    assert_eq!(
+        std::fs::read(directory.path().join("master.key")).unwrap(),
+        original
+    );
+    assert!(
+        !directory
+            .path()
+            .join(trakkin::runtime::key_rotation::PENDING_KEY)
+            .exists()
+    );
+    stop_host(host).await;
+    std::fs::write(
+        directory
+            .path()
+            .join(trakkin::runtime::key_rotation::PENDING_KEY),
+        [42; 32],
+    )
+    .unwrap();
+    let startup = host_command(directory.path(), &address)
+        .stderr(Stdio::piped())
+        .output()
+        .await
+        .unwrap();
+    assert!(!startup.status.success());
+    assert!(String::from_utf8_lossy(&startup.stderr).contains("rotation is pending"));
+    let archive_directory = tempdir().unwrap();
+    let archive = archive_directory.path().join("blocked.tar");
+    let backup = host_command(directory.path(), &address)
+        .arg("backup")
+        .arg(&archive)
+        .stderr(Stdio::piped())
+        .output()
+        .await
+        .unwrap();
+    assert!(!backup.status.success());
+    assert!(String::from_utf8_lossy(&backup.stderr).contains("pending master-key rotation"));
+    assert!(!archive.exists());
+    for variable in ["TRAKKIN_APP_DATABASE_URL", "TRAKKIN_APP_MASTER_KEY"] {
+        let unsupported = host_command(directory.path(), &address)
+            .arg("rotate-master-key")
+            .env(variable, "override")
+            .stderr(Stdio::piped())
+            .output()
+            .await
+            .unwrap();
+        assert!(!unsupported.status.success());
+        assert!(
+            String::from_utf8_lossy(&unsupported.stderr)
+                .contains("without database/master-key overrides")
+        );
+    }
+    let rotation = host_command(directory.path(), &address)
+        .arg("rotate-master-key")
+        .stderr(Stdio::piped())
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        rotation.status.success(),
+        "{}",
+        String::from_utf8_lossy(&rotation.stderr)
+    );
+    assert_eq!(
+        std::fs::read(directory.path().join("master.key")).unwrap(),
+        [42; 32]
+    );
+    assert!(
+        !directory
+            .path()
+            .join(trakkin::runtime::key_rotation::PENDING_KEY)
+            .exists()
+    );
+    let host = host_command(directory.path(), &address).spawn().unwrap();
+    wait_until_listening(&address).await;
+    stop_host(host).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn external_host_starts_with_user_controlled_provider_registry_and_stops_cleanly() {
     let directory = tempdir().expect("temporary data directory is created");
     let address = available_address();

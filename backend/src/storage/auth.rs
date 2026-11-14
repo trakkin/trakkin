@@ -73,6 +73,29 @@ VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
     }
 }
 
+#[cfg(feature = "embedded-database")]
+pub(crate) async fn rotate_oidc(
+    tx: &mut PgConnection,
+    old: &ConnectionMasterKey,
+    new: &ConnectionMasterKey,
+) -> Result<(), super::connections::ConnectionPersistenceError> {
+    if let Some((id, nonce, ciphertext)) = sqlx::query_as::<_, (Uuid, Vec<u8>, Vec<u8>)>(
+        "SELECT id, nonce, ciphertext FROM login_oidc FOR UPDATE",
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    {
+        let plaintext = decrypt_secret(old, id, OIDC_KEY, &nonce, &ciphertext)?;
+        let (nonce, ciphertext) = encrypt_secret(new, id, OIDC_KEY, &plaintext)?;
+        sqlx::query("UPDATE login_oidc SET nonce = $1, ciphertext = $2")
+            .bind(nonce)
+            .bind(ciphertext)
+            .execute(tx)
+            .await?;
+    }
+    Ok(())
+}
+
 fn invalid(message: &str) -> ApplicationError {
     ApplicationError::new(ApplicationErrorCode::InvalidRequest, message)
 }

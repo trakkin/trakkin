@@ -468,7 +468,7 @@ async fn oidc_requires_a_browser_bound_single_use_flow_and_verified_identity() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn guided_oidc_setup_waits_for_a_verified_owner() {
+async fn guided_oidc_setup_waits_for_a_verified_owner_and_survives_key_rotation() {
     oidc_flow(true).await;
 }
 
@@ -681,6 +681,12 @@ async fn oidc_flow(guided: bool) {
             owner = cookie(&response);
             if setup {
                 stop_host(child).await;
+                let rotated = host_command(directory.path(), &address)
+                    .arg("rotate-master-key")
+                    .status()
+                    .await
+                    .unwrap();
+                assert!(rotated.success());
                 prefix = "/moved/instance";
                 child = host_command(directory.path(), &address)
                     .env(

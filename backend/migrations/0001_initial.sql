@@ -86,6 +86,11 @@ CREATE TABLE login_sessions (
 
 CREATE INDEX login_sessions_expiry ON login_sessions (expires_at);
 
+CREATE TABLE credential_key_state (
+    singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+    fingerprint BYTEA NOT NULL CHECK (octet_length(fingerprint) = 32)
+);
+
 CREATE TABLE provider_sources (
     id UUID PRIMARY KEY,
     repository_url TEXT NOT NULL UNIQUE,

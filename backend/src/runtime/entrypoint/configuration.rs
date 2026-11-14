@@ -3,7 +3,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::{
     env,
     fs::{self, File},
-    io::{self, Read, Write},
+    io::{self, Write},
     net::SocketAddr,
     path::{Path, PathBuf},
 };
@@ -14,7 +14,10 @@ use trakkin_web::PublicUrl;
 
 use crate::{
     models::auth::OidcSettings,
-    runtime::backup::RESTORE_MARKER,
+    runtime::{
+        backup::RESTORE_MARKER,
+        key_rotation::{PENDING_KEY, read_key},
+    },
     services::auth::{AuthConfig, AuthPolicy, InitialAdmin},
     storage::connections::ConnectionMasterKey,
 };
@@ -38,7 +41,7 @@ pub(super) enum RuntimeDirectory {
 #[derive(Debug, Error)]
 pub(super) enum ConfigurationError {
     #[error(
-        "usage: trakkin [restore | backup DESTINATION | restore-backup ARCHIVE NEW_DATA_DIRECTORY]"
+        "usage: trakkin [restore | rotate-master-key | backup DESTINATION | restore-backup ARCHIVE NEW_DATA_DIRECTORY]"
     )]
     Usage,
     #[error("TRAKKIN_APP_PUBLIC_URL must be an HTTP or HTTPS URL with an optional path prefix")]
@@ -59,6 +62,8 @@ pub(super) enum ConfigurationError {
         "this operation requires managed PostgreSQL without database/master-key overrides; unset TRAKKIN_APP_DATABASE_URL and TRAKKIN_APP_MASTER_KEY"
     )]
     ManagedInstanceRequired,
+    #[error("master-key rotation is pending; run rotate-master-key before starting Trakkin")]
+    PendingKeyRotation,
     #[error("TRAKKIN_APP_BIND is not a valid socket address: {0}")]
     BindAddress(#[source] std::net::AddrParseError),
     #[error("configuration I/O failed: {0}")]
@@ -171,6 +176,9 @@ impl Configuration {
             .unwrap_or_default();
         let bind_address = bind_address()?;
         let data_directory = data_directory()?;
+        if data_directory.join(PENDING_KEY).try_exists()? {
+            return Err(ConfigurationError::PendingKeyRotation);
+        }
         let database_url = optional_setting("TRAKKIN_APP_DATABASE_URL")?;
         let master_key = optional_setting("TRAKKIN_APP_MASTER_KEY")?;
         if (database_url.is_some() || master_key.is_some())
@@ -220,29 +228,6 @@ fn decode_master_key(value: &str) -> Result<ConnectionMasterKey, ConfigurationEr
     let bytes = hex::decode(value).map_err(ConfigurationError::MasterKeyEncoding)?;
     let bytes = <[u8; 32]>::try_from(bytes).map_err(|_| ConfigurationError::MasterKeyLength)?;
     Ok(ConnectionMasterKey::new(bytes))
-}
-
-fn read_key(path: &Path) -> io::Result<[u8; 32]> {
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-
-        use rustix::fs::OFlags;
-        options.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
-    }
-    let mut file = options.open(path)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata.len() != 32 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "master-key files must contain exactly 32 bytes",
-        ));
-    }
-    let mut bytes = [0_u8; 32];
-    file.read_exact(&mut bytes)?;
-    Ok(bytes)
 }
 
 fn load_or_create_master_key(path: &Path) -> Result<ConnectionMasterKey, ConfigurationError> {

@@ -74,6 +74,14 @@ impl Content {
 pub fn create(directory: &Path, destination: &Path) -> Result<(), BackupError> {
     let directory = directory.canonicalize()?;
     let _lock = crate::storage::lock_directory(&directory)?;
+    if directory
+        .join(crate::runtime::key_rotation::PENDING_KEY)
+        .try_exists()?
+    {
+        return Err(BackupError::Invalid(
+            "finish pending master-key rotation before backup",
+        ));
+    }
     if directory.join("postgres/data/postmaster.pid").exists() {
         return Err(BackupError::Invalid("PostgreSQL must be cleanly stopped"));
     }
