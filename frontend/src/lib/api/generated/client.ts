@@ -523,6 +523,7 @@ export interface BackupRun {
   error?: string | null;
   finishedAt?: number | null;
   id: string;
+  removed: boolean;
   sizeBytes?: number | null;
   startedAt: number;
 }
@@ -1143,6 +1144,7 @@ export interface Overview {
   databaseBytes?: number | null;
   embedded: boolean;
   lastBackup?: number | null;
+  nextBackup?: number | null;
   pendingRestart: boolean;
   runningWorkers: number;
   totalBytes?: number | null;

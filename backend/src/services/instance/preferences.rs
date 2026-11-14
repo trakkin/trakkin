@@ -8,7 +8,10 @@ use utoipa::ToSchema;
 
 use super::{InstanceService, invalid, managed, unavailable};
 use crate::{
-    error::ApplicationError, models::auth::OWNER_ID, services::auth::AuthService, storage::audit,
+    error::ApplicationError,
+    models::{auth::OWNER_ID, schedule::Schedule},
+    services::auth::AuthService,
+    storage::audit,
 };
 
 const DEFAULTS: &[(&str, &str)] = &[
@@ -16,7 +19,11 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("OIDC_ALLOW_REGISTRATION", "true"),
     ("SESSION_LIFETIME", "24h"),
     ("IDLE_TIMEOUT", "never"),
+    ("BACKUP_ENABLED", "false"),
+    ("BACKUP_SCHEDULE", "0 3 * * *"),
     ("BACKUP_DESTINATION", ""),
+    ("BACKUP_RETENTION_COUNT", "7"),
+    ("BACKUP_RETENTION_DAYS", "30"),
     ("BACKUP_RECIPIENT", ""),
 ];
 
@@ -55,7 +62,11 @@ pub(crate) struct SettingChange {
 
 #[derive(Clone, PartialEq)]
 pub(crate) struct BackupOptions {
+    pub enabled: bool,
+    pub schedule: Schedule,
     pub destination: String,
+    pub retain_count: u32,
+    pub retain_days: u32,
     pub recipient: String,
 }
 
@@ -83,6 +94,15 @@ fn seconds(value: &str) -> Option<i64> {
     let value = number.parse::<i64>().ok()?.checked_mul(multiplier)?;
     (value > 0 && value <= 253402300799 - OffsetDateTime::now_utc().unix_timestamp())
         .then_some(value)
+}
+
+impl BackupOptions {
+    pub(crate) fn next_run(&self, now: OffsetDateTime) -> Option<OffsetDateTime> {
+        if !self.enabled {
+            return None;
+        }
+        self.schedule.next(now).ok().flatten()
+    }
 }
 
 impl Preferences {
@@ -131,11 +151,28 @@ impl Preferences {
                 ))
             })
         };
+        let count = |key: &str| {
+            values[key]
+                .parse::<u32>()
+                .map_err(|_| invalid(&format!("TRAKKIN_APP_{key} expects a non-negative integer")))
+        };
         let backup = BackupOptions {
+            enabled: boolean("BACKUP_ENABLED")?,
+            schedule: Schedule::Cron {
+                expression: values["BACKUP_SCHEDULE"].clone(),
+            },
             destination: values["BACKUP_DESTINATION"].clone(),
+            retain_count: count("BACKUP_RETENTION_COUNT")?,
+            retain_days: count("BACKUP_RETENTION_DAYS")?,
             recipient: values["BACKUP_RECIPIENT"].clone(),
         };
-        if !backup.destination.is_empty() && !Path::new(&backup.destination).is_absolute() {
+        backup
+            .schedule
+            .next(OffsetDateTime::now_utc())
+            .map_err(|_| invalid("Use a five-field UTC cron schedule"))?;
+        if (!backup.destination.is_empty() || backup.enabled)
+            && !Path::new(&backup.destination).is_absolute()
+        {
             return Err(invalid(
                 "Use an absolute backup directory outside the data directory",
             ));
@@ -213,7 +250,8 @@ impl InstanceService {
                 "Sign in with OpenID Connect before turning off password sign-in.",
             ));
         }
-        if before.backup.destination != after.backup.destination
+        if (!before.backup.enabled && after.backup.enabled
+            || before.backup.destination != after.backup.destination)
             && !after.backup.destination.is_empty()
         {
             crate::runtime::backup::destination(directory, &after.backup.destination).await?;

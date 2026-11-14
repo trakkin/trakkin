@@ -925,7 +925,7 @@ async fn request(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn encrypted_online_backups_verify_and_restore() {
+async fn encrypted_online_backups_verify_restore_and_prune_only_our_archives() {
     use age::secrecy::ExposeSecret;
 
     let directory = tempdir().unwrap();
@@ -937,36 +937,54 @@ async fn encrypted_online_backups_verify_and_restore() {
     let host = host_command(directory.path(), &address)
         .env("TRAKKIN_APP_BACKUP_DESTINATION", output.path())
         .env("TRAKKIN_APP_BACKUP_RECIPIENT", key.to_public().to_string())
+        .env("TRAKKIN_APP_BACKUP_RETENTION_COUNT", "1")
         .spawn()
         .unwrap();
     wait_until_listening(&address).await;
     let path = "/api/v1/admin/backups";
-    assert_eq!(request(&address, "POST", path, None).await.0, 202);
-    let latest = tokio::time::timeout(std::time::Duration::from_secs(90), async {
-        loop {
-            let (_, runs) = request(&address, "GET", path, None).await;
-            if runs[0]["finishedAt"].is_number() {
-                break runs[0].clone();
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-        }
-    })
-    .await
-    .unwrap();
-    assert!(latest["error"].is_null(), "{latest}");
-    assert_eq!(latest["encrypted"], true);
-    let archive = output.path().join(format!(
-        "trakkin-{}.tar.age",
-        latest["id"].as_str().unwrap()
-    ));
+    let overview = "/api/v1/admin/overview";
+    let settings = "/api/v1/settings/instance";
+    let schedule = json!({"options":[
+        {"variable":"TRAKKIN_APP_BACKUP_SCHEDULE","value":"0 0 1 1 *"},
+        {"variable":"TRAKKIN_APP_BACKUP_ENABLED","value":"true"}
+    ]});
     assert_eq!(
-        std::fs::metadata(&archive).unwrap().len(),
-        latest["sizeBytes"].as_u64().unwrap()
+        request(&address, "PUT", settings, Some(schedule)).await.0,
+        200
     );
+    assert!(request(&address, "GET", overview, None).await.1["nextBackup"].is_number());
+    let mut archives = Vec::new();
+    for _ in 0..2 {
+        assert_eq!(request(&address, "POST", path, None).await.0, 202);
+        let latest = tokio::time::timeout(std::time::Duration::from_secs(90), async {
+            loop {
+                let (_, runs) = request(&address, "GET", path, None).await;
+                if runs[0]["finishedAt"].is_number() {
+                    break runs[0].clone();
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(latest["error"].is_null(), "{latest}");
+        assert_eq!(latest["encrypted"], true);
+        let archive = output.path().join(format!(
+            "trakkin-{}.tar.age",
+            latest["id"].as_str().unwrap()
+        ));
+        assert_eq!(
+            std::fs::metadata(&archive).unwrap().len(),
+            latest["sizeBytes"].as_u64().unwrap()
+        );
+        archives.push(archive);
+    }
+    assert!(!archives[0].exists());
+    assert!(keyfile.exists());
     let restored = output.path().join("restored");
     let result = host_command(directory.path(), &address)
         .arg("restore-backup")
-        .arg(&archive)
+        .arg(&archives[1])
         .arg(&restored)
         .env("TRAKKIN_APP_BACKUP_IDENTITY", &keyfile)
         .stderr(std::process::Stdio::piped())
@@ -984,5 +1002,6 @@ async fn encrypted_online_backups_verify_and_restore() {
     wait_until_listening(&next).await;
     assert_eq!(request(&next, "GET", "/api/v1/users", None).await.0, 200);
     assert_eq!(request(&next, "GET", path, None).await.1, json!([]));
+    assert!(request(&next, "GET", overview, None).await.1["nextBackup"].is_null());
     stop_host(host).await;
 }

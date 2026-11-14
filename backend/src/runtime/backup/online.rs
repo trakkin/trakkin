@@ -1,10 +1,12 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use serde::Serialize;
 use sqlx::PgPool;
+use time::OffsetDateTime;
 use tokio::{process::Command, sync::watch};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -29,6 +31,7 @@ pub(crate) struct BackupRun {
     encrypted: bool,
     size_bytes: Option<i64>,
     error: Option<String>,
+    removed: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -71,7 +74,8 @@ impl InstanceService {
             "SELECT
     id, actor, destination, recipient <> '' AS encrypted, size_bytes, error,
     (extract(EPOCH FROM started_at) * 1000)::BIGINT AS started_at,
-    (extract(EPOCH FROM finished_at) * 1000)::BIGINT AS finished_at
+    (extract(EPOCH FROM finished_at) * 1000)::BIGINT AS finished_at,
+    removed_at IS NOT NULL AS removed
 FROM instance_backups ORDER BY started_at DESC LIMIT 100",
         )
         .fetch_all(&self.pool)
@@ -122,9 +126,22 @@ pub(crate) async fn run(
     registry: PostgresProviderRegistry,
     mut shutdown: watch::Receiver<bool>,
 ) {
+    let mut changes = instance.preferences.subscribe();
     while !*shutdown.borrow() {
+        let now = OffsetDateTime::now_utc();
+        let next = changes.borrow_and_update().backup.next_run(now);
+        let delay = next
+            .map(|time| (time - now).unsigned_abs())
+            .unwrap_or(Duration::MAX);
         tokio::select! {
             _ = shutdown.changed() => return,
+            _ = changes.changed() => continue,
+            _ = tokio::time::sleep(delay), if next.is_some() => {
+                if let Err(error) = instance.queue_backup("Scheduler").await {
+                    tracing::warn!(%error, "Could not schedule backup");
+                }
+                continue;
+            },
             _ = instance.backup_requested.notified() => {}
         }
         if let Err(error) = execute(&instance, &directory, &registry).await {
@@ -180,6 +197,11 @@ WHERE id = $1",
     .insert(&mut tx, None, None)
     .await?;
     tx.commit().await.map_err(unavailable)?;
+    if failure.is_none()
+        && let Err(message) = prune(instance, &job.destination).await
+    {
+        tracing::warn!(message, "Could not remove old backups");
+    }
     Ok(())
 }
 
@@ -285,6 +307,53 @@ fn copy(source: &Path, target: &Path) -> std::io::Result<()> {
         fs::copy(source, target)?;
     } else {
         return Err(std::io::Error::other("Unsupported backup entry"));
+    }
+    Ok(())
+}
+
+async fn prune(instance: &InstanceService, directory: &str) -> Result<(), &'static str> {
+    let options = instance.preferences.borrow().backup.clone();
+    let error = "The backup finished, but some older archives could not be removed.";
+    let expired: Vec<(Uuid, bool)> = sqlx::query_as(
+        "WITH ranked AS (
+    SELECT
+        id,
+        recipient <> '' AS encrypted,
+        finished_at,
+        row_number() OVER (ORDER BY finished_at DESC) AS rank
+    FROM instance_backups
+    WHERE destination = $1 AND removed_at IS NULL AND size_bytes IS NOT NULL
+)
+
+SELECT id, encrypted FROM ranked
+WHERE
+    rank > 1
+    AND (
+        ($2::BIGINT > 0 AND rank > $2)
+        OR (
+            $3::BIGINT > 0
+            AND finished_at < now() - $3::BIGINT * INTERVAL '1 day'
+        )
+    )",
+    )
+    .bind(directory)
+    .bind(i64::from(options.retain_count))
+    .bind(i64::from(options.retain_days))
+    .fetch_all(&instance.pool)
+    .await
+    .map_err(|_| error)?;
+    for (id, encrypted) in expired {
+        let path = Path::new(directory).join(filename(id, encrypted));
+        if let Err(cause) = tokio::fs::remove_file(path).await
+            && cause.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(error);
+        }
+        sqlx::query("UPDATE instance_backups SET removed_at = current_timestamp WHERE id = $1")
+            .bind(id)
+            .execute(&instance.pool)
+            .await
+            .map_err(|_| error)?;
     }
     Ok(())
 }

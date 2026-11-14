@@ -30,7 +30,8 @@ CREATE TABLE instance_backups (
     destination TEXT NOT NULL,
     recipient TEXT NOT NULL,
     size_bytes BIGINT,
-    error TEXT
+    error TEXT,
+    removed_at TIMESTAMPTZ
 );
 
 CREATE UNIQUE INDEX instance_backup_active ON instance_backups (

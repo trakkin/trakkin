@@ -105,6 +105,7 @@ impl Host {
             r#"
 DELETE FROM login_sessions;
 DELETE FROM instance_backups;
+UPDATE instance_settings SET options = options - 'TRAKKIN_APP_BACKUP_ENABLED' WHERE singleton;
 UPDATE connections SET status = 'unavailable'
 WHERE status IN ('ready', 'pending');
 UPDATE connection_discoveries

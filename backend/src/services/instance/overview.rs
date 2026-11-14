@@ -21,6 +21,7 @@ pub(crate) struct Overview {
     available_bytes: Option<u64>,
     total_bytes: Option<u64>,
     last_backup: Option<i64>,
+    next_backup: Option<i64>,
     pending_restart: bool,
     workers: usize,
     running_workers: usize,
@@ -68,7 +69,7 @@ impl InstanceService {
     (
         SELECT max(finished_at)
         FROM instance_backups
-        WHERE size_bytes IS NOT NULL
+        WHERE size_bytes IS NOT NULL AND removed_at IS NULL
     ) AS last_backup
 FROM instance_settings WHERE singleton",
         )
@@ -88,6 +89,11 @@ FROM instance_settings WHERE singleton",
                         .unwrap_or_else(|| DEFAULT_BIND.to_string())
                         != self.bind_address.to_string()));
         let now = OffsetDateTime::now_utc();
+        let next_backup = if self.backups_available {
+            self.preferences.borrow().backup.next_run(now)
+        } else {
+            None
+        };
         Overview {
             version: VERSION,
             uptime_seconds: (now - self.started_at).whole_seconds().max(0),
@@ -97,6 +103,7 @@ FROM instance_settings WHERE singleton",
             available_bytes: storage.map(|(available, _)| available),
             total_bytes: storage.map(|(_, total)| total),
             last_backup: last_backup.max(status.last_backup.map(|v| v.unix_timestamp())),
+            next_backup: next_backup.map(OffsetDateTime::unix_timestamp),
             pending_restart,
             workers: self.workers.len(),
             running_workers: self

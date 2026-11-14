@@ -114,7 +114,7 @@ pub(super) async fn audit_history(
 #[utoipa::path(
     get, path = "/api/v1/admin/backups", tag = "settings",
     summary = "View backup history",
-    description = "Lists the last 100 embedded database backups, including failures.",
+    description = "Lists the last 100 embedded database backups, including failures and retention status.",
     responses((status = 200, description = "Backup history.", body = [BackupRun]))
 )]
 pub(super) async fn list_backups(
