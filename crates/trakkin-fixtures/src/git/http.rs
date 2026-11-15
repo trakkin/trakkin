@@ -15,7 +15,7 @@ use tokio::{
     sync::{Notify, watch},
 };
 
-use super::git_command;
+use crate::corpus::git_command;
 
 #[derive(Clone)]
 pub struct GitService {

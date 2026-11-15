@@ -53,7 +53,7 @@ use trakkin::{
         sync::{RunStatus, WriteStatus},
     },
 };
-use trakkin_fixtures::git::GitServer;
+use trakkin_fixtures::{Entry, Service, Universe, git::GitServer};
 use trakkin_provider_sdk::control::model::{ConfigurationValue, ScalarValue};
 use uuid::Uuid;
 use wiremock::{
@@ -67,12 +67,6 @@ const PLEX: &str = "dev.trakkin.plex";
 enum ListProvider {
     AniList,
     MyAnimeList,
-}
-
-struct Series {
-    title: &'static str,
-    year: u32,
-    episodes: u32,
 }
 
 #[derive(Clone)]
@@ -222,17 +216,14 @@ impl Case {
         matches!(self, Self::Gap | Self::Creation)
     }
 
-    fn series(self) -> Series {
-        let (title, year, episodes) = match self {
-            Self::Gap | Self::Creation => ("The Last Meridian \u{b7} Part I", 2018, 12),
-            Self::Repeating => ("Signal at Dawn", 2004, 24),
-            _ => ("The Last Meridian", 2018, 24),
-        };
-        Series {
-            title,
-            year,
-            episodes,
+    fn series(self) -> Entry {
+        let world = Universe::default();
+        match self {
+            Self::Gap | Self::Creation => world.entry(Service::AnimeTracker, 1),
+            Self::Repeating => world.entry(Service::TvTracker, 2),
+            _ => world.entry(Service::TvTracker, 1),
         }
+        .unwrap()
     }
 }
 
@@ -290,7 +281,7 @@ async fn anilist(server: &MockServer, progress: Arc<AtomicU32>, case: Case) {
             }
             let mut media = json!({
                 "id": 16021, "type": "ANIME", "status": "FINISHED",
-                "episodes": series.episodes, "seasonYear": series.year, "title": {"userPreferred": series.title}
+                "episodes": series.total, "seasonYear": series.year, "title": {"userPreferred": series.title}
             });
             let status = match case { Case::Gap => "PAUSED", Case::Repeating => "REPEATING", _ => "CURRENT" };
             let mut entry = json!({
@@ -326,11 +317,11 @@ async fn myanimelist(server: &MockServer, progress: Arc<AtomicU32>, case: Case) 
         "Bearer fixture",
     ))
     .respond_with(move |request: &wiremock::Request| {
-        let node = json!({"id":16021, "title":series.title, "status":"finished_airing", "num_episodes":series.episodes});
+        let node = json!({"id":16021, "title":series.title, "status":"finished_airing", "num_episodes":series.total});
         let entry = || {
             let count = progress.load(Ordering::SeqCst);
             if case == Case::Repeating {
-                json!({"status":"completed","num_episodes_watched":count,"num_times_rewatched":0,"is_rewatching":count!=series.episodes})
+                json!({"status":"completed","num_episodes_watched":count,"num_times_rewatched":0,"is_rewatching":count!=series.total})
             } else {
                 json!({"status":"watching","num_episodes_watched":count})
             }
@@ -351,7 +342,7 @@ async fn myanimelist(server: &MockServer, progress: Arc<AtomicU32>, case: Case) 
                     assert_eq!(params["num_watched_episodes"], "1");
                     assert_eq!(params["status"], "completed");
                     assert_eq!(params["is_rewatching"], "true");
-                    assert_eq!(progress.swap(1, Ordering::SeqCst), series.episodes);
+                    assert_eq!(progress.swap(1, Ordering::SeqCst), series.total);
                 } else {
                     assert_eq!(request.body, b"num_watched_episodes=1");
                     assert_eq!(progress.swap(1, Ordering::SeqCst), 0);
@@ -480,7 +471,7 @@ async fn reviewed_repeat_starts_once_across_independent_catalogs() {
     let user_id = OWNER_ID;
     let input = MockServer::start().await;
     let output = MockServer::start().await;
-    let episodes = Case::Repeating.series().episodes;
+    let episodes = Case::Repeating.series().total;
     let progress = Arc::new(AtomicU32::new(episodes));
     anilist(&input, Arc::new(AtomicU32::new(1)), Case::Repeating).await;
     myanimelist(&output, progress.clone(), Case::Repeating).await;
@@ -632,7 +623,7 @@ async fn transfer(case: Case, provider: ListProvider) {
     let mappings = &service.preview.mappings;
     let remote = tempfile::tempdir().unwrap();
     let git = GitServer::open(remote.path()).await;
-    let episodes = case.series().episodes;
+    let episodes = case.series().total;
     let bridge = format!(
         "{namespace}://{resource}/16021 :: episode(episode=1..{episodes}) <=> \
          org.themoviedb://tv/290154 :: episode(episode=1..{episodes}, season=1)"

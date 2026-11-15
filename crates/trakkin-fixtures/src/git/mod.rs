@@ -12,6 +12,8 @@ use tokio::{process::Command, task::JoinHandle};
 use trakkin_mappings_corpus::{Corpus, Edit, GitRepository, Patch, PatchLimits};
 use trakkin_mappings_language::{Record, parse};
 
+use crate::corpus::git_command;
+
 pub struct GitServer {
     pub source: PathBuf,
     pub remote: String,
@@ -210,20 +212,6 @@ fn publish(source: &Path, records: Vec<Record>) {
     corpus
         .commit_local(&snapshot, &patch, limits, "Publish fixture")
         .unwrap();
-}
-
-fn git_command() -> std::process::Command {
-    let mut command = std::process::Command::new("git");
-    for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().starts_with("GIT_") {
-            command.env_remove(key);
-        }
-    }
-    command
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .args(["-c", "core.hooksPath=/dev/null"]);
-    command
 }
 
 pub fn claim_id(text: &str) -> String {

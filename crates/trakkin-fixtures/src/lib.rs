@@ -1,5 +1,78 @@
+#[cfg(feature = "corpus")]
+pub mod corpus;
 #[cfg(feature = "services")]
 pub mod git;
 mod openapi;
+mod universe;
 
 pub use openapi::assert_openapi;
+pub use universe::{Change, ChangeKind, Entry, Page, Universe};
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+pub const MAINTAINER: &str = "Elias";
+pub const SECOND_PART: u32 = 10_000_001;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Service {
+    TvTracker,
+    AnimeTracker,
+    MediaServer,
+    BookTracker,
+    GameTracker,
+}
+
+impl fmt::Display for Service {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::TvTracker => "TV Tracker",
+            Self::AnimeTracker => "Anime Tracker",
+            Self::MediaServer => "Media Server",
+            Self::BookTracker => "Book Tracker",
+            Self::GameTracker => "Game Tracker",
+        })
+    }
+}
+
+impl Service {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::TvTracker => "example.tv-tracker",
+            Self::AnimeTracker => "example.anime-tracker",
+            Self::MediaServer => "example.media-server",
+            Self::BookTracker => "example.book-tracker",
+            Self::GameTracker => "example.game-tracker",
+        }
+    }
+
+    pub fn slug(self) -> &'static str {
+        self.id().strip_prefix("example.").unwrap()
+    }
+
+    pub fn kind(self) -> &'static str {
+        match self {
+            Self::BookTracker => "book",
+            Self::GameTracker => "game",
+            _ => "series",
+        }
+    }
+
+    pub fn reference(self, id: u32) -> String {
+        format!("{}://{}/{id}", self.id(), self.kind())
+    }
+
+    pub fn axis(self) -> &'static str {
+        match self {
+            Self::BookTracker => "chapter",
+            Self::GameTracker => "level",
+            _ => "episode",
+        }
+    }
+
+    pub fn rating_max(self) -> u32 {
+        if self == Self::AnimeTracker { 100 } else { 10 }
+    }
+}
