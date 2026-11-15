@@ -50,6 +50,26 @@ onMount(() => {
 </script>
 
 <AdminSection
+  title="Catalog recovery"
+  icon={Archive}
+  id="catalog-recovery"
+>
+  <OptionsForm
+    options={settings.options}
+    {busy}
+    {onsave}
+    fields={[
+      {
+        key: "RECOVERY_RETENTION_DAYS",
+        label: "History to keep in days",
+        description:
+          "Keep recoverable entry versions and library checkpoints for at least this many days. The default is 30.",
+      },
+    ]}
+  />
+</AdminSection>
+
+<AdminSection
   title="Backups"
   icon={Archive}
   id="backups"

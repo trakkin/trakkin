@@ -44,6 +44,12 @@ const warnings = $derived.by(() => {
     items.push(
       "Removing this entry may permanently erase notes, list memberships and provider history. Media files stay in place.",
     );
+  if (document.origin === "recovery" && document.locks?.length)
+    items.push(
+      document.locks.some((l) => l.mode === "permanent")
+        ? "Includes permanent locks. Review protection before approving."
+        : "Restored values stay locked until their sources change.",
+    );
   if (document.operation === "create")
     items.push("The provider may set defaults for the new entry, including its list status.");
   if (document.fields.some(({ field, value }) => field.kind === "membership" && value?.kind === "flag" && !value.value))
@@ -74,7 +80,13 @@ const warnings = $derived.by(() => {
           aria-hidden="true"
         />
         {#if document.origin !== "policy" || sources.length}
-          <span>{document.origin === "edit" ? "Catalog edit" : sources.join(", ")}</span>
+          <span
+            >{document.origin === "edit"
+              ? "Catalog edit"
+              : document.origin === "recovery"
+                ? "Recovery"
+                : sources.join(", ")}</span
+          >
           <ArrowRight
             size={12}
             aria-hidden="true"

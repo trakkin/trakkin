@@ -6,6 +6,7 @@ import CatalogMetadata from "$/lib/components/catalog/CatalogMetadata.svelte";
 import { sessionRequest } from "$/lib/state/session";
 import CatalogHistory from "$/routes/catalog/CatalogHistory.svelte";
 import CatalogMappings from "$/routes/catalog/CatalogMappings.svelte";
+import CatalogRecovery from "$/routes/catalog/CatalogRecovery.svelte";
 import CatalogState from "$/routes/catalog/CatalogState.svelte";
 import { entryName } from "$/routes/catalog/listing";
 import { FolderOpen, ScanLine, X } from "@lucide/svelte";
@@ -144,6 +145,12 @@ async function refresh() {
               onchanged={refresh}
             />
           {/if}
+          <div class="mt-4">
+            <CatalogRecovery
+              {sourceId}
+              itemKey={entry.item.key}
+            />
+          </div>
           <CatalogHistory
             {sourceId}
             item={entry.item}

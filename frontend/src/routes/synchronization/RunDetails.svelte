@@ -172,6 +172,12 @@ function review(decision: Api.ReviewDecision, write?: string) {
         value="changes"
         class="pb-3"
       >
+        {#if detail.run.trigger === "recovery" && !preparing}
+          <p class="border-b border-border-subtle px-(--dialog-padding) py-2 text-meta text-text-secondary">
+            Compared {countLabel(detail.coverage?.items ?? 0, "item")}. Only verified, supported changes are listed.
+            History and external activity may remain.
+          </p>
+        {/if}
         {#if detail.run.findingCount}
           <button
             class="block w-full cursor-pointer border-b border-warning/15 bg-warning/5 px-(--dialog-padding) py-2 text-left text-meta text-warning hover:underline"
