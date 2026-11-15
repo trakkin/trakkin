@@ -155,6 +155,7 @@ use crate::{
         sync::finding_items,
         sync::resolve_attempt,
         sync::review,
+        sync::recover,
         sources::checkpoints,
         sources::versions,
         sync::cancel,

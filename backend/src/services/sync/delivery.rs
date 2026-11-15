@@ -58,7 +58,8 @@ impl Settlement {
     }
 
     fn review(write: &ClaimedWrite, current: &Item, explanation: &str) -> Self {
-        if write.document.operation == Operation::Remove
+        if write.document.origin == WriteOrigin::Recovery
+            || write.document.operation == Operation::Remove
             || write.document.derived_status
             || (write.document.origin == WriteOrigin::Policy
                 && (write.document.repeat_sensitive()

@@ -34,6 +34,14 @@ pub struct Version {
     pub document: Item,
 }
 
+#[derive(FromRow)]
+pub(crate) struct CheckpointChange {
+    #[sqlx(json)]
+    pub saved: Item,
+    #[sqlx(flatten)]
+    pub current: Version,
+}
+
 impl CatalogStore {
     pub async fn checkpoints(
         &self,
@@ -133,6 +141,32 @@ ORDER BY item_key LIMIT $5
         .await?)
     }
 
+    pub(crate) async fn item_change(
+        &self,
+        user: Uuid,
+        source: Uuid,
+        key: &str,
+        revision: i64,
+    ) -> Result<CheckpointChange, Error> {
+        sqlx::query_as(
+            r#"
+SELECT live.*, saved.document AS saved
+FROM catalog_versions saved
+JOIN catalog_versions live USING (source_id, item_key)
+WHERE
+    live.user_id = $1 AND live.source_id = $2 AND live.valid_until IS NULL
+    AND saved.item_key = $3 AND saved.valid_from = $4 AND NOT saved.retired
+"#,
+        )
+        .bind(user)
+        .bind(source)
+        .bind(key)
+        .bind(revision)
+        .fetch_optional(&self.0)
+        .await?
+        .ok_or_else(|| Error::Invalid("This version is unavailable or expired.".into()))
+    }
+
     pub async fn prune_history(&self, days: i32) -> Result<(), Error> {
         let mut tx = self.0.begin().await?;
         sqlx::query(
@@ -140,6 +174,11 @@ ORDER BY item_key LIMIT $5
 DELETE FROM catalog_checkpoints WHERE id IN (
     SELECT id FROM catalog_checkpoints WHERE
         captured_at < current_timestamp - make_interval(days => $1)
+        AND NOT EXISTS (
+            SELECT 1
+            FROM sync_runs
+            WHERE trigger = 'recovery' AND status IN ('queued', 'planning')
+        )
     ORDER BY captured_at LIMIT 5000
 )
 "#,
@@ -170,6 +209,11 @@ DELETE FROM catalog_item_versions WHERE (source_id, item_key, valid_from) IN (
                     OR r.created_at
                     >= current_timestamp - make_interval(days => $1)
                 )
+        )
+        AND NOT EXISTS (
+            SELECT 1
+            FROM sync_runs
+            WHERE trigger = 'recovery' AND status IN ('queued', 'planning')
         )
     ORDER BY v.superseded_at LIMIT 5000
 )

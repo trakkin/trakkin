@@ -1,8 +1,14 @@
-use sqlx::FromRow;
+use sqlx::{FromRow, types::Json};
 use uuid::Uuid;
 
-use super::{Error, SyncStore};
-use crate::models::catalog::Item;
+use super::{
+    Error, SyncStore,
+    locks::{field_key, save_lock},
+};
+use crate::models::{
+    catalog::{Field, Item},
+    sync::{Lock, LockMode},
+};
 
 #[derive(FromRow)]
 pub(crate) struct Removal {
@@ -51,8 +57,7 @@ WHERE
     AND prior.removed_at IS NULL
     AND prior.document #>> '{state,tracked}' = 'true'
     AND prior.version_artifact = i.version_artifact AND d.removed_at IS NULL
-    AND d.tracked
-    AND (d.valid_from <= target.removal_baseline OR EXISTS (
+    AND (d.valid_from <= target.removal_baseline OR NOT d.tracked OR EXISTS (
         SELECT 1 FROM sync_writes w JOIN sync_runs r ON r.id = w.run_id
         WHERE
             w.id = d.version_write
@@ -116,5 +121,45 @@ WHERE
         .bind(destination)
         .fetch_all(&self.0)
         .await?)
+    }
+
+    pub(crate) async fn confirm_untracked(
+        &self,
+        source: Uuid,
+        destination: Uuid,
+        removal: &Removal,
+    ) -> Result<(), Error> {
+        let mut tx = self.0.begin().await?;
+        let lock: Option<Json<Lock>> = sqlx::query_scalar(
+            r#"
+SELECT l.document FROM catalog_locks l JOIN sync_catalogs c USING (catalog)
+JOIN catalog_items d ON d.source_id = c.id AND d.item_key = l.item_key
+JOIN catalog_items i ON i.source_id = $4 AND i.item_key = $5
+WHERE
+    c.id = $1 AND l.item_key = $2 AND l.field_key = $3
+    AND i.valid_from = $6
+    AND d.valid_from = $7
+    AND NOT d.tracked
+    AND NOT i.tracked
+FOR UPDATE OF l
+"#,
+        )
+        .bind(destination)
+        .bind(&removal.destination.key)
+        .bind(field_key(&Field::Tracking))
+        .bind(source)
+        .bind(&removal.source.key)
+        .bind(removal.source_revision)
+        .bind(removal.revision)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(Json(mut lock)) = lock
+            && matches!(lock.mode, LockMode::UntilSourcesChange)
+        {
+            lock.baseline = Some(lock.value.clone());
+            save_lock(&mut tx, destination, &lock).await?;
+        }
+        tx.commit().await?;
+        Ok(())
     }
 }

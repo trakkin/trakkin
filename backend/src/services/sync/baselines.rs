@@ -45,7 +45,7 @@ impl SyncService {
                 if !evidence.mapping_revision.is_empty()
                     && evidence.mapping_revision != captured.mapping_revision
                 {
-                    return Err(invalid("Mappings changed during planning."));
+                    return Err(invalid("Mappings changed during recovery planning."));
                 }
                 evidence.mapping_revision = captured.mapping_revision;
                 evidence

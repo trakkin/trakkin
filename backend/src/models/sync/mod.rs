@@ -79,6 +79,50 @@ pub enum LockMode {
     UntilSourcesChange,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[schema(
+    description = "One retained item revision. Select saved fields by kind and axis, list or reference where applicable. Omit fields for all values."
+)]
+pub enum RecoveryTarget {
+    Item {
+        source: Uuid,
+        key: String,
+        revision: i64,
+        fields: Option<BTreeSet<Field>>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(
+    description = "How confirmed recovery writes are protected. The default is until_sources_change. Unresolved baselines are flagged and proposed as permanent locks."
+)]
+pub enum Protection {
+    #[default]
+    UntilSourcesChange,
+    Permanent,
+    None,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(
+    description = "A request for a reviewed comparison. Entry removals are excluded unless includeRemovals is true."
+)]
+pub struct RecoveryRequest {
+    pub target: RecoveryTarget,
+    #[serde(default)]
+    pub protection: Protection,
+    #[serde(default)]
+    pub include_removals: bool,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, utoipa::ToSchema)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 #[schema(
@@ -127,6 +171,7 @@ pub enum Operation {
 pub enum WriteOrigin {
     Policy,
     Edit,
+    Recovery,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -228,6 +273,18 @@ impl Contributor {
     }
 }
 
+impl Lock {
+    pub(crate) fn blocks_creation(&self, origin: WriteOrigin) -> bool {
+        self.value.field == Field::Tracking
+            && (origin != WriteOrigin::Policy
+                || matches!(self.mode, LockMode::Permanent)
+                || !self
+                    .baseline
+                    .as_ref()
+                    .is_some_and(|b| b.value == Some(ItemValue::Flag(false))))
+    }
+}
+
 impl ProposedWrite {
     pub(crate) fn guarded_values(&self, item: &Item) -> Vec<FieldValue> {
         if self.operation == Operation::Remove {
@@ -242,6 +299,8 @@ impl ProposedWrite {
 
     pub(crate) fn blocked(&self, locks: &[Lock]) -> bool {
         (self.operation == Operation::Remove && !locks.is_empty())
+            || (self.operation == Operation::Create
+                && locks.iter().any(|l| l.blocks_creation(self.origin)))
             || self
                 .effects
                 .blocked_by_lock(locks, &self.fields, self.origin == WriteOrigin::Edit)
@@ -308,6 +367,7 @@ impl ProposedWrite {
 
     pub(crate) fn needs_review(&self) -> bool {
         self.operation == Operation::Remove
+            || self.origin == WriteOrigin::Recovery
             || self.starts_repeat()
             || self.origin == WriteOrigin::Policy
                 && (self.removes_membership() || self.replaces_note())

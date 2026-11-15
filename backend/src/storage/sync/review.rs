@@ -34,6 +34,25 @@ impl SyncStore {
         }
         let requires_evidence = !matches!(decision, ReviewDecision::Skip);
         let mut tx = self.0.begin().await?;
+        let recovery = sqlx::query_scalar::<_, bool>(
+            "SELECT trigger = 'recovery' FROM sync_runs WHERE id = $1 AND user_id = $2",
+        )
+        .bind(run)
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(Error::Changed)?;
+        let approving_recovery = recovery
+            && matches!(
+                decision,
+                ReviewDecision::Approve | ReviewDecision::ConfirmRemoval
+            );
+        let guard = if approving_recovery {
+            "SELECT pg_advisory_xact_lock(34123)"
+        } else {
+            "SELECT pg_advisory_xact_lock_shared(34123)"
+        };
+        sqlx::query(guard).execute(&mut *tx).await?;
         let status: RunStatus = sqlx::query_scalar(
             r#"
 SELECT status
@@ -74,6 +93,9 @@ UPDATE
             return Err(Error::Invalid(
                 "Confirm each entry removal separately from other changes.".into(),
             ));
+        }
+        if approving_recovery && !permitted.is_empty() {
+            super::recovery::guard_approval(&mut tx, run, writes).await?;
         }
         let updated = sqlx::query(
             r#"
@@ -409,7 +431,13 @@ VALUES ($1, 'write', $2, $3, $4, $5, $6, $7, $8, $9)
                 save_lock(&mut tx, write.source_id, lock).await?;
             }
             if write.document.origin == WriteOrigin::Policy {
-                for field in &write.document.fields {
+                let tracking = FieldValue::tracking(true);
+                for field in write
+                    .document
+                    .fields
+                    .iter()
+                    .chain((write.document.operation == Operation::Create).then_some(&tracking))
+                {
                     let key = field_key(&field.field);
                     let lock: Option<Json<Lock>> = sqlx::query_scalar(
                         r#"

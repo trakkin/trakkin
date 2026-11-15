@@ -66,6 +66,9 @@ export interface Event {
 
 export type Field =
   | {
+      kind: "tracking";
+    }
+  | {
       kind: "named_flag";
       reference: string;
     }
@@ -236,6 +239,7 @@ export type WriteOrigin = (typeof WriteOrigin)[keyof typeof WriteOrigin];
 export const WriteOrigin = {
   policy: "policy",
   edit: "edit",
+  recovery: "recovery",
 } as const;
 
 export interface ProposedWrite {
@@ -310,6 +314,7 @@ export const RunTrigger = {
   mapping_update: "mapping_update",
   policy_save: "policy_save",
   edit: "edit",
+  recovery: "recovery",
 } as const;
 
 export type RunEvidenceWrites = { [key: string]: number };
@@ -1279,6 +1284,14 @@ export interface Profile {
   writeEvents: boolean;
 }
 
+export type Protection = (typeof Protection)[keyof typeof Protection];
+
+export const Protection = {
+  until_sources_change: "until_sources_change",
+  permanent: "permanent",
+  none: "none",
+} as const;
+
 export interface ProviderActivationResponse {
   artifactId: string;
   generation: Signed64;
@@ -1401,6 +1414,20 @@ export interface ProviderSourceResponse {
 export interface ReconfigureConnectionRequest {
   secretPatches: AdapterSecretPatchRequest[];
   settings: AdapterSettingRequest[];
+}
+
+export type RecoveryTarget = {
+  fields?: Field[] | null;
+  key: string;
+  kind: "item";
+  revision: number;
+  source: string;
+};
+
+export interface RecoveryRequest {
+  includeRemovals?: boolean;
+  protection?: Protection;
+  target: RecoveryTarget;
 }
 
 export interface RenameConnectionRequest {
@@ -3813,6 +3840,36 @@ export const preview = async (
     method: "POST",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(previewRequest),
+  });
+};
+
+export const getRecoverUrl = () => {
+  return `/api/v1/sync/recoveries`;
+};
+
+export const recover = async (
+  recoveryRequest: RecoveryRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<RunDetail> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedFetch<RunDetail>(getRecoverUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(recoveryRequest),
   });
 };
 

@@ -387,8 +387,13 @@ impl Authority<'_> {
                     })
         }) {
             FindingKind::UnsupportedField
-        } else if WriteEffects::new(self.profile, routes::channel(&value.field), self.create)
-            .blocked_by_lock(self.locks, std::slice::from_ref(value), false)
+        } else if (self.create
+            && self
+                .locks
+                .iter()
+                .any(|l| l.blocks_creation(WriteOrigin::Policy)))
+            || WriteEffects::new(self.profile, routes::channel(&value.field), self.create)
+                .blocked_by_lock(self.locks, std::slice::from_ref(value), false)
         {
             FindingKind::Locked
         } else {
@@ -689,6 +694,7 @@ pub(super) fn field_name(field: &Field) -> String {
         Field::Rating => "Rating",
         Field::Started => "Start date",
         Field::Finished => "Finish date",
+        Field::Tracking => "Library entry",
         Field::NamedFlag { reference } | Field::NamedCount { reference } => reference,
     }
     .into()

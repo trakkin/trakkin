@@ -15,7 +15,7 @@ pub(crate) fn channel(field: &Field) -> Option<Selection> {
         Field::Status => Selection::Status,
         Field::Rating => Selection::Rating,
         Field::Started | Field::Finished => Selection::Dates,
-        Field::NamedCount { .. } | Field::NamedFlag { .. } => return None,
+        Field::Tracking | Field::NamedCount { .. } | Field::NamedFlag { .. } => return None,
     })
 }
 

@@ -105,6 +105,9 @@ impl SyncService {
             return Ok(false);
         };
         let plan = tokio::time::timeout(Duration::from_secs(240), async {
+            if let Some(request) = &run.recovery {
+                return self.recovery_plan(run.user_id, request).await;
+            }
             let id = run
                 .policy_id
                 .ok_or_else(|| invalid("the policy was removed"))?;
@@ -120,7 +123,7 @@ impl SyncService {
                 &locks,
                 Some(acquired),
             )?;
-            if policy.draft.enabled && request.rules.review_removals {
+            if policy.draft.enabled && (request.rules.review_removals || !locks.is_empty()) {
                 self.removals(run.user_id, id, &request, &locks, &mut preview)
                     .await?;
             }

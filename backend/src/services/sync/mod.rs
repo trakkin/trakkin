@@ -9,6 +9,7 @@ mod findings;
 mod history;
 mod planner;
 mod preview;
+mod recovery;
 mod removals;
 
 pub use crate::models::sync::{

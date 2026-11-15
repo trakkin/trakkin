@@ -57,6 +57,7 @@ export function editValue({ field, capability, counter }: StateRow, input: strin
     throw new Error("Enter a value for this field.");
   }
   switch (field.kind) {
+    case "tracking":
     case "named_flag":
     case "named_count":
       throw new Error("This provider field is read-only.");

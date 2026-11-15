@@ -73,6 +73,19 @@ CROSS JOIN
                 w.status IN ('dispatching', 'reading_back')
                 OR (
                     w.status = 'queued' AND r.status = 'applying'
+                    AND NOT EXISTS (
+                        SELECT 1 FROM recovery_catalogs g
+                        WHERE
+                            g.run_id <> r.id
+                            AND (g.catalog = s.catalog OR EXISTS (
+                                SELECT 1
+                                FROM sync_policy_sources p
+                                JOIN sync_catalogs c ON c.id = p.source_id
+                                WHERE
+                                    p.policy_id = r.policy_id
+                                    AND c.catalog = g.catalog
+                            ))
+                    )
                 )
             )
         ORDER BY w.status = 'queued', r.created_at, w.id
@@ -196,6 +209,9 @@ RETURNING
             return Ok(Dispatch::default());
         }
         let mut tx = self.0.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock_shared(34123)")
+            .execute(&mut *tx)
+            .await?;
         let current: Option<RunStatus> = sqlx::query_scalar(
             r#"
 SELECT status
@@ -208,6 +224,30 @@ FOR UPDATE
         .fetch_optional(&mut *tx)
         .await?;
         if current != Some(RunStatus::Applying) {
+            return Ok(Dispatch::default());
+        }
+        if sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(
+                SELECT 1 FROM recovery_catalogs g
+                JOIN sync_catalogs s ON s.catalog = g.catalog
+                WHERE
+                    g.run_id <> $1
+                    AND (
+                        s.id = $2
+                        OR EXISTS (
+                            SELECT 1
+                            FROM sync_policy_sources p
+                            JOIN sync_runs r ON r.policy_id = p.policy_id
+                            WHERE r.id = $1 AND p.source_id = s.id
+                        )
+                    )
+            )",
+        )
+        .bind(delivery.run_id)
+        .bind(delivery.source_id)
+        .fetch_one(&mut *tx)
+        .await?
+        {
             return Ok(Dispatch::default());
         }
         if !super::evidence::content_current(&mut tx, delivery.run_id).await? {
@@ -445,6 +485,7 @@ WHERE
         Ok(previous.iter().any(|old| {
             write.document.operation == Operation::Remove
                 || old.operation == Operation::Remove
+                || write.document.origin == WriteOrigin::Recovery
                 || old.fields.iter().any(|field| {
                     write.document.fields.iter().any(|requested| {
                         requested.field == field.field && requested.value == field.value

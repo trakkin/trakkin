@@ -4,6 +4,7 @@ mod findings;
 mod locks;
 mod planning;
 mod policies;
+mod recovery;
 mod removals;
 mod review;
 mod runs;
@@ -81,10 +82,10 @@ pub enum WriteStatus {
 
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 #[serde(rename_all = "camelCase")]
-#[schema(description = "One execution of a policy, catalog edit.")]
+#[schema(description = "One execution of a policy, catalog edit or recovery.")]
 pub struct Run {
     pub id: Uuid,
-    #[doc = "Absent for catalog edits and removed policies."]
+    #[doc = "Absent for catalog edits, recovery and removed policies."]
     pub policy_id: Option<Uuid>,
     pub trigger: RunTrigger,
     pub review_token: Uuid,

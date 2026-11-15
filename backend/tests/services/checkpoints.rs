@@ -1,9 +1,53 @@
-use trakkin::models::sync::Operation;
+use trakkin::{
+    models::sync::{Operation, Protection, RecoveryRequest, RecoveryTarget},
+    storage::sync::RunDetail,
+};
 
 use super::*;
 
+async fn preview(h: &Harness, target: RecoveryTarget, protection: Protection) -> RunDetail {
+    let store = &h.service.store;
+    let queued = store
+        .queue_recovery(
+            OWNER_ID,
+            RecoveryRequest {
+                target,
+                protection,
+                include_removals: true,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(h.service.plan_next().await.unwrap());
+    let detail = store.run(OWNER_ID, queued.run.id).await.unwrap();
+    assert_ne!(
+        detail.run.status,
+        RunStatus::Failed,
+        "{:?}",
+        store.findings(OWNER_ID, Some(queued.run.id), None).await
+    );
+    detail
+}
+
+async fn apply(h: &Harness, detail: &RunDetail) {
+    h.service
+        .store
+        .review(
+            OWNER_ID,
+            detail.run.id,
+            detail.run.review_token,
+            None,
+            ReviewDecision::Approve,
+        )
+        .await
+        .unwrap();
+    while h.service.execute_next().await.unwrap() {}
+    let done = h.service.store.run(OWNER_ID, detail.run.id).await.unwrap();
+    assert_eq!(done.run.status, RunStatus::Completed, "{:?}", done.writes);
+}
+
 #[tokio::test]
-async fn shared_history_survives_retirement() {
+async fn shared_history_restores_a_version_and_survives_retirement() {
     let h = Harness::scanned().await;
     let catalog = &h.service.catalog.store;
     let checkpoint = catalog
@@ -28,6 +72,7 @@ async fn shared_history_survives_retirement() {
             .len(),
         1
     );
+    *h.gateway.removals.lock().unwrap() = true;
     let target = catalog.target(DESTINATION).await.unwrap();
     for progress in [3, 0] {
         catalog
@@ -41,6 +86,20 @@ async fn shared_history_survives_retirement() {
         .unwrap();
     assert_eq!(versions.len(), 3);
     assert_eq!(versions[1].valid_until, Some(versions[0].valid_from));
+    let version = preview(
+        &h,
+        RecoveryTarget::Item {
+            source: DESTINATION,
+            key: "10".into(),
+            revision: versions[1].valid_from,
+            fields: Some([progress()].into()),
+        },
+        Protection::None,
+    )
+    .await;
+    assert_eq!(version.writes.len(), 1);
+    apply(&h, &version).await;
+    assert_eq!(h.gateway.progress.lock().unwrap()["10"], 3);
     catalog.retire(&target, "10").await.unwrap();
     let removed = catalog
         .retained_entries(OWNER_ID, DESTINATION, "anime 10", "", 10)

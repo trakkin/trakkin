@@ -11,7 +11,9 @@ use super::{
 use crate::{
     models::{
         catalog::{Field, ItemValue, Selection},
-        sync::{ContentEvidence, Operation, Policy, ProposedWrite, Rules, WriteOrigin},
+        sync::{
+            ContentEvidence, Operation, Policy, ProposedWrite, RecoveryRequest, Rules, WriteOrigin,
+        },
     },
     services::sync::{FindingKind, Findings, Preview},
 };
@@ -29,6 +31,7 @@ pub enum RunTrigger {
     MappingUpdate,
     PolicySave,
     Edit,
+    Recovery,
 }
 
 #[derive(Clone, Copy, Debug, sqlx::Type)]
@@ -45,6 +48,8 @@ pub struct PlanningRun {
     pub user_id: Uuid,
     pub policy_id: Option<Uuid>,
     pub policy_revision: i64,
+    #[sqlx(json(nullable))]
+    pub recovery: Option<RecoveryRequest>,
     lease: Uuid,
     mode: PlanMode,
 }
@@ -129,6 +134,13 @@ WHERE
     AND (NOT p.pending_review OR p.pending_at <= $1)
     AND NOT EXISTS (
         SELECT 1
+        FROM sync_policy_sources l
+        JOIN sync_catalogs s ON s.id = l.source_id
+        JOIN recovery_catalogs g ON g.catalog = s.catalog
+        WHERE l.policy_id = p.id
+    )
+    AND NOT EXISTS (
+        SELECT 1
         FROM sync_runs r
         WHERE
             r.policy_id = p.id
@@ -210,6 +222,7 @@ RETURNING
     r.user_id,
     r.policy_id,
     COALESCE(r.policy_revision, 0) AS policy_revision,
+    r.recovery,
     r.planning_lease AS lease, r.plan_mode AS mode
 "#,
         )
@@ -248,7 +261,7 @@ FOR UPDATE
         if claimed.is_none() {
             return Ok(());
         }
-        let plan = if live_revision != Some(run.policy_revision) {
+        let plan = if run.recovery.is_none() && live_revision != Some(run.policy_revision) {
             Err("The policy changed before planning finished".into())
         } else if plan
             .as_ref()

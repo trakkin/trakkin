@@ -2,14 +2,14 @@ mod browse;
 mod events;
 mod identifiers;
 mod observations;
+mod recovery;
 mod search;
 mod snapshot;
-mod versions;
 
 pub use browse::{Ancestor, Browse, Entry, Page};
 pub(crate) use observations::record_observation;
+pub use recovery::{Checkpoint, Version};
 pub(crate) use snapshot::{Scope, Snapshot, revisions};
-pub use versions::{Checkpoint, Version};
 
 use serde::Serialize;
 use sqlx::{FromRow, PgPool};
@@ -689,6 +689,30 @@ JOIN connections c ON c.id = s.connection_id
         .bind(message)
         .execute(&self.0)
         .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn record_batch(
+        &self,
+        target: &SourceTarget,
+        items: &[Item],
+    ) -> Result<(), Error> {
+        let mut tx = self.0.begin().await?;
+        let user = check_target(&mut tx, target).await?;
+        record_items(
+            &mut tx,
+            target.id,
+            user,
+            items,
+            Observation {
+                artifact: target.deployment.artifact_id,
+                scan: None,
+                activity: true,
+                write: None,
+            },
+        )
+        .await?;
+        tx.commit().await?;
         Ok(())
     }
 

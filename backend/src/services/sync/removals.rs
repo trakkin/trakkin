@@ -6,7 +6,7 @@ use super::{FindingKind, Preview, PreviewRequest, ProposedWrite, SyncService, Wr
 use crate::{
     error::ApplicationError,
     models::{
-        catalog::Item,
+        catalog::{Field, Item},
         sync::{Lock, Operation, RemovalSource, WriteOrigin},
     },
 };
@@ -21,11 +21,13 @@ impl SyncService {
         plan: &mut Preview,
     ) -> Result<(), ApplicationError> {
         let [source] = request.sources.as_slice() else {
-            plan.findings.note(
-                FindingKind::Safeguard,
-                None,
-                "Entry removal requires one authoritative source and a verified one-to-one match.",
-            );
+            if request.rules.review_removals {
+                plan.findings.note(
+                    FindingKind::Safeguard,
+                    None,
+                    "Entry removal requires one authoritative source and a verified one-to-one match.",
+                );
+            }
             return Ok(());
         };
         if plan
@@ -47,10 +49,24 @@ impl SyncService {
                 if !one_to_one(&row.source, item) || !row.previous.same_content(&row.source) {
                     continue;
                 }
-                let Some(state) = item.state.as_ref().filter(|state| state.tracked) else {
+                let existing = locks.get(&(destination, item.key.clone()));
+                let Some(state) = item.state.as_ref() else {
                     continue;
                 };
-                if locks.contains_key(&(destination, item.key.clone()))
+                if !state.tracked {
+                    if existing
+                        .is_some_and(|locks| locks.iter().any(|l| l.value.field == Field::Tracking))
+                    {
+                        self.store
+                            .confirm_untracked(*source, destination, &row)
+                            .await?;
+                    }
+                    continue;
+                }
+                if !request.rules.review_removals {
+                    continue;
+                }
+                if existing.is_some()
                     || state.revision.is_none()
                     || !profile.mutation.as_ref().is_some_and(|m| m.checks_revision)
                     || !profile.capabilities_for(item).is_some_and(|c| c.removable)

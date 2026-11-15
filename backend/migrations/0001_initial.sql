@@ -794,13 +794,15 @@ CREATE TABLE sync_runs (
         'source_change',
         'mapping_update',
         'policy_save',
-        'edit'
+        'edit', 'recovery'
     )),
     plan_mode TEXT CHECK (plan_mode IN ('preview', 'review', 'apply')),
     planning_lease UUID,
     planning_until TIMESTAMPTZ,
     content_evidence JSONB,
     review_token UUID NOT NULL DEFAULT gen_random_uuid(),
+    recovery JSONB,
+    CHECK ((trigger = 'recovery') = (recovery IS NOT NULL)),
     rules JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
     CHECK (
@@ -893,6 +895,16 @@ CREATE INDEX sync_unconfirmed_item ON sync_writes (
     dispatch_catalog, item_key
 )
 WHERE status IN ('uncertain', 'dispatching', 'reading_back') AND attempts > 0;
+
+CREATE VIEW recovery_catalogs AS
+SELECT DISTINCT w.run_id, s.catalog
+FROM sync_runs r JOIN sync_writes w ON w.run_id = r.id
+JOIN sync_catalogs s ON s.id = w.source_id
+WHERE r.trigger = 'recovery' AND (
+    (r.status = 'applying' AND w.status = 'queued')
+    OR w.status IN ('dispatching', 'reading_back')
+    OR (w.status = 'uncertain' AND w.acknowledged_at IS NULL)
+);
 
 CREATE TABLE sync_deliveries (
     source_id UUID PRIMARY KEY REFERENCES sources (id) ON DELETE CASCADE,

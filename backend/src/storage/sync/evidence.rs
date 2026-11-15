@@ -130,7 +130,7 @@ WHERE
 pub(super) async fn content_current(tx: &mut PgConnection, run: Uuid) -> Result<bool, Error> {
     let row: RunEvidence = sqlx::query_as(
         r#"
-SELECT user_id, content_evidence, trigger = 'edit' AS manual
+SELECT user_id, content_evidence, trigger IN ('edit', 'recovery') AS manual
 FROM sync_runs
 WHERE id = $1
 "#,

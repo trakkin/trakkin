@@ -112,6 +112,7 @@ pub struct FieldValue {
     description = "Identifies a tracking field. `progress` includes its axis. `named_flag` and `named_count` are read-only fields identified by a namespaced reference."
 )]
 pub enum Field {
+    Tracking,
     NamedFlag { reference: String },
     NamedCount { reference: String },
     Membership { list: String },
@@ -416,6 +417,16 @@ impl State {
 
     pub fn value(&self, field: &Field) -> Option<&Option<ItemValue>> {
         self.observation(field).map(|value| &value.value)
+    }
+}
+
+impl FieldValue {
+    pub(crate) fn tracking(tracked: bool) -> Self {
+        Self {
+            field: Field::Tracking,
+            value: Some(ItemValue::Flag(tracked)),
+            changed_at: None,
+        }
     }
 }
 

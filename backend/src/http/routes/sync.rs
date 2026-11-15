@@ -17,7 +17,10 @@ use crate::{
         error::{ApiPath, ApiQuery, ErrorResponse, HttpError, JsonBody},
         state::HttpState,
     },
-    models::{auth::User, sync::ReviewDecision},
+    models::{
+        auth::User,
+        sync::{RecoveryRequest, ReviewDecision},
+    },
     storage::sync::{FindingItemsPage, FindingsPage, RunStatus, RunsPage},
 };
 
@@ -138,6 +141,7 @@ pub(super) fn router() -> Router<HttpState> {
         .route("/api/v1/sync/runs/{id}/writes", get(run_writes))
         .route("/api/v1/sync/findings", get(findings))
         .route("/api/v1/sync/findings/{id}/items", get(finding_items))
+        .route("/api/v1/sync/recoveries", post(recover))
         .route("/api/v1/sync/runs/{id}/review", post(review))
         .route("/api/v1/sync/runs/{id}/resolve", post(resolve_attempt))
         .route("/api/v1/sync/runs/{id}/cancel", post(cancel))
@@ -537,6 +541,33 @@ pub(super) async fn review(
                 review.writes.as_deref(),
                 review.decision,
             )
+            .await
+            .map_err(ApplicationError::from)?
+            .into(),
+    ))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/sync/recoveries", tag = "synchronization",
+    summary = "Preview a restore",
+    description = "Queues a fresh comparison. Every proposed recovery requires review.",
+    request_body = RecoveryRequest,
+    responses(
+        (status = 200, description = "The queued comparison.", body = RunDetail),
+        (status = 400, description = "The recovery target is unavailable.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn recover(
+    State(state): State<HttpState>,
+    Extension(user): Extension<User>,
+    JsonBody(request): JsonBody<RecoveryRequest>,
+) -> Result<Json<RunDetail>, HttpError> {
+    Ok(Json(
+        state
+            .application
+            .sync
+            .store
+            .queue_recovery(user.id, request)
             .await
             .map_err(ApplicationError::from)?
             .into(),

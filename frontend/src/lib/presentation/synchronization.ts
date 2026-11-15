@@ -37,6 +37,7 @@ const runTriggers: Record<RunTrigger, string> = {
   mapping_update: "Mappings changed",
   policy_save: "Policy saved",
   edit: "Catalog edit",
+  recovery: "Recovery",
 };
 export const triggerLabel = (trigger: RunTrigger) => runTriggers[trigger];
 
@@ -61,6 +62,7 @@ export const findingLabels: Record<FindingKind, string> = {
 export const isSimpleReference = (value: string) => /^[a-z\d][a-z\d._-]*:\/\/[\w./~%+-]+$/i.test(value);
 
 export function fieldLabel(field: Field): string {
+  if (field.kind === "tracking") return "Library entry";
   if (field.kind === "membership") return `List \u00b7 ${field.list}`;
   if ("reference" in field) return field.reference;
   if (field.kind === "progress") return `${sentenceLabel(field.axis)} progress`;

@@ -693,7 +693,7 @@ fn encode_field_value(value: FieldValue) -> Result<wire::FieldValue, Error> {
         Field::Rating => Kind::Rating(()),
         Field::Started => Kind::Started(()),
         Field::Finished => Kind::Finished(()),
-        Field::NamedCount { .. } | Field::NamedFlag { .. } => {
+        Field::Tracking | Field::NamedCount { .. } | Field::NamedFlag { .. } => {
             return Err(Error::Invalid("named fields are read-only"));
         }
     };
