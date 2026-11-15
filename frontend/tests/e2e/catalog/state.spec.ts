@@ -33,6 +33,7 @@ test("state stays readable during a lock failure and a pending review keeps its 
           {
             id: entry.item.capabilityProfile,
             fields: [{ field: rating, writable: true, clearable: false }],
+            removable: false,
             creatable: false,
             appendHistory: false,
           },

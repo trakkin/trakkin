@@ -4,7 +4,7 @@ import type { AttemptAction, ReviewDecision, WriteDetail, WriteStatus } from "$/
 import type { SourceDirectoryEntry } from "$/lib/api/source-directory";
 import ValueChanges from "$/lib/components/ValueChanges.svelte";
 import { formatInstant, sentenceLabel } from "$/lib/presentation/format";
-import { writeChanges } from "$/lib/presentation/synchronization";
+import { fieldLabel, valueLabel, writeChanges } from "$/lib/presentation/synchronization";
 import WriteEvidence from "$/routes/synchronization/WriteEvidence.svelte";
 import { ArrowRight, ArrowUpRight, Check, Library } from "@lucide/svelte";
 import { Button, Chip, type ChipTone } from "@trakkin/svelte";
@@ -34,10 +34,16 @@ const destination = $derived(libraries.get(document.destination));
 const sources = $derived([
   ...new Set(document.contributors.map(({ source }) => libraries.get(source)?.source.displayName).filter(Boolean)),
 ]);
+let confirming = $state(false);
+const removing = $derived(document.operation === "remove");
 const changes = $derived(writeChanges(document));
 const history = $derived(!!document.events?.length);
 const warnings = $derived.by(() => {
   const items: string[] = [];
+  if (removing)
+    items.push(
+      "Removing this entry may permanently erase notes, list memberships and provider history. Media files stay in place.",
+    );
   if (document.operation === "create")
     items.push("The provider may set defaults for the new entry, including its list status.");
   if (document.fields.some(({ field, value }) => field.kind === "membership" && value?.kind === "flag" && !value.value))
@@ -98,7 +104,14 @@ const warnings = $derived.by(() => {
       status>{sentenceLabel(write.status)}</Chip
     >
   </div>
-  <ValueChanges {changes} />
+  {#if removing}
+    <p class="text-label font-medium text-warning">Remove library entry</p>
+    {#each document.before as field}
+      <p class="text-meta wrap-anywhere">{fieldLabel(field.field)} &middot; {valueLabel(field.value)}</p>
+    {/each}
+  {:else}
+    <ValueChanges {changes} />
+  {/if}
   {#if write.outcome === "unchanged"}<p class="text-meta text-text-muted">Already matched.</p>{/if}
   {#each document.events ?? [] as event}
     <p class="text-label text-text-secondary">
@@ -158,12 +171,38 @@ const warnings = $derived.by(() => {
             onclick={() => onreview({ action: "skip_and_lock", mode: "until_sources_change" })}>Skip and lock</Button
           >
         {/if}
-        <Button
-          size="sm"
-          icon={Check}
-          disabled={busy}
-          onclick={() => onreview({ action: "approve" })}>Approve</Button
-        >
+        {#if removing}
+          {#if confirming}
+            <Button
+              size="sm"
+              variant="ghost"
+              onclick={() => (confirming = false)}>Keep entry</Button
+            >
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={busy}
+              onclick={() => {
+                confirming = false;
+                onreview({ action: "confirm_removal" });
+              }}>Confirm removal</Button
+            >
+          {:else}
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onclick={() => (confirming = true)}>Review removal</Button
+            >
+          {/if}
+        {:else}
+          <Button
+            size="sm"
+            icon={Check}
+            disabled={busy}
+            onclick={() => onreview({ action: "approve" })}>Approve</Button
+          >
+        {/if}
       </div>
     {/if}
   </div>

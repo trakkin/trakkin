@@ -20,6 +20,7 @@ enum Operation {
   OPERATION_UPDATE = 1;
   OPERATION_CREATE = 2;
   OPERATION_APPEND_EVENT = 3;
+  OPERATION_REMOVE = 4;
 }
 
 message Write {

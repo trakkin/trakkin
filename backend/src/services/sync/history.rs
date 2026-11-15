@@ -189,6 +189,8 @@ pub(super) fn plan(
                 events: vec![translated],
                 contributors: BTreeSet::from([contributor]),
                 before: effects.before(item, &[]),
+                removal_source: None,
+                guard_revision: None,
                 operation: Operation::AppendEvent,
                 origin: WriteOrigin::Policy,
                 effects,

@@ -228,6 +228,7 @@ export const Operation = {
   update: "update",
   create: "create",
   append_event: "append_event",
+  remove: "remove",
 } as const;
 
 export type WriteOrigin = (typeof WriteOrigin)[keyof typeof WriteOrigin];
@@ -553,6 +554,7 @@ export interface CapabilityProfile {
   creatable: boolean;
   fields: FieldProfile[];
   id: string;
+  removable: boolean;
 }
 
 export interface CatalogEvent {
@@ -1199,6 +1201,7 @@ export interface Rules {
   overwriteRatings?: boolean;
   regressStatus?: boolean;
   removeCompletion?: boolean;
+  reviewRemovals?: boolean;
   startRepeats?: boolean;
 }
 
@@ -1419,6 +1422,9 @@ export type ReviewDecision =
       action: "approve";
     }
   | {
+      action: "confirm_removal";
+    }
+  | {
       action: "skip";
     }
   | {
@@ -1436,6 +1442,7 @@ export interface ReviewImpact {
   clearances: number;
   completionChanges: number;
   entries: number;
+  entryRemovals: number;
   history: number;
   indirectHistory: number;
   listRemovals: number;

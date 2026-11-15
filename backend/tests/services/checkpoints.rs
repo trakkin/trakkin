@@ -1,3 +1,5 @@
+use trakkin::models::sync::Operation;
+
 use super::*;
 
 #[tokio::test]
@@ -64,6 +66,94 @@ async fn shared_history_survives_retirement() {
             .is_empty()
     );
     catalog.prune_history(30).await.unwrap();
+    h.database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn confirmed_source_removal_requires_separate_approval() {
+    let h = Harness::start().await;
+    *h.gateway.removals.lock().unwrap() = true;
+    h.scan().await;
+    let mut draft = policy(true);
+    draft.request.rules.review_removals = true;
+    let policy = h.save(draft).await;
+    let source = h.service.catalog.store.target(SOURCE).await.unwrap();
+    let mut removed = item("10", 0);
+    removed.state.as_mut().unwrap().tracked = false;
+    h.gateway
+        .untracked
+        .lock()
+        .unwrap()
+        .insert((SOURCE, "10".into()));
+    h.service
+        .catalog
+        .store
+        .record(&source, &removed)
+        .await
+        .unwrap();
+    let run = h.plan(&policy, false).await;
+    let store = &h.service.store;
+    let detail = store.run(OWNER_ID, run).await.unwrap();
+    assert_eq!(detail.impact.entry_removals, 1, "{:?}", detail.writes);
+    let id = detail
+        .writes
+        .iter()
+        .find(|w| w.document.operation == Operation::Remove)
+        .unwrap()
+        .id;
+    assert!(
+        store
+            .review(
+                OWNER_ID,
+                run,
+                detail.run.review_token,
+                None,
+                ReviewDecision::Approve
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        store
+            .review(
+                OWNER_ID,
+                run,
+                detail.run.review_token,
+                Some(&[id]),
+                ReviewDecision::Approve
+            )
+            .await
+            .is_err()
+    );
+    let ordinary = detail.writes.iter().find(|w| w.id != id).unwrap();
+    for selection in [None, Some(vec![ordinary.id]), Some(vec![id, ordinary.id])] {
+        assert!(
+            store
+                .review(
+                    OWNER_ID,
+                    run,
+                    detail.run.review_token,
+                    selection.as_deref(),
+                    ReviewDecision::ConfirmRemoval
+                )
+                .await
+                .is_err()
+        );
+    }
+    store
+        .review(
+            OWNER_ID,
+            run,
+            detail.run.review_token,
+            Some(&[id]),
+            ReviewDecision::ConfirmRemoval,
+        )
+        .await
+        .unwrap();
+    assert!(h.service.execute_next().await.unwrap());
+    let delivered = store.run(OWNER_ID, run).await.unwrap();
+    let removal = delivered.writes.iter().find(|w| w.id == id).unwrap();
+    assert_eq!(removal.outcome.as_deref(), Some("changed"), "{removal:?}");
     h.database.shutdown().await.unwrap();
 }
 

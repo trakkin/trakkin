@@ -6,7 +6,7 @@ use uuid::Uuid;
 use super::{Error, RunStatus, SyncStore, WriteStatus};
 use crate::models::{
     catalog::Item,
-    sync::{ContentEvidence, ProposedWrite, Rules, WriteOrigin},
+    sync::{ContentEvidence, Operation, ProposedWrite, Rules, WriteOrigin},
 };
 
 #[derive(FromRow)]
@@ -443,11 +443,13 @@ WHERE
         .fetch_all(&self.0)
         .await?;
         Ok(previous.iter().any(|old| {
-            old.fields.iter().any(|field| {
-                write.document.fields.iter().any(|requested| {
-                    requested.field == field.field && requested.value == field.value
+            write.document.operation == Operation::Remove
+                || old.operation == Operation::Remove
+                || old.fields.iter().any(|field| {
+                    write.document.fields.iter().any(|requested| {
+                        requested.field == field.field && requested.value == field.value
+                    })
                 })
-            })
         }))
     }
 }

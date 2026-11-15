@@ -172,6 +172,14 @@ pub(super) fn writes(writes: &[Write]) -> Result<Vec<String>> {
                     write.fields.is_empty() || write.event.is_some()
                 }
                 Operation::AppendEvent => !write.fields.is_empty() || write.event.is_none(),
+                Operation::Remove => {
+                    !write.fields.is_empty()
+                        || write.event.is_some()
+                        || write
+                            .expected_revision
+                            .as_ref()
+                            .is_none_or(String::is_empty)
+                }
                 Operation::Unspecified => true,
             }
             || write.fields.len() > 50
@@ -599,6 +607,29 @@ mod tests {
             }])
             .is_err()
         );
+    }
+
+    #[test]
+    fn removal_requires_a_revision_and_cannot_be_combined_with_other_effects() {
+        let mut write = Write {
+            item: "book".into(),
+            operation_id: vec![1],
+            operation: Operation::Remove as i32,
+            ..Default::default()
+        };
+        assert!(writes(std::slice::from_ref(&write)).is_err());
+        write.expected_revision = Some("current".into());
+        writes(std::slice::from_ref(&write)).unwrap();
+        write.event = Some(Event::default());
+        assert!(writes(std::slice::from_ref(&write)).is_err());
+        write.event = None;
+        write.fields.push(FieldValue::new(
+            field::Kind::Completed(()),
+            value::Kind::Flag(true),
+        ));
+        assert!(writes(std::slice::from_ref(&write)).is_err());
+        write.operation = Operation::Update as i32;
+        writes(&[write]).unwrap();
     }
 
     #[test]

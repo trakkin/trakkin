@@ -140,6 +140,8 @@ async fn timeline_returns_scoped_event_and_change_evidence() {
                 events: Vec::new(),
                 contributors: BTreeSet::new(),
                 before: episode.state.unwrap().fields,
+                removal_source: None,
+                guard_revision: None,
                 operation: Operation::Update,
                 origin: WriteOrigin::Edit,
                 effects: WriteEffects {

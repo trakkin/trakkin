@@ -76,6 +76,7 @@ impl Gateway for Episodes {
             maximum_writes: 1,
             capability_profiles: vec![CapabilityProfile {
                 id: "episode".into(),
+                removable: false,
                 creatable: target.id == DESTINATION,
                 append_history: false,
                 fields: vec![FieldProfile {

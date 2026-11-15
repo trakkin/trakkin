@@ -45,6 +45,7 @@ const impact = $derived(detail.impact);
 const risks = $derived(
   impact
     ? [
+        impact.entryRemovals && countLabel(impact.entryRemovals, "library entry removal"),
         impact.listRemovals && countLabel(impact.listRemovals, "list removal"),
         impact.noteChanges && countLabel(impact.noteChanges, "note change"),
         impact.entries && countLabel(impact.entries, "new entry", "new entries"),
@@ -284,6 +285,9 @@ function review(decision: Api.ReviewDecision, write?: string) {
               <p class="text-label font-medium">Across all pages: {countLabel(impact.pending, "pending change")}</p>
               {#if risks}<p class="text-meta leading-relaxed text-warning">{risks}</p>{/if}
             </div>
+            {#if impact.entryRemovals}<p class="text-meta text-warning">
+                Review each library entry removal separately before approving the remaining changes.
+              </p>{/if}
             {#if impact.history}
               <p class="text-meta text-warning">
                 Approving all changes also queues history updates. If the sync stops early, a play may show today's
@@ -307,7 +311,7 @@ function review(decision: Api.ReviewDecision, write?: string) {
         <Button
           variant="primary"
           icon={CheckCheck}
-          disabled={busy || paging || impact?.pending === 0}
+          disabled={busy || paging || impact?.pending === 0 || !!impact?.entryRemovals}
           onclick={() => void review({ action: "approve" })}>Approve all changes</Button
         >
       {/if}

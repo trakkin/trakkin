@@ -80,7 +80,7 @@ pub(super) struct ResolveAttempt {
     )
 )]
 pub(super) struct Review {
-    #[doc = "Select between 1 and 1,000 pending write IDs. Omit to approve all pending changes."]
+    #[doc = "Select between 1 and 1,000 pending write IDs. Omit to approve all pending changes only when none are entry removals."]
     #[schema(min_items = 1, max_items = 1000)]
     writes: Option<Vec<Uuid>>,
     #[doc = "The reviewToken of the run containing the proposals you reviewed."]
@@ -505,7 +505,7 @@ pub(super) async fn resolve_attempt(
     post, path = "/api/v1/sync/runs/{id}/review",
     tag = "synchronization",
     summary = "Review selected writes",
-    description = "Review up to 1,000 writes together. Approval fails for the \
+    description = "Review up to 1,000 writes together. Confirm each entry removal separately. Approval fails for the \
         entire selection if any target is missing, locked or has changed since planning.",
     params(("id" = Uuid, Path, description = "Synchronization run ID.")),
     request_body = Review,

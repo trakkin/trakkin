@@ -227,6 +227,7 @@ pub(crate) struct Rules {
     pub overwrite_ratings: bool,
     #[doc = "Allow adding a matched item to the destination library."]
     pub create_entries: bool,
+    pub review_removals: bool,
     #[doc = "Infer a tracking status from progress."]
     pub derive_status: bool,
 }
@@ -587,6 +588,7 @@ impl From<sync::Rules> for Rules {
             clear_values: source.clear_values,
             overwrite_ratings: source.overwrite_ratings,
             create_entries: source.create_entries,
+            review_removals: source.review_removals,
             derive_status: source.derive_status,
         }
     }
@@ -602,6 +604,7 @@ impl From<Rules> for sync::Rules {
             clear_values: source.clear_values,
             overwrite_ratings: source.overwrite_ratings,
             create_entries: source.create_entries,
+            review_removals: source.review_removals,
             derive_status: source.derive_status,
         }
     }

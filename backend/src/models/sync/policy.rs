@@ -62,6 +62,7 @@ pub struct Rules {
     pub clear_values: bool,
     pub overwrite_ratings: bool,
     pub create_entries: bool,
+    pub review_removals: bool,
     pub derive_status: bool,
 }
 

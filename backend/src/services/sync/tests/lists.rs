@@ -179,6 +179,7 @@ fn list_permissions_control_mirroring_and_unattended_writes() {
                 note_limit: None,
                 scale: None,
             }],
+            removable: false,
             creatable: false,
             append_history: false,
         }],

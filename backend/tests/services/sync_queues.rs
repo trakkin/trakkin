@@ -57,11 +57,14 @@ const ALIAS: Uuid = Uuid::from_u128(23);
 #[derive(Default)]
 struct Fixture {
     progress: Mutex<BTreeMap<String, u32>>,
+    second_progress: Mutex<BTreeMap<String, u32>>,
     received_batches: Mutex<Vec<Vec<String>>>,
     reads: Mutex<Vec<Vec<String>>>,
     scan_gap: Mutex<bool>,
     omit: Mutex<bool>,
     partial: Mutex<bool>,
+    removals: Mutex<bool>,
+    untracked: Mutex<std::collections::BTreeSet<(Uuid, String)>>,
     drift: Mutex<bool>,
     unavailable: Mutex<bool>,
     reassigned: Mutex<Option<String>>,
@@ -69,11 +72,23 @@ struct Fixture {
     lookups: Mutex<Vec<String>>,
 }
 
+const SECOND_DESTINATION: Uuid = Uuid::from_u128(43);
+
 struct Harness {
     _directory: tempfile::TempDir,
     database: DatabaseRuntime,
     gateway: Arc<Fixture>,
     service: SyncService,
+}
+
+impl Fixture {
+    fn progress_for(&self, source: Uuid) -> &Mutex<BTreeMap<String, u32>> {
+        if source == SECOND_DESTINATION {
+            &self.second_progress
+        } else {
+            &self.progress
+        }
+    }
 }
 
 #[tonic::async_trait]
@@ -84,7 +99,7 @@ impl Gateway for Fixture {
         _: Option<String>,
         _: u32,
     ) -> Result<ItemPage, Error> {
-        let progress = self.progress.lock().unwrap();
+        let progress = self.progress_for(target.id).lock().unwrap();
         let gap = target.id == DESTINATION && *self.scan_gap.lock().unwrap();
         let items = ["10", "20", "30", "40"]
             .into_iter()
@@ -112,10 +127,10 @@ impl Gateway for Fixture {
         target: &SourceTarget,
         mut keys: Vec<String>,
     ) -> Result<BTreeMap<String, ItemResult>, Error> {
-        assert_eq!(target.id, DESTINATION);
+        assert!(target.id == DESTINATION || *self.removals.lock().unwrap());
         keys.sort();
         self.reads.lock().unwrap().push(keys.clone());
-        let progress = self.progress.lock().unwrap();
+        let progress = self.progress_for(target.id).lock().unwrap();
         let gap = *self.scan_gap.lock().unwrap();
         Ok(keys
             .into_iter()
@@ -128,6 +143,14 @@ impl Gateway for Fixture {
                     ),
                     _ => {
                         let mut current = item(&key, progress.get(&key).copied().unwrap_or(0));
+                        if self
+                            .untracked
+                            .lock()
+                            .unwrap()
+                            .contains(&(target.id, key.clone()))
+                        {
+                            current.state.as_mut().unwrap().tracked = false;
+                        }
                         if self.reassigned.lock().unwrap().as_ref() == Some(&key) {
                             current.addresses = vec![ContentAddress::reference(
                                 "example.tracker://media/replacement",
@@ -147,9 +170,15 @@ impl Gateway for Fixture {
         if target.id == SOURCE && *self.unavailable.lock().unwrap() {
             return Err(Error::Admission("input offline".into()));
         }
+        let removable = *self.removals.lock().unwrap();
         Ok(Profile {
             identity_namespaces: ["example.tracker".into()].into(),
             maximum_writes: 2,
+            mutation: removable.then_some(trakkin::models::catalog::MutationContract {
+                checks_revision: true,
+                atomic: true,
+                deduplicates_operations: false,
+            }),
             write_effects: if *self.drift.lock().unwrap() {
                 BTreeMap::from([(
                     Selection::Progress,
@@ -163,7 +192,8 @@ impl Gateway for Fixture {
             },
             capability_profiles: vec![CapabilityProfile {
                 id: "anime".into(),
-                creatable: false,
+                removable,
+                creatable: removable,
                 append_history: false,
                 fields: vec![
                     FieldProfile {
@@ -219,11 +249,11 @@ impl Gateway for Fixture {
         target: &SourceTarget,
         writes: Vec<Write>,
     ) -> Result<BTreeMap<String, WriteOutcome>, Error> {
-        assert_eq!(target.id, DESTINATION);
+        assert!(matches!(target.id, DESTINATION | SECOND_DESTINATION));
         assert!((1..=2).contains(&writes.len()));
         for write in &writes {
             let count = self
-                .progress
+                .progress_for(target.id)
                 .lock()
                 .unwrap()
                 .get(&write.item)
@@ -233,8 +263,8 @@ impl Gateway for Fixture {
         }
         let mut batches = self.received_batches.lock().unwrap();
         batches.push(writes.iter().map(|write| write.item.clone()).collect());
-        let mut progress = self.progress.lock().unwrap();
-        if batches.len() == 1 {
+        let mut progress = self.progress_for(target.id).lock().unwrap();
+        if batches.len() == 1 && !*self.removals.lock().unwrap() {
             progress.insert(writes[0].item.clone(), 5);
             if *self.partial.lock().unwrap() {
                 let key = &writes[0].item;
@@ -259,7 +289,14 @@ impl Gateway for Fixture {
                     })
                     .unwrap_or(0);
                 progress.insert(write.item.clone(), count);
-                let observed = item(&write.item, count);
+                let mut observed = item(&write.item, count);
+                let mut untracked = self.untracked.lock().unwrap();
+                if write.operation == trakkin::models::sync::Operation::Remove {
+                    untracked.insert((target.id, write.item.clone()));
+                    observed.state.as_mut().unwrap().tracked = false;
+                } else {
+                    untracked.remove(&(target.id, write.item.clone()));
+                }
                 (write.item, WriteOutcome::Applied(Box::new(observed)))
             })
             .collect())

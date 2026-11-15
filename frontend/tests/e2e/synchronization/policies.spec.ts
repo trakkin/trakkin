@@ -56,6 +56,7 @@ test("configures a route first and limits data and resolvers to that route's cap
       {
         id: "playable",
         appendHistory: true,
+        removable: false,
         creatable: false,
         fields: [{ field: { kind: "completed" }, writable: true, clearable: false }],
       },
@@ -79,6 +80,7 @@ test("configures a route first and limits data and resolvers to that route's cap
       {
         id: "counter",
         appendHistory: false,
+        removable: false,
         creatable: true,
         fields: [
           { field: { kind: "progress", axis: "episode" }, writable: true, clearable: false },
@@ -292,6 +294,7 @@ test("disabling a timer preserves its expression and clearing it saves a manual 
           {
             id: "playable",
             appendHistory: false,
+            removable: false,
             creatable: false,
             fields: [{ field: { kind: "completed" }, writable: true, clearable: false }],
           },
@@ -396,6 +399,7 @@ test("a list-only policy mirrors removals only when explicitly selected", async 
           {
             id: "entry",
             appendHistory: false,
+            removable: false,
             creatable: false,
             fields: [
               {

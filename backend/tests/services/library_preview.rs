@@ -134,6 +134,7 @@ impl Gateway for Fixture {
                         note_limit: None,
                         scale: None,
                     }],
+                    removable: false,
                     creatable: false,
                     append_history: false,
                 }],
@@ -152,6 +153,7 @@ impl Gateway for Fixture {
                     note_limit: None,
                     scale: None,
                 }],
+                removable: false,
                 creatable: true,
                 append_history: false,
             }],
@@ -654,6 +656,7 @@ impl Gateway for HistoryFixture {
             capability_profiles: vec![CapabilityProfile {
                 id: "lecture".into(),
                 fields: vec![],
+                removable: false,
                 creatable: false,
                 append_history: true,
             }],

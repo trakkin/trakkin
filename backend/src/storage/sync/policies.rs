@@ -168,10 +168,15 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                 r#"
 INSERT INTO sync_policy_sources (
     policy_id,
-    source_id, role, position
+    source_id, role, position, removal_baseline
 )
 SELECT
-    $1 AS policy_id, source_id, $2 AS role, position
+    $1 AS policy_id, source_id, $2 AS role, position,
+    (
+        SELECT revision
+        FROM catalog_source_updates u
+        WHERE u.source_id = members.source_id
+    ) AS removal_baseline
 FROM
     UNNEST($3::UUID[]) WITH ORDINALITY AS members (source_id, position)
 "#,

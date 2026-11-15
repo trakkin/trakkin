@@ -99,6 +99,9 @@ CROSS JOIN
             count(*) FILTER (WHERE reviewing) AS pending,
             count(*) FILTER (WHERE reviewing AND 'entry' = any(impact))
                 AS entries,
+            count(*) FILTER (
+                WHERE reviewing AND 'entry_removal' = any(impact)
+            ) AS entry_removals,
             count(*) FILTER (WHERE reviewing AND 'history' = any(impact))
                 AS history,
             count(*) FILTER (

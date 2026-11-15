@@ -9,7 +9,7 @@ use super::{
 };
 use crate::models::{
     catalog::{Field, FieldValue, Item, Selection, SourceTarget},
-    sync::{AttemptAction, Lock, ProposedWrite, ReviewDecision, WriteOrigin},
+    sync::{AttemptAction, Lock, Operation, ProposedWrite, ReviewDecision, WriteOrigin},
 };
 
 impl SyncStore {
@@ -21,12 +21,16 @@ impl SyncStore {
         writes: Option<&[Uuid]>,
         decision: ReviewDecision,
     ) -> Result<RunDetail, Error> {
+        let confirm_removal = matches!(decision, ReviewDecision::ConfirmRemoval);
         let valid_selection = match writes {
             None => matches!(decision, ReviewDecision::Approve),
+            Some(ids) if confirm_removal => ids.len() == 1,
             Some(ids) => (1..=1000).contains(&ids.len()),
         };
         if !valid_selection {
-            return Err(Error::Invalid("Select writes to review.".into()));
+            return Err(Error::Invalid(
+                "Select writes to review. Confirm each entry removal separately.".into(),
+            ));
         }
         let requires_evidence = !matches!(decision, ReviewDecision::Skip);
         let mut tx = self.0.begin().await?;
@@ -63,6 +67,14 @@ UPDATE
         } else {
             Vec::new()
         };
+        if permitted
+            .iter()
+            .any(|row| (row.document.operation == Operation::Remove) != confirm_removal)
+        {
+            return Err(Error::Invalid(
+                "Confirm each entry removal separately from other changes.".into(),
+            ));
+        }
         let updated = sqlx::query(
             r#"
 UPDATE sync_writes
@@ -79,7 +91,7 @@ WHERE
         .bind(run)
         .bind(writes)
         .bind(match decision {
-            ReviewDecision::Approve => WriteStatus::Queued,
+            ReviewDecision::Approve | ReviewDecision::ConfirmRemoval => WriteStatus::Queued,
             ReviewDecision::Skip | ReviewDecision::SkipAndLock { .. } => WriteStatus::Skipped,
         })
         .execute(&mut *tx)

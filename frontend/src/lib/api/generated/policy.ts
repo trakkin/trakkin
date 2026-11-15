@@ -90,6 +90,7 @@ export const policy = {
     overwriteRatings: false,
     regressStatus: false,
     removeCompletion: false,
+    reviewRemovals: false,
     startRepeats: false,
   },
   selections: [

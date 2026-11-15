@@ -258,6 +258,7 @@ pub(crate) struct CapabilityProfile {
     pub fields: Vec<FieldProfile>,
     #[doc = "Whether the provider can add an untracked item to the library."]
     pub creatable: bool,
+    pub removable: bool,
     #[doc = "Whether this type of item accepts new history events."]
     pub append_history: bool,
 }
@@ -637,6 +638,7 @@ impl From<catalog::CapabilityProfile> for CapabilityProfile {
             id: source.id,
             fields: source.fields.into_iter().map(Into::into).collect(),
             creatable: source.creatable,
+            removable: source.removable,
             append_history: source.append_history,
         }
     }

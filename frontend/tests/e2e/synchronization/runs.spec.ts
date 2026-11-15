@@ -31,6 +31,7 @@ test("previews proposed progress and approves the run explicitly", async ({ page
       statusChanges: 2,
       completionChanges: 0,
       listRemovals: 0,
+      entryRemovals: 0,
       noteChanges: 0,
       history: 0,
       indirectHistory: 3,

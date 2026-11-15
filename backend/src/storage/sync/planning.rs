@@ -386,6 +386,7 @@ INSERT INTO sync_runs (
 pub(super) fn review_impact(write: &ProposedWrite) -> Vec<&'static str> {
     [
         ("entry", write.operation == Operation::Create),
+        ("entry_removal", write.operation == Operation::Remove),
         ("remove", write.removes_membership()),
         ("note", write.affects(Selection::Notes)),
         ("history", !write.events.is_empty()),

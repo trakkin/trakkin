@@ -53,7 +53,11 @@ const changes = $derived.by(() => {
             : appended.time.value}
         </p>
       {/each}
-      {#if evidence.data.operation === "create"}<p class="text-meta text-text-muted">New library entry</p>{/if}
+      {#if evidence.data.operation === "remove"}<p class="text-meta text-warning">
+          Remove library entry
+        </p>{:else if evidence.data.operation === "create"}<p class="text-meta text-text-muted">
+          New library entry
+        </p>{/if}
     {/if}
   </section>
 {:else if evidence.kind === "scan"}

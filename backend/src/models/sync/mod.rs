@@ -82,10 +82,11 @@ pub enum LockMode {
 #[derive(Clone, Copy, Debug, Deserialize, utoipa::ToSchema)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 #[schema(
-    description = "`approve` queues changes. `skip` rejects proposals. `skip_and_lock` also protects the current destination values."
+    description = "`approve` queues ordinary changes. `confirm_removal` requires exactly one entry removal. `skip` rejects proposals. `skip_and_lock` also protects the current destination values."
 )]
 pub enum ReviewDecision {
     Approve,
+    ConfirmRemoval,
     Skip,
     SkipAndLock { mode: LockMode },
 }
@@ -108,11 +109,14 @@ pub struct Lock {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
-#[schema(description = "The provider operation.")]
+#[schema(
+    description = "The provider operation. Removal affects the library entry only and requires explicit confirmation."
+)]
 pub enum Operation {
     Update,
     Create,
     AppendEvent,
+    Remove,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, utoipa::ToSchema)]
@@ -123,6 +127,13 @@ pub enum Operation {
 pub enum WriteOrigin {
     Policy,
     Edit,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct RemovalSource {
+    pub source: Uuid,
+    pub key: String,
+    pub revision: i64,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -142,6 +153,8 @@ pub struct ProposedWrite {
     pub events: Vec<Event>,
     pub contributors: BTreeSet<Contributor>,
     pub before: Vec<FieldValue>,
+    pub removal_source: Option<RemovalSource>,
+    pub guard_revision: Option<i64>,
     pub operation: Operation,
     pub origin: WriteOrigin,
     pub effects: WriteEffects,
@@ -217,12 +230,21 @@ impl Contributor {
 
 impl ProposedWrite {
     pub(crate) fn guarded_values(&self, item: &Item) -> Vec<FieldValue> {
+        if self.operation == Operation::Remove {
+            return item
+                .state
+                .as_ref()
+                .map(|s| s.fields.clone())
+                .unwrap_or_default();
+        }
         self.effects.before(item, &self.fields)
     }
 
     pub(crate) fn blocked(&self, locks: &[Lock]) -> bool {
-        self.effects
-            .blocked_by_lock(locks, &self.fields, self.origin == WriteOrigin::Edit)
+        (self.operation == Operation::Remove && !locks.is_empty())
+            || self
+                .effects
+                .blocked_by_lock(locks, &self.fields, self.origin == WriteOrigin::Edit)
     }
 
     pub(crate) fn starts_repeat(&self) -> bool {
@@ -285,7 +307,8 @@ impl ProposedWrite {
     }
 
     pub(crate) fn needs_review(&self) -> bool {
-        self.starts_repeat()
+        self.operation == Operation::Remove
+            || self.starts_repeat()
             || self.origin == WriteOrigin::Policy
                 && (self.removes_membership() || self.replaces_note())
             || !self.events.is_empty()

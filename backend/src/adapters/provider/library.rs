@@ -258,6 +258,7 @@ impl Gateway for ProcessGateway {
                 .map(|capabilities| {
                     Ok(CapabilityProfile {
                         id: capabilities.id,
+                        removable: capabilities.removable,
                         creatable: capabilities.creatable
                             && !unsupported.contains(&Selection::Status),
                         append_history: capabilities.append_history
@@ -457,6 +458,7 @@ impl Gateway for ProcessGateway {
                     operation: match write.operation {
                         Operation::Create => wire::Operation::Create,
                         Operation::Update => wire::Operation::Update,
+                        Operation::Remove => wire::Operation::Remove,
                         Operation::AppendEvent => wire::Operation::AppendEvent,
                     } as i32,
                     expected_revision: write.expected_revision,

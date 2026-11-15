@@ -204,6 +204,7 @@ pub struct CapabilityProfile {
     pub id: String,
     pub fields: Vec<FieldProfile>,
     pub creatable: bool,
+    pub removable: bool,
     pub append_history: bool,
 }
 

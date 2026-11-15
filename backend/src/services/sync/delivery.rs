@@ -58,7 +58,8 @@ impl Settlement {
     }
 
     fn review(write: &ClaimedWrite, current: &Item, explanation: &str) -> Self {
-        if write.document.derived_status
+        if write.document.operation == Operation::Remove
+            || write.document.derived_status
             || (write.document.origin == WriteOrigin::Policy
                 && (write.document.repeat_sensitive()
                     || current.state.as_ref().is_some_and(|state| {
@@ -343,7 +344,7 @@ impl SyncService {
             return Ok(blocked("A field this change would affect is now locked."));
         }
         if events.is_empty()
-            && matches_fields(&current, &write.document.fields)
+            && matches_write(&current, &write.document)
             && write.document.confirms_pass(&current)
         {
             return Ok(Prepared::Settle(
@@ -401,6 +402,27 @@ impl SyncService {
             return Ok(blocked(
                 "The item was added to or removed from the destination after planning.",
             ));
+        }
+        if write.document.operation == Operation::Remove
+            && (!capabilities.removable
+                || !write.document.fields.is_empty()
+                || !profile.mutation.as_ref().is_some_and(|m| m.checks_revision))
+        {
+            return Ok(blocked("The provider cannot safely remove this entry"));
+        }
+        if write.document.operation == Operation::Remove
+            && write.document.origin == WriteOrigin::Policy
+        {
+            let Some(source) = &write.document.removal_source else {
+                return Ok(blocked("No confirmed source removal"));
+            };
+            if !write.rules.review_removals
+                || !self
+                    .removal_current(write.user_id, source, &current)
+                    .await?
+            {
+                return Ok(blocked("The original source removal could not be verified"));
+            }
         }
         if let Err(error) = super::engine::validate_fields(&current, &write.document.fields) {
             return Ok(blocked(&error.message));
@@ -496,7 +518,7 @@ impl SyncService {
                 Some(WriteOutcome::Applied(item) | WriteOutcome::Unchanged(item))
                     if event.is_none()
                         && item.key == write.document.item_key
-                        && matches_fields(&item, &write.document.fields)
+                        && matches_write(&item, &write.document)
                         && write.document.confirms_pass(&item) =>
                 {
                     let cached = self
@@ -607,7 +629,7 @@ impl SyncService {
                     .filter(|field| matches_fields(&item, std::slice::from_ref(field)))
                     .cloned()
                     .collect::<Vec<_>>();
-                if matches_fields(&item, &write.document.fields) {
+                if matches_write(&item, &write.document) {
                     return Ok(Settlement::report(
                         WriteStatus::Applied,
                         "The values match. Trakkin may not have made the change.",
@@ -793,6 +815,13 @@ fn receipts(
         }
     }
     effects
+}
+
+fn matches_write(item: &Item, write: &ProposedWrite) -> bool {
+    if write.operation == Operation::Remove {
+        return item.state.as_ref().is_some_and(|state| !state.tracked);
+    }
+    matches_fields(item, &write.fields)
 }
 
 fn matches_fields(item: &Item, fields: &[FieldValue]) -> bool {

@@ -16,6 +16,7 @@ pub(super) struct PermittedWrite {
     pub document: ProposedWrite,
     #[sqlx(json)]
     pub item: Item,
+    valid_from: i64,
 }
 
 #[derive(FromRow)]
@@ -34,7 +35,7 @@ pub(super) async fn permitted_writes(
 ) -> Result<Vec<PermittedWrite>, Error> {
     let mut writes: Vec<PermittedWrite> = sqlx::query_as(
         r#"
-SELECT w.id, w.document, i.document AS item
+SELECT w.id, w.document, i.valid_from, i.document AS item
 FROM sync_writes w
 JOIN catalog_items i
     ON
@@ -74,7 +75,10 @@ WHERE
     }
     writes.retain(|row| {
         let write = &row.document;
-        write.interpretation == row.item.interpretation()
+        write
+            .guard_revision
+            .is_none_or(|revision| revision == row.valid_from)
+            && write.interpretation == row.item.interpretation()
             && same_values(&write.guarded_values(&row.item), &write.before)
             && grouped
                 .get(&row.id)

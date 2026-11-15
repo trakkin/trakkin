@@ -115,11 +115,16 @@ impl SyncService {
             let mut request = policy.draft.request;
             let acquired = self.preview.acquire(run.user_id, &mut request).await?;
             let locks = self.store.destination_locks(&request.destinations).await?;
-            self.preview.capture(run.user_id, &request).await?.plan(
+            let mut preview = self.preview.capture(run.user_id, &request).await?.plan(
                 &request,
                 &locks,
                 Some(acquired),
-            )
+            )?;
+            if policy.draft.enabled && request.rules.review_removals {
+                self.removals(run.user_id, id, &request, &locks, &mut preview)
+                    .await?;
+            }
+            Ok(preview)
         })
         .await;
         let plan = match plan {
@@ -220,6 +225,8 @@ impl SyncService {
             events: Vec::new(),
             contributors: BTreeSet::new(),
             before,
+            removal_source: None,
+            guard_revision: None,
             operation: Operation::Update,
             origin: WriteOrigin::Edit,
             effects,

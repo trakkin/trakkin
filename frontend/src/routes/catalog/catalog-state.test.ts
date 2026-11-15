@@ -15,12 +15,14 @@ test("state rows join observed values, capabilities and locks by field and axis"
       {
         id: "different",
         fields: [{ field: chapters, writable: true, clearable: true }],
+        removable: false,
         creatable: false,
         appendHistory: false,
       },
       {
         id: item.capabilityProfile,
         fields: [{ field: volumes, writable: true, clearable: false }],
+        removable: false,
         creatable: false,
         appendHistory: false,
       },

@@ -4,6 +4,7 @@ mod findings;
 mod locks;
 mod planning;
 mod policies;
+mod removals;
 mod review;
 mod runs;
 
@@ -117,6 +118,7 @@ pub struct ReviewImpact {
     pub pending: i64,
     #[doc = "Writes that would add a new library entry."]
     pub entries: i64,
+    pub entry_removals: i64,
     #[doc = "Writes that explicitly append history."]
     pub history: i64,
     #[doc = "Writes that could add history as a side effect."]

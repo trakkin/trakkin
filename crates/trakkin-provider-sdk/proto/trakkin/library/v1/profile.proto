@@ -35,6 +35,7 @@ message CapabilityProfile {
   repeated FieldProfile fields = 2;
   bool creatable = 3;
   bool append_history = 4;
+  bool removable = 5;
 }
 
 enum Channel {

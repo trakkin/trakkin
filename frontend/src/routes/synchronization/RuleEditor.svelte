@@ -19,7 +19,7 @@ import PolicyMemberships from "$/routes/synchronization/PolicyMemberships.svelte
 import PolicyRoute from "$/routes/synchronization/PolicyRoute.svelte";
 import PolicySchedule from "$/routes/synchronization/PolicySchedule.svelte";
 import { CalendarClock, Layers, Workflow } from "@lucide/svelte";
-import { Button, Notice, SectionHeading, TextInput } from "@trakkin/svelte";
+import { Button, Checkbox, Notice, SectionHeading, TextInput } from "@trakkin/svelte";
 import { tick, untrack } from "svelte";
 
 type Props = {
@@ -291,6 +291,17 @@ async function save() {
       ontoggle={toggle}
       onreorder={(order) => (reorderedSources = order)}
     />
+    <label class="flex items-center gap-2 text-label">
+      <Checkbox
+        checked={rules.reviewRemovals}
+        onCheckedChange={(v) => (rules.reviewRemovals = v)}
+      />
+      Review confirmed removals
+    </label>
+    <p class="text-meta text-text-muted">
+      Off by default. With one source, a verified removal can be proposed for a matching library entry. Each removal
+      requires confirmation. Provider activity and history may be permanent.
+    </p>
   </section>
   <section
     aria-labelledby={`${id}-data-heading`}

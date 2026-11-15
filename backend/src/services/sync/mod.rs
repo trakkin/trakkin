@@ -9,6 +9,7 @@ mod findings;
 mod history;
 mod planner;
 mod preview;
+mod removals;
 
 pub use crate::models::sync::{
     ContentEvidence, Contributor, MembershipRoute, Policy, PolicyDraft, PreviewRequest,

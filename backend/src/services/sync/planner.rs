@@ -524,6 +524,8 @@ impl Authority<'_> {
             fields,
             events: Vec::new(),
             contributors,
+            removal_source: None,
+            guard_revision: None,
             operation: if self.create {
                 Operation::Create
             } else {
