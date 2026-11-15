@@ -50,7 +50,8 @@ const connections = $derived(connectionRows(data.sources));
 const connection = $derived(connections.find((row) => row.id === connectionId));
 const libraries = $derived(data.sources.filter((entry) => entry.connection.id === connectionId));
 const sources = $derived(sourceRows(libraries));
-const source = $derived(libraries.find((entry) => entry.source.id === sourceId)?.source);
+const library = $derived(libraries.find((entry) => entry.source.id === sourceId));
+const source = $derived(library?.source);
 const crumbs = $derived([
   { label: "Connections", name: "Connections", select: showConnections },
   ...(connection ? [{ label: connection.name, name: `Sources in ${connection.label}`, select: showSources }] : []),
@@ -237,6 +238,24 @@ function setDepth(length: number) {
 
 <svelte:window onkeydown={escapeDetails} />
 
+{#if !connection && data.unavailable.length}
+  <details class="page-gutter max-h-48 shrink-0 overflow-y-auto py-2 text-label text-text-secondary">
+    <summary class="cursor-pointer">History for unavailable or unselected libraries</summary>
+    {#each data.unavailable as entry (entry.source.id)}
+      <div class="flex items-center justify-between gap-2 py-1">
+        <span
+          >{entry.connection.displayName} &middot; {entry.source.displayName} &middot; {entry.source
+            .accountDisplayName}</span
+        >
+        <CatalogRecovery
+          sourceId={entry.source.id}
+          available={false}
+        />
+      </div>
+    {/each}
+  </details>
+{/if}
+
 {#if !data.sources.length}
   <EmptyState
     fill
@@ -274,7 +293,10 @@ function setDepth(length: number) {
         </h2>
       {/if}
       {#if source}
-        <CatalogRecovery sourceId={source.id} />
+        <CatalogRecovery
+          sourceId={source.id}
+          available={source.availability === "available" && library?.connection.status === "ready"}
+        />
         <CatalogScanButton
           name={source.displayName}
           scan={scan.active}

@@ -154,3 +154,32 @@ test("entry removal requires an explicit confirmation and a current review", asy
   await page.getByText("Undo changes", { exact: true }).click();
   await expect(page.getByRole("button", { name: "Preview undo" })).toBeVisible();
 });
+
+test("an unavailable library keeps its saved titles readable without a provider", async ({ page }) => {
+  const item = catalogEntry("Northstar", "movie/1").item;
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/connections")
+      return json(route, [{ ...connection, sources: [{ ...source, availability: "removed" }] }]);
+    if (path === library + "/checkpoints") return json(route, []);
+    if (path === library + "/versions")
+      return json(route, [
+        {
+          revision: 7,
+          observedAt: 10,
+          retired: false,
+          providerVersion: "1.0",
+          item: { ...item, state: { tracked: true, fields: [rating] } },
+        },
+      ]);
+    return fallback(route);
+  });
+  await page.goto("/catalog");
+  await page.getByText("History for unavailable or unselected libraries").click();
+  await page.getByRole("button", { name: "Recovery", exact: true }).click();
+  await page.getByRole("tab", { name: "Saved entries" }).click();
+  await page.getByRole("button", { name: "Northstar" }).click();
+  await page.getByRole("button", { name: /Revision 7/ }).click();
+  await expect(page.getByRole("checkbox", { name: /Rating/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Preview item restore" })).toBeDisabled();
+});

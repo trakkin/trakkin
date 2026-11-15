@@ -12,7 +12,7 @@ import { Button, Checkbox, Chip, Dialog, LoadingState, Notice, Tabs, TextInput }
 import { getAbortSignal } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 
-let { sourceId, itemKey }: { sourceId: string; itemKey?: string } = $props();
+let { sourceId, itemKey, available = true }: { sourceId: string; itemKey?: string; available?: boolean } = $props();
 const checkpoints = new PagedResults<Api.Checkpoint, string>("Could not load library checkpoints.");
 const versions = new PagedResults<Api.ItemVersion, string>("Could not load item history.");
 let open = $state(false);
@@ -61,7 +61,7 @@ $effect(() => {
 $effect(() => {
   locked = false;
   lockError = "";
-  if (!open || !removedKey) return;
+  if (!open || !removedKey || !available) return;
   locked = undefined;
   const signal = AbortSignal.any([getAbortSignal(), sessionRequest().signal]);
   lockScope = signal;
@@ -130,14 +130,14 @@ function close() {
         >
           <Tabs.List aria-label="Recovery history">
             <Tabs.Trigger value="checkpoints">Checkpoints</Tabs.Trigger>
-            <Tabs.Trigger value="removed">Removed entries</Tabs.Trigger>
+            <Tabs.Trigger value="removed">{available ? "Removed entries" : "Saved entries"}</Tabs.Trigger>
           </Tabs.List>
         </Tabs.Root>
       {:else if removedKey}
         <Button
           size="sm"
           variant="ghost"
-          onclick={() => (removedKey = undefined)}>Back to removed entries</Button
+          onclick={() => (removedKey = undefined)}>Back to {available ? "removed" : "saved"} entries</Button
         >
         {#if locked}
           <p class="text-meta text-text-secondary">
@@ -152,6 +152,9 @@ function close() {
         {/if}
         {#if lockError}<Notice tone="warning">{lockError}</Notice>{/if}
       {/if}
+      {#if !available}<Notice tone="warning"
+          >Saved values are available offline. Reconnect or select this library to restore them.</Notice
+        >{/if}
       {#if showingCheckpoints}
         <p class="text-meta text-text-muted">
           A checkpoint records what Trakkin last observed. A complete scan is required before a library restore.
@@ -177,13 +180,16 @@ function close() {
               >
             </button>
             {#if checkpoint?.id === point.id}
-              <RecoveryAction target={{ kind: "library", source: sourceId, checkpoint: point.id }} />
+              <RecoveryAction
+                disabled={!available}
+                target={{ kind: "library", source: sourceId, checkpoint: point.id }}
+              />
             {/if}
           </div>
         {/each}
       {:else}
         {#if !key}<TextInput
-            aria-label="Search removed entries"
+            aria-label={available ? "Search removed entries" : "Search saved entries"}
             placeholder="Search saved titles"
             bind:value={search}
           />{/if}
@@ -242,7 +248,7 @@ function close() {
                   </label>
                 {/each}
                 <RecoveryAction
-                  disabled={locked !== false || !fields.size}
+                  disabled={!available || locked !== false || !fields.size}
                   target={{
                     kind: "item",
                     source: sourceId,
