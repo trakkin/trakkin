@@ -30,6 +30,7 @@ test("library recovery shows partial coverage and queues a reviewed comparison",
       expect(route.request().postDataJSON()).toEqual({
         target: { kind: "library", source: sourceId, checkpoint: "old" },
         protection: "until_sources_change",
+        includeRemovals: false,
       });
       queued = true;
       return json(route, { run, writes: [] });
@@ -100,4 +101,56 @@ test("removed entry history retains saved fields across provider versions", asyn
   await ratingField.click();
   await preview.click();
   await expect(page).toHaveURL(/synchronization\?run=/);
+});
+
+test("entry removal requires an explicit confirmation and a current review", async ({ page }) => {
+  let reviewed = false;
+  const write = {
+    id: "remove",
+    status: "review",
+    attempts: 0,
+    document: {
+      destination: sourceId,
+      title: "Northstar",
+      itemKey: "movie/1",
+      references: [],
+      fields: [],
+      before: [rating],
+      contributors: [],
+      operation: "remove",
+      origin: "recovery",
+      effects: [],
+    },
+  };
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/sync/runs/" + runId)
+      return json(route, {
+        run: { ...run, status: "awaiting_review", writeCount: 1 },
+        impact: { pending: 1, entryRemovals: 1 },
+        writes: [write],
+      });
+    if (path === `/api/v1/sync/runs/${runId}/review`) {
+      expect(route.request().postDataJSON()).toEqual({
+        reviewToken: "current",
+        writes: ["remove"],
+        decision: { action: "confirm_removal" },
+      });
+      reviewed = true;
+      return json(route, {
+        run: { ...run, writeCount: 1 },
+        impact: { pending: 0 },
+        writes: [{ ...write, status: "applied" }],
+      });
+    }
+    return fallback(route);
+  });
+  await page.goto(`/synchronization?run=${runId}`);
+  await expect(page.getByRole("button", { name: "Approve all changes" })).toBeDisabled();
+  await page.getByRole("button", { name: "Review removal" }).click();
+  expect(reviewed).toBe(false);
+  await page.getByRole("button", { name: "Confirm removal" }).click();
+  await expect.poll(() => reviewed).toBe(true);
+  await page.getByText("Undo changes", { exact: true }).click();
+  await expect(page.getByRole("button", { name: "Preview undo" })).toBeVisible();
 });

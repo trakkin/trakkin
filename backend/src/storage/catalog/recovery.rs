@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 use sqlx::FromRow;
 use utoipa::ToSchema;
@@ -266,6 +268,37 @@ ORDER BY saved.item_key LIMIT $5
         .bind(limit)
         .fetch_all(&self.0)
         .await?)
+    }
+
+    pub(crate) async fn versions_since(
+        &self,
+        user: Uuid,
+        source: Uuid,
+        starts: &BTreeMap<&str, i64>,
+    ) -> Result<BTreeMap<String, Vec<Version>>, Error> {
+        let rows: Vec<Version> = sqlx::query_as(
+            r#"
+SELECT v.* FROM catalog_versions v
+JOIN unnest($3::text[], $4::bigint[]) AS requested (item_key, revision)
+    ON v.item_key = requested.item_key AND v.valid_from >= requested.revision
+WHERE v.user_id = $1 AND v.source_id = $2
+ORDER BY v.item_key, v.valid_from
+"#,
+        )
+        .bind(user)
+        .bind(source)
+        .bind(starts.keys().copied().collect::<Vec<_>>())
+        .bind(starts.values().copied().collect::<Vec<_>>())
+        .fetch_all(&self.0)
+        .await?;
+        let mut versions = BTreeMap::<_, Vec<_>>::new();
+        for row in rows {
+            versions
+                .entry(row.document.key.clone())
+                .or_default()
+                .push(row);
+        }
+        Ok(versions)
     }
 
     pub async fn prune_history(&self, days: i32) -> Result<(), Error> {

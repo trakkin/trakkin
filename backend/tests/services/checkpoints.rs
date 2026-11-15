@@ -162,7 +162,156 @@ async fn shared_history_restores_a_version_and_library_and_survives_retirement()
 }
 
 #[tokio::test]
-async fn confirmed_source_removal_requires_separate_approval() {
+async fn undo_uses_confirmed_mutations_and_preserves_later_edits_and_ambiguous_results() {
+    let h = Harness::scanned().await;
+    let policy = h.save(policy(true)).await;
+    let run = h.plan(&policy, false).await;
+    while h.service.execute_next().await.unwrap() {}
+    let result = h.service.store.run(OWNER_ID, run).await.unwrap();
+    let changed = result
+        .writes
+        .iter()
+        .filter(|w| w.outcome.as_deref() == Some("changed"))
+        .collect::<Vec<_>>();
+    assert_eq!(changed.len(), 2);
+    let key = &changed[0].document.item_key;
+    let store = &h.service.catalog.store;
+    let target = store.target(DESTINATION).await.unwrap();
+    for n in [7, 5] {
+        store.record(&target, &item(key, n)).await.unwrap();
+    }
+    let plan = preview(
+        &h,
+        RecoveryTarget::Run { id: run },
+        Protection::UntilSourcesChange,
+    )
+    .await;
+    assert_eq!(plan.writes.len(), 1);
+    assert_eq!(
+        plan.writes[0].document.item_key,
+        changed[1].document.item_key
+    );
+    assert_eq!(
+        plan.writes[0].document.locks[0]
+            .baseline
+            .as_ref()
+            .unwrap()
+            .value,
+        Some(ItemValue::Count(5))
+    );
+    let stale = h.service.start(OWNER_ID, policy.id, false).await.unwrap();
+    apply(&h, &plan).await;
+    assert_eq!(
+        h.service
+            .store
+            .run(OWNER_ID, stale.run.id)
+            .await
+            .unwrap()
+            .run
+            .status,
+        RunStatus::Cancelled
+    );
+    assert_eq!(
+        h.gateway.progress.lock().unwrap()[&changed[1].document.item_key],
+        0
+    );
+    let checkpoints = store
+        .checkpoints(OWNER_ID, DESTINATION, None, 20)
+        .await
+        .unwrap();
+    assert_eq!(
+        checkpoints.iter().filter(|c| c.run_id == Some(run)).count(),
+        1
+    );
+    assert_eq!(
+        checkpoints
+            .iter()
+            .filter(|c| c.run_id == Some(plan.run.id))
+            .count(),
+        1
+    );
+
+    let versions = store
+        .versions(OWNER_ID, DESTINATION, key, None, 10)
+        .await
+        .unwrap();
+    let gap = sqlx::query(
+        "DELETE FROM catalog_item_versions
+         WHERE source_id = $1 AND item_key = $2 AND valid_from = $3",
+    )
+    .bind(DESTINATION)
+    .bind(key)
+    .bind(versions[1].valid_from)
+    .execute(&h.database.pool())
+    .await
+    .unwrap();
+    assert_eq!(gap.rows_affected(), 1);
+    let retry = preview(&h, RecoveryTarget::Run { id: run }, Protection::None).await;
+    assert!(retry.writes.is_empty(), "{:?}", retry.writes);
+    h.database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn approving_one_library_does_not_supersede_work_for_an_unselected_library() {
+    let h = Harness::start().await;
+    *h.gateway.removals.lock().unwrap() = true;
+    support::seed_source(&h.database.pool(), SECOND_DESTINATION).await;
+    sync::scan(
+        &h.service.catalog,
+        [SOURCE, DESTINATION, SECOND_DESTINATION],
+    )
+    .await;
+    let mut draft = policy(false);
+    draft.request.destinations.push(SECOND_DESTINATION);
+    let original = h.save(draft).await;
+    let run = h.plan(&original, false).await;
+    while h.service.execute_next().await.unwrap() {}
+    let undo = preview(&h, RecoveryTarget::Run { id: run }, Protection::None).await;
+    let selected = undo
+        .writes
+        .iter()
+        .find(|w| w.document.destination == DESTINATION)
+        .unwrap();
+    assert!(
+        undo.writes
+            .iter()
+            .any(|w| w.document.destination == SECOND_DESTINATION)
+    );
+    let mut draft = policy(true);
+    draft.name = "Independent destination".into();
+    draft.request.destinations = vec![SECOND_DESTINATION];
+    let other = h.save(draft).await;
+    let queued = h.service.start(OWNER_ID, other.id, false).await.unwrap();
+    let store = &h.service.store;
+    store
+        .review(
+            OWNER_ID,
+            undo.run.id,
+            undo.run.review_token,
+            Some(&[selected.id]),
+            ReviewDecision::Approve,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.run(OWNER_ID, queued.run.id).await.unwrap().run.status,
+        RunStatus::Queued
+    );
+    let protected: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM sync_catalogs
+         JOIN recovery_catalogs USING (catalog)
+         WHERE run_id = $1",
+    )
+    .bind(undo.run.id)
+    .fetch_all(&h.database.pool())
+    .await
+    .unwrap();
+    assert_eq!(protected, vec![DESTINATION]);
+    h.database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn confirmed_source_removal_requires_separate_approval_and_is_reversible() {
     let h = Harness::start().await;
     *h.gateway.removals.lock().unwrap() = true;
     h.scan().await;
@@ -246,6 +395,38 @@ async fn confirmed_source_removal_requires_separate_approval() {
     let delivered = store.run(OWNER_ID, run).await.unwrap();
     let removal = delivered.writes.iter().find(|w| w.id == id).unwrap();
     assert_eq!(removal.outcome.as_deref(), Some("changed"), "{removal:?}");
+    store.cancel(OWNER_ID, run).await.unwrap();
+    let plan = preview(&h, RecoveryTarget::Run { id: run }, Protection::None).await;
+    assert_eq!(plan.writes.len(), 1);
+    assert_eq!(plan.writes[0].document.operation, Operation::Create);
+    apply(&h, &plan).await;
+    let undo = preview(
+        &h,
+        RecoveryTarget::Run { id: plan.run.id },
+        Protection::UntilSourcesChange,
+    )
+    .await;
+    assert_eq!(undo.impact.entry_removals, 1);
+    let removal = &undo.writes[0];
+    store
+        .review(
+            OWNER_ID,
+            undo.run.id,
+            undo.run.review_token,
+            Some(&[removal.id]),
+            ReviewDecision::ConfirmRemoval,
+        )
+        .await
+        .unwrap();
+    assert!(h.service.execute_next().await.unwrap());
+    let locks = store.destination_locks(&[DESTINATION]).await.unwrap();
+    let lock = &locks[&(DESTINATION, "10".to_owned())][0];
+    assert_eq!(lock.value.field, Field::Tracking);
+    assert_eq!(lock.value.value, Some(ItemValue::Flag(false)));
+    assert_eq!(
+        lock.baseline.as_ref().unwrap().value,
+        Some(ItemValue::Flag(true))
+    );
     h.database.shutdown().await.unwrap();
 }
 

@@ -18,7 +18,7 @@ use crate::{
             Lock, LockMode, Operation, PlanCoverage, Protection, RecoveryRequest, RecoveryTarget,
         },
     },
-    storage::catalog::ScanStatus,
+    storage::{catalog::ScanStatus, sync::UndoWrite},
 };
 
 type Result<T> = std::result::Result<T, ApplicationError>;
@@ -49,6 +49,7 @@ impl SyncService {
             locks: BTreeMap::new(),
         };
         match &request.target {
+            RecoveryTarget::Run { id } => self.undo_run(user, *id, &mut plan).await?,
             RecoveryTarget::Item {
                 source,
                 key,
@@ -86,6 +87,99 @@ impl SyncService {
             findings: plan.findings,
             evidence: Some(evidence),
         })
+    }
+
+    async fn undo_run(&self, user: Uuid, run: Uuid, plan: &mut Comparison<'_>) -> Result<()> {
+        let mut after = Uuid::nil();
+        loop {
+            let batch = self.store.undo_writes(user, run, after).await?;
+            let Some(last) = batch.last() else {
+                return Ok(());
+            };
+            after = last.id;
+            let mut groups = BTreeMap::<Uuid, Vec<_>>::new();
+            for write in batch {
+                if write.outcome.as_deref() != Some("changed")
+                    || write.document.operation == Operation::AppendEvent
+                {
+                    plan.findings.note(
+                        FindingKind::Safeguard,
+                        Some(write.document.destination),
+                        format!(
+                            "{} \u{00b7} No confirmed reversible change. Matching values, readback alone and history events cannot be undone.",
+                            write.document.title
+                        ),
+                    );
+                    continue;
+                }
+                groups
+                    .entry(write.document.destination)
+                    .or_default()
+                    .push(write);
+            }
+            for (source, writes) in groups {
+                self.undo_batch(user, source, &writes, plan).await?;
+            }
+        }
+    }
+
+    async fn undo_batch(
+        &self,
+        user: Uuid,
+        source: Uuid,
+        writes: &[UndoWrite],
+        plan: &mut Comparison<'_>,
+    ) -> Result<()> {
+        let Ok(target) = self.catalog.target(user, source).await else {
+            plan.findings.note(
+                FindingKind::DestinationUnavailable,
+                Some(source),
+                "Reconnect the original library to undo changes there.",
+            );
+            return Ok(());
+        };
+        let Ok(profile) = self.catalog.profile(&target).await else {
+            plan.findings.note(
+                FindingKind::DestinationUnavailable,
+                Some(source),
+                "The original provider is unavailable.",
+            );
+            return Ok(());
+        };
+        self.load_locks(plan, source).await?;
+        let mut starts = BTreeMap::<&str, i64>::new();
+        for write in writes {
+            let revision = write
+                .before_revision
+                .ok_or_else(|| invalid("Missing dispatch evidence"))?;
+            starts
+                .entry(&write.document.item_key)
+                .and_modify(|first| *first = (*first).min(revision))
+                .or_insert(revision);
+        }
+        let keys = starts.keys().map(|key| (*key).to_owned()).collect();
+        let refreshed = self.refresh_items(&target, &profile, keys).await?;
+        let history = self
+            .catalog
+            .store
+            .versions_since(user, source, &starts)
+            .await?;
+        for write in writes {
+            let key = &write.document.item_key;
+            if !refreshed.contains(key) {
+                plan.findings.note(
+                    FindingKind::LookupFailed,
+                    Some(source),
+                    format!(
+                        "{} \u{00b7} Cannot verify current state",
+                        write.document.title
+                    ),
+                );
+                continue;
+            }
+            plan.undo_item(&profile, write, history.get(key).map_or(&[], Vec::as_slice));
+        }
+        Ok(())
     }
 
     async fn restore_item(

@@ -1,11 +1,21 @@
-use sqlx::{PgConnection, types::Json};
+use sqlx::{FromRow, PgConnection, types::Json};
 use uuid::Uuid;
 
 use super::{Error, RunDetail, SyncStore};
 use crate::{
-    models::sync::{RecoveryRequest, RecoveryTarget, Rules},
+    models::sync::{ProposedWrite, RecoveryRequest, RecoveryTarget, Rules},
     storage::catalog::CatalogStore,
 };
+
+#[derive(FromRow)]
+pub(crate) struct UndoWrite {
+    pub id: Uuid,
+    pub before_revision: Option<i64>,
+    pub after_revision: Option<i64>,
+    pub outcome: Option<String>,
+    #[sqlx(json)]
+    pub document: ProposedWrite,
+}
 
 impl SyncStore {
     pub async fn queue_recovery(
@@ -15,6 +25,27 @@ impl SyncStore {
     ) -> Result<RunDetail, Error> {
         let catalog = CatalogStore::new(self.0.clone());
         let name = match &request.target {
+            RecoveryTarget::Run { id } => {
+                let available: bool = sqlx::query_scalar(
+                    r#"
+SELECT EXISTS(
+    SELECT
+        1 FROM sync_runs WHERE id = $1 AND user_id = $2
+    AND status IN ('completed', 'failed', 'cancelled')
+)
+"#,
+                )
+                .bind(id)
+                .bind(user)
+                .fetch_one(&self.0)
+                .await?;
+                if !available {
+                    return Err(Error::Invalid(
+                        "Choose a settled run in your workspace".into(),
+                    ));
+                }
+                "Undo changes"
+            }
             RecoveryTarget::Item {
                 source,
                 key,
@@ -59,6 +90,32 @@ impl SyncStore {
         .execute(&self.0)
         .await?;
         self.run(user, id).await
+    }
+
+    pub(crate) async fn undo_writes(
+        &self,
+        user: Uuid,
+        run: Uuid,
+        after: Uuid,
+    ) -> Result<Vec<UndoWrite>, Error> {
+        Ok(sqlx::query_as(
+            r#"
+SELECT w.id, w.document, w.before_revision, w.after_revision, w.outcome
+FROM sync_writes w JOIN sync_runs r ON r.id = w.run_id
+JOIN sources s ON s.id = w.source_id
+JOIN connections c ON c.id = s.connection_id
+WHERE
+    r.id = $1 AND r.user_id = $2 AND c.user_id = $2
+    AND r.status IN ('completed', 'failed', 'cancelled') AND w.id > $3
+    AND (w.status IN ('applied', 'uncertain') OR w.attempts > 0)
+ORDER BY w.id LIMIT 256
+"#,
+        )
+        .bind(run)
+        .bind(user)
+        .bind(after)
+        .fetch_all(&self.0)
+        .await?)
     }
 }
 

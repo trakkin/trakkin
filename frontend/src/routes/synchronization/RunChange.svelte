@@ -124,7 +124,7 @@ const warnings = $derived.by(() => {
   {:else}
     <ValueChanges {changes} />
   {/if}
-  {#if write.outcome === "unchanged"}<p class="text-meta text-text-muted">Already matched.</p>{/if}
+  {#if write.outcome === "unchanged"}<p class="text-meta text-text-muted">Already matched. No change to undo.</p>{/if}
   {#each document.events ?? [] as event}
     <p class="text-label text-text-secondary">
       Append completion from {event.time.kind === "instant" ? formatInstant(event.time.value) : event.time.value}

@@ -7,13 +7,107 @@ use super::Comparison;
 use crate::{
     models::{
         catalog::{ContentAddress, Field, FieldValue, Item, ItemValue, Profile},
-        sync::{Operation, ProposedWrite, WriteEffects, WriteOrigin, routes},
+        sync::{Operation, ProposedWrite, RecoveryTarget, WriteEffects, WriteOrigin, routes},
     },
     services::sync::{FindingKind, engine::validate_fields, planner},
-    storage::catalog::Version,
+    storage::{catalog::Version, sync::UndoWrite},
 };
 
 impl Comparison<'_> {
+    pub(super) fn undo_item(&mut self, profile: &Profile, write: &UndoWrite, versions: &[Version]) {
+        let dest = write.document.destination;
+        let Some(index) = versions
+            .iter()
+            .position(|v| Some(v.valid_from) == write.before_revision)
+        else {
+            self.findings.note(
+                FindingKind::Safeguard,
+                Some(dest),
+                format!(
+                    "{} \u{00b7} The earlier version expired.",
+                    write.document.title
+                ),
+            );
+            return;
+        };
+        let versions = &versions[index..];
+        let prior = &versions[0];
+        let remaining = &versions[1..];
+        let Some(result) = remaining
+            .first()
+            .filter(|v| Some(v.valid_from) == write.after_revision && v.write_id == Some(write.id))
+        else {
+            self.findings.item(
+                FindingKind::Conflict,
+                dest,
+                &prior.document,
+                Some("The provider result could not be attributed to this change.".into()),
+            );
+            return;
+        };
+        let live = remaining.last().expect("the confirmed version is present");
+        if live.valid_until.is_some()
+            || versions
+                .windows(2)
+                .any(|pair| pair[0].valid_until != Some(pair[1].valid_from))
+            || remaining.iter().any(|v| {
+                v.retired
+                    || !same_identity(&result.document, &v.document)
+                    || tracked(&result.document) != tracked(&v.document)
+            })
+            || (write.document.operation != Operation::Update && remaining.len() != 1)
+        {
+            self.findings.item(
+                FindingKind::Conflict,
+                dest,
+                &prior.document,
+                Some(
+                    "Later changes are protected. Restore an item version to replace them.".into(),
+                ),
+            );
+            return;
+        }
+        let mut selected = BTreeSet::new();
+        if write.document.operation == Operation::Update {
+            for value in &write.document.fields {
+                let state = |v: &Version| {
+                    v.document
+                        .state
+                        .as_ref()
+                        .and_then(|s| s.fields.iter().find(|f| f.field == value.field))
+                        .cloned()
+                };
+                let post = state(result);
+                if post.as_ref().is_some_and(|v| v.value == value.value)
+                    && state(prior).is_some_and(|v| v.value != value.value)
+                    && remaining.iter().all(|v| state(v) == post)
+                {
+                    selected.insert(value.field.clone());
+                } else {
+                    self.findings.item(
+                        FindingKind::Conflict,
+                        dest,
+                        &prior.document,
+                        Some(format!(
+                            "{} was already restored, changed later or lacks a confirmed prior value.",
+                            planner::field_name(&value.field)
+                        )),
+                    );
+                }
+            }
+            if selected.is_empty() {
+                return;
+            }
+        }
+        self.compare(
+            dest,
+            profile,
+            &prior.document,
+            live,
+            (!selected.is_empty()).then_some(&selected),
+        );
+    }
+
     pub(super) fn compare(
         &mut self,
         source: Uuid,
@@ -138,6 +232,18 @@ impl Comparison<'_> {
         }
         let effects =
             WriteEffects::for_fields(Some(profile), &fields, operation == Operation::Create);
+        if matches!(self.request.target, RecoveryTarget::Run { .. })
+            && operation == Operation::Update
+            && effects
+                .channels
+                .iter()
+                .any(|c| !fields.iter().any(|f| routes::channel(&f.field) == Some(*c)))
+        {
+            return skip(
+                Safeguard,
+                "This undo could change another field or append history. Review an item version instead.",
+            );
+        }
         let before = if operation == Operation::Remove {
             now.fields.clone()
         } else {
@@ -175,6 +281,10 @@ impl Comparison<'_> {
         }
         self.writes.push(proposal);
     }
+}
+
+fn tracked(item: &Item) -> Option<bool> {
+    item.state.as_ref().map(|s| s.tracked)
 }
 
 fn same_identity(saved: &Item, current: &Item) -> bool {

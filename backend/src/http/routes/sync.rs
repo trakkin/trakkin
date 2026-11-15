@@ -549,7 +549,7 @@ pub(super) async fn review(
 
 #[utoipa::path(
     post, path = "/api/v1/sync/recoveries", tag = "synchronization",
-    summary = "Preview a restore",
+    summary = "Preview an undo or restore",
     description = "Queues a fresh comparison. Every proposed recovery requires review.",
     request_body = RecoveryRequest,
     responses(

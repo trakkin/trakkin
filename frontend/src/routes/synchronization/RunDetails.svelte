@@ -4,6 +4,7 @@ import * as Api from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
 import { abortableDelay } from "$/lib/api/polling";
 import type { SourceDirectory } from "$/lib/api/source-directory";
+import RecoveryAction from "$/lib/components/RecoveryAction.svelte";
 import { countLabel, sentenceLabel } from "$/lib/presentation/format";
 import { strategies } from "$/lib/presentation/policy";
 import { sessionRequest } from "$/lib/state/session";
@@ -172,6 +173,15 @@ function review(decision: Api.ReviewDecision, write?: string) {
         value="changes"
         class="pb-3"
       >
+        {#if detail.run.writeCount && ["completed", "cancelled", "failed"].includes(detail.run.status)}
+          <Disclosure
+            icon={GitCompare}
+            class="px-(--dialog-padding) py-3"
+            label="Undo changes"
+          >
+            <RecoveryAction target={{ kind: "run", id: detail.run.id }} />
+          </Disclosure>
+        {/if}
         {#if detail.run.trigger === "recovery" && !preparing}
           <p class="border-b border-border-subtle px-(--dialog-padding) py-2 text-meta text-text-secondary">
             Compared {countLabel(detail.coverage?.items ?? 0, "item")}. Only verified, supported changes are listed.

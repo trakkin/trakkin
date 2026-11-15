@@ -13,6 +13,7 @@ pub use crate::models::sync::{Lock, LockMode};
 pub use delivery::{ClaimedWrite, Delivery, HistoryReservation};
 pub use findings::{Finding, FindingItem, FindingItemsPage, FindingsPage};
 pub use planning::RunTrigger;
+pub(crate) use recovery::UndoWrite;
 pub use runs::{RunsPage, WritesPage};
 
 use serde::{Deserialize, Serialize};

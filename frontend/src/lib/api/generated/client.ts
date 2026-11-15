@@ -1418,6 +1418,10 @@ export interface ReconfigureConnectionRequest {
 
 export type RecoveryTarget =
   | {
+      id: string;
+      kind: "run";
+    }
+  | {
       fields?: Field[] | null;
       key: string;
       kind: "item";

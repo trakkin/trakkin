@@ -87,9 +87,12 @@ pub enum LockMode {
     deny_unknown_fields
 )]
 #[schema(
-    description = "One retained item revision or a complete library checkpoint. Select saved fields by kind and axis, list or reference where applicable. Omit fields for all values."
+    description = "A settled run, one retained item revision or a complete library checkpoint. Select saved fields by kind and axis, list or reference where applicable. Omit fields for all values."
 )]
 pub enum RecoveryTarget {
+    Run {
+        id: Uuid,
+    },
     Item {
         source: Uuid,
         key: String,
