@@ -7,6 +7,7 @@ import type { SourceDirectory } from "$/lib/api/source-directory";
 import { catalogScan } from "$/routes/catalog/catalog-scan.svelte";
 import CatalogDetails from "$/routes/catalog/CatalogDetails.svelte";
 import CatalogListing from "$/routes/catalog/CatalogListing.svelte";
+import CatalogRecovery from "$/routes/catalog/CatalogRecovery.svelte";
 import CatalogScanButton from "$/routes/catalog/CatalogScanButton.svelte";
 import CatalogTrail from "$/routes/catalog/CatalogTrail.svelte";
 import { connectionRows, entryName, entryRow, sourceRows, type CatalogRow } from "$/routes/catalog/listing";
@@ -273,6 +274,7 @@ function setDepth(length: number) {
         </h2>
       {/if}
       {#if source}
+        <CatalogRecovery sourceId={source.id} />
         <CatalogScanButton
           name={source.displayName}
           scan={scan.active}

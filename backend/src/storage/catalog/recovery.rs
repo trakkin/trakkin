@@ -9,7 +9,7 @@ use crate::models::catalog::Item;
 #[derive(Debug, FromRow, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 #[schema(
-    description = "The observed library revision after a scan or before a run or provider change."
+    description = "The observed library revision after a scan or before a run or provider change. Only complete checkpoints allow library restore."
 )]
 pub struct Checkpoint {
     pub id: Uuid,
@@ -40,6 +40,12 @@ pub(crate) struct CheckpointChange {
     pub saved: Item,
     #[sqlx(flatten)]
     pub current: Version,
+}
+
+#[derive(FromRow)]
+pub(crate) struct CheckpointCounts {
+    pub unchanged: i64,
+    pub unknown: i64,
 }
 
 impl CatalogStore {
@@ -77,6 +83,32 @@ ORDER BY h.captured_at DESC, h.id DESC LIMIT $4
         .bind(limit)
         .fetch_all(&self.0)
         .await?)
+    }
+
+    pub async fn checkpoint_revision(
+        &self,
+        user: Uuid,
+        source: Uuid,
+        checkpoint: Uuid,
+    ) -> Result<i64, Error> {
+        sqlx::query_scalar(
+            r#"
+SELECT h.revision FROM catalog_checkpoints h
+JOIN sources s ON s.id = h.source_id
+JOIN connections c ON c.id = s.connection_id
+WHERE
+    c.user_id = $1
+    AND s.id = $2
+    AND h.id = $3
+    AND h.complete
+"#,
+        )
+        .bind(user)
+        .bind(source)
+        .bind(checkpoint)
+        .fetch_optional(&self.0)
+        .await?
+        .ok_or_else(|| Error::Invalid("The checkpoint is incomplete or unavailable".into()))
     }
 
     pub async fn versions(
@@ -141,6 +173,44 @@ ORDER BY item_key LIMIT $5
         .await?)
     }
 
+    pub(crate) async fn checkpoint_counts(
+        &self,
+        user: Uuid,
+        source: Uuid,
+        revision: i64,
+    ) -> Result<CheckpointCounts, Error> {
+        Ok(sqlx::query_as(
+            r#"
+SELECT
+    count(*) FILTER (WHERE i.valid_from <= $3) AS unchanged,
+    count(*) FILTER (
+        WHERE i.valid_from > $3
+        AND i.document #>> '{state,tracked}' = 'true'
+        AND NOT EXISTS (
+            SELECT 1 FROM catalog_item_versions v
+            WHERE
+                v.source_id = i.source_id AND v.item_key = i.item_key
+                AND v.valid_from <= $3 AND v.valid_until > $3
+                AND v.removed_at IS NULL
+                AND v.document #>> '{state,tracked}' IS NOT NULL
+        )
+    ) AS unknown
+FROM catalog_items i
+JOIN sources s ON s.id = i.source_id
+JOIN connections c ON c.id = s.connection_id
+WHERE
+    c.user_id = $1
+    AND s.id = $2
+    AND i.removed_at IS NULL
+"#,
+        )
+        .bind(user)
+        .bind(source)
+        .bind(revision)
+        .fetch_one(&self.0)
+        .await?)
+    }
+
     pub(crate) async fn item_change(
         &self,
         user: Uuid,
@@ -165,6 +235,37 @@ WHERE
         .fetch_optional(&self.0)
         .await?
         .ok_or_else(|| Error::Invalid("This version is unavailable or expired.".into()))
+    }
+
+    pub(crate) async fn checkpoint_changes(
+        &self,
+        user: Uuid,
+        source: Uuid,
+        revision: i64,
+        after: &str,
+        limit: i64,
+    ) -> Result<Vec<CheckpointChange>, Error> {
+        Ok(sqlx::query_as(
+            r#"
+SELECT live.*, saved.document AS saved
+FROM catalog_item_versions saved
+JOIN catalog_versions live USING (source_id, item_key)
+WHERE
+    live.user_id = $1 AND live.source_id = $2 AND live.valid_until IS NULL
+    AND saved.item_key > $3
+    AND saved.valid_from <= $4
+    AND saved.valid_until > $4
+    AND saved.removed_at IS NULL
+ORDER BY saved.item_key LIMIT $5
+"#,
+        )
+        .bind(user)
+        .bind(source)
+        .bind(after)
+        .bind(revision)
+        .bind(limit)
+        .fetch_all(&self.0)
+        .await?)
     }
 
     pub async fn prune_history(&self, days: i32) -> Result<(), Error> {

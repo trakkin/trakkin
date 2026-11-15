@@ -51,6 +51,6 @@ async function preview() {
     {disabled}
     onclick={() => void preview()}
   >
-    Preview item restore
+    {target.kind === "library" ? "Preview library restore" : "Preview item restore"}
   </Button>
 </div>

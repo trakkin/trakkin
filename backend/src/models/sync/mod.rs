@@ -87,7 +87,7 @@ pub enum LockMode {
     deny_unknown_fields
 )]
 #[schema(
-    description = "One retained item revision. Select saved fields by kind and axis, list or reference where applicable. Omit fields for all values."
+    description = "One retained item revision or a complete library checkpoint. Select saved fields by kind and axis, list or reference where applicable. Omit fields for all values."
 )]
 pub enum RecoveryTarget {
     Item {
@@ -95,6 +95,10 @@ pub enum RecoveryTarget {
         key: String,
         revision: i64,
         fields: Option<BTreeSet<Field>>,
+    },
+    Library {
+        source: Uuid,
+        checkpoint: Uuid,
     },
 }
 

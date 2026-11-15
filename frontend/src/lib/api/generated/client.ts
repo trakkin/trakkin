@@ -1416,13 +1416,19 @@ export interface ReconfigureConnectionRequest {
   settings: AdapterSettingRequest[];
 }
 
-export type RecoveryTarget = {
-  fields?: Field[] | null;
-  key: string;
-  kind: "item";
-  revision: number;
-  source: string;
-};
+export type RecoveryTarget =
+  | {
+      fields?: Field[] | null;
+      key: string;
+      kind: "item";
+      revision: number;
+      source: string;
+    }
+  | {
+      checkpoint: string;
+      kind: "library";
+      source: string;
+    };
 
 export interface RecoveryRequest {
   includeRemovals?: boolean;

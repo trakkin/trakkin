@@ -1,4 +1,3 @@
-import { utf8Hex } from "$/lib/api/scalars";
 import { connection, connectionId, fallback, json, mockApi, runId, source, sourceId } from "$tests/support/api";
 import { expect, test } from "$tests/support/app";
 import { catalogEntry, catalogPage } from "$tests/support/catalog";
@@ -9,14 +8,45 @@ const run = {
   reviewToken: "current",
   status: "completed",
   trigger: "recovery",
-  name: "Restore Northstar",
+  name: "Restore library",
   writeCount: 0,
   findingCount: 0,
   createdAt: 1,
 };
 const rating = { field: { kind: "rating" }, value: { kind: "rating", value: "8" } };
 
-test("version history keeps saved fields across provider versions", async ({ page }) => {
+test("library recovery shows partial coverage and queues a reviewed comparison", async ({ page }) => {
+  let queued = false;
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/connections") return json(route, [{ ...connection, sources: [source] }]);
+    if (path === library + "/items") return json(route, catalogPage([catalogEntry("Northstar", "movie/1")]));
+    if (path === library + "/checkpoints")
+      return json(route, [
+        { id: "new", capturedAt: 23, complete: false, revision: 7, providerVersion: "2.0" },
+        { id: "old", capturedAt: 12, complete: true, revision: 2, providerVersion: "1.0", scanId: "scan" },
+      ]);
+    if (path === "/api/v1/sync/recoveries") {
+      expect(route.request().postDataJSON()).toEqual({
+        target: { kind: "library", source: sourceId, checkpoint: "old" },
+        protection: "until_sources_change",
+      });
+      queued = true;
+      return json(route, { run, writes: [] });
+    }
+    if (path === "/api/v1/sync/runs/" + runId) return json(route, { run, writes: [] });
+    return fallback(route);
+  });
+  await page.goto(`/catalog?connection=${connectionId}&source=${sourceId}`);
+  await page.getByRole("button", { name: "Recovery", exact: true }).click();
+  await expect(page.getByRole("button", { name: /Partial/ })).toBeDisabled();
+  await page.getByRole("button", { name: /Revision 2/ }).click();
+  await page.getByRole("button", { name: "Preview library restore" }).click();
+  await expect(page.getByRole("dialog", { name: "Restore library" })).toBeVisible();
+  expect(queued).toBe(true);
+});
+
+test("removed entry history retains saved fields across provider versions", async ({ page }) => {
   const entry = catalogEntry("Northstar", "movie/1");
   const note = { field: { kind: "note" }, value: { kind: "text", value: "Keep current note" } };
   const version = {
@@ -30,10 +60,16 @@ test("version history keeps saved fields across provider versions", async ({ pag
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/v1/connections") return json(route, [{ ...connection, sources: [source] }]);
-    if (path === library + "/items") return json(route, catalogPage([entry]));
-    if (path === `${library}/items/${utf8Hex(entry.item.key)}`) return json(route, entry.item);
-    if (path === `${library}/items/${utf8Hex(entry.item.key)}/events`) return json(route, { events: [] });
+    if (path === library + "/items") return json(route, catalogPage([]));
+    if (path === library + "/checkpoints") return json(route, []);
     if (path === library + "/versions") return json(route, [version]);
+    if (path.endsWith("/locks")) {
+      if (route.request().method() === "DELETE") {
+        expect(route.request().postDataJSON()).toEqual({ kind: "tracking" });
+        return route.fulfill({ status: 204 });
+      }
+      return json(route, [{ value: { field: { kind: "tracking" } } }]);
+    }
     if (path === "/api/v1/sync/recoveries") {
       expect(route.request().postDataJSON().target).toEqual({
         kind: "item",
@@ -48,12 +84,15 @@ test("version history keeps saved fields across provider versions", async ({ pag
     return fallback(route);
   });
   await page.goto(`/catalog?connection=${connectionId}&source=${sourceId}`);
-  await page.getByRole("button", { name: "Inspect Northstar" }).click();
-  await page.getByRole("tab", { name: "State & history" }).click();
-  await page.getByRole("button", { name: "Version history" }).click();
+  await page.getByRole("button", { name: "Recovery", exact: true }).click();
+  await page.getByRole("tab", { name: "Removed entries" }).click();
+  await page.getByRole("button", { name: "Northstar" }).click();
   await page.getByRole("button", { name: /Revision 7/ }).click();
   const ratingField = page.getByRole("checkbox", { name: /Rating/ });
   await expect(ratingField).toBeChecked();
+  await expect(page.getByRole("button", { name: "Preview item restore" })).toBeDisabled();
+  await page.getByRole("button", { name: "Unlock entry" }).click();
+  await expect(page.getByRole("button", { name: "Preview item restore" })).toBeEnabled();
   await page.getByRole("checkbox", { name: /Keep current note/ }).click();
   await ratingField.click();
   const preview = page.getByRole("button", { name: "Preview item restore" });

@@ -34,6 +34,12 @@ impl SyncStore {
                 catalog.owns(user, *source).await?;
                 "Restore item"
             }
+            RecoveryTarget::Library { source, checkpoint } => {
+                catalog
+                    .checkpoint_revision(user, *source, *checkpoint)
+                    .await?;
+                "Restore library"
+            }
         };
         let id = crate::random_uuid()?;
         sqlx::query(

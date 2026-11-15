@@ -47,7 +47,7 @@ async fn apply(h: &Harness, detail: &RunDetail) {
 }
 
 #[tokio::test]
-async fn shared_history_restores_a_version_and_survives_retirement() {
+async fn shared_history_restores_a_version_and_library_and_survives_retirement() {
     let h = Harness::scanned().await;
     let catalog = &h.service.catalog.store;
     let checkpoint = catalog
@@ -73,13 +73,45 @@ async fn shared_history_restores_a_version_and_survives_retirement() {
         1
     );
     *h.gateway.removals.lock().unwrap() = true;
-    let target = catalog.target(DESTINATION).await.unwrap();
-    for progress in [3, 0] {
-        catalog
-            .record(&target, &item("10", progress))
+    h.gateway
+        .progress
+        .lock()
+        .unwrap()
+        .extend([("10".to_owned(), 3), ("20".to_owned(), 4)]);
+    let restore = preview(
+        &h,
+        RecoveryTarget::Library {
+            source: DESTINATION,
+            checkpoint: checkpoint.id,
+        },
+        Protection::None,
+    )
+    .await;
+    assert_eq!(restore.writes.len(), 2);
+    assert!(
+        h.service
+            .store
+            .review(
+                OWNER_ID,
+                restore.run.id,
+                Uuid::nil(),
+                None,
+                ReviewDecision::Approve
+            )
             .await
-            .unwrap();
-    }
+            .is_err()
+    );
+    apply(&h, &restore).await;
+    let repeated = preview(
+        &h,
+        RecoveryTarget::Library {
+            source: DESTINATION,
+            checkpoint: checkpoint.id,
+        },
+        Protection::None,
+    )
+    .await;
+    assert!(repeated.writes.is_empty());
     let versions = catalog
         .versions(OWNER_ID, DESTINATION, "10", None, 25)
         .await
@@ -100,6 +132,7 @@ async fn shared_history_restores_a_version_and_survives_retirement() {
     assert_eq!(version.writes.len(), 1);
     apply(&h, &version).await;
     assert_eq!(h.gateway.progress.lock().unwrap()["10"], 3);
+    let target = catalog.target(DESTINATION).await.unwrap();
     catalog.retire(&target, "10").await.unwrap();
     let removed = catalog
         .retained_entries(OWNER_ID, DESTINATION, "anime 10", "", 10)

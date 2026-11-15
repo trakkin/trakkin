@@ -1,6 +1,9 @@
 mod comparison;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 use uuid::Uuid;
 
@@ -15,6 +18,7 @@ use crate::{
             Lock, LockMode, Operation, PlanCoverage, Protection, RecoveryRequest, RecoveryTarget,
         },
     },
+    storage::catalog::ScanStatus,
 };
 
 type Result<T> = std::result::Result<T, ApplicationError>;
@@ -52,6 +56,10 @@ impl SyncService {
                 fields,
             } => {
                 self.restore_item(user, *source, key, *revision, fields.as_ref(), &mut plan)
+                    .await?;
+            }
+            RecoveryTarget::Library { source, checkpoint } => {
+                self.restore_library(user, *source, *checkpoint, &mut plan)
                     .await?;
             }
         }
@@ -117,6 +125,77 @@ impl SyncService {
         }
         plan.compare(source, &profile, &pair.saved, &pair.current, fields);
         Ok(())
+    }
+
+    async fn restore_library(
+        &self,
+        user: Uuid,
+        source: Uuid,
+        checkpoint: Uuid,
+        plan: &mut Comparison<'_>,
+    ) -> Result<()> {
+        let store = &self.catalog.store;
+        let revision = store.checkpoint_revision(user, source, checkpoint).await?;
+        self.reconcile(user, source).await?;
+        let target = self.catalog.target(user, source).await?;
+        let profile = self.catalog.profile(&target).await?;
+        self.load_locks(plan, source).await?;
+        let counts = store.checkpoint_counts(user, source, revision).await?;
+        plan.unchanged += counts.unchanged as usize;
+        plan.compared += counts.unchanged as usize;
+        if counts.unknown > 0 {
+            plan.findings.note(
+                FindingKind::Safeguard,
+                Some(source),
+                format!("{} current entries have no confirmed membership at the checkpoint. They will stay in the library.", counts.unknown),
+            );
+        }
+        let mut after = String::new();
+        loop {
+            let page = store
+                .checkpoint_changes(user, source, revision, &after, 256)
+                .await?;
+            let Some(last) = page.last() else { break };
+            after.clone_from(&last.saved.key);
+            for pair in page {
+                plan.compare(source, &profile, &pair.saved, &pair.current, None);
+            }
+        }
+        store.checkpoint_revision(user, source, checkpoint).await?;
+        Ok(())
+    }
+
+    async fn reconcile(&self, user: Uuid, source: Uuid) -> Result<()> {
+        let store = &self.catalog.store;
+        let queued = store.queue(user, source).await?;
+        if let Some(scan) = store.claim_scan(Some(queued.id)).await? {
+            let result = tokio::time::timeout(Duration::from_secs(225), self.catalog.scan(&scan))
+                .await
+                .unwrap_or_else(|_| {
+                    Err(invalid("Library scan timed out. No changes were proposed."))
+                });
+            if let Err(error) = result {
+                store.fail(scan.id, &error.message).await?;
+                return Err(error);
+            }
+        }
+        loop {
+            let current = store
+                .latest(user, source)
+                .await?
+                .ok_or_else(|| invalid("Refresh the library before restoring"))?;
+            match current.status {
+                ScanStatus::Queued | ScanStatus::Running => {
+                    tokio::time::sleep(Duration::from_millis(250)).await
+                }
+                ScanStatus::Complete => return Ok(()),
+                _ => {
+                    return Err(invalid(
+                        "A complete library scan is required to restore this checkpoint.",
+                    ));
+                }
+            }
+        }
     }
 
     async fn load_locks(&self, plan: &mut Comparison<'_>, source: Uuid) -> Result<()> {
