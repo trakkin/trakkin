@@ -6,8 +6,8 @@ run = "cargo clippy --locked --all-targets --all-features -- -D warnings -D unsa
 run = "cargo fmt --check"
 
 [tasks."check:sql"]
-description = "Lint PostgreSQL migrations"
-run = "sqruff lint migrations"
+description = "Lint inline SQLx queries and PostgreSQL migrations"
+run = ["sqlx-sqruff check", "sqruff lint migrations"]
 
 [tasks.clean]
 run = "cargo clean"
@@ -29,7 +29,7 @@ run = "cargo run --locked --quiet --bin export_openapi -- ../target/openapi/trak
 run = ["cargo clippy --fix --locked --all-targets --all-features --allow-dirty", { task = ":fix:sql" }]
 
 [tasks."fix:sql"]
-run = "sqruff fix migrations"
+run = ["sqlx-sqruff fix", "sqruff fix migrations"]
 
 [tasks.format]
 run = "cargo fmt"

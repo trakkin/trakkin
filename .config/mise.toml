@@ -26,6 +26,7 @@ CARGO_TARGET_DIR = "{{config_root}}/target"
 "cargo:cargo-edit" = "0.13.13"
 "core:node" = "26.10.0"
 "core:rust" = { version = "1.97.1", components = "rust-analyzer,rust-src,rustfmt,clippy" }
+"github:skyf0l/sqlx-sqruff" = "1.0.0"
 "npm:@devcontainers/cli" = "0.89.0"
 "npm:oxfmt" = "0.75.0"
 "npm:oxlint" = "1.90.0"
