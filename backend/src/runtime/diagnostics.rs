@@ -1,5 +1,7 @@
-use std::{io, panic};
+use std::{fs, io, panic, path::Path};
 
+use rolling_file::{BasicRollingFileAppender, RollingConditionBasic};
+use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{
     filter::{FilterFn, filter_fn},
     fmt,
@@ -8,15 +10,26 @@ use tracing_subscriber::{
 };
 use uuid::Uuid;
 
+use super::logs::{LOG_FILENAME, MAXIMUM_LOG_FILE_BYTES, RETAINED_LOG_ARCHIVES};
+
 tokio::task_local! {
     static REQUEST_ID: Option<Uuid>;
 }
 
-pub fn initialize() -> io::Result<()> {
+pub fn initialize(data_directory: &Path) -> io::Result<WorkerGuard> {
+    let log_directory = data_directory.join("logs");
+    fs::create_dir_all(&log_directory)?;
+    let appender = rolling_file_appender(
+        &log_directory,
+        MAXIMUM_LOG_FILE_BYTES,
+        RETAINED_LOG_ARCHIVES,
+    )?;
+    let (writer, guard) = tracing_appender::non_blocking(appender);
     let level = std::env::var("TRAKKIN_APP_LOG_LEVEL").unwrap_or_else(|_| "info".into());
     tracing_subscriber::registry()
         .with(log_filter(&level)?)
         .with(fmt::layer().compact().with_writer(io::stderr))
+        .with(fmt::layer().json().with_ansi(false).with_writer(writer))
         .try_init()
         .map_err(io::Error::other)?;
     install_panic_hook();
@@ -28,9 +41,12 @@ pub fn initialize() -> io::Result<()> {
         runtime.arch = std::env::consts::ARCH,
         runtime.timezone_offset = %chrono::Local::now().offset(),
         logging.level = %level,
+        logging.format = "jsonl",
+        logging.maximum_file_bytes = MAXIMUM_LOG_FILE_BYTES,
+        logging.retained_archives = RETAINED_LOG_ARCHIVES,
         "Diagnostic logging initialized"
     );
-    Ok(())
+    Ok(guard)
 }
 
 pub(crate) fn log_filter(
@@ -53,6 +69,18 @@ pub(crate) fn log_filter(
             *metadata.level() <= tracing::Level::WARN
         }
     }))
+}
+
+fn rolling_file_appender(
+    directory: &Path,
+    maximum_bytes: u64,
+    archives: usize,
+) -> io::Result<BasicRollingFileAppender> {
+    BasicRollingFileAppender::new(
+        directory.join(LOG_FILENAME),
+        RollingConditionBasic::new().daily().max_size(maximum_bytes),
+        archives,
+    )
 }
 
 fn install_panic_hook() {
@@ -91,7 +119,7 @@ pub async fn with_request_id<F: std::future::Future>(
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::io::Write;
 
     use tracing_subscriber::Layer;
 
@@ -120,5 +148,28 @@ mod tests {
             assert!(!logs.contains("private-query-values"));
         }
         assert!(log_filter("trace,sqlx=trace").is_err());
+    }
+
+    #[test]
+    fn retained_logs_roll_by_size_and_bound_archive_count() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut appender = rolling_file_appender(directory.path(), 4, 2).unwrap();
+        for contents in [b"aaaa", b"bbbb", b"cccc", b"dddd"] {
+            appender.write_all(contents).unwrap();
+        }
+        appender.flush().unwrap();
+        assert_eq!(
+            fs::read(directory.path().join("trakkin.jsonl")).unwrap(),
+            b"dddd"
+        );
+        assert_eq!(
+            fs::read(directory.path().join("trakkin.jsonl.1")).unwrap(),
+            b"cccc"
+        );
+        assert_eq!(
+            fs::read(directory.path().join("trakkin.jsonl.2")).unwrap(),
+            b"bbbb"
+        );
+        assert!(!directory.path().join("trakkin.jsonl.3").exists());
     }
 }

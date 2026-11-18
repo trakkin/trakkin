@@ -56,7 +56,11 @@ pub async fn run_from_environment() -> ExitCode {
 
 async fn run(restore: bool) -> Result<(), MainError> {
     let configuration = Configuration::load(restore)?;
-    diagnostics::initialize().map_err(MainError::Logging)?;
+    let logging_directory = configuration.data_directory.clone();
+    let _logging = tokio::task::spawn_blocking(move || diagnostics::initialize(&logging_directory))
+        .await
+        .map_err(|error| MainError::Logging(io::Error::other(error)))?
+        .map_err(MainError::Logging)?;
     let database_mode = if configuration.database_url.is_some() {
         "external"
     } else {

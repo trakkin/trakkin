@@ -15,6 +15,7 @@ use crate::{
                 ContinueAuthenticationRequest, CreateConnectionRequest, DeleteConnectionRequest,
                 ReconfigureConnectionRequest, RenameConnectionRequest, StartAuthenticationRequest,
             },
+            logs::{LogEntryResponse, LogPageResponse},
             mappings::{
                 CheckMappingRequest, DecideMappingRequest, ExpectedFingerprintRequest,
                 MappingCatalogItem, MappingCheck, MappingDiagnostic, MappingEntry, MappingField,
@@ -36,8 +37,8 @@ use crate::{
         },
         error::{ErrorResponse, FieldProblemResponse, HttpError, RetryAfterResponse},
         routes::{
-            accounts, activity, auth, callbacks, connections, instance, mappings, providers, setup,
-            sources, sync,
+            accounts, activity, auth, callbacks, connections, instance, logs, mappings, providers,
+            setup, sources, sync,
         },
         state::HttpState,
     },
@@ -50,10 +51,10 @@ use crate::{
         title = "Trakkin API",
         description = "Sign in with a local password or OpenID Connect and send the session cookie \
             with subsequent requests. Each user has a private workspace. Administrators manage \
-            accounts, instance settings, providers and mappings.\n\n\
+            accounts, instance settings, providers, mappings and diagnostic logs.\n\n\
             With authentication disabled, everyone shares administrator access and no cookie is required.\n\n\
             Trakkin rejects cross-site writes. Use the `X-Request-ID` response header to find a failed \
-            request in the server log."
+            request in the diagnostic logs."
     ),
     paths(
         auth::session,
@@ -97,6 +98,9 @@ use crate::{
         connections::start_source_discovery,
         connections::get_source_discovery,
         connections::cancel_source_discovery,
+        logs::list_logs,
+        logs::download_logs,
+        logs::stream_logs,
         mappings::mapping_state,
         mappings::order_mapping_sources,
         mappings::set_mapping_source_enabled,
@@ -189,6 +193,8 @@ use crate::{
         AuthenticationPromptResponse,
         AuthenticationAccountResponse,
         RetryAfterResponse,
+        LogPageResponse,
+        LogEntryResponse,
         CheckMappingRequest,
         MappingCheck,
         MappingDiagnostic,
@@ -239,6 +245,7 @@ use crate::{
         (name = "mappings", description = "Mappings tell Trakkin how references from different catalogs relate to the same content."),
         (name = "synchronization", description = "Preview changes, run saved policies and review writes before delivery."),
         (name = "activity", description = "The workspace timeline records observations and the decisions Trakkin made from them."),
+        (name = "logs", description = "Diagnostic logs cover the entire instance. Use activity for a single workspace's history."),
         (name = "contract", description = "The machine-readable API definition for this instance.")
     )
 )]
@@ -372,7 +379,7 @@ mod tests {
         assert!(login.is_object());
         assert!(login.get("security").is_none());
         assert!(open["paths"].get("/api/v1/auth/login").is_none());
-        for endpoint in ["connections", "mappings", "providers"] {
+        for endpoint in ["connections", "mappings", "logs", "providers"] {
             let path = format!("/api/v1/{endpoint}");
             let private = &signed_in["paths"][&path]["get"];
             assert_eq!(private["security"], json!([{"session": []}]));
@@ -403,12 +410,18 @@ mod tests {
     }
 
     #[test]
-    fn documents_item_encodings() {
+    fn documents_item_and_opaque_diagnostic_encodings() {
         let document = serde_json::to_value(super::openapi()).unwrap();
         let schemas = &document["components"]["schemas"];
         assert_eq!(
             schemas["Entry"]["properties"]["item"]["$ref"],
             "#/components/schemas/Item"
+        );
+        let opaque_json = "#/components/schemas/OpaqueJson";
+        assert_eq!(schemas["OpaqueJson"]["type"], "string");
+        assert_eq!(
+            schemas["LogEntryResponse"]["properties"]["fields"]["additionalProperties"]["$ref"],
+            opaque_json
         );
     }
 }

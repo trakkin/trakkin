@@ -1,5 +1,7 @@
 import { generatedFetch } from "$/lib/api/client";
 import { generatedEmptyFetch } from "$/lib/api/client";
+import { generatedNdjsonFetch } from "$/lib/api/client";
+import { generatedEventStreamFetch } from "$/lib/api/client";
 import { generatedTextFetch } from "$/lib/api/client";
 export interface Account {
   activeSessions: number;
@@ -989,6 +991,30 @@ export interface Location {
   side: Side;
 }
 
+export type OpaqueJson = string;
+
+export type LogEntryResponseFields = { [key: string]: OpaqueJson };
+
+export type LogEntryResponseSpan = { [key: string]: OpaqueJson } | null;
+
+export type LogEntryResponseSpansItem = { [key: string]: OpaqueJson };
+
+export interface LogEntryResponse {
+  cursor: string;
+  fields: LogEntryResponseFields;
+  level: string;
+  span?: LogEntryResponseSpan;
+  spans?: LogEntryResponseSpansItem[];
+  target: string;
+  timestamp: string;
+}
+
+export interface LogPageResponse {
+  entries: LogEntryResponse[];
+  hasMoreAfter: boolean;
+  hasMoreBefore: boolean;
+}
+
 export interface LoginRedirect {
   url: string;
 }
@@ -1716,6 +1742,16 @@ export type AuditHistoryParams = {
   failed?: boolean;
 };
 
+export type ListLogsParams = {
+  before?: string;
+  after?: string;
+  limit?: number;
+};
+
+export type StreamLogsParams = {
+  after?: string;
+};
+
 export type QueryMappingsParams = {
   expectedFingerprint?: string;
   source?: string;
@@ -2392,6 +2428,62 @@ export const getCallbackEndpoint = async (
   options?: Parameters<typeof generatedFetch>[1],
 ): Promise<CallbackEndpoint> => {
   return generatedFetch<CallbackEndpoint>(getGetCallbackEndpointUrl(id), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListLogsUrl = (params?: ListLogsParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/logs?${stringifiedParams}` : `/api/v1/logs`;
+};
+
+export const listLogs = async (
+  params?: ListLogsParams,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<LogPageResponse> => {
+  return generatedFetch<LogPageResponse>(getListLogsUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getDownloadLogsUrl = () => {
+  return `/api/v1/logs/download`;
+};
+
+export const downloadLogs = (options?: Parameters<typeof generatedNdjsonFetch>[1]) => {
+  return generatedNdjsonFetch<Response>(getDownloadLogsUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getStreamLogsUrl = (params?: StreamLogsParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/logs/stream?${stringifiedParams}` : `/api/v1/logs/stream`;
+};
+
+export const streamLogs = (params?: StreamLogsParams, options?: Parameters<typeof generatedEventStreamFetch>[1]) => {
+  return generatedEventStreamFetch<LogEntryResponse>(getStreamLogsUrl(params), {
     ...options,
     method: "GET",
   });

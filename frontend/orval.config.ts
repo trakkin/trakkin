@@ -18,6 +18,8 @@ const contract = JSON.parse(readFileSync(input, "utf-8")) as {
 const path = "$/lib/api/client";
 const responseReaders = {
   "": "generatedEmptyFetch",
+  "application/x-ndjson": "generatedNdjsonFetch",
+  "text/event-stream": "generatedEventStreamFetch",
   "text/plain": "generatedTextFetch",
 } as const;
 

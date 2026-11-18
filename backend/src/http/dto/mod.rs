@@ -2,6 +2,7 @@ pub(super) mod activity;
 pub(super) mod auth;
 pub(super) mod catalog;
 pub(super) mod connections;
+pub(super) mod logs;
 pub(super) mod mappings;
 pub(super) mod providers;
 pub(super) mod scalars;

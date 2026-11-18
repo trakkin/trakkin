@@ -418,6 +418,7 @@ fn excluded(path: &Path) -> bool {
         ".backup.lock",
         LAST_BACKUP,
         RESTORE_MARKER,
+        "logs",
         "mapping-repositories",
         "postgres/runtime",
         "postgres/socket",

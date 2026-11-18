@@ -3,12 +3,14 @@ import { test } from "node:test";
 import { ApiRequestError, generatedFetch, getErrorMessage } from "$/lib/api/client";
 import {
   createConnection,
+  downloadLogs,
   getInspectProviderReleaseUrl,
   getQueryMappingsUrl,
   getSourceDiscovery,
   getUpdateMappingSourceUrl,
   inspectConnection,
   removeProvider,
+  streamLogs,
 } from "$/lib/api/generated/client";
 import { clearSession, setSession } from "$/lib/state/session";
 
@@ -58,6 +60,22 @@ test("generated operations distinguish empty bodies and JSON null", async (conte
   context.mock.method(globalThis, "fetch", async () => new Response(null, { status: 204 }));
   assert.equal(await removeProvider("provider"), undefined);
   await assert.rejects(inspectConnection("connection"), { code: "unexpected_response" });
+});
+
+test("generated stream operations leave bytes unconsumed", async (context) => {
+  const logs = '{"event":"first"}\n{"event":"second"}\n';
+  for (const [read, payload, mediaType] of [
+    [downloadLogs, logs, "application/x-ndjson; charset=utf-8"],
+    [streamLogs, "event: log\ndata: {}\n\n", "text/event-stream"],
+  ] as const) {
+    const response = new Response(payload, { headers: { "content-type": mediaType } });
+    context.mock.method(globalThis, "fetch", async () => response);
+    assert.equal(await read(), response);
+    assert.equal(response.bodyUsed, false);
+    assert.equal(await response.text(), payload);
+  }
+  context.mock.method(globalThis, "fetch", async () => Response.json({ fallback: true }));
+  await assert.rejects(downloadLogs(), { code: "unexpected_response" });
 });
 
 test("generated JSON operations reject malformed data and unrelated media types", async (context) => {

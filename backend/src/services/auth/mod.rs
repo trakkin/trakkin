@@ -174,6 +174,16 @@ impl AuthService {
         Ok(())
     }
 
+    pub(crate) async fn current_user(
+        &self,
+        token: Option<&str>,
+    ) -> Result<Option<User>, ApplicationError> {
+        if self.disabled().await? {
+            return Ok(Some(User::shared()));
+        }
+        self.session_user(token).await
+    }
+
     pub(crate) async fn session_user(
         &self,
         token: Option<&str>,

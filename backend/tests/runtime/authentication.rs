@@ -136,7 +136,7 @@ async fn assert_shared(client: &Client, api: &str) {
             .get("security")
             .is_none()
     );
-    for path in ["connections", "activity", "provider-sources"] {
+    for path in ["connections", "activity", "provider-sources", "logs"] {
         let response = client.get(format!("{api}/{path}")).send().await.unwrap();
         assert_eq!(response.status(), 200, "{path}");
     }
@@ -338,6 +338,7 @@ VALUES ($1, 'key', $2, now())",
         "connections",
         "mappings",
         "providers",
+        "logs/stream",
         "settings/instance",
         "sync/runs",
     ] {
@@ -402,7 +403,13 @@ VALUES ($1, 'key', $2, now())",
         status_code(get("connections").header("x-trakkin-user", Uuid::new_v4().to_string())).await,
         401
     );
-    for path in ["settings/instance", "settings/sign-in", "provider-sources"] {
+    for path in [
+        "settings/instance",
+        "settings/sign-in",
+        "logs",
+        "logs/download",
+        "provider-sources",
+    ] {
         assert_eq!(status_code(get(path)).await, 403);
     }
     assert_eq!(

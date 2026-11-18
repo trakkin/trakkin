@@ -778,6 +778,76 @@ async fn offline_backup_restores_instance_data_at_a_new_location() {
     stop_host(child).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn native_http_actions_have_local_request_ids_and_downloadable_private_value_free_logs() {
+    let directory = tempdir().unwrap();
+    let address = available_address();
+    let child = host_command(directory.path(), &address).spawn().unwrap();
+    wait_until_listening(&address).await;
+    let response = reqwest::Client::new()
+        .post(format!(
+            "http://{address}/api/v1/mappings/check?token=private-query"
+        ))
+        .json(&json!({"text": "fixture://private-record <=> fixture://another-private-record"}))
+        .header(
+            "cookie",
+            format!("synthetic-private-cookie; {}", address.admin().await),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let request_id = response.headers()["x-request-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(uuid::Uuid::parse_str(&request_id).is_ok());
+    assert_eq!(
+        response.json::<Value>().await.unwrap()["diagnostics"],
+        json!([])
+    );
+    stop_host(child).await;
+    let logs = std::fs::read_to_string(directory.path().join("logs/trakkin.jsonl")).unwrap();
+    let records: Vec<Value> = logs
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let started = records
+        .iter()
+        .find(|record| {
+            record["fields"]["event.name"] == "http.request.started"
+                && record["span"]["request.id"] == request_id
+        })
+        .unwrap_or_else(|| panic!("correlated user action was not retained: {logs}"));
+    assert_eq!(started["span"]["http.route"], "/api/v1/mappings/check");
+    for private in [
+        "synthetic-private-cookie",
+        "private-query",
+        "private-record",
+    ] {
+        assert!(!logs.contains(private));
+    }
+    let restarted = host_command(directory.path(), &address).spawn().unwrap();
+    wait_until_listening(&address).await;
+    let download = reqwest::Client::new()
+        .get(format!("http://{address}/api/v1/logs/download"))
+        .header("cookie", address.admin().await)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(download.status(), 200);
+    let exported = download.text().await.unwrap();
+    assert!(exported.contains(&request_id));
+    for private in [
+        "synthetic-private-cookie",
+        "private-query",
+        "private-record",
+    ] {
+        assert!(!exported.contains(private));
+    }
+    stop_host(restarted).await;
+}
+
 fn mapping_source<'a>(page: &'a Value, id: &str) -> &'a Value {
     page["sources"]
         .as_array()
@@ -935,7 +1005,38 @@ async fn setup_host(
         .find_map(|line| line.strip_prefix("Trakkin setup code: "))
         .unwrap()
         .to_owned();
+    assert!(
+        !std::fs::read_to_string(directory.join("logs/trakkin.jsonl"))
+            .unwrap()
+            .contains(&code)
+    );
     (child, code)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shutdown_retires_runtime_with_an_open_log_stream() {
+    let directory = tempdir().unwrap();
+    let address = available_address();
+    let child = host_command(directory.path(), &address).spawn().unwrap();
+    wait_until_listening(&address).await;
+    let stream = timeout(
+        Duration::from_secs(5),
+        reqwest::Client::new()
+            .get(format!("http://{address}/api/v1/logs/stream"))
+            .header("cookie", address.admin().await)
+            .send(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(stream.status(), 200);
+
+    stop_host(child).await;
+    drop(stream);
+
+    let logs = std::fs::read_to_string(directory.path().join("logs/trakkin.jsonl")).unwrap();
+    assert!(logs.contains("HTTP drain deadline exceeded"));
+    assert!(logs.contains("host runtime stopped"));
 }
 
 async fn stop_host(child: tokio::process::Child) {

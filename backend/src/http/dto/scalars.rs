@@ -55,6 +55,11 @@ decimal_integer!(
 #[derive(Clone, Eq, PartialEq)]
 pub struct HexBytes(pub Vec<u8>);
 
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(transparent)]
+#[schema(value_type = String, description = "JSON text carried as a string to preserve the original numeric precision.")]
+pub struct OpaqueJson(String);
+
 impl fmt::Debug for HexBytes {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("HexBytes").finish_non_exhaustive()
@@ -92,6 +97,12 @@ impl PartialSchema for HexBytes {
 }
 
 impl ToSchema for HexBytes {}
+
+impl From<Box<serde_json::value::RawValue>> for OpaqueJson {
+    fn from(value: Box<serde_json::value::RawValue>) -> Self {
+        Self(Box::<str>::from(value).into())
+    }
+}
 
 #[cfg(test)]
 mod tests {
