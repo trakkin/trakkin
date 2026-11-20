@@ -2,13 +2,16 @@
 import { getErrorMessage } from "$/lib/api/client";
 import { downloadLogs, listLogs, type LogEntryResponse as LogEntry } from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
+import { streamLogs } from "$/lib/api/logs";
 import { inlineFields, levelClass, logTimestamp, messageFor, searchableText } from "$/lib/presentation/logs";
 import AdminFrame from "$/routes/admin/AdminFrame.svelte";
 import { page } from "$app/state";
-import { Download, ScrollText } from "@lucide/svelte";
+import { ArrowDownToLine, Download, ScrollText } from "@lucide/svelte";
 import {
   Button,
+  Chip,
   EmptyState,
+  FilterSwitch,
   IconButton,
   LoadingState,
   NoResults,
@@ -28,6 +31,7 @@ const levelItems = [
   { label: "Trace", value: "TRACE" },
 ];
 const pageSize = 200;
+const maximumLoadedEntries = 5_000;
 
 let entries = $state<LogEntry[]>([]);
 let loading = $state(true);
@@ -39,10 +43,16 @@ let downloadController: AbortController | undefined;
 let downloadUrl: string | undefined;
 let searchQuery = $state(page.url.searchParams.get("request") ?? "");
 let levelFilter = $state("ALL");
+let live = $state(true);
+let liveStatus = $state<"connecting" | "live" | "paused" | "reconnecting">("connecting");
 let hasMoreBefore = $state(false);
+let lastUpdatedAt = $state<Date | null>(null);
 let logViewport = $state<HTMLDivElement>();
+let showLatest = $state(false);
 const refreshRequest = latestRequest();
 const historyRequest = latestRequest();
+let stopStream: (() => void) | undefined;
+let mounted = false;
 
 let normalizedSearch = $derived(searchQuery.trim().toLocaleLowerCase());
 let filteredEntries = $derived(
@@ -54,14 +64,17 @@ let filteredEntries = $derived(
 );
 
 onMount(() => {
+  mounted = true;
   void refreshLogs();
 });
 
 onDestroy(() => {
+  mounted = false;
   refreshRequest.cancel();
   historyRequest.cancel();
   downloadController?.abort();
   if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+  stopStreaming();
 });
 
 async function downloadDiagnostics() {
@@ -91,6 +104,7 @@ async function downloadDiagnostics() {
 async function refreshLogs() {
   const signal = refreshRequest.start();
   const followLatest = entries.length === 0 || isNearLatest();
+  stopStreaming();
   historyRequest.cancel();
   loadingOlder = false;
   if (entries.length === 0) loading = true;
@@ -101,6 +115,7 @@ async function refreshLogs() {
     if (signal.aborted) return;
     entries = result.entries;
     hasMoreBefore = result.hasMoreBefore;
+    lastUpdatedAt = new Date();
     loading = false;
     reloading = false;
     await tick();
@@ -111,6 +126,7 @@ async function refreshLogs() {
     if (!signal.aborted) {
       loading = false;
       reloading = false;
+      if (mounted && live) startStreaming();
     }
   }
 }
@@ -137,6 +153,47 @@ async function loadOlderLogs() {
   }
 }
 
+function startStreaming() {
+  stopStreaming();
+  if (!mounted || !live) return;
+  liveStatus = "connecting";
+  stopStream = streamLogs(entries.at(-1)?.cursor, {
+    onEntry: (entry) => void appendStreamEntry(entry),
+    onError: () => (liveStatus = "reconnecting"),
+    onOpen: () => (liveStatus = "live"),
+    onReset: () => void refreshLogs(),
+  });
+}
+
+function stopStreaming() {
+  stopStream?.();
+  stopStream = undefined;
+}
+
+async function appendStreamEntry(entry: LogEntry) {
+  if (entries.some((existing) => existing.cursor === entry.cursor)) return;
+  const followLatest = isNearLatest();
+  const nextEntries = [...entries, entry];
+  if (nextEntries.length > maximumLoadedEntries) {
+    entries = nextEntries.slice(-maximumLoadedEntries);
+    hasMoreBefore = true;
+  } else {
+    entries = nextEntries;
+  }
+  lastUpdatedAt = new Date();
+  await tick();
+  if (followLatest) scrollToLatest();
+}
+
+function setLive(enabled: boolean) {
+  live = enabled;
+  if (enabled) startStreaming();
+  else {
+    stopStreaming();
+    liveStatus = "paused";
+  }
+}
+
 function isNearLatest(): boolean {
   if (!logViewport) return true;
   return logViewport.scrollHeight - logViewport.scrollTop - logViewport.clientHeight < 48;
@@ -144,11 +201,20 @@ function isNearLatest(): boolean {
 
 function scrollToLatest() {
   if (logViewport) logViewport.scrollTop = logViewport.scrollHeight;
+  showLatest = false;
 }
 
 function entryKey(entry: LogEntry, index: number): string {
   return entry.cursor || `${entry.timestamp}:${entry.target}:${index}`;
 }
+
+const streamLabels = {
+  live: "Live",
+  paused: "Paused",
+  connecting: "Connecting\u2026",
+  reconnecting: "Reconnecting\u2026",
+};
+const streamTones = { live: "success", paused: "neutral", connecting: "info", reconnecting: "warning" } as const;
 </script>
 
 <AdminFrame refresh={{ label: "Refresh logs", busy: loading || reloading, onclick: refreshLogs }}>
@@ -167,6 +233,12 @@ function entryKey(entry: LogEntry, index: number): string {
         onValueChange={(value) => (levelFilter = value)}
         triggerClass="w-full"
         value={levelFilter}
+      />
+      <FilterSwitch
+        label="Live updates"
+        ariaLabel="Live log updates"
+        checked={live}
+        onCheckedChange={setLive}
       />
     {/snippet}
   </SearchToolbar>
@@ -217,6 +289,7 @@ function entryKey(entry: LogEntry, index: number): string {
           <div
             class="min-h-0 flex-1 overflow-auto"
             role="feed"
+            onscroll={() => (showLatest = !isNearLatest())}
             bind:this={logViewport}
           >
             {#each filteredEntries as entry, index (entryKey(entry, index))}
@@ -261,13 +334,28 @@ function entryKey(entry: LogEntry, index: number): string {
               &middot; more retained
             {/if}
           </span>
-          <IconButton
-            onclick={downloadDiagnostics}
-            loading={downloading}
-            label="Download diagnostic logs"
-            size="xs"
-            icon={Download}
-          />
+          <div class="control-group shrink-0">
+            <Chip
+              size="xs"
+              status
+              tone={streamTones[liveStatus]}
+              title={lastUpdatedAt ? `Last update: ${lastUpdatedAt.toLocaleTimeString()}` : undefined}
+              >{streamLabels[liveStatus]}</Chip
+            >
+            {#if showLatest && logViewport}<IconButton
+                label="Jump to latest logs"
+                size="xs"
+                onclick={scrollToLatest}
+                icon={ArrowDownToLine}
+              />{/if}
+            <IconButton
+              onclick={downloadDiagnostics}
+              loading={downloading}
+              label="Download diagnostic logs"
+              size="xs"
+              icon={Download}
+            />
+          </div>
         </footer>
       </section>
     {/if}

@@ -2,6 +2,34 @@ import { readFile } from "node:fs/promises";
 import { fallback, json, mockApi } from "$tests/support/api";
 import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
 
+test("jump to latest appears when reading older logs and keeps messages in view", async ({ page }) => {
+  const entries = Array.from({ length: 60 }, (_, i) => ({
+    cursor: `cursor-${i}`,
+    timestamp: "2030-01-02T03:04:05.123Z",
+    level: "INFO",
+    target: "trakkin::provider::runtime::source::events",
+    fields: { message: JSON.stringify(`Message ${i}`) },
+    spans: [],
+  }));
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/logs") return json(route, { entries, hasMoreBefore: false, hasMoreAfter: false });
+    if (path === "/api/v1/logs/stream")
+      return route.fulfill({ status: 200, contentType: "text/event-stream", body: ":ping\n\n" });
+    return fallback(route);
+  });
+  await page.goto("/admin/logs");
+  const latest = page.getByText("Message 59", { exact: true });
+  const jump = page.getByRole("button", { name: "Jump to latest logs" });
+  await expect(latest).toBeInViewport({ ratio: 1 });
+  await expect(jump).toBeHidden();
+  await page.getByRole("feed").evaluate((node) => (node.scrollTop = 0));
+  await expect(page.getByText("Message 0", { exact: true })).toBeInViewport({ ratio: 1 });
+  await jump.click();
+  await expect(latest).toBeInViewport({ ratio: 1 });
+  await expect(jump).toBeHidden();
+});
+
 test("filters dense stdout-style runtime logs", async ({ page }) => {
   const nested = '{"ordinal":18446744073709551615,"label":"18446744073709551615"}';
   await mockApi(page, async (route) => {
@@ -15,6 +43,20 @@ test("filters dense stdout-style runtime logs", async ({ page }) => {
         },
         body: `${JSON.stringify({ timestamp: "2030-01-01T00:00:00Z", level: "INFO", target: "trakkin", fields: { message: "Retained event outside the loaded page", "event.name": "task.completed" } })}\n`,
       });
+    if (url.pathname === "/api/v1/logs/stream") {
+      return route.fulfill({
+        status: 200,
+        contentType: "text/event-stream",
+        body: `event: log\nid: cursor-live\ndata: ${JSON.stringify({
+          cursor: "cursor-live",
+          timestamp: "2030-01-02T03:04:07.123Z",
+          level: "DEBUG",
+          target: "trakkin::runtime",
+          fields: { message: JSON.stringify("Live event received") },
+          spans: [],
+        })}\n\n`,
+      });
+    }
     if (url.pathname === "/api/v1/logs") {
       if (url.searchParams.get("before") === "cursor-info") {
         return json(route, {
@@ -70,6 +112,7 @@ test("filters dense stdout-style runtime logs", async ({ page }) => {
   await expect(page.getByText("Library operations")).toHaveCount(0);
   await expect(page.getByText("Database connection unavailable", { exact: true })).toBeVisible();
   await expect(page.getByText("HTTP server started", { exact: true })).toBeVisible();
+  await expect(page.getByText("Live event received", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Load older logs" }).click();
   await expect(page.getByText("Application starting", { exact: true })).toBeVisible();
   const errorLog = page.getByRole("article", { name: "ERROR log: Database connection unavailable" });
