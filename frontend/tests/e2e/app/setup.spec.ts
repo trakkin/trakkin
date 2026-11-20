@@ -122,7 +122,7 @@ test("people without administrator access can't open administration", async ({ p
   await page.goto("/activity");
   await page.getByRole("button", { name: "Account", exact: true }).click();
   await expect(page.getByRole("menuitem", { name: "Sign-in methods" })).toHaveCount(0);
-  for (const path of ["/admin", "/admin/configuration", "/admin/users", "/admin/audit"]) {
+  for (const path of ["/admin", "/admin/configuration", "/admin/users", "/admin/logs", "/admin/audit"]) {
     await page.goto(path);
     await expect(page.getByText("Only administrators can open this page.")).toBeVisible();
   }

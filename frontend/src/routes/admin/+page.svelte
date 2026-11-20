@@ -45,6 +45,11 @@ onMount(() => void load());
         title="Server"
         icon={HeartPulse}
       >
+        {#snippet actions()}<Button
+            size="sm"
+            variant="ghost"
+            href={resolve("/admin/logs")}>View logs</Button
+          >{/snippet}
         <div class="flex flex-wrap items-center gap-3">
           <Chip
             tone={healthy ? "success" : "warning"}

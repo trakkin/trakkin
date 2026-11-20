@@ -7,6 +7,7 @@ import {
   Gauge,
   Library,
   RefreshCw,
+  ScrollText,
   SlidersHorizontal,
   Settings,
   Users,
@@ -39,6 +40,7 @@ export const administration = [
   },
   { href: resolve("/admin/users"), icon: Users, label: "Users" },
   { href: resolve("/admin/audit"), icon: ClipboardList, label: "Audit" },
+  { href: resolve("/admin/logs"), icon: ScrollText, label: "Logs" },
 ];
 
 export function accessIssue(path: string, session?: Session) {

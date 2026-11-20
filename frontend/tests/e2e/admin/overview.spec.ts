@@ -37,7 +37,7 @@ test("an external master key disables built-in backups across administration", a
   await expectNoHorizontalOverflow(page);
 });
 
-test("audit filters lead to the details of an action", async ({ page }) => {
+test("audit filters and the details drawer lead to logs for the same request", async ({ page }) => {
   const requestId = "11111111-2222-4333-8444-555555555555";
   await mockApi(page, async (route) => {
     const url = new URL(route.request().url());
@@ -62,6 +62,9 @@ test("audit filters lead to the details of an action", async ({ page }) => {
           : [],
       );
     }
+    if (url.pathname === "/api/v1/logs") return json(route, { entries: [], hasMoreBefore: false, hasMoreAfter: false });
+    if (url.pathname === "/api/v1/logs/stream")
+      return route.fulfill({ status: 200, contentType: "text/event-stream", body: ":ping\n\n" });
     return fallback(route);
   });
   await page.goto("/admin/audit");
@@ -72,6 +75,7 @@ test("audit filters lead to the details of an action", async ({ page }) => {
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("24h");
   await expect(dialog).toContainText("2y");
-  await expect(dialog).toContainText(requestId);
   await expectNoHorizontalOverflow(page);
+  await dialog.getByRole("link", { name: "View related logs" }).click();
+  await expect(page.getByLabel("Search logs")).toHaveValue(requestId);
 });

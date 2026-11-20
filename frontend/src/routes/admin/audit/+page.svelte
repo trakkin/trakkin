@@ -4,7 +4,8 @@ import { auditHistory, type AuditEvent } from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
 import { formatInstant, formatTimestamp } from "$/lib/presentation/format";
 import AdminFrame from "$/routes/admin/AdminFrame.svelte";
-import { ClipboardList } from "@lucide/svelte";
+import { resolve } from "$app/paths";
+import { ClipboardList, ScrollText } from "@lucide/svelte";
 import {
   Button,
   Chip,
@@ -215,6 +216,11 @@ $effect(() => {
                 />
               </div>
             </div>
+            <Button
+              icon={ScrollText}
+              href={resolve("/admin/logs") + "?request=" + encodeURIComponent(detail.requestId)}
+              >View related logs</Button
+            >
           {/if}
         </div>
       </Dialog.Body>
