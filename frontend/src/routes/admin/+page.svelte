@@ -102,6 +102,7 @@ onMount(() => void load());
             >Sign-in is off. Anyone who can reach this server has administrator access.</Notice
           >{/if}
         {#if overview.pendingRestart}<Notice tone="warning">Restart Trakkin to apply your network changes.</Notice>{/if}
+        {#each overview.attention as title}<Notice tone="warning">{title}</Notice>{/each}
       </AdminSection>
 
       <Maintenance {overview} />

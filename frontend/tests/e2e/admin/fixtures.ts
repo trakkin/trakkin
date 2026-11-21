@@ -1,4 +1,5 @@
 export const overview = {
+  attention: [],
   pendingRestart: false,
   version: "1.0.0",
   uptimeSeconds: 3650,

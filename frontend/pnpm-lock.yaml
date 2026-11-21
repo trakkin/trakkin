@@ -18,17 +18,17 @@ importers:
         specifier: 1.49.0
         version: 1.49.0(svelte@5.57.1)
       '@trakkin/brand':
-        specifier: github:trakkin/trakkin-design#b93731681bb52b73457a9bd44f8f82cacd9081d2&path:/packages/brand
-        version: git+https://github.com/trakkin/trakkin-design.git#b93731681bb52b73457a9bd44f8f82cacd9081d2&path:/packages/brand
+        specifier: github:trakkin/trakkin-design#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/brand
+        version: git+https://github.com/trakkin/trakkin-design.git#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/brand
       '@trakkin/mapping-editor':
-        specifier: github:trakkin/trakkin-design#b93731681bb52b73457a9bd44f8f82cacd9081d2&path:/packages/mapping-editor
-        version: git+https://github.com/trakkin/trakkin-design.git#b93731681bb52b73457a9bd44f8f82cacd9081d2&path:/packages/mapping-editor(@trakkin/svelte@git+https://github.com/trakkin/trakkin-design.git#b93731681bb52b73457a9bd44f8f82cacd9081d2&path:/packages/svelte(@sveltejs/kit@2.70.3(@sveltejs/vite-plugin-svelte@7.3.1(svelte@5.57.1)(vite@8.3.3(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(svelte@5.57.1)(typescript@5.9.3)(vite@8.3.3(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(@trakkin/tokens@git+https://github.com/trakkin/trakkin-design.git#b93731681bb52b73457a9bd44f8f82cacd9081d2&path:/packages/tokens)(svelte@5.57.1)(tailwindcss@4.3.4))(svelte@5.57.1)(tailwindcss@4.3.4)
+        specifier: github:trakkin/trakkin-design#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/mapping-editor
+        version: git+https://github.com/trakkin/trakkin-design.git#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/mapping-editor(@trakkin/svelte@git+https://github.com/trakkin/trakkin-design.git#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/svelte(@sveltejs/kit@2.70.3(@sveltejs/vite-plugin-svelte@7.3.1(svelte@5.57.1)(vite@8.3.3(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(svelte@5.57.1)(typescript@5.9.3)(vite@8.3.3(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(@trakkin/tokens@git+https://github.com/trakkin/trakkin-design.git#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/tokens)(svelte@5.57.1)(tailwindcss@4.3.4))(svelte@5.57.1)(tailwindcss@4.3.4)
       '@trakkin/svelte':
-        specifier: github:trakkin/trakkin-design#b93731681bb52b73457a9bd44f8f82cacd9081d2&path:/packages/svelte
-        version: git+https://github.com/trakkin/trakkin-design.git#b93731681bb52b73457a9bd44f8f82cacd9081d2&path:/packages/svelte(@sveltejs/kit@2.70.3(@sveltejs/vite-plugin-svelte@7.3.1(svelte@5.57.1)(vite@8.3.3(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(svelte@5.57.1)(typescript@5.9.3)(vite@8.3.3(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(@trakkin/tokens@git+https://github.com/trakkin/trakkin-design.git#b93731681bb52b73457a9bd44f8f82cacd9081d2&path:/packages/tokens)(svelte@5.57.1)(tailwindcss@4.3.4)
+        specifier: github:trakkin/trakkin-design#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/svelte
+        version: git+https://github.com/trakkin/trakkin-design.git#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/svelte(@sveltejs/kit@2.70.3(@sveltejs/vite-plugin-svelte@7.3.1(svelte@5.57.1)(vite@8.3.3(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(svelte@5.57.1)(typescript@5.9.3)(vite@8.3.3(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(@trakkin/tokens@git+https://github.com/trakkin/trakkin-design.git#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/tokens)(svelte@5.57.1)(tailwindcss@4.3.4)
       '@trakkin/tokens':
-        specifier: github:trakkin/trakkin-design#b93731681bb52b73457a9bd44f8f82cacd9081d2&path:/packages/tokens
-        version: git+https://github.com/trakkin/trakkin-design.git#b93731681bb52b73457a9bd44f8f82cacd9081d2&path:/packages/tokens
+        specifier: github:trakkin/trakkin-design#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/tokens
+        version: git+https://github.com/trakkin/trakkin-design.git#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/tokens
       bits-ui:
         specifier: 2.19.3
         version: 2.19.3(@internationalized/date@3.12.3)(@sveltejs/kit@2.70.3(@sveltejs/vite-plugin-svelte@7.3.1(svelte@5.57.1)(vite@8.3.3(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(svelte@5.57.1)(typescript@5.9.3)(vite@8.3.3(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(svelte@5.57.1)
@@ -669,28 +669,28 @@ packages:
     peerDependencies:
       vite: ^5.2.0 || ^6 || ^7 || ^8
 
-  '@trakkin/brand@git+https://github.com/trakkin/trakkin-design.git#b93731681bb52b73457a9bd44f8f82cacd9081d2&path:/packages/brand':
-    resolution: {commit: b93731681bb52b73457a9bd44f8f82cacd9081d2, path: /packages/brand, repo: https://github.com/trakkin/trakkin-design.git, type: git}
+  '@trakkin/brand@git+https://github.com/trakkin/trakkin-design.git#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/brand':
+    resolution: {commit: 70eb41a318fdf84dc0efef5b37f9881331f1b166, path: /packages/brand, repo: https://github.com/trakkin/trakkin-design.git, type: git}
     version: 0.0.0
 
-  '@trakkin/mapping-editor@git+https://github.com/trakkin/trakkin-design.git#b93731681bb52b73457a9bd44f8f82cacd9081d2&path:/packages/mapping-editor':
-    resolution: {commit: b93731681bb52b73457a9bd44f8f82cacd9081d2, path: /packages/mapping-editor, repo: https://github.com/trakkin/trakkin-design.git, type: git}
+  '@trakkin/mapping-editor@git+https://github.com/trakkin/trakkin-design.git#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/mapping-editor':
+    resolution: {commit: 70eb41a318fdf84dc0efef5b37f9881331f1b166, path: /packages/mapping-editor, repo: https://github.com/trakkin/trakkin-design.git, type: git}
     version: 0.0.0
     peerDependencies:
       '@trakkin/svelte': '*'
       svelte: ^5.57.1
       tailwindcss: ^4.3.4
 
-  '@trakkin/svelte@git+https://github.com/trakkin/trakkin-design.git#b93731681bb52b73457a9bd44f8f82cacd9081d2&path:/packages/svelte':
-    resolution: {commit: b93731681bb52b73457a9bd44f8f82cacd9081d2, path: /packages/svelte, repo: https://github.com/trakkin/trakkin-design.git, type: git}
+  '@trakkin/svelte@git+https://github.com/trakkin/trakkin-design.git#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/svelte':
+    resolution: {commit: 70eb41a318fdf84dc0efef5b37f9881331f1b166, path: /packages/svelte, repo: https://github.com/trakkin/trakkin-design.git, type: git}
     version: 0.0.0
     peerDependencies:
       '@trakkin/tokens': '*'
       svelte: ^5.57.1
       tailwindcss: ^4.3.4
 
-  '@trakkin/tokens@git+https://github.com/trakkin/trakkin-design.git#b93731681bb52b73457a9bd44f8f82cacd9081d2&path:/packages/tokens':
-    resolution: {commit: b93731681bb52b73457a9bd44f8f82cacd9081d2, path: /packages/tokens, repo: https://github.com/trakkin/trakkin-design.git, type: git}
+  '@trakkin/tokens@git+https://github.com/trakkin/trakkin-design.git#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/tokens':
+    resolution: {commit: 70eb41a318fdf84dc0efef5b37f9881331f1b166, path: /packages/tokens, repo: https://github.com/trakkin/trakkin-design.git, type: git}
     version: 0.0.0
 
   '@types/cookie@0.6.0':
@@ -1743,27 +1743,27 @@ snapshots:
       tailwindcss: 4.3.4
       vite: 8.3.3(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
 
-  '@trakkin/brand@git+https://github.com/trakkin/trakkin-design.git#b93731681bb52b73457a9bd44f8f82cacd9081d2&path:/packages/brand': {}
+  '@trakkin/brand@git+https://github.com/trakkin/trakkin-design.git#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/brand': {}
 
-  '@trakkin/mapping-editor@git+https://github.com/trakkin/trakkin-design.git#b93731681bb52b73457a9bd44f8f82cacd9081d2&path:/packages/mapping-editor(@trakkin/svelte@git+https://github.com/trakkin/trakkin-design.git#b93731681bb52b73457a9bd44f8f82cacd9081d2&path:/packages/svelte(@sveltejs/kit@2.70.3(@sveltejs/vite-plugin-svelte@7.3.1(svelte@5.57.1)(vite@8.3.3(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(svelte@5.57.1)(typescript@5.9.3)(vite@8.3.3(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(@trakkin/tokens@git+https://github.com/trakkin/trakkin-design.git#b93731681bb52b73457a9bd44f8f82cacd9081d2&path:/packages/tokens)(svelte@5.57.1)(tailwindcss@4.3.4))(svelte@5.57.1)(tailwindcss@4.3.4)':
+  '@trakkin/mapping-editor@git+https://github.com/trakkin/trakkin-design.git#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/mapping-editor(@trakkin/svelte@git+https://github.com/trakkin/trakkin-design.git#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/svelte(@sveltejs/kit@2.70.3(@sveltejs/vite-plugin-svelte@7.3.1(svelte@5.57.1)(vite@8.3.3(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(svelte@5.57.1)(typescript@5.9.3)(vite@8.3.3(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(@trakkin/tokens@git+https://github.com/trakkin/trakkin-design.git#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/tokens)(svelte@5.57.1)(tailwindcss@4.3.4))(svelte@5.57.1)(tailwindcss@4.3.4)':
     dependencies:
       '@lucide/svelte': 1.49.0(svelte@5.57.1)
-      '@trakkin/svelte': git+https://github.com/trakkin/trakkin-design.git#b93731681bb52b73457a9bd44f8f82cacd9081d2&path:/packages/svelte(@sveltejs/kit@2.70.3(@sveltejs/vite-plugin-svelte@7.3.1(svelte@5.57.1)(vite@8.3.3(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(svelte@5.57.1)(typescript@5.9.3)(vite@8.3.3(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(@trakkin/tokens@git+https://github.com/trakkin/trakkin-design.git#b93731681bb52b73457a9bd44f8f82cacd9081d2&path:/packages/tokens)(svelte@5.57.1)(tailwindcss@4.3.4)
+      '@trakkin/svelte': git+https://github.com/trakkin/trakkin-design.git#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/svelte(@sveltejs/kit@2.70.3(@sveltejs/vite-plugin-svelte@7.3.1(svelte@5.57.1)(vite@8.3.3(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(svelte@5.57.1)(typescript@5.9.3)(vite@8.3.3(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(@trakkin/tokens@git+https://github.com/trakkin/trakkin-design.git#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/tokens)(svelte@5.57.1)(tailwindcss@4.3.4)
       svelte: 5.57.1
       tailwindcss: 4.3.4
 
-  '@trakkin/svelte@git+https://github.com/trakkin/trakkin-design.git#b93731681bb52b73457a9bd44f8f82cacd9081d2&path:/packages/svelte(@sveltejs/kit@2.70.3(@sveltejs/vite-plugin-svelte@7.3.1(svelte@5.57.1)(vite@8.3.3(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(svelte@5.57.1)(typescript@5.9.3)(vite@8.3.3(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(@trakkin/tokens@git+https://github.com/trakkin/trakkin-design.git#b93731681bb52b73457a9bd44f8f82cacd9081d2&path:/packages/tokens)(svelte@5.57.1)(tailwindcss@4.3.4)':
+  '@trakkin/svelte@git+https://github.com/trakkin/trakkin-design.git#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/svelte(@sveltejs/kit@2.70.3(@sveltejs/vite-plugin-svelte@7.3.1(svelte@5.57.1)(vite@8.3.3(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(svelte@5.57.1)(typescript@5.9.3)(vite@8.3.3(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(@trakkin/tokens@git+https://github.com/trakkin/trakkin-design.git#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/tokens)(svelte@5.57.1)(tailwindcss@4.3.4)':
     dependencies:
       '@internationalized/date': 3.12.3
       '@lucide/svelte': 1.49.0(svelte@5.57.1)
-      '@trakkin/tokens': git+https://github.com/trakkin/trakkin-design.git#b93731681bb52b73457a9bd44f8f82cacd9081d2&path:/packages/tokens
+      '@trakkin/tokens': git+https://github.com/trakkin/trakkin-design.git#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/tokens
       bits-ui: 2.19.3(@internationalized/date@3.12.3)(@sveltejs/kit@2.70.3(@sveltejs/vite-plugin-svelte@7.3.1(svelte@5.57.1)(vite@8.3.3(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(svelte@5.57.1)(typescript@5.9.3)(vite@8.3.3(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))(svelte@5.57.1)
       svelte: 5.57.1
       tailwindcss: 4.3.4
     transitivePeerDependencies:
       - '@sveltejs/kit'
 
-  '@trakkin/tokens@git+https://github.com/trakkin/trakkin-design.git#b93731681bb52b73457a9bd44f8f82cacd9081d2&path:/packages/tokens': {}
+  '@trakkin/tokens@git+https://github.com/trakkin/trakkin-design.git#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/tokens': {}
 
   '@types/cookie@0.6.0': {}
 
