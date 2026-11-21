@@ -23,6 +23,7 @@ pub(crate) struct Overview {
     last_backup: Option<i64>,
     next_backup: Option<i64>,
     pending_restart: bool,
+    attention: Vec<String>,
     workers: usize,
     running_workers: usize,
 }
@@ -32,6 +33,7 @@ struct Maintenance {
     #[sqlx(flatten)]
     network: Network,
     database_bytes: Option<i64>,
+    attention: Vec<String>,
     last_backup: Option<OffsetDateTime>,
 }
 
@@ -66,6 +68,13 @@ impl InstanceService {
     public_url,
     bind_address,
     pg_database_size(current_database()) AS database_bytes,
+    array(
+        SELECT title FROM notifications
+        WHERE
+            user_id IS NULL AND resolved_at IS NULL AND dismissed_at IS NULL
+            AND severity IN ('warning', 'error')
+        ORDER BY updated_at DESC LIMIT 8
+    ) AS attention,
     (
         SELECT max(finished_at)
         FROM instance_backups
@@ -104,6 +113,7 @@ FROM instance_settings WHERE singleton",
             total_bytes: storage.map(|(_, total)| total),
             last_backup: last_backup.max(status.last_backup.map(|v| v.unix_timestamp())),
             next_backup: next_backup.map(OffsetDateTime::unix_timestamp),
+            attention: status.attention,
             pending_restart,
             workers: self.workers.len(),
             running_workers: self

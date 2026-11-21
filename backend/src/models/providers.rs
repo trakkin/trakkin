@@ -10,6 +10,7 @@ use uuid::Uuid;
 pub(crate) struct ProviderDisplay {
     pub name: Option<String>,
     pub description: Option<String>,
+    pub release_notes: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

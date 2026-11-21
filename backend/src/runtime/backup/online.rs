@@ -13,7 +13,11 @@ use uuid::Uuid;
 
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
-    services::{instance::InstanceService, providers::PostgresProviderRegistry},
+    services::{
+        instance::InstanceService,
+        notifications::{InAppNotifier, Notice, Notifier},
+        providers::PostgresProviderRegistry,
+    },
     storage::{audit::Event, database::postgres_runtime},
 };
 
@@ -197,10 +201,26 @@ WHERE id = $1",
     .insert(&mut tx, None, None)
     .await?;
     tx.commit().await.map_err(unavailable)?;
-    if failure.is_none()
-        && let Err(message) = prune(instance, &job.destination).await
-    {
-        tracing::warn!(message, "Could not remove old backups");
+    let notifier = InAppNotifier::new(pool.clone());
+    let error = if failure.is_none() {
+        prune(instance, &job.destination).await.err()
+    } else {
+        failure
+    };
+    if let Some(message) = error {
+        notifier
+            .publish(Notice {
+                id: "backup-failed".into(),
+                user_id: None,
+                kind: "backup".into(),
+                severity: "warning".into(),
+                title: "Backup needs attention".into(),
+                message: message.into(),
+                href: Some("/admin/configuration#backups".into()),
+            })
+            .await?;
+    } else {
+        notifier.resolve("backup-failed".into()).await?;
     }
     Ok(())
 }

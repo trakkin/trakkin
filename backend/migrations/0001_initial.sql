@@ -666,6 +666,24 @@ CREATE INDEX mapping_origins_operator_idx ON mapping_origins (
     operator, claim_id, source_id
 );
 
+CREATE TABLE notifications (
+    id TEXT PRIMARY KEY,
+    user_id UUID REFERENCES app_users (id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    severity TEXT NOT NULL CHECK (severity IN ('info', 'warning', 'error')),
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    href TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
+    read_at TIMESTAMPTZ,
+    dismissed_at TIMESTAMPTZ,
+    resolved_at TIMESTAMPTZ
+);
+CREATE INDEX notifications_user ON notifications (
+    user_id, updated_at DESC
+);
+
 CREATE TABLE catalog_scans (
     id UUID PRIMARY KEY,
     source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,

@@ -7,6 +7,7 @@ pub(super) mod connections;
 pub(super) mod instance;
 pub(super) mod logs;
 pub(super) mod mappings;
+pub(super) mod notifications;
 pub(super) mod providers;
 pub(super) mod setup;
 pub(super) mod sources;
@@ -31,6 +32,7 @@ pub(super) fn router(state: HttpState) -> Router<HttpState> {
         .merge(callbacks::administration())
         .merge(connections::router())
         .merge(mappings::router())
+        .merge(notifications::router())
         .merge(providers::router())
         .merge(sources::router())
         .merge(sync::router());

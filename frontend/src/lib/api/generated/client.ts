@@ -1177,6 +1177,27 @@ export interface MembershipRoute {
   sourceList: string;
 }
 
+export type NoticeAction = (typeof NoticeAction)[keyof typeof NoticeAction];
+
+export const NoticeAction = {
+  read: "read",
+  dismiss: "dismiss",
+} as const;
+
+export interface Notification {
+  createdAt: number;
+  dismissedAt?: number | null;
+  href?: string | null;
+  id: string;
+  kind: string;
+  message: string;
+  readAt?: number | null;
+  resolvedAt?: number | null;
+  severity: string;
+  title: string;
+  updatedAt: number;
+}
+
 export interface OidcClient {
   clientId: string;
   clientSecret?: string | null;
@@ -1193,6 +1214,7 @@ export interface OrderMappingSources {
 }
 
 export interface Overview {
+  attention: string[];
   availableBytes?: number | null;
   backupsAvailable: boolean;
   databaseBytes?: number | null;
@@ -2932,6 +2954,89 @@ export const revertMapping = async (
     method: "POST",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(expectedFingerprintRequest),
+  });
+};
+
+export const getListNotificationsUrl = () => {
+  return `/api/v1/notifications`;
+};
+
+export const listNotifications = async (options?: Parameters<typeof generatedFetch>[1]): Promise<Notification[]> => {
+  return generatedFetch<Notification[]>(getListNotificationsUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getClearNotificationsUrl = () => {
+  return `/api/v1/notifications/clear`;
+};
+
+export const clearNotifications = (options?: Parameters<typeof generatedEmptyFetch>[1]) => {
+  return generatedEmptyFetch<void>(getClearNotificationsUrl(), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getReadNotificationsUrl = () => {
+  return `/api/v1/notifications/read`;
+};
+
+export const readNotifications = (
+  readNotificationsBody: string[],
+  options?: Parameters<typeof generatedEmptyFetch>[1],
+) => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedEmptyFetch<void>(getReadNotificationsUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(readNotificationsBody),
+  });
+};
+
+export const getActNotificationUrl = (id: string) => {
+  return `/api/v1/notifications/${encodeURIComponent(String(id))}`;
+};
+
+export const actNotification = (
+  id: string,
+  noticeAction: NoticeAction,
+  options?: Parameters<typeof generatedEmptyFetch>[1],
+) => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return generatedEmptyFetch<void>(getActNotificationUrl(id), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(noticeAction),
   });
 };
 

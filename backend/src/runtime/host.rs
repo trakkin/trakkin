@@ -299,6 +299,7 @@ WHERE finished_at IS NULL",
             activity: crate::storage::activity::ActivityStore::new(pool.clone()),
             auth: Arc::new(auth),
             instance,
+            notifications: crate::services::notifications::InAppNotifier::new(pool.clone()),
             sync: sync.clone(),
             catalog: catalog.clone(),
             discovery: Arc::new(self.discovery.clone()),
@@ -363,6 +364,7 @@ WHERE finished_at IS NULL",
             ));
         }
         workers.spawn(mapping_updates.run(shutdown_receiver.clone()));
+        workers.spawn(super::notices::run(pool.clone(), shutdown_receiver.clone()));
         workers.spawn({
             let sync = sync.clone();
             let shutdown = shutdown_receiver.clone();

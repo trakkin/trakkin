@@ -329,6 +329,17 @@ VALUES ($1, 'key', $2, now())",
     .execute(&pool)
     .await
     .unwrap();
+    sqlx::query(
+        "INSERT INTO notifications (
+    id, user_id, kind, severity, title, message
+)
+VALUES ('private', $1, 'test', 'info', 'Books', 'Book notice'),
+('global', NULL, 'test', 'info', 'Admin', 'Admin notice')",
+    )
+    .bind(reader_id)
+    .execute(&pool)
+    .await
+    .unwrap();
     database.shutdown().await.unwrap();
     let child = host_command(directory.path(), &address).spawn().unwrap();
     wait_until_listening(&address).await;
@@ -336,6 +347,7 @@ VALUES ($1, 'key', $2, now())",
     let api = format!("http://{address}/api/v1");
     for path in [
         "connections",
+        "notifications",
         "mappings",
         "providers",
         "logs/stream",
@@ -425,6 +437,38 @@ VALUES ($1, 'key', $2, now())",
     for path in ["users", "mappings", "providers", "provider-sources"] {
         assert_eq!(status_code(post(path).json(&credentials)).await, 403);
     }
+    assert_eq!(
+        status_code(post("notifications/read").json(&json!(["private", "global"]))).await,
+        204
+    );
+    assert_eq!(
+        status_code(post("notifications/private").json("read")).await,
+        204
+    );
+    assert_eq!(
+        status_code(post("notifications/global").json("dismiss")).await,
+        400
+    );
+    let notices = get("notifications")
+        .send()
+        .await
+        .unwrap()
+        .json::<Vec<Value>>()
+        .await
+        .unwrap();
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0]["readAt"].is_number());
+    assert_eq!(status_code(post("notifications/clear")).await, 204);
+    let admin_notices = request(&address, "GET", "/api/v1/notifications", None)
+        .await
+        .1;
+    assert!(
+        admin_notices
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["id"] == "global" && n["readAt"].is_null())
+    );
     assert_eq!(status_code(post("auth/logout")).await, 204);
     assert_eq!(status_code(get("connections")).await, 401);
     assert_eq!(
