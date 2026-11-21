@@ -20,6 +20,7 @@
   "dependencies": {
     "@fontsource-variable/geist": "5.3.0",
     "@fontsource-variable/geist-mono": "5.3.0",
+    "@internationalized/date": "3.12.3",
     "@lucide/svelte": "1.49.0",
     "@trakkin/brand": "github:trakkin/trakkin-design#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/brand",
     "@trakkin/mapping-editor": "github:trakkin/trakkin-design#70eb41a318fdf84dc0efef5b37f9881331f1b166&path:/packages/mapping-editor",

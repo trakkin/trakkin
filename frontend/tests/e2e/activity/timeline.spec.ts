@@ -95,6 +95,53 @@ test("closing the activity drawer returns focus to its event", async ({ page }) 
   await expect(page.getByRole("button", { name: "View activity: Another story" })).toBeFocused();
 });
 
+test("the date picker applies complete local days across months, filters and earlier pages", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-03-15T12:00:00Z"));
+  const requests: Record<string, string>[] = [];
+  const bounds = await page.evaluate(() => ({
+    from: String(new Date(2026, 1, 28).getTime()),
+    until: String(new Date(2026, 2, 3).getTime()),
+  }));
+  await mockApi(page, async (route) => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    if (pathname !== "/api/v1/activity") return fallback(route);
+    requests.push(Object.fromEntries(searchParams));
+    if (searchParams.get("cursor")) return json(route, { events: [] });
+    if (searchParams.get("filter") === "review") return json(route, { events: [] });
+    return json(route, { events: [observed], nextCursor: "earlier" });
+  });
+  await page.goto("/activity");
+  const trigger = page.getByRole("button", { name: /^Date range:/ });
+  const picker = page.getByRole("dialog", { name: "Date range" });
+  const apply = picker.getByRole("button", { name: "Apply" });
+  await trigger.click();
+  await expect(picker.locator("[data-range-calendar-day][data-today]")).toBeFocused();
+  await picker.getByRole("button", { name: /previous month/i }).click();
+  await picker.locator('[data-range-calendar-day][data-value="2026-02-28"]').click();
+  await expect(apply).toBeDisabled();
+  await picker.getByRole("button", { name: /next month/i }).click();
+  await picker.locator('[data-range-calendar-day][data-value="2026-03-02"]').click();
+  await expect(apply).toBeEnabled();
+  expect(requests).toEqual([{ filter: "highlights" }]);
+  await apply.click();
+  await expect.poll(() => requests.at(-1)).toEqual({ filter: "highlights", ...bounds });
+  await page.getByRole("button", { name: "Earlier activity" }).click();
+  await expect.poll(() => requests.at(-1)).toEqual({ filter: "highlights", cursor: "earlier", ...bounds });
+  await trigger.click();
+  await picker.getByRole("button", { name: "Last 7 days" }).click();
+  await page.keyboard.press("Escape");
+  await expect(picker).toBeHidden();
+  await page.getByRole("button", { name: "Activity filter" }).click();
+  await page.getByRole("option", { name: "Ready for review" }).click();
+  await expect(page.getByText("No matching activity")).toBeVisible();
+  expect(requests.at(-1)).toEqual({ filter: "review", ...bounds });
+  await trigger.click();
+  await picker.getByRole("button", { name: "Clear dates" }).click();
+  await expect.poll(() => requests.at(-1)).toEqual({ filter: "review" });
+  await expect(trigger).toHaveAccessibleName("Date range: All dates");
+  await expectNoHorizontalOverflow(page);
+});
+
 test("retrying an earlier page keeps the visible timeline and resets when the filter changes", async ({ page }) => {
   let failed = false;
   await mockApi(page, async (route) => {

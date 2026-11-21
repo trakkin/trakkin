@@ -4,24 +4,37 @@ import { PagedResults } from "$/lib/api/paged-results.svelte";
 import ResultsFooter from "$/lib/components/ResultsFooter.svelte";
 import { activityFilters, activityGroups } from "$/lib/presentation/activity";
 import { countLabel } from "$/lib/presentation/format";
+import { dateBounds } from "$/lib/utils/date-range";
 import ActivityDetails from "$/routes/activity/ActivityDetails.svelte";
 import ActivityRow from "$/routes/activity/ActivityRow.svelte";
 import { Activity, CalendarDays, SearchX } from "@lucide/svelte";
-import { Button, EmptyState, LoadingState, PageFrame, PageToolbar, Select, UnavailableState } from "@trakkin/svelte";
+import {
+  Button,
+  type DateRange,
+  DateRangePicker,
+  EmptyState,
+  LoadingState,
+  PageFrame,
+  PageToolbar,
+  Select,
+  UnavailableState,
+} from "@trakkin/svelte";
 
 let filter = $state<TimelineFilter>("highlights");
+let range = $state.raw<DateRange>();
 let revision = $state(0);
 let selected = $state<string>();
 const timeline = new PagedResults<ActivityEvent, string>("Activity could not be loaded.");
 const groups = $derived(activityGroups(timeline.items));
-const overview = $derived(filter === "highlights" || filter === "all");
+const overview = $derived(!range && (filter === "highlights" || filter === "all"));
 
 $effect(() => {
   const current = filter;
+  const bounds = range && dateBounds(range);
   void revision;
   selected = undefined;
   timeline.start(async (cursor, signal) => {
-    const { events, nextCursor } = await listActivity({ filter: current, cursor }, { signal });
+    const { events, nextCursor } = await listActivity({ filter: current, cursor, ...bounds }, { signal });
     return { items: events, nextCursor };
   });
 });
@@ -32,13 +45,16 @@ $effect(() => {
   refresh={{ label: "Refresh activity", busy: timeline.loading, onclick: () => revision++ }}
 >
   <PageToolbar label="Activity filters">
-    <Select
-      class="sm:w-48"
-      ariaLabel="Activity filter"
-      value={filter}
-      items={[...activityFilters]}
-      onValueChange={(value) => (filter = value as TimelineFilter)}
-    />
+    <div class="flex min-w-0 items-center justify-between gap-2">
+      <Select
+        class="min-w-0 flex-1 sm:w-48 sm:flex-none"
+        ariaLabel="Activity filter"
+        value={filter}
+        items={[...activityFilters]}
+        onValueChange={(value) => (filter = value as TimelineFilter)}
+      />
+      <div class="min-w-0 max-w-1/2"><DateRangePicker bind:value={range} /></div>
+    </div>
   </PageToolbar>
 
   <div class="page-gutter min-h-0 flex-1 space-y-5 overflow-y-auto py-4 sm:py-5">
@@ -79,13 +95,19 @@ $effect(() => {
       {:else}
         <EmptyState
           icon={overview ? Activity : SearchX}
-          description={overview
-            ? "Scan a library or run a sync policy to see what changed."
-            : "Try another filter or view the full timeline."}
+          description={range
+            ? "Try a different date range or clear the dates."
+            : overview
+              ? "Scan a library or run a sync policy to see what changed."
+              : "Try another filter or view the full timeline."}
           title={!overview ? "No matching activity" : filter === "all" ? "No activity yet" : "No highlights yet"}
         >
           {#snippet actions()}
-            {#if filter !== "all"}<Button
+            {#if range}<Button
+                size="sm"
+                onclick={() => (range = undefined)}>Clear dates</Button
+              >
+            {:else if filter !== "all"}<Button
                 size="sm"
                 onclick={() => (filter = "all")}>View all activity</Button
               >{/if}
