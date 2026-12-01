@@ -101,10 +101,15 @@ async function submit(event: SubmitEvent) {
   error = "";
   try {
     if (installation) {
+      const reviewed = release.inspection;
       const mutate = release.reviewedMutation();
-      if (!mutate || release.providerId !== providerId)
+      if (!reviewed || !mutate || release.providerId !== providerId)
         throw new Error("Review a compatible release before continuing.");
-      const added = await mutate(signal);
+      const current = (await listProviders({ signal })).find((provider) => provider.providerId === providerId);
+      if (signal.aborted || reviewed !== release.inspection) return;
+      if (current && current.indexDigest !== reviewed.indexDigest)
+        throw new Error("A different release has been installed. Reopen the connection form.");
+      const added = current ?? (await mutate(signal));
       if (!added || signal.aborted) return;
       installed = [...installed, added];
       providers = providerChoices(installed, repositories);

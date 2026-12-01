@@ -310,6 +310,52 @@ test("uses published IDs for providers available before installation", async ({ 
   await expect(page.getByText(displayName, { exact: true })).toBeVisible();
 });
 
+test("a concurrent installation cannot substitute a different release during connection setup", async ({ page }) => {
+  const sourceId = "e0aa7b5b-0de4-46b4-ad67-db794eb07a8b";
+  const providerId = sourceId + "/org.example.library";
+  const indexDigest = "sha256:" + "a".repeat(64);
+  let changed = false;
+  let writes = 0;
+  await mockApi(page, async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (request.method() === "POST") writes++;
+    if (path === "/api/v1/connections") return json(route, []);
+    if (path === "/api/v1/providers")
+      return json(route, changed ? [{ providerId, indexDigest: "sha256:" + "b".repeat(64) }] : []);
+    if (path.endsWith("/releases/1.0.0"))
+      return json(route, {
+        providerId,
+        version: "1.0.0",
+        platform: "linux/amd64",
+        platforms: ["linux/amd64"],
+        protocol: "^1.0",
+        compatibility: "compatible",
+        indexDigest,
+        publisher: "Library publisher",
+      });
+    if (path === "/api/v1/provider-sources")
+      return json(route, [
+        {
+          ...communitySource,
+          id: sourceId,
+          repositoryUrl: "https://registry.example/providers",
+          availableProviders: [{ providerId, versions: ["1.0.0"] }],
+        },
+      ]);
+    return fallback(route);
+  });
+  await page.goto("/integrations/connections");
+  await page.getByRole("button", { name: "New connection", exact: true }).first().click();
+  await expect(page.getByText(indexDigest, { exact: true })).toBeVisible();
+  await expect(page.getByRole("switch", { name: "Automatic verified updates" })).toBeChecked();
+  await page.getByLabel("Connection name").fill("Test");
+  changed = true;
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page.getByText(/A different release has been installed/)).toBeVisible();
+  expect(writes).toBe(0);
+});
+
 test("keeps retained active providers selectable after catalog removal", async ({ page }) => {
   const sourceId = "88888888-8888-4888-8888-888888888888";
   const publishedId = "org.example.catalog";
