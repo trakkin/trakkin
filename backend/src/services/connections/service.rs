@@ -180,7 +180,7 @@ impl ConnectionService {
             .map_err(IntoApplicationError::into_application_error)?;
         tracing::info!(event.name = "connection.sources_selected", connection.id = %connection_id, source.count = sources.len(), source.included_count = sources.iter().filter(|source| source.included).count(), "Connection source selection updated");
         for source in &sources {
-            tracing::info!(event.name = "connection.source", connection.id = %connection_id, source.id = %source.source_id, source.included = source.included, source.availability = ?source.availability, "Connection source status");
+            tracing::info!(event.name = "connection.source", connection.id = %connection_id, source.id = %source.source_id, source.included = source.included, source.availability = ?source.availability, source.capability_revision = source.capability_revision, "Connection source status");
         }
         Ok(sources)
     }

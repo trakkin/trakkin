@@ -1,19 +1,28 @@
 use trakkin_provider_sdk::control::{
     ClientError,
-    model::{Health, Key},
+    model::{AssetOwner, Health, Key, ReadAssetRequest},
 };
 
-use super::{AdapterProcessError, process::ProviderProcess};
+use super::{
+    AdapterProcessError,
+    process::{ProviderAssetClient, ProviderProcess},
+};
 use crate::adapters::contract::{
-    AdapterAuthenticationStep, AdapterConfiguration, AdapterConnectionSchema,
-    AdapterConnectionValidation, AdapterIdentity, AdapterOperationResult, AdapterRetirement,
-    AdapterSession, CancelAdapterAuthentication, ContinueAdapterAuthentication,
-    DiscoveredAdapterSources, OpenedAdapterConnection, StartAdapterAuthentication,
+    AdapterAssetOwner, AdapterAuthenticationStep, AdapterBinaryAsset, AdapterConfiguration,
+    AdapterConnectionSchema, AdapterConnectionValidation, AdapterIdentity, AdapterOperationResult,
+    AdapterRetirement, AdapterSession, CancelAdapterAuthentication, ContinueAdapterAuthentication,
+    DiscoveredAdapterSources, OpenedAdapterConnection, ReadAdapterAsset,
+    StartAdapterAuthentication,
 };
 
 pub struct AdapterProcess {
     process: ProviderProcess,
     account_keys: Vec<Key>,
+}
+
+#[derive(Clone)]
+pub struct AdapterAssetReader {
+    process: ProviderAssetClient,
 }
 
 pub type ProviderLibraryClient =
@@ -33,6 +42,12 @@ fn outcome<T>(
 impl AdapterProcess {
     pub fn library_client(&self) -> ProviderLibraryClient {
         self.process.library_client()
+    }
+
+    pub fn asset_reader(&self) -> AdapterAssetReader {
+        AdapterAssetReader {
+            process: self.process.asset_client(),
+        }
     }
 
     pub(super) fn new(process: ProviderProcess) -> Self {
@@ -169,7 +184,62 @@ impl AdapterSession for AdapterProcess {
         )
     }
 
+    async fn read_asset(
+        &mut self,
+        command: ReadAdapterAsset,
+    ) -> Result<AdapterOperationResult<AdapterBinaryAsset>, Self::Error> {
+        self.asset_reader().read(command).await
+    }
+
     async fn retire(self) -> Result<AdapterRetirement, Self::Error> {
         self.process.retire().await
+    }
+}
+
+impl AdapterAssetReader {
+    pub(crate) async fn reserve(
+        &self,
+    ) -> Result<tokio::sync::OwnedSemaphorePermit, AdapterProcessError> {
+        self.process
+            .reserve()
+            .await
+            .map_err(|error| AdapterProcessError::control("ReadAsset", error))
+    }
+
+    pub async fn read(
+        &mut self,
+        command: ReadAdapterAsset,
+    ) -> Result<AdapterOperationResult<AdapterBinaryAsset>, AdapterProcessError> {
+        let permit = self.reserve().await?;
+        self.read_reserved(&permit, command).await
+    }
+
+    pub(crate) async fn read_reserved(
+        &mut self,
+        permit: &tokio::sync::OwnedSemaphorePermit,
+        command: ReadAdapterAsset,
+    ) -> Result<AdapterOperationResult<AdapterBinaryAsset>, AdapterProcessError> {
+        let owner = match command.owner {
+            AdapterAssetOwner::Connection => AssetOwner::Connection,
+            AdapterAssetOwner::Source(source) => AssetOwner::Source(source),
+        };
+        let request = ReadAssetRequest {
+            owner,
+            asset_key: command.asset_key,
+            maximum_bytes: command.maximum_bytes,
+        };
+        Ok(outcome(
+            "ReadAsset",
+            self.process
+                .read_reserved(permit, request, &command.allowed_content_types)
+                .await,
+        )?
+        .map(|result| AdapterBinaryAsset {
+            full_length: result.content.len() as u64,
+            sha256_digest: result.sha256_digest().to_vec(),
+            content: result.content,
+            content_type: result.content_type,
+            cache_control: result.cache_control,
+        }))
     }
 }

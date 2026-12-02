@@ -8,7 +8,10 @@ use tokio::{
 };
 use trakkin_provider_sdk::{
     BOOTSTRAP_VERSION, LaunchRequest, LaunchToken, MAXIMUM_BOOTSTRAP_MESSAGE_BYTES,
-    control::{Client as ControlClient, ClientError, Session, model::Handshake},
+    control::{
+        Client as ControlClient, ClientError, MAXIMUM_CONCURRENT_ASSET_READS, Session,
+        model::{Handshake, ReadAssetRequest, ReadAssetResult},
+    },
     library::Client as LibraryClient,
     parse_ready_message,
 };
@@ -27,6 +30,12 @@ const RPC_TIMEOUT: Duration = Duration::from_secs(5);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 const MAXIMUM_PROVIDER_LOG_LINE_BYTES: usize = 64 * 1024;
 
+#[derive(Clone)]
+pub(super) struct ProviderAssetClient {
+    client: ControlClient<ProviderChannel>,
+    permits: std::sync::Arc<tokio::sync::Semaphore>,
+}
+
 pub(super) struct ProviderProcess {
     artifact_id: uuid::Uuid,
     session: Option<Session>,
@@ -35,9 +44,43 @@ pub(super) struct ProviderProcess {
     library: LibraryClient<ProviderChannel>,
     identity: AdapterIdentity,
     stderr_task: Option<ProviderStderrTask>,
+    asset_permits: std::sync::Arc<tokio::sync::Semaphore>,
 }
 
 struct ProviderStderrTask(JoinHandle<()>);
+
+impl ProviderAssetClient {
+    #[cfg(test)]
+    pub(super) async fn read_asset(
+        &mut self,
+        request: ReadAssetRequest,
+        allowed_content_types: &[String],
+    ) -> Result<ReadAssetResult, ClientError> {
+        let permit = self.reserve().await?;
+        self.read_reserved(&permit, request, allowed_content_types)
+            .await
+    }
+
+    pub(super) async fn reserve(&self) -> Result<tokio::sync::OwnedSemaphorePermit, ClientError> {
+        timeout(Duration::from_secs(5), self.permits.clone().acquire_owned())
+            .await
+            .map_err(|_| {
+                ClientError::Transport(tonic::Status::deadline_exceeded(
+                    "asset admission timed out",
+                ))
+            })
+            .map(|permit| permit.expect("asset semaphore is never closed"))
+    }
+
+    pub(super) async fn read_reserved(
+        &mut self,
+        _permit: &tokio::sync::OwnedSemaphorePermit,
+        request: ReadAssetRequest,
+        allowed_content_types: &[String],
+    ) -> Result<ReadAssetResult, ClientError> {
+        self.client.read_asset(request, allowed_content_types).await
+    }
+}
 
 impl ProviderProcess {
     #[tracing::instrument(
@@ -121,6 +164,9 @@ impl ProviderProcess {
             library,
             identity,
             stderr_task: Some(stderr_task),
+            asset_permits: std::sync::Arc::new(tokio::sync::Semaphore::new(
+                MAXIMUM_CONCURRENT_ASSET_READS,
+            )),
         })
     }
 
@@ -132,6 +178,13 @@ impl ProviderProcess {
 
     pub(super) fn identity(&self) -> &AdapterIdentity {
         &self.identity
+    }
+
+    pub(super) fn asset_client(&self) -> ProviderAssetClient {
+        ProviderAssetClient {
+            client: self.control.clone(),
+            permits: std::sync::Arc::clone(&self.asset_permits),
+        }
     }
 
     pub(super) fn artifact_id(&self) -> uuid::Uuid {
@@ -533,6 +586,100 @@ mod tests {
             .unwrap();
         assert_eq!(failure["span"]["provider.id"], "fixture");
         assert_eq!(failure["span"]["process.instance.id"], "trailer-test");
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn stalled_asset_reads_are_bounded_without_blocking_control_requests() {
+        use axum::{Router, body::Body, http::Response as HttpResponse, routing::post};
+        use trakkin_provider_sdk::control::model::{AssetOwner, Key};
+
+        let message = || ReadAssetRequest {
+            owner: AssetOwner::Connection,
+            asset_key: Key::new("fixture", "icon"),
+            maximum_bytes: 1024,
+        };
+
+        let (started, mut arrivals) = tokio::sync::mpsc::unbounded_channel();
+        let release = Arc::new(tokio::sync::Semaphore::new(0));
+        let gate = release.clone();
+        let router = Router::new()
+            .route(
+                "/trakkin.control.v1.ControlService/ReadAsset",
+                post(move || {
+                    let started = started.clone();
+                    let gate = gate.clone();
+                    async move {
+                        started.send(()).unwrap();
+                        gate.acquire().await.unwrap().forget();
+                        HttpResponse::builder()
+                            .header("content-type", "application/grpc")
+                            .header("grpc-status", "12")
+                            .body(Body::empty())
+                            .unwrap()
+                    }
+                }),
+            )
+            .fallback(|| async {
+                HttpResponse::builder()
+                    .header("content-type", "application/grpc")
+                    .header("grpc-status", "12")
+                    .body(Body::empty())
+                    .unwrap()
+            });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let channel = instrument_channel(channel, "fixture", "asset-concurrency");
+        let mut control = ControlClient::new(
+            channel,
+            LaunchToken::new(&generate_launch_token().unwrap()).unwrap(),
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        let reader = ProviderAssetClient {
+            client: control.clone(),
+            permits: Arc::new(tokio::sync::Semaphore::new(MAXIMUM_CONCURRENT_ASSET_READS)),
+        };
+        let mut downloads = tokio::task::JoinSet::new();
+        for _ in 0..MAXIMUM_CONCURRENT_ASSET_READS {
+            let mut reader = reader.clone();
+            downloads
+                .spawn(async move { reader.read_asset(message(), &["image/png".into()]).await });
+        }
+        for _ in 0..MAXIMUM_CONCURRENT_ASSET_READS {
+            timeout(Duration::from_secs(2), arrivals.recv())
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        let mut queued = reader.clone();
+        let allowed = ["image/png".into()];
+        let queued_read = queued.read_asset(message(), &allowed);
+        tokio::pin!(queued_read);
+        assert!(futures_util::poll!(&mut queued_read).is_pending());
+        assert!(arrivals.try_recv().is_err());
+        let response = timeout(Duration::from_secs(2), control.health())
+            .await
+            .unwrap();
+        assert!(
+            matches!(response, Err(ClientError::Transport(status)) if status.code() == tonic::Code::Unimplemented)
+        );
+        release.add_permits(MAXIMUM_CONCURRENT_ASSET_READS);
+        while let Some(result) = downloads.join_next().await {
+            assert!(result.unwrap().is_err());
+        }
+        release.add_permits(1);
+        assert!(queued_read.await.is_err());
+        assert_eq!(
+            reader.permits.available_permits(),
+            MAXIMUM_CONCURRENT_ASSET_READS
+        );
         server.abort();
     }
 

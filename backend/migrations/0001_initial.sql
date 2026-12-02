@@ -466,6 +466,10 @@ CREATE TABLE sources (
     included BOOLEAN NOT NULL DEFAULT FALSE,
     preferred_identifiers TEXT [] NOT NULL DEFAULT '{}',
     ignored_identifiers TEXT [] NOT NULL DEFAULT '{}',
+    capabilities JSONB NOT NULL,
+    capability_revision BIGINT NOT NULL DEFAULT 1 CHECK (
+        capability_revision > 0
+    ),
     first_seen_at TIMESTAMPTZ NOT NULL,
     last_seen_at TIMESTAMPTZ NOT NULL,
     removed_at TIMESTAMPTZ,

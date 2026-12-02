@@ -8,7 +8,8 @@ use tonic::{
 };
 
 use super::{
-    ControlResult, Failure, codec::*, model::*, validation, validation::ValidationError, wire,
+    ControlResult, Failure, MAXIMUM_RESPONSE_BYTES, codec::*, model::*, validation,
+    validation::ValidationError, wire,
 };
 use crate::{LaunchToken, PROTOCOL_VERSION};
 use wire::control_service_client::ControlServiceClient;
@@ -43,10 +44,13 @@ async fn await_response<T>(
 }
 
 macro_rules! call {
-    ($self:ident, $method:ident, $message:expr) => {{
+    ($self:ident, $method:ident, $message:expr) => {
+        call!($self, $method, $message, MAXIMUM_MESSAGE_BYTES)
+    };
+    ($self:ident, $method:ident, $message:expr, $limit:expr) => {{
         let request = $self.request($message)?;
         let response = await_response($self.timeout, $self.client.$method(request)).await?;
-        check_message_size(&response, MAXIMUM_MESSAGE_BYTES).map_err(ClientError::Response)?;
+        check_message_size(&response, $limit).map_err(ClientError::Response)?;
         response
     }};
 }
@@ -74,7 +78,7 @@ where
         }
         Ok(Self {
             client: ControlServiceClient::new(channel)
-                .max_decoding_message_size(MAXIMUM_MESSAGE_BYTES)
+                .max_decoding_message_size(MAXIMUM_RESPONSE_BYTES)
                 .max_encoding_message_size(MAXIMUM_MESSAGE_BYTES),
             token,
             timeout,
@@ -293,6 +297,24 @@ where
         }))
     }
 
+    pub async fn read_asset(
+        &mut self,
+        request: ReadAssetRequest,
+        allowed_content_types: &[String],
+    ) -> Result<ReadAssetResult, ClientError> {
+        if allowed_content_types.is_empty() {
+            return Err(ClientError::Request(ValidationError::Empty(
+                "allowed asset content types",
+            )));
+        }
+        let maximum_bytes = request.maximum_bytes;
+        let message = encode_asset_request(request).map_err(ClientError::Request)?;
+        let response = call!(self, read_asset, message, MAXIMUM_RESPONSE_BYTES);
+        finish(decode_outcome(response, |value| {
+            decode_asset(value, maximum_bytes, allowed_content_types)
+        }))
+    }
+
     pub async fn shutdown(&mut self, grace_period: Option<Duration>) -> Result<(), ClientError> {
         let grace_period = grace_period
             .map(|value| encode_duration(value, "shutdown grace period"))
@@ -380,5 +402,60 @@ mod tests {
                 Err(ClientError::Response(_))
             ));
         }
+    }
+
+    #[test]
+    fn asset_codec_checks_length_hash_and_cache_control_against_untrusted_wire() {
+        let value = encode_asset(
+            ReadAssetResult {
+                content: vec![0, 128, 255],
+                content_type: "image/png".into(),
+                cache_control: "private".into(),
+            },
+            3,
+        )
+        .unwrap();
+        let types = ["image/png".into()];
+        assert!(decode_asset(value.clone(), 3, &types).is_ok());
+        assert_eq!(
+            decode_asset(value.clone(), 2, &types),
+            Err(ValidationError::AssetTooLarge {
+                actual: 3,
+                maximum: 2
+            })
+        );
+        assert_eq!(
+            decode_asset(
+                wire::ReadAssetResult {
+                    full_length: 2,
+                    ..value.clone()
+                },
+                3,
+                &types
+            ),
+            Err(ValidationError::AssetLengthMismatch)
+        );
+        assert_eq!(
+            decode_asset(
+                wire::ReadAssetResult {
+                    content: vec![0, 128, 0],
+                    ..value.clone()
+                },
+                3,
+                &types
+            ),
+            Err(ValidationError::AssetHash)
+        );
+        assert_eq!(
+            decode_asset(
+                wire::ReadAssetResult {
+                    cache_control: "private\ninvalid".into(),
+                    ..value
+                },
+                3,
+                &types
+            ),
+            Err(ValidationError::Invalid("asset cache control"))
+        );
     }
 }

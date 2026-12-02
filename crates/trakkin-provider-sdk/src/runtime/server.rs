@@ -15,7 +15,7 @@ use tonic::{
 use super::{InvalidLaunchToken, LaunchToken};
 use crate::{
     bootstrap::*,
-    control::{ProviderControl, Service},
+    control::{MAXIMUM_RESPONSE_BYTES, ProviderControl, Service},
     library::{
         self, LibraryProvider,
         library_service_server::{self, LibraryServiceServer},
@@ -109,7 +109,8 @@ where
                 Arc::clone(&provider),
                 &launch.process_instance_id,
                 stopping.clone(),
-            )),
+            ))
+            .max_encoding_message_size(MAXIMUM_RESPONSE_BYTES),
             admission.clone(),
         ))
         .add_service(InterceptedService::new(
@@ -154,8 +155,8 @@ mod tests {
     fn rpc_routes_are_scoped_to_provider_services() {
         for (path, route) in [
             (
-                "/trakkin.control.v1.ControlService/OpenConnection",
-                ("trakkin.control.v1.ControlService", "OpenConnection"),
+                "/trakkin.control.v1.ControlService/ReadAsset",
+                ("trakkin.control.v1.ControlService", "ReadAsset"),
             ),
             (
                 "/trakkin.control.v1.ControlService/FutureMethod",

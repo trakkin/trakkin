@@ -96,6 +96,7 @@ pub struct ConnectionSourceSummary {
     pub display_name: String,
     pub kind: AdapterTerm,
     pub availability: AdapterSourceAvailability,
+    pub capability_revision: i64,
 }
 
 pub struct ConnectionDirectoryEntry {

@@ -4,7 +4,7 @@ use prost::Message;
 
 use super::{
     ControlResult, Failure, common_wire,
-    model::{self, AuthenticationState, Health},
+    model::{self, AssetOwner, AuthenticationState, Health},
     validation::{self, ValidationError},
     wire::{self, AuthenticationStatus, HealthStatus},
 };
@@ -77,6 +77,7 @@ outcomes! {
     CancelAuthenticationResponse, cancel_authentication_response => ();
     OpenConnectionResponse, open_connection_response => wire::OpenConnectionResult;
     DiscoverSourcesResponse, discover_sources_response => wire::DiscoverSourcesResult;
+    ReadAssetResponse, read_asset_response => wire::ReadAssetResult;
 }
 
 pub(super) fn encode_outcome<R: Outcome, T>(
@@ -287,6 +288,78 @@ fn validate_authentication(
         return Err(ValidationError::Invalid("authentication ID mismatch"));
     }
     Ok(())
+}
+
+pub(super) fn encode_asset_request(
+    value: model::ReadAssetRequest,
+) -> Result<wire::ReadAssetRequest, ValidationError> {
+    let source_key = match value.owner {
+        AssetOwner::Connection => None,
+        AssetOwner::Source(source) => Some(source),
+    };
+    checked(
+        wire::ReadAssetRequest {
+            source_key,
+            asset_key: Some(value.asset_key),
+            maximum_bytes: value.maximum_bytes,
+        },
+        validation::asset_request,
+    )
+}
+
+pub(super) fn decode_asset_request(
+    value: wire::ReadAssetRequest,
+) -> Result<model::ReadAssetRequest, ValidationError> {
+    validation::asset_request(&value)?;
+    let owner = value
+        .source_key
+        .map_or(AssetOwner::Connection, AssetOwner::Source);
+    Ok(model::ReadAssetRequest {
+        owner,
+        asset_key: value
+            .asset_key
+            .ok_or(ValidationError::Missing("asset key"))?,
+        maximum_bytes: value.maximum_bytes,
+    })
+}
+
+pub(super) fn encode_asset(
+    value: model::ReadAssetResult,
+    maximum_bytes: u64,
+) -> Result<wire::ReadAssetResult, ValidationError> {
+    validation::asset_content(
+        &value.content,
+        &value.content_type,
+        &value.cache_control,
+        maximum_bytes,
+    )?;
+    let hash = wire::ContentHash {
+        algorithm: Some(wire::Term {
+            namespace: "trakkin".into(),
+            name: "sha256".into(),
+        }),
+        digest: value.sha256_digest().to_vec(),
+    };
+    Ok(wire::ReadAssetResult {
+        full_length: value.content.len() as u64,
+        content: value.content,
+        content_type: value.content_type,
+        cache_control: value.cache_control,
+        hash: Some(hash),
+    })
+}
+
+pub(super) fn decode_asset(
+    value: wire::ReadAssetResult,
+    maximum_bytes: u64,
+    allowed_content_types: &[String],
+) -> Result<model::ReadAssetResult, ValidationError> {
+    validation::asset_result(&value, maximum_bytes, allowed_content_types)?;
+    Ok(model::ReadAssetResult {
+        content: value.content,
+        content_type: value.content_type,
+        cache_control: value.cache_control,
+    })
 }
 
 #[cfg(test)]

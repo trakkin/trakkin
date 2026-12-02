@@ -89,6 +89,7 @@ pub(crate) struct WatchKey {
     pub revision: i64,
     pub generation: i64,
     pub artifact: Uuid,
+    pub capabilities: i64,
 }
 
 #[derive(FromRow)]
@@ -251,7 +252,8 @@ LIMIT 1
             r#"
 SELECT
     s.id AS source, c.user_id, c.id AS connection,
-    c.execution_revision AS revision, d.generation, d.artifact_id AS artifact
+    c.execution_revision AS revision, d.generation, d.artifact_id AS artifact,
+    s.capability_revision AS capabilities
 FROM sources s
 JOIN connections c ON c.id = s.connection_id
 JOIN provider_deployments d ON d.provider_id = c.provider_id

@@ -189,7 +189,7 @@ SELECT
         c.provider_id, c.id, c.execution_revision,
         d.artifact_id, d.generation, a.id, a.provider_key_namespace,
         a.provider_key_value, s.provider_key_namespace, s.provider_key_value,
-        s.kind_namespace, s.kind_name,
+        s.capability_revision, s.kind_namespace, s.kind_name,
         s.preferred_identifiers, s.ignored_identifiers
     )::text, 'UTF8')), 'hex') AS identity,
     u.addresses,

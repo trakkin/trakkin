@@ -33,6 +33,8 @@ struct State {
     started: Notify,
     cancelled: Notify,
     grace_period: Mutex<Option<Duration>>,
+    asset_started: Notify,
+    asset_dropped: Notify,
 }
 
 struct NotifyOnDrop<'a>(&'a Notify);
@@ -110,6 +112,14 @@ impl trakkin_provider_sdk::library::LibraryProvider for Fixture {
 
 fn account_key() -> Key {
     Key::new("fixture", "account")
+}
+
+fn asset_request(key: &str) -> ReadAssetRequest {
+    ReadAssetRequest {
+        owner: AssetOwner::Source(Key::new("fixture", "source")),
+        asset_key: Key::new("fixture", key),
+        maximum_bytes: 3,
+    }
 }
 
 fn failure() -> Failure {
@@ -249,6 +259,7 @@ impl ProviderControl for Fixture {
                 key: account_key(),
                 display_name: "Fixture account".into(),
             }],
+            artwork: Vec::new(),
         })
     }
 
@@ -263,7 +274,26 @@ impl ProviderControl for Fixture {
                     name: "library".into(),
                 },
                 availability: SourceAvailability::Unavailable,
+                capabilities: SourceCapabilities::default(),
+                artwork: Vec::new(),
             }],
+        })
+    }
+
+    async fn read_asset(&self, request: ReadAssetRequest) -> ControlResult<ReadAssetResult> {
+        assert_eq!(
+            request.owner,
+            AssetOwner::Source(Key::new("fixture", "source"))
+        );
+        if request.asset_key.value == "blocked" {
+            let _dropped = NotifyOnDrop(&self.0.asset_dropped);
+            self.0.asset_started.notify_one();
+            return pending().await;
+        }
+        Ok(ReadAssetResult {
+            content: vec![0, 128, 255],
+            content_type: "image/png".into(),
+            cache_control: "private, max-age=3600".into(),
         })
     }
 
@@ -592,7 +622,7 @@ async fn a_mismatched_acknowledgment_cannot_publish_credentials() {
 }
 
 #[tokio::test]
-async fn control_rejects_bad_requests_and_results() {
+async fn control_rejects_bad_requests_results_and_asset_policy_violations() {
     let running = Running::start().await;
     let mut raw =
         control_wire::control_service_client::ControlServiceClient::new(running.channel.clone());
@@ -703,6 +733,27 @@ async fn control_rejects_bad_requests_and_results() {
             .await,
         Err(ClientError::Response(ValidationError::UnknownAccount))
     ));
+
+    let request = asset_request("cover");
+    let asset = client
+        .read_asset(request.clone(), &["image/png".into()])
+        .await
+        .unwrap();
+    assert_eq!(asset.content, vec![0, 128, 255]);
+    assert!(matches!(
+        client
+            .read_asset(request.clone(), &["image/gif".into()])
+            .await,
+        Err(ClientError::Response(ValidationError::AssetContentType))
+    ));
+    let too_small = ReadAssetRequest {
+        maximum_bytes: 2,
+        ..request
+    };
+    assert!(
+        matches!(client.read_asset(too_small, &["image/png".into()]).await,
+        Err(ClientError::Transport(error)) if error.code() == Code::DataLoss)
+    );
 }
 
 #[tokio::test]
@@ -781,4 +832,59 @@ async fn library_rejects_duplicate_write_fields_and_missing_results() {
         client.write(source, "distinct", vec![write("volume")]).await,
         Err(library::ClientError::Provider(error)) if error.kind == FailureKind::InvalidData
     ));
+}
+
+#[tokio::test]
+async fn dropping_an_artwork_request_releases_capacity_without_closing_the_connection() {
+    let running = Running::start().await;
+    let mut reads = tokio::task::JoinSet::new();
+    for _ in 0..control::MAXIMUM_CONCURRENT_ASSET_READS {
+        let mut client = running.client();
+        reads.spawn(async move {
+            client
+                .read_asset(asset_request("blocked"), &["image/png".into()])
+                .await
+        });
+        tokio::time::timeout(TIMEOUT, running.state.asset_started.notified())
+            .await
+            .unwrap();
+    }
+    let mut client = running.client();
+    assert_eq!(client.health().await.unwrap(), Health::Degraded(failure()));
+    reads.shutdown().await;
+    tokio::time::timeout(TIMEOUT, running.state.asset_dropped.notified())
+        .await
+        .unwrap();
+    let cover = client
+        .read_asset(asset_request("cover"), &["image/png".into()])
+        .await
+        .unwrap();
+    assert_eq!(cover.content, [0, 128, 255]);
+}
+
+#[tokio::test]
+async fn serve_provider_shutdown_cancels_pending_asset_reads() {
+    let mut running = Running::start().await;
+    let mut asset_client = running.client();
+    let asset = tokio::spawn(async move {
+        asset_client
+            .read_asset(asset_request("blocked"), &["image/png".into()])
+            .await
+    });
+    tokio::time::timeout(TIMEOUT, running.state.asset_started.notified())
+        .await
+        .expect("asset read was not dispatched");
+    running.client().shutdown(None).await.unwrap();
+    tokio::time::timeout(TIMEOUT, running.state.asset_dropped.notified())
+        .await
+        .expect("shutdown did not drop the pending asset read");
+    assert!(matches!(
+        tokio::time::timeout(TIMEOUT, asset).await.unwrap().unwrap(),
+        Err(ClientError::Transport(error)) if error.code() == Code::Cancelled
+    ));
+    tokio::time::timeout(TIMEOUT, &mut running.task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
 }

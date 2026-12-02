@@ -16,3 +16,7 @@ pub use server::Service;
 pub use validation::ValidationError;
 
 use crate::wire::trakkin::{common::v1 as common_wire, control::v1 as wire};
+
+pub const MAXIMUM_CONCURRENT_ASSET_READS: usize = 4;
+pub const MAXIMUM_ASSET_BYTES: u64 = 16 * 1024 * 1024;
+pub(crate) const MAXIMUM_RESPONSE_BYTES: usize = MAXIMUM_ASSET_BYTES as usize + 4 * 1024;

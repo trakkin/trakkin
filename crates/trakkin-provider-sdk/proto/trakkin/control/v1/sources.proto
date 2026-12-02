@@ -4,7 +4,17 @@ package trakkin.control.v1;
 
 import "trakkin/common/v1/error.proto";
 import "trakkin/common/v1/identity.proto";
+import "trakkin/control/v1/assets.proto";
 import "trakkin/control/v1/term.proto";
+
+message AssetCapability {
+  uint64 maximum_bytes = 1;
+  repeated string content_types = 2;
+}
+
+message SourceCapabilities {
+  AssetCapability assets = 1;
+}
 
 enum SourceAvailability {
   SOURCE_AVAILABILITY_UNSPECIFIED = 0;
@@ -19,6 +29,8 @@ message SourceSnapshot {
   string display_name = 3;
   Term kind = 4;
   SourceAvailability availability = 5;
+  SourceCapabilities capabilities = 6;
+  repeated BinaryAssetReference artwork = 7;
 }
 
 message DiscoverSourcesRequest {}

@@ -4,7 +4,10 @@ use sqlx::FromRow;
 use trakkin_provider_sdk::control::model::{Key, SourceAvailability};
 use uuid::Uuid;
 
-use super::{ConnectionPersistenceError, PostgresConnectionRepository, lock_active_connection};
+use super::{
+    ConnectionPersistenceError, PostgresConnectionRepository, codec::encode_source_capabilities,
+    lock_active_connection,
+};
 use crate::services::connections::PublishConnectionSnapshot;
 
 #[derive(FromRow)]
@@ -180,9 +183,9 @@ WHERE connection_id = $1
                 "INSERT INTO sources (
     id, connection_id, account_id, provider_key_namespace,
     provider_key_value, display_name, kind_namespace, kind_name,
-    availability, first_seen_at, last_seen_at, removed_at
+    availability, capabilities, first_seen_at, last_seen_at, removed_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12
 )
 ON CONFLICT (
     connection_id, account_id, provider_key_namespace, provider_key_value
@@ -192,6 +195,15 @@ DO UPDATE SET
     kind_namespace = excluded.kind_namespace,
     kind_name = excluded.kind_name,
     availability = excluded.availability,
+    capabilities = excluded.capabilities,
+    capability_revision = sources.capability_revision + CASE
+        WHEN
+            sources.capabilities IS DISTINCT FROM excluded.capabilities
+            OR sources.kind_namespace IS DISTINCT FROM excluded.kind_namespace
+            OR sources.kind_name IS DISTINCT FROM excluded.kind_name
+            THEN 1
+        ELSE 0
+    END,
     last_seen_at = excluded.last_seen_at,
     removed_at = excluded.removed_at
 ",
@@ -205,6 +217,7 @@ DO UPDATE SET
             .bind(source_kind.namespace)
             .bind(source_kind.name)
             .bind(availability)
+            .bind(encode_source_capabilities(&source.capabilities))
             .bind(command.published_at)
             .bind(removed_at)
             .execute(&mut *transaction)

@@ -699,6 +699,7 @@ export interface ConnectionSourceResponse {
   accountDisplayName: string;
   accountId: string;
   availability: SourceAvailabilityResponse;
+  capabilityRevision: Signed64;
   displayName: string;
   id: string;
   included: boolean;

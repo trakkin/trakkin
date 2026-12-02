@@ -4,11 +4,12 @@ use std::sync::{
 };
 
 use prost::Message;
+use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status};
 
 use super::{
-    ControlResult, ProviderControl, async_trait,
+    ControlResult, MAXIMUM_CONCURRENT_ASSET_READS, ProviderControl, async_trait,
     codec::*,
     model::{
         CancelAuthenticationRequest, ConnectionConfiguration, ContinueAuthenticationRequest,
@@ -26,6 +27,7 @@ pub struct Service<T> {
     handshaken: AtomicBool,
     credentials: OnceLock<Credentials>,
     process_instance_id: String,
+    asset_reads: Semaphore,
     shutdown: CancellationToken,
 }
 
@@ -70,6 +72,7 @@ impl<T> Service<T> {
             handshaken: AtomicBool::new(false),
             credentials: OnceLock::new(),
             process_instance_id: process_instance_id.into(),
+            asset_reads: Semaphore::new(MAXIMUM_CONCURRENT_ASSET_READS),
             shutdown,
         }
     }
@@ -267,6 +270,27 @@ impl<T: ProviderControl> ControlService for Service<T> {
         respond(self.provider.discover_sources().await, |value| {
             checked(value.into_wire(), validation::discover_sources_result)
         })
+    }
+
+    async fn read_asset(
+        &self,
+        envelope: Request<wire::ReadAssetRequest>,
+    ) -> Result<Response<wire::ReadAssetResponse>, Status> {
+        let request = decode_asset_request(request(envelope)?).map_err(request_error)?;
+        let maximum_bytes = request.maximum_bytes;
+        let result = self
+            .shutdown
+            .run_until_cancelled(async {
+                let _permit = self
+                    .asset_reads
+                    .acquire()
+                    .await
+                    .expect("asset semaphore is never closed");
+                self.provider.read_asset(request).await
+            })
+            .await
+            .ok_or_else(|| Status::cancelled("provider is shutting down"))?;
+        respond(result, |value| encode_asset(value, maximum_bytes))
     }
 
     async fn shutdown(

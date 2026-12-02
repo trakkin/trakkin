@@ -15,8 +15,9 @@ use time::OffsetDateTime;
 use trakkin::{
     adapters::{
         contract::{
-            AdapterConfiguration, AdapterLauncher, AdapterRetirement, AdapterSecret,
-            AdapterSession, AdapterSetting, LaunchAdapter,
+            AdapterAssetOwner, AdapterConfiguration, AdapterKey, AdapterLauncher,
+            AdapterRetirement, AdapterSecret, AdapterSession, AdapterSetting, LaunchAdapter,
+            ReadAdapterAsset,
         },
         provider::AdapterProcessLauncher,
     },
@@ -49,6 +50,7 @@ struct NativeProvider {
 struct NativeProbe {
     settings: BTreeMap<String, String>,
     secrets: BTreeMap<String, String>,
+    expect_artwork: bool,
     expected_title: Option<String>,
     #[serde(default)]
     unavailable: bool,
@@ -177,7 +179,7 @@ async fn real_native_providers_install_and_launch_with_minimal_metadata() {
                     .take_session()
                     .serve_in_memory(configuration.credentials.clone()),
             );
-            session
+            let opened = session
                 .open_connection(configuration)
                 .await
                 .unwrap()
@@ -211,6 +213,27 @@ async fn real_native_providers_install_and_launch_with_minimal_metadata() {
                         Some(Outcome::Unavailable(_))
                     ));
                 }
+            }
+            if probe.expect_artwork {
+                let asset = &opened
+                    .artwork
+                    .first()
+                    .expect("advertised connection artwork")
+                    .key;
+                let read = session
+                    .read_asset(ReadAdapterAsset {
+                        owner: AdapterAssetOwner::Connection,
+                        asset_key: AdapterKey {
+                            namespace: asset.namespace.clone(),
+                            value: asset.value.clone(),
+                        },
+                        maximum_bytes: 1024,
+                        allowed_content_types: vec!["image/png".into()],
+                    })
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(read.content.starts_with(b"\x89PNG\r\n\x1a\n"));
             }
         }
         assert_eq!(session.retire().await.unwrap(), AdapterRetirement::Graceful);

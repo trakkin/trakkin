@@ -46,6 +46,29 @@ pub struct AdapterIdentity {
     pub process_instance_id: String,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AdapterAssetOwner {
+    Connection,
+    Source(AdapterKey),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReadAdapterAsset {
+    pub owner: AdapterAssetOwner,
+    pub asset_key: AdapterKey,
+    pub maximum_bytes: u64,
+    pub allowed_content_types: Vec<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdapterBinaryAsset {
+    pub content: Vec<u8>,
+    pub content_type: String,
+    pub full_length: u64,
+    pub sha256_digest: Vec<u8>,
+    pub cache_control: String,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AdapterRetirement {
     Graceful,
@@ -104,6 +127,11 @@ pub trait AdapterSession {
     async fn discover_sources(
         &mut self,
     ) -> Result<AdapterOperationResult<DiscoveredAdapterSources>, Self::Error>;
+
+    async fn read_asset(
+        &mut self,
+        command: ReadAdapterAsset,
+    ) -> Result<AdapterOperationResult<AdapterBinaryAsset>, Self::Error>;
 
     async fn retire(self) -> Result<AdapterRetirement, Self::Error>
     where

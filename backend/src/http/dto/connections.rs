@@ -326,6 +326,8 @@ pub struct ConnectionSourceResponse {
     pub display_name: String,
     pub kind: TermResponse,
     pub availability: SourceAvailabilityResponse,
+    #[doc = "Changes when the source's capabilities change."]
+    pub capability_revision: Signed64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
@@ -558,6 +560,7 @@ impl ConnectionSourceResponse {
                 name: summary.kind.name,
             },
             availability: SourceAvailabilityResponse::from(summary.availability),
+            capability_revision: Signed64(summary.capability_revision),
         }
     }
 }

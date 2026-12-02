@@ -5,6 +5,7 @@ package trakkin.control.v1;
 import "trakkin/common/v1/error.proto";
 import "trakkin/common/v1/identity.proto";
 import "trakkin/common/v1/scalar.proto";
+import "trakkin/control/v1/assets.proto";
 
 enum ConfigurationValueKind {
   CONFIGURATION_VALUE_KIND_UNSPECIFIED = 0;
@@ -91,6 +92,7 @@ message OpenConnectionRequest {
 
 message OpenConnectionResult {
   repeated AccountSnapshot accounts = 1;
+  repeated BinaryAssetReference artwork = 2;
 }
 
 message OpenConnectionResponse {
