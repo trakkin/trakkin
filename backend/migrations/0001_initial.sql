@@ -886,8 +886,13 @@ CREATE TABLE sync_writes (
     impact TEXT [] NOT NULL,
     document JSONB NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    preflight_failures INTEGER NOT NULL DEFAULT 0 CHECK (
+        preflight_failures >= 0
+    ),
+    rate_limited BOOLEAN NOT NULL DEFAULT FALSE,
     resolution TEXT,
     acknowledged_at TIMESTAMPTZ,
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
     delivery_lease UUID,
     dispatch_catalog TEXT,
     before_revision BIGINT,

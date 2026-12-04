@@ -1,6 +1,10 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 use sqlx::{FromRow, types::Json};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{Error, RunStatus, SyncStore, WriteStatus};
@@ -29,6 +33,7 @@ pub struct ClaimedWrite {
     pub rules: Rules,
     pub status: WriteStatus,
     pub attempts: i32,
+    pub preflight_failures: i32,
     pub(super) lease: Uuid,
 }
 
@@ -73,6 +78,7 @@ CROSS JOIN
                 w.status IN ('dispatching', 'reading_back')
                 OR (
                     w.status = 'queued' AND r.status = 'applying'
+                    AND w.next_attempt_at <= CURRENT_TIMESTAMP
                     AND NOT EXISTS (
                         SELECT 1 FROM recovery_catalogs g
                         WHERE
@@ -165,6 +171,7 @@ WITH per_item AS (
             w.status IN ('dispatching', 'reading_back')
             OR (
                 w.status = 'queued' AND r.status = 'applying'
+                AND w.next_attempt_at <= CURRENT_TIMESTAMP
             )
         )
     ORDER BY w.item_key, w.status = 'queued', w.id
@@ -188,7 +195,7 @@ WHERE
     AND w.status IN ('queued', 'dispatching', 'reading_back')
 RETURNING
     w.id, w.run_id, r.user_id, w.source_id, w.document, r.rules,
-    w.status, w.attempts, w.delivery_lease AS lease
+    w.status, w.attempts, w.preflight_failures, w.delivery_lease AS lease
 "#,
         )
         .bind(delivery.source_id)
@@ -492,5 +499,53 @@ WHERE
                     })
                 })
         }))
+    }
+
+    pub async fn defer_write(
+        &self,
+        write: &ClaimedWrite,
+        message: &str,
+        delay: Duration,
+        rate_limited: bool,
+    ) -> Result<(), Error> {
+        let delay = time::Duration::try_from(delay).unwrap_or(time::Duration::minutes(10));
+        let next = OffsetDateTime::now_utc() + delay.min(time::Duration::days(365));
+        let mut tx = self.0.begin().await?;
+        let updated = sqlx::query(
+            r#"
+UPDATE sync_writes w
+SET
+    status
+    = CASE WHEN r.status = 'cancelled' THEN 'cancelled' ELSE 'queued' END,
+    error = $2, next_attempt_at = $3, delivery_lease = NULL, rate_limited = $7,
+    preflight_failures
+    = preflight_failures + CASE WHEN w.status = 'queued' THEN 1 ELSE 0 END
+FROM sync_deliveries d, sync_runs r
+WHERE
+    w.run_id = r.id
+    AND w.id = $1
+    AND w.status = $6
+    AND w.attempts = $4
+    AND w.delivery_lease = $5 AND d.source_id = w.source_id AND d.lease = $5
+    AND d.expires_at > CURRENT_TIMESTAMP
+"#,
+        )
+        .bind(write.id)
+        .bind(message)
+        .bind(next)
+        .bind(write.attempts)
+        .bind(write.lease)
+        .bind(write.status)
+        .bind(rate_limited)
+        .execute(&mut *tx)
+        .await?;
+        if updated.rows_affected() == 1
+            && write.status == WriteStatus::Dispatching
+            && !write.document.events.is_empty()
+        {
+            super::release_event(&mut tx, write.id).await?;
+        }
+        tx.commit().await?;
+        Ok(())
     }
 }

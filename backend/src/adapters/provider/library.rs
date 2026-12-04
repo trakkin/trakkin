@@ -48,7 +48,11 @@ pub enum WriteOutcome {
     Applied(Box<Item>),
     Unchanged(Box<Item>),
     Conflicted(Box<Item>),
-    Rejected(String),
+    Rejected {
+        message: String,
+        retry_after: Option<std::time::Duration>,
+        rate_limited: bool,
+    },
     Uncertain(String),
 }
 
@@ -490,13 +494,25 @@ impl Gateway for ProcessGateway {
                     Some(Outcome::Applied(value)) if value.key == result.item => {
                         WriteOutcome::Applied(Box::new(item(value)?))
                     }
-                    Some(Outcome::Unchanged(value)) if value.key == result.item => {
-                        WriteOutcome::Unchanged(Box::new(item(value)?))
-                    }
+                    Some(Outcome::Unchanged(value)) if value.key == result.item => { WriteOutcome::Unchanged(Box::new(item(value)?)) }
                     Some(Outcome::Conflicted(value)) if value.key == result.item => {
                         WriteOutcome::Conflicted(Box::new(item(value)?))
                     }
-                    Some(Outcome::Rejected(error)) => WriteOutcome::Rejected(error.message),
+                    Some(Outcome::Rejected(error)) => {
+                        use trakkin_provider_sdk::wire::trakkin::common::v1::failure::Retry;
+                        let retry_after = match error.retry {
+                            Some(Retry::Retryable(())) => Some(std::time::Duration::ZERO),
+                            Some(Retry::RetryAfter(delay)) => {
+                                std::time::Duration::try_from(delay).ok()
+                            }
+                            _ => None,
+                        };
+                        WriteOutcome::Rejected {
+                            rate_limited:error.kind==trakkin_provider_sdk::wire::trakkin::common::v1::FailureKind::RateLimited as i32,
+                            message: error.message,
+                            retry_after,
+                        }
+                    }
                     Some(Outcome::Uncertain(error)) => WriteOutcome::Uncertain(error.message),
                     _ => return Err(Error::Invalid("invalid write result")),
                 };

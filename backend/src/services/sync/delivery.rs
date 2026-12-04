@@ -182,8 +182,30 @@ impl SyncService {
                 }
                 Ok(Prepared::Settle(result)) => self.settle(write, result).await?,
                 Err(error) => {
-                    self.settle(write, preparation_error(write, &error.message))
-                        .await?;
+                    if write.status == WriteStatus::Queued
+                        && write.preflight_failures < 4
+                        && let Some(advice) = error.retry().filter(|advice| advice.retryable)
+                    {
+                        let delay = advice
+                            .after
+                            .as_ref()
+                            .map(|after| {
+                                Duration::new(after.seconds as u64, after.nanoseconds as u32)
+                            })
+                            .unwrap_or_default()
+                            .max(Duration::from_secs(2 << write.preflight_failures));
+                        self.store
+                            .defer_write(
+                                write,
+                                &error.message,
+                                delay,
+                                error.code == ApplicationErrorCode::ProviderRateLimited,
+                            )
+                            .await?;
+                    } else {
+                        self.settle(write, preparation_error(write, &error.message))
+                            .await?;
+                    }
                 }
             }
         }
@@ -542,7 +564,19 @@ impl SyncService {
                     self.catalog.store.record(target, &item).await?;
                     Settlement::review(&write, &item, "Destination changed during dispatch")
                 }
-                Some(WriteOutcome::Rejected(message)) => {
+                Some(WriteOutcome::Rejected {
+                    message,
+                    retry_after,
+                    rate_limited,
+                }) => {
+                    if let Some(delay) = retry_after.filter(|_| write.attempts < 5) {
+                        let delay =
+                            delay.max(Duration::from_secs(1u64 << write.attempts.clamp(0, 8)));
+                        self.store
+                            .defer_write(&write, &message, delay, rate_limited)
+                            .await?;
+                        continue;
+                    }
                     Settlement::report(WriteStatus::Failed, message)
                 }
                 outcome => {

@@ -537,7 +537,7 @@ RETURNING status
     Ok(())
 }
 
-async fn release_event(tx: &mut PgConnection, write: Uuid) -> Result<(), Error> {
+pub(super) async fn release_event(tx: &mut PgConnection, write: Uuid) -> Result<(), Error> {
     sqlx::query(
         "DELETE FROM sync_event_dispatches
 WHERE write_id = $1 AND native_event_id IS NULL",

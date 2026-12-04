@@ -27,6 +27,7 @@ use crate::{
     models::{schedule::ScheduleError, sync::ProposedWrite},
 };
 use evidence::{evidence_current, supersede};
+use review::release_event;
 
 #[derive(Clone)]
 pub struct SyncStore(PgPool);
