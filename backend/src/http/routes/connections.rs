@@ -142,7 +142,9 @@ pub(super) async fn list_connections(
                     sources: entry
                         .sources
                         .into_iter()
-                        .map(ConnectionSourceResponse::from_summary)
+                        .map(|source| {
+                            ConnectionSourceResponse::from_summary(source, state.public_url())
+                        })
                         .collect(),
                 })
             })
@@ -324,7 +326,7 @@ pub(super) async fn list_connection_sources(
     Ok(Json(
         sources
             .into_iter()
-            .map(ConnectionSourceResponse::from_summary)
+            .map(|source| ConnectionSourceResponse::from_summary(source, state.public_url()))
             .collect(),
     ))
 }
@@ -375,7 +377,7 @@ pub(super) async fn select_connection_sources(
     Ok(Json(
         sources
             .into_iter()
-            .map(ConnectionSourceResponse::from_summary)
+            .map(|source| ConnectionSourceResponse::from_summary(source, state.public_url()))
             .collect(),
     ))
 }

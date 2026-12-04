@@ -3,6 +3,7 @@ import { generatedEmptyFetch } from "$/lib/api/client";
 import { generatedNdjsonFetch } from "$/lib/api/client";
 import { generatedEventStreamFetch } from "$/lib/api/client";
 import { generatedTextFetch } from "$/lib/api/client";
+import { generatedBinaryFetch } from "$/lib/api/client";
 export interface Account {
   activeSessions: number;
   admin: boolean;
@@ -536,6 +537,14 @@ export interface BackupRun {
   startedAt: number;
 }
 
+export type BinaryAssetBody = Blob;
+
+export interface BinaryAssetReferenceResponse {
+  href: string;
+  key: Key;
+  kind: TermResponse;
+}
+
 export interface CallbackEndpoint {
   path: string;
 }
@@ -698,8 +707,10 @@ export const SourceAvailabilityResponse = {
 export interface ConnectionSourceResponse {
   accountDisplayName: string;
   accountId: string;
+  artwork: BinaryAssetReferenceResponse[];
   availability: SourceAvailabilityResponse;
   capabilityRevision: Signed64;
+  connectionArtwork: BinaryAssetReferenceResponse[];
   displayName: string;
   id: string;
   included: boolean;
@@ -3507,6 +3518,28 @@ export const addPassword = (credentials: Credentials, options?: Parameters<typeo
     method: "POST",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(credentials),
+  });
+};
+
+export const getGetDirectoryArtworkUrl = (
+  sourceId: string,
+  scope: string,
+  assetNamespace: string,
+  assetValue: string,
+) => {
+  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/artwork/${encodeURIComponent(String(scope))}/${encodeURIComponent(String(assetNamespace))}/${encodeURIComponent(String(assetValue))}`;
+};
+
+export const getDirectoryArtwork = (
+  sourceId: string,
+  scope: string,
+  assetNamespace: string,
+  assetValue: string,
+  options?: Parameters<typeof generatedBinaryFetch>[1],
+) => {
+  return generatedBinaryFetch<BinaryAssetBody>(getGetDirectoryArtworkUrl(sourceId, scope, assetNamespace, assetValue), {
+    ...options,
+    method: "GET",
   });
 };
 

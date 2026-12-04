@@ -3,6 +3,7 @@ use trakkin_provider_sdk::control::model::{
     AuthenticationMethod, AuthenticationPrompt, AuthenticationState, ConfigurationField,
     ConfigurationOption, ConfigurationValueKind, FieldProblem,
 };
+use trakkin_web::PublicUrl;
 use utoipa::ToSchema;
 
 use crate::{
@@ -328,6 +329,9 @@ pub struct ConnectionSourceResponse {
     pub availability: SourceAvailabilityResponse,
     #[doc = "Changes when the source's capabilities change."]
     pub capability_revision: Signed64,
+    pub artwork: Vec<super::sources::BinaryAssetReferenceResponse>,
+    #[doc = "Artwork for the connection rather than this library."]
+    pub connection_artwork: Vec<super::sources::BinaryAssetReferenceResponse>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
@@ -548,7 +552,10 @@ impl ConnectionResponse {
 }
 
 impl ConnectionSourceResponse {
-    pub(in crate::http) fn from_summary(summary: ConnectionSourceSummary) -> Self {
+    pub(in crate::http) fn from_summary(
+        summary: ConnectionSourceSummary,
+        public_url: &PublicUrl,
+    ) -> Self {
         Self {
             id: summary.source_id.to_string(),
             included: summary.included,
@@ -561,6 +568,18 @@ impl ConnectionSourceResponse {
             },
             availability: SourceAvailabilityResponse::from(summary.availability),
             capability_revision: Signed64(summary.capability_revision),
+            artwork: super::sources::directory_artwork(
+                public_url,
+                summary.artwork,
+                summary.source_id,
+                false,
+            ),
+            connection_artwork: super::sources::directory_artwork(
+                public_url,
+                summary.connection_artwork,
+                summary.source_id,
+                true,
+            ),
         }
     }
 }

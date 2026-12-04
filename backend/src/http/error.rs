@@ -159,6 +159,13 @@ impl HttpError {
         ))
     }
 
+    pub fn invalid_provider_data(message: impl Into<String>) -> Self {
+        Self(ApplicationError::new(
+            ApplicationErrorCode::InvalidProviderData,
+            message,
+        ))
+    }
+
     pub fn not_found() -> Self {
         Self(ApplicationError::new(
             ApplicationErrorCode::InvalidRequest,
@@ -264,6 +271,7 @@ fn status(code: ApplicationErrorCode) -> StatusCode {
         | ApplicationErrorCode::ConnectionNotFound
         | ApplicationErrorCode::ProviderNotFound
         | ApplicationErrorCode::AuthenticationNotFound
+        | ApplicationErrorCode::BinaryAssetNotFound
         | ApplicationErrorCode::SourceNotFound
         | ApplicationErrorCode::StreamNotFound
         | ApplicationErrorCode::DiscoveryNotFound => StatusCode::NOT_FOUND,
@@ -272,8 +280,11 @@ fn status(code: ApplicationErrorCode) -> StatusCode {
         | ApplicationErrorCode::ConnectionUnavailable
         | ApplicationErrorCode::AuthenticationNotActive
         | ApplicationErrorCode::AuthenticationSessionUnavailable
+        | ApplicationErrorCode::CatalogPublicationExpired
+        | ApplicationErrorCode::ProviderCapabilityUnavailable
         | ApplicationErrorCode::ProviderAlreadyInstalled
-        | ApplicationErrorCode::CatalogCursorExpired => StatusCode::CONFLICT,
+        | ApplicationErrorCode::CatalogCursorExpired
+        | ApplicationErrorCode::StreamUnavailable => StatusCode::CONFLICT,
         ApplicationErrorCode::SynchronizationChanged | ApplicationErrorCode::MappingsChanged => {
             StatusCode::CONFLICT
         }

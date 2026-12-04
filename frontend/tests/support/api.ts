@@ -69,6 +69,9 @@ export const source = {
   displayName: "Fixture Catalog",
   kind: { namespace: "fixture", name: "media" },
   availability: "available",
+  capabilityRevision: "1",
+  artwork: [],
+  connectionArtwork: [],
 };
 
 export const configuration: InstanceSettings = {

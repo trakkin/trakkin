@@ -21,6 +21,7 @@ const responseReaders = {
   "application/x-ndjson": "generatedNdjsonFetch",
   "text/event-stream": "generatedEventStreamFetch",
   "text/plain": "generatedTextFetch",
+  "*/*": "generatedBinaryFetch",
 } as const;
 
 const operations = Object.fromEntries(

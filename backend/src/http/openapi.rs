@@ -32,7 +32,7 @@ use crate::{
                 ProviderSourceChecks, ProviderSourceResponse, ProviderUpdatePolicy,
                 ProviderUpdateResponse, TrustProviderSourceRequest, UpdateProviderRequest,
             },
-            sources::TermResponse,
+            sources::{BinaryAssetReferenceResponse, TermResponse},
             value::ScalarValueDto,
         },
         error::{ErrorResponse, FieldProblemResponse, HttpError, RetryAfterResponse},
@@ -169,6 +169,7 @@ use crate::{
         sync::cancel,
         activity::list_activity,
         activity::get_activity,
+        sources::get_directory_artwork,
         get_openapi
     ),
     components(schemas(
@@ -238,6 +239,7 @@ use crate::{
         ProviderUpdateResponse,
         ProviderResponse,
         TermResponse,
+        BinaryAssetReferenceResponse,
         ConnectionDiscovery
     )),
     tags(
@@ -396,7 +398,7 @@ mod tests {
     }
 
     #[test]
-    fn documents_exact_scalar_encodings() {
+    fn documents_exact_scalar_encodings_and_binary_asset_bodies() {
         let document = serde_json::to_value(super::openapi()).unwrap();
         let schemas = &document["components"]["schemas"];
         for name in ["Signed64", "Unsigned64", "HexBytes"] {
@@ -412,6 +414,7 @@ mod tests {
             "#/components/schemas/Signed64"
         );
         assert_eq!(schemas["Key"]["properties"]["value"]["type"], "string");
+        assert_eq!(schemas["BinaryAssetBody"]["format"], "binary");
     }
 
     #[test]

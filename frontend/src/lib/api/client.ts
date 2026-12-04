@@ -99,13 +99,9 @@ export async function generatedEmptyFetch<_T>(path: string, options?: RequestIni
   if (!expectedEmpty) throw new ApiRequestError(response.status, unexpectedBody("Expected an empty response"));
 }
 
-async function streamResponse(
-  path: string,
-  options: RequestInit | undefined,
-  expectedMediaType: string,
-): Promise<Response> {
+async function streamResponse(path: string, options?: RequestInit, expectedMediaType?: string): Promise<Response> {
   const { response, mediaType } = await request(path, options);
-  if (!response.body || mediaType !== expectedMediaType) {
+  if (!response.body || !mediaType || (expectedMediaType && mediaType !== expectedMediaType)) {
     throw new ApiRequestError(response.status, unexpectedBody("Expected a streaming response"));
   }
   return response;
@@ -115,5 +111,6 @@ export const generatedNdjsonFetch = <_T>(path: string, options?: RequestInit) =>
   streamResponse(path, options, "application/x-ndjson");
 export const generatedEventStreamFetch = <_T>(path: string, options?: RequestInit) =>
   streamResponse(path, options, "text/event-stream");
+export const generatedBinaryFetch = <_T>(path: string, options?: RequestInit) => streamResponse(path, options);
 export const generatedTextFetch = <_T>(path: string, options?: RequestInit) =>
   streamResponse(path, options, "text/plain");

@@ -62,6 +62,7 @@ FOR SHARE
             "UPDATE connections
 SET
     status = 'ready',
+    artwork = $3,
     execution_revision = execution_revision + 1,
     updated_at = $1
 WHERE id = $2
@@ -69,6 +70,7 @@ WHERE id = $2
         )
         .bind(command.published_at)
         .bind(command.connection_id)
+        .bind(serde_json::to_value(&command.opened.artwork).expect("artwork serialization"))
         .execute(&mut *transaction)
         .await?;
 
@@ -183,9 +185,9 @@ WHERE connection_id = $1
                 "INSERT INTO sources (
     id, connection_id, account_id, provider_key_namespace,
     provider_key_value, display_name, kind_namespace, kind_name,
-    availability, capabilities, first_seen_at, last_seen_at, removed_at
+    availability, capabilities, first_seen_at, last_seen_at, removed_at, artwork
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12, $13
 )
 ON CONFLICT (
     connection_id, account_id, provider_key_namespace, provider_key_value
@@ -196,6 +198,7 @@ DO UPDATE SET
     kind_name = excluded.kind_name,
     availability = excluded.availability,
     capabilities = excluded.capabilities,
+    artwork = excluded.artwork,
     capability_revision = sources.capability_revision + CASE
         WHEN
             sources.capabilities IS DISTINCT FROM excluded.capabilities
@@ -220,6 +223,7 @@ DO UPDATE SET
             .bind(encode_source_capabilities(&source.capabilities))
             .bind(command.published_at)
             .bind(removed_at)
+            .bind(serde_json::to_value(&source.artwork).expect("artwork serialization"))
             .execute(&mut *transaction)
             .await?;
             seen_source_keys.insert(source_provider_key);

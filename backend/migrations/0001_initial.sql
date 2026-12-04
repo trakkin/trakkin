@@ -308,6 +308,7 @@ CREATE TABLE connections (
     user_id UUID NOT NULL REFERENCES app_users (id) ON DELETE CASCADE,
     provider_id TEXT NOT NULL CHECK (provider_id <> ''),
     display_name TEXT NOT NULL CHECK (display_name <> ''),
+    artwork JSONB NOT NULL DEFAULT '[]'::JSONB,
     status TEXT NOT NULL CHECK (
         status IN ('pending', 'ready', 'unavailable', 'disabled')
     ),
@@ -458,6 +459,7 @@ CREATE TABLE sources (
         provider_key_value <> ''
     ),
     display_name TEXT NOT NULL CHECK (display_name <> ''),
+    artwork JSONB NOT NULL DEFAULT '[]'::JSONB,
     kind_namespace TEXT NOT NULL CHECK (kind_namespace <> ''),
     kind_name TEXT NOT NULL CHECK (kind_name <> ''),
     availability TEXT NOT NULL CHECK (

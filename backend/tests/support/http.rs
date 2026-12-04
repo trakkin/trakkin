@@ -9,7 +9,9 @@ use serde_json::Value;
 use time::OffsetDateTime;
 use tower::ServiceExt;
 use trakkin::{
-    adapters::contract::{AdapterAuthenticationMethod, AdapterAuthenticationStep},
+    adapters::contract::{
+        AdapterAuthenticationMethod, AdapterAuthenticationStep, AdapterBinaryAsset,
+    },
     error::{ApplicationError, ApplicationErrorCode},
     models::providers::{
         ChangeProviderUpdatePolicy, InspectProviderRelease, InstallProvider, ProviderApiFuture,
@@ -17,10 +19,13 @@ use trakkin::{
         ProviderSourceSnapshot, RefreshProviderSource, RemoveProvider, RemoveProviderSource,
         SharedProviderRegistry, TrustProviderSource, UpdateProvider,
     },
-    services::connections::{
-        CancelConnectionAuthentication, ConnectionFuture, ConnectionInspection,
-        ConnectionInteraction, ContinueConnectionAuthentication, InspectConnection,
-        StartConnectionAuthentication, StartedConnectionAuthentication,
+    services::{
+        assets::{AssetFuture, BinaryAssetInteraction},
+        connections::{
+            CancelConnectionAuthentication, ConnectionFuture, ConnectionInspection,
+            ConnectionInteraction, ContinueConnectionAuthentication, InspectConnection,
+            StartConnectionAuthentication, StartedConnectionAuthentication,
+        },
     },
 };
 use trakkin_provider_sdk::control::model::{
@@ -30,10 +35,13 @@ use trakkin_provider_sdk::control::model::{
 use uuid::Uuid;
 
 pub const CONNECTION_ID: Uuid = Uuid::from_u128(1);
+pub const SOURCE_ID: Uuid = Uuid::from_u128(3);
 
 struct StaticProviderRegistry;
 
 pub struct StaticConnectionInteraction;
+
+pub struct StaticBinaryAssetInteraction;
 
 pub fn static_provider_registry() -> SharedProviderRegistry {
     Arc::new(StaticProviderRegistry)
@@ -223,6 +231,19 @@ impl ConnectionInteraction for StaticConnectionInteraction {
         _command: CancelConnectionAuthentication,
     ) -> ConnectionFuture<'_, (), ApplicationError> {
         Box::pin(async { Ok(()) })
+    }
+}
+
+impl BinaryAssetInteraction for StaticBinaryAssetInteraction {
+    fn read_directory_artwork(
+        &self,
+        _command: trakkin::services::assets::ReadDirectoryArtwork,
+    ) -> AssetFuture<'_, AdapterBinaryAsset, ApplicationError> {
+        Box::pin(async {
+            Err(ApplicationError::internal(
+                "unexpected directory artwork read",
+            ))
+        })
     }
 }
 

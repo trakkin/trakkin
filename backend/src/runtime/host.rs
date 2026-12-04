@@ -19,6 +19,7 @@ use crate::{
     },
     error::ApplicationError,
     services::{
+        assets::BinaryAssetService,
         auth::{AuthConfig, AuthService},
         connections::{
             ConnectionCoordinator, ConnectionService, ConnectionStatus, discovery::DiscoveryWorker,
@@ -27,6 +28,7 @@ use crate::{
         providers::{PostgresProviderRegistry, ProbedProviderRegistry, RESTORE_REFRESH_REQUIRED},
     },
     storage::{
+        assets::PostgresProviderAccessRepository,
         auth::AuthStore,
         catalog::CatalogStore,
         connections::{
@@ -283,6 +285,7 @@ WHERE finished_at IS NULL",
             .await?;
         let provider_management = ProbedProviderRegistry::new(provider_registry.clone())
             .with_connections(connection_repository.clone());
+        let provider_access = PostgresProviderAccessRepository::new(pool.clone());
         let providers = Arc::new(provider_management.clone());
         let catalog_store = CatalogStore::new(pool.clone());
         catalog_store.recover().await?;
@@ -311,6 +314,10 @@ WHERE finished_at IS NULL",
             connection_interaction: Arc::new(ConnectionCoordinator::new(
                 connection_repository.clone(),
                 launcher.clone(),
+                sessions.clone(),
+            )),
+            binary_assets: Arc::new(BinaryAssetService::new(
+                provider_access.clone(),
                 sessions.clone(),
             )),
             providers,

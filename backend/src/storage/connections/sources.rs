@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use serde_json::Value;
 use sqlx::{FromRow, Postgres, QueryBuilder};
 use uuid::Uuid;
 
@@ -29,6 +30,8 @@ struct ConnectionDirectoryRow {
 #[derive(FromRow)]
 struct ConnectionSourceSummaryRow {
     connection_id: Uuid,
+    artwork: Value,
+    connection_artwork: Value,
     source_id: Uuid,
     included: bool,
     account_id: Uuid,
@@ -199,7 +202,7 @@ fn source_query(scope: SourceScope) -> QueryBuilder<Postgres> {
     let mut query = QueryBuilder::new(
         "SELECT s.connection_id, s.id AS source_id, s.account_id, a.display_name AS account_display_name,
     s.display_name, s.kind_namespace, s.kind_name, s.availability, s.included,
-    s.capability_revision
+    s.capability_revision, s.artwork, c.artwork AS connection_artwork
 FROM sources s
 JOIN accounts a ON a.id = s.account_id
 JOIN connections c ON c.id = s.connection_id
@@ -227,6 +230,10 @@ impl ConnectionSourceSummaryRow {
             },
             availability: parse_source_availability(&self.availability)?,
             capability_revision: self.capability_revision,
+            artwork: serde_json::from_value(self.artwork)
+                .map_err(|_| ConnectionPersistenceError::InvalidSettingValue)?,
+            connection_artwork: serde_json::from_value(self.connection_artwork)
+                .map_err(|_| ConnectionPersistenceError::InvalidSettingValue)?,
         })
     }
 }

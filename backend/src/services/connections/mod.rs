@@ -8,7 +8,7 @@ pub use service::ConnectionService;
 use std::{collections::HashSet, future::Future, pin::Pin};
 
 use time::OffsetDateTime;
-use trakkin_provider_sdk::control::model::Secrets;
+use trakkin_provider_sdk::control::model::{BinaryAssetReference, Secrets};
 use uuid::Uuid;
 
 use crate::{
@@ -97,6 +97,8 @@ pub struct ConnectionSourceSummary {
     pub kind: AdapterTerm,
     pub availability: AdapterSourceAvailability,
     pub capability_revision: i64,
+    pub artwork: Vec<BinaryAssetReference>,
+    pub connection_artwork: Vec<BinaryAssetReference>,
 }
 
 pub struct ConnectionDirectoryEntry {

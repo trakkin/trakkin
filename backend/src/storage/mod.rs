@@ -1,4 +1,5 @@
 pub mod activity;
+pub mod assets;
 pub(crate) mod audit;
 pub mod auth;
 pub mod catalog;
