@@ -52,6 +52,8 @@ struct Document<'a> {
     item_key: &'a str,
     parent_key: Option<&'a str>,
     title: &'a str,
+    #[serde(flatten)]
+    filters: super::projection::Filters,
     document: Cow<'a, Item>,
     #[serde(skip)]
     fields: &'a [FieldValue],
@@ -206,6 +208,7 @@ WHERE source_id = $1 AND item_key = any($2)
             item_key: &item.key,
             parent_key: item.parent.as_deref(),
             title: &item.title,
+            filters: super::projection::Filters::from(item),
             document,
             fields: item.state.as_ref().map_or(&[], |state| &state.fields),
             sort_order: &item.order,
@@ -229,7 +232,14 @@ WHERE source_id = $1 AND item_key = any($2)
 INSERT INTO catalog_items (
     source_id, item_key, parent_key, sort_order, title, item_references,
     document, tracked, address_roots,
-    valid_from, version_artifact, version_scan, version_write
+    valid_from, version_artifact, version_scan, version_write,
+    attributes,
+    status,
+    completed,
+    completions,
+    rating,
+    started,
+    finished
 )
 SELECT
     $1 AS source_id, entry.item_key, entry.parent_key, entry.sort_order,
@@ -238,11 +248,25 @@ SELECT
     entry.tracked,
     entry.address_roots,
     CASE WHEN entry.version_changed THEN $3 ELSE 0 END AS valid_from,
-    $4 AS version_artifact, $5 AS version_scan, $6 AS version_write
+    $4 AS version_artifact, $5 AS version_scan, $6 AS version_write,
+    entry.attributes,
+    entry.status,
+    entry.completed,
+    entry.completions,
+    entry.rating,
+    entry.started,
+    entry.finished
 FROM
     jsonb_to_recordset($2)
         AS entry (
             item_key text, parent_key text, title text,
+            attributes catalog_attribute[],
+            status text,
+            completed boolean,
+            completions bigint,
+            rating numeric,
+            started text,
+            finished text,
             document jsonb,
             sort_order bigint[],
             item_references text[],
@@ -254,6 +278,13 @@ ON CONFLICT (source_id, item_key) DO UPDATE SET
     title = excluded.title, item_references = excluded.item_references,
     document = excluded.document, tracked = excluded.tracked,
     address_roots = excluded.address_roots,
+    attributes = excluded.attributes,
+    status = excluded.status,
+    completed = excluded.completed,
+    completions = excluded.completions,
+    rating = excluded.rating,
+    started = excluded.started,
+    finished = excluded.finished,
     valid_from = greatest(catalog_items.valid_from, excluded.valid_from),
     version_at = CASE
         WHEN excluded.valid_from > catalog_items.valid_from

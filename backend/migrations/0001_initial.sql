@@ -709,6 +709,13 @@ CREATE UNIQUE INDEX catalog_one_active_scan ON catalog_scans (source_id)
 WHERE status IN ('queued', 'running');
 CREATE INDEX catalog_scan_history ON catalog_scans (source_id, revision DESC);
 
+CREATE TYPE catalog_attribute AS (
+    selector TEXT,
+    label TEXT,
+    content TEXT,
+    amount NUMERIC
+);
+
 CREATE TABLE catalog_items (
     source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
     item_key TEXT NOT NULL,
@@ -723,6 +730,13 @@ CREATE TABLE catalog_items (
     version_write UUID,
     version_scan UUID,
     document JSONB NOT NULL,
+    attributes CATALOG_ATTRIBUTE [] NOT NULL,
+    status TEXT,
+    completed BOOLEAN,
+    completions BIGINT,
+    rating NUMERIC,
+    started TEXT,
+    finished TEXT,
     tracked BOOLEAN NOT NULL,
     removed_at TIMESTAMPTZ,
     PRIMARY KEY (source_id, item_key),

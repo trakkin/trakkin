@@ -137,6 +137,7 @@ use crate::{
         providers::change_provider_update_policy,
         providers::remove_provider,
         sources::get_catalog,
+        sources::catalog_filters,
         sources::get_item,
         sources::edit_item,
         sources::item_locks,

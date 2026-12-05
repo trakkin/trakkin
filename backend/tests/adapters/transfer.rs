@@ -45,7 +45,7 @@ use trakkin::{
         },
     },
     storage::{
-        catalog::CatalogStore,
+        catalog::{Browse, CatalogStore},
         connections::{ConnectionMasterKey, PostgresConnectionRepository},
         database::DatabaseRuntime,
         discovery::ConnectionDiscoveryStore,
@@ -461,6 +461,39 @@ async fn webhook() {
     db.shutdown().await.unwrap();
 }
 
+async fn assert_catalog_type(
+    store: &CatalogStore,
+    source: Uuid,
+    media_type: &str,
+    expected_key: &str,
+) {
+    let fields = store.filters(OWNER_ID, source).await.unwrap();
+    let field = fields
+        .iter()
+        .find(|field| field.selector.as_deref() == Some("text:type"))
+        .expect("provider type is discoverable as text metadata");
+    let page = store
+        .browse(
+            OWNER_ID,
+            source,
+            Browse {
+                parent: None,
+                descendants: true,
+                search: None,
+                filter: Some(format!(
+                    "attribute=text:type&attribute={media_type}&attribute-op=exact"
+                )),
+                cursor: None,
+                limit: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(field.label, "Type");
+    assert_eq!(page.entries.len(), 1);
+    assert_eq!(page.entries[0].item.key, expected_key);
+}
+
 #[tokio::test]
 #[ignore = "requires the cross-repository AniList and MyAnimeList fixtures"]
 async fn reviewed_repeat_starts_once_across_independent_catalogs() {
@@ -665,6 +698,10 @@ async fn transfer(case: Case, provider: ListProvider) {
     assert_eq!(context.denials.len(), usize::from(case == Case::Denied));
     let scan = || sync::scan(&service.catalog, [source, destination]);
     scan().await;
+    if case == Case::Reviewed {
+        assert_catalog_type(&service.catalog.store, source, "episode", "21").await;
+        assert_catalog_type(&service.catalog.store, destination, "anime", "16021").await;
+    }
     let query = |user_id| QueryMappings {
         user_id,
         catalog_only: true,

@@ -5,10 +5,9 @@ use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgConnection, types::Json};
 use uuid::Uuid;
 
-use super::{CatalogStore, Error, search};
+use super::{CatalogStore, Error, filters::MAX_PAGE_SIZE, search};
 use crate::models::catalog::Item;
 
-const MAX_PAGE_SIZE: u32 = 100;
 const MAX_ANCESTORS: usize = 32;
 
 #[derive(Deserialize, utoipa::IntoParams)]
@@ -22,10 +21,12 @@ pub struct Browse {
     pub descendants: bool,
     #[doc = "Case-insensitive substring of the item title."]
     pub search: Option<String>,
+    #[doc = "A SiftQuery filter string. Encode it as one query parameter, for example `filter=title%3DDune`."]
+    pub filter: Option<String>,
     #[doc = "Maximum items per page. Defaults to 60."]
     #[param(minimum = 1, maximum = 100)]
     pub limit: Option<u32>,
-    #[doc = "Continue with `nextCursor` from the same library, branch and search."]
+    #[doc = "Continue with `nextCursor` from the same library, branch and filters."]
     pub cursor: Option<String>,
 }
 
@@ -71,7 +72,13 @@ impl Browse {
     }
 
     fn scope(&self, source: Uuid) -> String {
-        let scope = (source, &self.parent, self.descendants, &self.search);
+        let scope = (
+            source,
+            &self.parent,
+            self.descendants,
+            &self.search,
+            &self.filter,
+        );
         hex::encode(Sha256::digest(
             serde_json::to_vec(&scope).expect("catalog scope serializes"),
         ))

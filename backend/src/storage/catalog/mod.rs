@@ -1,12 +1,15 @@
 mod browse;
 mod events;
+mod filters;
 mod identifiers;
 mod observations;
+mod projection;
 mod recovery;
 mod search;
 mod snapshot;
 
 pub use browse::{Ancestor, Browse, Entry, Page};
+pub use filters::CatalogFilter;
 pub(crate) use observations::record_observation;
 pub use recovery::{Checkpoint, Version};
 pub(crate) use snapshot::{Scope, Snapshot, revisions};

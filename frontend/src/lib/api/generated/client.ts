@@ -578,6 +578,58 @@ export interface CatalogEvent {
   id: string;
 }
 
+export type FilterGroup = (typeof FilterGroup)[keyof typeof FilterGroup];
+
+export const FilterGroup = {
+  catalog: "catalog",
+  identifiers: "identifiers",
+  tracking: "tracking",
+  metadata: "metadata",
+} as const;
+
+export type FilterArity = (typeof FilterArity)[keyof typeof FilterArity];
+
+export const FilterArity = {
+  none: "none",
+  one: "one",
+  pair: "pair",
+  list: "list",
+} as const;
+
+export interface FilterOperator {
+  arity: FilterArity;
+  hint?: string | null;
+  label: string;
+  name: string;
+}
+
+export interface FilterOption {
+  label: string;
+  value: string;
+}
+
+export type FilterType = (typeof FilterType)[keyof typeof FilterType];
+
+export const FilterType = {
+  text: "text",
+  integer: "integer",
+  decimal: "decimal",
+  boolean: "boolean",
+  date: "date",
+  timestamp: "timestamp",
+  bytes: "bytes",
+} as const;
+
+export interface CatalogFilter {
+  group: FilterGroup;
+  label: string;
+  name: string;
+  operators: FilterOperator[];
+  options: FilterOption[];
+  selector?: string | null;
+  valueType: FilterType;
+}
+
 export interface ChangePassword {
   currentPassword: string;
   password: string;
@@ -1817,6 +1869,7 @@ export type GetCatalogParams = {
   parent?: string;
   descendants?: boolean;
   search?: string;
+  filter?: string;
   limit?: number;
   cursor?: string;
 };
@@ -3637,6 +3690,20 @@ export const getCatalog = async (
   options?: Parameters<typeof generatedFetch>[1],
 ): Promise<Page> => {
   return generatedFetch<Page>(getGetCatalogUrl(sourceId, params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getCatalogFiltersUrl = (sourceId: string) => {
+  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items/filters`;
+};
+
+export const catalogFilters = async (
+  sourceId: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<CatalogFilter[]> => {
+  return generatedFetch<CatalogFilter[]>(getCatalogFiltersUrl(sourceId), {
     ...options,
     method: "GET",
   });

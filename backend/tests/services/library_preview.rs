@@ -21,11 +21,12 @@ use trakkin::{
         auth::OWNER_ID,
         catalog::{
             CapabilityProfile, ContentAddress, Extent, Field, FieldProfile, FieldValue, Item,
-            ItemValue, Profile, State,
+            ItemValue, MetadataField, Profile, State,
         },
         mappings::SaveMapping,
         schedule::Schedule,
         sync::{AttemptAction, ReviewDecision},
+        value::ScalarValue,
     },
     services::{
         catalog::CatalogService,
@@ -234,13 +235,14 @@ async fn browsing_siblings_preserves_source_scoped_ancestors_across_pages() {
         parent: Some("2".into()),
         descendants: true,
         search: None,
+        filter: Some("parentKey=2&completed=true".into()),
         limit: Some(100),
         cursor,
     };
     let first = store.browse(OWNER_ID, FIRST, query(None)).await.unwrap();
     assert_eq!(first.entries.len(), 100);
     let mut changed = query(first.next_cursor.clone());
-    changed.search = Some("sheet".into());
+    changed.filter = Some("parentKey=2".into());
     assert!(matches!(
         store.browse(OWNER_ID, FIRST, changed).await,
         Err(trakkin::storage::catalog::Error::Invalid(_))
@@ -266,6 +268,254 @@ async fn browsing_siblings_preserves_source_scoped_ancestors_across_pages() {
 }
 
 #[tokio::test]
+async fn catalog_filters_combine_typed_values_and_groups() {
+    let (_dir, database) = support::seeded_database().await;
+    let store = CatalogStore::new(database.pool());
+    let target = store.target(FIRST).await.unwrap();
+    let mut item = sheet(1);
+    item.metadata.insert(
+        "year".into(),
+        MetadataField {
+            label: "Release year".into(),
+            values: vec![ScalarValue::Integer(2023)],
+        },
+    );
+    item.metadata.insert(
+        "media.format".into(),
+        MetadataField {
+            label: "Format".into(),
+            values: vec![
+                ScalarValue::Text("Special".into()),
+                ScalarValue::Text("Movie".into()),
+            ],
+        },
+    );
+    item.metadata.insert(
+        "original".into(),
+        MetadataField {
+            label: "Original".into(),
+            values: vec![ScalarValue::Boolean(false)],
+        },
+    );
+    item.metadata.insert(
+        "price".into(),
+        MetadataField {
+            label: "Price".into(),
+            values: vec![ScalarValue::Decimal("1.0000000000000000001".into())],
+        },
+    );
+    item.state.as_mut().unwrap().fields.push(FieldValue {
+        field: Field::Started,
+        value: Some(ItemValue::Instant(0)),
+        changed_at: None,
+    });
+    item.state.as_mut().unwrap().fields.push(FieldValue {
+        field: Field::Rating,
+        value: Some(ItemValue::Rating("8.75".into())),
+        changed_at: None,
+    });
+    store.record(&target, &item).await.unwrap();
+    let mut other = sheet(2);
+    other.metadata.insert(
+        "year".into(),
+        MetadataField {
+            label: "Year code".into(),
+            values: vec![ScalarValue::Text("2023".into())],
+        },
+    );
+    store.record(&target, &other).await.unwrap();
+    let filters = store.filters(OWNER_ID, FIRST).await.unwrap();
+    assert!(
+        !filters
+            .iter()
+            .any(|field| matches!(field.name, "kind" | "year" | "capabilityProfile"))
+    );
+    let year = filters
+        .iter()
+        .find(|field| field.selector.as_deref() == Some("integer:year"))
+        .unwrap();
+    assert_eq!(year.label, "Release year");
+    assert!(year.operators.iter().any(|op| op.name == "range"));
+    assert!(!year.operators.iter().any(|op| op.name == "contains"));
+    assert!(
+        filters
+            .iter()
+            .any(|field| field.selector.as_deref() == Some("text:year"))
+    );
+    assert!(
+        !store
+            .filters(OWNER_ID, TRACKER)
+            .await
+            .unwrap()
+            .iter()
+            .any(|field| field.selector.is_some())
+    );
+    assert!(store.filters(Uuid::new_v4(), FIRST).await.is_err());
+    for filter in [
+        "key=1&parentKey-op=nl",
+        "rating-op=nn",
+        "started=1970-01-01",
+        "attribute=integer%3Ayear&attribute=2023&attribute-op=equals",
+        "attribute=text%3Amedia.format&attribute=mov&attribute-op=contains",
+        "attribute=boolean:original&attribute=false&attribute-op=exact",
+        "attribute=decimal:price&attribute=1.0000000000000000001&attribute-op=equals",
+        "attribute=text:year&attribute-op=missing",
+        "f0.attribute=integer:year&f0.attribute-op=present&f1.completed=false&gexpr=f0%7Cf1",
+        "rating=8.7&rating-op=gt&attribute=integer:year&attribute=2020&attribute=2025&attribute-op=range",
+        "f0.attribute=integer:year&f0.attribute=2020&f0.attribute-op=minimum&f1.attribute=text:media.format&f1.attribute=Movie&f1.attribute-op=exact",
+        "rating=7&rating=8.75&rating-op=il",
+        "started=1990-01-01&started=2001-01-01&started-op=ni",
+        "attribute=integer:year&attribute=2018&attribute=2023&attribute-op=numbers",
+        "attribute=decimal:price&attribute=1&attribute=2.50&attribute-op=notNumbers",
+    ] {
+        let page = store
+            .browse(
+                OWNER_ID,
+                FIRST,
+                Browse {
+                    parent: None,
+                    descendants: false,
+                    search: None,
+                    filter: Some(filter.into()),
+                    limit: None,
+                    cursor: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(page.entries.len(), 1, "{filter}");
+        assert_eq!(page.entries[0].item.key, "1");
+    }
+    item.state.as_mut().unwrap().tracked = false;
+    store.record(&target, &item).await.unwrap();
+    let remaining = store.filters(OWNER_ID, FIRST).await.unwrap();
+    assert_eq!(
+        remaining
+            .iter()
+            .filter_map(|f| f.selector.as_deref())
+            .collect::<Vec<_>>(),
+        ["text:year"]
+    );
+    database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn catalog_patterns_and_lists_match_values_not_joined_strings() {
+    let (_dir, database) = support::seeded_database().await;
+    let store = CatalogStore::new(database.pool());
+    let target = store.target(FIRST).await.unwrap();
+    for (id, title, references, genres) in [
+        (
+            1,
+            "100%_été?",
+            vec!["film.example://abc/1", "other.example://A"],
+            vec!["Drama", "Science Fiction"],
+        ),
+        (2, "1000-éto!", vec!["film.example://abc/2"], vec!["Comedy"]),
+        (3, "100%_été*", vec![], vec![]),
+    ] {
+        let mut item = sheet(id);
+        item.title = title.into();
+        item.order = vec![i64::from(id)];
+        item.addresses = references
+            .into_iter()
+            .map(ContentAddress::reference)
+            .collect();
+        if !genres.is_empty() {
+            item.metadata.insert(
+                "genres".into(),
+                MetadataField {
+                    label: "Genres".into(),
+                    values: genres
+                        .into_iter()
+                        .map(|value| ScalarValue::Text(value.into()))
+                        .collect(),
+                },
+            );
+        }
+        store.record(&target, &item).await.unwrap();
+    }
+    for (filter, expected) in [
+        ("title=100%25_?t??&title-op=ol", "13"),
+        (r"title=*\?&title-op=ol", "1"),
+        (r"title=*\*&title-op=ol", "3"),
+        ("title=*&title-op=ct", "3"),
+        ("key=1&key=3&key-op=il", "13"),
+        ("key=??&key-op=ol", ""),
+        ("reference=film.example&reference-op=refIs", ""),
+        ("reference=film.example://abc/1&reference-op=refIs", "1"),
+        ("reference=other.example://A&reference-op=refIsNot", "2"),
+        ("reference=abc/&reference-op=refContains", "12"),
+        ("reference=other.example://*&reference-op=refMatches", "1"),
+        ("reference=*/2&reference-op=refMatches", "2"),
+        ("reference=film.example://*/?&reference-op=refMatches", "12"),
+        ("reference=*1*other*&reference-op=refMatches", ""),
+        (
+            "reference-op=refIn&reference=other.example://A&reference=film.example://abc/2",
+            "12",
+        ),
+        (
+            "reference=other.example://A&reference=missing&reference-op=refNotIn",
+            "2",
+        ),
+        ("reference-op=nl", "3"),
+        (
+            "attribute=text:genres&attribute=drama&attribute-op=notExact",
+            "2",
+        ),
+        (
+            "attribute=text:genres&attribute=sci*&attribute-op=matches",
+            "1",
+        ),
+        (
+            "attribute=text:genres&attribute=*tion&attribute-op=matches",
+            "1",
+        ),
+        (
+            "attribute=text:genres&attribute=sci*?ion&attribute-op=matches",
+            "1",
+        ),
+        (
+            "attribute=text:genres&attribute=action&attribute=DRAMA&attribute-op=oneOf",
+            "1",
+        ),
+        (
+            "attribute=text:genres&attribute=action&attribute=DRAMA&attribute-op=notOneOf",
+            "2",
+        ),
+        (
+            "f0.attribute=text:genres&f0.attribute=comedy&f0.attribute-op=oneOf&f1.reference=*/1&f1.reference-op=refMatches&gexpr=f0%7Cf1",
+            "12",
+        ),
+    ] {
+        let page = store
+            .browse(
+                OWNER_ID,
+                FIRST,
+                Browse {
+                    parent: None,
+                    descendants: true,
+                    search: None,
+                    filter: Some(filter.into()),
+                    limit: None,
+                    cursor: None,
+                },
+            )
+            .await
+            .unwrap_or_else(|error| panic!("{filter}: {error}"));
+        assert_eq!(
+            page.entries
+                .into_iter()
+                .map(|entry| entry.item.key)
+                .collect::<String>(),
+            expected,
+            "{filter}"
+        );
+    }
+    database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_once() {
     let (directory, database) = support::seeded_database().await;
     support::seed_source(&database.pool(), SECOND).await;
@@ -275,11 +525,32 @@ async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_o
     let catalog = &service.catalog;
     let store = &catalog.store;
     sync::scan(catalog, [FIRST, SECOND, TRACKER]).await;
-    for (source, text, expected) in [
-        (FIRST, "sheet", 6),
-        (FIRST, "Sheet %", 0),
-        (FIRST, "Sheet 1", 1),
-        (TRACKER, "", 1),
+    for (source, text, filter, expected) in [
+        (FIRST, "sheet", "completed=true", 6),
+        (FIRST, "sheet", "completed=false", 0),
+        (FIRST, "Sheet %", "", 0),
+        (FIRST, "", "a.key=1&b.key=2&c.key=42&gexpr=a%7Cb%7Cc", 2),
+        (FIRST, "Sheet 1", "a.key=1&b.key=2&gexpr=a%7Cb", 1),
+        (FIRST, "", "rating-op=nl&completed=true", 6),
+        (
+            TRACKER,
+            "",
+            "attribute=progress:position&attribute=0&attribute-op=equals",
+            1,
+        ),
+        (
+            TRACKER,
+            "",
+            &format!("reference={COUNTER}&reference-op=refIs"),
+            1,
+        ),
+        (
+            FIRST,
+            "",
+            "title=sheet*&title-op=ol&title-ic=true&hasChildren=false",
+            6,
+        ),
+        (TRACKER, "", "key=42", 1),
     ] {
         let page = store
             .browse(
@@ -289,13 +560,14 @@ async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_o
                     parent: None,
                     descendants: true,
                     search: Some(text.into()),
+                    filter: Some(filter.into()),
                     limit: None,
                     cursor: None,
                 },
             )
             .await
             .unwrap();
-        assert_eq!(page.entries.len(), expected, "{text}");
+        assert_eq!(page.entries.len(), expected, "{text} {filter}");
     }
     gateway.partial.store(true, Ordering::SeqCst);
     catalog.store.queue(user_id, FIRST).await.unwrap();

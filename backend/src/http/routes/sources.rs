@@ -32,7 +32,7 @@ use crate::{
         sync::LockMode,
     },
     services::assets::ReadDirectoryArtwork,
-    storage::catalog::{Browse, Scan},
+    storage::catalog::{Browse, CatalogFilter, Scan},
 };
 
 struct BinaryAssetBody;
@@ -141,6 +141,10 @@ pub(super) fn router() -> Router<HttpState> {
         .route("/api/v1/sources/{source_id}/versions", get(versions))
         .route("/api/v1/sources/{source_id}/items", get(get_catalog))
         .route(
+            "/api/v1/sources/{source_id}/items/filters",
+            get(catalog_filters),
+        )
+        .route(
             "/api/v1/sources/{source_id}/items/{key}/edits",
             post(edit_item),
         )
@@ -184,7 +188,7 @@ pub(super) fn router() -> Router<HttpState> {
         (status = 200, description = "A page of items in catalog order.", body = Page),
         (
             status = 400,
-            description = "The search, page size or cursor is invalid for this query.",
+            description = "The filter, page size or cursor is invalid for this query.",
             body = ErrorResponse
         ),
         (status = 404, description = "The library is unavailable in this workspace.", body = ErrorResponse)
@@ -204,6 +208,36 @@ pub(super) async fn get_catalog(
         .await
         .map_err(crate::error::ApplicationError::from)?;
     Ok(Json(page.into()))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/sources/{source_id}/items/filters",
+    tag = "catalog",
+    summary = "List filters for a library",
+    description = "Build a filter from the field names and operators returned here. Available metadata \
+        fields depend on the items in this library.",
+    params(
+        ("source_id" = Uuid, Path, description = "ID of the library returned by the connection's sources endpoint.")
+    ),
+    responses(
+        (status = 200, description = "Filter definitions for the current catalog.", body = [CatalogFilter]),
+        (status = 400, description = "The library ID is invalid.", body = ErrorResponse),
+        (status = 404, description = "The library is unavailable in this workspace.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn catalog_filters(
+    State(state): State<HttpState>,
+    Extension(user): Extension<User>,
+    ApiPath(source): ApiPath<Uuid>,
+) -> Result<Json<Vec<CatalogFilter>>, HttpError> {
+    let fields = state
+        .application
+        .catalog
+        .store
+        .filters(user.id, source)
+        .await
+        .map_err(crate::error::ApplicationError::from)?;
+    Ok(Json(fields))
 }
 
 #[utoipa::path(

@@ -40,7 +40,7 @@ pub(crate) enum Selection {
     description = "The last catalog observation of a provider item. A matching title alone does not identify the same content in another library."
 )]
 pub(crate) struct Item {
-    #[doc = "Provider key within this source. Use the raw key as `parent` and hex-encode it in paths."]
+    #[doc = "Provider key within this source. Use the raw key in filters and hex-encode it in paths."]
     pub key: String,
     #[doc = "Key of the parent in the same library. Null for a root item."]
     pub parent: Option<String>,
