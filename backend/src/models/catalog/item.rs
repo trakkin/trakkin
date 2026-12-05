@@ -43,6 +43,7 @@ pub struct Item {
     pub title: String,
     pub order: Vec<i64>,
     pub metadata: BTreeMap<String, MetadataField>,
+    pub artwork: Vec<Artwork>,
     pub addresses: Vec<ContentAddress>,
     pub alternates: Vec<ContentAddress>,
     pub extents: Vec<Extent>,
@@ -78,6 +79,14 @@ pub struct ProgressCounter {
 pub struct MetadataField {
     pub label: String,
     pub values: Vec<ScalarValue>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Artwork {
+    pub namespace: String,
+    pub key: String,
+    pub kind: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]

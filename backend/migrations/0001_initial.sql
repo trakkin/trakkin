@@ -716,6 +716,12 @@ CREATE TYPE catalog_attribute AS (
     amount NUMERIC
 );
 
+CREATE TYPE catalog_artwork AS (
+    namespace TEXT,
+    key TEXT,
+    kind TEXT
+);
+
 CREATE TABLE catalog_items (
     source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
     item_key TEXT NOT NULL,
@@ -731,6 +737,7 @@ CREATE TABLE catalog_items (
     version_scan UUID,
     document JSONB NOT NULL,
     attributes CATALOG_ATTRIBUTE [] NOT NULL,
+    artwork CATALOG_ARTWORK [] NOT NULL,
     status TEXT,
     completed BOOLEAN,
     completions BIGINT,
@@ -1036,7 +1043,7 @@ BEGIN
     ) VALUES (
         OLD.source_id, OLD.item_key, OLD.valid_from, NEW.valid_from, OLD.version_at,
         OLD.version_artifact, OLD.version_write, OLD.version_scan, OLD.removed_at,
-        jsonb_set(OLD.document, '{metadata}', '{}')
+        jsonb_set(jsonb_set(OLD.document, '{artwork}', '[]'), '{metadata}', '{}')
     );
     IF NEW.removed_at IS NOT NULL THEN
         NEW.document := jsonb_set(NEW.document, '{state}', 'null');

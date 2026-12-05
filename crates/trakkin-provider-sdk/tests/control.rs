@@ -116,7 +116,10 @@ fn account_key() -> Key {
 
 fn asset_request(key: &str) -> ReadAssetRequest {
     ReadAssetRequest {
-        owner: AssetOwner::Source(Key::new("fixture", "source")),
+        owner: AssetOwner::Item {
+            source: Key::new("fixture", "source"),
+            entity: Key::new("fixture", "entity"),
+        },
         asset_key: Key::new("fixture", key),
         maximum_bytes: 3,
     }
@@ -283,7 +286,10 @@ impl ProviderControl for Fixture {
     async fn read_asset(&self, request: ReadAssetRequest) -> ControlResult<ReadAssetResult> {
         assert_eq!(
             request.owner,
-            AssetOwner::Source(Key::new("fixture", "source"))
+            AssetOwner::Item {
+                source: Key::new("fixture", "source"),
+                entity: Key::new("fixture", "entity")
+            }
         );
         if request.asset_key.value == "blocked" {
             let _dropped = NotifyOnDrop(&self.0.asset_dropped);

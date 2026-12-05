@@ -211,6 +211,7 @@ record! {
 pub enum AssetOwner {
     Connection,
     Source(Key),
+    Item { source: Key, entity: Key },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

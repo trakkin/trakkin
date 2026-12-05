@@ -446,6 +446,12 @@ export interface Ancestor {
   title: string;
 }
 
+export interface Artwork {
+  key: string;
+  kind: string;
+  namespace: string;
+}
+
 export type AttemptAction = (typeof AttemptAction)[keyof typeof AttemptAction];
 
 export const AttemptAction = {
@@ -899,6 +905,7 @@ export type ItemMetadata = { [key: string]: MetadataField };
 export interface Item {
   addresses: ContentAddress[];
   alternates: ContentAddress[];
+  artwork: Artwork[];
   capabilityProfile: string;
   extents: Extent[];
   key: string;
@@ -3891,6 +3898,31 @@ export const itemMappings = async (
     ...options,
     method: "GET",
   });
+};
+
+export const getGetBinaryAssetUrl = (
+  sourceId: string,
+  providerItemValue: string,
+  assetNamespace: string,
+  assetValue: string,
+) => {
+  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items/${encodeURIComponent(String(providerItemValue))}/artwork/${encodeURIComponent(String(assetNamespace))}/${encodeURIComponent(String(assetValue))}`;
+};
+
+export const getBinaryAsset = (
+  sourceId: string,
+  providerItemValue: string,
+  assetNamespace: string,
+  assetValue: string,
+  options?: Parameters<typeof generatedBinaryFetch>[1],
+) => {
+  return generatedBinaryFetch<BinaryAssetBody>(
+    getGetBinaryAssetUrl(sourceId, providerItemValue, assetNamespace, assetValue),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
 };
 
 export const getProfileUrl = (sourceId: string) => {

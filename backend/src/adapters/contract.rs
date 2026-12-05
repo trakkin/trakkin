@@ -50,6 +50,10 @@ pub struct AdapterIdentity {
 pub enum AdapterAssetOwner {
     Connection,
     Source(AdapterKey),
+    Item {
+        source: AdapterKey,
+        item: AdapterKey,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

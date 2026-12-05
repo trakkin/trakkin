@@ -423,8 +423,14 @@ pub(super) fn asset_request(request: &ReadAssetRequest) -> Result<(), Validation
     if !(1..=super::MAXIMUM_ASSET_BYTES).contains(&request.maximum_bytes) {
         return Err(ValidationError::Invalid("asset request bounds"));
     }
-    if let Some(source_key) = &request.source_key {
-        key(source_key, "asset owner key")?;
+    if request.entity_key.is_some() && request.source_key.is_none() {
+        return Err(ValidationError::Invalid("item artwork requires a source"));
+    }
+    for value in [&request.source_key, &request.entity_key]
+        .into_iter()
+        .flatten()
+    {
+        key(value, "asset owner key")?;
     }
     key(
         request
@@ -460,18 +466,23 @@ mod tests {
     }
 
     #[test]
-    fn artwork_owners_preserve_opaque_text_keys() {
+    fn artwork_owner_shapes_preserve_opaque_text_keys_and_reject_unscoped_items() {
         let key = Key {
             namespace: "opaque".into(),
             value: "opaque:\0:日本語".into(),
         };
         let mut request = ReadAssetRequest {
             source_key: None,
+            entity_key: None,
             asset_key: Some(key.clone()),
             maximum_bytes: 1024,
         };
         assert!(asset_request(&request).is_ok());
+        request.entity_key = Some(key.clone());
+        assert!(asset_request(&request).is_err());
         request.source_key = Some(key);
+        assert!(asset_request(&request).is_ok());
+        request.entity_key = None;
         assert!(asset_request(&request).is_ok());
     }
 }

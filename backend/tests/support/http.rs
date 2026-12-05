@@ -20,7 +20,7 @@ use trakkin::{
         SharedProviderRegistry, TrustProviderSource, UpdateProvider,
     },
     services::{
-        assets::{AssetFuture, BinaryAssetInteraction},
+        assets::{AssetFuture, BinaryAssetInteraction, ReadItemArtwork},
         connections::{
             CancelConnectionAuthentication, ConnectionFuture, ConnectionInspection,
             ConnectionInteraction, ContinueConnectionAuthentication, InspectConnection,
@@ -243,6 +243,26 @@ impl BinaryAssetInteraction for StaticBinaryAssetInteraction {
             Err(ApplicationError::internal(
                 "unexpected directory artwork read",
             ))
+        })
+    }
+
+    fn read_item_artwork(
+        &self,
+        command: ReadItemArtwork,
+    ) -> AssetFuture<'_, AdapterBinaryAsset, ApplicationError> {
+        Box::pin(async move {
+            assert_eq!(command.source_id, SOURCE_ID);
+            assert_eq!(command.provider_item_key.namespace(), "fixture");
+            assert_eq!(command.provider_item_key.value(), b"item.0");
+            assert_eq!(command.asset_key.namespace(), "fixture.asset");
+            assert_eq!(command.asset_key.value(), b"poster");
+            Ok(AdapterBinaryAsset {
+                content: b"poster-bytes".to_vec(),
+                content_type: "image/jpeg".to_owned(),
+                full_length: 12,
+                sha256_digest: vec![0xab; 32],
+                cache_control: "public, max-age=300".to_owned(),
+            })
         })
     }
 }

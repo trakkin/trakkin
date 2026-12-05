@@ -562,6 +562,18 @@ fn item(value: wire::Item) -> Result<Item, Error> {
                 complete: extent.complete,
             })
             .collect(),
+        artwork: value
+            .artwork
+            .into_iter()
+            .filter_map(|art| {
+                let key = art.key?;
+                Some(Artwork {
+                    namespace: key.namespace,
+                    key: key.value,
+                    kind: art.kind,
+                })
+            })
+            .collect(),
         metadata: value
             .metadata
             .into_iter()

@@ -7,6 +7,12 @@ pub use item::*;
 use thiserror::Error;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub struct ProviderItemKey {
+    namespace: String,
+    value: Vec<u8>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct BinaryAssetKey {
     namespace: String,
     value: Vec<u8>,
@@ -18,6 +24,26 @@ pub enum AcquisitionValueError {
     EmptyNamespace,
     #[error("value must not be empty")]
     EmptyValue,
+}
+
+impl ProviderItemKey {
+    pub fn new(
+        namespace: impl Into<String>,
+        value: impl Into<Vec<u8>>,
+    ) -> Result<Self, AcquisitionValueError> {
+        let namespace = namespace.into();
+        let value = value.into();
+        validate_namespaced_value(&namespace, &value)?;
+        Ok(Self { namespace, value })
+    }
+
+    pub fn namespace(&self) -> &str {
+        &self.namespace
+    }
+
+    pub fn value(&self) -> &[u8] {
+        &self.value
+    }
 }
 
 impl BinaryAssetKey {

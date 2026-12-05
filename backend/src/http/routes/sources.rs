@@ -1,7 +1,7 @@
 use axum::{
     Extension, Json, Router,
     body::Body,
-    extract::State,
+    extract::{Path, State, rejection::PathRejection},
     http::{
         HeaderValue, StatusCode,
         header::{CONTENT_LENGTH, CONTENT_TYPE, ETAG},
@@ -27,11 +27,11 @@ use crate::{
     },
     models::{
         auth::User,
-        catalog::{BinaryAssetKey, ContentAddress, Field, IdentifierPrecedence},
+        catalog::{BinaryAssetKey, ContentAddress, Field, IdentifierPrecedence, ProviderItemKey},
         mappings::{ItemMapping, ResolveMappingUnits},
         sync::LockMode,
     },
-    services::assets::ReadDirectoryArtwork,
+    services::assets::{ReadDirectoryArtwork, ReadItemArtwork},
     storage::catalog::{Browse, CatalogFilter, Scan},
 };
 
@@ -52,6 +52,14 @@ pub(super) struct ItemPath {
     source_id: Uuid,
     #[doc = "Hex-encoded UTF-8 item key. For example, `42` becomes `3432`."]
     key: String,
+}
+
+#[derive(Deserialize)]
+pub(in crate::http) struct BinaryAssetPath {
+    source_id: Uuid,
+    provider_item_value: String,
+    asset_namespace: String,
+    asset_value: String,
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -140,31 +148,20 @@ pub(super) fn router() -> Router<HttpState> {
         .route("/api/v1/sources/{source_id}/checkpoints", get(checkpoints))
         .route("/api/v1/sources/{source_id}/versions", get(versions))
         .route("/api/v1/sources/{source_id}/items", get(get_catalog))
-        .route(
-            "/api/v1/sources/{source_id}/items/filters",
-            get(catalog_filters),
-        )
-        .route(
-            "/api/v1/sources/{source_id}/items/{key}/edits",
-            post(edit_item),
-        )
-        .route(
-            "/api/v1/sources/{source_id}/items/{key}/events",
-            get(item_events),
-        )
-        .route(
-            "/api/v1/sources/{source_id}/items/{key}/mappings",
-            get(item_mappings),
-        )
-        .route(
-            "/api/v1/sources/{source_id}/items/{key}/identifiers",
-            get(item_identifiers),
-        )
+        .route("/api/v1/sources/{source_id}/items/filters", get(catalog_filters))
+        .route("/api/v1/sources/{source_id}/items/{key}/edits", post(edit_item))
+        .route("/api/v1/sources/{source_id}/items/{key}/events", get(item_events))
+        .route("/api/v1/sources/{source_id}/items/{key}/mappings", get(item_mappings))
+        .route("/api/v1/sources/{source_id}/items/{key}/identifiers", get(item_identifiers))
         .route(
             "/api/v1/sources/{source_id}/items/{key}/locks",
             get(item_locks).put(set_lock).delete(remove_lock),
         )
         .route("/api/v1/sources/{source_id}/items/{key}", get(get_item))
+        .route(
+            "/api/v1/sources/{source_id}/items/{provider_item_value}/artwork/{asset_namespace}/{asset_value}",
+            get(get_binary_asset),
+        )
         .route("/api/v1/sources/{source_id}/scans", post(start_scan))
         .route("/api/v1/sources/{source_id}/scans/latest", get(latest_scan))
         .route("/api/v1/sources/{source_id}/profile", get(profile))
@@ -780,6 +777,68 @@ pub(in crate::http) async fn get_directory_artwork(
             user_id: user.id,
             source_id: path.source_id,
             connection,
+            asset_key,
+        })
+        .await?;
+    binary_asset_http_response(asset)
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/sources/{source_id}/items/{provider_item_value}/artwork/{asset_namespace}/{asset_value}",
+    tag = "catalog",
+    summary = "Fetch item artwork",
+    description = "Use the item key and the namespace and key from its artwork entry. Encode each path \
+        component as hex, except for the source UUID.",
+    params(
+        ("source_id" = Uuid, Path, description = "ID of the library returned by the connection's sources endpoint."),
+        ("provider_item_value" = String, Path, description = "Provider item key bytes encoded as hex."),
+        ("asset_namespace" = String, Path, description = "UTF-8 asset namespace encoded as hex."),
+        ("asset_value" = String, Path, description = "Asset key bytes encoded as hex.")
+    ),
+    responses(
+        (
+            status = 200,
+            description = "The artwork bytes.",
+            body = BinaryAssetBody,
+            content_type = "*/*",
+            headers(
+                ("content-type" = String, description = "Provider-declared binary asset content type"),
+                ("content-length" = String, description = "Complete binary asset length"),
+                ("cache-control" = String, description = "Private artwork is not cached"),
+                ("etag" = String, description = "Quoted SHA-256 digest"),
+                ("x-content-type-options" = String, description = "Always nosniff")
+            )
+        ),
+        (status = 400, description = "The item key or asset key is invalid.", body = ErrorResponse),
+        (status = 404, description = "The item or artwork was not found.", body = ErrorResponse),
+        (status = 409, description = "The connection cannot serve artwork right now.", body = ErrorResponse),
+        (status = 500, description = "Trakkin could not serve the artwork.", body = ErrorResponse),
+        (status = 502, description = "The provider returned invalid artwork.", body = ErrorResponse)
+    )
+)]
+pub(in crate::http) async fn get_binary_asset(
+    State(state): State<HttpState>,
+    Extension(user): Extension<User>,
+    path: Result<Path<BinaryAssetPath>, PathRejection>,
+) -> Result<Response, HttpError> {
+    let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
+    let provider_item_key = ProviderItemKey::new(
+        "item",
+        decode_hex_value(&path.provider_item_value, "providerItemValue")?,
+    )
+    .map_err(|_| invalid_binary_asset_key("providerItemValue"))?;
+    let asset_key = BinaryAssetKey::new(
+        decode_hex_namespace(&path.asset_namespace, "assetNamespace")?,
+        decode_hex_value(&path.asset_value, "assetValue")?,
+    )
+    .map_err(|_| invalid_binary_asset_key("assetValue"))?;
+    let asset = state
+        .application
+        .binary_assets
+        .read_item_artwork(ReadItemArtwork {
+            user_id: user.id,
+            source_id: path.source_id,
+            provider_item_key,
             asset_key,
         })
         .await?;

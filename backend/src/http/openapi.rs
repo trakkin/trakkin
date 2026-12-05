@@ -170,6 +170,7 @@ use crate::{
         sync::cancel,
         activity::list_activity,
         activity::get_activity,
+        sources::get_binary_asset,
         sources::get_directory_artwork,
         get_openapi
     ),

@@ -222,6 +222,10 @@ impl AdapterAssetReader {
         let owner = match command.owner {
             AdapterAssetOwner::Connection => AssetOwner::Connection,
             AdapterAssetOwner::Source(source) => AssetOwner::Source(source),
+            AdapterAssetOwner::Item { source, item } => AssetOwner::Item {
+                source,
+                entity: item,
+            },
         };
         let request = ReadAssetRequest {
             owner,

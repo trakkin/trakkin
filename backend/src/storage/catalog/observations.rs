@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::{CatalogStore, Error, advance, check_target};
 use crate::{
-    models::catalog::{FieldValue, Item, SourceTarget},
+    models::catalog::{Artwork, FieldValue, Item, SourceTarget},
     storage::activity::ObservedChange,
 };
 
@@ -52,6 +52,7 @@ struct Document<'a> {
     item_key: &'a str,
     parent_key: Option<&'a str>,
     title: &'a str,
+    artwork: &'a [Artwork],
     #[serde(flatten)]
     filters: super::projection::Filters,
     document: Cow<'a, Item>,
@@ -208,6 +209,7 @@ WHERE source_id = $1 AND item_key = any($2)
             item_key: &item.key,
             parent_key: item.parent.as_deref(),
             title: &item.title,
+            artwork: &item.artwork,
             filters: super::projection::Filters::from(item),
             document,
             fields: item.state.as_ref().map_or(&[], |state| &state.fields),
@@ -234,6 +236,7 @@ INSERT INTO catalog_items (
     document, tracked, address_roots,
     valid_from, version_artifact, version_scan, version_write,
     attributes,
+    artwork,
     status,
     completed,
     completions,
@@ -250,6 +253,7 @@ SELECT
     CASE WHEN entry.version_changed THEN $3 ELSE 0 END AS valid_from,
     $4 AS version_artifact, $5 AS version_scan, $6 AS version_write,
     entry.attributes,
+    entry.artwork,
     entry.status,
     entry.completed,
     entry.completions,
@@ -260,7 +264,7 @@ FROM
     jsonb_to_recordset($2)
         AS entry (
             item_key text, parent_key text, title text,
-            attributes catalog_attribute[],
+            attributes catalog_attribute[], artwork catalog_artwork[],
             status text,
             completed boolean,
             completions bigint,
@@ -279,6 +283,7 @@ ON CONFLICT (source_id, item_key) DO UPDATE SET
     document = excluded.document, tracked = excluded.tracked,
     address_roots = excluded.address_roots,
     attributes = excluded.attributes,
+    artwork = excluded.artwork,
     status = excluded.status,
     completed = excluded.completed,
     completions = excluded.completions,

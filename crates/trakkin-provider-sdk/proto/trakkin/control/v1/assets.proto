@@ -18,8 +18,9 @@ message ContentHash {
 
 message ReadAssetRequest {
   trakkin.common.v1.Key source_key = 1;
-  trakkin.common.v1.Key asset_key = 2;
-  uint64 maximum_bytes = 3;
+  trakkin.common.v1.Key entity_key = 2;
+  trakkin.common.v1.Key asset_key = 3;
+  uint64 maximum_bytes = 4;
 }
 
 message ReadAssetResult {

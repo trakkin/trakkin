@@ -14,6 +14,11 @@ message MetadataField {
   repeated trakkin.common.v1.Scalar values = 2;
 }
 
+message Artwork {
+  trakkin.common.v1.Key key = 1;
+  string kind = 2;
+}
+
 message Extent {
   string axis = 1;
   uint32 count = 2;
@@ -42,10 +47,11 @@ message Item {
   string title = 4;
   repeated int64 order = 5;
   map<string, MetadataField> metadata = 6;
-  repeated ContentAddress addresses = 7;
-  repeated ContentAddress alternates = 8;
-  repeated Extent extents = 9;
-  State state = 10;
+  repeated Artwork artwork = 7;
+  repeated ContentAddress addresses = 8;
+  repeated ContentAddress alternates = 9;
+  repeated Extent extents = 10;
+  State state = 11;
 }
 
 message ItemPage {

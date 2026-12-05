@@ -12,7 +12,7 @@ use crate::{
         sessions::{ProcessSessionRegistry, SessionAdmissionError},
     },
     error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
-    models::catalog::BinaryAssetKey,
+    models::catalog::{BinaryAssetKey, ProviderItemKey},
     storage::assets::{PostgresProviderAccessRepository, ProviderAccessError},
 };
 
@@ -30,6 +30,14 @@ pub struct BinaryAssetTarget {
     pub asset_key: AdapterKey,
     pub maximum_bytes: u64,
     pub content_types: Vec<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReadItemArtwork {
+    pub user_id: Uuid,
+    pub source_id: Uuid,
+    pub provider_item_key: ProviderItemKey,
+    pub asset_key: BinaryAssetKey,
 }
 
 #[derive(Clone, Debug)]
@@ -59,6 +67,11 @@ pub trait BinaryAssetInteraction: Send + Sync {
         &self,
         command: ReadDirectoryArtwork,
     ) -> AssetFuture<'_, AdapterBinaryAsset, ApplicationError>;
+
+    fn read_item_artwork(
+        &self,
+        command: ReadItemArtwork,
+    ) -> AssetFuture<'_, AdapterBinaryAsset, ApplicationError>;
 }
 
 impl BinaryAssetInteraction for BinaryAssetService {
@@ -67,7 +80,18 @@ impl BinaryAssetInteraction for BinaryAssetService {
         command: ReadDirectoryArtwork,
     ) -> AssetFuture<'_, AdapterBinaryAsset, ApplicationError> {
         Box::pin(async move {
-            self.read_target(&command)
+            self.read_target(|| self.repository.resolve_directory_artwork(&command))
+                .await
+                .map_err(IntoApplicationError::into_application_error)
+        })
+    }
+
+    fn read_item_artwork(
+        &self,
+        command: ReadItemArtwork,
+    ) -> AssetFuture<'_, AdapterBinaryAsset, ApplicationError> {
+        Box::pin(async move {
+            self.read_target(|| self.repository.resolve_item_artwork(&command))
                 .await
                 .map_err(IntoApplicationError::into_application_error)
         })
@@ -85,11 +109,11 @@ impl BinaryAssetService {
         }
     }
 
-    async fn read_target(
+    async fn read_target<F: Future<Output = Result<BinaryAssetTarget, ProviderAccessError>>>(
         &self,
-        command: &ReadDirectoryArtwork,
+        resolve: impl Fn() -> F,
     ) -> Result<AdapterBinaryAsset, BinaryAssetServiceError> {
-        let target = self.repository.resolve_directory_artwork(command).await?;
+        let target = resolve().await?;
         let maximum_bytes = MAXIMUM_ASSET_BYTES.min(target.maximum_bytes);
         if maximum_bytes == 0 || target.content_types.is_empty() {
             return Err(BinaryAssetServiceError::InvalidTarget);
@@ -122,14 +146,14 @@ impl BinaryAssetService {
         if retired.is_cancelled() {
             return Err(unavailable());
         }
-        if self.repository.resolve_directory_artwork(command).await? != target {
+        if resolve().await? != target {
             return Err(ProviderAccessError::PublicationExpired.into());
         }
         self.sessions
             .require_deployment(&target.provider, target.deployment)
             .await
             .map_err(BinaryAssetServiceError::Admission)?;
-        let read = ReadAdapterAsset {
+        let command = ReadAdapterAsset {
             owner: target.owner.clone(),
             asset_key: target.asset_key.clone(),
             maximum_bytes,
@@ -138,7 +162,7 @@ impl BinaryAssetService {
         let asset = tokio::select! {
             biased;
             () = retired.cancelled() => return Err(unavailable()),
-            asset = reader.read_reserved(&permit, read) => asset,
+            asset = reader.read_reserved(&permit, command) => asset,
         }.map_err(|_| BinaryAssetServiceError::Adapter)?
             .map_err(|error| {
                 tracing::warn!(connection.id = %target.connection_id, provider.operation = "ReadAsset", failure.category = ?error.kind, failure.retry = ?error.retry, "provider rejected asset read");
@@ -149,7 +173,7 @@ impl BinaryAssetService {
             .await
             .map_err(BinaryAssetServiceError::Admission)?;
         // A rescan can revoke access while the image is still in flight.
-        if self.repository.resolve_directory_artwork(command).await? != target {
+        if resolve().await? != target {
             return Err(ProviderAccessError::PublicationExpired.into());
         }
         Ok(asset)

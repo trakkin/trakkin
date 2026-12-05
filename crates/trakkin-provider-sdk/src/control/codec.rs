@@ -293,13 +293,15 @@ fn validate_authentication(
 pub(super) fn encode_asset_request(
     value: model::ReadAssetRequest,
 ) -> Result<wire::ReadAssetRequest, ValidationError> {
-    let source_key = match value.owner {
-        AssetOwner::Connection => None,
-        AssetOwner::Source(source) => Some(source),
+    let (source_key, entity_key) = match value.owner {
+        AssetOwner::Connection => (None, None),
+        AssetOwner::Source(source) => (Some(source), None),
+        AssetOwner::Item { source, entity } => (Some(source), Some(entity)),
     };
     checked(
         wire::ReadAssetRequest {
             source_key,
+            entity_key,
             asset_key: Some(value.asset_key),
             maximum_bytes: value.maximum_bytes,
         },
@@ -311,9 +313,12 @@ pub(super) fn decode_asset_request(
     value: wire::ReadAssetRequest,
 ) -> Result<model::ReadAssetRequest, ValidationError> {
     validation::asset_request(&value)?;
-    let owner = value
-        .source_key
-        .map_or(AssetOwner::Connection, AssetOwner::Source);
+    let owner = match (value.source_key, value.entity_key) {
+        (None, None) => AssetOwner::Connection,
+        (Some(source), None) => AssetOwner::Source(source),
+        (Some(source), Some(entity)) => AssetOwner::Item { source, entity },
+        (None, Some(_)) => return Err(ValidationError::Invalid("item artwork requires a source")),
+    };
     Ok(model::ReadAssetRequest {
         owner,
         asset_key: value

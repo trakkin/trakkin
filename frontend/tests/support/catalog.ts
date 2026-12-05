@@ -8,6 +8,7 @@ export function catalogEntry(title: string, key: string, hasChildren = false): E
       key,
       title,
       capabilityProfile: hasChildren ? "container" : "playable",
+      artwork: [],
       metadata: {},
       addresses: [{ kind: "reference", reference: `dev.trakkin.fixture://${key}` }],
       alternates: [],
