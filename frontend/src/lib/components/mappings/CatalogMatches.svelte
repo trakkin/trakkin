@@ -40,7 +40,7 @@ let { items, mode = "links" }: Props = $props();
         <div class="min-w-0 rounded-control border border-border-subtle bg-white/2">
           <a
             class="group flex items-center gap-2 rounded-control px-2 py-1.5 hover:bg-white/5"
-            href={catalogHref(item.connectionId, item.sourceId)}
+            href={catalogHref(item.connectionId, item.sourceId, item.itemKey)}
           >
             {@render icon()}
             <span class="grid min-w-0 gap-0.5">

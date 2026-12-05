@@ -24,7 +24,6 @@ let { id, finding, directory, policy, onedit }: Props = $props();
 const results = new PagedResults<FindingItem, number>("Could not load affected items.");
 let mapping = $state<number>();
 const library = $derived(directory.sources.find(({ source }) => source.id === finding.sourceId));
-const libraryUrl = $derived(library && catalogHref(library.connection.id, library.source.id));
 const editPolicy = new Set<Finding["kind"]>([
   "progress_gap",
   "safeguard",
@@ -95,13 +94,15 @@ $effect(() => {
         class="divide-y divide-border-subtle"
       >
         {#each results.items as item (item.position)}
+          {@const itemUrl =
+            library && item.itemKey ? catalogHref(library.connection.id, library.source.id, item.itemKey) : undefined}
           {@const mappingUrl =
             finding.kind === "no_destination_match" && item.reference ? mappingHref(item.reference) : undefined}
           {@const title = item.title || item.detail || item.reference || item.itemKey || "Untitled finding"}
           <li class="space-y-2 py-2.5">
             <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2.5">
               <p class="wrap-anywhere text-label font-medium">{title}</p>
-              {#if libraryUrl || mappingUrl}
+              {#if itemUrl || mappingUrl}
                 <div class="col-start-2 flex items-center gap-1">
                   {#if $currentUser?.admin && mappingUrl && item.reference && isSimpleReference(item.reference)}
                     <Button
@@ -112,7 +113,7 @@ $effect(() => {
                     >
                   {/if}
                   <FindingItemActions
-                    {libraryUrl}
+                    {itemUrl}
                     {mappingUrl}
                     {title}
                   />

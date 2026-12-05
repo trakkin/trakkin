@@ -96,7 +96,7 @@ const warnings = $derived.by(() => {
           <a
             class="inline-flex min-w-0 items-center gap-1 font-medium text-text-secondary hover:text-accent"
             title={`Open in ${destination.connection.displayName}`}
-            href={catalogHref(destination.connection.id, document.destination)}
+            href={catalogHref(destination.connection.id, document.destination, document.itemKey)}
           >
             {destination.source.displayName}<ArrowUpRight
               size={12}

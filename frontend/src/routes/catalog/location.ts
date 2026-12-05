@@ -5,6 +5,7 @@ export type CatalogLocation = {
   source: string;
   path: Ancestor[];
   search: string;
+  filter: string;
   descendants: boolean;
   entry: string;
 };
@@ -26,6 +27,7 @@ export function readCatalogLocation(url: URL): CatalogLocation {
     source,
     path,
     search: source ? (url.searchParams.get("q") ?? "") : "",
+    filter: source ? (url.searchParams.get("filter") ?? "") : "",
     descendants: Boolean(source) && url.searchParams.get("scope") === "descendants",
     entry: source ? (url.searchParams.get("entry") ?? "") : "",
   };
@@ -50,6 +52,7 @@ export function catalogUrl(current: URL, location: CatalogLocation): URL {
     source: location.source,
     path: location.path.length ? JSON.stringify(location.path) : "",
     q: location.search,
+    filter: location.filter,
     scope: location.descendants ? "descendants" : "",
     entry: location.entry,
   };

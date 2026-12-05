@@ -69,7 +69,9 @@ test("a delayed page cannot replace a new search", async ({ page }) => {
   await page.goto(`/catalog?connection=${connectionId}&source=${sourceId}`);
   const pager = page.getByRole("navigation", { name: "Catalog pages" });
   await pager.getByRole("button", { name: "Next page" }).click();
-  await page.getByRole("textbox", { name: "Search catalog" }).fill("sunrise");
+  const search = page.getByRole("combobox", { name: "Search catalog" });
+  await search.fill("sunrise");
+  await search.press("Enter");
   const result = page.getByRole("button", { name: "Inspect Sunrise" });
   await expect(result).toBeVisible();
   release.resolve();

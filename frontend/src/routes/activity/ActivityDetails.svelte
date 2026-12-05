@@ -157,8 +157,8 @@ $effect(() => {
             <Button
               class="flex-1 whitespace-nowrap"
               icon={BookOpen}
-              aria-label="Open library catalog"
-              href={catalogHref(shown.connectionId, shown.sourceId)}>Open in catalog</Button
+              aria-label={shown.itemKey ? "Open item in catalog" : "Open library catalog"}
+              href={catalogHref(shown.connectionId, shown.sourceId, shown.itemKey)}>Open in catalog</Button
             >
           {/if}
           {#if shown.runId}

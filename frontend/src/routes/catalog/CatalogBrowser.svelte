@@ -1,6 +1,6 @@
 <script lang="ts">
 import type { CatalogEntry, CatalogPage } from "$/lib/api/catalog";
-import { getErrorMessage } from "$/lib/api/client";
+import { ApiRequestError, getErrorMessage } from "$/lib/api/client";
 import { getCatalog } from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
 import type { SourceDirectory } from "$/lib/api/source-directory";
@@ -9,6 +9,7 @@ import CatalogDetails from "$/routes/catalog/CatalogDetails.svelte";
 import CatalogListing from "$/routes/catalog/CatalogListing.svelte";
 import CatalogRecovery from "$/routes/catalog/CatalogRecovery.svelte";
 import CatalogScanButton from "$/routes/catalog/CatalogScanButton.svelte";
+import CatalogSearch from "$/routes/catalog/CatalogSearch.svelte";
 import CatalogTrail from "$/routes/catalog/CatalogTrail.svelte";
 import { connectionRows, entryName, entryRow, sourceRows, type CatalogRow } from "$/routes/catalog/listing";
 import { catalogUrl, readCatalogLocation, type CatalogLocation } from "$/routes/catalog/location";
@@ -26,7 +27,6 @@ import {
   Notice,
   PageToolbar,
   Pagination,
-  SearchToolbar,
   UnavailableState,
 } from "@trakkin/svelte";
 import { untrack } from "svelte";
@@ -41,9 +41,11 @@ const sourceId = $derived(location.source);
 const parent = $derived(location.path.at(-1)?.key);
 const descendants = $derived(location.descendants);
 const appliedSearch = $derived(location.search);
+const appliedFilter = $derived(location.filter);
 const options = $derived({
   parent,
   search: appliedSearch.trim() || undefined,
+  filter: appliedFilter || undefined,
   descendants: descendants || undefined,
 });
 const connections = $derived(connectionRows(data.sources));
@@ -72,6 +74,7 @@ let results = $state<HTMLDivElement>();
 let loading = $state(false);
 let paging = $state(false);
 let errorMessage = $state("");
+let invalidSearch = $state(false);
 let viewport = $state<HTMLElement>();
 let toolbar = $state<HTMLDivElement>();
 let inspector = $state<HTMLElement>();
@@ -106,6 +109,7 @@ $effect(() => {
 });
 
 async function submitSearch(text: string) {
+  if (!sourceId || text === appliedSearch || text === pendingSearch) return;
   pendingSearch = text;
   try {
     await navigate({ search: text, entry: "" }, true);
@@ -134,6 +138,7 @@ async function loadPage(previous: string[]) {
   loading = !currentPage;
   paging = !!currentPage;
   errorMessage = "";
+  invalidSearch = false;
   try {
     const result = await getCatalog(library.id, { ...filters, cursor: previous.at(-1), limit: pageSize }, { signal });
     if (signal.aborted) return;
@@ -141,7 +146,10 @@ async function loadPage(previous: string[]) {
     currentPage = result;
     if (results) results.scrollTop = 0;
   } catch (cause) {
-    if (!signal.aborted) errorMessage = getErrorMessage(cause, "Catalog could not be loaded");
+    if (!signal.aborted) {
+      invalidSearch = !!(filters.search || filters.filter) && cause instanceof ApiRequestError && cause.status === 400;
+      errorMessage = getErrorMessage(cause, "Catalog could not be loaded");
+    }
   } finally {
     if (!signal.aborted) {
       loading = false;
@@ -161,11 +169,11 @@ function navigate(change: Partial<CatalogLocation>, replaceState = false) {
 
 function clearSearch() {
   query = "";
-  void navigate({ search: "", entry: "" }, true);
+  void navigate({ search: "", filter: "", entry: "" }, true);
 }
 
 function openSource(connection: string, source = "", replace = false) {
-  return navigate({ connection, source, path: [], descendants: false, search: "", entry: "" }, replace);
+  return navigate({ connection, source, path: [], descendants: false, search: "", filter: "", entry: "" }, replace);
 }
 
 function focusChoice(kind: "connection" | "source", id?: string) {
@@ -226,7 +234,7 @@ function drillInto(entry: CatalogEntry) {
   const path = descendants ? entry.ancestors : location.path;
   void navigate({
     path: [...path, { key: entry.item.key, title: entryName(entry) }],
-    ...(descendants ? { descendants: false, search: "" } : {}),
+    ...(descendants ? { descendants: false, search: "", filter: "" } : {}),
     entry: "",
   });
 }
@@ -307,20 +315,6 @@ function setDepth(length: number) {
       {/if}
     </div>
   </PageToolbar>
-  {#if source}
-    <SearchToolbar
-      label="Catalog filters"
-      searchLabel="Search catalog"
-      placeholder="Search titles"
-      bind:value={query}
-    >
-      {#snippet filters()}<FilterSwitch
-          label="Flatten"
-          checked={descendants}
-          onCheckedChange={(checked) => void navigate({ descendants: checked, entry: "" })}
-        />{/snippet}
-    </SearchToolbar>
-  {/if}
   {#if errorMessage && (currentPage || !source)}
     <Notice
       banner
@@ -339,6 +333,29 @@ function setDepth(length: number) {
       bind:this={viewport}
       class="page-gutter @container flex min-h-0 min-w-0 flex-col overflow-y-auto py-4 sm:py-5"
     >
+      {#if source}
+        <div
+          role="region"
+          aria-label="Catalog filters"
+          class="mb-4 flex min-w-0 shrink-0 flex-wrap items-center gap-2"
+        >
+          {#key source.id}
+            <CatalogSearch
+              {source}
+              text={query}
+              filter={appliedFilter}
+              onfilter={(filter) => void navigate({ filter, search: query, entry: "" })}
+              oninput={(text) => (query = text)}
+              onsubmit={() => void submitSearch(query)}
+            />
+          {/key}
+          <FilterSwitch
+            label="Flatten"
+            checked={descendants}
+            onCheckedChange={(checked) => void navigate({ descendants: checked, entry: "" })}
+          />
+        </div>
+      {/if}
       {#if !source}
         <CatalogListing
           {rows}
@@ -367,11 +384,12 @@ function setDepth(length: number) {
             <LoadingState label="Loading catalog&hellip;" />
           {:else if !currentPage && errorMessage}
             <UnavailableState
-              title="Catalog unavailable"
+              title={invalidSearch ? "Check your search and filters" : "Catalog unavailable"}
               message={errorMessage}
-              retry={() => void loadPage([])}
+              retryLabel={invalidSearch ? "Clear search" : "Retry"}
+              retry={invalidSearch ? clearSearch : () => void loadPage([])}
             />
-          {:else if !rows.length && options.search}
+          {:else if !rows.length && (options.search || options.filter)}
             <NoResults
               title="No matching entries"
               clearLabel="Clear search"

@@ -2,11 +2,11 @@
 import { BookOpen, Ellipsis, GitMerge } from "@lucide/svelte";
 import { DropdownMenu, IconButton } from "@trakkin/svelte";
 
-type Props = { libraryUrl?: string; mappingUrl?: string; title: string };
+type Props = { itemUrl?: string; mappingUrl?: string; title: string };
 
-let { libraryUrl, mappingUrl, title }: Props = $props();
+let { itemUrl, mappingUrl, title }: Props = $props();
 const links = $derived([
-  ...(libraryUrl ? [{ href: libraryUrl, label: "Open library", icon: BookOpen }] : []),
+  ...(itemUrl ? [{ href: itemUrl, label: "Open item", icon: BookOpen }] : []),
   ...(mappingUrl ? [{ href: mappingUrl, label: "Find mappings", icon: GitMerge }] : []),
 ]);
 </script>

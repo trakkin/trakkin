@@ -1,6 +1,19 @@
 import type { Activity, ActivityDetail } from "$/lib/api/generated/client";
-import { apiError, connectionId, fallback, json, mockApi, runId, sourceId, timestamp } from "$tests/support/api";
+import { utf8Hex } from "$/lib/api/scalars";
+import {
+  apiError,
+  connection,
+  connectionId,
+  fallback,
+  json,
+  mockApi,
+  runId,
+  source,
+  sourceId,
+  timestamp,
+} from "$tests/support/api";
 import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
+import { catalogEntry, catalogPage, rootCatalog } from "$tests/support/catalog";
 
 const observed: Activity = {
   id: "11111111-1111-4111-8111-111111111111",
@@ -86,7 +99,7 @@ test("closing the activity drawer returns focus to its event", async ({ page }) 
   await page.getByRole("button", { name: "View activity: Another story" }).click();
   const drawer = page.getByRole("dialog", { name: "Activity details" });
   await expect(drawer.getByRole("heading", { name: "Another story" })).toBeVisible();
-  await expect(drawer.getByRole("link", { name: "Open library catalog" })).toBeInViewport();
+  await expect(drawer.getByRole("link", { name: "Open item in catalog" })).toBeInViewport();
   await expect(drawer.getByRole("link", { name: "Review synchronization run" })).toHaveAttribute(
     "href",
     `/synchronization?run=${runId}`,
@@ -171,6 +184,34 @@ test("retrying an earlier page keeps the visible timeline and resets when the fi
   await page.getByRole("option", { name: "Needs attention" }).click();
   await expect(page.getByText("No matching activity")).toBeVisible();
   await expect(page.getByRole("button", { name: /^View activity:/ })).toHaveCount(0);
+});
+
+test("opens the exact nested catalog item", async ({ page }) => {
+  const item = catalogEntry("Nested item", "entry/été?part=1");
+  item.ancestors = [{ key: "show", title: "Parent title" }];
+  item.item.addresses = [];
+  const event = { ...observed, itemKey: item.item.key };
+  const itemsPath = `/api/v1/sources/${sourceId}/items`;
+  await mockApi(page, async (route) => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    if (pathname === "/api/v1/activity") return json(route, { events: [event] });
+    if (pathname === `/api/v1/activity/${event.id}`) return json(route, { ...detail, event });
+    if (pathname === "/api/v1/connections") return json(route, [{ ...connection, sources: [source] }]);
+    if (pathname === itemsPath) {
+      const exactItem =
+        searchParams.get("descendants") === "true" &&
+        new URLSearchParams(searchParams.get("filter") ?? "").get("key") === item.item.key;
+      return json(route, exactItem ? catalogPage([item]) : rootCatalog());
+    }
+    if (pathname === `${itemsPath}/${utf8Hex(item.item.key)}`) return json(route, item.item);
+    return fallback(route);
+  });
+  await page.goto("/activity");
+  await page.getByRole("button", { name: `View activity: ${event.title}` }).click();
+  await page.getByRole("link", { name: "Open item in catalog" }).click();
+  const details = page.getByRole("region", { name: "Catalog details for Nested item" });
+  await expect(details.getByRole("heading", { name: "Nested item" })).toBeInViewport();
+  await expect(page.getByRole("button", { name: "Inspect Nested item" })).toHaveAttribute("aria-pressed", "true");
 });
 
 test("history keeps provider dates and links opaque references to exact mapping searches", async ({ page }) => {

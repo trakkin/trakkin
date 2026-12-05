@@ -118,10 +118,7 @@ test("loads grouped findings on demand and saves an explicit item mapping", asyn
   await itemActions.click();
   const menu = page.getByRole("menu");
   await expect(menu.getByRole("menuitem", { name: "Find mappings" })).toHaveAttribute("href", /endpoint=example/);
-  await expect(menu.getByRole("menuitem", { name: "Open library" })).toHaveAttribute(
-    "href",
-    new RegExp(`source=${sourceId}`),
-  );
+  await expect(menu.getByRole("menuitem", { name: "Open item" })).toHaveAttribute("href", /entry=episode%2Fstart/);
   await page.keyboard.press("Escape");
   await expect(itemActions).toBeFocused();
   await latest.getByRole("button", { name: "Load more items" }).click();
@@ -146,17 +143,17 @@ test("loads grouped findings on demand and saves an explicit item mapping", asyn
   const details = runFindings.getByRole("list", { name: "Finding details" });
   await expect(details).toBeVisible();
   const actions = details.getByRole("button", { name: "Actions for First light" });
-  const openLibrary = menu.getByRole("menuitem", { name: "Open library" });
+  const openItem = menu.getByRole("menuitem", { name: "Open item" });
   await actions.click();
-  await expect(openLibrary).toBeVisible();
+  await expect(openItem).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
   await expect(drawer).toBeVisible();
   await expectNoHorizontalOverflow(page);
   await actions.press("ArrowDown");
-  await expect(openLibrary).toBeFocused();
-  await openLibrary.press("Enter");
-  await expect(page.getByRole("region", { name: "Catalog filters" })).toBeVisible();
+  await expect(openItem).toBeFocused();
+  await openItem.press("Enter");
+  await expect(page.getByRole("region", { name: "Catalog details for First light" })).toBeVisible();
 });
 
 test("run history pages and cancels requests for an abandoned filter", async ({ page }) => {

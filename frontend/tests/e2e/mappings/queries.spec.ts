@@ -64,6 +64,7 @@ test("mapping hints combine source, relationship and exact reference filters wit
   await expectNoHorizontalOverflow(page);
   const url = new URL((await link.getAttribute("href"))!, page.url());
   expect(url.pathname).toBe("/catalog");
+  expect(url.searchParams.get("entry")).toBe("movie/42");
   expect(url.searchParams.get("source")).toBe("films");
   const search = page.getByRole("search", { name: "Mappings search" });
   for (const [field, value] of [

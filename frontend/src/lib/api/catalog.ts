@@ -2,6 +2,7 @@ import * as Api from "$/lib/api/generated/client";
 import { pollTask } from "$/lib/api/polling";
 import { utf8Hex } from "$/lib/api/scalars";
 import { resolve } from "$app/paths";
+import { QueryBuilder } from "@sift-query/client";
 
 export type { Entry as CatalogEntry, Page as CatalogPage } from "$/lib/api/generated/client";
 
@@ -10,9 +11,14 @@ export const itemReferences = (item: Api.Item) =>
     address.kind === "reference" ? [address.reference] : [],
   );
 
-export function catalogHref(connectionId: string, sourceId?: string) {
+export function catalogHref(connectionId: string, sourceId?: string, itemKey?: string | null) {
   const params = new URLSearchParams({ connection: connectionId });
   if (sourceId) params.set("source", sourceId);
+  if (itemKey) {
+    params.set("scope", "descendants");
+    params.set("filter", new QueryBuilder().where("key", itemKey).toQueryString());
+    params.set("entry", itemKey);
+  }
   return resolve(`/catalog?${params}`);
 }
 
