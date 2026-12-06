@@ -27,6 +27,7 @@ const POSITIONS_SCANNED: i64 = 10_000;
 #[derive(FromRow)]
 struct EntryRow {
     reference: String,
+    source_id: Uuid,
     source_name: String,
     connection_name: String,
     #[sqlx(json)]
@@ -69,7 +70,7 @@ impl MappingStore {
         let rows = sqlx::query_as::<_, EntryRow>(
             r#"
             SELECT DISTINCT ON (reference)
-                reference, s.display_name AS source_name,
+                reference, i.source_id, s.display_name AS source_name,
                 c.display_name AS connection_name, i.document
             FROM catalog_items i
             JOIN sources s ON s.id = i.source_id AND s.removed_at IS NULL
@@ -182,11 +183,11 @@ impl MappingStore {
                         connection_name: row.connection_name.clone(),
                     })
                     .collect();
-                let item = rows
-                    .into_iter()
-                    .next()
-                    .expect("groups are not empty")
-                    .document;
+                let CandidateRow {
+                    source_id,
+                    document: item,
+                    ..
+                } = rows.into_iter().next().expect("groups are not empty");
                 MappingEntry {
                     parts: parts(&reference),
                     identifiers: identifiers
@@ -198,7 +199,10 @@ impl MappingStore {
                         .collect(),
                     reference,
                     title: item.title,
+                    source_id,
+                    item_key: item.key,
                     libraries,
+                    artwork: item.artwork,
                 }
             })
             .collect())
@@ -351,10 +355,13 @@ async fn entries(
                 parts: parts(&row.reference, samples),
                 reference: row.reference,
                 title: item.title,
+                source_id: row.source_id,
+                item_key: item.key,
                 libraries: vec![MappingLibrary {
                     source_name: row.source_name,
                     connection_name: row.connection_name,
                 }],
+                artwork: item.artwork,
                 identifiers: Vec::new(),
             }
         })

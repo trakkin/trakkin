@@ -202,7 +202,12 @@ pub(super) async fn mapping_entries(
             query: parameters.search,
         })
         .await?;
-    Ok(Json(entries.into_iter().map(Into::into).collect()))
+    Ok(Json(
+        entries
+            .into_iter()
+            .map(|entry| MappingEntry::from_entry(entry, state.public_url()))
+            .collect(),
+    ))
 }
 
 #[utoipa::path(
@@ -265,7 +270,7 @@ pub(super) async fn check_mapping(
             form: body.form,
         })
         .await?;
-    Ok(Json(check.into()))
+    Ok(Json(MappingCheck::from_check(check, state.public_url())))
 }
 
 #[utoipa::path(

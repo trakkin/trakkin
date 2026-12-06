@@ -18,6 +18,7 @@ test("mapping hints combine source, relationship and exact reference filters wit
     sourceName: "Films",
     itemKey: "movie/42",
     title: "The Matrix",
+    artwork: [],
   };
   const item: MappingResult = { ...claim("known", original, ["local"]), inCatalog: true, catalogItems: [example] };
   const items = [item, claim("unmatched", corrected, ["local"])];

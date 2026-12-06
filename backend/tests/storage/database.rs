@@ -17,7 +17,7 @@ use trakkin::{
     error::ApplicationErrorCode,
     models::{
         auth::OWNER_ID,
-        catalog::{ContentAddress, Item, MetadataField, Profile},
+        catalog::{Artwork, ContentAddress, Item, MetadataField, Profile},
         mappings::{
             CheckMapping, DecideMapping, LOCAL_SOURCE, ListMappingPositions, MappingField,
             MappingFieldRole, OrderMappingSources, QueryMappings, ResolveMappingUnits, SaveMapping,
@@ -407,6 +407,11 @@ async fn catalog_examples_prefer_direct_identifiers_and_follow_user_visibility()
             },
         )]
         .into(),
+        artwork: vec![Artwork {
+            namespace: "example".into(),
+            key: "poster/1".into(),
+            kind: "poster".into(),
+        }],
         ..Default::default()
     };
     catalog.record(&destination, &movie).await.unwrap();
@@ -422,6 +427,7 @@ async fn catalog_examples_prefer_direct_identifiers_and_follow_user_visibility()
         .await
         .unwrap();
     assert_eq!(details.metadata, movie.metadata);
+    assert_eq!(item.artwork[0].key, "poster/1");
     assert_eq!(
         item.connection_id,
         catalog::connection_id(catalog::DESTINATION)
@@ -481,6 +487,18 @@ async fn mapping_editor_reads_entries_and_positions_from_the_users_catalog() {
             ContentAddress::reference(reference),
             ContentAddress::counter(reference, "episode", "episode"),
         ],
+        artwork: vec![
+            Artwork {
+                namespace: "example".into(),
+                key: "backdrop/1".into(),
+                kind: "backdrop".into(),
+            },
+            Artwork {
+                namespace: "example".into(),
+                key: "poster/1".into(),
+                kind: "poster".into(),
+            },
+        ],
         ..Default::default()
     };
     catalog.record(&source, &show).await.unwrap();
@@ -507,6 +525,7 @@ async fn mapping_editor_reads_entries_and_positions_from_the_users_catalog() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].reference, reference);
     assert_eq!(entries[0].title, "The Expanse");
+    assert_eq!(entries[0].artwork.len(), 2);
     assert_eq!(entries[0].parts[0].target, "episode");
     assert_eq!(
         entries[0].parts[0].fields,

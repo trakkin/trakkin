@@ -1091,6 +1091,7 @@ export interface LoginRedirect {
 }
 
 export interface MappingCatalogItem {
+  artwork: Artwork[];
   connectionId: string;
   connectionName: string;
   direct: boolean;
@@ -1126,6 +1127,7 @@ export interface MappingIdentifier {
 export interface MappingEntry {
   detail: string;
   identifiers: MappingIdentifier[];
+  image: string | null;
   link: string | null;
   parts: MappingPart[];
   reference: string;

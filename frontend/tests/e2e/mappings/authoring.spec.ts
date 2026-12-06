@@ -107,6 +107,7 @@ test("guided editing picks catalog entries, narrows them to positions and checks
     reference: "example.tracker://show/1",
     title: "The Expanse",
     detail: "Shows · Fixture",
+    image: null,
     link: null,
     parts: [
       {

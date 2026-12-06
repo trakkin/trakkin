@@ -64,6 +64,7 @@ pub struct MappingCatalogItem {
     pub source_name: String,
     pub item_key: String,
     pub title: String,
+    pub artwork: Vec<super::catalog::Artwork>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -106,7 +107,10 @@ pub struct SearchMappingEntries {
 pub struct MappingEntry {
     pub reference: String,
     pub title: String,
+    pub source_id: uuid::Uuid,
+    pub item_key: String,
     pub libraries: Vec<MappingLibrary>,
+    pub artwork: Vec<super::catalog::Artwork>,
     pub parts: Vec<MappingPart>,
     pub identifiers: Vec<MappingIdentifier>,
 }

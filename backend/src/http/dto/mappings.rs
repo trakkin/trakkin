@@ -2,10 +2,22 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use trakkin_mappings_language::{Location, Severity, StatementForm};
+use trakkin_web::PublicUrl;
 use utoipa::{IntoParams, ToSchema};
 
 use super::scalars::Unsigned64;
 use crate::models::mappings::{self, MappingSource, MappingStateSnapshot};
+
+const ARTWORK_KINDS: [&str; 8] = [
+    "poster",
+    "cover",
+    "primary",
+    "thumbnail",
+    "thumb",
+    "icon",
+    "background",
+    "backdrop",
+];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -57,6 +69,7 @@ pub(crate) struct MappingCatalogItem {
     pub source_name: String,
     pub item_key: String,
     pub title: String,
+    pub artwork: Vec<super::catalog::Artwork>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
@@ -116,6 +129,9 @@ pub(crate) struct MappingEntry {
     pub title: String,
     #[doc = "The libraries and connections that hold the item."]
     pub detail: String,
+    #[doc = "Item artwork URL."]
+    #[schema(required = true)]
+    pub image: Option<String>,
     #[schema(required = true)]
     pub link: Option<String>,
     #[doc = "Parts of the entry that a selection can narrow to, as seen in your catalog."]
@@ -399,6 +415,7 @@ impl From<mappings::MappingCatalogItem> for MappingCatalogItem {
             source_name: source.source_name,
             item_key: source.item_key,
             title: source.title,
+            artwork: source.artwork.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -413,17 +430,20 @@ impl From<mappings::MappingPage> for MappingPage {
     }
 }
 
-impl From<mappings::MappingCheck> for MappingCheck {
-    fn from(source: mappings::MappingCheck) -> Self {
+impl MappingCheck {
+    pub(in crate::http) fn from_check(
+        check: mappings::MappingCheck,
+        public_url: &PublicUrl,
+    ) -> Self {
         Self {
-            record: source.record,
-            form: source.form,
-            entries: source
+            record: check.record,
+            form: check.form,
+            entries: check
                 .entries
                 .into_iter()
-                .map(|(reference, entry)| (reference, entry.into()))
+                .map(|(reference, entry)| (reference, MappingEntry::from_entry(entry, public_url)))
                 .collect(),
-            diagnostics: source.diagnostics.into_iter().map(Into::into).collect(),
+            diagnostics: check.diagnostics.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -438,12 +458,34 @@ impl From<mappings::MappingDiagnostic> for MappingDiagnostic {
     }
 }
 
-impl From<mappings::MappingEntry> for MappingEntry {
-    fn from(source: mappings::MappingEntry) -> Self {
+impl MappingEntry {
+    pub(in crate::http) fn from_entry(
+        entry: mappings::MappingEntry,
+        public_url: &PublicUrl,
+    ) -> Self {
+        let image = entry
+            .artwork
+            .iter()
+            .min_by_key(|artwork| {
+                ARTWORK_KINDS
+                    .iter()
+                    .position(|kind| *kind == artwork.kind)
+                    .unwrap_or(ARTWORK_KINDS.len())
+            })
+            .map(|artwork| {
+                format!(
+                    "{}/api/v1/sources/{}/items/{}/artwork/{}/{}",
+                    public_url.prefix(),
+                    entry.source_id,
+                    hex::encode(&entry.item_key),
+                    hex::encode(&artwork.namespace),
+                    hex::encode(&artwork.key)
+                )
+            });
         Self {
-            reference: source.reference,
-            title: source.title,
-            detail: source
+            reference: entry.reference,
+            title: entry.title,
+            detail: entry
                 .libraries
                 .iter()
                 .map(|library| {
@@ -454,9 +496,10 @@ impl From<mappings::MappingEntry> for MappingEntry {
                 })
                 .collect::<Vec<_>>()
                 .join(", "),
+            image,
             link: None,
-            parts: source.parts.into_iter().map(Into::into).collect(),
-            identifiers: source.identifiers.into_iter().map(Into::into).collect(),
+            parts: entry.parts.into_iter().map(Into::into).collect(),
+            identifiers: entry.identifiers.into_iter().map(Into::into).collect(),
         }
     }
 }
