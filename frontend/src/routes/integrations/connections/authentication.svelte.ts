@@ -1,4 +1,4 @@
-import { getErrorMessage } from "$/lib/api/client";
+import { ApiRequestError, getErrorMessage } from "$/lib/api/client";
 import type { AdapterField, AuthenticationStep } from "$/lib/api/connections";
 import { cancelAuthentication, continueAuthentication, startAuthentication } from "$/lib/api/generated/client";
 import { authenticationPolling, mergePrompt } from "$/routes/integrations/connections/authentication-polling";
@@ -18,6 +18,7 @@ export function authenticationSession({ connectionId, signal, saving, onMessage,
   let missing = $state<string[]>([]);
   let busy = $state(false);
   let cancelling = $state(false);
+  let cancelAfterRequest = $state<string>();
   const polling = authenticationPolling(signal, () => void advance(true));
 
   function resetDrafts() {
@@ -27,6 +28,7 @@ export function authenticationSession({ connectionId, signal, saving, onMessage,
 
   function reset() {
     polling.clear();
+    cancelAfterRequest = undefined;
     step = undefined;
     resetDrafts();
   }
@@ -52,7 +54,26 @@ export function authenticationSession({ connectionId, signal, saving, onMessage,
 
   function failed(cause: unknown, current?: AuthenticationStep) {
     if (signal.aborted || step !== current) return;
+    if (
+      current &&
+      cause instanceof ApiRequestError &&
+      ["authentication_session_unavailable", "authentication_not_active", "authentication_not_found"].includes(
+        cause.code,
+      )
+    ) {
+      reset();
+      onMessage("This sign-in session is no longer available. Select Connect to start again.");
+      return;
+    }
     onMessage(getErrorMessage(cause, "The connection operation failed"));
+    if (current) polling.schedule(current);
+  }
+
+  function finish() {
+    busy = false;
+    const requested = cancelAfterRequest;
+    cancelAfterRequest = undefined;
+    if (requested && requested === step?.id && !signal.aborted) void cancel();
   }
 
   async function start(method: string, fields: AdapterField[], configure: () => Promise<boolean>) {
@@ -67,7 +88,7 @@ export function authenticationSession({ connectionId, signal, saving, onMessage,
     } catch (cause) {
       failed(cause);
     } finally {
-      busy = false;
+      finish();
     }
   }
 
@@ -89,14 +110,18 @@ export function authenticationSession({ connectionId, signal, saving, onMessage,
     } catch (cause) {
       failed(cause, current);
     } finally {
-      busy = false;
+      finish();
     }
   }
 
   async function cancel() {
     const current = step;
-    if (!current || busy || signal.aborted || !["waiting", "inputRequired"].includes(current.status)) return;
+    if (!current || cancelling || signal.aborted || !["waiting", "inputRequired"].includes(current.status)) return;
     polling.clear();
+    if (busy) {
+      cancelAfterRequest = current.id;
+      return;
+    }
     cancelling = true;
     busy = true;
     onMessage("");
@@ -107,7 +132,7 @@ export function authenticationSession({ connectionId, signal, saving, onMessage,
       failed(cause, current);
     } finally {
       cancelling = false;
-      busy = false;
+      finish();
     }
   }
 
@@ -119,7 +144,7 @@ export function authenticationSession({ connectionId, signal, saving, onMessage,
       return busy;
     },
     get cancelling() {
-      return cancelling;
+      return cancelling || Boolean(cancelAfterRequest);
     },
     get drafts() {
       return drafts;

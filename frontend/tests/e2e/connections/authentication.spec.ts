@@ -381,3 +381,88 @@ test("collapsed authentication keeps polling and deletion aborts the in-flight c
   expect(continuationRequests).toBe(1);
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
+
+for (const failure of ["continuation", "cancellation"] as const) {
+  test(`waiting authentication resumes polling after ${failure} failure`, async ({ page }) => {
+    let continuations = 0;
+    let cancellationAttempted = false;
+    let pollingStarted = false;
+    let releasePoll: () => void = () => {};
+    const pendingPoll = new Promise<void>((resolve) => {
+      releasePoll = resolve;
+    });
+    await mockApi(page, async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === "/api/v1/connections") return json(route, [{ ...connection, sources: [] }]);
+      if (path.endsWith("/inspection")) return json(route, authenticationInspection());
+      if (path.endsWith("/sources")) return json(route, []);
+      if (path.endsWith("/authentications")) return json(route, waitingAuthentication(), 201);
+      if (path.endsWith("/cancellation")) {
+        cancellationAttempted = true;
+        return apiError(route, 503, "retry", "Cancellation temporarily failed");
+      }
+      if (path.endsWith("/continuation")) {
+        if (failure === "cancellation" && !cancellationAttempted) {
+          pollingStarted = true;
+          await pendingPoll;
+          return json(route, waitingAuthentication());
+        }
+        continuations += 1;
+        if (failure === "continuation" && continuations === 1)
+          return apiError(route, 503, "retry", "Continuation temporarily failed");
+        return json(route, { ...waitingAuthentication(), status: "cancelled", prompt: null });
+      }
+      return fallback(route);
+    });
+    await page.goto("/integrations/connections");
+    await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
+    await page.getByLabel("Account name").fill("Alex");
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    if (failure === "cancellation") {
+      await expect.poll(() => pollingStarted).toBe(true);
+      await page.getByRole("button", { name: "Cancel", exact: true }).click();
+      releasePoll();
+    }
+    await expect(page.getByRole("alert")).toContainText("temporarily failed");
+    await expect(page.getByText("Authentication cancelled.")).toBeVisible();
+    expect(continuations).toBe(failure === "continuation" ? 2 : 1);
+  });
+}
+
+test("an unavailable authentication stops polling and can start a new session", async ({ page }) => {
+  await page.clock.install();
+  const replacement = "00000000-0000-0000-0000-000000000099";
+  const continuations: string[] = [];
+  let starts = 0;
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/connections") return json(route, [{ ...connection, sources: [] }]);
+    if (path.endsWith("/inspection")) return json(route, authenticationInspection());
+    if (path.endsWith("/sources")) return json(route, []);
+    if (path.endsWith("/authentications")) {
+      starts += 1;
+      return json(route, starts === 1 ? waitingAuthentication() : { ...waitingAuthentication(), id: replacement }, 201);
+    }
+    if (path.endsWith("/continuation")) {
+      continuations.push(path.split("/").at(-2)!);
+      if (continuations.at(-1) === authenticationId)
+        return apiError(route, 409, "authentication_session_unavailable", "Authentication process unavailable");
+      return json(route, { ...waitingAuthentication(), id: replacement, status: "cancelled", prompt: null });
+    }
+    return fallback(route);
+  });
+  await page.goto("/integrations/connections");
+  await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
+  const connect = page.getByRole("button", { name: "Connect", exact: true });
+  await page.getByLabel("Account name").fill("Alex");
+  await connect.click();
+  await expect(page.getByRole("alert")).toContainText("Select Connect to start again.");
+  await expect(page.getByRole("button", { name: "Check sign-in" })).toBeHidden();
+  await page.clock.runFor(3000);
+  expect(continuations).toEqual([authenticationId]);
+  await page.getByLabel("Account name").fill("Alex");
+  await connect.click();
+  await expect(page.getByText("Authentication cancelled.")).toBeVisible();
+  expect(starts).toBe(2);
+  expect(continuations).toEqual([authenticationId, replacement]);
+});

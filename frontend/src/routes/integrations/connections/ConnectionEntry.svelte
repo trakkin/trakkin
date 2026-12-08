@@ -433,7 +433,7 @@ function cancelDiscovery() {
                     {authentication.prompt?.fields.length ? "Continue" : "Check sign-in"}</Button
                   >
                   <Button
-                    disabled={auth.busy}
+                    disabled={auth.cancelling}
                     onclick={auth.cancel}
                     size="sm"
                     variant="ghost">{auth.cancelling ? "Cancelling\u2026" : "Cancel"}</Button
