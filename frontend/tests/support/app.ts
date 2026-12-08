@@ -11,6 +11,16 @@ export const test = base.extend({
   },
 });
 
+export async function blockLocalStorage(page: Page) {
+  await page.addInitScript(() =>
+    Object.defineProperty(window, "localStorage", {
+      get() {
+        throw new DOMException("Disabled", "SecurityError");
+      },
+    }),
+  );
+}
+
 export async function expectNoHorizontalOverflow(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 }

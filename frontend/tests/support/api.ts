@@ -139,6 +139,8 @@ export async function fallback(route: Route) {
         operators: [{ name: "eq", label: "is", arity: "one" }],
       },
     ]);
+  if (/^\/api\/v1\/sources\/[^/]+\/items\/[^/]+\/artwork\/[^/]+\/[^/]+$/.test(url.pathname))
+    return apiError(route, 404, "not_found", "Artwork not available");
   if (/^\/api\/v1\/sources\/[^/]+\/profile$/.test(url.pathname))
     return json(route, {
       callbacks: false,

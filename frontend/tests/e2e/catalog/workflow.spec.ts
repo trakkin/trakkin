@@ -15,6 +15,7 @@ test("catalog list navigation preserves the selected row and keyboard focus on t
     return fallback(route);
   });
   await page.goto("/catalog");
+  await page.getByRole("tab", { name: "List view" }).click();
   const account = page.getByRole("button", { name: /^Open connection/ });
   const library = page.getByRole("button", { name: /^Open source/ });
   await account.press("Enter");

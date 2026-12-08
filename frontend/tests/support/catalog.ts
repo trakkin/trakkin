@@ -1,6 +1,6 @@
 import type { Entry, Page } from "$/lib/api/generated/client";
 
-export function catalogEntry(title: string, key: string, hasChildren = false): Entry {
+export function catalogEntry(title: string, key: string, hasChildren = false, asset = false): Entry {
   return {
     hasChildren,
     ancestors: [],
@@ -8,7 +8,7 @@ export function catalogEntry(title: string, key: string, hasChildren = false): E
       key,
       title,
       capabilityProfile: hasChildren ? "container" : "playable",
-      artwork: [],
+      artwork: asset ? [{ namespace: "fixture", key: "poster", kind: "poster" }] : [],
       metadata: {},
       addresses: [{ kind: "reference", reference: `dev.trakkin.fixture://${key}` }],
       alternates: [],
@@ -24,5 +24,9 @@ export function catalogPage(entries: Entry[]): Page {
 }
 
 export function rootCatalog() {
-  return catalogPage([catalogEntry("Northstar", "media/northstar", true)]);
+  return catalogPage([catalogEntry("Northstar", "media/northstar", true, true)]);
+}
+
+export function childCatalog() {
+  return catalogPage([catalogEntry("First light", "episode/1")]);
 }

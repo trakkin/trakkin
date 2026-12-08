@@ -22,6 +22,17 @@ export function catalogHref(connectionId: string, sourceId?: string, itemKey?: s
   return resolve(`/catalog?${params}`);
 }
 
+export function catalogArtwork(
+  source: string,
+  item: Pick<Api.Item, "key" | "artwork">,
+): Api.BinaryAssetReferenceResponse[] {
+  return item.artwork.map((asset) => ({
+    key: { namespace: asset.namespace, value: asset.key },
+    kind: { namespace: "dev.trakkin.artwork", name: asset.kind },
+    href: Api.getGetBinaryAssetUrl(source, utf8Hex(item.key), utf8Hex(asset.namespace), utf8Hex(asset.key)),
+  }));
+}
+
 export const getCatalogItem = (source: string, key: string, signal?: AbortSignal) =>
   Api.getItem(source, utf8Hex(key), { signal });
 

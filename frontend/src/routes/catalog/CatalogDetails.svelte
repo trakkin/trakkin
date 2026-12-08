@@ -10,20 +10,21 @@ import CatalogRecovery from "$/routes/catalog/CatalogRecovery.svelte";
 import CatalogState from "$/routes/catalog/CatalogState.svelte";
 import { entryName } from "$/routes/catalog/listing";
 import { FolderOpen, ScanLine, X } from "@lucide/svelte";
-import { Button, IconButton, LoadingState, Notice, Tabs } from "@trakkin/svelte";
+import { Button, IconButton, LoadingState, MediaArtwork, Notice, Tabs, type ArtworkImage } from "@trakkin/svelte";
 import { SvelteSet } from "svelte/reactivity";
 
 type Props = {
   entry: CatalogEntry;
   sourceId: string;
   sourceName: string;
+  images: ArtworkImage[];
   onclose: () => void;
   onbrowse: () => void;
   onscan: () => Promise<void>;
   scanning?: boolean;
 };
 
-let { entry, sourceId, sourceName, onclose, onbrowse, onscan, scanning = false }: Props = $props();
+let { entry, sourceId, sourceName, images, onclose, onbrowse, onscan, scanning = false }: Props = $props();
 
 const visited = new SvelteSet<string>();
 const request = latestRequest();
@@ -56,6 +57,17 @@ async function refresh() {
   aria-label={`Catalog details for ${title}`}
   class="@container min-h-full min-w-0"
 >
+  {#if images.length}
+    <div class="hidden h-32 overflow-hidden border-b border-border-subtle lg:block">
+      <MediaArtwork
+        alt={`Artwork for ${title}`}
+        class="h-full w-full"
+        frame="bleed"
+        shape="landscape"
+        {images}
+      />
+    </div>
+  {/if}
   <header class="flex items-start justify-between gap-3 px-5 pt-5 pb-4">
     <div class="min-w-0">
       <h2 class="wrap-anywhere text-heading leading-6 font-semibold">{title}</h2>

@@ -1,0 +1,19 @@
+import type { BinaryAssetReferenceResponse } from "$/lib/api/generated/client";
+import type { ArtworkImage } from "@trakkin/svelte";
+
+export function artworkImages(
+  assets: BinaryAssetReferenceResponse[] = [],
+  layout: "poster" | "banner" = "poster",
+): ArtworkImage[] {
+  const roles =
+    layout === "banner"
+      ? ["banner", "backdrop", "background", "landscape", "poster", "cover", "thumbnail", "icon"]
+      : ["poster", "cover", "primary", "thumbnail", "thumb", "icon", "background", "backdrop"];
+  const rank = (kind: string) => {
+    const index = roles.indexOf(kind);
+    return index < 0 ? roles.length : index;
+  };
+  return [...assets]
+    .sort((a, b) => rank(a.kind.name) - rank(b.kind.name))
+    .map((asset) => ({ src: asset.href, fit: asset.kind.name === "icon" ? "contain" : "cover" }));
+}

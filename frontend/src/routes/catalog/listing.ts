@@ -1,6 +1,8 @@
-import type { CatalogEntry } from "$/lib/api/catalog";
+import { catalogArtwork, type CatalogEntry } from "$/lib/api/catalog";
 import type { SourceDirectoryEntry } from "$/lib/api/source-directory";
+import { artworkImages } from "$/lib/presentation/artwork";
 import { connectionSummary, sourceSummary } from "$/lib/presentation/connections";
+import type { ArtworkImage } from "@trakkin/svelte";
 
 export type CatalogRow = {
   id: string;
@@ -8,7 +10,10 @@ export type CatalogRow = {
   label: string;
   typeLabel: string;
   details: string;
-} & ({ type: "connection" | "source" } | { type: "entry"; entry: CatalogEntry; location: string });
+} & (
+  | { type: "connection" | "source" }
+  | { type: "entry"; entry: CatalogEntry; location: string; images: ArtworkImage[] }
+);
 
 function counts(values: string[]) {
   const result = new Map<string, number>();
@@ -65,7 +70,7 @@ export function entryName({ item }: CatalogEntry) {
   return item.title.trim() || item.key;
 }
 
-export function entryRow(entry: CatalogEntry): CatalogRow {
+export function entryRow(entry: CatalogEntry, sourceId: string): CatalogRow {
   const name = entryName(entry);
   return {
     type: "entry",
@@ -76,5 +81,6 @@ export function entryRow(entry: CatalogEntry): CatalogRow {
     typeLabel: entry.hasChildren ? "Collection" : "Item",
     details: entry.item.key,
     location: entry.ancestors.map((part) => part.title).join(" / "),
+    images: artworkImages(catalogArtwork(sourceId, entry.item)),
   };
 }

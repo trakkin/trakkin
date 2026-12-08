@@ -1,44 +1,87 @@
 <script lang="ts">
 import type { CatalogEntry } from "$/lib/api/catalog";
 import type { CatalogRow } from "$/routes/catalog/listing";
+import type { CatalogViewMode } from "$/routes/catalog/preferences";
 import { ChevronRight, File, Folder, FolderOpen, Server } from "@lucide/svelte";
-import { IconButton } from "@trakkin/svelte";
+import { IconButton, MediaArtwork } from "@trakkin/svelte";
 
 type Props = {
   rows: CatalogRow[];
+  view: CatalogViewMode;
   selected: string;
   onopen: (row: CatalogRow, trigger: HTMLButtonElement) => void;
   onbrowse: (entry: CatalogEntry) => void;
 };
 
-let { rows, selected, onopen, onbrowse }: Props = $props();
+let { rows, view, selected, onopen, onbrowse }: Props = $props();
+const grid = $derived(view === "grid");
 const media = $derived(rows[0]?.type === "entry");
+const hasLocations = $derived(rows.some((row) => row.type === "entry" && row.location));
 const listName = $derived(
   media ? "Catalog entries" : rows[0]?.type === "source" ? "Catalog sources" : "Catalog connections",
 );
 </script>
 
-<div class="@container">
-  <div class="overflow-hidden rounded-panel border border-border-subtle bg-surface-panel">
-    <div
-      aria-hidden="true"
-      class="catalog-list-row hidden h-8 items-center border-b border-border-subtle bg-surface-raised text-meta font-medium text-text-muted @xl:grid"
+{#snippet artwork(row: CatalogRow, active: boolean)}
+  <MediaArtwork
+    class={grid
+      ? [
+          "w-full transition duration-200 group-hover/card:-translate-y-0.5 group-hover/card:border-border-strong group-hover/card:shadow-xl motion-reduce:translate-none",
+          active && "border-accent/70 ring-1 ring-accent/35",
+        ]
+      : "size-8 shrink-0"}
+    shape={grid && row.type === "entry" ? "poster" : "square"}
+    frame={grid ? "card" : "thumbnail"}
+    images={row.type === "entry" ? row.images : undefined}
+    children={grid && row.type === "entry" ? caption : undefined}
+  >
+    {#snippet placeholder()}
+      {@const Icon =
+        row.type === "entry" ? (row.entry.hasChildren ? Folder : File) : row.type === "connection" ? Server : Folder}
+      <Icon
+        size={grid ? (row.type === "entry" ? 28 : 36) : 16}
+        strokeWidth={1.5}
+        class="text-text-muted transition-colors group-hover/card:text-text-secondary"
+        aria-hidden="true"
+      />
+    {/snippet}
+  </MediaArtwork>
+  {#snippet caption()}
+    <span
+      class="absolute inset-x-0 bottom-0 p-2.5 text-label font-semibold text-white @max-[7rem]:p-1.5 @max-[7rem]:text-meta"
     >
-      <span class="pl-3">Name</span><span>Type</span><span>{media ? "Provider key" : "Details"}</span>
-    </div>
+      <span class="line-clamp-2 wrap-anywhere">{row.name}</span>
+    </span>
+  {/snippet}
+{/snippet}
+
+<div class="@container">
+  <div class={grid ? undefined : "overflow-hidden rounded-panel border border-border-subtle bg-surface-panel"}>
+    {#if !grid}
+      <div
+        aria-hidden="true"
+        class="catalog-list-row hidden h-8 items-center border-b border-border-subtle bg-surface-raised text-meta font-medium text-text-muted @xl:grid"
+      >
+        <span class="pl-3">Name</span><span>Type</span><span>{media ? "Provider key" : "Details"}</span>
+      </div>
+    {/if}
     <ul
       aria-label={listName}
-      class="divide-y divide-border-subtle"
+      class={[
+        grid
+          ? "grid grid-cols-[repeat(auto-fill,minmax(min(100%,8rem),1fr))] gap-3 @xl:grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] @xl:gap-4"
+          : "divide-y divide-border-subtle",
+      ]}
     >
       {#each rows as row (`${row.type}:${row.id}`)}
         {@const active = row.type === "entry" && selected === row.id}
         {@const action = row.type === "entry" ? `Inspect ${row.name}` : `Open ${row.type} ${row.label}`}
-        {@const Icon =
-          row.type === "entry" ? (row.entry.hasChildren ? Folder : File) : row.type === "connection" ? Server : Folder}
         <li
           class={[
-            "catalog-list-row interactive-row grid min-w-0 items-center",
-            active && "bg-accent/8 shadow-[inset_2px_0_var(--accent)]",
+            "group/card relative min-w-0",
+            grid && "@container",
+            !grid && "catalog-list-row interactive-row grid items-center",
+            !grid && active && "bg-accent/8 shadow-[inset_2px_0_var(--accent)]",
           ]}
         >
           <button
@@ -49,44 +92,60 @@ const listName = $derived(
             data-connection-id={row.type === "connection" ? row.id : undefined}
             data-source-id={row.type === "source" ? row.id : undefined}
             class={[
-              "grid min-w-0 cursor-pointer grid-cols-subgrid items-center py-2 pl-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset",
-              row.type === "entry" && row.entry.hasChildren ? "col-span-2 @xl:col-span-3" : "col-span-full",
+              "min-w-0 cursor-pointer text-left outline-none focus-visible:ring-2 focus-visible:ring-accent",
+              grid
+                ? "flex w-full flex-col rounded-panel focus-visible:ring-offset-2 focus-visible:ring-offset-surface-workspace"
+                : "grid grid-cols-subgrid items-center py-2 pl-3 focus-visible:ring-inset",
+              !grid && (row.type === "entry" && row.entry.hasChildren ? "col-span-2 @xl:col-span-3" : "col-span-full"),
             ]}
             onclick={(event) => onopen(row, event.currentTarget)}
           >
-            <span class="flex min-w-0 items-center gap-2.5">
-              <Icon
-                size={16}
-                strokeWidth={1.5}
-                class="shrink-0 text-text-muted"
-                aria-hidden="true"
-              />
-              <span class="min-w-0">
-                <span class="block truncate text-label font-medium text-text-primary">{row.name}</span>
-                {#if row.type === "entry" && row.location}<span
-                    class="block truncate text-meta text-text-muted"
-                    title={row.location}>{row.location}</span
-                  >{/if}
-                <span class="block truncate text-meta text-text-muted @xl:hidden">{row.details}</span>
+            {#if grid}
+              {@render artwork(row, active)}
+              {#if row.type !== "entry"}<span class="mt-2 block truncate text-label font-semibold">{row.name}</span
+                >{/if}
+              {@const subtitle = row.type === "entry" ? row.location || (hasLocations ? "Top level" : "") : row.details}
+              {#if subtitle}<span
+                  class="mt-1 block shrink-0 truncate text-meta text-text-muted"
+                  title={subtitle}>{subtitle}</span
+                >{/if}
+            {:else}
+              <span class="flex min-w-0 items-center gap-2.5">
+                {@render artwork(row, active)}
+                <span class="min-w-0">
+                  <span class="block truncate text-label font-medium text-text-primary">{row.name}</span>
+                  {#if row.type === "entry" && row.location}<span
+                      class="block truncate text-meta text-text-muted"
+                      title={row.location}>{row.location}</span
+                    >{/if}
+                  <span class="block truncate text-meta text-text-muted @xl:hidden">{row.details}</span>
+                </span>
               </span>
-            </span>
-            <span class="truncate text-meta capitalize text-text-muted @xl:text-label">{row.typeLabel}</span>
-            <span class={["hidden truncate text-meta text-text-muted @xl:block", media && "font-mono"]}
-              >{row.details}</span
-            >
-            {#if !media}<ChevronRight
-                class="mx-auto text-text-muted"
-                size={14}
-                aria-hidden="true"
-              />{/if}
+              <span class="truncate text-meta capitalize text-text-muted @xl:text-label">{row.typeLabel}</span>
+              <span class={["hidden truncate text-meta text-text-muted @xl:block", media && "font-mono"]}
+                >{row.details}</span
+              >
+              {#if !media}<ChevronRight
+                  class="mx-auto text-text-muted"
+                  size={14}
+                  aria-hidden="true"
+                />{/if}
+            {/if}
           </button>
           {#if row.type === "entry" && row.entry.hasChildren}
-            <div class="flex justify-center">
+            <div
+              class={grid
+                ? "absolute top-2 right-2 transition-opacity [@media(hover:hover)]:opacity-0 group-hover/card:opacity-100 focus-within:opacity-100"
+                : "flex justify-center"}
+            >
               <IconButton
                 label={`Browse ${row.name}`}
                 icon={FolderOpen}
                 size="sm"
                 onclick={() => onbrowse(row.entry)}
+                class={grid
+                  ? "bg-black/75 text-white shadow-lg backdrop-blur-sm hover:bg-accent hover:text-accent-contrast"
+                  : undefined}
               />
             </div>
           {/if}

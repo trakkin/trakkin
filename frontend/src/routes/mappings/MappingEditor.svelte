@@ -1,6 +1,7 @@
 <script lang="ts">
 import { getErrorMessage } from "$/lib/api/client";
 import { mappingEditorSource } from "$/lib/api/mappings";
+import { resolve } from "$app/paths";
 import { Upload } from "@lucide/svelte";
 import { MappingEditor, type MappingDraft } from "@trakkin/mapping-editor";
 import { Button } from "@trakkin/svelte";
@@ -67,6 +68,7 @@ async function save(record: string) {
 <MappingEditor
   bind:open
   title={editing ? "Edit mapping" : "New mapping"}
+  base={resolve("/")}
   source={mappingEditorSource}
   draft={uploaded ?? draft}
   multiple={!editing}

@@ -102,7 +102,10 @@ test("picked references drop accidental padding but keep explicitly quoted space
   expect(form?.right.selections[0].reference).toBe("reader://entry/A ");
 });
 
-test("guided editing picks catalog entries, narrows them to positions and checks as it changes", async ({ page }) => {
+test("guided editing picks catalog entries, narrows them to positions and checks as it changes", async ({
+  page,
+  isMobile,
+}) => {
   const show: MappingEntry = {
     reference: "example.tracker://show/1",
     title: "The Expanse",
@@ -148,6 +151,10 @@ test("guided editing picks catalog entries, narrows them to positions and checks
   await page.goto("/mappings");
   await page.getByRole("button", { name: "New mapping", exact: true }).click();
   const editor = page.getByRole("dialog", { name: "New mapping" });
+  if (!isMobile) {
+    await editor.getByRole("button", { name: "Expand" }).click();
+    await expect(editor.getByRole("button", { name: "Collapse" })).toBeVisible();
+  }
   const choose = editor.getByRole("button", { name: "Choose an entry" }).first();
   await pickEntry(choose, "expanse", /The Expanse/);
   await expect(editor.getByText("Shows · Fixture", { exact: true })).toBeVisible();

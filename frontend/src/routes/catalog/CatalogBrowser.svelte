@@ -1,9 +1,10 @@
 <script lang="ts">
-import type { CatalogEntry, CatalogPage } from "$/lib/api/catalog";
+import { catalogArtwork, type CatalogEntry, type CatalogPage } from "$/lib/api/catalog";
 import { ApiRequestError, getErrorMessage } from "$/lib/api/client";
 import { getCatalog } from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
 import type { SourceDirectory } from "$/lib/api/source-directory";
+import { artworkImages } from "$/lib/presentation/artwork";
 import { catalogScan } from "$/routes/catalog/catalog-scan.svelte";
 import CatalogDetails from "$/routes/catalog/CatalogDetails.svelte";
 import CatalogListing from "$/routes/catalog/CatalogListing.svelte";
@@ -13,10 +14,11 @@ import CatalogSearch from "$/routes/catalog/CatalogSearch.svelte";
 import CatalogTrail from "$/routes/catalog/CatalogTrail.svelte";
 import { connectionRows, entryName, entryRow, sourceRows, type CatalogRow } from "$/routes/catalog/listing";
 import { catalogUrl, readCatalogLocation, type CatalogLocation } from "$/routes/catalog/location";
+import { type CatalogViewMode, catalogViewPreference, isCatalogViewMode } from "$/routes/catalog/preferences";
 import { goto } from "$app/navigation";
 import { resolve } from "$app/paths";
 import { page } from "$app/state";
-import { ArrowRight, Database, Layers, ScanLine } from "@lucide/svelte";
+import { ArrowRight, Database, Layers, LayoutGrid, List, ScanLine } from "@lucide/svelte";
 import {
   Button,
   Chip,
@@ -27,9 +29,10 @@ import {
   Notice,
   PageToolbar,
   Pagination,
+  Tabs,
   UnavailableState,
 } from "@trakkin/svelte";
-import { untrack } from "svelte";
+import { onMount, untrack } from "svelte";
 
 type Props = { data: SourceDirectory; onreload: () => Promise<void> };
 
@@ -75,6 +78,7 @@ let loading = $state(false);
 let paging = $state(false);
 let errorMessage = $state("");
 let invalidSearch = $state(false);
+let view = $state<CatalogViewMode>("grid");
 let viewport = $state<HTMLElement>();
 let toolbar = $state<HTMLDivElement>();
 let inspector = $state<HTMLElement>();
@@ -84,11 +88,16 @@ const entries = $derived(currentPage?.entries ?? []);
 const focusedEntry = $derived(
   inspected?.item.key === location.entry ? inspected : entries.find(({ item }) => item.key === location.entry),
 );
-const rows = $derived(source ? entries.map(entryRow) : connection ? sources : connections);
+const rows = $derived(source ? entries.map((entry) => entryRow(entry, sourceId)) : connection ? sources : connections);
 const scan = catalogScan({
   sourceId: () => source?.id,
   reload: () => onreload(),
   report: (message) => (errorMessage = message),
+});
+
+onMount(() => {
+  view = catalogViewPreference.read() ?? "grid";
+  return catalogViewPreference.subscribe((value) => (view = value ?? "grid"));
 });
 
 $effect(() => {
@@ -208,6 +217,7 @@ async function openRow(row: CatalogRow, trigger: HTMLButtonElement) {
 }
 
 $effect(() => {
+  void view;
   if (!entries.length || !location.entry) return;
   const selected = viewport?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
   if (selected) {
@@ -242,9 +252,43 @@ function drillInto(entry: CatalogEntry) {
 function setDepth(length: number) {
   void navigate({ path: location.path.slice(0, length), entry: "" });
 }
+
+function changeView(value: string) {
+  if (!isCatalogViewMode(value)) return;
+  view = value;
+  catalogViewPreference.write(value);
+}
 </script>
 
 <svelte:window onkeydown={escapeDetails} />
+
+{#snippet viewPicker()}
+  <Tabs.Root
+    class="shrink-0"
+    onValueChange={changeView}
+    value={view}
+    variant="segmented"
+  >
+    <Tabs.List aria-label="Catalog view">
+      <Tabs.Trigger
+        aria-label="Grid view"
+        value="grid"
+        ><LayoutGrid
+          aria-hidden="true"
+          size={14}
+        /></Tabs.Trigger
+      >
+      <Tabs.Trigger
+        aria-label="List view"
+        value="list"
+        ><List
+          aria-hidden="true"
+          size={14}
+        /></Tabs.Trigger
+      >
+    </Tabs.List>
+  </Tabs.Root>
+{/snippet}
 
 {#if !connection && data.unavailable.length}
   <details class="page-gutter max-h-48 shrink-0 overflow-y-auto py-2 text-label text-text-secondary">
@@ -312,6 +356,8 @@ function setDepth(length: number) {
           disabled={source.availability !== "available"}
           onscan={scan.start}
         />
+      {:else}
+        {@render viewPicker()}
       {/if}
     </div>
   </PageToolbar>
@@ -354,11 +400,13 @@ function setDepth(length: number) {
             checked={descendants}
             onCheckedChange={(checked) => void navigate({ descendants: checked, entry: "" })}
           />
+          <div class="ml-auto flex">{@render viewPicker()}</div>
         </div>
       {/if}
       {#if !source}
         <CatalogListing
           {rows}
+          {view}
           selected={location.entry}
           onopen={openRow}
           onbrowse={drillInto}
@@ -411,6 +459,7 @@ function setDepth(length: number) {
           {:else}
             <CatalogListing
               {rows}
+              {view}
               selected={location.entry}
               onopen={openRow}
               onbrowse={drillInto}
@@ -442,6 +491,7 @@ function setDepth(length: number) {
             entry={focusedEntry}
             {sourceId}
             sourceName={source.displayName}
+            images={artworkImages(catalogArtwork(sourceId, focusedEntry.item), "banner")}
             onclose={closeDetails}
             onbrowse={() => drillInto(focusedEntry)}
             onscan={scan.start}
