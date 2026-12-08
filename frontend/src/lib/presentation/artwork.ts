@@ -3,8 +3,10 @@ import type { ArtworkImage } from "@trakkin/svelte";
 
 export function artworkImages(
   assets: BinaryAssetReferenceResponse[] = [],
-  layout: "poster" | "banner" = "poster",
+  layout: "poster" | "banner" | "icon" = "poster",
 ): ArtworkImage[] {
+  if (layout === "icon")
+    return assets.filter(({ kind }) => kind.name === "icon").map(({ href }) => ({ src: href, fit: "contain" }));
   const roles =
     layout === "banner"
       ? ["banner", "backdrop", "background", "landscape", "poster", "cover", "thumbnail", "icon"]

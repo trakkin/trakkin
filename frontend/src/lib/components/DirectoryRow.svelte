@@ -1,6 +1,6 @@
 <script lang="ts">
 import { ChevronDown, type IconProps } from "@lucide/svelte";
-import { Chip, IconButton, Spinner, type ChipTone } from "@trakkin/svelte";
+import { Chip, IconButton, MediaArtwork, Spinner, type ArtworkImage, type ChipTone } from "@trakkin/svelte";
 import type { Component, Snippet } from "svelte";
 
 type Props = {
@@ -8,6 +8,7 @@ type Props = {
   title?: string;
   href?: string;
   icon: Component<Omit<IconProps, "icon" | "iconNode">>;
+  images?: ArtworkImage[];
   inline?: boolean;
   leading?: Snippet;
   metadata: Snippet;
@@ -25,6 +26,7 @@ let {
   title = name,
   href,
   icon: Icon,
+  images,
   inline = false,
   leading,
   metadata,
@@ -60,15 +62,20 @@ function toggle() {
       <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div class={["flex min-w-0 items-center gap-2.5", inline ? "flex-1" : "basis-full @xl:flex-1"]}>
           {@render leading?.()}
-          <span
-            aria-hidden="true"
-            class="grid size-9 shrink-0 place-items-center rounded-control border border-border-subtle bg-surface-raised text-text-secondary"
+          <MediaArtwork
+            shape="square"
+            class="size-9 shrink-0"
+            {images}
           >
-            <Icon
-              size={17}
-              strokeWidth={1.7}
-            />
-          </span>
+            {#snippet placeholder()}
+              <Icon
+                aria-hidden="true"
+                class="text-text-secondary"
+                size={17}
+                strokeWidth={1.7}
+              />
+            {/snippet}
+          </MediaArtwork>
           <div class="min-w-0 flex-1">
             <div class="control-group min-w-0 text-label">
               <h3

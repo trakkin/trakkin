@@ -32,7 +32,7 @@ const listName = $derived(
       : "size-8 shrink-0"}
     shape={grid && row.type === "entry" ? "poster" : "square"}
     frame={grid ? "card" : "thumbnail"}
-    images={row.type === "entry" ? row.images : undefined}
+    images={row.images}
     children={grid && row.type === "entry" ? caption : undefined}
   >
     {#snippet placeholder()}

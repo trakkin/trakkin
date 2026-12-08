@@ -18,6 +18,7 @@ import {
 } from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
 import DirectoryRow from "$/lib/components/DirectoryRow.svelte";
+import { artworkImages } from "$/lib/presentation/artwork";
 import { connectionStatuses, connectionSummary } from "$/lib/presentation/connections";
 import { countLabel } from "$/lib/presentation/format";
 import { sessionRequest } from "$/lib/state/session";
@@ -250,6 +251,7 @@ function cancelDiscovery() {
 <DirectoryRow
   name={connection.displayName}
   icon={Server}
+  images={artworkImages(sources[0]?.connectionArtwork, "icon")}
   status={connectionStatuses[connection.status]}
   disclosure={{ expanded, controls: detailsId, toggle: ontoggle }}
 >

@@ -4,6 +4,51 @@ import { connection, connectionId, fallback, json, mockApi, refreshScan, source,
 import { expect, test } from "$tests/support/app";
 import { catalogEntry, catalogPage, rootCatalog } from "$tests/support/catalog";
 
+test("the catalog uses the integration icon only for the connection", async ({ page }) => {
+  const asset = (name: string) => ({
+    key: { namespace: "fixture", value: name },
+    kind: { namespace: "dev.trakkin.artwork", name },
+    href: `/api/v1/artwork/${name}`,
+  });
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/connections")
+      return json(route, [
+        {
+          ...connection,
+          sources: [
+            {
+              ...source,
+              artwork: [asset("poster")],
+              connectionArtwork: [asset("poster"), asset("logo"), asset("icon")],
+            },
+          ],
+        },
+      ]);
+    if (path === `/api/v1/sources/${sourceId}/items`) return json(route, rootCatalog());
+    if (path === "/api/v1/artwork/icon")
+      return route.fulfill({
+        contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><circle r="8" cx="10" cy="10"/></svg>',
+      });
+    return fallback(route);
+  });
+  await page.goto("/integrations/connections");
+  const icon = page.getByRole("listitem", { name: connection.displayName }).locator("img");
+  await expect(icon).toHaveAttribute("src", /artwork\/icon$/);
+  const src = await icon.getAttribute("src");
+  await page.goto("/catalog");
+  const account = page.getByRole("button", { name: /^Open connection/ });
+  const image = account.locator("img");
+  await expect(image).toHaveAttribute("src", src!);
+  await account.click();
+  const library = page.getByRole("button", { name: /^Open source/ });
+  await expect(library.locator("img")).toHaveCount(0);
+  await library.click();
+  const entry = page.getByRole("button", { name: "Inspect Northstar" });
+  await expect(entry).toBeVisible();
+});
+
 test("catalog list navigation preserves the selected row and keyboard focus on the way back", async ({ page }) => {
   const entry = catalogEntry("Northstar", "movie/1");
   const items = `/api/v1/sources/${sourceId}/items`;

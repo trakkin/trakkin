@@ -10,10 +10,8 @@ export type CatalogRow = {
   label: string;
   typeLabel: string;
   details: string;
-} & (
-  | { type: "connection" | "source" }
-  | { type: "entry"; entry: CatalogEntry; location: string; images: ArtworkImage[] }
-);
+  images: ArtworkImage[];
+} & ({ type: "connection" | "source" } | { type: "entry"; entry: CatalogEntry; location: string });
 
 function counts(values: string[]) {
   const result = new Map<string, number>();
@@ -44,6 +42,7 @@ export function connectionRows(sources: SourceDirectoryEntry[]): CatalogRow[] {
         names.get(name.trim().toLowerCase()) === 1
           ? name
           : `${name} (${[details, id].filter(Boolean).join(" \u00b7 ")})`,
+      images: artworkImages(first.source.connectionArtwork, "icon"),
     };
   });
 }
@@ -62,6 +61,7 @@ export function sourceRows(entries: SourceDirectoryEntry[]): CatalogRow[] {
         names.get(name) === 1 ? name : [name, account, duplicate || !account ? id : ""].filter(Boolean).join(" / "),
       typeLabel: source.kind.name,
       details: sourceSummary(source),
+      images: [],
     };
   });
 }
