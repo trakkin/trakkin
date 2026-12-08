@@ -1,27 +1,37 @@
 <script lang="ts">
-import { catalogHref, getCatalogItem } from "$/lib/api/catalog";
+import { catalogArtwork, catalogHref, getCatalogItem } from "$/lib/api/catalog";
 import type { MappingCatalogItem } from "$/lib/api/generated/client";
 import CatalogMetadata from "$/lib/components/catalog/CatalogMetadata.svelte";
+import { artworkImages } from "$/lib/presentation/artwork";
 import { ArrowUpRight, Library } from "@lucide/svelte";
+import { MediaArtwork } from "@trakkin/svelte";
 import { getAbortSignal } from "svelte";
 
 type Props = { items: MappingCatalogItem[]; mode?: "summary" | "links" | "details" };
 let { items, mode = "links" }: Props = $props();
 </script>
 
-{#snippet icon()}
-  <Library
-    size={15}
-    class="shrink-0 text-text-muted"
-    aria-hidden="true"
-  />
+{#snippet artwork(item: MappingCatalogItem)}
+  {#if item.artwork.length}
+    <MediaArtwork
+      frame="thumbnail"
+      class={["shrink-0", mode === "summary" ? "size-4 sm:h-6" : "w-7"]}
+      images={artworkImages(catalogArtwork(item.sourceId, { key: item.itemKey, artwork: item.artwork }))}
+    />
+  {:else}
+    <Library
+      size={15}
+      class="shrink-0 text-text-muted"
+      aria-hidden="true"
+    />
+  {/if}
 {/snippet}
 
 {#if mode === "summary" && items.length}
   {@const item = items[0]}
   <span class="flex min-w-0 items-center gap-2 sm:max-w-[45%]">
     <span class="sr-only">In catalog</span>
-    {@render icon()}
+    {@render artwork(item)}
     <span
       class="truncate text-label leading-4 font-medium"
       title={item.title}>{item.title || item.itemKey}</span
@@ -42,7 +52,7 @@ let { items, mode = "links" }: Props = $props();
             class="group flex items-center gap-2 rounded-control px-2 py-1.5 hover:bg-white/5"
             href={catalogHref(item.connectionId, item.sourceId, item.itemKey)}
           >
-            {@render icon()}
+            {@render artwork(item)}
             <span class="grid min-w-0 gap-0.5">
               <span
                 class="truncate text-label font-medium"
