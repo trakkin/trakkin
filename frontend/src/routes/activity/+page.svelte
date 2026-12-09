@@ -26,6 +26,7 @@ let revision = $state(0);
 let selected = $state<string>();
 const timeline = new PagedResults<ActivityEvent, string>("Activity could not be loaded.");
 const groups = $derived(activityGroups(timeline.items));
+const position = $derived(selected ? timeline.items.findIndex((event) => event.id === selected) : -1);
 const overview = $derived(!range && (filter === "highlights" || filter === "all"));
 
 $effect(() => {
@@ -124,6 +125,9 @@ $effect(() => {
 </PageFrame>
 
 <ActivityDetails
-  event={timeline.items.find((event) => event.id === selected)}
+  event={timeline.items[position]}
+  {position}
+  total={timeline.items.length}
+  onselect={(index) => (selected = timeline.items[index].id)}
   onclose={() => (selected = undefined)}
 />

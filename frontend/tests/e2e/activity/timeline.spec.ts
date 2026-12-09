@@ -105,23 +105,35 @@ test("inspecting observed changes preserves the timeline", async ({ page }) => {
   await expectNoHorizontalOverflow(page);
 });
 
-test("closing the activity drawer returns focus to its event", async ({ page }) => {
-  const event = { ...observed, title: "Another story", kind: "write", status: "review", runId };
+test("the activity drawer navigates visible events and returns focus", async ({ page }) => {
+  const events = [
+    observed,
+    { ...observed, id: "second", title: "Another story", kind: "write", status: "review", runId },
+  ];
   await mockApi(page, async (route) => {
     const { pathname } = new URL(route.request().url());
-    if (pathname === "/api/v1/activity") return json(route, { events: [event] });
-    if (pathname === `/api/v1/activity/${event.id}`) return json(route, { event, evidence: null });
+    if (pathname === "/api/v1/activity") return json(route, { events });
+    const event = events.find((entry) => pathname === `/api/v1/activity/${entry.id}`);
+    if (event) return json(route, { event, evidence: null });
     return fallback(route);
   });
   await page.goto("/activity");
-  await page.getByRole("button", { name: "View activity: Another story" }).click();
+  await page.getByRole("button", { name: "View activity: First light" }).click();
   const drawer = page.getByRole("dialog", { name: "Activity details" });
+  await expect(drawer.getByRole("button", { name: "Previous activity" })).toBeDisabled();
+  await drawer.getByRole("button", { name: "Next activity" }).click();
+  await expect(drawer.getByText("2 / 2")).toBeVisible();
   await expect(drawer.getByRole("heading", { name: "Another story" })).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "Next activity" })).toBeDisabled();
   await expect(drawer.getByRole("link", { name: "Open item in catalog" })).toBeInViewport();
   await expect(drawer.getByRole("link", { name: "Review synchronization run" })).toHaveAttribute(
     "href",
     `/synchronization?run=${runId}`,
   );
+  await page.keyboard.press("ArrowLeft");
+  await expect(drawer.getByText("1 / 2")).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(drawer.getByText("2 / 2")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "View activity: Another story" })).toBeFocused();
 });
