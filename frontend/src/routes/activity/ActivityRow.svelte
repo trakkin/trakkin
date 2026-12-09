@@ -1,10 +1,10 @@
 <script lang="ts">
 import type { Activity } from "$/lib/api/generated/client";
-import { activityIconStyle, activityKindLabel, activityStyle } from "$/lib/presentation/activity";
+import { activityIconStyle, activityImages, activityKindLabel, activityStyle } from "$/lib/presentation/activity";
 import { sentenceLabel } from "$/lib/presentation/format";
 import ActivityConnection from "$/routes/activity/ActivityConnection.svelte";
 import { ChevronRight } from "@lucide/svelte";
-import { Chip } from "@trakkin/svelte";
+import { Chip, MediaArtwork } from "@trakkin/svelte";
 
 type Props = {
   event: Activity;
@@ -15,6 +15,7 @@ type Props = {
 let { event, selected, oninspect }: Props = $props();
 const style = $derived(activityStyle(event));
 const date = $derived(new Date(event.occurredAt));
+const images = $derived(activityImages(event));
 </script>
 
 <li
@@ -49,6 +50,11 @@ const date = $derived(new Date(event.occurredAt));
     class="@container flex min-w-0 cursor-pointer items-center gap-2 rounded-panel border border-border-subtle bg-surface-raised/55 p-2 text-left outline-none hover:border-border-strong hover:bg-surface-selected focus-visible:ring-2 focus-visible:ring-accent data-[selected=true]:border-accent/30 data-[selected=true]:bg-surface-raised sm:gap-3 sm:px-3"
     onclick={oninspect}
   >
+    {#if images.length}<MediaArtwork
+        frame="thumbnail"
+        class="w-8 shrink-0 @sm:w-9"
+        {images}
+      />{/if}
     <div
       class="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 @sm:grid @sm:grid-cols-[minmax(0,1fr)_auto] @sm:gap-x-3"
     >

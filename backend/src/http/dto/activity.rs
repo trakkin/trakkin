@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 
 use serde::Serialize;
+use trakkin_provider_sdk::common::Key;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::{
-    catalog::{Event, FieldValue, ProgressCounter},
+    catalog::{Artwork, Event, FieldValue, ProgressCounter},
     sync::ProposedWrite,
 };
 use crate::{
@@ -27,7 +28,13 @@ pub(crate) struct Activity {
     pub source_name: Option<String>,
     pub connection_id: Option<Uuid>,
     pub connection_name: Option<String>,
+
+    pub connection_icon: Option<Key>,
     pub item_key: Option<String>,
+    #[doc = "Key of the item that supplies the artwork. It can be an ancestor of the affected item."]
+    pub artwork_item_key: Option<String>,
+
+    pub artwork: Vec<Artwork>,
     pub run_id: Option<Uuid>,
     #[doc = "The individual write behind this event, when applicable."]
     pub write_id: Option<Uuid>,
@@ -123,7 +130,10 @@ impl From<activity::Activity> for Activity {
             source_name: source.source_name,
             connection_id: source.connection_id,
             connection_name: source.connection_name,
+            connection_icon: source.connection_icon,
             item_key: source.item_key,
+            artwork_item_key: source.artwork_item_key,
+            artwork: source.artwork.into_iter().map(Into::into).collect(),
             run_id: source.run_id,
             write_id: source.write_id,
             title: source.title,

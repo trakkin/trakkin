@@ -19,7 +19,21 @@ export interface AccountAccess {
   disabled: boolean;
 }
 
+export interface Artwork {
+  key: string;
+  kind: string;
+  namespace: string;
+}
+
+export interface Key {
+  namespace: string;
+  value: string;
+}
+
 export interface Activity {
+  artwork: Artwork[];
+  artworkItemKey?: string | null;
+  connectionIcon?: Key | null;
   connectionId?: string | null;
   connectionName?: string | null;
   id: string;
@@ -446,12 +460,6 @@ export interface Ancestor {
   title: string;
 }
 
-export interface Artwork {
-  key: string;
-  kind: string;
-  namespace: string;
-}
-
 export type AttemptAction = (typeof AttemptAction)[keyof typeof AttemptAction];
 
 export const AttemptAction = {
@@ -470,11 +478,6 @@ export interface AuditEvent {
   resource: string;
   status: number;
   target?: string | null;
-}
-
-export interface Key {
-  namespace: string;
-  value: string;
 }
 
 export interface AuthenticationAccountResponse {

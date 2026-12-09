@@ -2,7 +2,7 @@
 import { catalogHref } from "$/lib/api/catalog";
 import { getErrorMessage } from "$/lib/api/client";
 import { getActivity, type Activity, type ActivityDetail } from "$/lib/api/generated/client";
-import { activityIconStyle, activityKindLabel, activityStyle } from "$/lib/presentation/activity";
+import { activityIconStyle, activityImages, activityKindLabel, activityStyle } from "$/lib/presentation/activity";
 import { formatInstant, sentenceLabel } from "$/lib/presentation/format";
 import { triggerLabel } from "$/lib/presentation/synchronization";
 import { sessionRequest } from "$/lib/state/session";
@@ -11,7 +11,7 @@ import ActivityEvidence from "$/routes/activity/ActivityEvidence.svelte";
 import ActivityMetadata from "$/routes/activity/ActivityMetadata.svelte";
 import { resolve } from "$app/paths";
 import { BookOpen, GitMerge } from "@lucide/svelte";
-import { Button, Chip, Dialog, LoadingState, Notice } from "@trakkin/svelte";
+import { Button, Chip, Dialog, LoadingState, MediaArtwork, Notice } from "@trakkin/svelte";
 
 type Props = {
   event?: Activity;
@@ -85,36 +85,45 @@ $effect(() => {
         <Dialog.Body flush>
           <section
             aria-label="Activity overview"
-            class="grid gap-2 border-b border-border-subtle bg-surface-raised/50 p-(--dialog-padding) text-meta text-text-muted"
+            class="flex items-center gap-4 border-b border-border-subtle bg-surface-raised/50 p-(--dialog-padding)"
           >
-            <div class="control-group flex-wrap">
-              <span class={["grid size-5 place-items-center rounded-full border", activityIconStyle[style.tone]]}
-                ><style.icon
-                  size={12}
-                  aria-hidden="true"
-                /></span
-              >
-              <span class="font-medium text-text-secondary">{activityKindLabel(shown.kind)}</span>
-              {#if shown.status !== "observed"}<Chip
-                  size="inline"
-                  tone={style.tone}
-                  status>{sentenceLabel(shown.status)}</Chip
-                >{/if}
-            </div>
-            <h2 class="text-title leading-tight font-semibold wrap-anywhere text-text-primary">{shown.title}</h2>
-            <ActivityConnection
-              event={shown}
-              detailed
-            />
-            <div class="control-group flex-wrap">
-              <time datetime={day ?? new Date(shown.occurredAt).toISOString()}
-                >{day ?? formatInstant(shown.occurredAt)}</time
-              >
-              {#if evidence?.kind === "run"}
-                <span>&middot; {triggerLabel(evidence.data.trigger)}</span>
-              {:else if evidence?.kind === "event" && evidence.data.progress}<span
-                  >&middot; {sentenceLabel(evidence.data.progress.axis)} {evidence.data.progress.count}</span
-                >{/if}
+            {#if shown.artwork?.length}
+              <MediaArtwork
+                class="w-16 shrink-0 sm:w-20"
+                images={activityImages(shown)}
+                alt={`Artwork for ${shown.title}`}
+              />
+            {/if}
+            <div class="grid min-w-0 gap-2 text-meta text-text-muted">
+              <div class="control-group flex-wrap">
+                <span class={["grid size-5 place-items-center rounded-full border", activityIconStyle[style.tone]]}
+                  ><style.icon
+                    size={12}
+                    aria-hidden="true"
+                  /></span
+                >
+                <span class="font-medium text-text-secondary">{activityKindLabel(shown.kind)}</span>
+                {#if shown.status !== "observed"}<Chip
+                    size="inline"
+                    tone={style.tone}
+                    status>{sentenceLabel(shown.status)}</Chip
+                  >{/if}
+              </div>
+              <h2 class="text-title leading-tight font-semibold wrap-anywhere text-text-primary">{shown.title}</h2>
+              <ActivityConnection
+                event={shown}
+                detailed
+              />
+              <div class="control-group flex-wrap">
+                <time datetime={day ?? new Date(shown.occurredAt).toISOString()}
+                  >{day ?? formatInstant(shown.occurredAt)}</time
+                >
+                {#if evidence?.kind === "run"}
+                  <span>&middot; {triggerLabel(evidence.data.trigger)}</span>
+                {:else if evidence?.kind === "event" && evidence.data.progress}<span
+                    >&middot; {sentenceLabel(evidence.data.progress.axis)} {evidence.data.progress.count}</span
+                  >{/if}
+              </div>
             </div>
           </section>
           <div class="space-y-(--section-gap) p-(--dialog-padding)">

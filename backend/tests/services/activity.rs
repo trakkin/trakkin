@@ -9,7 +9,7 @@ use trakkin::{
     models::{
         auth::OWNER_ID,
         catalog::{
-            ContentAddress, Event, EventKind, Field, FieldValue, Item, ItemValue, Moment,
+            Artwork, ContentAddress, Event, EventKind, Field, FieldValue, Item, ItemValue, Moment,
             ProgressCounter, State,
         },
         sync::{Operation, WriteEffects, WriteOrigin},
@@ -25,16 +25,30 @@ use trakkin::{
 use uuid::Uuid;
 
 #[tokio::test]
-async fn timeline_returns_scoped_event_and_change_evidence() {
+async fn timeline_resolves_the_show_poster_and_returns_scoped_event_and_change_evidence() {
     let (_directory, database) = support::seeded_database().await;
     let pool = database.pool();
     let catalog = CatalogStore::new(pool.clone());
     let activity = ActivityStore::new(pool.clone());
+    sqlx::query("UPDATE connections SET artwork = $1 WHERE id = $2")
+        .bind(serde_json::json!([{
+            "kind": {"namespace": "fixtures", "name": "icon"},
+            "key": {"namespace": "fixtures", "value": "server"}
+        }]))
+        .bind(support::connection_id(support::SOURCE))
+        .execute(&pool)
+        .await
+        .unwrap();
     let target = catalog.target(support::SOURCE).await.unwrap();
     let show = Item {
         key: "show".into(),
         capability_profile: "show".into(),
         title: "Northstar".into(),
+        artwork: vec![Artwork {
+            namespace: "fixtures".into(),
+            key: "poster".into(),
+            kind: "poster".into(),
+        }],
         ..Default::default()
     };
     let episode = Item {
@@ -42,6 +56,11 @@ async fn timeline_returns_scoped_event_and_change_evidence() {
         parent: Some(show.key.clone()),
         capability_profile: "episode".into(),
         title: "First light".into(),
+        artwork: vec![Artwork {
+            namespace: "fixtures".into(),
+            key: "still".into(),
+            kind: "thumbnail".into(),
+        }],
         state: Some(State {
             tracked: true,
             revision: None,
@@ -59,7 +78,7 @@ async fn timeline_returns_scoped_event_and_change_evidence() {
         .put_page(
             &target,
             scan.id,
-            &[show, episode.clone()],
+            &[show.clone(), episode.clone()],
             &[],
             Some(ScanStatus::Complete),
         )
@@ -87,6 +106,9 @@ async fn timeline_returns_scoped_event_and_change_evidence() {
     let event = page.events.first().unwrap();
     assert_eq!(event.source_name.as_deref(), Some("Source"));
     assert_eq!(event.title, "First light");
+    assert_eq!(event.connection_icon.as_ref().unwrap().value, "server");
+    assert_eq!(event.artwork_item_key.as_deref(), Some("show"));
+    assert_eq!(event.artwork, show.artwork);
     let detail = activity.detail(OWNER_ID, event.id).await.unwrap();
     assert!(
         matches!(detail.evidence, Some(ActivityEvidence::Event(ref event)) if event == &finished)
