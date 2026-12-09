@@ -138,7 +138,7 @@ fn publish(directory: &Path, destination: &Path, recipient: &str) -> Result<(), 
         write_archive(directory, &manifest, &bytes, temporary.as_file_mut())?;
     } else {
         let key = recipient
-            .parse::<age::x25519::Recipient>()
+            .parse::<age::pq::Recipient>()
             .map_err(|_| BackupError::Invalid("invalid age recipient"))?;
         let encryptor =
             age::Encryptor::with_recipients(std::iter::once(&key as &dyn age::Recipient))
@@ -240,7 +240,7 @@ pub fn restore(archive_path: &Path, destination: &Path) -> Result<(), BackupErro
         )?;
         let identity = fs::read_to_string(identity)?
             .lines()
-            .find_map(|line| line.trim().parse::<age::x25519::Identity>().ok())
+            .find_map(|line| line.trim().parse::<age::pq::Identity>().ok())
             .ok_or(BackupError::Invalid("missing age identity"))?;
         let decryptor = age::Decryptor::new(input)
             .map_err(|_| BackupError::Invalid("invalid encrypted backup"))?;

@@ -1124,7 +1124,7 @@ async fn encrypted_online_backups_verify_restore_and_prune_only_our_archives() {
     let directory = tempdir().unwrap();
     let output = tempdir().unwrap();
     let address = available_address();
-    let key = age::x25519::Identity::generate();
+    let key = age::pq::Identity::generate();
     let keyfile = output.path().join("identity");
     std::fs::write(&keyfile, key.to_string().expose_secret()).unwrap();
     let host = host_command(directory.path(), &address)

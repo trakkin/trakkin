@@ -122,10 +122,10 @@ onMount(() => {
         {
           key: "BACKUP_RECIPIENT",
           label: "Encryption recipient",
-          placeholder: "age1\u2026",
+          placeholder: "age1pq1\u2026",
           warning: (value) => (value ? undefined : "Unencrypted"),
           description:
-            "Enter the public key from age-keygen. Keep the private key separately for restores. Without encryption, anyone with the archive can read your credentials.",
+            "Enter the public key from age-keygen -pq. Keep the private key separately for restores. Without encryption, anyone with the archive can read your credentials.",
         },
       ]}
     />

@@ -179,10 +179,10 @@ impl Preferences {
                 "Use an absolute backup directory outside the data directory",
             ));
         }
-        if !backup.recipient.is_empty()
-            && backup.recipient.parse::<age::x25519::Recipient>().is_err()
-        {
-            return Err(invalid("Enter an age public recipient starting with age1"));
+        if !backup.recipient.is_empty() && backup.recipient.parse::<age::pq::Recipient>().is_err() {
+            return Err(invalid(
+                "Enter an age public recipient starting with age1pq1",
+            ));
         }
         Ok(Self {
             password_enabled: boolean("PASSWORD_ENABLED")?,
