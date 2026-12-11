@@ -348,6 +348,7 @@ VALUES ('private', $1, 'test', 'info', 'Books', 'Book notice'),
     for path in [
         "connections",
         "notifications",
+        "operations",
         "mappings",
         "providers",
         "logs/stream",

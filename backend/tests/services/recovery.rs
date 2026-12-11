@@ -131,6 +131,20 @@ async fn managed_restore_fences_old_plans_and_preserves_dispatched_attempts() {
         panic!("untrusted executable materialized")
     };
     assert!(reason.to_string().contains("trust"), "{reason}");
+    let status = trakkin::services::operations::OperationsService::new(pool.clone())
+        .libraries(OWNER_ID)
+        .await
+        .unwrap();
+    let destination = status
+        .iter()
+        .find(|row| row.source_id == DESTINATION)
+        .unwrap();
+    assert!(
+        destination.restore_pending
+            && destination.last_complete_at.is_some()
+            && destination.oldest_uncertain_at.is_some()
+    );
+    assert!(destination.oldest_queued_at.is_none());
     let store = SyncStore::new(pool.clone());
     let result = store.run(OWNER_ID, run).await.unwrap();
     assert_eq!(result.run.status, RunStatus::Failed);

@@ -15,6 +15,7 @@ pub struct Application {
     pub auth: std::sync::Arc<services::auth::AuthService>,
     pub instance: services::instance::InstanceService,
     pub notifications: services::notifications::InAppNotifier,
+    pub operations: services::operations::OperationsService,
     pub sync: services::sync::SyncService,
     pub catalog: services::catalog::CatalogService,
     pub discovery: std::sync::Arc<storage::discovery::ConnectionDiscoveryStore>,

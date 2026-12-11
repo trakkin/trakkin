@@ -1053,6 +1053,22 @@ export interface ItemVersion {
   writeId?: string | null;
 }
 
+export interface LibraryOperations {
+  historyError?: string | null;
+  historyPending: boolean;
+  historyThrough?: number | null;
+  lastCompleteAt?: number | null;
+  name: string;
+  nextRetryAt?: number | null;
+  oldestQueuedAt?: number | null;
+  oldestUncertainAt?: number | null;
+  providerGeneration?: number | null;
+  quarantined: boolean;
+  rateLimitedUntil?: number | null;
+  restorePending: boolean;
+  sourceId: string;
+}
+
 export type Side = (typeof Side)[keyof typeof Side];
 
 export const Side = {
@@ -1282,6 +1298,11 @@ export interface OidcClient {
 
 export interface OpenApiDocumentResponse {
   [key: string]: unknown;
+}
+
+export interface Operations {
+  libraries: LibraryOperations[];
+  mappingRevision: string;
 }
 
 export interface OrderMappingSources {
@@ -3123,6 +3144,17 @@ export const getGetOpenapiUrl = () => {
 
 export const getOpenapi = async (options?: Parameters<typeof generatedFetch>[1]): Promise<OpenApiDocumentResponse> => {
   return generatedFetch<OpenApiDocumentResponse>(getGetOpenapiUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetOperationsUrl = () => {
+  return `/api/v1/operations`;
+};
+
+export const getOperations = async (options?: Parameters<typeof generatedFetch>[1]): Promise<Operations> => {
+  return generatedFetch<Operations>(getGetOperationsUrl(), {
     ...options,
     method: "GET",
   });

@@ -845,6 +845,10 @@ async fn native_http_actions_have_local_request_ids_and_downloadable_private_val
     ] {
         assert!(!exported.contains(private));
     }
+    let (code, operations) = request(&address, "GET", "/api/v1/operations", None).await;
+    assert_eq!(code, 200);
+    assert_eq!(operations["libraries"], json!([]));
+    assert!(operations["mappingRevision"].is_string());
     stop_host(restarted).await;
 }
 
