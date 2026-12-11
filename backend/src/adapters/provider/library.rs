@@ -151,6 +151,15 @@ impl From<SessionAdmissionError> for Error {
     }
 }
 
+impl Error {
+    pub fn retry_after(&self) -> Option<std::time::Duration> {
+        match self {
+            Self::Call(wire::ClientError::Provider(failure)) => failure.retry.delay(),
+            _ => None,
+        }
+    }
+}
+
 impl ProcessGateway {
     pub fn new(sessions: ProcessSessionRegistry<AdapterProcess>) -> Self {
         Self(sessions)

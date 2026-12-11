@@ -1,19 +1,23 @@
 mod watches;
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use futures_util::StreamExt;
 use trakkin_provider_sdk::library::MAXIMUM_PAGE_SIZE;
 use uuid::Uuid;
 
 use crate::{
-    adapters::provider::library::{Callback, ChangeSignal, Gateway, ItemResult, SourceTarget},
+    adapters::provider::library::{
+        Callback, ChangeSignal, Gateway, ItemPage, ItemResult, SourceTarget,
+    },
     error::{ApplicationError, ApplicationErrorCode},
     models::catalog::Profile,
     storage::catalog::{CatalogStore, Scan, ScanStatus},
 };
 
 const MAXIMUM_PAGES: usize = 10_000;
+const MAXIMUM_WAITS: usize = 3;
+const MAXIMUM_WAIT: Duration = Duration::from_secs(120);
 
 // Providers may need a request for each of these, so batches stay small.
 const BATCH_SIZE: u32 = 70;
@@ -52,11 +56,7 @@ impl CatalogService {
         let mut cursor = None;
         let mut keys = BTreeSet::new();
         for _ in 0..MAXIMUM_PAGES {
-            let page = self
-                .gateway
-                .list_items(&target, cursor, MAXIMUM_PAGE_SIZE)
-                .await
-                .map_err(provider_error)?;
+            let page = self.list_page(&target, cursor).await?;
             let status = match (page.complete, &page.cursor) {
                 (true, None) => Some(ScanStatus::Complete),
                 (false, None) => Some(ScanStatus::Partial),
@@ -130,6 +130,33 @@ impl CatalogService {
             ApplicationErrorCode::InvalidProviderData,
             "catalog exceeded the scan page limit",
         ))
+    }
+
+    async fn list_page(
+        &self,
+        target: &SourceTarget,
+        cursor: Option<String>,
+    ) -> Result<ItemPage, ApplicationError> {
+        let mut waits = 0;
+        loop {
+            let error = match self
+                .gateway
+                .list_items(target, cursor.clone(), MAXIMUM_PAGE_SIZE)
+                .await
+            {
+                Ok(page) => return Ok(page),
+                Err(error) => error,
+            };
+            let Some(delay) = error
+                .retry_after()
+                .filter(|delay| waits < MAXIMUM_WAITS && *delay <= MAXIMUM_WAIT)
+            else {
+                return Err(provider_error(error));
+            };
+            waits += 1;
+            tracing::debug!(source = %target.id, ?delay, "library scan is waiting for the provider");
+            tokio::time::sleep(delay).await;
+        }
     }
 
     async fn confirm_unseen(

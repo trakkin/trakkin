@@ -15,6 +15,7 @@ mod wire_replies;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use trakkin::{
@@ -47,6 +48,7 @@ use trakkin::{
     },
 };
 use trakkin_fixtures::git::GitServer;
+use trakkin_provider_sdk::library::{ClientError, Failure, FailureKind};
 use uuid::Uuid;
 
 const SOURCE: Uuid = support::SOURCE;
@@ -60,6 +62,7 @@ struct Fixture {
     second_progress: Mutex<BTreeMap<String, u32>>,
     received_batches: Mutex<Vec<Vec<String>>>,
     reads: Mutex<Vec<Vec<String>>>,
+    rate_limit: Mutex<Option<Duration>>,
     scan_gap: Mutex<bool>,
     omit: Mutex<bool>,
     partial: Mutex<bool>,
@@ -99,6 +102,10 @@ impl Gateway for Fixture {
         _: Option<String>,
         _: u32,
     ) -> Result<ItemPage, Error> {
+        if let Some(delay) = self.rate_limit.lock().unwrap().take() {
+            let failure = Failure::new(FailureKind::RateLimited, "Fixture is rate limited");
+            return Err(ClientError::from(failure.with_retry_after(delay)).into());
+        }
         let progress = self.progress_for(target.id).lock().unwrap();
         let gap = target.id == DESTINATION && *self.scan_gap.lock().unwrap();
         let items = ["10", "20", "30", "40"]
@@ -1065,6 +1072,21 @@ async fn duplicate_scan_keys_rollback_the_whole_page() {
     let status = store.latest(OWNER_ID, DESTINATION).await.unwrap().unwrap();
     assert_eq!(status.item_count, 0);
     assert!(status.last_complete_at.is_some());
+}
+
+#[tokio::test]
+async fn a_scan_waits_out_a_rate_limit_but_not_an_unreasonable_one() {
+    let harness = Harness::start().await;
+    let store = &harness.service.catalog.store;
+    for (delay, status) in [
+        (Duration::from_millis(10), ScanStatus::Complete),
+        (Duration::from_secs(3600), ScanStatus::Failed),
+    ] {
+        *harness.gateway.rate_limit.lock().unwrap() = Some(delay);
+        harness.scan().await;
+        let scan = store.latest(OWNER_ID, SOURCE).await.unwrap().unwrap();
+        assert_eq!(scan.status, status);
+    }
 }
 
 #[tokio::test]
