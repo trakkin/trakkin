@@ -7,7 +7,7 @@ import { countLabel } from "$/lib/presentation/format";
 import { dateBounds } from "$/lib/utils/date-range";
 import ActivityDetails from "$/routes/activity/ActivityDetails.svelte";
 import ActivityRow from "$/routes/activity/ActivityRow.svelte";
-import { Activity, CalendarDays, SearchX } from "@lucide/svelte";
+import { Activity, CalendarDays, ChevronDown, SearchX } from "@lucide/svelte";
 import {
   Button,
   type DateRange,
@@ -24,9 +24,15 @@ let filter = $state<TimelineFilter>("highlights");
 let range = $state.raw<DateRange>();
 let revision = $state(0);
 let selected = $state<string>();
+let collapsed = $state<string[]>([]);
 const timeline = new PagedResults<ActivityEvent, string>("Activity could not be loaded.");
 const groups = $derived(activityGroups(timeline.items));
-const position = $derived(selected ? timeline.items.findIndex((event) => event.id === selected) : -1);
+const visible = $derived(
+  collapsed.length
+    ? groups.filter((group) => !collapsed.includes(group.key)).flatMap((group) => group.events)
+    : timeline.items,
+);
+const position = $derived(selected ? visible.findIndex((event) => event.id === selected) : -1);
 const overview = $derived(!range && (filter === "highlights" || filter === "all"));
 
 $effect(() => {
@@ -34,6 +40,7 @@ $effect(() => {
   const bounds = range && dateBounds(range);
   void revision;
   selected = undefined;
+  collapsed = [];
   timeline.start(async (cursor, signal) => {
     const { events, nextCursor } = await listActivity({ filter: current, cursor, ...bounds }, { signal });
     return { items: events, nextCursor };
@@ -59,24 +66,43 @@ $effect(() => {
   </PageToolbar>
 
   <div class="page-gutter min-h-0 flex-1 space-y-5 overflow-y-auto py-4 sm:py-5">
-    {#each groups as group (group.key)}
+    {#each groups as group, index (group.key)}
+      {@const expanded = !collapsed.includes(group.key)}
       <section aria-label={`${group.title}, ${group.date}`}>
-        <h2 class="flex items-center gap-2 text-meta text-text-muted">
-          <span class="grid size-5 place-items-center rounded-control border border-accent/15 bg-accent/5 text-accent"
-            ><CalendarDays
-              size={12}
-              aria-hidden="true"
-            /></span
+        <h2>
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-controls={`activity-day-${index}`}
+            class="group flex w-full cursor-pointer items-center gap-2 rounded-control text-meta text-text-muted outline-none hover:text-text-secondary focus-visible:ring-2 focus-visible:ring-accent"
+            onclick={() =>
+              (collapsed = expanded ? [...collapsed, group.key] : collapsed.filter((key) => key !== group.key))}
           >
-          <span class="text-label font-semibold text-text-primary">{group.title}</span>
-          <span>{group.date}</span>
-          <span
-            class="h-px flex-1 bg-border-subtle"
-            aria-hidden="true"
-          ></span>
-          <span class="tabular-nums">{countLabel(group.events.length, "event")}</span>
+            <span class="grid size-5 place-items-center rounded-control border border-accent/15 bg-accent/5 text-accent"
+              ><CalendarDays
+                size={12}
+                aria-hidden="true"
+              /></span
+            >
+            <span class="text-label font-semibold text-text-primary">{group.title}</span>
+            <span>{group.date}</span>
+            <span
+              class="h-px flex-1 bg-border-subtle"
+              aria-hidden="true"
+            ></span>
+            <span class="tabular-nums">{countLabel(group.events.length, "event")}</span>
+            <ChevronDown
+              size={14}
+              class="transition-transform group-aria-[expanded=false]:-rotate-90"
+              aria-hidden="true"
+            />
+          </button>
         </h2>
-        <ol class="mt-2.5 space-y-2">
+        <ol
+          id={`activity-day-${index}`}
+          hidden={!expanded}
+          class="mt-2.5 space-y-2"
+        >
           {#each group.events as event (event.id)}
             <ActivityRow
               {event}
@@ -125,9 +151,9 @@ $effect(() => {
 </PageFrame>
 
 <ActivityDetails
-  event={timeline.items[position]}
+  event={visible[position]}
   {position}
-  total={timeline.items.length}
-  onselect={(index) => (selected = timeline.items[index].id)}
+  total={visible.length}
+  onselect={(index) => (selected = visible[index].id)}
   onclose={() => (selected = undefined)}
 />

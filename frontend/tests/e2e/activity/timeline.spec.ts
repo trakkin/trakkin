@@ -53,7 +53,7 @@ const detail: ActivityDetail = {
   },
 };
 
-test("inspecting observed changes preserves the timeline", async ({ page }) => {
+test("expanding a day and inspecting observed changes preserves the timeline", async ({ page }) => {
   const poster = `/api/v1/sources/${sourceId}/items/${utf8Hex("show")}/artwork/${utf8Hex(artworkNamespace)}/${utf8Hex("poster/42")}`;
   const connectionIcon = { namespace: "example", value: "library" };
   const icon = `/api/v1/sources/${sourceId}/artwork/connection/${utf8Hex(connectionIcon.namespace)}/${utf8Hex(connectionIcon.value)}`;
@@ -82,6 +82,9 @@ test("inspecting observed changes preserves the timeline", async ({ page }) => {
   const dateHeading = page.getByRole("heading", { level: 2 });
   await expect(dateHeading).toBeVisible();
   await expect(dateHeading).toContainText("2 events");
+  await dateHeading.getByRole("button").click();
+  await expect(row).toBeHidden();
+  await dateHeading.getByRole("button").click();
   await expect(row).toContainText("Primary connection");
   await expect(row).toContainText("Library change");
   await expect(row.locator('img[src*="/items/"]')).toHaveAttribute("src", new RegExp(poster));
