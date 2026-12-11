@@ -90,13 +90,15 @@ async function closeComposer() {
   document.getElementById("connections-composer-toggle")?.focus();
 }
 
-function created(connection: Connection) {
+function created(connection: Connection, reveal: boolean) {
   revision += 1;
   entries = [...entries.filter((entry) => entry.id !== connection.id), { ...connection, sources: [] }];
-  expandedId = connection.id;
-  search = "";
-  statusFilter = "all";
-  closeComposer();
+  if (reveal) {
+    expandedId = connection.id;
+    search = "";
+    statusFilter = "all";
+    closeComposer();
+  }
 }
 
 function updateEntry(id: string, update: (entry: ConnectionDirectoryEntry) => ConnectionDirectoryEntry) {

@@ -19,7 +19,7 @@ import { Button, EmptyState, Field, IconButton, LoadingState, Notice, Select, Te
 import { onDestroy, tick, untrack } from "svelte";
 type Props = {
   open: boolean;
-  oncreated: (connection: Connection) => void;
+  oncreated: (connection: Connection, reveal: boolean) => void;
   onclose: () => void;
   selectedProvider?: string;
 };
@@ -53,10 +53,14 @@ $effect(() => {
     else release.close();
   });
 });
+let session = 0;
 $effect(() => {
-  if (open)
+  const visible = open;
+  const current = ++session;
+  busy = false;
+  if (visible)
     void tick().then(() => {
-      if (open && !signal.aborted) document.getElementById("connection-name")?.focus();
+      if (open && session === current && !signal.aborted) document.getElementById("connection-name")?.focus();
     });
 });
 onDestroy(() => controller.abort());
@@ -99,33 +103,39 @@ async function submit(event: SubmitEvent) {
   if (busy || loadingProviders || providerError || !name.trim() || !providerId) return;
   busy = true;
   error = "";
+  const submittedSession = session;
+  const submittedName = name.trim();
+  const submittedProvider = providerId;
   try {
     if (installation) {
       const reviewed = release.inspection;
       const mutate = release.reviewedMutation();
-      if (!reviewed || !mutate || release.providerId !== providerId)
+      if (!reviewed || !mutate || release.providerId !== submittedProvider)
         throw new Error("Review a compatible release before continuing.");
-      const current = (await listProviders({ signal })).find((provider) => provider.providerId === providerId);
-      if (signal.aborted || reviewed !== release.inspection) return;
+      const current = (await listProviders({ signal })).find((provider) => provider.providerId === submittedProvider);
+      if (!open || session !== submittedSession || signal.aborted || reviewed !== release.inspection) return;
       if (current && current.indexDigest !== reviewed.indexDigest)
         throw new Error("A different release has been installed. Reopen the connection form.");
       const added = current ?? (await mutate(signal));
-      if (!added || signal.aborted) return;
+      if (!added || !open || signal.aborted || session !== submittedSession) return;
       installed = [...installed, added];
       providers = providerChoices(installed, repositories);
     }
     const connection = await createConnection(
-      { providerId, displayName: name.trim(), settings: [], secrets: [] },
+      { providerId: submittedProvider, displayName: submittedName, settings: [], secrets: [] },
       { signal },
     );
     if (!signal.aborted) {
-      oncreated(connection);
-      name = "";
+      const owns =
+        open && session === submittedSession && name.trim() === submittedName && providerId === submittedProvider;
+      oncreated(connection, owns);
+      if (owns) name = "";
     }
   } catch (cause) {
-    if (!signal.aborted) error = getErrorMessage(cause, "The connection could not be created");
+    if (!signal.aborted && session === submittedSession)
+      error = getErrorMessage(cause, "The connection could not be created");
   } finally {
-    if (!signal.aborted) busy = false;
+    if (session === submittedSession) busy = false;
   }
 }
 </script>

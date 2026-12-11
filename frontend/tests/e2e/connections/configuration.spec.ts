@@ -33,7 +33,7 @@ test("shows connections without per-library reads or preloading provider choices
   expect(requests).toEqual(["/api/v1/connections"]);
 });
 
-test("creates and edits active provider connections", async ({ page }) => {
+test("creates and edits active provider connections without stale command state", async ({ page }) => {
   const archiveConnectionId = "22222222-2222-2222-2222-333333333333";
   const archiveConnection = { ...connection, id: archiveConnectionId, displayName: "Archive fixture" };
   let createdDisplayName = "";
@@ -49,6 +49,11 @@ test("creates and edits active provider connections", async ({ page }) => {
   let releaseDeletion: () => void = () => {};
   const deletionGate = new Promise<void>((resolve) => {
     releaseDeletion = resolve;
+  });
+  let archiveCreateRequested = false;
+  let releaseArchiveCreate: () => void = () => {};
+  const archiveCreateGate = new Promise<void>((resolve) => {
+    releaseArchiveCreate = resolve;
   });
   await mockApi(page, async (route) => {
     const url = new URL(route.request().url());
@@ -81,7 +86,11 @@ test("creates and edits active provider connections", async ({ page }) => {
     }
     if (url.pathname === "/api/v1/connections" && method === "POST") {
       const body = route.request().postDataJSON() as { displayName: string; providerId: string };
-      if (body.displayName === archiveConnection.displayName) return json(route, archiveConnection, 201);
+      if (body.displayName === archiveConnection.displayName) {
+        archiveCreateRequested = true;
+        await archiveCreateGate;
+        return json(route, archiveConnection, 201);
+      }
       createdDisplayName = body.displayName;
       createdProviderId = body.providerId;
       return json(
@@ -150,7 +159,24 @@ test("creates and edits active provider connections", async ({ page }) => {
   await page.getByRole("button", { name: "New connection" }).click();
   await page.getByLabel("Connection name").fill(archiveConnection.displayName);
   await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.getByRole("button", { name: "Collapse Archive fixture" }).first()).toBeVisible();
+  await expect.poll(() => archiveCreateRequested).toBe(true);
+  await page.getByRole("button", { name: "Close new connection" }).click();
+  await page.getByRole("button", { name: "New connection" }).click();
+  const currentComposerDraft = page.getByLabel("Connection name");
+  await currentComposerDraft.fill("Current connection draft");
+  await expect(page.getByRole("button", { name: "Continue" })).toBeEnabled();
+  const archiveCreateResponse = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/api/v1/connections" && response.request().method() === "POST",
+  );
+  releaseArchiveCreate();
+  await archiveCreateResponse;
+  await page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+  );
+  await expect(page.getByRole("button", { name: "Expand Archive fixture" }).first()).toBeVisible();
+  await expect(currentComposerDraft).toHaveValue("Current connection draft");
+  await expect(page.getByRole("button", { name: "Continue" })).toBeEnabled();
+  await page.getByRole("button", { name: "Close" }).click();
 
   await page.getByRole("button", { name: "Rename Fixture account" }).click();
   const renameDrawer = page.getByRole("dialog", { name: "Rename connection" });
@@ -489,11 +515,15 @@ for (const administrator of [true, false]) {
   });
 }
 
-test("saving protects stored secrets and restores scanning", async ({ page }) => {
+test("saving preserves newer drafts, protects stored secrets, and restores scanning", async ({ page }) => {
   let revision = "v2";
   let ready = true;
   let rediscovered = false;
   let scans = 0;
+  let releaseSave: () => void = () => {};
+  const saveGate = new Promise<void>((resolve) => {
+    releaseSave = resolve;
+  });
   let reconfiguration:
     | {
         settings: Array<{ key: string; value: { kind: string; value: string } }>;
@@ -514,6 +544,7 @@ test("saving protects stored secrets and restores scanning", async ({ page }) =>
       reconfiguration = route.request().postDataJSON() as typeof reconfiguration;
       revision = reconfiguration?.settings[0]?.value.value ?? revision;
       ready = false;
+      await saveGate;
       return json(route, { ...connection, status: "pending" });
     }
     if (url.pathname === `/api/v1/connections/${connectionId}/discovery` && method === "POST") {
@@ -549,6 +580,16 @@ test("saving protects stored secrets and restores scanning", async ({ page }) =>
       value: { kind: "text", value: "v1" },
     });
   expect(reconfiguration?.secretPatches).toEqual([{ key: "api_token", value: utf8Hex("replacement-secret") }]);
+  await page.getByLabel("Catalog revision").click();
+  await page.getByRole("option", { name: "Revision v2", exact: true }).click();
+  await page.getByLabel("API token").fill("newer-secret");
+  releaseSave();
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+  await expect(page.getByLabel("Catalog revision")).toHaveText("Revision v2");
+  await expect(page.getByLabel("API token")).toHaveValue("newer-secret");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => reconfiguration?.settings[0]?.value.value).toBe("v2");
+  expect(reconfiguration?.secretPatches).toEqual([{ key: "api_token", value: utf8Hex("newer-secret") }]);
   await expect(page.getByLabel("API token")).toHaveValue("");
   await expect.poll(() => rediscovered).toBe(true);
   await page.getByRole("tab", { name: /Libraries/ }).click();
@@ -556,6 +597,77 @@ test("saving protects stored secrets and restores scanning", async ({ page }) =>
   await expect.poll(() => scans).toBe(1);
   await expect(page.getByText("Selection saved. Scanned 1 library.", { exact: true })).toBeVisible();
   await expectNoHorizontalOverflow(page);
+});
+
+test("configuration success preserves a completed rename and a newer draft", async ({ page }) => {
+  let saving = false;
+  let releaseSave: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    releaseSave = resolve;
+  });
+  let saved: { secretPatches: unknown[] } | undefined;
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/connections") return json(route, [{ ...connection, sources: [] }]);
+    if (path.endsWith("/sources")) return json(route, []);
+    if (path.endsWith("/inspection")) return json(route, configurationInspection("v1"));
+    if (path === `/api/v1/connections/${connectionId}` && route.request().method() === "PATCH") {
+      return json(route, { ...connection, displayName: "Newer name" });
+    }
+    if (path.endsWith("/configuration")) {
+      saved = route.request().postDataJSON();
+      saving = true;
+      await gate;
+      return json(route, { ...connection, status: "unavailable" });
+    }
+    if (path === `/api/v1/connections/${connectionId}/discovery` && route.request().method() === "POST")
+      return json(route, discovery("failed", true), 202);
+    return fallback(route);
+  });
+  await page.goto("/integrations/connections");
+  await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => saving).toBe(true);
+  expect(saved?.secretPatches).toEqual([]);
+  await page.getByLabel("API token").fill("Newer replacement");
+  await page.getByRole("button", { name: "Rename Fixture account" }).click();
+  await page.getByRole("dialog", { name: "Rename connection" }).getByLabel("Name").fill("Newer name");
+  await page.getByRole("button", { name: "Save connection name" }).click();
+  await expect(page.getByText("Newer name", { exact: true })).toBeVisible();
+  releaseSave();
+  await expect(page.getByText("Unavailable", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+  await expect(page.getByLabel("API token")).toHaveValue("Newer replacement");
+  await expect(page.getByText("Newer name", { exact: true })).toBeVisible();
+});
+
+test("creation success preserves edits made in the same open form", async ({ page }) => {
+  let requested = false;
+  let releaseCreate: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    releaseCreate = resolve;
+  });
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/connections" && route.request().method() === "GET") return json(route, []);
+    if (path === "/api/v1/connections" && route.request().method() === "POST") {
+      requested = true;
+      await gate;
+      return json(route, connection, 201);
+    }
+    if (path.endsWith("/sources")) return json(route, []);
+    return fallback(route);
+  });
+  await page.goto("/integrations/connections");
+  await page.getByRole("button", { name: "New connection", exact: true }).first().click();
+  await page.getByLabel("Connection name").fill("Fixture account");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect.poll(() => requested).toBe(true);
+  await page.getByLabel("Connection name").fill("Next connection draft");
+  releaseCreate();
+  await expect(page.getByRole("button", { name: "Expand Fixture account" }).first()).toBeVisible();
+  await expect(page.getByLabel("Connection name")).toHaveValue("Next connection draft");
+  await expect(page.getByRole("button", { name: "Continue" })).toBeEnabled();
 });
 
 test("connection status and search survive the shared heading refresh without losing a creation draft", async ({

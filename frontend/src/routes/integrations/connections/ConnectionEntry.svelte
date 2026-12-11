@@ -67,6 +67,7 @@ let error = $state("");
 let settingsError = $state("");
 const settingsRequest = latestRequest();
 let callbackUrl = $state("");
+let configurationRevision = 0;
 const controller = new AbortController();
 const connectionSignal = AbortSignal.any([controller.signal, sessionRequest().signal]);
 $effect(() => {
@@ -133,7 +134,7 @@ function report(cause: unknown) {
   if (!connectionSignal.aborted) error = getErrorMessage(cause, "The connection operation failed");
 }
 
-async function refreshInspection() {
+async function refreshInspection(revision = configurationRevision) {
   const signal = settingsRequest.start(connectionSignal);
   if (signal.aborted) return;
   loading = true;
@@ -142,7 +143,7 @@ async function refreshInspection() {
     const next = await inspectConnection(connection.id, { signal });
     if (signal.aborted) return;
     inspection = next;
-    configuration = inspectionDrafts(next);
+    if (revision === configurationRevision) configuration = inspectionDrafts(next);
     if (!next.authenticationMethods.some((method) => method.key === methodKey)) {
       methodKey = next.authenticationMethods[0]?.key ?? "";
     }
@@ -156,16 +157,18 @@ async function refreshInspection() {
 
 async function load() {
   if (inspection || loading) return;
-  void refreshInspection();
+  const revision = configurationRevision;
+  void refreshInspection(revision);
   try {
     const pending = await getSourceDiscovery(connection.id, { signal: connectionSignal });
-    if (!connectionSignal.aborted && pending && !pending.terminal) void discover(pending);
+    if (!connectionSignal.aborted && pending && !pending.terminal) void discover(revision, pending);
   } catch (cause) {
     report(cause);
   }
 }
 
 function updateConfiguration(key: string, value: string) {
+  configurationRevision += 1;
   configuration = { ...configuration, [key]: value };
   configurationMissing = configurationMissing.filter((candidate) => candidate !== key);
 }
@@ -183,13 +186,14 @@ async function saveConfiguration() {
   try {
     const input = configurationInputs();
     if (!input) return;
+    const revision = configurationRevision;
     saving = true;
     const updated = await reconfigureConnection(connection.id, input, { signal: connectionSignal });
     if (connectionSignal.aborted) return;
     auth.reset();
     onconfigured(updated);
-    const next = await refreshInspection();
-    if (next && !setupPending && next.fieldProblems.length === 0) await discover();
+    const next = await refreshInspection(revision);
+    if (next && !setupPending && next.fieldProblems.length === 0) await discover(revision);
   } catch (cause) {
     report(cause);
   } finally {
@@ -204,6 +208,7 @@ function startAuthentication() {
     if (!inspection.fields.length) return true;
     const input = configurationInputs();
     if (!input) return false;
+    const revision = configurationRevision;
     const updated = await reconfigureConnection(connection.id, input, { signal: connectionSignal });
     if (connectionSignal.aborted) return false;
     onconfigured(updated);
@@ -213,16 +218,18 @@ function startAuthentication() {
         ...new Set([...inspection.configuredSecretKeys, ...input.secretPatches.map((patch) => patch.key)]),
       ],
     };
-    configuration = Object.fromEntries(
-      Object.entries(configuration).filter(
-        ([key]) => !inspection?.fields.some((field) => field.key === key && field.secret),
-      ),
-    );
+    if (revision === configurationRevision) {
+      configuration = Object.fromEntries(
+        Object.entries(configuration).filter(
+          ([key]) => !inspection?.fields.some((field) => field.key === key && field.secret),
+        ),
+      );
+    }
     return true;
   });
 }
 
-async function discover(current?: ConnectionDiscovery) {
+async function discover(revision = configurationRevision, current?: ConnectionDiscovery) {
   if (discovery) return;
   discovery = {};
   error = "";
@@ -239,7 +246,7 @@ async function discover(current?: ConnectionDiscovery) {
   } finally {
     if (!connectionSignal.aborted) discovery = undefined;
   }
-  await refreshInspection();
+  await refreshInspection(revision);
 }
 
 function cancelDiscovery() {

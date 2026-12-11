@@ -19,9 +19,11 @@ export function authenticationSession({ connectionId, signal, saving, onMessage,
   let busy = $state(false);
   let cancelling = $state(false);
   let cancelAfterRequest = $state<string>();
+  let revision = 0;
   const polling = authenticationPolling(signal, () => void advance(true));
 
   function resetDrafts() {
+    revision += 1;
     drafts = {};
     missing = [];
   }
@@ -34,6 +36,7 @@ export function authenticationSession({ connectionId, signal, saving, onMessage,
   }
 
   function update(key: string, value: string) {
+    revision += 1;
     drafts = { ...drafts, [key]: value };
     missing = missing.filter((candidate) => candidate !== key);
   }
@@ -44,9 +47,9 @@ export function authenticationSession({ connectionId, signal, saving, onMessage,
     return result.value;
   }
 
-  async function receive(next: AuthenticationStep) {
+  async function receive(next: AuthenticationStep, submitted: number) {
     if (signal.aborted) return;
-    resetDrafts();
+    if (submitted === revision) resetDrafts();
     step = next;
     polling.schedule(next);
     if (next.status === "completed") await onComplete();
@@ -82,9 +85,10 @@ export function authenticationSession({ connectionId, signal, saving, onMessage,
     busy = true;
     try {
       const values = inputs(fields);
+      const submitted = revision;
       if (!values || !(await configure()) || signal.aborted) return;
       const next = await startAuthentication(connectionId, { method, values }, { signal });
-      await receive(next);
+      await receive(next, submitted);
     } catch (cause) {
       failed(cause);
     } finally {
@@ -105,8 +109,9 @@ export function authenticationSession({ connectionId, signal, saving, onMessage,
       const values = automatic ? [] : inputs(current.prompt?.fields ?? []);
       if (!values) return;
       polling.clear();
+      const submitted = revision;
       const next = await continueAuthentication(connectionId, current.id, { values }, { signal });
-      await receive(mergePrompt(current, next));
+      await receive(mergePrompt(current, next), submitted);
     } catch (cause) {
       failed(cause, current);
     } finally {
