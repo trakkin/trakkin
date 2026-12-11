@@ -155,6 +155,46 @@ test("mapping sources contain local mappings and user-managed Git repositories",
   expect(stateReads).toBe(0);
 });
 
+test("source filters preserve priority and prevent partial reorders", async ({ page }) => {
+  const mirror: MappingSource = {
+    ...localMappingSource,
+    id: "mirror",
+    priority: 1,
+    displayName: "Community",
+    kind: "git",
+    url: "https://example.org/collection.git",
+    branch: "weekly",
+    lastError: "Update unavailable",
+  };
+  const paused = { ...mirror, id: "paused", priority: 2, displayName: "Archive", enabled: false };
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/mappings/sources")
+      return json(route, { fingerprint, sources: [localMappingSource, mirror, paused] });
+    return fallback(route);
+  });
+  await page.goto("/mappings/sources");
+  const search = page.getByRole("textbox", { name: "Search sources" });
+  const rows = page.getByRole("list", { name: "Mapping sources" }).getByRole("listitem");
+  await search.fill("weekly");
+  await expect(rows.getByRole("heading")).toHaveText(["Community", "Archive"]);
+  await page.getByRole("button", { name: "Source status" }).click();
+  await page.getByRole("option", { name: "Needs attention" }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.getByTitle("Priority 2")).toBeVisible();
+  await expect(rows.getByRole("button", { name: /Reorder/ })).toHaveCount(0);
+  await expect(rows.getByRole("link", { name: "Community" })).toHaveAttribute("href", "/mappings?source=mirror");
+  await page.getByRole("button", { name: "Clear filters to reorder" }).click();
+  await expect(search).toHaveValue("");
+  await expect(rows.getByRole("heading")).toHaveText(["Local", "Community", "Archive"]);
+  await expect(rows.getByRole("button", { name: /Reorder/ })).toHaveCount(3);
+  await search.fill("unlisted");
+  await expect(page.getByRole("heading", { name: "No matching sources" })).toBeVisible();
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(rows).toHaveCount(3);
+  await expectNoHorizontalOverflow(page);
+});
+
 test("source precedence persists reordering and treats editable mappings as an ordinary source", async ({ page }) => {
   const community: MappingSource = {
     ...localMappingSource,

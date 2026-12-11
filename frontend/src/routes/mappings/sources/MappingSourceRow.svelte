@@ -84,6 +84,11 @@ const fields = $derived.by(() => {
           size={14}
         />{priority}
       </span>
+    {:else if priority !== undefined}
+      <span
+        class="min-w-5 text-center text-meta tabular-nums text-text-muted"
+        title={`Priority ${priority}`}>{priority}</span
+      >
     {/if}
   {/snippet}
   {#snippet metadata()}

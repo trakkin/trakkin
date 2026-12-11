@@ -17,14 +17,47 @@ import MappingNavigation from "$/routes/mappings/MappingNavigation.svelte";
 import MappingSourceEditor from "$/routes/mappings/sources/MappingSourceEditor.svelte";
 import MappingSourceRow from "$/routes/mappings/sources/MappingSourceRow.svelte";
 import { GitFork, ListOrdered, Plus } from "@lucide/svelte";
-import { AlertDialog, Button, EmptyState, LoadingState, Notice, PageFrame, UnavailableState } from "@trakkin/svelte";
+import {
+  AlertDialog,
+  Button,
+  EmptyState,
+  LoadingState,
+  NoResults,
+  Notice,
+  PageFrame,
+  SearchToolbar,
+  Select,
+  UnavailableState,
+} from "@trakkin/svelte";
 import { onDestroy, onMount, tick } from "svelte";
 import { dragHandleZone, SOURCES, TRIGGERS, type DndEvent } from "svelte-dnd-action";
 
 let sources = $state<MappingSource[]>([]);
 let fingerprint = $state("");
 let loading = $state<"manual" | "poll" | undefined>("manual");
-const reorderable = $derived(sources.length > 1);
+let search = $state("");
+let statusFilter = $state("all");
+const statuses = [
+  { value: "all", label: "All sources" },
+  { value: "enabled", label: "In use" },
+  { value: "disabled", label: "Not in use" },
+  { value: "issues", label: "Needs attention" },
+];
+const needle = $derived(search.trim().toLocaleLowerCase());
+const filtered = $derived(!!needle || statusFilter !== "all");
+const visibleSources = $derived(
+  filtered
+    ? sources.filter(
+        (source) =>
+          (statusFilter === "all" ||
+            (statusFilter === "enabled" && source.enabled) ||
+            (statusFilter === "disabled" && !source.enabled) ||
+            (statusFilter === "issues" && source.enabled && !!source.lastError)) &&
+          [source.displayName, source.url, source.branch, source.kind].join(" ").toLocaleLowerCase().includes(needle),
+      )
+    : sources,
+);
+const reorderable = $derived(!filtered && sources.length > 1);
 const priorities = $derived(new Map(sources.map((source, index) => [source.id, index + 1])));
 let busy = $state(false);
 let dragSession = $state<{ sources: MappingSource[]; fingerprint: string; cancelled: boolean }>();
@@ -54,6 +87,11 @@ onDestroy(() => {
   lifecycle.abort();
   if (exportUrl) URL.revokeObjectURL(exportUrl);
 });
+
+function clearFilters() {
+  search = "";
+  statusFilter = "all";
+}
 
 function message(error: unknown): string {
   return getErrorMessage(error, "Mapping sources are unavailable");
@@ -256,22 +294,38 @@ async function remove(): Promise<void> {
     onclick: () => void load(),
   }}
 >
-  {#snippet actions()}
-    <Button
-      disabled={busy || dragging || !fingerprint}
-      id="add-mapping-source"
-      onclick={() => edit()}
-      icon={Plus}>Add source</Button
-    >
-  {/snippet}
   <MappingNavigation />
   {#if fingerprint && (errorMessage || loadError)}<Notice banner>{errorMessage || loadError}</Notice>{/if}
   {#if loading && !fingerprint}
     <LoadingState label="Loading sources&hellip;" />
   {:else if fingerprint}
+    <SearchToolbar
+      label="Mapping source filters"
+      searchLabel="Search sources"
+      bind:value={search}
+      disabled={dragging}
+    >
+      {#snippet filters()}
+        <Select
+          ariaLabel="Source status"
+          class="min-w-0 flex-1 sm:w-40 sm:flex-none"
+          items={statuses}
+          bind:value={statusFilter}
+          disabled={dragging}
+        />
+      {/snippet}
+      {#snippet actions()}
+        <Button
+          disabled={busy || dragging}
+          id="add-mapping-source"
+          onclick={() => edit()}
+          icon={Plus}>Add source</Button
+        >
+      {/snippet}
+    </SearchToolbar>
     <div class="min-h-0 flex-1 overflow-y-auto">
       <section aria-label="Mapping source priority">
-        {#if reorderable}
+        {#if visibleSources.length && sources.length > 1}
           <div
             class="page-gutter flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border-subtle py-2 text-meta text-text-muted"
           >
@@ -281,51 +335,66 @@ async function remove(): Promise<void> {
                 aria-hidden="true"
               />Priority</span
             >
-            <span id="mapping-priority-help"
-              >Drag to reorder<span class="hidden sm:inline"> &middot; Higher sources take precedence</span><span
-                class="sr-only">. Press Enter, use the arrow keys, then Enter to save or Escape to cancel.</span
-              ></span
-            >
+            {#if filtered}
+              <button
+                type="button"
+                class="cursor-pointer text-accent hover:underline"
+                onclick={clearFilters}>Clear filters to reorder</button
+              >
+            {:else}
+              <span id="mapping-priority-help"
+                >Drag to reorder<span class="hidden sm:inline"> &middot; Higher sources take precedence</span><span
+                  class="sr-only">. Press Enter, use the arrow keys, then Enter to save or Escape to cancel.</span
+                ></span
+              >
+            {/if}
             <span class="ml-auto tabular-nums"
               >{sources.filter((source) => source.enabled).length} of {sources.length} in use</span
             >
           </div>
         {/if}
-        <ul
-          aria-label="Mapping sources"
-          class="divide-y divide-border-subtle"
-          use:dragHandleZone={{
-            items: sources,
-            type: "mapping-sources",
-            dragDisabled: busy || editorOpen || removeOpen || !reorderable,
-            dropFromOthersDisabled: true,
-            dropTargetStyle: {},
-            flipDurationMs: 0,
-            dropAnimationDisabled: true,
-            delayTouchStart: true,
-          }}
-          onconsider={considerOrder}
-          onfinalize={finalizeOrder}
-          onkeydowncapture={(event) => {
-            if (dragSession && event.key === "Escape") dragSession.cancelled = true;
-          }}
-        >
-          {#each sources as source (source.id)}
-            <MappingSourceRow
-              {source}
-              {busy}
-              {reorderable}
-              priority={priorities.get(source.id)}
-              sorting={dragging}
-              onToggle={(checked) => void toggle(source, checked)}
-              onRefresh={() => void refresh(source)}
-              onEdit={() => edit(source)}
-              onRemove={() => confirmRemove(source)}
-              onExport={() => void exportLocal()}
-            />
-          {/each}
-        </ul>
-        {#if !sources.some((source) => source.kind === "git")}
+        {#if visibleSources.length}
+          <ul
+            aria-label="Mapping sources"
+            class="divide-y divide-border-subtle"
+            use:dragHandleZone={{
+              items: visibleSources,
+              type: "mapping-sources",
+              dragDisabled: busy || editorOpen || removeOpen || !reorderable,
+              dropFromOthersDisabled: true,
+              dropTargetStyle: {},
+              flipDurationMs: 0,
+              dropAnimationDisabled: true,
+              delayTouchStart: true,
+            }}
+            onconsider={considerOrder}
+            onfinalize={finalizeOrder}
+            onkeydowncapture={(event) => {
+              if (dragSession && event.key === "Escape") dragSession.cancelled = true;
+            }}
+          >
+            {#each visibleSources as source (source.id)}
+              <MappingSourceRow
+                {source}
+                {busy}
+                {reorderable}
+                priority={sources.length > 1 ? priorities.get(source.id) : undefined}
+                sorting={dragging}
+                onToggle={(checked) => void toggle(source, checked)}
+                onRefresh={() => void refresh(source)}
+                onEdit={() => edit(source)}
+                onRemove={() => confirmRemove(source)}
+                onExport={() => void exportLocal()}
+              />
+            {/each}
+          </ul>
+        {:else if filtered}
+          <NoResults
+            title="No matching sources"
+            onclear={clearFilters}
+          />
+        {/if}
+        {#if !filtered && !sources.some((source) => source.kind === "git")}
           <EmptyState
             class="border-t border-border-subtle"
             icon={GitFork}
