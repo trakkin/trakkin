@@ -245,8 +245,19 @@ test("configures a route first and limits data and resolvers to that route's cap
   await backupChoice.click();
   const priority = page.getByRole("list", { name: "Source order" });
   const rows = priority.getByRole("listitem");
-  await priority.getByRole("button", { name: `Move ${backupLibrary} up` }).click();
+  const backup = priority.getByRole("button", { name: `Reorder ${backupLibrary}` });
+  await backup.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowUp");
   await expect(rows.first()).toHaveAccessibleName(backupLibrary);
+  await page.keyboard.press("Escape");
+  await expect(rows.first()).toHaveAccessibleName(mainLibrary);
+  await expect(backup).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await expect(rows.first()).toHaveAccessibleName(backupLibrary);
+  await expect(backup).toBeFocused();
   expect(saved).toBeUndefined();
   await expect(deriveStatus).not.toBeChecked();
   await expectNoHorizontalOverflow(page);
@@ -339,7 +350,7 @@ test("disabling a timer preserves its expression and clearing it saves a manual 
   await expect.poll(() => saved).toMatchObject({ policy: { schedule: { kind: "manual" } } });
 });
 
-test("can move an unchecked library without losing the saved priority of other sources", async ({ page }) => {
+test("can drag an unchecked library without losing the saved priority of other sources", async ({ page, isMobile }) => {
   const archiveSource = "aaaaaaaa-1111-4444-8888-000000000002";
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -367,14 +378,39 @@ test("can move an unchecked library without losing the saved priority of other s
   await page.goto("/synchronization");
   await page.getByRole("button", { name: "Edit policy" }).click();
   const priority = page.getByRole("list", { name: "Source order" });
+  const handle = priority.getByRole("button", { name: `Reorder ${backupLibrary}` });
   const backup = priority.getByRole("checkbox", { name: new RegExp(backupLibrary) });
   const rows = priority.getByRole("listitem");
   await expect(rows.first()).toHaveAccessibleName(archiveLibrary);
   await expect(rows.nth(1)).toHaveAccessibleName(backupLibrary);
   await expect(rows.nth(2)).toHaveAccessibleName(mainLibrary);
   await expect(backup).not.toBeChecked();
-  await priority.getByRole("button", { name: `Move ${backupLibrary} up` }).click();
+  await handle.scrollIntoViewIfNeeded();
+  const origin = (await handle.boundingBox())!;
+  const target = (await rows.first().boundingBox())!;
+  const x = origin.x + origin.width / 2;
+  const y = origin.y + origin.height / 2;
+  const targetY = target.y + target.height / 2;
+  const touch = isMobile ? await page.context().newCDPSession(page) : undefined;
+  if (touch) {
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    await expect(priority.getByRole("checkbox").first()).toBeDisabled();
+    await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: targetY }] });
+  } else {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y - 10, { steps: 4 });
+    await page.mouse.move(x, targetY, { steps: 20 });
+  }
+  await expect(priority.locator(":scope > li").first()).toContainText(backupLibrary);
+  if (touch) {
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await touch.detach();
+  } else {
+    await page.mouse.up();
+  }
   await expect(rows.first()).toHaveAccessibleName(backupLibrary);
+  await expect(handle).toBeFocused();
   await expect(backup).not.toBeChecked();
   await page.getByRole("region", { name: "Data" }).scrollIntoViewIfNeeded();
   await priority.scrollIntoViewIfNeeded();

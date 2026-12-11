@@ -1,8 +1,17 @@
 <script lang="ts">
 import type { SourceDirectory, SourceDirectoryEntry } from "$/lib/api/source-directory";
 import { resolve } from "$app/paths";
-import { ArrowDown, ArrowDownLeft, ArrowUp, ArrowUpRight, Library } from "@lucide/svelte";
-import { Button, Checkbox, EmptyState, IconButton, Panel } from "@trakkin/svelte";
+import { ArrowDownLeft, ArrowUpRight, GripVertical, Library } from "@lucide/svelte";
+import { Button, Checkbox, EmptyState, Panel } from "@trakkin/svelte";
+import { tick } from "svelte";
+import {
+  dragHandle,
+  dragHandleZone,
+  SHADOW_ITEM_MARKER_PROPERTY_NAME,
+  SOURCES,
+  TRIGGERS,
+  type DndEvent,
+} from "svelte-dnd-action";
 
 type Props = {
   directory: SourceDirectory;
@@ -32,7 +41,12 @@ let {
   onreorder,
 }: Props = $props();
 
+type PriorityItem = { id: string; sourceId: string; [SHADOW_ITEM_MARKER_PROPERTY_NAME]?: boolean };
 const zone = $props.id();
+const keyboardHelp = `${zone}-reorder-help`;
+let staged = $state<PriorityItem[]>();
+let drag = $state<{ original: string[]; cancelled: boolean }>();
+let priority: PriorityItem[] = $derived(staged ?? sourceOrder.map((id) => ({ id, sourceId: id })));
 const reorderable = $derived(sourceOrder.length > 1);
 let available = $derived(new Map(directory.sources.map((entry) => [entry.source.id, entry])));
 let entries = $derived(
@@ -44,11 +58,42 @@ const context = (entry?: SourceDirectoryEntry) =>
     ? [entry.connection.displayName, entry.providerName].filter(Boolean).join(" \u00b7 ")
     : "This library is no longer listed in Connections.";
 
-function move(index: number, offset: number) {
-  const order = [...sourceOrder];
-  order.splice(index + offset, 0, ...order.splice(index, 1));
-  onreorder(order);
+function consider(event: CustomEvent<DndEvent<PriorityItem>>) {
+  const { items, info } = event.detail;
+  if (info.trigger === TRIGGERS.DRAG_STARTED) drag = { original: [...sourceOrder], cancelled: false };
+  staged = items;
+  if (info.source === SOURCES.KEYBOARD && info.trigger === TRIGGERS.DRAG_STOPPED) void finish(items, info.id);
 }
+
+function finalize(event: CustomEvent<DndEvent<PriorityItem>>) {
+  const { items, info } = event.detail;
+  staged = items;
+  if (info.source === SOURCES.POINTER) {
+    if (drag && info.trigger === TRIGGERS.DROPPED_OUTSIDE_OF_ANY) drag.cancelled = true;
+    void finish(items, info.id);
+  }
+}
+
+async function finish(items: PriorityItem[], id: string) {
+  const session = drag;
+  staged = undefined;
+  drag = undefined;
+  if (!session) return;
+  const order = items.map(({ sourceId }) => sourceId);
+  if (
+    !session.cancelled &&
+    order.length === sourceOrder.length &&
+    new Set(order).size === sourceOrder.length &&
+    sourceOrder.every((source, index) => source === session.original[index] && order.includes(source)) &&
+    order.some((source, index) => source !== sourceOrder[index])
+  ) {
+    onreorder(order);
+  }
+  await tick();
+  document.getElementById(handleId(id))?.focus({ preventScroll: true });
+}
+
+const handleId = (id: string) => `priority-${zone}-${id}`;
 </script>
 
 {#snippet header(label: string, reading: boolean)}
@@ -75,7 +120,14 @@ function move(index: number, offset: number) {
           Choose {reading ? "a source" : "a destination"}.
         </p>
       {:else if reading && reorderable}
-        <p class="text-meta whitespace-nowrap text-text-muted">Highest priority first</p>
+        <p class="text-meta whitespace-nowrap text-text-muted">Drag to set priority</p>
+      {/if}
+      {#if reading && reorderable}
+        <span
+          id={keyboardHelp}
+          class="sr-only"
+          >Press Enter to pick up, then use the arrow keys. Press Enter to drop or Escape to cancel.</span
+        >
       {/if}
     </div>
   </div>
@@ -93,7 +145,7 @@ function move(index: number, offset: number) {
     <Checkbox
       title={conflict ?? `${role === "sources" ? "Read from" : "Write to"} ${title(entry)}`}
       checked={selected}
-      disabled={opposite || (!selected && !available.has(id))}
+      disabled={!!drag || opposite || (!selected && !available.has(id))}
       aria-describedby={conflict ? conflictId : undefined}
       onCheckedChange={() => ontoggle(role, id)}
     />
@@ -134,37 +186,55 @@ function move(index: number, offset: number) {
       tabindex={sourceMissing ? -1 : undefined}
     >
       {@render header("Read from", true)}
-      {#if sourceOrder.length}
+      {#if priority.length}
         <ul
           aria-label="Source order"
           class="divide-y divide-border-subtle px-3"
+          use:dragHandleZone={{
+            items: priority,
+            type: zone,
+            dragDisabled: !reorderable,
+            dropFromOthersDisabled: true,
+            dropTargetStyle: {},
+            flipDurationMs: 0,
+            dropAnimationDisabled: true,
+            delayTouchStart: true,
+          }}
+          onconsider={consider}
+          onfinalize={finalize}
+          onkeydowncapture={(event) => {
+            if (drag && event.key === "Escape") drag.cancelled = true;
+          }}
         >
-          {#each sourceOrder as id, index (id)}
-            {@const label = title(entries.get(id))}
+          {#each priority as item (item.id)}
+            {@const label = title(entries.get(item.sourceId))}
             <li
               aria-label={label}
+              data-is-dnd-shadow-item-hint={item[SHADOW_ITEM_MARKER_PROPERTY_NAME] || undefined}
               class="flex min-w-0 items-center gap-2 px-1 py-2.5"
             >
-              {@render library("sources", id, sources.includes(id), destinations.includes(id))}
+              {@render library(
+                "sources",
+                item.sourceId,
+                sources.includes(item.sourceId),
+                destinations.includes(item.sourceId),
+              )}
               {#if reorderable}
-                <div class="control-group shrink-0">
-                  <IconButton
-                    size="xs"
-                    variant="ghost"
-                    icon={ArrowUp}
-                    label={`Move ${label} up`}
-                    disabled={!index}
-                    onclick={() => move(index, -1)}
+                <span
+                  use:dragHandle
+                  role="button"
+                  tabindex={0}
+                  id={handleId(item.id)}
+                  aria-label={`Reorder ${label}`}
+                  aria-describedby={keyboardHelp}
+                  title={`Reorder ${label}`}
+                  class="flex size-7 shrink-0 touch-none items-center justify-center rounded-control text-text-muted outline-none hover:bg-white/4 hover:text-text-primary focus-visible:ring-2 focus-visible:ring-accent/20"
+                >
+                  <GripVertical
+                    size={16}
+                    aria-hidden="true"
                   />
-                  <IconButton
-                    size="xs"
-                    variant="ghost"
-                    icon={ArrowDown}
-                    label={`Move ${label} down`}
-                    disabled={index === sourceOrder.length - 1}
-                    onclick={() => move(index, 1)}
-                  />
-                </div>
+                </span>
               {/if}
             </li>
           {/each}
@@ -208,7 +278,7 @@ function move(index: number, offset: number) {
           <Checkbox
             title={createTitle}
             checked={createEntries}
-            disabled={!canCreate}
+            disabled={!canCreate || !!drag}
             onCheckedChange={(checked) => (createEntries = checked)}
           />
           Create missing entries
