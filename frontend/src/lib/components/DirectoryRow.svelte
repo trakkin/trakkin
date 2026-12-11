@@ -55,7 +55,7 @@ function toggle() {
 
 <li
   aria-label={name}
-  class="min-w-0"
+  class="min-w-0 focus-visible:bg-accent/5 focus-visible:outline-offset-[-2px]"
 >
   <div class="interactive-row">
     <div class="page-gutter @container relative min-w-0 py-3">

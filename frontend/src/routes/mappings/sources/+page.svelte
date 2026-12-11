@@ -18,12 +18,17 @@ import MappingSourceEditor from "$/routes/mappings/sources/MappingSourceEditor.s
 import MappingSourceRow from "$/routes/mappings/sources/MappingSourceRow.svelte";
 import { GitFork, ListOrdered, Plus } from "@lucide/svelte";
 import { AlertDialog, Button, EmptyState, LoadingState, Notice, PageFrame, UnavailableState } from "@trakkin/svelte";
-import { onDestroy, onMount } from "svelte";
+import { onDestroy, onMount, tick } from "svelte";
+import { dragHandleZone, SOURCES, TRIGGERS, type DndEvent } from "svelte-dnd-action";
 
 let sources = $state<MappingSource[]>([]);
 let fingerprint = $state("");
 let loading = $state<"manual" | "poll" | undefined>("manual");
+const reorderable = $derived(sources.length > 1);
+const priorities = $derived(new Map(sources.map((source, index) => [source.id, index + 1])));
 let busy = $state(false);
+let dragSession = $state<{ sources: MappingSource[]; fingerprint: string; cancelled: boolean }>();
+let dragging = $derived(dragSession !== undefined);
 let errorMessage = $state("");
 let loadError = $state("");
 let editorOpen = $state(false);
@@ -40,7 +45,8 @@ const lifecycle = new AbortController();
 onMount(() => {
   void load();
   pollTimer = setInterval(() => {
-    if (!busy && !loading && !editorOpen && !removeOpen && document.visibilityState === "visible") void load(true);
+    if (!busy && !dragging && !loading && !editorOpen && !removeOpen && document.visibilityState === "visible")
+      void load(true);
   }, 2000);
 });
 onDestroy(() => {
@@ -165,27 +171,51 @@ async function exportLocal(): Promise<void> {
   }
 }
 
-async function move(source: MappingSource, offset: number): Promise<void> {
-  if (!fingerprint || busy) return;
-  const previous = sources;
-  const index = previous.findIndex(({ id }) => id === source.id);
-  const ordered = [...previous];
-  ordered.splice(index + offset, 0, ...ordered.splice(index, 1));
-  busy = true;
-  errorMessage = "";
-  sources = ordered;
-  try {
-    await orderMappingSources(
-      { sourceIds: ordered.map(({ id }) => id), expectedFingerprint: fingerprint },
-      { signal: lifecycle.signal },
-    );
-    await load();
-  } catch (error) {
-    sources = previous;
-    await reportFailure(error);
-  } finally {
-    busy = false;
+function considerOrder(event: CustomEvent<DndEvent<MappingSource>>): void {
+  const { items, info } = event.detail;
+  if (info.trigger === TRIGGERS.DRAG_STARTED) {
+    dragSession = { sources, fingerprint, cancelled: false };
   }
+  sources = items;
+  if (info.trigger === TRIGGERS.DRAG_STOPPED) void finishOrder(items, info.id);
+}
+
+function finalizeOrder(event: CustomEvent<DndEvent<MappingSource>>): void {
+  const { items, info } = event.detail;
+  sources = items;
+  if (info.source === SOURCES.POINTER) {
+    if (info.trigger === TRIGGERS.DROPPED_OUTSIDE_OF_ANY && dragSession) dragSession.cancelled = true;
+    void finishOrder(items, info.id);
+  }
+}
+
+async function finishOrder(items: MappingSource[], id: string): Promise<void> {
+  const session = dragSession;
+  dragSession = undefined;
+  if (!session) return;
+  const previous = session.sources;
+  const ordered = items.map((source) => source.id);
+  const unchanged = previous.every((source, index) => source.id === ordered[index]);
+  if (session.cancelled || unchanged || ordered.length !== previous.length) {
+    sources = previous;
+  } else {
+    busy = true;
+    errorMessage = "";
+    try {
+      await orderMappingSources(
+        { sourceIds: ordered, expectedFingerprint: session.fingerprint },
+        { signal: lifecycle.signal },
+      );
+      await load();
+    } catch (error) {
+      sources = previous;
+      await reportFailure(error);
+    } finally {
+      busy = false;
+    }
+  }
+  await tick();
+  document.getElementById(`source-drag-${id}`)?.focus();
 }
 
 function confirmRemove(source: MappingSource): void {
@@ -222,13 +252,13 @@ async function remove(): Promise<void> {
   refresh={{
     label: "Reload sources",
     busy: loading === "manual",
-    disabled: busy,
+    disabled: busy || dragging,
     onclick: () => void load(),
   }}
 >
   {#snippet actions()}
     <Button
-      disabled={busy || !fingerprint}
+      disabled={busy || dragging || !fingerprint}
       id="add-mapping-source"
       onclick={() => edit()}
       icon={Plus}>Add source</Button
@@ -241,7 +271,7 @@ async function remove(): Promise<void> {
   {:else if fingerprint}
     <div class="min-h-0 flex-1 overflow-y-auto">
       <section aria-label="Mapping source priority">
-        {#if sources.length > 1}
+        {#if reorderable}
           <div
             class="page-gutter flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border-subtle py-2 text-meta text-text-muted"
           >
@@ -251,7 +281,11 @@ async function remove(): Promise<void> {
                 aria-hidden="true"
               />Priority</span
             >
-            <span>Higher sources take precedence</span>
+            <span id="mapping-priority-help"
+              >Drag to reorder<span class="hidden sm:inline"> &middot; Higher sources take precedence</span><span
+                class="sr-only">. Press Enter, use the arrow keys, then Enter to save or Escape to cancel.</span
+              ></span
+            >
             <span class="ml-auto tabular-nums"
               >{sources.filter((source) => source.enabled).length} of {sources.length} in use</span
             >
@@ -260,15 +294,30 @@ async function remove(): Promise<void> {
         <ul
           aria-label="Mapping sources"
           class="divide-y divide-border-subtle"
+          use:dragHandleZone={{
+            items: sources,
+            type: "mapping-sources",
+            dragDisabled: busy || editorOpen || removeOpen || !reorderable,
+            dropFromOthersDisabled: true,
+            dropTargetStyle: {},
+            flipDurationMs: 0,
+            dropAnimationDisabled: true,
+            delayTouchStart: true,
+          }}
+          onconsider={considerOrder}
+          onfinalize={finalizeOrder}
+          onkeydowncapture={(event) => {
+            if (dragSession && event.key === "Escape") dragSession.cancelled = true;
+          }}
         >
-          {#each sources as source, index (source.id)}
+          {#each sources as source (source.id)}
             <MappingSourceRow
               {source}
               {busy}
-              priority={sources.length > 1 ? index + 1 : undefined}
-              last={index === sources.length - 1}
+              {reorderable}
+              priority={priorities.get(source.id)}
+              sorting={dragging}
               onToggle={(checked) => void toggle(source, checked)}
-              onMove={(offset) => void move(source, offset)}
               onRefresh={() => void refresh(source)}
               onEdit={() => edit(source)}
               onRemove={() => confirmRemove(source)}

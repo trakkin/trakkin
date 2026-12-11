@@ -6,36 +6,37 @@ import { sourceStatus } from "$/routes/mappings/sources/source-status";
 import { goto } from "$app/navigation";
 import { resolve } from "$app/paths";
 import {
-  ArrowDown,
   ArrowRight,
-  ArrowUp,
   Database,
   Download,
   Ellipsis,
   GitBranch,
   GitFork,
+  GripVertical,
   Pencil,
   RefreshCw,
   Trash,
 } from "@lucide/svelte";
 import { DropdownMenu, IconButton, MetadataGrid, Notice, Switch } from "@trakkin/svelte";
+import { dragHandle } from "svelte-dnd-action";
 
 type Props = {
   source: MappingSource;
   busy: boolean;
+  sorting: boolean;
   priority?: number;
-  last: boolean;
+  reorderable: boolean;
   onToggle: (checked: boolean) => void;
-  onMove: (offset: number) => void;
   onRefresh: () => void;
   onEdit: () => void;
   onRemove: () => void;
   onExport: () => void;
 };
 
-let { source, busy, priority, last, onToggle, onMove, onRefresh, onEdit, onRemove, onExport }: Props = $props();
+let { source, busy, sorting, priority, reorderable, onToggle, onRefresh, onEdit, onRemove, onExport }: Props = $props();
 
 const health = $derived(sourceStatus(source));
+const disabled = $derived(busy || sorting);
 const local = $derived(source.kind === "local");
 const records = $derived(BigInt(source.cachedRecords));
 const href = $derived(resolve(`/mappings?source=${encodeURIComponent(source.id)}`));
@@ -63,13 +64,26 @@ const fields = $derived.by(() => {
   {href}
   icon={local ? Database : GitFork}
   status={health}
+  detailsDisabled={sorting}
 >
   {#snippet leading()}
-    {#if priority !== undefined}
+    {#if reorderable}
       <span
-        class="min-w-5 text-center text-meta tabular-nums text-text-muted"
-        title={`Priority ${priority}`}>{priority}</span
+        use:dragHandle
+        role="button"
+        tabindex={busy ? -1 : 0}
+        aria-disabled={busy}
+        aria-label={`Reorder ${source.displayName}`}
+        aria-describedby="mapping-priority-help"
+        id={`source-drag-${source.id}`}
+        title={`Reorder ${source.displayName} (priority ${priority})`}
+        class="-ml-1 flex h-8 min-w-9 shrink-0 touch-none items-center justify-center gap-0.5 rounded-control px-1 text-meta tabular-nums text-text-muted hover:bg-white/5 hover:text-text-primary focus-visible:text-accent aria-disabled:opacity-50"
       >
+        <GripVertical
+          aria-hidden="true"
+          size={14}
+        />{priority}
+      </span>
     {/if}
   {/snippet}
   {#snippet metadata()}
@@ -100,11 +114,11 @@ const fields = $derived.by(() => {
     <Switch
       aria-label={`Use mappings from ${source.displayName}`}
       checked={source.enabled}
-      disabled={busy}
+      {disabled}
       onCheckedChange={onToggle}
     />
     <DropdownMenu.Root>
-      <DropdownMenu.Trigger disabled={busy}>
+      <DropdownMenu.Trigger {disabled}>
         {#snippet child({ props })}
           <IconButton
             {...props}
@@ -116,24 +130,6 @@ const fields = $derived.by(() => {
         {/snippet}
       </DropdownMenu.Trigger>
       <DropdownMenu.Content align="end">
-        {#if priority !== undefined}
-          <DropdownMenu.Item
-            disabled={busy || priority === 1}
-            onSelect={() => onMove(-1)}
-            ><ArrowUp
-              aria-hidden="true"
-              size={14}
-            />Move up</DropdownMenu.Item
-          >
-          <DropdownMenu.Item
-            disabled={busy || last}
-            onSelect={() => onMove(1)}
-            ><ArrowDown
-              aria-hidden="true"
-              size={14}
-            />Move down</DropdownMenu.Item
-          >
-        {/if}
         {#if local}
           <DropdownMenu.Item onSelect={() => void goto(href)}
             ><ArrowRight
@@ -142,7 +138,7 @@ const fields = $derived.by(() => {
             />View local changes</DropdownMenu.Item
           >
           <DropdownMenu.Item
-            disabled={busy}
+            {disabled}
             onSelect={onExport}
             ><Download
               aria-hidden="true"
@@ -151,7 +147,7 @@ const fields = $derived.by(() => {
           >
         {:else}
           <DropdownMenu.Item
-            disabled={busy || !source.enabled || health.pending}
+            disabled={disabled || !source.enabled || health.pending}
             onSelect={onRefresh}
             ><RefreshCw
               aria-hidden="true"

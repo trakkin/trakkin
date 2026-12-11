@@ -205,24 +205,101 @@ test("source precedence persists reordering and treats editable mappings as an o
   await page.goto("/mappings/sources");
   const rows = page.getByRole("list", { name: "Mapping sources" }).getByRole("listitem");
   await expect(rows.getByRole("heading")).toHaveText(["Local", "Community mappings", "Personal mappings"]);
-  const move = async (name: string, action: string) => {
-    await page.getByRole("button", { name: `Actions for ${name}`, exact: true }).click();
-    await page.getByRole("menuitem", { name: action, exact: true }).click();
-  };
-  await move("Community mappings", "Move up");
+  await page.getByRole("button", { name: "Reorder Community mappings", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    rows.filter({ has: page.getByRole("heading", { name: "Community mappings", exact: true }) }),
+  ).toBeFocused();
+  await page.keyboard.press("ArrowUp");
   await expect(rows.getByRole("heading")).toHaveText(["Community mappings", "Local", "Personal mappings"]);
+  expect(orders).toBe(0);
+  await page.keyboard.press("Enter");
   await expect.poll(() => orders).toBe(1);
+  await expect(page.getByRole("button", { name: "Reorder Community mappings", exact: true })).toBeFocused();
   await page.reload();
   await expect(rows.getByRole("heading")).toHaveText(["Community mappings", "Local", "Personal mappings"]);
+  await page.getByRole("button", { name: "Reorder Personal mappings", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    rows.filter({ has: page.getByRole("heading", { name: "Personal mappings", exact: true }) }),
+  ).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(rows.getByRole("heading")).toHaveText(["Community mappings", "Personal mappings", "Local"]);
+  await page.keyboard.press("Escape");
+  await expect(rows.getByRole("heading")).toHaveText(["Community mappings", "Local", "Personal mappings"]);
+  expect(orders).toBe(1);
   await page.getByRole("switch", { name: "Use mappings from Local", exact: true }).click();
   await expect(page.getByRole("switch", { name: "Use mappings from Local", exact: true })).not.toBeChecked();
   stale = true;
-  await move("Local", "Move down");
+  await page.getByRole("button", { name: "Reorder Personal mappings", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
   await expect(page.getByRole("alert").filter({ hasText: "Mapping sources changed" })).toHaveText(
     "Mapping sources changed",
   );
   await expect(rows.getByRole("heading")).toHaveText(["Community mappings", "Local", "Personal mappings"]);
   expect(orders).toBe(2);
+  await expectNoHorizontalOverflow(page);
+});
+
+test("source precedence can be reordered with a pointer drag and saved once on drop", async ({ page }) => {
+  const remote: MappingSource = {
+    ...localMappingSource,
+    id: "remote",
+    priority: 1,
+    displayName: "Remote mappings",
+    kind: "git",
+    url: "https://example.com/mappings.git",
+    branch: "main",
+    intervalMinutes: 60,
+  };
+  let sources = [
+    localMappingSource,
+    remote,
+    { ...remote, id: "personal", priority: 2, displayName: "Personal mappings" },
+  ];
+  let writes = 0;
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/mappings/sources") return json(route, { fingerprint, sources });
+    if (path === "/api/v1/mappings/sources/order") {
+      writes += 1;
+      const body = route.request().postDataJSON();
+      expect(body).toEqual({ expectedFingerprint: fingerprint, sourceIds: ["personal", "local", "remote"] });
+      sources = body.sourceIds.map((id: string, priority: number) => ({
+        ...sources.find((source) => source.id === id)!,
+        priority,
+      }));
+      return json(route, state([]));
+    }
+    return fallback(route);
+  });
+  await page.goto("/mappings/sources");
+  const rows = page.getByRole("list", { name: "Mapping sources" }).getByRole("listitem");
+  await expect(rows).toHaveCount(3);
+  const handle = await page.getByRole("button", { name: "Reorder Personal mappings", exact: true }).boundingBox();
+  const target = await rows.first().boundingBox();
+  expect(handle).not.toBeNull();
+  expect(target).not.toBeNull();
+  const horizontal = handle!.x + handle!.width / 2;
+  const vertical = handle!.y + handle!.height / 2;
+  await page.mouse.move(horizontal, vertical);
+  await page.mouse.down();
+  await page.mouse.move(horizontal, vertical - 10, { steps: 4 });
+  await page.mouse.move(horizontal, target!.y + target!.height / 2, { steps: 20 });
+  await expect(
+    page
+      .getByRole("list", { name: "Mapping sources" })
+      .locator(":scope > li")
+      .getByRole("heading", { includeHidden: true }),
+  ).toHaveText(["Personal mappings", "Local", "Remote mappings"]);
+  expect(writes).toBe(0);
+  await page.mouse.up();
+  await expect.poll(() => writes).toBe(1);
+  await expect(page.getByRole("button", { name: "Reorder Personal mappings", exact: true })).toBeFocused();
+  await page.reload();
+  await expect(rows.getByRole("heading")).toHaveText(["Personal mappings", "Local", "Remote mappings"]);
   await expectNoHorizontalOverflow(page);
 });
 
@@ -304,9 +381,6 @@ test("source health updates preserve cached mappings, expanded details, and unsa
   await expectNoHorizontalOverflow(page);
   await actions.focus();
   await actions.press("ArrowDown");
-  await expect(page.getByRole("menuitem", { name: "Move up", exact: true })).toBeFocused();
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("ArrowDown");
   await expect(check).toBeFocused();
   await check.press("ArrowDown");
   const edit = page.getByRole("menuitem", { name: "Edit source", exact: true });
