@@ -1037,6 +1037,10 @@ CREATE TABLE sync_policy_sources (
     position INTEGER NOT NULL,
     removal_baseline BIGINT NOT NULL DEFAULT 0,
     input_revision BIGINT NOT NULL DEFAULT 0 CHECK (input_revision >= 0),
+    requested BIGINT NOT NULL DEFAULT 0,
+    verified BIGINT NOT NULL DEFAULT 0 CHECK (verified >= 0),
+    retry_at TIMESTAMPTZ,
+    CHECK (verified <= requested),
     PRIMARY KEY (policy_id, source_id),
     UNIQUE (policy_id, role, position)
 );
@@ -1085,6 +1089,29 @@ CREATE UNIQUE INDEX sync_one_active_run ON sync_runs (policy_id)
 WHERE status IN ('queued', 'planning', 'applying', 'awaiting_review');
 CREATE INDEX sync_planning_queue ON sync_runs (created_at, id)
 WHERE status IN ('queued', 'planning');
+
+CREATE TABLE sync_run_destinations (
+    run_id UUID NOT NULL REFERENCES sync_runs (id) ON DELETE CASCADE,
+    source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    generation BIGINT NOT NULL CHECK (generation > 0),
+    PRIMARY KEY (run_id, source_id)
+);
+
+CREATE FUNCTION request_sync_work() RETURNS TRIGGER
+LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE sync_policy_sources SET requested = requested + 1, retry_at = NEW.pending_at
+    WHERE policy_id = NEW.id AND role = 'destination';
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER request_sync_work AFTER UPDATE OF pending_at ON sync_policies
+FOR EACH ROW WHEN (
+    new.pending_at IS NOT NULL
+    AND old.pending_at IS DISTINCT FROM new.pending_at
+)
+EXECUTE FUNCTION request_sync_work();
 
 CREATE TABLE sync_finding_groups (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

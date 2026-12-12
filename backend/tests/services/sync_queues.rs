@@ -1157,6 +1157,44 @@ async fn unavailable_input_does_not_authorize_an_automatic_plan() {
 }
 
 #[tokio::test]
+async fn offline_work_is_retried_and_a_verified_noop_closes_only_its_generation() {
+    let h = Harness::scanned().await;
+    let service = &h.service;
+    let policy = h.save(policy(true)).await;
+    let pool = h.database.pool();
+    let pending = || {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT verified < requested FROM sync_policy_sources
+WHERE policy_id = $1 AND source_id = $2",
+        )
+        .bind(policy.id)
+        .bind(DESTINATION)
+        .fetch_one(&pool)
+    };
+    *h.gateway.unavailable.lock().unwrap() = true;
+    service.start(OWNER_ID, policy.id, false).await.unwrap();
+    assert!(service.plan_next().await.unwrap());
+    assert!(pending().await.unwrap());
+    *h.gateway.unavailable.lock().unwrap() = false;
+    h.gateway
+        .progress
+        .lock()
+        .unwrap()
+        .extend(["10", "20", "30", "40"].map(|k| (k.into(), 5)));
+    h.scan().await;
+    sqlx::query("UPDATE sync_policy_sources SET retry_at = current_timestamp")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(service.store.queue_due().await.unwrap());
+    assert!(pending().await.unwrap());
+    assert!(service.plan_next().await.unwrap());
+    assert!(!pending().await.unwrap());
+    assert!(!service.execute_next().await.unwrap());
+    h.database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn deselection_pauses_routes_and_keeps_possible_dispatches() {
     let h = Harness::scanned().await;
     let service = &h.service;

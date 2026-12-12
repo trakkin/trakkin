@@ -422,6 +422,7 @@ VALUES ($1, 'write', $2, $3, $4, $5, $6, $7, $8, $9)
             release_event(&mut tx, write.id).await?;
         }
         if status == WriteStatus::Applied {
+            super::work::verify(&mut tx, write.run_id).await?;
             for lock in write
                 .document
                 .locks

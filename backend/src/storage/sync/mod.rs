@@ -8,6 +8,7 @@ mod recovery;
 mod removals;
 mod review;
 mod runs;
+mod work;
 
 pub use crate::models::sync::{Lock, LockMode};
 pub use delivery::{ClaimedWrite, Delivery, HistoryReservation};

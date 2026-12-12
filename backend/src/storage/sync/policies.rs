@@ -168,10 +168,11 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                 r#"
 INSERT INTO sync_policy_sources (
     policy_id,
-    source_id, role, position, removal_baseline
+    source_id, role, position, requested, removal_baseline
 )
 SELECT
     $1 AS policy_id, source_id, $2 AS role, position,
+    CASE WHEN $2 = 'destination' THEN 1 ELSE 0 END AS requested,
     (
         SELECT revision
         FROM catalog_source_updates u

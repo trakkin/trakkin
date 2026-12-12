@@ -130,7 +130,15 @@ SELECT
     p.pending_at, p.pending_trigger, p.pending_review
 FROM sync_policies p
 WHERE
-    p.enabled AND LEAST(p.next_run_at, p.pending_at) <= $1
+    p.enabled AND (
+        LEAST(p.next_run_at, p.pending_at) <= $1
+        OR EXISTS (
+            SELECT 1 FROM sync_policy_sources d
+            WHERE
+                d.policy_id = p.id AND d.role = 'destination'
+                AND d.verified < d.requested AND d.retry_at <= $1
+        )
+    )
     AND (NOT p.pending_review OR p.pending_at <= $1)
     AND NOT EXISTS (
         SELECT 1
@@ -163,7 +171,8 @@ LIMIT 1
         let trigger = match (schedule_due, pending_due) {
             (Some(scheduled), Some(pending)) if scheduled <= pending => RunTrigger::Schedule,
             (_, Some(_)) => due.pending_trigger.unwrap_or(RunTrigger::PolicySave),
-            (_, None) => RunTrigger::Schedule,
+            (Some(_), None) => RunTrigger::Schedule,
+            (None, None) => RunTrigger::SourceChange,
         };
         let next = if schedule_due.is_some() {
             policy
@@ -321,6 +330,9 @@ WHERE id = $1
         .bind(evidence.map(Json))
         .execute(&mut *tx)
         .await?;
+        if !matches!(run.mode, PlanMode::Preview) && status != RunStatus::Failed {
+            super::work::verify(&mut tx, run.id).await?;
+        }
         record_activity(&mut tx, run.id, summary.as_deref()).await?;
         tx.commit().await?;
         Ok(())
@@ -391,8 +403,11 @@ INSERT INTO sync_runs (
     .bind(Json(&policy.draft.request.rules))
     .bind(PlanMode::new(preview, policy.draft.review))
     .bind(trigger)
-    .execute(tx)
+    .execute(&mut *tx)
     .await?;
+    if !preview {
+        super::work::capture(tx, policy.id, id).await?;
+    }
     Ok(id)
 }
 
