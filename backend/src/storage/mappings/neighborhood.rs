@@ -4,24 +4,38 @@ use sqlx::PgConnection;
 
 use super::{ApplicationError, MAXIMUM_BATCH, database_error};
 
+const MAX_CLAIMS: usize = 100_000;
+const MAX_REFERENCES: usize = 100_000;
+const MAX_POSTINGS: usize = 300_000;
+pub(super) const MAX_DOCUMENT_BYTES: i64 = 64 * 1024 * 1024;
+
 pub(super) struct Claim {
     pub id: String,
     pub priority: i64,
     pub endpoints: BTreeSet<String>,
+    bytes: i64,
 }
 
 pub(super) struct Group {
     pub claims: Vec<Claim>,
     pub roots: BTreeSet<String>,
+    pub bytes: i64,
+}
+
+impl Group {
+    pub fn oversized(&self) -> bool {
+        self.bytes > MAX_DOCUMENT_BYTES
+    }
 }
 
 pub(super) async fn discover(
     connection: &mut PgConnection,
     roots: &[String],
-) -> Result<Vec<Group>, ApplicationError> {
+) -> Result<Option<Vec<Group>>, ApplicationError> {
     let mut pending = roots.iter().cloned().collect::<BTreeSet<_>>();
     let mut seen = pending.clone();
     let mut claims = BTreeMap::<String, Claim>::new();
+    let mut postings = 0usize;
     while !pending.is_empty() {
         let wave = std::mem::take(&mut pending).into_iter().collect::<Vec<_>>();
         for batch in wave.chunks(MAXIMUM_BATCH) {
@@ -34,6 +48,7 @@ JOIN mapping_endpoints e
         e.reference_hash = mapping_reference_hash(requested.reference)
         AND e.reference = requested.reference
 JOIN mapping_claims USING (source_id, claim_id)
+LIMIT 100001
 "#,
             )
             .bind(batch)
@@ -44,11 +59,15 @@ JOIN mapping_claims USING (source_id, claim_id)
                 .into_iter()
                 .filter(|id| !claims.contains_key(id))
                 .collect::<Vec<_>>();
+            if claims.len() + added.len() > MAX_CLAIMS {
+                return Ok(None);
+            }
             for ids in added.chunks(MAXIMUM_BATCH) {
-                let rows = sqlx::query_as::<_, (String, i64, String)>(
+                let rows = sqlx::query_as::<_, (String, i64, i64, String)>(
                     r#"
 SELECT
-    c.claim_id, s.priority, e.reference
+    c.claim_id, s.priority,
+    octet_length(o.canonical_record)::bigint AS bytes, e.reference
 FROM mapping_claims c
 JOIN mapping_origins o USING (source_id, claim_id)
 JOIN mapping_endpoints e USING (source_id, claim_id)
@@ -60,7 +79,11 @@ WHERE c.claim_id = any($1) AND NOT o.blocked
                 .fetch_all(&mut *connection)
                 .await
                 .map_err(database_error)?;
-                for (id, priority, root) in rows {
+                postings += rows.len();
+                if postings > MAX_POSTINGS {
+                    return Ok(None);
+                }
+                for (id, priority, bytes, root) in rows {
                     if seen.insert(root.clone()) {
                         pending.insert(root.clone());
                     }
@@ -69,15 +92,19 @@ WHERE c.claim_id = any($1) AND NOT o.blocked
                         .or_insert_with(|| Claim {
                             id,
                             priority,
+                            bytes,
                             endpoints: BTreeSet::new(),
                         })
                         .endpoints
                         .insert(root);
                 }
             }
+            if seen.len() > MAX_REFERENCES {
+                return Ok(None);
+            }
         }
     }
-    Ok(partition(claims))
+    Ok(Some(partition(claims)))
 }
 
 fn partition(mut claims: BTreeMap<String, Claim>) -> Vec<Group> {
@@ -107,6 +134,7 @@ fn partition(mut claims: BTreeMap<String, Claim>) -> Vec<Group> {
         connected
             .sort_unstable_by(|a, b| a.priority.cmp(&b.priority).then_with(|| a.id.cmp(&b.id)));
         groups.push(Group {
+            bytes: connected.iter().map(|c| c.bytes).sum(),
             claims: connected,
             roots,
         });

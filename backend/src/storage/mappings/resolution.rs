@@ -43,9 +43,50 @@ impl Component {
         connection: &mut PgConnection,
         references: &[String],
     ) -> Result<Self, ApplicationError> {
-        let groups = neighborhood::discover(connection, references).await?;
         let mut output = Self::default();
-        output.load_documents(connection, &groups).await?;
+        let mut remaining = references.iter().cloned().collect::<BTreeSet<_>>();
+        while !remaining.is_empty() {
+            let seeds = (0..MAXIMUM_BATCH)
+                .filter_map(|_| remaining.pop_first())
+                .collect::<Vec<_>>();
+            let mut stack = vec![seeds];
+            while let Some(mut roots) = stack.pop() {
+                roots.retain(|root| {
+                    !output.matches.contains_key(root) && !output.unavailable.contains(root)
+                });
+                if roots.is_empty() {
+                    continue;
+                }
+                let Some(groups) = neighborhood::discover(connection, &roots).await? else {
+                    if roots.len() > 1 {
+                        stack.push(roots.split_off(roots.len() / 2));
+                        stack.push(roots);
+                    } else {
+                        output.isolate(roots);
+                    }
+                    continue;
+                };
+                let mut pending = Vec::new();
+                let mut bytes = 0;
+                for group in groups {
+                    for root in &group.roots {
+                        remaining.remove(root);
+                    }
+                    if group.oversized() {
+                        output.isolate(group.roots);
+                        continue;
+                    }
+                    if bytes + group.bytes > neighborhood::MAX_DOCUMENT_BYTES {
+                        output.load_documents(connection, &pending).await?;
+                        pending.clear();
+                        bytes = 0;
+                    }
+                    bytes += group.bytes;
+                    pending.push(group);
+                }
+                output.load_documents(connection, &pending).await?;
+            }
+        }
         Ok(output)
     }
 
@@ -127,9 +168,7 @@ WHERE c.claim_id = any($1) AND NOT o.blocked
         let mut roots = roots.into_iter();
         if let Some(root) = roots.next() {
             if self.diagnostics.len() < MAX_DIAGNOSTICS {
-                self.diagnostics.push(format!(
-                    "Mapping component at {root} exceeds its budget or could not be verified; no decisions allowed."
-                ));
+                self.diagnostics.push(format!("Mapping component at {root} exceeds its budget or could not be verified; no decisions allowed."));
             }
             self.unavailable.insert(root);
             self.unavailable.extend(roots);
