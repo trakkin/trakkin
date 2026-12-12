@@ -289,6 +289,15 @@ async fn administrators_manage_users_sessions_and_policy_without_exposing_creden
         .await,
         403
     );
+    assert_eq!(
+        status_code(
+            client
+                .post(format!("{api}/admin/release"))
+                .header("cookie", &member)
+        )
+        .await,
+        403
+    );
     for path in ["users", "admin/audit", "admin/overview", "admin/backups"] {
         assert_eq!(
             status_code(

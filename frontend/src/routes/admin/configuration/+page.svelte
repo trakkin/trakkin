@@ -12,9 +12,10 @@ import AdminSection from "$/routes/admin/AdminSection.svelte";
 import Authentication from "$/routes/admin/configuration/Authentication.svelte";
 import Backups from "$/routes/admin/configuration/Backups.svelte";
 import NetworkSetting from "$/routes/admin/configuration/NetworkSetting.svelte";
+import OptionsForm from "$/routes/admin/configuration/OptionsForm.svelte";
 import SettingGrid from "$/routes/admin/configuration/SettingGrid.svelte";
 import SettingRow from "$/routes/admin/configuration/SettingRow.svelte";
-import { Database, Network } from "@lucide/svelte";
+import { Database, Download, Network } from "@lucide/svelte";
 import { LoadingState, TextInput, UnavailableState } from "@trakkin/svelte";
 import { onMount, tick } from "svelte";
 
@@ -129,6 +130,31 @@ onMount(() => void load());
           {busy}
           onsave={saveOptions}
         />
+        <AdminSection
+          title="Updates"
+          icon={Download}
+          id="updates"
+        >
+          <OptionsForm
+            options={settings.options}
+            {busy}
+            onsave={saveOptions}
+            fields={[
+              {
+                key: "UPDATE_CHECKS_ENABLED",
+                label: "Check for Trakkin updates",
+                toggle: true,
+                description:
+                  "Notify administrators when a new version is available. Updates aren't installed automatically.",
+              },
+              {
+                key: "UPDATE_CHECK_INTERVAL",
+                label: "Check interval",
+                description: "Enter a duration of at least one minute, such as 1h or 7d.",
+              },
+            ]}
+          />
+        </AdminSection>
       </div>
     {/key}
   {/if}

@@ -2,7 +2,7 @@ use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, State},
     http::StatusCode,
-    routing::get,
+    routing::{get, post},
 };
 
 use crate::{
@@ -12,13 +12,14 @@ use crate::{
     },
     models::auth::User,
     runtime::backup::BackupRun,
-    services::instance::{InstanceSettings, Overview, UpdateInstanceSettings},
+    services::instance::{InstanceSettings, Overview, Release, UpdateInstanceSettings},
     storage::audit::{AuditEvent, AuditQuery},
 };
 
 pub(super) fn router() -> Router<HttpState> {
     Router::new()
         .route("/api/v1/admin/overview", get(server_overview))
+        .route("/api/v1/admin/release", post(latest_release))
         .route(
             "/api/v1/admin/backups",
             get(list_backups).post(start_backup),
@@ -91,6 +92,19 @@ pub(super) async fn server_overview(State(state): State<HttpState>) -> Json<Over
             .overview(&state.data_directory)
             .await,
     )
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/admin/release", tag = "settings",
+    summary = "Check for updates",
+    description = "Contact GitHub for the latest public Trakkin release.",
+    responses((status = 200, description = "Published release.", body = Release),
+              (status = 500, description = "Release information unavailable.", body = ErrorResponse))
+)]
+pub(super) async fn latest_release(
+    State(state): State<HttpState>,
+) -> Result<Json<Release>, HttpError> {
+    Ok(Json(state.application.instance.check_release().await?))
 }
 
 #[utoipa::path(

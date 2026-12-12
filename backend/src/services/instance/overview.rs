@@ -4,7 +4,7 @@ use serde::Serialize;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
-use super::{DEFAULT_BIND, InstanceService, Network, VERSION};
+use super::{DEFAULT_BIND, InstanceService, Network, Release, VERSION};
 use crate::runtime::backup::LAST_BACKUP;
 
 #[derive(Serialize, ToSchema)]
@@ -22,6 +22,9 @@ pub(crate) struct Overview {
     total_bytes: Option<u64>,
     last_backup: Option<i64>,
     next_backup: Option<i64>,
+    latest_release: Option<Release>,
+    release_checked_at: Option<i64>,
+    release_check_failed: bool,
     pending_restart: bool,
     attention: Vec<String>,
     workers: usize,
@@ -34,6 +37,9 @@ struct Maintenance {
     network: Network,
     database_bytes: Option<i64>,
     attention: Vec<String>,
+    release_version: Option<String>,
+    release_checked_at: Option<OffsetDateTime>,
+    release_check_failed: bool,
     last_backup: Option<OffsetDateTime>,
 }
 
@@ -75,6 +81,9 @@ impl InstanceService {
             AND severity IN ('warning', 'error')
         ORDER BY updated_at DESC LIMIT 8
     ) AS attention,
+    release_version,
+    release_checked_at,
+    release_check_failed,
     (
         SELECT max(finished_at)
         FROM instance_backups
@@ -113,6 +122,12 @@ FROM instance_settings WHERE singleton",
             total_bytes: storage.map(|(_, total)| total),
             last_backup: last_backup.max(status.last_backup.map(|v| v.unix_timestamp())),
             next_backup: next_backup.map(OffsetDateTime::unix_timestamp),
+            latest_release: status
+                .release_version
+                .as_deref()
+                .and_then(|v| Release::from_version(v).ok()),
+            release_checked_at: status.release_checked_at.map(|v| v.unix_timestamp()),
+            release_check_failed: status.release_check_failed,
             attention: status.attention,
             pending_restart,
             workers: self.workers.len(),

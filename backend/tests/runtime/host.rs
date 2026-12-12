@@ -59,6 +59,7 @@ fn host_command(directory: &std::path::Path, address: &str) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_trakkin"));
     command
         .env("TRAKKIN_APP_BIND", address)
+        .env("TRAKKIN_APP_UPDATE_CHECKS_ENABLED", "false")
         .env_remove("TRAKKIN_APP_AUTH_ENABLED")
         .env("TRAKKIN_APP_INITIAL_ADMIN_PASSWORD", ADMIN_PASSWORD)
         .env("TRAKKIN_APP_INITIAL_ADMIN_USERNAME", "admin")

@@ -105,7 +105,11 @@ onMount(() => void load());
         {#each overview.attention as title}<Notice tone="warning">{title}</Notice>{/each}
       </AdminSection>
 
-      <Maintenance {overview} />
+      <Maintenance
+        {overview}
+        {busy}
+        onrefresh={load}
+      />
 
       <AdminSection
         title="Recent changes"

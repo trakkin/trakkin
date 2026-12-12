@@ -1,5 +1,6 @@
 export const overview = {
   attention: [],
+  releaseCheckFailed: false,
   pendingRestart: false,
   version: "1.0.0",
   uptimeSeconds: 3650,

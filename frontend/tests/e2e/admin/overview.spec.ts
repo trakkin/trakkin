@@ -1,18 +1,58 @@
 import { overview } from "$tests/e2e/admin/fixtures";
-import { configuration, fallback, json, mockApi } from "$tests/support/api";
+import { apiError, configuration, fallback, json, mockApi } from "$tests/support/api";
 import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
 
-test("the overview shows the state of the server", async ({ page }) => {
+test("updates are checked on request", async ({ page }) => {
+  let checks = 0;
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/admin/overview") return json(route, overview);
+    if (path === "/api/v1/admin/overview")
+      return json(route, { ...overview, latestRelease: checks ? { updateAvailable: true, version: "1.1.0" } : null });
+    if (path === "/api/v1/admin/release") {
+      expect(route.request().method()).toBe("POST");
+      checks++;
+      return json(route, { updateAvailable: true, version: "1.1.0" });
+    }
     return fallback(route);
   });
   await page.goto("/admin");
   await expect(page.getByText("4 of 4 running")).toBeVisible();
   await expect(page.getByText("Last successful backup · Never")).toBeVisible();
   await expect(page.getByText("Next run · Not scheduled")).toBeVisible();
+  expect(checks).toBe(0);
+  await page.getByRole("button", { name: "Check for updates" }).click();
+  await expect(page.getByText("Version 1.1.0 is available.")).toBeVisible();
+  expect(checks).toBe(1);
   await expectNoHorizontalOverflow(page);
+});
+
+test("a failed update check can be retried in the updates row", async ({ page }) => {
+  let checks = 0;
+  const latestRelease = { updateAvailable: false, version: overview.version };
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/admin/overview")
+      return json(route, { ...overview, latestRelease, releaseCheckFailed: checks === 1 });
+    if (path === "/api/v1/admin/release") {
+      if (++checks === 1) return apiError(route, 502, "unavailable", "Could not check GitHub for updates.");
+      return json(route, latestRelease);
+    }
+    return fallback(route);
+  });
+  await page.goto("/admin");
+  const check = page.getByRole("button", { name: "Check for updates" });
+  const retry = page.getByRole("button", { name: "Check failed · Retry" });
+  await check.click();
+  await expect(retry).toBeEnabled();
+  await expect(retry).toHaveAttribute("title", /Could not check GitHub for updates/);
+  await expect(page.getByText("Trakkin is up to date.", { exact: false })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Maintenance" }).getByRole("alert")).toHaveCount(0);
+  await expectNoHorizontalOverflow(page);
+  await page.reload();
+  await retry.click();
+  await expect(check).toBeEnabled();
+  await expect(page.getByText("Trakkin is up to date.", { exact: false })).toBeVisible();
+  expect(checks).toBe(2);
 });
 
 test("an external master key disables built-in backups across administration", async ({ page }) => {

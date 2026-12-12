@@ -1310,6 +1310,11 @@ export interface OrderMappingSources {
   sourceIds: string[];
 }
 
+export interface Release {
+  updateAvailable: boolean;
+  version: string;
+}
+
 export interface Overview {
   attention: string[];
   availableBytes?: number | null;
@@ -1317,8 +1322,11 @@ export interface Overview {
   databaseBytes?: number | null;
   embedded: boolean;
   lastBackup?: number | null;
+  latestRelease?: Release | null;
   nextBackup?: number | null;
   pendingRestart: boolean;
+  releaseCheckFailed: boolean;
+  releaseCheckedAt?: number | null;
   runningWorkers: number;
   totalBytes?: number | null;
   uptimeSeconds: number;
@@ -2029,6 +2037,17 @@ export const serverOverview = async (options?: Parameters<typeof generatedFetch>
   return generatedFetch<Overview>(getServerOverviewUrl(), {
     ...options,
     method: "GET",
+  });
+};
+
+export const getLatestReleaseUrl = () => {
+  return `/api/v1/admin/release`;
+};
+
+export const latestRelease = async (options?: Parameters<typeof generatedFetch>[1]): Promise<Release> => {
+  return generatedFetch<Release>(getLatestReleaseUrl(), {
+    ...options,
+    method: "POST",
   });
 };
 

@@ -1,6 +1,7 @@
 mod overview;
 mod preferences;
 mod settings;
+mod updates;
 
 use std::{
     net::{Ipv4Addr, SocketAddr},
@@ -21,6 +22,7 @@ pub(crate) use overview::Overview;
 pub(crate) use preferences::Preferences;
 use settings::Network;
 pub(crate) use settings::{InstanceSettings, UpdateInstanceSettings};
+pub(crate) use updates::Release;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(crate) const DEFAULT_BIND: SocketAddr =
@@ -33,6 +35,7 @@ pub struct InstanceService {
     pub(crate) backups_available: bool,
     pub(crate) backup_requested: Arc<Notify>,
     changes: Arc<Mutex<()>>,
+    release_check: Arc<Mutex<()>>,
     pub(crate) workers: Vec<tokio::task::AbortHandle>,
     pub(crate) public_url: PublicUrl,
     pub(crate) bind_address: SocketAddr,
@@ -85,6 +88,7 @@ impl InstanceService {
             preferences: Preferences::load(&pool).await?,
             changes: Arc::default(),
             backup_requested: Arc::default(),
+            release_check: Arc::default(),
             backups_available: embedded && std::env::var_os("TRAKKIN_APP_MASTER_KEY").is_none(),
             pool,
             workers: Vec::new(),

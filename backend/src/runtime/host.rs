@@ -363,6 +363,11 @@ WHERE finished_at IS NULL",
                 .await;
             }
         });
+        workers.spawn({
+            let instance = application.instance.clone();
+            let shutdown = shutdown_receiver.clone();
+            async move { instance.check_releases(shutdown).await }
+        });
         if application.instance.backups_available {
             workers.spawn(super::backup::run(
                 application.instance.clone(),

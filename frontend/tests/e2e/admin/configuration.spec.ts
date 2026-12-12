@@ -139,6 +139,7 @@ test("configuration shows defaults and keeps managed values read-only", async ({
   await expect(page.getByRole("dialog", { name: "About Session lifetime" })).toContainText("24h");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("textbox", { name: "Session lifetime" })).toHaveValue("");
+  await expect(page.getByRole("textbox", { name: "Check interval" })).toHaveAttribute("placeholder", "24h");
   await expect(page.getByRole("textbox", { name: "Issuer URL" })).toBeDisabled();
   await expect(page.getByRole("textbox", { name: "Client ID" })).toHaveValue("trakkin");
   await expect(page.getByLabel("Client secret", { exact: true })).toBeDisabled();

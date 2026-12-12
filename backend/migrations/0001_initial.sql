@@ -4,7 +4,10 @@ CREATE TABLE instance_settings (
     singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
     public_url TEXT,
     bind_address TEXT,
-    options JSONB NOT NULL DEFAULT '{}'
+    options JSONB NOT NULL DEFAULT '{}',
+    release_version TEXT,
+    release_checked_at TIMESTAMPTZ,
+    release_check_failed BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 INSERT INTO instance_settings (singleton) VALUES (TRUE);

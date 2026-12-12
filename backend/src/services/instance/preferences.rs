@@ -19,6 +19,8 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("OIDC_ALLOW_REGISTRATION", "true"),
     ("SESSION_LIFETIME", "24h"),
     ("IDLE_TIMEOUT", "never"),
+    ("UPDATE_CHECKS_ENABLED", "true"),
+    ("UPDATE_CHECK_INTERVAL", "24h"),
     ("RECOVERY_RETENTION_DAYS", "30"),
     ("BACKUP_ENABLED", "false"),
     ("BACKUP_SCHEDULE", "0 3 * * *"),
@@ -77,6 +79,7 @@ pub(crate) struct Preferences {
     pub allow_registration: bool,
     pub lifetime: Option<i64>,
     pub idle: Option<i64>,
+    pub update_interval: Option<i64>,
     pub recovery_days: i32,
     pub backup: BackupOptions,
     pub settings: Vec<Setting>,
@@ -143,16 +146,24 @@ impl Preferences {
                 .parse::<bool>()
                 .map_err(|_| invalid(&format!("TRAKKIN_APP_{key} expects true or false")))
         };
-        let timeout = |key: &str| {
-            if values[key] == "never" {
-                return Ok(None);
-            }
-            seconds(&values[key]).map(Some).ok_or_else(|| {
+        let duration = |key: &str| {
+            seconds(&values[key]).ok_or_else(|| {
                 invalid(&format!(
                     "TRAKKIN_APP_{key} expects a duration such as 30m, 24h or 7d"
                 ))
             })
         };
+        let timeout = |key: &str| {
+            if values[key] == "never" {
+                Ok(None)
+            } else {
+                duration(key).map(Some)
+            }
+        };
+        let interval = duration("UPDATE_CHECK_INTERVAL")?;
+        if interval < 60 {
+            return Err(invalid("Update checks must be at least a minute apart"));
+        }
         let count = |key: &str| {
             values[key]
                 .parse::<u32>()
@@ -189,6 +200,7 @@ impl Preferences {
             allow_registration: boolean("OIDC_ALLOW_REGISTRATION")?,
             lifetime: timeout("SESSION_LIFETIME")?,
             idle: timeout("IDLE_TIMEOUT")?,
+            update_interval: boolean("UPDATE_CHECKS_ENABLED")?.then_some(interval),
             recovery_days: i32::try_from(count("RECOVERY_RETENTION_DAYS")?)
                 .ok()
                 .filter(|d| *d > 0)

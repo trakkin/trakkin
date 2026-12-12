@@ -78,6 +78,7 @@ use crate::{
         accounts::disconnect_oidc,
         instance::instance_settings,
         instance::server_overview,
+        instance::latest_release,
         instance::list_backups,
         instance::start_backup,
         instance::audit_history,

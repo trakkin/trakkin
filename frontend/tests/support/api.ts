@@ -89,6 +89,8 @@ export const configuration: InstanceSettings = {
     OIDC_ALLOW_REGISTRATION: "true",
     SESSION_LIFETIME: "24h",
     IDLE_TIMEOUT: "never",
+    UPDATE_CHECKS_ENABLED: "true",
+    UPDATE_CHECK_INTERVAL: "24h",
     RECOVERY_RETENTION_DAYS: "30",
     BACKUP_ENABLED: "false",
     BACKUP_SCHEDULE: "0 3 * * *",
