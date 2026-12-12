@@ -3,7 +3,7 @@ import { configuration, fallback, json, mockApi } from "$tests/support/api";
 import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
 
 test("an administrator can save a public URL and undo a pending change", async ({ page }) => {
-  const address = "https://media.example.org";
+  const address = "https://media.example.org/team/reader";
   let publicUrl: string | null = null;
   await mockApi(page, async (route) => {
     const request = route.request();
@@ -51,7 +51,7 @@ test("an administrator can save a public URL and undo a pending change", async (
 });
 
 test("the environment override is read-only in a shared workspace", async ({ page }) => {
-  const url = "https://example.org";
+  const url = "https://example.org/reader";
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/v1/auth/session")
@@ -96,7 +96,7 @@ test("bind changes are saved independently of a managed public URL", async ({ pa
       expect(request.postDataJSON()).toEqual({ bindAddress: "[::1]:9090" });
       bindAddress = request.postDataJSON().bindAddress;
     }
-    const url = "https://example.org";
+    const url = "https://example.org/media";
     return json(route, {
       ...configuration,
       activePublicUrl: url,

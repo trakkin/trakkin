@@ -983,21 +983,29 @@ async fn unconfigured_host(
     directory: &std::path::Path,
     address: &str,
 ) -> (tokio::process::Child, String) {
-    setup_host(directory, address, false).await
+    setup_host(directory, address, false, None).await
 }
 
 async fn setup_host(
     directory: &std::path::Path,
     address: &str,
     enforce: bool,
+    prefix: Option<&str>,
 ) -> (tokio::process::Child, String) {
     let console = tempfile::NamedTempFile::new().unwrap();
     let mut command = host_command(directory, address);
     if enforce {
         command.env("TRAKKIN_APP_AUTH_ENABLED", "true");
     }
+    if let Some(prefix) = prefix {
+        command.env(
+            "TRAKKIN_APP_PUBLIC_URL",
+            format!("http://{address}{prefix}"),
+        );
+    } else {
+        command.env_remove("TRAKKIN_APP_PUBLIC_URL");
+    }
     let child = command
-        .env_remove("TRAKKIN_APP_PUBLIC_URL")
         .env_remove("TRAKKIN_APP_INITIAL_ADMIN_PASSWORD")
         .env_remove("TRAKKIN_APP_INITIAL_ADMIN_USERNAME")
         .stderr(console.reopen().unwrap())
@@ -1016,6 +1024,54 @@ async fn setup_host(
             .contains(&code)
     );
     (child, code)
+}
+
+#[cfg(feature = "bundled")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the bundled frontend, Node.js and Playwright Chromium"]
+async fn live_browser_uses_an_isolated_host() {
+    for prefix in ["", "/preview/reader"] {
+        live_browser(prefix).await;
+    }
+}
+
+#[cfg(feature = "bundled")]
+async fn live_browser(prefix: &str) {
+    let directory = tempdir().unwrap();
+    let database = isolated::start(directory.path()).await;
+    sqlx::query(
+        "INSERT INTO provider_sources (id, repository_url, trusted_at, last_checked_at)
+VALUES (
+    gen_random_uuid(), 'https://registry.example/providers',
+    current_timestamp, current_timestamp
+)",
+    )
+    .execute(&database.pool())
+    .await
+    .unwrap();
+    database.shutdown().await.unwrap();
+
+    let address = available_address();
+    let (host, code) = setup_host(
+        directory.path(),
+        &address,
+        false,
+        (!prefix.is_empty()).then_some(prefix),
+    )
+    .await;
+    let result = timeout(
+        Duration::from_secs(90),
+        Command::new("node")
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../frontend"))
+            .env("TRAKKIN_TEST_SETUP_CODE", code)
+            .args(["--import", "tsx", "tests/live.ts"])
+            .arg(format!("http://{address}{prefix}/"))
+            .kill_on_drop(true)
+            .status(),
+    )
+    .await;
+    stop_host(host).await;
+    assert!(result.unwrap().unwrap().success());
 }
 
 #[tokio::test(flavor = "multi_thread")]

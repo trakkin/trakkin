@@ -146,6 +146,7 @@ async fn saved_public_url_applies_on_restart_and_survives_an_environment_overrid
         assert_eq!(status_code(put(invalid)).await, 400);
     }
     assert_eq!(json_response(get()).await, pending);
+    assert_eq!(status_code(client.put(&mounted)).await, 405);
     stop_host(host).await;
 
     let host = host_command(directory.path(), &address).spawn().unwrap();

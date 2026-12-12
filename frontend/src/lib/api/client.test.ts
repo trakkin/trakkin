@@ -13,6 +13,7 @@ import {
   removeProvider,
   streamLogs,
 } from "$/lib/api/generated/client";
+import { serverHref, setServerRoot } from "$/lib/api/paths";
 import { clearSession, setSession } from "$/lib/state/session";
 
 test("generated URLs encode each path segment and preserve query values", () => {
@@ -28,6 +29,21 @@ test("generated URLs encode each path segment and preserve query values", () => 
   assert.equal(url.searchParams.get("search"), "title & date");
   assert.equal(url.searchParams.get("cursor"), "cursor/%");
   assert.equal(url.searchParams.get("expectedFingerprint"), "revision");
+});
+
+test("server paths use the deployment root without rewriting external URLs", async (context) => {
+  const path = "/api/v1/mappings/sources/personal%2Fsource?search=a%26b";
+  assert.equal(serverHref(path), path);
+  setServerRoot("/preview/reader/");
+  context.after(() => setServerRoot("/"));
+  context.mock.method(globalThis, "fetch", async (input: string) => {
+    assert.equal(input, "/preview/reader" + path);
+    return Response.json({});
+  });
+  await generatedFetch(path);
+  assert.equal(serverHref("/activity"), "/preview/reader/activity");
+  assert.equal(serverHref("https://example.test/releases"), "https://example.test/releases");
+  assert.equal(serverHref("//example.test/releases"), "//example.test/releases");
 });
 
 test("generated JSON commands preserve case-insensitive header overrides", async (context) => {

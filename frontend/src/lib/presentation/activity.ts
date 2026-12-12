@@ -1,4 +1,5 @@
 import { type Activity, getGetBinaryAssetUrl, getGetDirectoryArtworkUrl } from "$/lib/api/generated/client";
+import { serverHref } from "$/lib/api/paths";
 import { utf8Hex } from "$/lib/api/scalars";
 import {
   ArrowDownLeft,
@@ -55,11 +56,8 @@ export function activityStyle(event: Activity) {
 
 export function activityConnectionIcon({ sourceId, connectionIcon }: Activity) {
   if (!sourceId || !connectionIcon) return;
-  return getGetDirectoryArtworkUrl(
-    sourceId,
-    "connection",
-    utf8Hex(connectionIcon.namespace),
-    utf8Hex(connectionIcon.value),
+  return serverHref(
+    getGetDirectoryArtworkUrl(sourceId, "connection", utf8Hex(connectionIcon.namespace), utf8Hex(connectionIcon.value)),
   );
 }
 
@@ -72,7 +70,7 @@ export function activityImages(event: Activity): ArtworkImage[] {
   return [...(event.artwork ?? [])]
     .sort((a, b) => rank(a.kind) - rank(b.kind))
     .map((asset) => ({
-      src: getGetBinaryAssetUrl(source, key, utf8Hex(asset.namespace), utf8Hex(asset.key)),
+      src: serverHref(getGetBinaryAssetUrl(source, key, utf8Hex(asset.namespace), utf8Hex(asset.key))),
       fit: asset.kind === "icon" ? "contain" : "cover",
     }));
 }

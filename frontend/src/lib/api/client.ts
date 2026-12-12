@@ -1,4 +1,5 @@
 import type { ErrorResponse, FieldProblemResponse } from "$/lib/api/generated/client";
+import { serverHref } from "$/lib/api/paths";
 import { clearSession, consumeActivity, sessionRequest } from "$/lib/state/session";
 
 export class ApiRequestError extends Error {
@@ -59,7 +60,7 @@ async function request(path: string, options: RequestInit = {}) {
   }
   const signal = options.signal ? AbortSignal.any([options.signal, session.signal]) : session.signal;
   signal.throwIfAborted();
-  const response = await fetch(path, { ...options, headers, signal });
+  const response = await fetch(serverHref(path), { ...options, headers, signal });
   signal.throwIfAborted();
   const mediaType = response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
   const isJson = mediaType === "application/json" || Boolean(mediaType?.endsWith("+json"));

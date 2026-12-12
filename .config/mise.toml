@@ -32,6 +32,10 @@ CARGO_TARGET_DIR = "{{config_root}}/target"
 "npm:oxlint" = "1.90.0"
 "npm:oxlint-tsgolint" = "7.0.2005"
 
+[tasks.build]
+description = "Build the self-contained release executable"
+run = { task = "//backend:build" }
+
 [tasks.check]
 description = "Run all project checks"
 depends = [":check:config", "//backend:check", "//crates:check", "//frontend:check"]

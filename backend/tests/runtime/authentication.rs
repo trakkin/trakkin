@@ -193,7 +193,7 @@ async fn guided_shared_access_requires_the_console_code_and_survives_restart() {
     assert_shared(&client, &api).await;
     stop_host(host).await;
 
-    let (host, code) = setup_host(directory.path(), &address, true).await;
+    let (host, code) = setup_host(directory.path(), &address, true, None).await;
     let status = json_response(client.get(format!("{api}/auth/session"))).await;
     assert_eq!(status["setupRequired"], true);
     assert_eq!(status["canDisableAuthentication"], false);

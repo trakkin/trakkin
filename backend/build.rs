@@ -1,4 +1,4 @@
-use std::error::Error;
+use std::{env, error::Error};
 
 const POSTGRESQL_VERSION: &str = "18.7.0";
 
@@ -6,6 +6,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rustc-env=TRAKKIN_APP_POSTGRESQL_VERSION={POSTGRESQL_VERSION}");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=migrations");
+    let embeds_frontend =
+        cfg!(feature = "bundled") && env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_none();
+    if embeds_frontend {
+        println!("cargo:rerun-if-changed=../frontend/build");
+    }
 
     #[cfg(feature = "embedded-database")]
     embed_postgresql()?;
@@ -15,7 +20,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 #[cfg(feature = "embedded-database")]
 fn embed_postgresql() -> Result<(), Box<dyn Error>> {
-    use std::{env, fs, io, path::PathBuf};
+    use std::{fs, io, path::PathBuf};
 
     use postgresql_archive::{VersionReq, blocking::get_archive, configuration::theseus};
     use sha2::{Digest, Sha256};

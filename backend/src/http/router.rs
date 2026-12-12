@@ -11,14 +11,13 @@ use axum::{
 use crate::{
     Application,
     error::{ApplicationError, ApplicationErrorCode},
-    http::{error::HttpError, routes, state},
+    http::{error::HttpError, frontend, routes, state},
 };
 
 pub fn router(application: Arc<Application>, data_directory: PathBuf) -> Router {
     let http_state = state::state(application, data_directory);
     let public_url = http_state.public_url();
-    let app = routes::router(http_state.clone())
-        .fallback(async || (StatusCode::NOT_FOUND, HttpError::not_found()));
+    let app = frontend::mount(routes::router(http_state.clone()), public_url);
     public_url
         .mount(app)
         .method_not_allowed_fallback(async || {

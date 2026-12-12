@@ -1,4 +1,5 @@
 import * as Api from "$/lib/api/generated/client";
+import { serverHref } from "$/lib/api/paths";
 import { pollTask } from "$/lib/api/polling";
 import { utf8Hex } from "$/lib/api/scalars";
 import { resolve } from "$app/paths";
@@ -29,7 +30,7 @@ export function catalogArtwork(
   return item.artwork.map((asset) => ({
     key: { namespace: asset.namespace, value: asset.key },
     kind: { namespace: "dev.trakkin.artwork", name: asset.kind },
-    href: Api.getGetBinaryAssetUrl(source, utf8Hex(item.key), utf8Hex(asset.namespace), utf8Hex(asset.key)),
+    href: serverHref(Api.getGetBinaryAssetUrl(source, utf8Hex(item.key), utf8Hex(asset.namespace), utf8Hex(asset.key))),
   }));
 }
 

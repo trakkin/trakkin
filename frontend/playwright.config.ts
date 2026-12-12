@@ -15,7 +15,7 @@ export default defineConfig({
   },
   webServer: {
     command: "pnpm start --host 127.0.0.1 --port 4173 --strictPort",
-    env: { TRAKKIN_APP_API_PROXY_TARGET: "" },
+    env: { TRAKKIN_APP_PUBLIC_URL: "http://127.0.0.1:4173", TRAKKIN_APP_API_PROXY_TARGET: "" },
     url: "http://127.0.0.1:4173",
     timeout: 120_000,
     reuseExistingServer: false,

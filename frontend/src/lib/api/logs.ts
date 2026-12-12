@@ -1,4 +1,5 @@
 import * as Api from "$/lib/api/generated/client";
+import { serverHref } from "$/lib/api/paths";
 
 export type LogEntry = Api.LogEntryResponse;
 
@@ -10,7 +11,7 @@ type LogStreamHandlers = {
 };
 
 export function streamLogs(after: string | undefined, handlers: LogStreamHandlers): () => void {
-  const source = new EventSource(Api.getStreamLogsUrl({ after }));
+  const source = new EventSource(serverHref(Api.getStreamLogsUrl({ after })));
 
   source.addEventListener("log", (event) => {
     try {

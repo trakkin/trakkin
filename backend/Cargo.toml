@@ -89,6 +89,7 @@ postgresql_embedded = { version = "0.22.0", default-features = false, optional =
 ] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream"] }
 rolling-file = "0.2.0"
+rust-embed = { version = "8.12.0", optional = true, features = ["include-exclude"] }
 rust_decimal = { version = "1.43.0", default-features = false, features = ["serde", "std"] }
 rustix = { version = "1.1.6", default-features = false, features = ["fs"] }
 semver = { version = "1.0.28", features = ["serde"] }
@@ -158,6 +159,7 @@ tar = { version = "0.4.46", default-features = false, optional = true }
 
 [features]
 default = []
+bundled = ["dep:rust-embed", "embedded-database", "trakkin-web/bundled"]
 embedded-database = ["dep:flate2", "dep:postgresql_archive", "dep:postgresql_embedded", "dep:sha2", "dep:tar"]
 
 [workspace]

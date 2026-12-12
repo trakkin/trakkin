@@ -171,6 +171,20 @@
         "type": "process",
       },
       {
+        "args": ["run", "build"],
+        "command": "mise",
+        "group": {
+          "isDefault": true,
+          "kind": "build",
+        },
+        "label": "Build: App",
+        "options": {
+          "cwd": "${workspaceFolder:trakkin}",
+        },
+        "problemMatcher": [],
+        "type": "process",
+      },
+      {
         "args": ["run", "//frontend:build"],
         "command": "mise",
         "group": "build",

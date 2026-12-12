@@ -1,3 +1,8 @@
+[tasks.build]
+description = "Build the self-contained release executable"
+depends = ["//frontend:build"]
+run = "cargo build --locked --release --features bundled --bin trakkin"
+
 [tasks.check]
 depends = [":check:format", ":check:sql"]
 run = "cargo clippy --locked --all-targets --all-features -- -D warnings -D unsafe-code"

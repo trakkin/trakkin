@@ -83,7 +83,7 @@ onMount(() => void load());
               fallback={location.origin}
               {busy}
               onsave={async (publicUrl) => (await save({ publicUrl })).publicUrl}
-              description={`The address people open, for example https://trakkin.example.com. ${settings.publicUrlRequired ? "OpenID Connect requires this URL. " : ""}Changes take effect after a restart.`}
+              description={`Include the full path, for example https://example.com/trakkin. ${settings.publicUrlRequired ? "OpenID Connect requires this URL." : "Leave blank to serve Trakkin at the root."} Changes take effect after a restart.`}
             />
             <NetworkSetting
               label="Bind address and port"

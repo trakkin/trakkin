@@ -12,7 +12,7 @@
     "clean": "rm -rf .svelte-kit build test-results",
     "dev": "vite dev --host",
     "setup": "pnpm exec playwright install chromium firefox",
-    "start": "vite build && vite preview",
+    "start": "vite build --mode preview && vite preview --mode preview",
     "test": "pnpm test:unit && pnpm test:browser",
     "test:browser": "svelte-kit sync && playwright test",
     "test:unit": "svelte-kit sync && node --import tsx --test \"src/**/*.test.ts\""
