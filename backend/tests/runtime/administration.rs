@@ -393,7 +393,7 @@ async fn saved_listener_and_health_checks_change_together_on_restart() {
     let directory = tempdir().unwrap();
     let address = available_address();
     let other = available_address();
-    let database = isolated::start(directory.path()).await;
+    let database = isolated::start(directory.path()).await.unwrap();
     sqlx::query("UPDATE instance_settings SET bind_address = $1 WHERE singleton")
         .bind(address.to_string())
         .execute(&database.pool())

@@ -259,6 +259,7 @@ async fn sessions_isolate_accounts_and_cannot_override_ownership() {
     let directory = tempdir().unwrap();
     isolated::start(directory.path())
         .await
+        .unwrap()
         .shutdown()
         .await
         .unwrap();
@@ -279,7 +280,7 @@ async fn sessions_isolate_accounts_and_cannot_override_ownership() {
     assert_eq!(create().await.0, 400);
     stop_host(child).await;
 
-    let database = isolated::start(directory.path()).await;
+    let database = isolated::start(directory.path()).await.unwrap();
     let pool = database.pool();
     let reader_id: Uuid = sqlx::query_scalar(
         "SELECT user_id FROM login_identities
@@ -485,7 +486,7 @@ VALUES ('private', $1, 'test', 'info', 'Books', 'Book notice'),
     );
     stop_host(child).await;
 
-    let database = isolated::start(directory.path()).await;
+    let database = isolated::start(directory.path()).await.unwrap();
     let removed: bool = sqlx::query_scalar(
         "
 SELECT
@@ -657,7 +658,7 @@ async fn oidc_flow(guided: bool) {
     let (mut child, code) = if guided {
         unconfigured_host(directory.path(), &address).await
     } else {
-        let database = isolated::start(directory.path()).await;
+        let database = isolated::start(directory.path()).await.unwrap();
         sqlx::query("UPDATE instance_settings SET public_url = $1 WHERE singleton")
             .bind(format!("http://{address}{prefix}"))
             .execute(&database.pool())

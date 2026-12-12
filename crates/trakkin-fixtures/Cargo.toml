@@ -32,12 +32,16 @@ path = "providers/tv-tracker.rs"
 [dependencies]
 anyhow.workspace = true
 axum = { workspace = true, optional = true }
+hex = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
+sha2 = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["io-util", "net", "process", "time"] }
 trakkin-mappings-corpus = { workspace = true, optional = true }
 trakkin-mappings-language = { workspace = true, optional = true }
+trakkin-provider-release = { workspace = true, optional = true }
+trakkin-provider-sdk = { workspace = true, optional = true }
 
 [dev-dependencies]
 crc32fast = "1.5.0"
@@ -49,4 +53,13 @@ trakkin-provider-sdk.workspace = true
 
 [features]
 corpus = ["dep:trakkin-mappings-corpus", "dep:trakkin-mappings-language"]
-services = ["corpus", "dep:axum", "dep:tempfile", "dep:tokio"]
+services = [
+  "corpus",
+  "dep:axum",
+  "dep:hex",
+  "dep:sha2",
+  "dep:tempfile",
+  "dep:tokio",
+  "dep:trakkin-provider-release",
+  "dep:trakkin-provider-sdk",
+]

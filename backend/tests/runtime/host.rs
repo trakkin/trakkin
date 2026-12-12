@@ -1046,7 +1046,7 @@ async fn live_browser_uses_an_isolated_host() {
 #[cfg(feature = "bundled")]
 async fn live_browser(prefix: &str) {
     let directory = tempdir().unwrap();
-    let database = isolated::start(directory.path()).await;
+    let database = isolated::start(directory.path()).await.unwrap();
     sqlx::query(
         "INSERT INTO provider_sources (id, repository_url, trusted_at, last_checked_at)
 VALUES (

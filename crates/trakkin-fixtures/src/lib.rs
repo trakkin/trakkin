@@ -3,6 +3,8 @@ pub mod corpus;
 #[cfg(feature = "services")]
 pub mod git;
 mod openapi;
+#[cfg(feature = "services")]
+pub mod registry;
 pub mod sandbox;
 mod universe;
 #[cfg(feature = "services")]
@@ -16,6 +18,13 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 pub const MAINTAINER: &str = "Elias";
+pub const SERVICES: [Service; 5] = [
+    Service::TvTracker,
+    Service::AnimeTracker,
+    Service::MediaServer,
+    Service::BookTracker,
+    Service::GameTracker,
+];
 pub const SECOND_PART: u32 = 10_000_001;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]

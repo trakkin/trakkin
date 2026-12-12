@@ -1938,13 +1938,16 @@ dependencies = [
  "axum",
  "crc32fast",
  "flate2",
+ "hex",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
  "trakkin-mappings-corpus",
  "trakkin-mappings-language",
+ "trakkin-provider-release",
  "trakkin-provider-sdk",
 ]
 
