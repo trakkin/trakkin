@@ -1,10 +1,11 @@
 <script lang="ts">
-import { catalogArtwork, type CatalogEntry, type CatalogPage } from "$/lib/api/catalog";
+import { catalogArtwork, type CatalogEntry } from "$/lib/api/catalog";
 import { ApiRequestError, getErrorMessage } from "$/lib/api/client";
 import { getCatalog } from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
 import type { SourceDirectory } from "$/lib/api/source-directory";
 import { artworkImages } from "$/lib/presentation/artwork";
+import { CatalogPages, type CatalogWindow } from "$/routes/catalog/catalog-pages";
 import { catalogScan } from "$/routes/catalog/catalog-scan.svelte";
 import CatalogDetails from "$/routes/catalog/CatalogDetails.svelte";
 import CatalogListing from "$/routes/catalog/CatalogListing.svelte";
@@ -14,6 +15,7 @@ import CatalogSearch from "$/routes/catalog/CatalogSearch.svelte";
 import CatalogTrail from "$/routes/catalog/CatalogTrail.svelte";
 import { connectionRows, entryName, entryRow, sourceRows, type CatalogRow } from "$/routes/catalog/listing";
 import { catalogUrl, readCatalogLocation, type CatalogLocation } from "$/routes/catalog/location";
+import { catalogLayout } from "$/routes/catalog/page-layout";
 import { type CatalogViewMode, catalogViewPreference, isCatalogViewMode } from "$/routes/catalog/preferences";
 import { goto } from "$app/navigation";
 import { resolve } from "$app/paths";
@@ -37,7 +39,6 @@ import { onMount, untrack } from "svelte";
 type Props = { data: SourceDirectory; onreload: () => Promise<void> };
 
 let { data, onreload }: Props = $props();
-const pageSize = 60;
 const location = $derived(readCatalogLocation(page.url));
 const connectionId = $derived(location.connection);
 const sourceId = $derived(location.source);
@@ -68,11 +69,12 @@ const crumbs = $derived([
 
 let query = $state("");
 let pendingSearch: string | undefined;
-let currentPage = $state.raw<CatalogPage>();
-let cursors = $state.raw<string[]>([]);
-const browse = $derived({ library: source, filters: options });
+let currentPage = $state.raw<CatalogWindow>();
+const browse = $derived({ library: source, filters: options, pages: new CatalogPages() });
 let activeBrowse: typeof browse | undefined;
+let anchor = 0;
 let inspected = $state.raw<CatalogEntry>();
+let space = $state.raw<DOMRectReadOnly>();
 let results = $state<HTMLDivElement>();
 let loading = $state(false);
 let paging = $state(false);
@@ -84,10 +86,20 @@ let toolbar = $state<HTMLDivElement>();
 let inspector = $state<HTMLElement>();
 let inspectionTrigger: HTMLButtonElement | undefined;
 const pageRequest = latestRequest();
-const entries = $derived(currentPage?.entries ?? []);
-const focusedEntry = $derived(
-  inspected?.item.key === location.entry ? inspected : entries.find(({ item }) => item.key === location.entry),
+const layout = $derived(
+  space &&
+    catalogLayout(
+      space.width,
+      space.height,
+      parseFloat(getComputedStyle(document.documentElement).fontSize),
+      view,
+      descendants,
+    ),
 );
+const pageSize = $derived(layout?.limit);
+const entries = $derived(currentPage?.entries ?? []);
+const selectedIndex = $derived(location.entry ? entries.findIndex(({ item }) => item.key === location.entry) : -1);
+const focusedEntry = $derived(inspected?.item.key === location.entry ? inspected : entries[selectedIndex]);
 const rows = $derived(source ? entries.map((entry) => entryRow(entry, sourceId)) : connection ? sources : connections);
 const scan = catalogScan({
   sourceId: () => source?.id,
@@ -129,29 +141,60 @@ async function submitSearch(text: string) {
 
 $effect(() => {
   const next = browse;
-  untrack(() => {
-    const refresh = activeBrowse?.library?.id === next.library?.id && activeBrowse?.filters === next.filters;
-    activeBrowse = next;
-    inspected = undefined;
-    if (!refresh) currentPage = undefined;
-    errorMessage = "";
-    if (next.library?.availability === "available") void loadPage([]);
+  const limit = pageSize;
+  return untrack(() => {
+    const changed = activeBrowse !== next;
+    if (changed) {
+      const refresh = activeBrowse?.library?.id === next.library?.id && activeBrowse?.filters === next.filters;
+      activeBrowse = next;
+      anchor = 0;
+      inspected = undefined;
+      if (!refresh) currentPage = undefined;
+      errorMessage = "";
+    }
+    if (!limit || next.library?.availability !== "available") return;
+    if (changed || !currentPage) {
+      void loadPage(0);
+      return pageRequest.cancel;
+    }
+    const start = Math.floor(anchor / limit) * limit;
+    const fits = !currentPage.nextCursor && currentPage.entries.length <= limit;
+    if (start === currentPage.start && (currentPage.limit === limit || fits)) {
+      currentPage = { ...currentPage, limit };
+      paging = false;
+      return pageRequest.cancel;
+    }
+    paging = true;
+    const timer = setTimeout(() => void loadPage(start), 100);
+    return () => {
+      clearTimeout(timer);
+      pageRequest.cancel();
+    };
   });
-  return pageRequest.cancel;
 });
 
-async function loadPage(previous: string[]) {
-  const { library, filters } = browse;
-  if (!library) return;
+async function loadPage(start: number, turn = false) {
+  const { library, filters, pages } = browse;
+  const limit = pageSize;
+  if (!limit || !library) return;
+  const id = library.id;
   const signal = pageRequest.start();
   loading = !currentPage;
   paging = !!currentPage;
-  errorMessage = "";
+  if (turn || !currentPage) errorMessage = "";
   invalidSearch = false;
   try {
-    const result = await getCatalog(library.id, { ...filters, cursor: previous.at(-1), limit: pageSize }, { signal });
+    const result = await pages.read(
+      start,
+      limit,
+      (limit, cursor) => getCatalog(id, { ...filters, cursor, limit }, { signal }),
+      signal,
+    );
     if (signal.aborted) return;
-    cursors = previous;
+    if (turn) {
+      anchor = result.start;
+      inspected = focusedEntry;
+    }
     currentPage = result;
     if (results) results.scrollTop = 0;
   } catch (cause) {
@@ -165,11 +208,6 @@ async function loadPage(previous: string[]) {
       paging = false;
     }
   }
-}
-
-function turnPage(previous: string[]) {
-  inspected = focusedEntry;
-  return loadPage(previous);
 }
 
 function navigate(change: Partial<CatalogLocation>, replaceState = false) {
@@ -218,7 +256,8 @@ async function openRow(row: CatalogRow, trigger: HTMLButtonElement) {
 
 $effect(() => {
   void view;
-  if (!entries.length || !location.entry) return;
+  if (!currentPage || selectedIndex < 0) return;
+  anchor = currentPage.start + selectedIndex;
   const selected = viewport?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
   if (selected) {
     inspectionTrigger = selected;
@@ -426,16 +465,17 @@ function changeView(value: string) {
       {:else}
         <div
           bind:this={results}
+          bind:contentRect={space}
           class="-m-1 min-h-0 min-w-0 flex-1 overflow-y-auto p-1"
         >
-          {#if loading}
+          {#if loading || !layout}
             <LoadingState label="Loading catalog&hellip;" />
           {:else if !currentPage && errorMessage}
             <UnavailableState
               title={invalidSearch ? "Check your search and filters" : "Catalog unavailable"}
               message={errorMessage}
               retryLabel={invalidSearch ? "Clear search" : "Retry"}
-              retry={invalidSearch ? clearSearch : () => void loadPage([])}
+              retry={invalidSearch ? clearSearch : () => void loadPage(0)}
             />
           {:else if !rows.length && (options.search || options.filter)}
             <NoResults
@@ -460,6 +500,7 @@ function changeView(value: string) {
             <CatalogListing
               {rows}
               {view}
+              {layout}
               selected={location.entry}
               onopen={openRow}
               onbrowse={drillInto}
@@ -467,15 +508,15 @@ function changeView(value: string) {
           {/if}
         </div>
         <div class="mt-4 h-(--control-height-sm) shrink-0">
-          {#if cursors.length || currentPage?.nextCursor}
-            {@const nextCursor = currentPage?.nextCursor}
+          {#if currentPage && (currentPage.start || currentPage.nextCursor)}
+            {@const { start, limit, nextCursor } = currentPage}
             <Pagination
               label="Catalog pages"
-              pageIndex={cursors.length}
+              pageIndex={Math.floor(start / limit)}
               hasNext={!!nextCursor}
               loading={paging}
-              onprevious={() => turnPage(cursors.slice(0, -1))}
-              onnext={() => nextCursor && turnPage([...cursors, nextCursor])}
+              onprevious={() => loadPage(Math.max(0, start - limit), true)}
+              onnext={() => loadPage(start + limit, true)}
             />
           {/if}
         </div>

@@ -1,6 +1,7 @@
 <script lang="ts">
 import type { CatalogEntry } from "$/lib/api/catalog";
 import type { CatalogRow } from "$/routes/catalog/listing";
+import type { CatalogLayout } from "$/routes/catalog/page-layout";
 import type { CatalogViewMode } from "$/routes/catalog/preferences";
 import { ChevronRight, File, Folder, FolderOpen, Server } from "@lucide/svelte";
 import { IconButton, MediaArtwork } from "@trakkin/svelte";
@@ -8,12 +9,13 @@ import { IconButton, MediaArtwork } from "@trakkin/svelte";
 type Props = {
   rows: CatalogRow[];
   view: CatalogViewMode;
+  layout?: CatalogLayout;
   selected: string;
   onopen: (row: CatalogRow, trigger: HTMLButtonElement) => void;
   onbrowse: (entry: CatalogEntry) => void;
 };
 
-let { rows, view, selected, onopen, onbrowse }: Props = $props();
+let { rows, view, layout, selected, onopen, onbrowse }: Props = $props();
 const grid = $derived(view === "grid");
 const media = $derived(rows[0]?.type === "entry");
 const hasLocations = $derived(rows.some((row) => row.type === "entry" && row.location));
@@ -27,6 +29,7 @@ const listName = $derived(
     class={grid
       ? [
           "w-full transition duration-200 group-hover/card:-translate-y-0.5 group-hover/card:border-border-strong group-hover/card:shadow-xl motion-reduce:translate-none",
+          layout && "min-h-0 flex-1",
           active && "border-accent/70 ring-1 ring-accent/35",
         ]
       : "size-8 shrink-0"}
@@ -68,15 +71,19 @@ const listName = $derived(
     <ul
       aria-label={listName}
       class={[
-        grid
-          ? "grid grid-cols-[repeat(auto-fill,minmax(min(100%,8rem),1fr))] gap-3 @xl:grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] @xl:gap-4"
-          : "divide-y divide-border-subtle",
+        grid ? "grid" : "divide-y divide-border-subtle",
+        grid &&
+          !layout &&
+          "grid-cols-[repeat(auto-fill,minmax(min(100%,8rem),1fr))] gap-3 @xl:grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] @xl:gap-4",
       ]}
+      style:grid-template-columns={grid && layout ? `repeat(${layout.columns}, minmax(0, 1fr))` : undefined}
+      style:gap={grid && layout ? `${layout.gap}px` : undefined}
     >
       {#each rows as row (`${row.type}:${row.id}`)}
         {@const active = row.type === "entry" && selected === row.id}
         {@const action = row.type === "entry" ? `Inspect ${row.name}` : `Open ${row.type} ${row.label}`}
         <li
+          style:height={layout ? `${layout.rowHeight}px` : undefined}
           class={[
             "group/card relative min-w-0",
             grid && "@container",
@@ -94,8 +101,9 @@ const listName = $derived(
             class={[
               "min-w-0 cursor-pointer text-left outline-none focus-visible:ring-2 focus-visible:ring-accent",
               grid
-                ? "flex w-full flex-col rounded-panel focus-visible:ring-offset-2 focus-visible:ring-offset-surface-workspace"
-                : "grid grid-cols-subgrid items-center py-2 pl-3 focus-visible:ring-inset",
+                ? "flex h-full w-full flex-col rounded-panel focus-visible:ring-offset-2 focus-visible:ring-offset-surface-workspace"
+                : "grid grid-cols-subgrid items-center pl-3 focus-visible:ring-inset",
+              !grid && (layout ? "h-full" : "py-2"),
               !grid && (row.type === "entry" && row.entry.hasChildren ? "col-span-2 @xl:col-span-3" : "col-span-full"),
             ]}
             onclick={(event) => onopen(row, event.currentTarget)}
