@@ -102,7 +102,11 @@ fn cookie(response: &Response) -> String {
 async fn invalid_invocations_never_initialize_storage() {
     let directory = tempdir().unwrap();
     let address = available_address();
-    for args in [["unknown", ""], ["restore", "extra"]] {
+    for args in [
+        ["unknown", ""],
+        ["restore", "extra"],
+        ["healthcheck", "extra"],
+    ] {
         let status = timeout(
             Duration::from_secs(5),
             host_command(directory.path(), &address).args(args).status(),
@@ -256,6 +260,10 @@ async fn external_host_starts_with_user_controlled_provider_registry_and_stops_c
         .spawn()
         .expect("fresh host process starts");
     wait_until_listening(&address).await;
+    assert_eq!(
+        request(&address, "GET", "/readyz", None).await,
+        (200, json!({"ready": true}))
+    );
     let client = reqwest::Client::new();
     let cross_origin = client
         .post(format!("http://{address}/api/v1/mappings/check"))
@@ -1134,10 +1142,10 @@ async fn wait_until_listening(address: &str) {
     timeout(Duration::from_secs(60), async {
         loop {
             if client
-                .get(format!("http://{address}/"))
+                .get(format!("http://{address}/readyz"))
                 .send()
                 .await
-                .is_ok()
+                .is_ok_and(|response| response.status().is_success())
             {
                 return;
             }

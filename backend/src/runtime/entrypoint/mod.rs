@@ -1,4 +1,5 @@
 mod configuration;
+mod healthcheck;
 mod offline;
 
 use std::{env, future::IntoFuture, io, path::Path, pin::pin, process::ExitCode, time::Duration};
@@ -18,12 +19,15 @@ use crate::http;
 #[cfg(not(feature = "embedded-database"))]
 use crate::storage::database::DatabaseError;
 use configuration::{Configuration, ConfigurationError};
+pub(super) use healthcheck::LISTENER;
 use offline::Command;
 
 const HTTP_SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Error)]
 enum MainError {
+    #[error("healthcheck failed: {0}")]
+    Healthcheck(#[source] io::Error),
     #[error(transparent)]
     KeyRotation(#[from] KeyRotationError),
     #[error(transparent)]
@@ -114,6 +118,12 @@ async fn run_configured(configuration: Configuration) -> Result<(), MainError> {
             .await?;
         let listener = TcpListener::bind(instance.bind_address).await?;
         instance.bind_address = listener.local_addr()?;
+        if configuration
+            .bind_address
+            .is_none_or(|address| address.port() == 0)
+        {
+            healthcheck::publish(&configuration.data_directory, instance.bind_address)?;
+        }
         Ok::<_, MainError>((listener, instance))
     }
     .await
@@ -234,6 +244,7 @@ async fn shutdown_signal() {
 impl MainError {
     fn stage(&self) -> &'static str {
         match self {
+            Self::Healthcheck(_) => "healthcheck",
             Self::KeyRotation(_) => "key_rotation",
             Self::Backup(_) => "backup",
             Self::Configuration(_) => "configuration",

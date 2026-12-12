@@ -23,6 +23,20 @@ async fn public_url_mounts_only_the_application_and_scopes_browser_credentials()
         .spawn()
         .unwrap();
     wait_until_listening(&address).await;
+    for path in ["/livez", "/readyz"] {
+        assert_eq!(
+            status_code(client.get(format!("{origin}{path}"))).await,
+            200
+        );
+    }
+    assert!(
+        host_command(directory.path(), &address)
+            .arg("healthcheck")
+            .status()
+            .await
+            .unwrap()
+            .success()
+    );
     for path in [
         "/",
         "/activity",
@@ -375,7 +389,7 @@ async fn administrators_manage_users_sessions_and_policy_without_exposing_creden
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn saved_listener_applies_on_restart() {
+async fn saved_listener_and_health_checks_change_together_on_restart() {
     let directory = tempdir().unwrap();
     let address = available_address();
     let other = available_address();
@@ -413,6 +427,14 @@ async fn saved_listener_applies_on_restart() {
     let saved = json_response(set(&other)).await;
     assert_eq!(saved["bindAddress"], other.to_string());
     assert_eq!(saved["activeBindAddress"], address.to_string());
+    assert!(
+        command()
+            .arg("healthcheck")
+            .status()
+            .await
+            .unwrap()
+            .success()
+    );
     assert_eq!(
         status_code(client.get(format!("http://{address}/api/v1/users"))).await,
         403
@@ -420,11 +442,27 @@ async fn saved_listener_applies_on_restart() {
     stop_host(host).await;
     let host = command().spawn().unwrap();
     wait_until_listening(&other).await;
+    assert!(
+        command()
+            .arg("healthcheck")
+            .status()
+            .await
+            .unwrap()
+            .success()
+    );
     let host_url = format!("http://{other}/api/v1/settings/instance");
     let active = json_response(client.get(&host_url)).await;
     assert_eq!(active["activeBindAddress"], other.to_string());
     let reset = json_response(client.put(&host_url).json(&json!({"bindAddress":null}))).await;
     assert!(reset["bindAddress"].is_null());
+    assert!(
+        command()
+            .arg("healthcheck")
+            .status()
+            .await
+            .unwrap()
+            .success()
+    );
     stop_host(host).await;
 }
 

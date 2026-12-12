@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use serde::Serialize;
 use sqlx::PgPool;
 use utoipa::ToSchema;
@@ -51,6 +53,15 @@ pub struct LibraryOperations {
 impl OperationsService {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
+    }
+
+    pub async fn is_ready(&self) -> bool {
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            sqlx::query("SELECT 1").execute(&self.pool),
+        )
+        .await
+        .is_ok_and(|result| result.is_ok())
     }
 
     pub async fn libraries(

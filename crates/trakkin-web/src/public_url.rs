@@ -1,6 +1,8 @@
 use axum::{Router, extract::RawQuery, response::Redirect, routing::get};
 use url::{Url, form_urlencoded::Serializer};
 
+use crate::{LIVE_PATH, READY_PATH};
+
 #[derive(Clone, Default)]
 pub struct PublicUrl(Option<Url>);
 
@@ -69,7 +71,11 @@ impl PublicUrl {
             return router;
         }
         let root = self.path("/");
-        Router::new().nest(&root, router).route(
+        let mounted = Router::new().nest(&root, router);
+        if matches!(prefix, LIVE_PATH | READY_PATH) {
+            return mounted;
+        }
+        mounted.route(
             prefix,
             get(async move |RawQuery(query): RawQuery| {
                 let mut location = root;

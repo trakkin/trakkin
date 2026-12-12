@@ -41,7 +41,7 @@ pub(super) enum RuntimeDirectory {
 #[derive(Debug, Error)]
 pub(super) enum ConfigurationError {
     #[error(
-        "usage: trakkin [restore | rotate-master-key | backup DESTINATION | restore-backup ARCHIVE NEW_DATA_DIRECTORY]"
+        "usage: trakkin [healthcheck | restore | rotate-master-key | backup DESTINATION | restore-backup ARCHIVE NEW_DATA_DIRECTORY]"
     )]
     Usage,
     #[error("TRAKKIN_APP_PUBLIC_URL must be an HTTP or HTTPS URL with an optional path prefix")]

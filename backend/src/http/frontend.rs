@@ -44,7 +44,7 @@ pub(super) fn mount(router: Router<HttpState>, _public_url: &PublicUrl) -> Route
 fn asset_name(path: &str) -> Option<&str> {
     let name = path.strip_prefix('/')?;
     let segment = name.split('/').next()?;
-    if segment == "callbacks" {
+    if matches!(segment, "callbacks" | "livez" | "readyz") {
         return None;
     }
     if segment != "_app" && !name.rsplit('/').next()?.contains('.') {

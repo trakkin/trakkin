@@ -20,6 +20,7 @@ pub fn router(application: Arc<Application>, data_directory: PathBuf) -> Router 
     let app = frontend::mount(routes::router(http_state.clone()), public_url);
     public_url
         .mount(app)
+        .merge(routes::operations::health())
         .method_not_allowed_fallback(async || {
             (
                 StatusCode::METHOD_NOT_ALLOWED,

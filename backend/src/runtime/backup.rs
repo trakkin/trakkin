@@ -416,6 +416,7 @@ fn excluded(path: &Path) -> bool {
     }
     [
         ".backup.lock",
+        super::entrypoint::LISTENER,
         LAST_BACKUP,
         RESTORE_MARKER,
         "logs",
@@ -615,6 +616,11 @@ mod tests {
         .unwrap();
         let archive = output.path().join("backup.tar");
         fs::write(source.path().join(LAST_BACKUP), "0").unwrap();
+        fs::write(
+            source.path().join(crate::runtime::entrypoint::LISTENER),
+            "127.0.0.1:8725",
+        )
+        .unwrap();
         create(source.path(), &archive).unwrap();
         let recorded = fs::read_to_string(source.path().join(LAST_BACKUP)).unwrap();
         assert!(recorded.parse::<i64>().unwrap() > 0);
@@ -627,6 +633,7 @@ mod tests {
         );
         assert!(!restored.join("mapping-repositories").exists());
         assert!(!restored.join(LAST_BACKUP).exists());
+        assert!(!restored.join(crate::runtime::entrypoint::LISTENER).exists());
         assert!(
             restored
                 .join("postgres/data/pg_wal/archive_status")
