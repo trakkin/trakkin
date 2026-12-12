@@ -593,6 +593,11 @@ VALUES
 CREATE INDEX mapping_sources_due_idx
 ON mapping_sources (next_check_at) WHERE enabled AND kind = 'git';
 
+CREATE FUNCTION mapping_partition(parent TEXT, source TEXT) RETURNS TEXT
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+SELECT parent || '_' || md5(source)
+$$;
+
 CREATE TABLE mapping_origins (
     source_id TEXT NOT NULL REFERENCES mapping_sources (id) ON DELETE CASCADE,
     claim_id TEXT NOT NULL,
@@ -608,7 +613,7 @@ CREATE TABLE mapping_origins (
     PRIMARY KEY (source_id, claim_id),
     CHECK (NOT blocked OR (rejected AND source_id = 'local')),
     CHECK (blocked OR displaced_record IS NULL)
-);
+) PARTITION BY LIST (source_id);
 
 CREATE INDEX mapping_origins_claim_idx ON mapping_origins (claim_id, source_id);
 
@@ -658,7 +663,124 @@ CREATE TABLE mapping_endpoints (
     FOREIGN KEY (source_id, claim_id) REFERENCES mapping_origins (
         source_id, claim_id
     ) ON DELETE CASCADE
-);
+) PARTITION BY LIST (source_id);
+
+DO $$
+DECLARE
+    parent TEXT;
+BEGIN
+    FOREACH parent IN ARRAY ARRAY['mapping_origins', 'mapping_endpoints'] LOOP
+        EXECUTE format(
+            'CREATE TABLE %I PARTITION OF %I FOR VALUES IN (%L)',
+            mapping_partition(parent, 'local'), parent, 'local'
+        );
+    END LOOP;
+END
+$$;
+
+CREATE FUNCTION stage_mapping_partitions(source TEXT) RETURNS TEXT []
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE
+    parent TEXT;
+    staged TEXT [] := '{}';
+BEGIN
+    FOREACH parent IN ARRAY ARRAY['mapping_origins', 'mapping_endpoints'] LOOP
+        EXECUTE format(
+            'CREATE TABLE %I (LIKE %I INCLUDING DEFAULTS INCLUDING CONSTRAINTS
+             INCLUDING GENERATED, CHECK (source_id = %L))',
+            mapping_partition(parent, source), parent, source
+        );
+        EXECUTE format(
+            'GRANT SELECT, INSERT ON %I TO %I',
+            mapping_partition(parent, source), session_user
+        );
+        staged := staged || mapping_partition(parent, source);
+    END LOOP;
+    RETURN staged;
+END
+$$;
+
+CREATE FUNCTION attach_mapping_partitions(source TEXT) RETURNS VOID
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE
+    parent TEXT;
+    staged TEXT;
+    definition TEXT;
+    loaded BIGINT;
+BEGIN
+    PERFORM set_config('maintenance_work_mem', '256MB', true);
+    FOREACH parent IN ARRAY ARRAY['mapping_origins', 'mapping_endpoints'] LOOP
+        staged := mapping_partition(parent, source);
+        FOR definition IN
+            SELECT pg_get_constraintdef(oid) FROM pg_constraint
+            WHERE conrelid = parent::REGCLASS AND contype IN ('p', 'u')
+        LOOP
+            EXECUTE format('ALTER TABLE %I ADD %s', staged, definition);
+        END LOOP;
+        FOR definition IN
+            SELECT regexp_replace(
+                pg_get_indexdef(entry.indexrelid),
+                '^CREATE (UNIQUE )?INDEX \S+ ON ONLY \S+',
+                'CREATE \1INDEX ON ' || quote_ident(staged)
+            )
+            FROM pg_index AS entry
+            WHERE entry.indrelid = parent::REGCLASS AND NOT EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE pg_constraint.conindid = entry.indexrelid
+            )
+        LOOP
+            EXECUTE definition;
+        END LOOP;
+        EXECUTE format('ANALYZE %I', staged);
+    END LOOP;
+    EXECUTE format(
+        'SELECT count(*) FROM %I', mapping_partition('mapping_origins', source)
+    ) INTO loaded;
+    UPDATE mapping_sources SET cached_records = cached_records + loaded
+    WHERE id = source;
+    EXECUTE format(
+        'INSERT INTO mapping_semantic_dirty (prefix)
+         SELECT DISTINCT substring(claim_id FROM 4 FOR 3) FROM %I
+         ON CONFLICT DO NOTHING',
+        mapping_partition('mapping_origins', source)
+    );
+    FOREACH parent IN ARRAY ARRAY['mapping_origins', 'mapping_endpoints'] LOOP
+        EXECUTE format(
+            'ALTER TABLE %I ATTACH PARTITION %I FOR VALUES IN (%L)',
+            parent, mapping_partition(parent, source), source
+        );
+    END LOOP;
+END
+$$;
+
+CREATE FUNCTION drop_mapping_partitions(source TEXT) RETURNS VOID
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE
+    parent TEXT;
+BEGIN
+    IF to_regclass(mapping_partition('mapping_origins', source)) IS NOT NULL THEN
+        INSERT INTO mapping_invalidations (claim_id)
+        SELECT claim_id FROM mapping_origins WHERE source_id = source
+        ON CONFLICT DO NOTHING;
+        UPDATE mapping_sources SET cached_records = 0 WHERE id = source;
+        EXECUTE format(
+            'INSERT INTO mapping_semantic_dirty (prefix)
+             SELECT DISTINCT substring(claim_id FROM 4 FOR 3) FROM %I
+             ON CONFLICT DO NOTHING',
+            mapping_partition('mapping_origins', source)
+        );
+    END IF;
+    FOREACH parent IN ARRAY ARRAY['mapping_endpoints', 'mapping_origins'] LOOP
+        IF to_regclass(mapping_partition(parent, source)) IS NOT NULL THEN
+            EXECUTE format(
+                'ALTER TABLE %I DETACH PARTITION %I',
+                parent, mapping_partition(parent, source)
+            );
+            EXECUTE format('DROP TABLE %I', mapping_partition(parent, source));
+        END IF;
+    END LOOP;
+END
+$$;
 
 CREATE TABLE mapping_claims (
     claim_id TEXT PRIMARY KEY,

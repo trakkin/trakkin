@@ -192,6 +192,94 @@ ON CONFLICT DO NOTHING
     Ok(())
 }
 
+pub(super) async fn partitioned(
+    connection: &mut PgConnection,
+    source: &str,
+) -> Result<bool, ApplicationError> {
+    sqlx::query_scalar("SELECT to_regclass(mapping_partition('mapping_origins', $1)) IS NOT NULL")
+        .bind(source)
+        .fetch_one(connection)
+        .await
+        .map_err(database_error)
+}
+
+pub(super) async fn load(
+    connection: &mut PgConnection,
+    source: &str,
+) -> Result<(), ApplicationError> {
+    let staged: Vec<String> = sqlx::query_scalar("SELECT stage_mapping_partitions($1)")
+        .bind(source)
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(database_error)?;
+    let [origins, endpoints] = staged.as_slice() else {
+        return Err(ApplicationError::internal(
+            "Mapping partitions were staged incompletely",
+        ));
+    };
+    let quoted = |name: &str| format!("\"{}\"", name.replace('"', "\"\""));
+    for statement in [
+        format!(
+            "INSERT INTO {} (
+    source_id,
+    claim_id,
+    record_revision,
+    canonical_statement,
+    canonical_record,
+    operator,
+    metadata,
+    semantic_revision,
+    rejected,
+    blocked,
+    displaced_record
+)
+SELECT
+    $1,
+    claim_id,
+    record_revision,
+    canonical_statement,
+    canonical_record,
+    operator,
+    metadata,
+    semantic_revision,
+    rejected,
+    blocked,
+    displaced_record
+FROM staged_origins
+ORDER BY claim_id
+",
+            quoted(origins)
+        ),
+        format!(
+            "INSERT INTO {} (source_id, claim_id, reference)
+SELECT $1, claim_id, UNNEST(endpoints)
+FROM staged_origins
+",
+            quoted(endpoints)
+        ),
+        "SELECT attach_mapping_partitions($1)".to_owned(),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(statement))
+            .bind(source)
+            .execute(&mut *connection)
+            .await
+            .map_err(database_error)?;
+    }
+    for statement in [
+        "INSERT INTO mapping_invalidations (claim_id)
+SELECT claim_id FROM staged_origins
+ON CONFLICT DO NOTHING
+",
+        "TRUNCATE staged_origins, staged_removals, written_origins",
+    ] {
+        sqlx::query(statement)
+            .execute(&mut *connection)
+            .await
+            .map_err(database_error)?;
+    }
+    Ok(())
+}
+
 pub(super) async fn merge(
     connection: &mut PgConnection,
     source: &str,

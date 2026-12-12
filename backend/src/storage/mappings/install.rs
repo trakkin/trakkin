@@ -34,10 +34,14 @@ pub(super) async fn apply(
             "The repository now holds a different corpus; add it as a new source",
         ));
     }
-    if update.complete {
-        origins::stage_unstaged_removals(connection, source).await?;
+    if !origins::partitioned(connection, source).await? {
+        origins::load(connection, source).await?;
+    } else {
+        if update.complete {
+            origins::stage_unstaged_removals(connection, source).await?;
+        }
+        origins::merge(connection, source).await?;
     }
-    origins::merge(connection, source).await?;
     sqlx::query(
         "UPDATE mapping_sources
 SET revision = $2, instance = $3, last_updated_at = now()

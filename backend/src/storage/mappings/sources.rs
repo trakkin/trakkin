@@ -228,21 +228,11 @@ WHERE id = $1 AND enabled
 }
 
 async fn discard_records(connection: &mut PgConnection, id: &str) -> Result<(), ApplicationError> {
-    sqlx::query(
-        "WITH removed AS (
-    DELETE FROM mapping_origins WHERE source_id = $1
-    RETURNING claim_id
-)
-
-INSERT INTO mapping_invalidations (claim_id)
-SELECT claim_id FROM removed
-ON CONFLICT DO NOTHING
-",
-    )
-    .bind(id)
-    .execute(connection)
-    .await
-    .map_err(database_error)?;
+    sqlx::query("SELECT drop_mapping_partitions($1)")
+        .bind(id)
+        .execute(connection)
+        .await
+        .map_err(database_error)?;
     Ok(())
 }
 
