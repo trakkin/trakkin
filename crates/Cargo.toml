@@ -14,6 +14,7 @@ publish = false
 [workspace.dependencies]
 anyhow = "1.0.104"
 axum = "0.8.9"
+flate2 = "1.1.10"
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 getrandom = "0.4.3"
 hex = "0.4.3"
@@ -37,6 +38,7 @@ trakkin-identifiers = { version = "0.0.0", path = "trakkin-identifiers" }
 trakkin-mappings-corpus = { path = "trakkin-mappings-corpus" }
 trakkin-mappings-language = { version = "0.0.0", path = "trakkin-mappings-language" }
 trakkin-provider-release = { path = "trakkin-provider-release" }
+trakkin-provider-sdk = { path = "trakkin-provider-sdk" }
 url = "2.5.8"
 utoipa = "6.0.0"
 

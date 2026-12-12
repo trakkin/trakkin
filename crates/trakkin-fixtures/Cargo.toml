@@ -9,6 +9,26 @@ repository.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[[example]]
+name = "anime-tracker"
+path = "providers/anime-tracker.rs"
+
+[[example]]
+name = "book-tracker"
+path = "providers/book-tracker.rs"
+
+[[example]]
+name = "game-tracker"
+path = "providers/game-tracker.rs"
+
+[[example]]
+name = "media-server"
+path = "providers/media-server.rs"
+
+[[example]]
+name = "tv-tracker"
+path = "providers/tv-tracker.rs"
+
 [dependencies]
 anyhow.workspace = true
 axum = { workspace = true, optional = true }
@@ -20,7 +40,12 @@ trakkin-mappings-corpus = { workspace = true, optional = true }
 trakkin-mappings-language = { workspace = true, optional = true }
 
 [dev-dependencies]
+crc32fast = "1.5.0"
+flate2.workspace = true
+reqwest = { workspace = true, features = ["json"] }
 tempfile.workspace = true
+tokio.workspace = true
+trakkin-provider-sdk.workspace = true
 
 [features]
 corpus = ["dep:trakkin-mappings-corpus", "dep:trakkin-mappings-language"]

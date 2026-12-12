@@ -3,7 +3,10 @@ pub mod corpus;
 #[cfg(feature = "services")]
 pub mod git;
 mod openapi;
+pub mod sandbox;
 mod universe;
+#[cfg(feature = "services")]
+pub mod upstream;
 
 pub use openapi::assert_openapi;
 pub use universe::{Change, ChangeKind, Entry, Page, Universe};

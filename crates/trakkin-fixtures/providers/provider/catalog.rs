@@ -1,0 +1,295 @@
+use std::num::NonZeroU32;
+
+use trakkin_fixtures::{Change, ChangeKind, Entry, Service};
+use trakkin_provider_sdk::{Timestamp, common::ScalarValue, library::*};
+
+fn list(service: Service) -> (&'static str, &'static str) {
+    match service {
+        Service::TvTracker => ("watchlist", "Watchlist"),
+        Service::AnimeTracker => ("weekend", "Weekend"),
+        Service::BookTracker => ("reading", "Reading list"),
+        Service::GameTracker => ("backlog", "Backlog"),
+        Service::MediaServer => ("library", "Library"),
+    }
+}
+
+pub fn profile(service: Service) -> Profile {
+    let writable = service != Service::MediaServer;
+    let kinds = if writable {
+        vec![
+            field::Kind::Progress(service.axis().into()),
+            field::Kind::Rating(()),
+            field::Kind::Status(()),
+            field::Kind::Completions(()),
+            field::Kind::Note(()),
+        ]
+    } else {
+        vec![field::Kind::Completed(())]
+    };
+    let mut fields = kinds
+        .into_iter()
+        .map(|kind| {
+            let rating = matches!(kind, field::Kind::Rating(()));
+            let clearable = rating || matches!(kind, field::Kind::Note(()));
+            FieldProfile {
+                field: Some(Field::new(kind)),
+                writable,
+                clearable,
+                list: None,
+                note_limit: None,
+                scale: rating.then(|| RatingScale {
+                    minimum: "0".into(),
+                    minimum_exclusive: false,
+                    maximum: service.rating_max().to_string(),
+                    step: "1".into(),
+                }),
+            }
+        })
+        .collect::<Vec<_>>();
+    let (key, label) = list(service);
+    fields.push(FieldProfile::membership(
+        key,
+        ListProfile {
+            label: label.into(),
+            semantic: match service {
+                Service::TvTracker | Service::BookTracker | Service::GameTracker => {
+                    Some("planned".into())
+                }
+                _ => None,
+            },
+            removable: writable,
+            auto_consumed: false,
+        },
+        writable,
+    ));
+    Profile {
+        identity_namespaces: vec![service.id().into()],
+        lookup_namespaces: vec![service.id().into()],
+        capability_profiles: vec![CapabilityProfile {
+            id: "main".into(),
+            fields,
+            creatable: writable,
+            append_history: false,
+            removable: writable,
+        }],
+        maximum_writes: if writable { 32 } else { 0 },
+        mutation: writable.then_some(MutationContract {
+            checks_revision: true,
+            atomic: true,
+            deduplicates_operations: false,
+        }),
+        list_events: true,
+        ..Default::default()
+    }
+}
+
+pub fn item(service: Service, entry: Entry) -> Item {
+    let id = entry.id;
+    let reference = service.reference(id);
+    let mut fields = vec![Observation::membership(
+        list(service).0,
+        entry.tracked && entry.listed,
+    )];
+    let mut addresses = vec![ContentAddress::reference(&reference)];
+    let mut alternates = Vec::new();
+    let mut extents = Vec::new();
+    let episode = service == Service::MediaServer && id > 1;
+    if episode {
+        addresses = vec![ContentAddress::selection(format!(
+            "{} :: episode(episode={})",
+            service.reference(1),
+            id - 1
+        ))];
+        fields.push(Observation::new(
+            field::Kind::Completed(()),
+            value::Kind::Flag(entry.progress > 0),
+        ));
+    } else if service != Service::MediaServer {
+        let axis = service.axis();
+        addresses.push(ContentAddress::scaled_counter(
+            &reference,
+            axis,
+            axis,
+            NonZeroU32::new(entry.scale).expect("positive scale"),
+        ));
+        if service == Service::TvTracker {
+            alternates.push(ContentAddress::reference(
+                Service::AnimeTracker.reference(id),
+            ));
+        }
+        extents.push(Extent {
+            axis: axis.into(),
+            count: entry.total,
+            complete: true,
+        });
+        if entry.tracked {
+            let status = match entry.status.as_str() {
+                "repeating" => Status::Repeating,
+                "completed" => Status::Completed,
+                "paused" => Status::Paused,
+                "dropped" => Status::Dropped,
+                "planning" => Status::Planning,
+                _ => Status::Active,
+            };
+            fields.extend([
+                Observation::new(
+                    field::Kind::Progress(axis.into()),
+                    value::Kind::Count(entry.progress),
+                ),
+                Observation::new(field::Kind::Status(()), value::Kind::Status(status.into())),
+                Observation::new(
+                    field::Kind::Completions(()),
+                    value::Kind::Count(entry.passes),
+                ),
+                if entry.note.is_empty() {
+                    Observation::empty(field::Kind::Note(()))
+                } else {
+                    Observation::new(field::Kind::Note(()), value::Kind::Text(entry.note))
+                },
+                entry.rating.map_or_else(
+                    || Observation::empty(field::Kind::Rating(())),
+                    |value| {
+                        Observation::new(
+                            field::Kind::Rating(()),
+                            value::Kind::Rating(value.to_string()),
+                        )
+                    },
+                ),
+            ]);
+        }
+    }
+    let mut item = Item {
+        key: id.to_string(),
+        parent: episode.then(|| "1".into()),
+        capability_profile: "main".into(),
+        title: entry.title,
+        order: vec![i64::from(id)],
+        addresses,
+        alternates,
+        extents,
+        state: Some(State {
+            tracked: entry.tracked,
+            fields,
+            revision: Some(entry.revision.to_string()),
+        }),
+        artwork: vec![Artwork {
+            key: Some(Key::new("demo", entry.color.to_string())),
+            kind: "poster".into(),
+        }],
+        ..Default::default()
+    };
+    for (name, label, value) in [
+        ("year", "Year", ScalarValue::Integer(entry.year.into())),
+        (
+            "type",
+            "Type",
+            ScalarValue::Text(if episode { "episode" } else { service.kind() }.into()),
+        ),
+    ] {
+        item.metadata.insert(
+            name.into(),
+            MetadataField {
+                label: label.into(),
+                values: vec![value.into()],
+            },
+        );
+    }
+    item
+}
+
+pub fn history(
+    service: Service,
+    cursor: Option<&str>,
+    limit: u32,
+    since: Option<Timestamp>,
+) -> Result<EventPage> {
+    let first = cursor
+        .unwrap_or("1")
+        .parse::<u32>()
+        .ok()
+        .filter(|id| (1..=6).contains(id) && limit > 0)
+        .ok_or_else(|| Failure::invalid("Invalid history page"))?;
+    let mut page = EventPage::default();
+    for id in first..=6 {
+        let seconds = 1_735_689_600 + 86_400 * i64::from(id);
+        if since.is_some_and(|date| (date.seconds, date.nanos) > (seconds, 0)) {
+            continue;
+        }
+        if page.events.len() == limit as usize {
+            page.cursor = Some(id.to_string());
+            break;
+        }
+        page.events.push(Event {
+            id: Some(format!("history-{id}")),
+            item: Some(id.to_string()),
+            references: vec![service.reference(id)],
+            kind: EventKind::Completed.into(),
+            time: Some(Moment {
+                kind: Some(moment::Kind::Instant(Timestamp { seconds, nanos: 0 })),
+            }),
+            progress: None,
+        });
+    }
+    Ok(page)
+}
+
+pub fn change(service: Service, write: &Write) -> Result<Change> {
+    if service == Service::MediaServer || write.event.is_some() {
+        return Err(Failure::unsupported());
+    }
+    let invalid = || Failure::invalid("Invalid demo change");
+    let mut change = Change {
+        id: write.item.parse().map_err(|_| invalid())?,
+        expected: write
+            .expected_revision
+            .as_ref()
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(invalid)?,
+        kind: match write.operation() {
+            Operation::Update => ChangeKind::Update,
+            Operation::Create => ChangeKind::Create,
+            Operation::Remove if write.fields.is_empty() => ChangeKind::Remove,
+            Operation::Remove => return Err(invalid()),
+            Operation::AppendEvent | Operation::Unspecified => return Err(Failure::unsupported()),
+        },
+        ..Default::default()
+    };
+    for field in &write.fields {
+        let kind = field.field.as_ref().and_then(|v| v.kind.as_ref());
+        let value = field.value.as_ref().and_then(|v| v.kind.as_ref());
+        match (kind, value) {
+            (Some(field::Kind::Progress(axis)), Some(value::Kind::Count(n)))
+                if axis == service.axis() =>
+            {
+                change.progress = Some(*n)
+            }
+            (Some(field::Kind::Completions(_)), Some(value::Kind::Count(n))) => {
+                change.passes = Some(*n)
+            }
+            (Some(field::Kind::Status(_)), Some(value::Kind::Status(n))) => {
+                change.status = Some(
+                    Status::try_from(*n)
+                        .map_err(|_| invalid())?
+                        .as_str_name()
+                        .trim_start_matches("STATUS_")
+                        .to_ascii_lowercase(),
+                )
+            }
+            (Some(field::Kind::Rating(_)), Some(value::Kind::Rating(n))) => {
+                change.rating = Some(n.parse().map_err(|_| invalid())?)
+            }
+            (Some(field::Kind::Rating(_)), None) => change.clear_rating = true,
+            (Some(field::Kind::Membership(key)), Some(value::Kind::Flag(member)))
+                if key == list(service).0 =>
+            {
+                change.listed = Some(*member)
+            }
+            (Some(field::Kind::Note(())), Some(value::Kind::Text(text))) => {
+                change.note = Some(text.clone())
+            }
+            (Some(field::Kind::Note(())), None) => change.note = Some(String::new()),
+            _ => return Err(invalid()),
+        }
+    }
+    Ok(change)
+}
