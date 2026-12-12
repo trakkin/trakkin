@@ -82,10 +82,7 @@ impl MappingStore {
     next_check_at,
     consecutive_failures,
     last_error,
-    (
-        SELECT count(*) FROM mapping_origins
-        WHERE source_id = mapping_sources.id
-    ) AS cached_records
+    cached_records
 FROM mapping_sources
 ORDER BY priority, id
 ",

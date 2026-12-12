@@ -1,4 +1,4 @@
-use sqlx::PgConnection;
+use sqlx::{PgConnection, Postgres, Transaction};
 
 use super::{MAXIMUM_BATCH, database_error, json_error, load_configuration, sha256};
 use crate::{
@@ -33,11 +33,8 @@ pub(super) async fn snapshot(
         sha256(&serde_json::to_vec(&(super::FORMAT, configuration)).map_err(json_error)?);
     let (records, rejected, evaluation_revision): (i64, i64, String) = sqlx::query_as(
         r#"
-SELECT
-    (SELECT count(*) FROM mapping_claims) AS records,
-    (SELECT count(*) FROM mapping_claims WHERE rejected) AS rejected,
-    revision
-FROM mapping_evaluation
+SELECT records, rejected, revision
+FROM mapping_statistics JOIN mapping_evaluation USING (singleton)
 "#,
     )
     .fetch_one(connection)
@@ -142,29 +139,66 @@ ORDER BY claim_id LIMIT $2
 }
 
 pub(super) async fn semantic_revision(
-    connection: &mut PgConnection,
+    transaction: &mut Transaction<'_, Postgres>,
 ) -> Result<String, ApplicationError> {
+    let connection = &mut **transaction;
+    sqlx::query(
+        "INSERT INTO mapping_semantic_buckets (prefix, revision)
+SELECT
+    dirty.prefix,
+    encode(sha256(convert_to(string_agg(
+        jsonb_build_array(
+            origin.source_id, origin.claim_id,
+            origin.semantic_revision, origin.rejected
+        )::text,
+        chr(10) ORDER BY
+            origin.claim_id COLLATE \"C\", origin.source_id COLLATE \"C\"
+    ), 'UTF8')), 'hex') AS revision
+FROM mapping_semantic_dirty dirty JOIN mapping_origins origin
+    ON
+        origin.claim_id >= 'v1:' || dirty.prefix
+        AND origin.claim_id < 'v1:' || dirty.prefix || 'g'
+GROUP BY dirty.prefix
+ON CONFLICT (prefix) DO UPDATE SET revision = excluded.revision;
+",
+    )
+    .execute(&mut *connection)
+    .await
+    .map_err(database_error)?;
+    sqlx::query(
+        "DELETE FROM mapping_semantic_buckets
+WHERE prefix IN (
+    SELECT dirty.prefix FROM mapping_semantic_dirty dirty
+    WHERE NOT EXISTS (
+        SELECT 1 FROM mapping_origins origin
+        WHERE
+            origin.claim_id >= 'v1:' || dirty.prefix
+            AND origin.claim_id < 'v1:' || dirty.prefix || 'g'
+    )
+);
+",
+    )
+    .execute(&mut *connection)
+    .await
+    .map_err(database_error)?;
+    sqlx::query("DELETE FROM mapping_semantic_dirty;")
+        .execute(&mut *connection)
+        .await
+        .map_err(database_error)?;
     sqlx::query_scalar(
         "SELECT
     encode(
         sha256(
             convert_to(
                 coalesce(
-                    string_agg(
-                        jsonb_build_array(
-                            source_id, claim_id, semantic_revision, rejected
-                        )::text,
-                        chr(10) ORDER BY
-                            claim_id COLLATE \"C\", source_id COLLATE \"C\"
-                    ),
-                    ''
+                    string_agg(prefix || revision, '' ORDER BY prefix), ''
                 ),
                 'UTF8'
             )
         ),
         'hex'
     )
-FROM mapping_origins
+FROM mapping_semantic_buckets
 ",
     )
     .fetch_one(connection)

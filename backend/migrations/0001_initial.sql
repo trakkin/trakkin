@@ -548,6 +548,7 @@ CREATE TABLE mapping_sources (
     ),
     instance TEXT,
     revision TEXT,
+    cached_records BIGINT NOT NULL DEFAULT 0 CHECK (cached_records >= 0),
     generation BIGINT NOT NULL DEFAULT 0 CHECK (generation >= 0),
     last_checked_at TIMESTAMPTZ,
     check_started_at TIMESTAMPTZ,
@@ -662,6 +663,63 @@ CREATE TABLE mapping_claims (
     rejected BOOLEAN NOT NULL
 );
 CREATE INDEX mapping_claims_source_idx ON mapping_claims (source_id, claim_id);
+CREATE TABLE mapping_statistics (
+    singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+    records BIGINT NOT NULL DEFAULT 0 CHECK (records >= 0),
+    rejected BIGINT NOT NULL DEFAULT 0 CHECK (
+        rejected >= 0 AND rejected <= records
+    )
+);
+INSERT INTO mapping_statistics (singleton) VALUES (TRUE);
+
+CREATE FUNCTION count_mapping_claims()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+DECLARE added BIGINT := 0; excluded_added BIGINT := 0;
+BEGIN
+    IF TG_OP IN ('INSERT', 'UPDATE') THEN
+        SELECT count(*), count(*) FILTER (WHERE rejected) INTO added, excluded_added FROM incoming;
+    END IF;
+    IF TG_OP IN ('DELETE', 'UPDATE') THEN
+        SELECT added - count(*), excluded_added - count(*) FILTER (WHERE rejected)
+        INTO added, excluded_added FROM outgoing;
+    END IF;
+    IF added <> 0 OR excluded_added <> 0 THEN
+        UPDATE mapping_statistics SET records = records + added, rejected = rejected + excluded_added WHERE singleton;
+    END IF;
+    RETURN NULL;
+END
+$$;
+CREATE TRIGGER mapping_claims_insert_count AFTER INSERT ON mapping_claims
+REFERENCING NEW TABLE AS incoming
+FOR EACH STATEMENT EXECUTE FUNCTION count_mapping_claims();
+CREATE TRIGGER mapping_claims_update_count AFTER UPDATE ON mapping_claims
+REFERENCING NEW TABLE AS incoming OLD TABLE AS outgoing
+FOR EACH STATEMENT EXECUTE FUNCTION count_mapping_claims();
+CREATE TRIGGER mapping_claims_delete_count AFTER DELETE ON mapping_claims
+REFERENCING OLD TABLE AS outgoing
+FOR EACH STATEMENT EXECUTE FUNCTION count_mapping_claims();
+
+CREATE FUNCTION count_mapping_origins()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        UPDATE mapping_sources source SET cached_records = source.cached_records + changed.amount
+        FROM (SELECT source_id, count(*) AS amount FROM incoming GROUP BY source_id) changed
+        WHERE source.id = changed.source_id;
+    ELSE
+        UPDATE mapping_sources source SET cached_records = source.cached_records - changed.amount
+        FROM (SELECT source_id, count(*) AS amount FROM outgoing GROUP BY source_id) changed
+        WHERE source.id = changed.source_id;
+    END IF;
+    RETURN NULL;
+END
+$$;
+CREATE TRIGGER mapping_origins_insert_count AFTER INSERT ON mapping_origins
+REFERENCING NEW TABLE AS incoming
+FOR EACH STATEMENT EXECUTE FUNCTION count_mapping_origins();
+CREATE TRIGGER mapping_origins_delete_count AFTER DELETE ON mapping_origins
+REFERENCING OLD TABLE AS outgoing
+FOR EACH STATEMENT EXECUTE FUNCTION count_mapping_origins();
 CREATE INDEX mapping_endpoints_claim_idx ON mapping_endpoints (
     claim_id, source_id, reference_hash
 );
@@ -671,6 +729,42 @@ CREATE INDEX mapping_origins_statement_idx ON mapping_origins (
 CREATE INDEX mapping_origins_operator_idx ON mapping_origins (
     operator, claim_id, source_id
 );
+
+CREATE TABLE mapping_semantic_buckets (
+    prefix TEXT PRIMARY KEY, revision TEXT NOT NULL
+);
+CREATE TABLE mapping_semantic_dirty (prefix TEXT PRIMARY KEY);
+CREATE FUNCTION mark_mapping_semantics()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        INSERT INTO mapping_semantic_dirty(prefix)
+        SELECT DISTINCT substring(COALESCE(current.claim_id,previous.claim_id) from 4 for 3)
+        FROM incoming current FULL JOIN outgoing previous USING(source_id,claim_id)
+        WHERE (current.semantic_revision,current.rejected)
+            IS DISTINCT FROM (previous.semantic_revision,previous.rejected)
+        ON CONFLICT DO NOTHING;
+    ELSIF TG_OP = 'INSERT' THEN
+        INSERT INTO mapping_semantic_dirty(prefix)
+        SELECT DISTINCT substring(claim_id from 4 for 3) FROM incoming
+        ON CONFLICT DO NOTHING;
+    ELSE
+        INSERT INTO mapping_semantic_dirty(prefix)
+        SELECT DISTINCT substring(claim_id from 4 for 3) FROM outgoing
+        ON CONFLICT DO NOTHING;
+    END IF;
+    RETURN NULL;
+END
+$$;
+CREATE TRIGGER mapping_origin_meaning_insert AFTER INSERT ON mapping_origins
+REFERENCING NEW TABLE AS incoming
+FOR EACH STATEMENT EXECUTE FUNCTION mark_mapping_semantics();
+CREATE TRIGGER mapping_origin_meaning_update AFTER UPDATE ON mapping_origins
+REFERENCING NEW TABLE AS incoming OLD TABLE AS outgoing
+FOR EACH STATEMENT EXECUTE FUNCTION mark_mapping_semantics();
+CREATE TRIGGER mapping_origin_meaning_delete AFTER DELETE ON mapping_origins
+REFERENCING OLD TABLE AS outgoing
+FOR EACH STATEMENT EXECUTE FUNCTION mark_mapping_semantics();
 
 CREATE TABLE notifications (
     id TEXT PRIMARY KEY,
