@@ -128,7 +128,7 @@ async fn run_configured(configuration: Configuration) -> Result<(), MainError> {
         }
     };
     info!(bind.address = %instance.bind_address, startup.stage = "listener_bound", "HTTP listener bound");
-    let runtime = host
+    let mut runtime = host
         .into_runtime(
             &configuration.data_directory,
             configuration.provider_runtime_directory.path(),
@@ -145,7 +145,7 @@ async fn run_configured(configuration: Configuration) -> Result<(), MainError> {
         })?;
     let router = http::router(runtime.application(), configuration.data_directory);
     info!(startup.stage = "server_started", "HTTP server started");
-    let server = {
+    let (server, worker_failure) = {
         let (stop_server, server_shutdown) = oneshot::channel();
         let mut server = pin!(
             axum::serve(listener, router)
@@ -155,14 +155,23 @@ async fn run_configured(configuration: Configuration) -> Result<(), MainError> {
                 .into_future()
         );
         tokio::select! {
-            result = &mut server => result,
-            () = shutdown_signal() => {
+            result = &mut server => (result, None),
+            failure = async {
+                tokio::select! {
+                    () = shutdown_signal() => None,
+                    error = runtime.wait_for_worker_failure() => Some(error),
+                }
+            } => {
+                if let Some(error) = &failure {
+                    error!(%error, "stopping host after a background worker failed");
+                }
                 runtime.begin_shutdown();
                 let _ = stop_server.send(());
-                timeout(HTTP_SHUTDOWN_GRACE_PERIOD, server).await.unwrap_or_else(|_| {
+                let drained = timeout(HTTP_SHUTDOWN_GRACE_PERIOD, server).await.unwrap_or_else(|_| {
                     warn!(shutdown.stage = "http_server", "HTTP drain deadline exceeded");
                     Ok(())
-                })
+                });
+                (drained, failure)
             }
         }
     };
@@ -175,6 +184,9 @@ async fn run_configured(configuration: Configuration) -> Result<(), MainError> {
     }
     if shutdown.is_err() {
         error!(shutdown.stage = "host_runtime", "host shutdown failed");
+    }
+    if let Some(error) = worker_failure {
+        return Err(HostError::from(error).into());
     }
     server?;
     shutdown?;

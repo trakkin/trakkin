@@ -1,3 +1,5 @@
+pub use super::workers::WorkerFailure;
+
 use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
@@ -63,6 +65,8 @@ struct HostRuntime {
 
 #[derive(Debug, Error)]
 pub enum HostError {
+    #[error(transparent)]
+    Worker(#[from] WorkerFailure),
     #[error(transparent)]
     Catalog(#[from] crate::storage::catalog::Error),
     #[error(transparent)]
@@ -336,12 +340,12 @@ WHERE finished_at IS NULL",
                 ),
             );
             let shutdown = shutdown_receiver.clone();
-            workers.spawn(async move {
+            workers.spawn("discovery", async move {
                 crate::workers::runner::run_worker("discovery", shutdown, || discovery.cycle())
                     .await;
             });
         }
-        workers.spawn({
+        workers.spawn("authentication expiry", {
             let sessions = sessions.clone();
             let shutdown = shutdown_receiver.clone();
             async move {
@@ -354,7 +358,7 @@ WHERE finished_at IS NULL",
                 .await;
             }
         });
-        workers.spawn({
+        workers.spawn("provider updates", {
             let shutdown = shutdown_receiver.clone();
             async move {
                 crate::workers::runner::run_worker("provider updates", shutdown, || {
@@ -363,22 +367,31 @@ WHERE finished_at IS NULL",
                 .await;
             }
         });
-        workers.spawn({
+        workers.spawn("application updates", {
             let instance = application.instance.clone();
             let shutdown = shutdown_receiver.clone();
             async move { instance.check_releases(shutdown).await }
         });
         if application.instance.backups_available {
-            workers.spawn(super::backup::run(
-                application.instance.clone(),
-                data_directory,
-                provider_registry,
-                shutdown_receiver.clone(),
-            ));
+            workers.spawn(
+                "backups",
+                super::backup::run(
+                    application.instance.clone(),
+                    data_directory,
+                    provider_registry,
+                    shutdown_receiver.clone(),
+                ),
+            );
         }
-        workers.spawn(mapping_updates.run(shutdown_receiver.clone()));
-        workers.spawn(super::notices::run(pool.clone(), shutdown_receiver.clone()));
-        workers.spawn({
+        workers.spawn(
+            "mapping updates",
+            mapping_updates.run(shutdown_receiver.clone()),
+        );
+        workers.spawn(
+            "notices",
+            super::notices::run(pool.clone(), shutdown_receiver.clone()),
+        );
+        workers.spawn("sync schedule", {
             let sync = sync.clone();
             let shutdown = shutdown_receiver.clone();
             async move {
@@ -388,7 +401,7 @@ WHERE finished_at IS NULL",
                 .await;
             }
         });
-        workers.spawn({
+        workers.spawn("sync planning", {
             let sync = sync.clone();
             let shutdown = shutdown_receiver.clone();
             async move {
@@ -396,7 +409,7 @@ WHERE finished_at IS NULL",
                     .await;
             }
         });
-        workers.spawn({
+        workers.spawn("sync delivery", {
             let shutdown = shutdown_receiver.clone();
             async move {
                 crate::workers::runner::run_worker("sync delivery", shutdown, || {
@@ -405,11 +418,14 @@ WHERE finished_at IS NULL",
                 .await;
             }
         });
-        workers.spawn(catalog.clone().run_watches(shutdown_receiver.clone()));
+        workers.spawn(
+            "catalog watches",
+            catalog.clone().run_watches(shutdown_receiver.clone()),
+        );
         let history = catalog.store.clone();
         let preferences = application.instance.preferences.subscribe();
         let mut shutdown = shutdown_receiver.clone();
-        workers.spawn(async move {
+        workers.spawn("catalog retention", async move {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(3600));
             loop {
                 tokio::select! {
@@ -425,13 +441,13 @@ WHERE finished_at IS NULL",
         });
         let scans = catalog.store.clone();
         let shutdown = shutdown_receiver.clone();
-        workers.spawn(async move {
+        workers.spawn("catalog schedule", async move {
             crate::workers::runner::run_worker("catalog schedule", shutdown, || {
                 scans.schedule_scans()
             })
             .await;
         });
-        workers.spawn(async move {
+        workers.spawn("catalog scans", async move {
             crate::workers::runner::run_worker("catalog scans", shutdown_receiver, || {
                 catalog.scan_next()
             })
@@ -504,6 +520,10 @@ impl RunningHost {
         Arc::clone(&self.runtime.application)
     }
 
+    pub(super) async fn wait_for_worker_failure(&mut self) -> WorkerFailure {
+        self.runtime.workers.wait_for_failure().await
+    }
+
     pub(super) fn begin_shutdown(&self) {
         self.runtime.sessions.stop_dispatch();
         let _ = self.runtime.shutdown_sender.send(true);
@@ -514,7 +534,8 @@ impl RunningHost {
         let session_count = self.runtime.sessions.len();
         tracing::info!(worker_count, session_count, "shutting down host runtime");
         self.begin_shutdown();
-        self.runtime
+        let worker_failure = self
+            .runtime
             .workers
             .finish(WORKER_SHUTDOWN_GRACE_PERIOD)
             .await;
@@ -532,6 +553,9 @@ impl RunningHost {
         let database = self.host.shutdown().await.inspect_err(|error| {
             tracing::error!(%error, "database shutdown failed");
         });
+        if let Some(failure) = worker_failure {
+            return Err(failure.into());
+        }
         discovery?;
         retirement?;
         database?;
