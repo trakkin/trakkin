@@ -1,7 +1,9 @@
 <script lang="ts">
 import type { Scan } from "$/lib/api/generated/client";
-import { ScanLine } from "@lucide/svelte";
+import { formatInstant } from "$/lib/presentation/format";
+import { ChevronDown, ScanLine } from "@lucide/svelte";
 import { Button } from "@trakkin/svelte";
+import { Popover } from "bits-ui";
 
 type Props = {
   name: string;
@@ -21,7 +23,26 @@ const scanStates = {
 
 let { name, scan, busy, disabled, onscan }: Props = $props();
 const status = $derived(scanStates[scan?.status ?? "queued"]);
+const messages = $derived(
+  [
+    scan?.error,
+    scan?.status === "partial" ? "Partial scan. Trakkin kept items the provider didn't confirm as removed." : undefined,
+    scan?.lastCompleteAt ? `Last complete scan: ${formatInstant(scan.lastCompleteAt)}` : undefined,
+    scan?.historyThrough ? `Most recent history event: ${formatInstant(scan.historyThrough)}` : undefined,
+    scan?.confirmationsPending ? "Trakkin is checking whether missing items are still in your library." : undefined,
+    scan?.historyError,
+    scan?.historyPending ? "There's more history to load." : undefined,
+  ].filter(Boolean),
+);
 </script>
+
+{#snippet progress()}
+  <span
+    aria-hidden="true"
+    class={["size-1.5 shrink-0 rounded-full bg-current", status.color]}
+  ></span>
+  <span>{status.label}</span>
+{/snippet}
 
 <div
   role="group"
@@ -29,17 +50,41 @@ const status = $derived(scanStates[scan?.status ?? "queued"]);
   class="control-group shrink-0"
 >
   {#if scan}
-    <span
-      role="status"
-      title={scan.error ?? undefined}
-      class="control-group text-meta text-text-secondary"
+    <section
+      aria-label="Source scan status"
+      aria-live="polite"
     >
-      <span
-        aria-hidden="true"
-        class={["size-1.5 shrink-0 rounded-full bg-current", status.color]}
-      ></span>
-      <span>{status.label}</span>
-    </span>
+      {#if messages.length}
+        <Popover.Root>
+          <Popover.Trigger
+            aria-label="Scan details"
+            title="Scan details"
+            class="control-group control-size cursor-pointer rounded-control px-1.5 text-meta text-text-secondary hover:bg-white/5"
+            data-size="sm"
+          >
+            {@render progress()}<ChevronDown
+              size={12}
+              aria-hidden="true"
+            />
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content
+              align="end"
+              sideOffset={6}
+              collisionPadding={8}
+              class="z-50 max-h-(--bits-popover-content-available-height) w-72 max-w-[calc(100vw-1rem)] space-y-1.5 overflow-y-auto rounded-panel border border-border-strong bg-surface-overlay p-3 text-label wrap-anywhere text-text-secondary shadow-xl outline-none"
+            >
+              {#each messages as text}<p>{text}</p>{/each}
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
+      {:else}
+        <span
+          role="status"
+          class="control-group text-meta text-text-secondary">{@render progress()}</span
+        >
+      {/if}
+    </section>
   {/if}
   <Button
     size="sm"
