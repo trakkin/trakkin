@@ -4,7 +4,8 @@ import { getSession } from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
 import FirstRun from "$/lib/components/auth/FirstRun.svelte";
 import SignIn from "$/lib/components/auth/SignIn.svelte";
-import { session, setSession } from "$/lib/state/session";
+import { session, setSession, watchSignOut } from "$/lib/state/session";
+import { resolve } from "$app/paths";
 import { LoadingState, UnavailableState } from "@trakkin/svelte";
 import { onMount, type Snippet } from "svelte";
 
@@ -31,8 +32,12 @@ function recheck() {
 }
 
 onMount(() => {
+  const stop = watchSignOut(resolve("/"), recheck);
   void refresh();
-  return checks.cancel;
+  return () => {
+    checks.cancel();
+    stop?.();
+  };
 });
 </script>
 

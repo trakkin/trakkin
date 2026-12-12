@@ -6,6 +6,7 @@ export const session = readonly(state);
 export const currentUser = derived(session, (value) => value?.user ?? null);
 
 let requests = new AbortController();
+let channel: BroadcastChannel | undefined;
 
 export function sessionRequest() {
   return { user: get(state)?.user, signal: requests.signal };
@@ -27,4 +28,22 @@ export function setSession(value: Session | undefined) {
 export function clearSession() {
   const active = get(state);
   if (active?.user) setSession({ ...active, user: null });
+}
+
+export function watchSignOut(base: string, onSignOut: () => void) {
+  if (typeof BroadcastChannel === "undefined") return;
+  const listener = new BroadcastChannel(`trakkin-session:${base}`);
+  channel = listener;
+  listener.onmessage = ({ data }) => {
+    if (data === "logout" && !get(state)?.authenticationDisabled) onSignOut();
+  };
+  return () => {
+    listener.close();
+    channel = undefined;
+  };
+}
+
+export function signedOut() {
+  clearSession();
+  channel?.postMessage("logout");
 }

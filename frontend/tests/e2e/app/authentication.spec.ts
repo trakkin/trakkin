@@ -1,6 +1,48 @@
 import { apiError, fallback, json, mockApi } from "$tests/support/api";
 import { expect, test } from "$tests/support/app";
 
+test("a sign-out from another tab supersedes a pending session check", async ({ page, context }) => {
+  const started = Promise.withResolvers<void>();
+  const pending = Promise.withResolvers<void>();
+  let sessions = 0;
+  await context.route("**/api/v1/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/auth/session") {
+      if (++sessions === 1) {
+        started.resolve();
+        await pending.promise;
+        return fallback(route);
+      }
+      return json(route, {
+        user: null,
+        setupRequired: false,
+        authenticationDisabled: false,
+        canDisableAuthentication: false,
+        password: true,
+        oidc: false,
+      });
+    }
+    throw new Error(`Unexpected private request: ${path}`);
+  });
+  try {
+    await page.goto("/activity");
+    await started.promise;
+    const peer = await context.newPage();
+    await peer.goto("/activity");
+    await peer.getByLabel("Username").waitFor();
+    await peer.evaluate(() => {
+      const channel = new BroadcastChannel("trakkin-session:/");
+      channel.postMessage("logout");
+      channel.close();
+    });
+    await expect(page.getByLabel("Username")).toBeVisible();
+    pending.resolve();
+    await expect(page.getByRole("button", { name: "Account", exact: true })).toHaveCount(0);
+  } finally {
+    pending.resolve();
+  }
+});
+
 test("sign-in gates the application and expiry clears private views", async ({ page }) => {
   let signedIn = false;
   let expired = false;
