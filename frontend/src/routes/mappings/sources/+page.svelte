@@ -67,6 +67,7 @@ let loadError = $state("");
 let editorOpen = $state(false);
 let editing = $state<MappingSource>();
 let removeTarget = $state<MappingSource>();
+let removeFingerprint = $state("");
 let removeOpen = $state(false);
 let removeError = $state("");
 let pollTimer: ReturnType<typeof setInterval>;
@@ -96,7 +97,7 @@ function clearFilters() {
 function message(error: unknown): string {
   return getErrorMessage(error, "Mapping sources are unavailable");
 }
-async function load(silent = false): Promise<void> {
+async function load(silent = false): Promise<string | undefined> {
   if (silent && loading) return;
   const signal = loads.start(lifecycle.signal);
   loading = silent ? "poll" : "manual";
@@ -109,11 +110,19 @@ async function load(silent = false): Promise<void> {
     fingerprint = snapshot.fingerprint;
     sources = snapshot.sources;
     loadError = "";
+    return snapshot.fingerprint;
   } catch (error) {
     if (!signal.aborted) loadError = message(error);
   } finally {
     if (!signal.aborted) loading = undefined;
   }
+}
+
+function beginMutation(): void {
+  loads.cancel();
+  loading = undefined;
+  busy = true;
+  errorMessage = "";
 }
 
 async function reportFailure(error: unknown): Promise<void> {
@@ -140,16 +149,12 @@ function edit(source?: MappingSource): void {
 
 async function save(input: SaveMappingSourceInput, id?: string): Promise<void> {
   if (busy) throw new Error("Another mapping source operation is in progress");
-  busy = true;
-  errorMessage = "";
+  beginMutation();
   try {
     const options = { signal: lifecycle.signal };
     if (id) await updateMappingSource(id, input, options);
     else await createMappingSource(input, options);
     await load();
-  } catch (error) {
-    if (error instanceof ApiRequestError && error.code === "mappings_changed") await load(true);
-    throw error;
   } finally {
     busy = false;
   }
@@ -157,8 +162,7 @@ async function save(input: SaveMappingSourceInput, id?: string): Promise<void> {
 
 async function toggle(source: MappingSource, checked: boolean): Promise<void> {
   if (!fingerprint || busy) return;
-  busy = true;
-  errorMessage = "";
+  beginMutation();
   sources = sources.map((candidate) => (candidate.id === source.id ? { ...source, enabled: checked } : candidate));
   try {
     await setMappingSourceEnabled(
@@ -177,8 +181,7 @@ async function toggle(source: MappingSource, checked: boolean): Promise<void> {
 
 async function refresh(source: MappingSource): Promise<void> {
   if (!fingerprint || busy) return;
-  busy = true;
-  errorMessage = "";
+  beginMutation();
   try {
     await refreshMappingSource(source.id, { expectedFingerprint: fingerprint }, { signal: lifecycle.signal });
     await load();
@@ -213,6 +216,8 @@ function considerOrder(event: CustomEvent<DndEvent<MappingSource>>): void {
   const { items, info } = event.detail;
   if (info.trigger === TRIGGERS.DRAG_STARTED) {
     dragSession = { sources, fingerprint, cancelled: false };
+    loads.cancel();
+    loading = undefined;
   }
   sources = items;
   if (info.trigger === TRIGGERS.DRAG_STOPPED) void finishOrder(items, info.id);
@@ -237,8 +242,7 @@ async function finishOrder(items: MappingSource[], id: string): Promise<void> {
   if (session.cancelled || unchanged || ordered.length !== previous.length) {
     sources = previous;
   } else {
-    busy = true;
-    errorMessage = "";
+    beginMutation();
     try {
       await orderMappingSources(
         { sourceIds: ordered, expectedFingerprint: session.fingerprint },
@@ -261,23 +265,30 @@ function confirmRemove(source: MappingSource): void {
   rememberFocus();
   returnFocus = document.getElementById(`source-actions-${source.id}`) ?? returnFocus;
   removeTarget = source;
+  removeFingerprint = fingerprint;
   removeError = "";
   removeOpen = true;
 }
 
 async function remove(): Promise<void> {
-  if (!fingerprint || !removeTarget || busy) return;
-  busy = true;
-  errorMessage = "";
+  if (!removeFingerprint || !removeTarget || busy) return;
+  beginMutation();
   removeError = "";
   try {
-    await deleteMappingSource(removeTarget.id, { expectedFingerprint: fingerprint }, { signal: lifecycle.signal });
+    await deleteMappingSource(
+      removeTarget.id,
+      { expectedFingerprint: removeFingerprint },
+      { signal: lifecycle.signal },
+    );
     await load();
     busy = false;
     removeOpen = false;
   } catch (error) {
     removeError = message(error);
-    if (error instanceof ApiRequestError && error.code === "mappings_changed") await load(true);
+    if (error instanceof ApiRequestError && error.code === "mappings_changed") {
+      await load(true);
+      removeFingerprint = fingerprint;
+    }
   } finally {
     busy = false;
   }
@@ -425,6 +436,7 @@ async function remove(): Promise<void> {
   source={editing}
   {fingerprint}
   onsave={save}
+  onreload={() => load(true)}
   onrestorefocus={restoreFocus}
 />
 

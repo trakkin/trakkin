@@ -204,6 +204,45 @@ test("oversized mapping imports fail locally without saving", async ({ page }) =
   await expectNoHorizontalOverflow(page);
 });
 
+for (const action of ["delete", "revert"] as const) {
+  test(`mapping ${action} confirmation keeps its opening fingerprint while a reload completes`, async ({ page }) => {
+    const reload = Promise.withResolvers<void>();
+    const writes: string[] = [];
+    const items = [claim("original", original, action === "delete" ? ["local"] : ["local", "mirror"])];
+    let reads = 0;
+    await mockApi(page, async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (path === "/api/v1/mappings/state") {
+        reads += 1;
+        if (reads === 2) await reload.promise;
+        return json(route, state(items, reads === 1 ? fingerprint : "fresh"));
+      }
+      if (path === "/api/v1/mappings") {
+        return json(route, { fingerprint: reads === 1 ? fingerprint : "fresh", items, nextCursor: null });
+      }
+      if (path === `/api/v1/mappings/original${action === "revert" ? "/revert" : ""}`) {
+        writes.push(request.postDataJSON().expectedFingerprint);
+        return json(route, { code: "mappings_changed", message: "Mappings changed", fieldProblems: [] }, 409);
+      }
+      return fallback(route);
+    });
+    await page.goto("/mappings");
+    const actionName = action === "delete" ? "Delete mapping" : "Revert to upstream";
+    await expect(page.getByRole("button", { name: actionName, exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Refresh mappings", exact: true }).click();
+    await expect.poll(() => reads).toBe(2);
+    await page.getByRole("button", { name: actionName, exact: true }).click();
+    reload.resolve();
+    await expect(
+      page.getByRole("button", { name: "Refresh mappings", exact: true, includeHidden: true }),
+    ).toBeEnabled();
+    await page.getByRole("button", { name: action === "delete" ? "Delete" : "Revert", exact: true }).click();
+    await expect.poll(() => writes.length).toBe(1);
+    expect(writes).toEqual([fingerprint]);
+  });
+}
+
 test("a local decision can be explicitly reverted to its upstream record", async ({ page }) => {
   let items = [claim("original", original, ["local", "mirror"])];
   let revision = fingerprint;

@@ -53,10 +53,12 @@ let busy = $state(false);
 let editorOpen = $state(false);
 let editing = $state<MappingResult>();
 let editorDraft = $state<MappingDraft>();
+let editorFingerprint = "";
 const filtered = $derived(Object.values(filters).some(Boolean));
 let removeOpen = $state(false);
 let removeError = $state("");
 let removeTarget = $state<MappingResult>();
+let removeFingerprint = $state("");
 let removeAction = $state<"delete" | "revert">("delete");
 let returnFocus: HTMLElement | undefined;
 const stateRequest = latestRequest();
@@ -156,6 +158,7 @@ function restoreFocus(event: Event): void {
 
 async function openEditor(claim?: MappingResult): Promise<void> {
   if (!mappingState || busy) return;
+  editorFingerprint = mappingState.fingerprint;
   queryError = "";
   const { signal } = lifecycle;
   try {
@@ -170,19 +173,23 @@ async function openEditor(claim?: MappingResult): Promise<void> {
 }
 
 async function submitEditor(record: string): Promise<void> {
-  if (!mappingState) return;
   busy = true;
+  stateRequest.cancel();
+  loading = false;
   try {
     mappingState = await saveMapping(
       {
-        expectedFingerprint: mappingState.fingerprint,
+        expectedFingerprint: editorFingerprint,
         record,
         replaces: editing?.claimId,
       },
       { signal: lifecycle.signal },
     );
   } catch (error) {
-    if (error instanceof ApiRequestError && error.code === "mappings_changed") await loadState();
+    if (error instanceof ApiRequestError && error.code === "mappings_changed") {
+      await loadState();
+      editorFingerprint = mappingState?.fingerprint ?? editorFingerprint;
+    }
     throw error;
   } finally {
     busy = false;
@@ -207,22 +214,23 @@ async function changeDecision(claim: MappingResult): Promise<void> {
 }
 
 function confirmRemove(claim: MappingResult, action: "delete" | "revert" = "delete"): void {
-  if (busy) return;
+  if (!mappingState || busy) return;
   rememberFocus();
   removeTarget = claim;
+  removeFingerprint = mappingState.fingerprint;
   removeAction = action;
   removeError = "";
   removeOpen = true;
 }
 
 async function removeMapping(): Promise<void> {
-  if (!mappingState || !removeTarget || busy) return;
+  if (!removeFingerprint || !removeTarget || busy) return;
   busy = true;
   removeError = "";
   try {
     mappingState = await (removeAction === "revert" ? revertMapping : deleteMapping)(
       removeTarget.claimId,
-      { expectedFingerprint: mappingState.fingerprint },
+      { expectedFingerprint: removeFingerprint },
       { signal: lifecycle.signal },
     );
     removeOpen = false;

@@ -508,6 +508,145 @@ test("source errors keep the draft and stale source writes can be retried explic
   expect(writes).toBe(2);
 });
 
+for (const action of ["edit", "remove"] as const) {
+  test(`source ${action} keeps its opening fingerprint while a reload completes`, async ({ page }) => {
+    await page.addInitScript(() => Object.defineProperty(document, "visibilityState", { get: () => "hidden" }));
+    const reload = Promise.withResolvers<void>();
+    const writes: string[] = [];
+    const mirror: MappingSource = {
+      ...localMappingSource,
+      id: "mirror",
+      displayName: "My mirror",
+      kind: "git",
+      url: "https://example.com/mappings.git",
+      branch: "main",
+      intervalMinutes: 60,
+    };
+    let reads = 0;
+    await mockApi(page, async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (path === "/api/v1/mappings/sources" && request.method() === "GET") {
+        reads += 1;
+        if (reads === 2) await reload.promise;
+        return json(route, {
+          fingerprint: reads === 1 ? fingerprint : "fresh",
+          sources: [localMappingSource, reads === 1 ? mirror : { ...mirror, displayName: "Changed elsewhere" }],
+        });
+      }
+      if (path === "/api/v1/mappings/sources/mirror") {
+        writes.push(request.postDataJSON().expectedFingerprint);
+        return json(route, { code: "mappings_changed", message: "Mapping sources changed", fieldProblems: [] }, 409);
+      }
+      return fallback(route);
+    });
+    await page.goto("/mappings/sources");
+    const actionName = action === "edit" ? "Edit source" : "Remove source";
+    await expect(page.getByRole("button", { name: "Actions for My mirror", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Reload sources", exact: true }).click();
+    await expect.poll(() => reads).toBe(2);
+    await page.getByRole("button", { name: "Actions for My mirror", exact: true }).click();
+    await page.getByRole("menuitem", { name: actionName, exact: true }).click();
+    if (action === "edit") await page.getByLabel("Name", { exact: true }).fill("Retained draft");
+    reload.resolve();
+    await expect(page.getByRole("heading", { name: "Changed elsewhere", includeHidden: true })).toBeAttached();
+    if (action === "edit") {
+      await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Retained draft");
+      await page.getByRole("button", { name: "Save changes", exact: true }).click();
+    } else {
+      await page.getByRole("button", { name: "Remove", exact: true }).click();
+    }
+    await expect(page.getByRole(action === "edit" ? "dialog" : "alertdialog").getByRole("alert")).toHaveText(
+      "Mapping sources changed",
+    );
+    expect(writes).toEqual([fingerprint]);
+  });
+}
+
+test("an older refresh cannot undo a source change while it is being saved", async ({ page }) => {
+  const reload = Promise.withResolvers<void>();
+  const write = Promise.withResolvers<void>();
+  const mirror: MappingSource = {
+    ...localMappingSource,
+    id: "mirror",
+    displayName: "My mirror",
+    kind: "git",
+    url: "https://example.com/mappings.git",
+    branch: "main",
+    intervalMinutes: 60,
+  };
+  let reads = 0;
+  await mockApi(page, async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/v1/mappings/sources") {
+      reads += 1;
+      const current = reads;
+      if (current === 2) await reload.promise;
+      return json(route, { fingerprint, sources: [localMappingSource, { ...mirror, enabled: current < 3 }] });
+    }
+    if (path === "/api/v1/mappings/sources/mirror/enabled") {
+      expect(request.postDataJSON().enabled).toBe(false);
+      await write.promise;
+      return json(route, state([]));
+    }
+    return fallback(route);
+  });
+  await page.goto("/mappings/sources");
+  const enabled = page.getByRole("switch", { name: "Use mappings from My mirror", exact: true });
+  await expect(enabled).toBeChecked();
+  await page.getByRole("button", { name: "Reload sources", exact: true }).click();
+  await expect.poll(() => reads).toBe(2);
+  await enabled.click();
+  reload.resolve();
+  await expect(enabled).not.toBeChecked();
+  await expect(enabled).toBeDisabled();
+  write.resolve();
+  await expect(enabled).toBeEnabled();
+  await expect(enabled).not.toBeChecked();
+});
+
+test("failed post-write reads never pair stale source settings with a fresh fingerprint", async ({ page }) => {
+  const mirror: MappingSource = {
+    ...localMappingSource,
+    id: "mirror",
+    displayName: "My mirror",
+    kind: "git",
+    url: "https://example.com/mappings.git",
+    branch: "main",
+    intervalMinutes: 60,
+  };
+  let writes = 0;
+  await mockApi(page, async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/v1/mappings/sources") {
+      if (writes === 1)
+        return json(route, { code: "internal_error", message: "Source list unavailable", fieldProblems: [] }, 503);
+      return json(route, {
+        fingerprint: writes === 0 ? fingerprint : "fresh",
+        sources: [localMappingSource, { ...mirror, enabled: writes === 0 }],
+      });
+    }
+    if (path === "/api/v1/mappings/sources/mirror/enabled") {
+      writes += 1;
+      expect(request.postDataJSON().expectedFingerprint).toBe(fingerprint);
+      if (writes === 1) return json(route, state([], "fresh"));
+      return json(route, { code: "mappings_changed", message: "Mapping sources changed", fieldProblems: [] }, 409);
+    }
+    return fallback(route);
+  });
+  await page.goto("/mappings/sources");
+  const enabled = page.getByRole("switch", { name: "Use mappings from My mirror", exact: true });
+  await enabled.click();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText("Source list unavailable");
+  await expect(enabled).toBeEnabled();
+  await enabled.click();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText("Mapping sources changed");
+  await expect(enabled).not.toBeChecked();
+  expect(writes).toBe(2);
+});
+
 test("a failed enable change rolls back its switch and reports the error", async ({ page }) => {
   await mockApi(page, async (route) => {
     const request = route.request();

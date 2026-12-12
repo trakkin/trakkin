@@ -1,5 +1,5 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
+import { ApiRequestError, getErrorMessage } from "$/lib/api/client";
 import type {
   MappingSourceResponse as MappingSource,
   SaveMappingSourceRequest as SaveMappingSourceInput,
@@ -13,10 +13,11 @@ type Props = {
   source?: MappingSource;
   fingerprint: string;
   onsave: (input: SaveMappingSourceInput, id?: string) => Promise<void>;
+  onreload: () => Promise<string | undefined>;
   onrestorefocus: (event: Event) => void;
 };
 
-let { open = $bindable(false), source, fingerprint, onsave, onrestorefocus }: Props = $props();
+let { open = $bindable(false), source, fingerprint, onsave, onreload, onrestorefocus }: Props = $props();
 
 let name = $state("");
 let url = $state("");
@@ -26,6 +27,7 @@ let enabled = $state(true);
 let advanced = $state(false);
 let saving = $state(false);
 let error = $state("");
+let expectedFingerprint = "";
 let sourceId: string | undefined;
 let suggestedName = "";
 
@@ -33,6 +35,7 @@ $effect(() => {
   if (!open) return;
   untrack(() => {
     sourceId = source?.id;
+    expectedFingerprint = fingerprint;
     name = source?.displayName ?? "";
     url = source?.url ?? "";
     branch = source?.branch ?? "main";
@@ -62,7 +65,7 @@ function suggestName(): void {
 
 async function save(event: SubmitEvent): Promise<void> {
   event.preventDefault();
-  if (saving) return;
+  if (saving || !expectedFingerprint) return;
   const form = event.currentTarget as HTMLFormElement;
   if (!form.checkValidity() || !branch.trim()) {
     advanced = true;
@@ -79,7 +82,7 @@ async function save(event: SubmitEvent): Promise<void> {
   try {
     await onsave(
       {
-        expectedFingerprint: fingerprint,
+        expectedFingerprint,
         displayName: name.trim(),
         url: url.trim(),
         branch: branch.trim(),
@@ -91,6 +94,10 @@ async function save(event: SubmitEvent): Promise<void> {
     open = false;
   } catch (cause) {
     error = getErrorMessage(cause, "The mapping source could not be saved");
+    if (cause instanceof ApiRequestError && cause.code === "mappings_changed") {
+      const refreshed = await onreload();
+      if (refreshed) expectedFingerprint = refreshed;
+    }
   } finally {
     saving = false;
   }
