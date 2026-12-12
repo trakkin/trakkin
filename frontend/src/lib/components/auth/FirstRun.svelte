@@ -77,7 +77,7 @@ async function create(credentials: Credentials) {
       : "Set up OpenID Connect"}
 >
   {#if step === "code"}
-    <p class="text-label leading-relaxed text-text-muted">Enter the setup code from your terminal.</p>
+    <p class="text-label leading-relaxed text-text-muted">Enter the setup code from your terminal or Docker logs.</p>
     {#if !window.isSecureContext}
       <Notice>Open Trakkin over HTTPS or on localhost before entering the setup code.</Notice>
     {:else}
