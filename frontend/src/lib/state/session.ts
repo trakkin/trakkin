@@ -5,8 +5,19 @@ const state = writable<Session | undefined>();
 export const session = readonly(state);
 export const currentUser = derived(session, (value) => value?.user ?? null);
 
+let active = true;
 let requests = new AbortController();
 let channel: BroadcastChannel | undefined;
+
+export function noteActivity() {
+  active = true;
+}
+
+export function consumeActivity() {
+  const wasActive = active;
+  active = false;
+  return wasActive;
+}
 
 export function sessionRequest() {
   return { user: get(state)?.user, signal: requests.signal };

@@ -1,5 +1,5 @@
 import type { ErrorResponse, FieldProblemResponse } from "$/lib/api/generated/client";
-import { clearSession, sessionRequest } from "$/lib/state/session";
+import { clearSession, consumeActivity, sessionRequest } from "$/lib/state/session";
 
 export class ApiRequestError extends Error {
   readonly status: number;
@@ -53,7 +53,10 @@ async function request(path: string, options: RequestInit = {}) {
   const supplied = options.headers;
   const pairs = supplied instanceof Headers || Array.isArray(supplied) ? supplied : Object.entries(supplied ?? {});
   for (const [name, value] of pairs) headers.set(name, value);
-  if (session.user) headers.set("x-trakkin-user", session.user.id);
+  if (session.user) {
+    headers.set("x-trakkin-user", session.user.id);
+    if (typeof document !== "undefined" && !consumeActivity()) headers.set("x-trakkin-background", "true");
+  }
   const signal = options.signal ? AbortSignal.any([options.signal, session.signal]) : session.signal;
   signal.throwIfAborted();
   const response = await fetch(path, { ...options, headers, signal });

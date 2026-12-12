@@ -2,7 +2,7 @@
 import AccountControls from "$/lib/components/layout/AccountControls.svelte";
 import { accessIssue, navigation as pages } from "$/lib/components/layout/navigation";
 import NotificationCenter from "$/lib/components/layout/NotificationCenter.svelte";
-import { session } from "$/lib/state/session";
+import { noteActivity, session } from "$/lib/state/session";
 import { goto } from "$app/navigation";
 import { page } from "$app/state";
 import icon from "@trakkin/brand/main/icon.svg";
@@ -22,6 +22,12 @@ const current = $derived(
   navigation.find(({ href }) => page.url.pathname === href || page.url.pathname.startsWith(href + "/"))?.href,
 );
 </script>
+
+<svelte:window
+  onpointerdown={noteActivity}
+  onwheel={noteActivity}
+  onkeydown={noteActivity}
+/>
 
 <WorkspaceShell
   brand={{ icon, name: "Trakkin" }}
