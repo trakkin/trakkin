@@ -7,7 +7,9 @@ use std::{
 use futures_util::{StreamExt, stream};
 use sqlx::PgPool;
 use time::OffsetDateTime;
-use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
+use tokio::sync::{
+    OwnedRwLockReadGuard, OwnedRwLockWriteGuard, OwnedSemaphorePermit, RwLock, Semaphore,
+};
 use tokio_util::sync::{CancellationToken, DropGuard};
 use uuid::Uuid;
 
@@ -20,6 +22,7 @@ use crate::{
 const MAXIMUM_CONCURRENT_RETIREMENTS: usize = 4;
 const RETIREMENT_TIMEOUT: Duration = Duration::from_secs(20);
 const ADMISSION_TIMEOUT: Duration = Duration::from_secs(5);
+const MAXIMUM_CONCURRENT_SYNCHRONIZATION_CALLS: usize = 4;
 
 pub struct ProcessSessionRegistry<S> {
     state: Arc<Mutex<SessionState<S>>>,
@@ -30,13 +33,20 @@ pub struct ProcessSessionRegistry<S> {
 struct SessionState<S> {
     ready: HashMap<Uuid, ReadySession<S>>,
     authentication: HashMap<Uuid, AuthenticationSession<S>>,
-    access: HashMap<Uuid, Weak<RwLock<()>>>,
+    access: HashMap<Uuid, Weak<ConnectionAccess>>,
+}
+
+struct ConnectionAccess {
+    lifecycle: Arc<RwLock<()>>,
+    synchronization: Arc<Semaphore>,
 }
 
 pub(crate) struct ConnectionRead<'a, S> {
     registry: &'a ProcessSessionRegistry<S>,
     connection: Uuid,
     _lifecycle: OwnedRwLockReadGuard<()>,
+    _access: Arc<ConnectionAccess>,
+    _permit: Option<OwnedSemaphorePermit>,
 }
 
 struct ReadySession<S> {
@@ -64,6 +74,7 @@ pub(crate) struct ConnectionTransition<'a, S> {
     registry: &'a ProcessSessionRegistry<S>,
     pub connection: Uuid,
     _lifecycle: OwnedRwLockWriteGuard<()>,
+    _access: Arc<ConnectionAccess>,
 }
 
 #[derive(Clone, Copy, Debug, thiserror::Error)]
@@ -128,13 +139,16 @@ impl<S> ProcessSessionRegistry<S> {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn access(&self, connection: Uuid) -> Arc<RwLock<()>> {
+    fn access(&self, connection: Uuid) -> Arc<ConnectionAccess> {
         let mut state = self.state();
         state.access.retain(|_, access| access.strong_count() > 0);
         if let Some(access) = state.access.get(&connection).and_then(Weak::upgrade) {
             return access;
         }
-        let access = Arc::new(RwLock::new(()));
+        let access = Arc::new(ConnectionAccess {
+            lifecycle: Arc::new(RwLock::new(())),
+            synchronization: Arc::new(Semaphore::new(MAXIMUM_CONCURRENT_SYNCHRONIZATION_CALLS)),
+        });
         state.access.insert(connection, Arc::downgrade(&access));
         access
     }
@@ -143,18 +157,49 @@ impl<S> ProcessSessionRegistry<S> {
         &self,
         connection: Uuid,
     ) -> Result<ConnectionRead<'_, S>, SessionAdmissionError> {
-        let admission = self.access(connection).read_owned();
+        self.admit_read(connection, false).await
+    }
+
+    pub(crate) async fn read_synchronization(
+        &self,
+        connection: Uuid,
+    ) -> Result<ConnectionRead<'_, S>, SessionAdmissionError> {
+        self.admit_read(connection, true).await
+    }
+
+    async fn admit_read(
+        &self,
+        connection: Uuid,
+        synchronization: bool,
+    ) -> Result<ConnectionRead<'_, S>, SessionAdmissionError> {
+        let admission = async {
+            let access = self.access(connection);
+            let permit = if synchronization {
+                Some(
+                    access
+                        .synchronization
+                        .clone()
+                        .acquire_owned()
+                        .await
+                        .expect("synchronization semaphore is never closed"),
+                )
+            } else {
+                None
+            };
+            let lifecycle = access.lifecycle.clone().read_owned().await;
+            ConnectionRead {
+                registry: self,
+                connection,
+                _lifecycle: lifecycle,
+                _access: access,
+                _permit: permit,
+            }
+        };
         tokio::select! {
             biased;
             () = self.shutdown.cancelled() => Err(SessionAdmissionError::Unavailable),
             result = tokio::time::timeout(ADMISSION_TIMEOUT, admission) =>
-                result
-                    .map(|lifecycle| ConnectionRead {
-                        registry: self,
-                        connection,
-                        _lifecycle: lifecycle,
-                    })
-                    .map_err(|_| SessionAdmissionError::Unavailable),
+                result.map_err(|_| SessionAdmissionError::Unavailable),
         }
     }
 
@@ -162,15 +207,17 @@ impl<S> ProcessSessionRegistry<S> {
         &self,
         connection: Uuid,
     ) -> Result<ConnectionTransition<'_, S>, SessionAdmissionError> {
+        let access = self.access(connection);
         let lifecycle = tokio::select! {
             biased;
             () = self.shutdown.cancelled() => return Err(SessionAdmissionError::Unavailable),
-            lifecycle = self.access(connection).write_owned() => lifecycle,
+            lifecycle = access.lifecycle.clone().write_owned() => lifecycle,
         };
         Ok(ConnectionTransition {
             registry: self,
             connection,
             _lifecycle: lifecycle,
+            _access: access,
         })
     }
 
@@ -436,7 +483,7 @@ impl<S: AdapterSession> ProcessSessionRegistry<S> {
             .collect::<Vec<_>>();
         stream::iter(expired).for_each_concurrent(MAXIMUM_CONCURRENT_RETIREMENTS, |(connection, id)| async move {
             let access = self.access(connection);
-            let Ok(_lifecycle) = access.try_write_owned() else { return; };
+            let Ok(_lifecycle) = access.lifecycle.clone().try_write_owned() else { return; };
             let auth = {
                 let mut state = self.state();
                 match state.authentication.entry(connection) {
@@ -488,6 +535,36 @@ impl IntoApplicationError for ConnectionSessionRetirementError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn synchronization_capacity_does_not_block_other_reads_or_connections() {
+        let sessions = ProcessSessionRegistry::<()>::default();
+        let first = Uuid::from_u128(1);
+        let second = Uuid::from_u128(2);
+        let mut requests = Vec::new();
+        for _ in 0..MAXIMUM_CONCURRENT_SYNCHRONIZATION_CALLS {
+            requests.push(sessions.read_synchronization(first).await.unwrap());
+        }
+        let waiting = sessions.read_synchronization(first);
+        tokio::pin!(waiting);
+        assert!(futures_util::poll!(&mut waiting).is_pending());
+        let artwork = sessions.read(first).await.unwrap();
+        let other_connection = sessions.transition(second).await.unwrap();
+        let replacement = sessions.transition(first);
+        tokio::pin!(replacement);
+        assert!(futures_util::poll!(&mut replacement).is_pending());
+        drop(artwork);
+        drop(requests);
+        let transition = replacement.await.unwrap();
+        assert!(futures_util::poll!(&mut waiting).is_pending());
+        sessions.stop_dispatch();
+        assert!(matches!(
+            waiting.await,
+            Err(SessionAdmissionError::Unavailable)
+        ));
+        drop(transition);
+        drop(other_connection);
+    }
 
     #[tokio::test]
     async fn ready_session_is_fenced_by_deployment_generation_and_retirement() {

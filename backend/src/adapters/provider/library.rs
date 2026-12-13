@@ -175,7 +175,7 @@ impl ProcessGateway {
         ),
         Error,
     > {
-        let access = self.0.read(target.connection).await?;
+        let access = self.0.read_synchronization(target.connection).await?;
         let (client, _) = access
             .ready_library(target, AdapterProcess::library_client)
             .await?;
@@ -401,7 +401,7 @@ impl Gateway for ProcessGateway {
 
     async fn watch(&self, target: &SourceTarget) -> Result<Signals, Error> {
         use futures_util::StreamExt;
-        let access = self.0.read(target.connection).await?;
+        let access = self.0.read_synchronization(target.connection).await?;
         let (mut client, retired) = access
             .ready_library(target, AdapterProcess::library_client)
             .await?;
