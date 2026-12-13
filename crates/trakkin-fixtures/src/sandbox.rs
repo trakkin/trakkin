@@ -6,7 +6,7 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::Universe;
+use crate::{Options, Universe};
 
 const MARKER: &str = "trakkin-demo-v1.json";
 
@@ -66,21 +66,25 @@ impl Sandbox {
         Self::discard(&parent.join("demo"))
     }
 
-    pub fn open(parent: &Path, reset: bool) -> Result<Self> {
+    pub fn open(parent: &Path, options: &Options) -> Result<Self> {
         use std::os::unix::fs::DirBuilderExt;
         let lock = Self::lock(parent)?;
         let root = parent.join("demo");
-        if reset {
+        options.universe(None)?;
+        if options.reset {
             Self::discard(&root)?;
         }
-        let world = if root.try_exists()? {
-            Self::load(&root)?
+        let saved = root.try_exists()?.then(|| Self::load(&root)).transpose()?;
+        let world = options.universe(saved.as_ref())?;
+        if let Some(previous) = saved {
+            ensure!(
+                world == previous,
+                "Demo settings changed. Use --reset to rebuild the sandbox."
+            );
         } else {
-            let world = Universe::default();
             fs::DirBuilder::new().mode(0o700).create(&root)?;
             save(&root.join(MARKER), &world)?;
-            world
-        };
+        }
         Ok(Self {
             root,
             world,
@@ -101,7 +105,7 @@ mod tests {
         let root = tmp.path().join("demo");
         fs::create_dir(&root)?;
         let other = tmp.path().join("other.json");
-        save(&other, &Universe::default())?;
+        save(&other, &Options::default().universe(None)?)?;
         symlink(other, root.join(MARKER))?;
         assert!(Sandbox::remove(tmp.path()).is_err());
         assert!(root.is_dir());
@@ -111,11 +115,15 @@ mod tests {
     #[test]
     fn reset_never_touches_an_unmarked_or_running_directory() {
         let tmp = tempfile::tempdir().unwrap();
-        let live = Sandbox::open(tmp.path(), true).unwrap();
-        assert!(Sandbox::open(tmp.path(), true).is_err());
+        let options = Options {
+            reset: true,
+            ..Default::default()
+        };
+        let live = Sandbox::open(tmp.path(), &options).unwrap();
+        assert!(Sandbox::open(tmp.path(), &options).is_err());
         drop(live);
         fs::remove_file(tmp.path().join("demo").join(MARKER)).unwrap();
-        assert!(Sandbox::open(tmp.path(), true).is_err());
+        assert!(Sandbox::open(tmp.path(), &options).is_err());
         assert!(tmp.path().join("demo").exists());
     }
 }

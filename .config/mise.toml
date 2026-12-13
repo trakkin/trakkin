@@ -69,6 +69,11 @@ run = "bash backend/demo/run.sh advance"
 description = "Publish a local mapping correction and refresh the app"
 run = "bash backend/demo/run.sh change"
 
+[tasks."demo:check"]
+description = "Verify a progress transfer in a disposable demo"
+depends = ["//frontend:build"]
+run = "bash backend/demo/run.sh --check"
+
 [tasks."demo:disconnect"]
 description = "Take a demo provider offline"
 run = "bash backend/demo/run.sh fail --operation offline"

@@ -17,9 +17,8 @@ use trakkin_provider_release::{
 };
 use trakkin_provider_sdk::PROTOCOL_VERSION;
 
-use crate::SERVICES;
+use crate::{SERVICES, Service};
 
-const VERSION: &str = "1.0.0";
 const INDEX: &str = "application/vnd.oci.image.index.v1+json";
 const MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
 
@@ -37,7 +36,7 @@ impl Registry {
         descriptor
     }
 
-    pub fn load(dir: &std::path::Path) -> Result<Self> {
+    pub fn load(dir: &std::path::Path, updates: bool) -> Result<Self> {
         let mut this = Self::default();
         let arch = match std::env::consts::ARCH {
             "x86_64" => "amd64",
@@ -46,41 +45,50 @@ impl Registry {
         };
         let config = this.object("application/vnd.oci.empty.v1+json", b"{}".to_vec());
         for service in SERVICES {
-            let id = service.id();
-            let binary = this.object(
-                PROVIDER_BINARY_MEDIA_TYPE,
-                fs::read(dir.join(service.slug()))?,
-            );
-            let metadata = json!({
-                "schema": PROVIDER_SCHEMA,
-                "id": id,
-                "name": service.to_string(),
-                "version": VERSION,
-                "description": format!("Local demo provider for {service}."),
-                "platforms": [format!("linux/{arch}")],
-                "protocol": PROTOCOL_VERSION.to_string(),
-            });
-            let meta = this.object(PROVIDER_METADATA_MEDIA_TYPE, serde_json::to_vec(&metadata)?);
-            let image = json!({
-                "schemaVersion": 2, "mediaType": MANIFEST, "artifactType": PROVIDER_ARTIFACT_TYPE,
-                "config": config, "layers": [meta, binary],
-            });
-            let mut manifest = this.object(MANIFEST, serde_json::to_vec(&image)?);
-            manifest["platform"] = json!({"architecture": arch, "os": "linux"});
-            let release = json!({
-                "schemaVersion": 2, "mediaType": INDEX, "artifactType": PROVIDER_ARTIFACT_TYPE,
-                "manifests": [manifest],
-            });
-            let index = this.object(INDEX, serde_json::to_vec(&release)?);
-            let tag = release_tag(id, &VERSION.parse()?).unwrap();
-            this.tags
-                .insert(tag, index["digest"].as_str().unwrap().into());
+            for &version in if service == Service::TvTracker && updates {
+                &["1.0.0", "1.1.0"][..]
+            } else {
+                &["1.0.0"][..]
+            } {
+                let id = service.id();
+                let filename = if version == "1.1.0" {
+                    "tv-tracker-next"
+                } else {
+                    service.slug()
+                };
+                let binary = this.object(PROVIDER_BINARY_MEDIA_TYPE, fs::read(dir.join(filename))?);
+                let metadata = json!({
+                    "schema": PROVIDER_SCHEMA,
+                    "id": id,
+                    "name": service.to_string(),
+                    "version": version,
+                    "description": format!("Local demo provider for {service}."),
+                    "platforms": [format!("linux/{arch}")],
+                    "protocol": PROTOCOL_VERSION.to_string(),
+                });
+                let meta =
+                    this.object(PROVIDER_METADATA_MEDIA_TYPE, serde_json::to_vec(&metadata)?);
+                let image = json!({
+                    "schemaVersion": 2, "mediaType": MANIFEST, "artifactType": PROVIDER_ARTIFACT_TYPE,
+                    "config": config, "layers": [meta, binary],
+                });
+                let mut manifest = this.object(MANIFEST, serde_json::to_vec(&image)?);
+                manifest["platform"] = json!({"architecture": arch, "os": "linux"});
+                let release = json!({
+                    "schemaVersion": 2, "mediaType": INDEX, "artifactType": PROVIDER_ARTIFACT_TYPE,
+                    "manifests": [manifest],
+                });
+                let index = this.object(INDEX, serde_json::to_vec(&release)?);
+                let tag = release_tag(id, &version.parse()?).unwrap();
+                this.tags
+                    .insert(tag, index["digest"].as_str().unwrap().into());
+            }
         }
         Ok(this)
     }
 
     pub fn digests(&self) -> BTreeMap<&'static str, &str> {
-        let version = VERSION.parse().unwrap();
+        let version = "1.0.0".parse().unwrap();
         SERVICES
             .into_iter()
             .map(|service| {

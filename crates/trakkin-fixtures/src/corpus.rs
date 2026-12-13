@@ -4,7 +4,7 @@ use anyhow::{Result, ensure};
 use trakkin_mappings_corpus::{Corpus, GitRepository};
 
 use crate::{
-    MAINTAINER, SECOND_PART,
+    MAINTAINER, SECOND_PART, Scenario,
     Service::{self, AnimeTracker, MediaServer, TvTracker},
     Universe,
 };
@@ -94,7 +94,7 @@ fn write_shard(path: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn generate(root: &Path, world: &Universe) -> Result<()> {
+pub fn generate(root: &Path, world: &Universe, editorial: bool) -> Result<()> {
     if root.join(".git").exists() {
         return Ok(());
     }
@@ -109,39 +109,43 @@ pub fn generate(root: &Path, world: &Universe) -> Result<()> {
     git(&staging, &["config", "commit.gpgsign", "false"])?;
     fs::write(staging.join("manifest.toml"), manifest())?;
     commit(&staging, "data(demo): initialize universe")?;
-    let trackers = folder(&staging, AnimeTracker);
-    for (page, first) in (1..=world.pairs).step_by(1800).enumerate() {
-        let dir = trackers.join(format!("{:02x}", page / 16));
-        fs::create_dir_all(&dir)?;
-        let mut file = String::new();
-        for id in first..(first + 1800).min(world.pairs + 1) {
-            if id == 1 {
-                writeln!(
-                    file,
-                    "# The Last Meridian, split into two parts\n\
+    if world.pairs() > 0 {
+        let trackers = folder(&staging, AnimeTracker);
+        for (page, first) in (1..=world.pairs()).step_by(1800).enumerate() {
+            let dir = trackers.join(format!("{:02x}", page / 16));
+            fs::create_dir_all(&dir)?;
+            let mut file = String::new();
+            for id in first..(first + 1800).min(world.pairs() + 1) {
+                if id == 1 && world.split() {
+                    writeln!(
+                        file,
+                        "# The Last Meridian, split into two parts\n\
                          {tv} :: episode(episode=1..12) <=> {first} :: episode(episode=1..12)\n\n\
                          {tv} :: episode(episode=13..24) <=> {second} :: episode(episode=1..12)\n",
-                    tv = TvTracker.reference(1),
-                    first = AnimeTracker.reference(1),
-                    second = AnimeTracker.reference(SECOND_PART),
-                )?;
-            } else if id == 5 {
-                writeln!(
-                    file,
-                    "# Same title, different production\n{} !<=> {}\n",
-                    TvTracker.reference(id),
-                    AnimeTracker.reference(id)
-                )?;
-            } else if id != 7 {
-                file.push_str(&pair(id, AnimeTracker));
+                        tv = TvTracker.reference(1),
+                        first = AnimeTracker.reference(1),
+                        second = AnimeTracker.reference(SECOND_PART),
+                    )?;
+                } else if id == 5 && world.includes(Scenario::Conflicts) {
+                    writeln!(
+                        file,
+                        "# Same title, different production\n{} !<=> {}\n",
+                        TvTracker.reference(id),
+                        AnimeTracker.reference(id)
+                    )?;
+                } else if !(id == 7 && world.includes(Scenario::Missing)
+                    || editorial && id >= 8 && id % 4 == 0)
+                {
+                    file.push_str(&pair(id, AnimeTracker));
+                }
             }
+            write_shard(&dir.join(format!("{:x}.trk", page % 16)), &file)?;
         }
-        write_shard(&dir.join(format!("{:x}.trk", page % 16)), &file)?;
+        let server = folder(&staging, MediaServer).join("00");
+        fs::create_dir_all(&server)?;
+        write_shard(&server.join("0.trk"), &pair(1, MediaServer))?;
+        commit(&staging, "data(demo): publish reviewed mappings")?;
     }
-    let server = folder(&staging, MediaServer).join("00");
-    fs::create_dir_all(&server)?;
-    write_shard(&server.join("0.trk"), &pair(1, MediaServer))?;
-    commit(&staging, "data(demo): publish reviewed mappings")?;
     fs::rename(staging, root)?;
     Ok(())
 }
@@ -170,18 +174,20 @@ mod tests {
     #[test]
     fn clean_corpus_and_correction_are_reproducible() {
         let tmp = tempfile::tempdir().unwrap();
-        let world = Universe {
-            pairs: 50,
-            tracked: 8,
-        };
+        let world = crate::Options {
+            size: Some(crate::Size::Tiny),
+            ..Default::default()
+        }
+        .universe(None)
+        .unwrap();
         let root = tmp.path().join("repo");
-        generate(&root, &world).unwrap();
+        generate(&root, &world, false).unwrap();
         let mut corpus = checkout(&root).unwrap();
         let first = corpus.refresh().unwrap();
         correct(&root).unwrap();
         assert_eq!(corpus.refresh().unwrap().len(), first.len() + 2);
         let other = tmp.path().join("second");
-        generate(&other, &world).unwrap();
+        generate(&other, &world, false).unwrap();
         assert_eq!(
             checkout(&other).unwrap().refresh().unwrap().commit(),
             first.commit()

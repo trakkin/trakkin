@@ -13,7 +13,13 @@ const {
   services,
   token,
   digests,
+  secondPart,
+  empty,
+  stale,
 }: {
+  secondPart: number | null;
+  empty: boolean;
+  stale: boolean;
   port: number;
   root: string;
   services: number;
@@ -163,7 +169,104 @@ async function prepareReview(name: string, request: api.PreviewRequest) {
   console.log(`${name}: ${detail.impact.pending} changes ready to review`);
 }
 
+async function checkLists() {
+  const { runs } = await api.runs({ status: "awaiting_review" });
+  const run = runs.find((run) => run.name === listPolicyName);
+  assert(run, "Missing list and note review");
+  const { impact } = await api.run(run.id);
+  assert.equal(impact.pending, 3);
+  assert.equal(impact.listRemovals, 1);
+  assert.equal(impact.noteChanges, 2);
+  await api.review(run.id, { reviewToken: run.reviewToken, decision: { action: "approve" } });
+  const result = await wait("list and note changes", async () => {
+    const detail = await api.run(run.id);
+    if (detail.run.status !== "applying") return detail;
+  });
+  assert.equal(result.run.status, "completed");
+  for (const { status, document, error } of result.writes) {
+    assert.equal(status, "applied", error ?? "Write not confirmed");
+    const item = await api.getItem(document.destination, utf8Hex(document.itemKey));
+    for (const { field, value } of document.fields) {
+      const observed = item.state?.fields.find((entry) => entry.field.kind === field.kind);
+      assert.deepEqual(observed?.field, field);
+      assert.deepEqual(observed?.value, value);
+    }
+  }
+  console.log("Verified list additions, removals and private notes");
+}
+
+async function check() {
+  assert.match(await (await fetch(root)).text(), /<html/);
+  if (empty) {
+    assert.deepEqual(await api.listConnections(), []);
+    assert.deepEqual(await api.listProviderSources(), []);
+    assert.deepEqual(await api.policies(), []);
+    assert(!(await api.mappingSources()).sources.some((s) => s.kind === "git"));
+    console.log("Verified an empty demo without external sources");
+    return;
+  }
+  const policy = (await api.policies()).find((p) => p.draft.name === policyName);
+  assert(policy, "Missing demo policy");
+  const { runs } = await api.runs({ policyId: policy.id, status: "awaiting_review" });
+  assert.equal(runs.length, 1, "Expected one demo run awaiting review");
+  const [run] = runs;
+  const [destination] = policy.draft.request.destinations;
+  const expected = new Map([["1", secondPart === null ? 15 : 12]]);
+  if (secondPart !== null) expected.set(String(secondPart), 3);
+  if (stale) expected.set("1", 3);
+  const selected = async () => {
+    const rows: api.WriteDetail[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await api.runWrites(run.id, { cursor });
+      rows.push(
+        ...page.writes.filter((w) => w.document.destination === destination && expected.has(w.document.itemKey)),
+      );
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor && rows.length < expected.size);
+    assert.equal(rows.length, expected.size);
+    assert.deepEqual(new Set(rows.map((w) => w.document.itemKey)), new Set(expected.keys()));
+    return rows;
+  };
+  const writes = (await selected()).map((w) => w.id);
+  await api.review(run.id, { reviewToken: run.reviewToken, writes, decision: { action: "approve" } });
+  const settled = await wait("native writes", async () => {
+    const rows = await selected();
+    if (rows.some((row) => ["queued", "dispatching", "reading_back"].includes(row.status))) return;
+    for (const row of rows) {
+      if (stale && row.document.itemKey === "1") {
+        assert.equal(row.status, "review", "A changed destination must return to review");
+        assert.equal(row.attempts, 0, "A stale proposal must not be sent");
+      } else {
+        assert.equal(row.status, "applied", row.error ?? "Write not confirmed");
+      }
+    }
+    return rows;
+  });
+  for (const { document } of settled) {
+    const { itemKey } = document;
+    const item = await api.getItem(destination, utf8Hex(itemKey));
+    const progress = item.state?.fields.find(({ field }) => field.kind === "progress" && field.axis === "episode");
+    assert.deepEqual(progress?.value, { kind: "count", value: expected.get(itemKey) });
+  }
+  const response = await fetch(`${endpoint}/services/anime-tracker/read`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify([...expected.keys()]),
+  });
+  assert.equal(response.status, 200);
+  const entries: { id: number; progress: number; revision: number }[] = await response.json();
+  assert.deepEqual(
+    entries.map(({ id, progress, revision }) => [String(id), progress, revision]),
+    [...expected].map(([id, ticks]) => [id, ticks, 1]),
+  );
+  if (stale) console.log("Verified that a stale proposal left the newer destination value intact");
+  else console.log(`Verified 15 episodes across ${expected.size === 1 ? "one entry" : "two entries"} on Anime Tracker`);
+  await checkLists();
+}
+
 if (action === "seed") await seed();
+else if (action === "check") await check();
 else if (action === "change") {
   const state = await api.mappingSources();
   const corpus = state.sources.find((s) => s.url === url);

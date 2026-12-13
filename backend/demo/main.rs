@@ -19,7 +19,7 @@ use trakkin::{
     storage::connections::ConnectionMasterKey,
 };
 use trakkin_fixtures::{
-    SERVICES, Service, corpus,
+    Options, SECOND_PART, SERVICES, Scenario, Service, Size, corpus,
     git::GitService,
     registry::Registry,
     sandbox::{Sandbox, read, save},
@@ -31,12 +31,14 @@ use uuid::Uuid;
 #[derive(Parser)]
 #[command(args_conflicts_with_subcommands = true)]
 struct Args {
+    #[command(flatten)]
+    options: Options,
     #[arg(long, default_value_t = 18725)]
     port: u16,
     #[arg(long, default_value_t = 18726)]
     services_port: u16,
-    #[arg(long, help = "Discard only the local demo sandbox before starting")]
-    reset: bool,
+    #[arg(long, help = "Verify the selected scenario in a disposable sandbox")]
+    check: bool,
     #[command(subcommand)]
     action: Option<Action>,
 }
@@ -154,24 +156,34 @@ async fn command(parent: &Path, action: Action) -> Result<()> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let args = Args::parse();
+    let mut args = Args::parse();
     let parent = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../target"));
     if let Some(action) = args.action {
         return command(parent, action).await;
     }
-    let sandbox = Sandbox::open(parent, args.reset)?;
+    if args.check {
+        args.options.size.get_or_insert(Size::Tiny);
+    }
+    let temp = args.check.then(tempfile::tempdir).transpose()?;
+    let sandbox = Sandbox::open(temp.as_ref().map_or(parent, |t| t.path()), &args.options)?;
     let root = &sandbox.root;
     let world = &sandbox.world;
-    let ui = TcpListener::bind((Ipv4Addr::LOCALHOST, args.port)).await?;
+    let listen = async |port| {
+        TcpListener::bind((Ipv4Addr::LOCALHOST, if args.check { 0 } else { port })).await
+    };
+    let ui = listen(args.port).await?;
     let address = ui.local_addr()?;
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, args.services_port)).await?;
+    let listener = listen(args.services_port).await?;
     let port = listener.local_addr()?.port();
     let Credentials { key, token, .. } = Credentials::open(root, port)?;
     let library = Library::open(root.join("upstream"), world.clone(), token.to_string())?;
-    corpus::generate(&root.join("corpus.git"), world)?;
+    corpus::generate(&root.join("corpus.git"), world, false)?;
     let binaries = std::env::var_os("TRAKKIN_FIXTURE_BINARIES")
         .context("Use mise run demo to build the fixture providers")?;
-    let registry = Arc::new(Registry::load(Path::new(&binaries))?);
+    let registry = Arc::new(Registry::load(
+        Path::new(&binaries),
+        world.has(Scenario::Updates),
+    )?);
     let services = library
         .router()
         .merge(registry.router())
@@ -208,12 +220,17 @@ async fn main() -> Result<()> {
             &session,
             &json!({
                 "port": address.port(), "root": root_path, "services": port, "token": token,
-                "digests": registry.digests(),
+                "digests": registry.digests(), "secondPart": world.split().then_some(SECOND_PART),
+                "empty": world.has(Scenario::Empty), "stale": world.has(Scenario::Stale),
             }),
         )?;
-        if !root.join("ready").try_exists()? {
+        if !root.join("ready").try_exists()? && !world.has(Scenario::Empty) {
             client(root, &["seed"]).await?;
+            library.apply_scenario()?;
             fs::write(root.join("ready"), [])?;
+        }
+        if args.check {
+            return client(root, &["check"]).await;
         }
         let active = fs::File::open(&session)?;
         active.try_lock()?;
@@ -221,7 +238,7 @@ async fn main() -> Result<()> {
             "Demo ready: http://{address}{root_path} (sign in with demo / trakkin-demo)\nRegistry: http://127.0.0.1:{port}/demo/providers\nMappings: http://127.0.0.1:{port}/corpus.git\nState: {}",
             root.display()
         );
-        std::future::pending::<Result<()>>().await
+        std::future::pending().await
     };
     let result = tokio::select! {
         result = axum::serve(ui, router) => result.map_err(Into::into),
@@ -240,7 +257,7 @@ async fn main() -> Result<()> {
 #[tokio::test]
 async fn only_a_live_session_accepts_changes() -> Result<()> {
     let parent = tempfile::tempdir()?;
-    let sandbox = Sandbox::open(parent.path(), false)?;
+    let sandbox = Sandbox::open(parent.path(), &Options::default())?;
     Credentials::open(&sandbox.root, 18726)?;
     let path = sandbox.root.join("session.json");
     save(&path, &json!({}))?;
@@ -263,4 +280,12 @@ async fn only_a_live_session_accepts_changes() -> Result<()> {
     let fault: Option<Fault> = read(&sandbox.root.join("upstream/tv-tracker"))?;
     assert_eq!(fault, Some(Fault::Read));
     Ok(())
+}
+
+#[test]
+fn disposable_checks_cannot_run_commands_against_the_saved_demo() {
+    for command in ["reset", "advance", "fail", "restore", "change"] {
+        assert!(Args::try_parse_from(["demo", "--check", command]).is_err());
+        assert!(Args::try_parse_from(["demo", command]).is_ok());
+    }
 }

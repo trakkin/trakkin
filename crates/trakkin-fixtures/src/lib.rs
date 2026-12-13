@@ -6,12 +6,14 @@ mod openapi;
 #[cfg(feature = "services")]
 pub mod registry;
 pub mod sandbox;
+mod scenarios;
 mod universe;
 #[cfg(feature = "services")]
 pub mod upstream;
 
 pub use openapi::assert_openapi;
-pub use universe::{Change, ChangeKind, Entry, Page, Universe};
+pub use scenarios::{Options, Scenario, Size, Universe};
+pub use universe::{Change, ChangeKind, Entry, Page};
 
 use std::fmt;
 

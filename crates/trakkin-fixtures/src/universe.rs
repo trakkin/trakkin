@@ -1,14 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{SECOND_PART, Service};
-
-const SEED: u64 = 42;
-
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
-pub struct Universe {
-    pub pairs: u32,
-    pub tracked: u32,
-}
+use crate::{SECOND_PART, Scenario, Service, Universe};
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub struct Entry {
@@ -57,18 +49,11 @@ pub struct Change {
     pub note: Option<String>,
 }
 
-impl Default for Universe {
-    fn default() -> Self {
-        Self {
-            pairs: 1_000,
-            tracked: 75,
-        }
-    }
-}
-
 impl Universe {
     fn random(&self, id: u32) -> u64 {
-        let mut n = SEED.wrapping_add(u64::from(id).wrapping_mul(0x9e3779b97f4a7c15));
+        let mut n = self
+            .seed
+            .wrapping_add(u64::from(id).wrapping_mul(0x9e3779b97f4a7c15));
         n = (n ^ (n >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
         n = (n ^ (n >> 27)).wrapping_mul(0x94d049bb133111eb);
         n ^ (n >> 31)
@@ -131,34 +116,41 @@ impl Universe {
         self.random(id) as u32
     }
 
+    pub fn split(&self) -> bool {
+        self.includes(Scenario::Partial)
+    }
+
     pub fn length(&self, service: Service) -> u32 {
+        if self.tracked() == 0 {
+            return 0;
+        }
         match service {
             Service::MediaServer => 25,
-            Service::AnimeTracker => self.tracked + 1,
-            _ => self.tracked,
+            Service::AnimeTracker => self.tracked() + u32::from(self.split()),
+            _ => self.tracked(),
         }
     }
 
     pub fn item_id(&self, service: Service, offset: u32) -> u32 {
-        if service == Service::AnimeTracker && offset == self.tracked {
+        if service == Service::AnimeTracker && self.split() && offset == self.tracked() {
             SECOND_PART
         } else {
             offset + 1
         }
     }
 
-    pub(crate) fn is_split_part(service: Service, id: u32) -> bool {
-        service == Service::AnimeTracker && id == SECOND_PART
+    pub(crate) fn is_split_part(&self, service: Service, id: u32) -> bool {
+        service == Service::AnimeTracker && id == SECOND_PART && self.split()
     }
 
     pub fn entry(&self, service: Service, id: u32) -> Option<Entry> {
         use Service::*;
 
-        let extra = Self::is_split_part(service, id);
+        let extra = self.is_split_part(service, id);
         let maximum = if service == MediaServer {
             self.length(service)
         } else {
-            self.pairs
+            self.pairs()
         };
         if id == 0 || (!extra && id > maximum) {
             return None;
@@ -196,7 +188,7 @@ impl Universe {
                 units = 1;
                 title = format!("Episode {} \u{b7} {}", id - 1, self.title(id + 7));
             }
-            AnimeTracker if work == 1 => {
+            AnimeTracker if work == 1 && self.split() => {
                 units = 12;
                 title += if extra {
                     " \u{b7} Part II"
@@ -204,7 +196,7 @@ impl Universe {
                     " \u{b7} Part I"
                 };
             }
-            TvTracker | AnimeTracker if id == 2 => {
+            TvTracker | AnimeTracker if id == 2 && self.includes(Scenario::Repeats) => {
                 passes = 1;
                 (status, progress) = if service == TvTracker {
                     ("repeating", 2)
@@ -212,7 +204,7 @@ impl Universe {
                     ("completed", 24)
                 };
             }
-            TvTracker | AnimeTracker if id == 3 => {
+            TvTracker | AnimeTracker if id == 3 && self.includes(Scenario::Fractional) => {
                 (scale, progress) = if service == TvTracker {
                     (3, 10)
                 } else {
@@ -234,8 +226,8 @@ impl Universe {
             total: units * scale,
             year: self.year(work),
             color: self.color(id),
-            tracked: (extra || service == MediaServer || id <= self.tracked)
-                && !(service == AnimeTracker && id == 4),
+            tracked: (extra || service == MediaServer || id <= self.tracked())
+                && !(service == AnimeTracker && id == 4 && self.includes(Scenario::Missing)),
             progress,
             status: status.into(),
             passes,
@@ -263,24 +255,47 @@ impl Universe {
 #[cfg(test)]
 mod tests {
     use crate::{
-        SECOND_PART,
+        Options, SECOND_PART,
         Service::{AnimeTracker, TvTracker},
-        Universe,
+        Size,
     };
 
     #[test]
-    fn stable_world_with_real_differences() {
-        let world = Universe::default();
-        assert_eq!(world.entry(TvTracker, 1).unwrap().progress, 15);
-        assert_eq!(world.item_id(AnimeTracker, world.tracked), SECOND_PART);
-        assert_eq!(world.entry(AnimeTracker, 3).unwrap().scale, 100);
-        assert!(!world.entry(AnimeTracker, 4).unwrap().tracked);
+    fn size_presets_do_not_materialize_the_catalog() {
+        let world = Options {
+            size: Some(Size::Massive),
+            ..Default::default()
+        }
+        .universe(None)
+        .unwrap();
+        assert_eq!(world.pairs(), 5_000_000);
+        assert!(!world.entry(AnimeTracker, world.pairs()).unwrap().tracked);
+        assert!(world.entry(AnimeTracker, world.pairs() + 1).is_none());
         assert!(
             !world
-                .entry(AnimeTracker, world.tracked + 1)
+                .entry(AnimeTracker, world.tracked() + 1)
                 .unwrap()
                 .tracked
         );
-        assert!(world.entry(AnimeTracker, world.pairs + 1).is_none());
+    }
+
+    #[test]
+    fn stable_world_with_real_differences() {
+        let world = Options::default().universe(None).unwrap();
+        assert_eq!(world.entry(TvTracker, 1).unwrap().progress, 15);
+        assert_eq!(world.item_id(AnimeTracker, world.tracked()), SECOND_PART);
+        assert_eq!(world.entry(AnimeTracker, 3).unwrap().scale, 100);
+        assert!(!world.entry(AnimeTracker, 4).unwrap().tracked);
+        assert_eq!(
+            world.title(902),
+            Options::default().universe(None).unwrap().title(902)
+        );
+        let other = Options {
+            seed: Some(43),
+            ..Default::default()
+        }
+        .universe(None)
+        .unwrap();
+        assert_ne!(world.color(902), other.color(902));
     }
 }

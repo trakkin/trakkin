@@ -11,7 +11,7 @@ use trakkin_provider_sdk::{
     read_launch_request, serve_provider,
 };
 
-use crate::SERVICE;
+use crate::{SERVICE, VERSION};
 
 struct Session {
     base: String,
@@ -141,7 +141,7 @@ impl Adapter {
 #[async_trait]
 impl ProviderControl for Adapter {
     const PROVIDER_ID: &'static str = SERVICE.id();
-    const PROVIDER_VERSION: &'static str = "1.0.0";
+    const PROVIDER_VERSION: &'static str = VERSION;
 
     async fn describe_connection(&self) -> Result<Vec<control::ConfigurationField>> {
         let field = |key, label, secret| control::ConfigurationField {

@@ -53,7 +53,7 @@ use trakkin::{
         sync::{RunStatus, WriteStatus},
     },
 };
-use trakkin_fixtures::{Entry, Service, Universe, git::GitServer};
+use trakkin_fixtures::{Entry, Options, Service, git::GitServer};
 use trakkin_provider_sdk::control::model::{ConfigurationValue, ScalarValue};
 use uuid::Uuid;
 use wiremock::{
@@ -217,7 +217,7 @@ impl Case {
     }
 
     fn series(self) -> Entry {
-        let world = Universe::default();
+        let world = Options::default().universe(None).unwrap();
         match self {
             Self::Gap | Self::Creation => world.entry(Service::AnimeTracker, 1),
             Self::Repeating => world.entry(Service::TvTracker, 2),

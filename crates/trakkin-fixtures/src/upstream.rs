@@ -12,7 +12,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Change, ChangeKind, Entry, Page, Service, Universe,
+    Change, ChangeKind, Entry, Page, Scenario, Service, Universe,
     sandbox::{read, save},
 };
 
@@ -41,6 +41,19 @@ impl Library {
             world,
             token,
         })
+    }
+
+    pub fn apply_scenario(&self) -> Result<()> {
+        if self.world.has(Scenario::Stale) {
+            self.advance(Service::AnimeTracker, 1)?;
+        }
+        if self.world.has(Scenario::Recovery) {
+            self.fault(Service::AnimeTracker, Some(Fault::LostReply))?;
+        }
+        if self.world.has(Scenario::Offline) {
+            self.fault(Service::TvTracker, Some(Fault::Offline))?;
+        }
+        Ok(())
     }
 
     pub fn router(&self) -> Router {
@@ -111,7 +124,7 @@ impl Library {
             else {
                 continue;
             };
-            if id > self.world.tracked && !Universe::is_split_part(service, id) {
+            if id > self.world.tracked() && !self.world.is_split_part(service, id) {
                 ids.push(id);
             }
         }
@@ -277,14 +290,16 @@ async fn write(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Options, Size};
 
     #[tokio::test]
     async fn rescans_include_new_entries_beyond_the_initial_page_and_split_part() -> Result<()> {
         let directory = tempfile::tempdir()?;
-        let world = Universe {
-            pairs: 50,
-            tracked: 8,
-        };
+        let world = Options {
+            size: Some(Size::Tiny),
+            ..Default::default()
+        }
+        .universe(None)?;
         let service = Service::AnimeTracker;
         let library = Library::open(directory.path().into(), world, "fixture".into())?;
         for id in [crate::SECOND_PART, 13, 10, 4] {
@@ -325,7 +340,7 @@ mod tests {
     #[tokio::test]
     async fn removal_requires_a_current_revision_and_allows_recreation() -> Result<()> {
         let directory = tempfile::tempdir()?;
-        let world = Universe::default();
+        let world = Options::default().universe(None)?;
         let library = Library::open(directory.path().into(), world, "fixture".into())?;
         let service = Service::TvTracker;
         let id = 3;
@@ -376,9 +391,14 @@ mod tests {
     #[tokio::test]
     async fn lost_creation_reply_preserves_one_entry_across_retries() -> Result<()> {
         let directory = tempfile::tempdir()?;
-        let world = Universe::default();
+        let world = Options {
+            size: Some(Size::Tiny),
+            scenario: vec![Scenario::Missing, Scenario::Recovery],
+            ..Default::default()
+        }
+        .universe(None)?;
         let library = Library::open(directory.path().into(), world, "fixture".into())?;
-        library.fault(Service::AnimeTracker, Some(Fault::LostReply))?;
+        library.apply_scenario()?;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let service = Service::AnimeTracker;
         let base = format!(

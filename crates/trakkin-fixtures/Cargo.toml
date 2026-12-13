@@ -29,6 +29,10 @@ path = "providers/media-server.rs"
 name = "tv-tracker"
 path = "providers/tv-tracker.rs"
 
+[[example]]
+name = "tv-tracker-next"
+path = "providers/tv-tracker-next.rs"
+
 [dependencies]
 anyhow.workspace = true
 axum = { workspace = true, optional = true }
