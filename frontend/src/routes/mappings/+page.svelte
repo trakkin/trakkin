@@ -325,7 +325,7 @@ async function removeMapping(): Promise<void> {
         {#snippet actions()}
           {#if $currentUser?.admin}<Button
               size="sm"
-              href={resolve("/mappings/sources")}>Add mapping source<ArrowRight size={14} /></Button
+              href={resolve("/mappings/sources?create=1")}>Add mapping source<ArrowRight size={14} /></Button
             >{/if}
         {/snippet}
       </EmptyState>

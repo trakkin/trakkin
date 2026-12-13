@@ -13,6 +13,7 @@ import {
   updateMappingSource,
 } from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
+import { onCreateAction } from "$/lib/utils/create-action.svelte";
 import MappingNavigation from "$/routes/mappings/MappingNavigation.svelte";
 import MappingSourceEditor from "$/routes/mappings/sources/MappingSourceEditor.svelte";
 import MappingSourceRow from "$/routes/mappings/sources/MappingSourceRow.svelte";
@@ -75,6 +76,11 @@ let exportUrl: string | undefined;
 let returnFocus: HTMLElement | undefined;
 const loads = latestRequest();
 const lifecycle = new AbortController();
+
+onCreateAction(
+  () => !!fingerprint && !busy,
+  () => edit(),
+);
 
 onMount(() => {
   void load();

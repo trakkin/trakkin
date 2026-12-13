@@ -37,15 +37,21 @@ export const administration = [
     href: resolve("/admin/configuration"),
     icon: SlidersHorizontal,
     label: "Configuration",
+    keywords: "settings network server bind url authentication sign-in oidc sessions database backups updates",
   },
-  { href: resolve("/admin/users"), icon: Users, label: "Users" },
-  { href: resolve("/admin/audit"), icon: ClipboardList, label: "Audit" },
-  { href: resolve("/admin/logs"), icon: ScrollText, label: "Logs" },
+  { href: resolve("/admin/users"), icon: Users, label: "Users", keywords: "create account password sessions" },
+  { href: resolve("/admin/audit"), icon: ClipboardList, label: "Audit", keywords: "history events changes" },
+  { href: resolve("/admin/logs"), icon: ScrollText, label: "Logs", keywords: "diagnostics" },
 ];
 
-export function accessIssue(path: string, session?: Session) {
+export function accessIssue(href: string, session?: Session) {
+  const [path, query] = href.split("?");
   if (path === resolve("/admin/users") && session?.authenticationDisabled) return "Turn on sign-in to manage users.";
   if (session?.user?.admin) return;
-  if (adminPages.has(path) || path.startsWith(resolve("/admin") + "/"))
+  if (
+    adminPages.has(path) ||
+    path.startsWith(resolve("/admin") + "/") ||
+    (path === resolve("/mappings") && new URLSearchParams(query).has("create"))
+  )
     return "Only administrators can open this page.";
 }

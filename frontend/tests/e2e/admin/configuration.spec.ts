@@ -83,6 +83,9 @@ test("the environment override is read-only in a shared workspace", async ({ pag
   await expect(page.getByRole("link", { name: "Users", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Save changes" })).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
+  await page.getByRole("button", { name: "Quick jump" }).click();
+  await page.getByRole("combobox").fill("users");
+  await expect(page.getByRole("option", { name: "Users" })).toHaveCount(0);
   await page.goto("/admin/users");
   await expect(page.getByText("Turn on sign-in to manage users.")).toBeVisible();
 });

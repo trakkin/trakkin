@@ -2,11 +2,13 @@
 import AccountControls from "$/lib/components/layout/AccountControls.svelte";
 import { accessIssue, navigation as pages } from "$/lib/components/layout/navigation";
 import NotificationCenter from "$/lib/components/layout/NotificationCenter.svelte";
+import QuickJump from "$/lib/components/layout/QuickJump.svelte";
 import { noteActivity, session } from "$/lib/state/session";
 import { goto } from "$app/navigation";
 import { page } from "$app/state";
+import { Search } from "@lucide/svelte";
 import icon from "@trakkin/brand/main/icon.svg";
-import { WorkspaceShell } from "@trakkin/svelte";
+import { IconButton, WorkspaceShell } from "@trakkin/svelte";
 import type { Snippet } from "svelte";
 
 type Props = {
@@ -16,6 +18,20 @@ type Props = {
 let { children }: Props = $props();
 
 const year = new Date().getFullYear();
+let jumpOpen = $state(false);
+const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "\u2318 K" : "Ctrl K";
+
+function shortcutPressed(event: KeyboardEvent) {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "k") return;
+  if (
+    !jumpOpen &&
+    document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')
+  )
+    return;
+  event.preventDefault();
+  if (!event.repeat) jumpOpen = !jumpOpen;
+}
+
 const navigation = $derived(pages.filter(({ href }) => !accessIssue(href, $session)));
 const denied = $derived(accessIssue(page.url.pathname, $session));
 const current = $derived(
@@ -26,7 +42,10 @@ const current = $derived(
 <svelte:window
   onpointerdown={noteActivity}
   onwheel={noteActivity}
-  onkeydown={noteActivity}
+  onkeydown={(event) => {
+    noteActivity();
+    shortcutPressed(event);
+  }}
 />
 
 <WorkspaceShell
@@ -39,6 +58,25 @@ const current = $derived(
   {#snippet sidebarActions()}
     <NotificationCenter />
   {/snippet}
+  {#snippet sidebarTools()}
+    <button
+      type="button"
+      aria-haspopup="dialog"
+      aria-keyshortcuts="Control+k Meta+k"
+      onclick={() => (jumpOpen = true)}
+      title={`Quick jump (${shortcut})`}
+      class="mt-4 flex h-(--control-height-md) shrink-0 cursor-pointer items-center gap-2.5 rounded-control border border-border-subtle bg-white/3 px-2 text-label text-text-muted transition-colors hover:border-border-strong hover:text-text-primary"
+    >
+      <Search
+        size={14}
+        aria-hidden="true"
+      />Quick jump
+      <kbd
+        aria-hidden="true"
+        class="ml-auto rounded border border-border-subtle px-1.5 font-sans text-meta">{shortcut}</kbd
+      >
+    </button>
+  {/snippet}
   {#snippet sidebarFooter()}
     <a
       class="mb-2 ml-auto block w-fit px-2 text-meta text-text-disabled transition-colors duration-(--motion-fast) hover:text-text-secondary"
@@ -50,6 +88,12 @@ const current = $derived(
       </div>{/if}
   {/snippet}
   {#snippet mobileActions()}
+    <IconButton
+      label="Quick jump"
+      aria-haspopup="dialog"
+      onclick={() => (jumpOpen = true)}
+      icon={Search}
+    />
     <NotificationCenter />
   {/snippet}
   {#snippet mobileFooter()}
@@ -62,4 +106,5 @@ const current = $derived(
   {:else}
     {@render children()}
   {/if}
+  <QuickJump bind:open={jumpOpen} />
 </WorkspaceShell>

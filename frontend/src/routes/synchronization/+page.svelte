@@ -4,6 +4,7 @@ import * as Api from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
 import { loadSourceDirectory, type SourceDirectory } from "$/lib/api/source-directory";
 import { sessionRequest } from "$/lib/state/session";
+import { onCreateAction } from "$/lib/utils/create-action.svelte";
 import FindingsPanel from "$/routes/synchronization/FindingsPanel.svelte";
 import PolicyOverview from "$/routes/synchronization/PolicyOverview.svelte";
 import RuleEditor from "$/routes/synchronization/RuleEditor.svelte";
@@ -32,6 +33,11 @@ let deleteTrigger: HTMLElement | undefined;
 const section = $derived(page.url.searchParams.get("tab") === "findings" ? "findings" : "runs");
 const runParam = $derived(page.url.searchParams.get("run"));
 const detailsRequest = latestRequest();
+
+onCreateAction(
+  () => !loading && !setupError,
+  () => (editor = "new"),
+);
 
 function refresh() {
   error = "";

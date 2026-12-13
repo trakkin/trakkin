@@ -77,6 +77,7 @@ test("sign-in gates the application and expiry clears private views", async ({ p
   const signIn = page.getByRole("button", { name: "Sign in", exact: true });
   const password = page.getByLabel("Password");
   await expect(page.getByRole("button", { name: "Sign in with OpenID Connect" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Quick jump" })).toHaveCount(0);
   await page.getByLabel("Username").fill("Reader");
   await password.fill("bad password");
   await signIn.click();

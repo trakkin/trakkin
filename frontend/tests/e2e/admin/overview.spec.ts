@@ -2,7 +2,7 @@ import { overview } from "$tests/e2e/admin/fixtures";
 import { apiError, configuration, fallback, json, mockApi } from "$tests/support/api";
 import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
 
-test("updates are checked on request", async ({ page }) => {
+test("updates are checked on request and Logs is available through Quick jump", async ({ page }) => {
   let checks = 0;
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -13,6 +13,9 @@ test("updates are checked on request", async ({ page }) => {
       checks++;
       return json(route, { updateAvailable: true, version: "1.1.0" });
     }
+    if (path === "/api/v1/logs") return json(route, { entries: [], hasMoreBefore: false, hasMoreAfter: false });
+    if (path === "/api/v1/logs/stream")
+      return route.fulfill({ status: 200, contentType: "text/event-stream", body: ":ping\n\n" });
     return fallback(route);
   });
   await page.goto("/admin");
@@ -24,6 +27,10 @@ test("updates are checked on request", async ({ page }) => {
   await expect(page.getByText("Version 1.1.0 is available.")).toBeVisible();
   expect(checks).toBe(1);
   await expectNoHorizontalOverflow(page);
+  await page.getByRole("button", { name: "Quick jump" }).click();
+  await page.getByRole("combobox").fill("logs");
+  await page.getByRole("option", { name: "Logs" }).click();
+  await expect(page).toHaveURL(/\/admin\/logs$/);
 });
 
 test("a failed update check can be retried in the updates row", async ({ page }) => {
