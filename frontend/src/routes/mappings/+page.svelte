@@ -16,6 +16,12 @@ import {
 } from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
 import { mappingDraft, mappingFilters } from "$/lib/api/mappings";
+import {
+  closeMappingEditor,
+  mappingEditorQuery,
+  openMappingEditor,
+  type MappingEditorQuery,
+} from "$/lib/state/mapping-editor";
 import { currentUser } from "$/lib/state/session";
 import MappingEditor from "$/routes/mappings/MappingEditor.svelte";
 import MappingNavigation from "$/routes/mappings/MappingNavigation.svelte";
@@ -37,7 +43,7 @@ import {
   Pagination,
   UnavailableState,
 } from "@trakkin/svelte";
-import { onDestroy, onMount } from "svelte";
+import { onDestroy, onMount, untrack } from "svelte";
 
 const pageLimit = 50;
 let mappingState = $state<MappingState>();
@@ -53,7 +59,11 @@ let busy = $state(false);
 let editorOpen = $state(false);
 let editing = $state<MappingResult>();
 let editorDraft = $state<MappingDraft>();
+let editorUnavailable = $state("");
 let editorFingerprint = "";
+const editorQuery = $derived(mappingEditorQuery());
+const editorKey = $derived(JSON.stringify(editorQuery));
+const editorReady = $derived(!!$currentUser?.admin && !!mappingState);
 const filtered = $derived(Object.values(filters).some(Boolean));
 let removeOpen = $state(false);
 let removeError = $state("");
@@ -71,6 +81,18 @@ onMount(() => {
   void loadState();
 });
 onDestroy(() => lifecycle.abort());
+
+$effect(() => {
+  void editorKey;
+  editorOpen = false;
+  editorUnavailable = "";
+  if (!editorReady) return;
+  const query = untrack(() => editorQuery);
+  if (!query) return;
+  const controller = new AbortController();
+  untrack(() => void prepareEditor(query, controller.signal));
+  return () => controller.abort();
+});
 
 $effect(() => {
   const fingerprint = mappingState?.fingerprint;
@@ -156,20 +178,26 @@ function restoreFocus(event: Event): void {
   )?.focus();
 }
 
-async function openEditor(claim?: MappingResult): Promise<void> {
-  if (!mappingState || busy) return;
-  editorFingerprint = mappingState.fingerprint;
-  queryError = "";
-  const { signal } = lifecycle;
+async function prepareEditor(query: MappingEditorQuery, signal: AbortSignal): Promise<void> {
+  editorFingerprint = mappingState?.fingerprint ?? "";
   try {
+    const claim = query.edit ? await findClaim(query.edit, signal) : undefined;
     const draft = claim ? await mappingDraft(claim.canonicalRecord, signal) : { text: "", form: null, entries: {} };
     if (signal.aborted) return;
     editing = claim;
     editorDraft = draft;
     editorOpen = true;
   } catch (error) {
-    if (!signal.aborted) queryError = message(error);
+    if (!signal.aborted) editorUnavailable = getErrorMessage(error, "This mapping is unavailable");
   }
+}
+
+async function findClaim(claimId: string, signal: AbortSignal): Promise<MappingResult> {
+  const claim =
+    currentPage?.items.find((item) => item.claimId === claimId) ??
+    (await queryMappings({ claimId, limit: 1 }, { signal })).items[0];
+  if (!claim) throw new Error("This mapping no longer exists.");
+  return claim;
 }
 
 async function submitEditor(record: string): Promise<void> {
@@ -265,7 +293,7 @@ async function removeMapping(): Promise<void> {
       {#if $currentUser?.admin}<Button
           id="new-mapping"
           disabled={busy}
-          onclick={() => void openEditor()}
+          onclick={() => openMappingEditor({ edit: null })}
           icon={Plus}>New mapping</Button
         >{/if}
     </MappingSearch>
@@ -326,7 +354,7 @@ async function removeMapping(): Promise<void> {
               {claim}
               sources={mappingSources}
               {busy}
-              onedit={() => void openEditor(claim)}
+              onedit={() => openMappingEditor({ edit: claim.claimId })}
               ondecision={() => void changeDecision(claim)}
               onremove={(action) => confirmRemove(claim, action)}
             />
@@ -369,12 +397,38 @@ async function removeMapping(): Promise<void> {
 
 {#if editorDraft}
   <MappingEditor
-    bind:open={editorOpen}
+    bind:open={
+      () => editorOpen,
+      (next) => {
+        if (next) return;
+        editorOpen = false;
+        closeMappingEditor();
+      }
+    }
     draft={editorDraft}
     editing={!!editing}
     onsave={submitEditor}
   />
 {/if}
+
+<AlertDialog.Root
+  bind:open={
+    () => !!editorUnavailable,
+    (next) => {
+      if (!next) closeMappingEditor();
+    }
+  }
+>
+  <AlertDialog.Content>
+    {#snippet header()}
+      <AlertDialog.Title class="text-heading font-semibold">Mapping unavailable</AlertDialog.Title>
+    {/snippet}
+    <AlertDialog.Description class="text-label text-text-secondary">{editorUnavailable}</AlertDialog.Description>
+    {#snippet footer()}
+      <AlertDialog.Cancel>Close</AlertDialog.Cancel>
+    {/snippet}
+  </AlertDialog.Content>
+</AlertDialog.Root>
 
 <AlertDialog.Root bind:open={removeOpen}>
   <AlertDialog.Confirm

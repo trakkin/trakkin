@@ -1,7 +1,7 @@
 import type { CheckMappingRequest, MappingEntry, MappingResult } from "$/lib/api/generated/client";
 import { checked, claim, corrected, fingerprint, original, state } from "$tests/e2e/mappings/fixtures";
 import { fallback, json, localMappingSource, mockApi } from "$tests/support/api";
-import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
+import { blockLocalStorage, expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
 import { pickEntry } from "$tests/support/mappings";
 
 test("mapping editor uploads multi-mapping documents, checks them as they change and reports save failures", async ({
@@ -87,8 +87,7 @@ test("picked references drop accidental padding but keep explicitly quoted space
     }
     return fallback(route);
   });
-  await page.goto("/mappings");
-  await page.getByRole("button", { name: "New mapping", exact: true }).click();
+  await page.goto("/mappings?create=1");
   const editor = page.getByRole("dialog", { name: "New mapping" });
   const choose = editor.getByRole("button", { name: "Choose an entry" }).first();
   await pickEntry(choose, "co.anilist://media/123 ");
@@ -148,8 +147,7 @@ test("guided editing picks catalog entries, narrows them to positions and checks
     }
     return fallback(route);
   });
-  await page.goto("/mappings");
-  await page.getByRole("button", { name: "New mapping", exact: true }).click();
+  await page.goto("/mappings?create=1");
   const editor = page.getByRole("dialog", { name: "New mapping" });
   if (!isMobile) {
     await editor.getByRole("button", { name: "Expand" }).click();
@@ -202,6 +200,50 @@ test("oversized mapping imports fail locally without saving", async ({ page }) =
   await expect(editor.getByRole("button", { name: "Save mapping", exact: true })).toBeDisabled();
   expect(mutations).toBe(0);
   await expectNoHorizontalOverflow(page);
+});
+
+test("the editor opens from a link and closes with Back when storage is blocked", async ({ page }) => {
+  await blockLocalStorage(page);
+  const items = [claim("original", original, ["local"])];
+  await mockApi(page, async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.pathname === "/api/v1/mappings/state") return json(route, state(items));
+    if (url.pathname === "/api/v1/mappings/check") return json(route, checked(request.postDataJSON()));
+    if (url.pathname === "/api/v1/mappings") {
+      const claimId = url.searchParams.get("claimId");
+      const found = claimId ? items.filter((item) => item.claimId === claimId) : items;
+      return json(route, { fingerprint, items: found, nextCursor: null });
+    }
+    return fallback(route);
+  });
+  await page.goto("/mappings");
+  await page.getByRole("button", { name: "New mapping", exact: true }).click();
+  const creating = page.getByRole("dialog", { name: "New mapping" });
+  await expect(creating).toBeVisible();
+  await expect(page).toHaveURL(/\/mappings\?create=1$/);
+  await page.goBack();
+  await expect(creating).toHaveCount(0);
+  await expect(page).toHaveURL(/\/mappings$/);
+  await page.getByRole("button", { name: "Edit mapping", exact: true }).click();
+  const editing = page.getByRole("dialog", { name: "Edit mapping" });
+  await expect(editing.getByText("example.registry://movie/603", { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/mappings\?edit=original$/);
+  await expect(editing.getByRole("button", { name: "Upload file" })).toHaveCount(0);
+  await page.goBack();
+  await expect(editing).toHaveCount(0);
+
+  await page.goto("/mappings?edit=original");
+  await expect(editing.getByText("example.identities://title/tt0133093", { exact: true })).toBeVisible();
+  await editing.getByRole("button", { name: "Close mapping editor" }).click();
+  await expect(editing).toHaveCount(0);
+  await expect(page).toHaveURL(/\/mappings$/);
+
+  await page.goto("/mappings?edit=missing");
+  const unavailable = page.getByRole("alertdialog", { name: "Mapping unavailable" });
+  await expect(unavailable).toContainText("This mapping no longer exists.");
+  await unavailable.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page).toHaveURL(/\/mappings$/);
 });
 
 for (const action of ["delete", "revert"] as const) {
