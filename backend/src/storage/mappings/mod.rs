@@ -27,7 +27,7 @@ use crate::{
     },
 };
 use git::GitCache;
-use resolution::Component;
+use resolution::{Checkpoints, Component};
 
 const MAXIMUM_BATCH: usize = 1000;
 const MAXIMUM_CONTENT_BYTES: usize = 2 * 1024 * 1024;
@@ -35,6 +35,7 @@ const WRITE_LOCK: i64 = 0x7472616b6d617073;
 const FORMAT: &str = "trakkin:mappings:v1";
 
 pub struct MappingStore {
+    checkpoints: Checkpoints,
     pool: PgPool,
     git: GitCache,
 }
@@ -56,6 +57,7 @@ impl MappingStore {
         let store = Self {
             pool,
             git: GitCache::open(repositories.to_owned()).await?,
+            checkpoints: Checkpoints::default(),
         };
         let current: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM mapping_evaluation WHERE evaluator = $1)",
@@ -93,7 +95,7 @@ impl MappingStore {
         roots: &[String],
     ) -> Result<ContentMappings, ApplicationError> {
         let mut transaction = self.begin_read().await?;
-        let mappings = Component::content(&mut transaction, roots).await?;
+        let mappings = Component::content(&mut transaction, roots, &self.checkpoints).await?;
         transaction.commit().await.map_err(database_error)?;
         Ok(mappings)
     }
@@ -105,7 +107,8 @@ impl MappingStore {
         let mut transaction = self.begin_read().await?;
         let state = projection::state(&mut transaction).await?;
         state.check_fingerprint(command.expected_fingerprint.as_deref())?;
-        let component = Component::load(&mut transaction, &command.unit_keys).await?;
+        let component =
+            Component::load(&mut transaction, &command.unit_keys, &self.checkpoints).await?;
         transaction.commit().await.map_err(database_error)?;
         Ok(component.units(command.unit_keys, state.fingerprint))
     }

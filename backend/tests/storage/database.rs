@@ -1362,7 +1362,7 @@ DELETE FROM mapping_endpoints;
 }
 
 #[tokio::test]
-async fn invalid_stored_records_quarantine_only_their_component() {
+async fn invalid_stored_records_quarantine_only_their_component_even_after_a_cache_hit() {
     let directory = tempdir().unwrap();
     let database = mappings::isolated_database(directory.path()).await;
     let store = MappingStore::open(database.pool(), &directory.path().join("mappings"))
@@ -1376,6 +1376,16 @@ async fn invalid_stored_records_quarantine_only_their_component() {
         })
         .await
         .unwrap();
+    let request = || ResolveMappingUnits {
+        expected_fingerprint: None,
+        unit_keys: vec!["a://1".into(), "d://1".into()],
+    };
+    assert_eq!(
+        store.resolve_units(request()).await.unwrap().units[0]
+            .claim_ids
+            .len(),
+        2
+    );
     let broken = claim_id("a://1 <=> c://1");
     sqlx::query(
         "UPDATE mapping_origins
@@ -1387,13 +1397,7 @@ WHERE claim_id = $1
     .execute(&database.pool())
     .await
     .unwrap();
-    let resolved = store
-        .resolve_units(ResolveMappingUnits {
-            expected_fingerprint: None,
-            unit_keys: vec!["a://1".into(), "d://1".into()],
-        })
-        .await
-        .unwrap();
+    let resolved = store.resolve_units(request()).await.unwrap();
     assert!(resolved.units[0].claim_ids.is_empty());
     assert_eq!(resolved.units[1].claim_ids[0], claim_id("d://1 <=> e://1"));
     assert_eq!(resolved.diagnostics.len(), 1);

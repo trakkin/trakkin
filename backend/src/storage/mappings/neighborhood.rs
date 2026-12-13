@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
 
 use super::{ApplicationError, MAXIMUM_BATCH, database_error};
@@ -14,12 +15,14 @@ pub(super) struct Claim {
     pub priority: i64,
     pub endpoints: BTreeSet<String>,
     bytes: i64,
+    revision: String,
 }
 
 pub(super) struct Group {
     pub claims: Vec<Claim>,
     pub roots: BTreeSet<String>,
     pub bytes: i64,
+    pub key: [u8; 32],
 }
 
 impl Group {
@@ -63,10 +66,10 @@ LIMIT 100001
                 return Ok(None);
             }
             for ids in added.chunks(MAXIMUM_BATCH) {
-                let rows = sqlx::query_as::<_, (String, i64, i64, String)>(
+                let rows = sqlx::query_as::<_, (String, i64, String, i64, String)>(
                     r#"
 SELECT
-    c.claim_id, s.priority,
+    c.claim_id, s.priority, o.xmin::text AS revision,
     octet_length(o.canonical_record)::bigint AS bytes, e.reference
 FROM mapping_claims c
 JOIN mapping_origins o USING (source_id, claim_id)
@@ -83,7 +86,7 @@ WHERE c.claim_id = any($1) AND NOT o.blocked
                 if postings > MAX_POSTINGS {
                     return Ok(None);
                 }
-                for (id, priority, bytes, root) in rows {
+                for (id, priority, revision, bytes, root) in rows {
                     if seen.insert(root.clone()) {
                         pending.insert(root.clone());
                     }
@@ -92,6 +95,7 @@ WHERE c.claim_id = any($1) AND NOT o.blocked
                         .or_insert_with(|| Claim {
                             id,
                             priority,
+                            revision,
                             bytes,
                             endpoints: BTreeSet::new(),
                         })
@@ -133,8 +137,19 @@ fn partition(mut claims: BTreeMap<String, Claim>) -> Vec<Group> {
         }
         connected
             .sort_unstable_by(|a, b| a.priority.cmp(&b.priority).then_with(|| a.id.cmp(&b.id)));
+        let mut hash = Sha256::new();
+        for claim in &connected {
+            hash.update(claim.priority.to_le_bytes());
+            hash.update(claim.id.as_bytes());
+            hash.update(claim.revision.as_bytes());
+            for endpoint in &claim.endpoints {
+                hash.update(endpoint.as_bytes());
+                hash.update([0]);
+            }
+        }
         groups.push(Group {
             bytes: connected.iter().map(|c| c.bytes).sum(),
+            key: hash.finalize().into(),
             claims: connected,
             roots,
         });

@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
 use sqlx::PgConnection;
@@ -15,6 +15,10 @@ use crate::models::mappings::{ItemMapping, ResolvedMappings};
 
 const MAX_COMPARISONS: usize = 200_000;
 const MAX_DIAGNOSTICS: usize = 100;
+const MAX_CHECKPOINTS: usize = 4096;
+
+#[derive(Default)]
+pub(super) struct Checkpoints(Mutex<BTreeMap<[u8; 32], Arc<Component>>>);
 
 #[derive(Default)]
 pub(super) struct Component {
@@ -38,10 +42,27 @@ pub struct ContentMappings {
     pub unavailable: BTreeSet<String>,
 }
 
+impl Checkpoints {
+    fn get(&self, group: &Group) -> Option<Arc<Component>> {
+        self.0.lock().unwrap().get(&group.key).cloned()
+    }
+
+    fn save(&self, group: &Group, result: Component) {
+        if group.bytes <= 4096 && group.claims.len() <= 16 {
+            let mut cache = self.0.lock().unwrap();
+            if cache.len() >= MAX_CHECKPOINTS {
+                cache.pop_first();
+            }
+            cache.insert(group.key, Arc::new(result));
+        }
+    }
+}
+
 impl Component {
     pub(super) async fn load(
         connection: &mut PgConnection,
         references: &[String],
+        cache: &Checkpoints,
     ) -> Result<Self, ApplicationError> {
         let mut output = Self::default();
         let mut remaining = references.iter().cloned().collect::<BTreeSet<_>>();
@@ -76,15 +97,19 @@ impl Component {
                         output.isolate(group.roots);
                         continue;
                     }
+                    if let Some(resolved) = cache.get(&group) {
+                        output.append(&resolved);
+                        continue;
+                    }
                     if bytes + group.bytes > neighborhood::MAX_DOCUMENT_BYTES {
-                        output.load_documents(connection, &pending).await?;
+                        output.load_documents(connection, &pending, cache).await?;
                         pending.clear();
                         bytes = 0;
                     }
                     bytes += group.bytes;
                     pending.push(group);
                 }
-                output.load_documents(connection, &pending).await?;
+                output.load_documents(connection, &pending, cache).await?;
             }
         }
         Ok(output)
@@ -94,6 +119,7 @@ impl Component {
         &mut self,
         connection: &mut PgConnection,
         groups: &[Group],
+        cache: &Checkpoints,
     ) -> Result<(), ApplicationError> {
         let ids = groups
             .iter()
@@ -119,7 +145,8 @@ WHERE c.claim_id = any($1) AND NOT o.blocked
                 self.isolate(group.roots.iter().cloned());
                 continue;
             };
-            self.append(resolved);
+            self.append(&resolved);
+            cache.save(group, resolved);
         }
         Ok(())
     }
@@ -175,26 +202,33 @@ WHERE c.claim_id = any($1) AND NOT o.blocked
         }
     }
 
-    fn append(&mut self, component: Self) {
+    fn append(&mut self, component: &Self) {
         self.diagnostics.extend(
             component
                 .diagnostics
-                .into_iter()
-                .take(MAX_DIAGNOSTICS.saturating_sub(self.diagnostics.len())),
+                .iter()
+                .take(MAX_DIAGNOSTICS.saturating_sub(self.diagnostics.len()))
+                .cloned(),
         );
-        self.denials.extend(component.denials);
-        self.matches.extend(component.matches);
+        self.denials.extend(component.denials.iter().cloned());
+        self.matches.extend(
+            component
+                .matches
+                .iter()
+                .map(|(key, relations)| (key.clone(), relations.clone())),
+        );
     }
 
     pub(super) async fn content(
         connection: &mut PgConnection,
         roots: &[String],
+        cache: &Checkpoints,
     ) -> Result<ContentMappings, ApplicationError> {
         let revision = sqlx::query_scalar("SELECT revision FROM mapping_evaluation")
             .fetch_one(&mut *connection)
             .await
             .map_err(database_error)?;
-        let component = Self::load(connection, roots).await?;
+        let component = Self::load(connection, roots, cache).await?;
         let meanings = component
             .matches
             .into_values()
