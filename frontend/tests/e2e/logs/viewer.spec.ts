@@ -125,10 +125,79 @@ test("filters dense stdout-style runtime logs", async ({ page }) => {
   await expect(errorLog).toContainText("span.process.instance.id=instance-1");
   await expect(errorLog).toContainText('spans=[{"name":"http.request","request.id":"request-1"}]');
 
+  await page.evaluate(() => {
+    const output = document.createElement("textarea");
+    output.setAttribute("aria-label", "Clipboard output");
+    document.body.append(output);
+    const rows = document.querySelectorAll('[role="feed"] article');
+    const first = rows[1].children[3].firstChild!;
+    const last = rows[2].children[3].firstChild!;
+    window.getSelection()!.setBaseAndExtent(first, 5, last, 8);
+  });
+  const clipboard = page.getByRole("textbox", { name: "Clipboard output" });
+  await page.keyboard.press("Control+c");
+  await clipboard.focus();
+  await page.keyboard.press("Control+v");
+  const copiedLines = (await clipboard.inputValue()).trim().split("\n");
+  expect(copiedLines).toHaveLength(2);
+  expect(copiedLines[1]).toContain(`"nested":${nested}`);
+  expect(copiedLines.map((line) => JSON.parse(line))).toEqual([
+    {
+      timestamp: "2030-01-02T03:04:05.123Z",
+      level: "INFO",
+      target: "trakkin",
+      fields: { message: "HTTP server started" },
+    },
+    {
+      timestamp: "2030-01-02T03:04:06.123Z",
+      level: "ERROR",
+      target: "trakkin::database",
+      fields: {
+        message: "Database connection unavailable",
+        "database.mode": "embedded",
+        attempts: 3,
+        detail: "First line\nSecond line",
+        nested: JSON.parse(nested),
+      },
+      span: { name: "database.start", "process.instance.id": "instance-1" },
+      spans: [{ name: "http.request", "request.id": "request-1" }],
+    },
+  ]);
+
   await page.getByRole("button", { name: "Log level filter" }).click();
   await page.getByRole("option", { name: "Error" }).click();
   await expect(page.getByText("HTTP server started", { exact: true })).not.toBeVisible();
   await expect(errorLog).toBeVisible();
+  await errorLog.evaluate((element) => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    window.getSelection()!.selectAllChildren(element);
+  });
+  await page.keyboard.press("Control+c");
+  await clipboard.fill("");
+  await clipboard.focus();
+  await page.keyboard.press("Control+v");
+  expect(JSON.parse((await clipboard.inputValue()).trim())).toEqual(JSON.parse(copiedLines[1]));
+
+  await page.getByRole("heading", { name: "Administration", exact: true }).evaluate((element) => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    window.getSelection()!.selectAllChildren(element);
+  });
+  await page.keyboard.press("Control+c");
+  await clipboard.fill("");
+  await clipboard.focus();
+  await page.keyboard.press("Control+v");
+  await expect(clipboard).toHaveValue("Administration");
+  const search = page.getByRole("textbox", { name: "Search logs" });
+  await search.fill("Database");
+  await search.press("Control+a");
+  await search.press("Control+c");
+  await clipboard.fill("");
+  await clipboard.focus();
+  await page.keyboard.press("Control+v");
+  await expect(clipboard).toHaveValue("Database");
+  await search.fill("");
+  await clipboard.evaluate((element) => element.remove());
+
   await page.getByRole("button", { name: "Log level filter" }).click();
   await page.getByRole("option", { name: "All levels" }).click();
   await page.getByRole("textbox", { name: "Search logs" }).fill("server started");

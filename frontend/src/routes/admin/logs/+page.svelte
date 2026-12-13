@@ -3,7 +3,7 @@ import { getErrorMessage } from "$/lib/api/client";
 import { downloadLogs, listLogs, type LogEntryResponse as LogEntry } from "$/lib/api/generated/client";
 import { latestRequest } from "$/lib/api/latest-request";
 import { streamLogs } from "$/lib/api/logs";
-import { inlineFields, levelClass, logTimestamp, messageFor, searchableText } from "$/lib/presentation/logs";
+import { inlineFields, levelClass, logJson, logTimestamp, messageFor, searchableText } from "$/lib/presentation/logs";
 import AdminFrame from "$/routes/admin/AdminFrame.svelte";
 import { page } from "$app/state";
 import { ArrowDownToLine, Download, ScrollText } from "@lucide/svelte";
@@ -204,6 +204,43 @@ function scrollToLatest() {
   showLatest = false;
 }
 
+function copyLogs(event: ClipboardEvent) {
+  if (event.target instanceof HTMLElement && event.target.closest("input, textarea, [contenteditable]")) return;
+  const selection = window.getSelection();
+  if (
+    !event.clipboardData ||
+    !logViewport ||
+    !selection ||
+    selection.isCollapsed ||
+    !logViewport.contains(selection.anchorNode) ||
+    !logViewport.contains(selection.focusNode)
+  )
+    return;
+  const ranges = Array.from({ length: selection.rangeCount }, (_, index) => selection.getRangeAt(index));
+  const rows = [...logViewport.querySelectorAll("article")];
+  const selected = filteredEntries.filter((_, index) => {
+    const row = rows[index];
+    if (!row) return false;
+    return ranges.some((range) => {
+      if (!range.intersectsNode(row)) return false;
+      const contents = document.createRange();
+      contents.selectNodeContents(row);
+      const overlap = range.cloneRange();
+      if (overlap.compareBoundaryPoints(Range.START_TO_START, contents) < 0) {
+        overlap.setStart(contents.startContainer, contents.startOffset);
+      }
+      if (overlap.compareBoundaryPoints(Range.END_TO_END, contents) > 0) {
+        overlap.setEnd(contents.endContainer, contents.endOffset);
+      }
+      return overlap.toString().length > 0;
+    });
+  });
+  if (!selected.length) return;
+  const text = selected.map(logJson).join("\n");
+  event.clipboardData.setData("text/plain", `${text}\n`);
+  event.preventDefault();
+}
+
 function entryKey(entry: LogEntry, index: number): string {
   return entry.cursor || `${entry.timestamp}:${entry.target}:${index}`;
 }
@@ -216,6 +253,8 @@ const streamLabels = {
 };
 const streamTones = { live: "success", paused: "neutral", connecting: "info", reconnecting: "warning" } as const;
 </script>
+
+<svelte:window oncopy={copyLogs} />
 
 <AdminFrame refresh={{ label: "Refresh logs", busy: loading || reloading, onclick: refreshLogs }}>
   <SearchToolbar

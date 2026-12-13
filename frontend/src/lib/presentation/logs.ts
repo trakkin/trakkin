@@ -10,7 +10,7 @@ function jsonSpans(spans: NonNullable<LogEntry["spans"]>): string {
   return `[${spans.map(jsonObject).join(",")}]`;
 }
 
-function logJson({ timestamp, level, target, fields, span, spans }: LogEntry): string {
+export function logJson({ timestamp, level, target, fields, span, spans }: LogEntry): string {
   return jsonObject({
     timestamp: JSON.stringify(timestamp),
     level: JSON.stringify(level),
