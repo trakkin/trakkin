@@ -40,7 +40,7 @@ impl Sandbox {
         Ok(lock)
     }
 
-    fn load(root: &Path) -> Result<Universe> {
+    pub fn load(root: &Path) -> Result<Universe> {
         ensure!(
             !root.is_symlink(),
             "Refusing to use a symlink as the demo directory"
@@ -59,6 +59,11 @@ impl Sandbox {
             fs::remove_dir_all(root)?;
         }
         Ok(())
+    }
+
+    pub fn remove(parent: &Path) -> Result<()> {
+        let _lock = Self::lock(parent)?;
+        Self::discard(&parent.join("demo"))
     }
 
     pub fn open(parent: &Path, reset: bool) -> Result<Self> {
@@ -98,7 +103,7 @@ mod tests {
         let other = tmp.path().join("other.json");
         save(&other, &Universe::default())?;
         symlink(other, root.join(MARKER))?;
-        assert!(Sandbox::open(tmp.path(), true).is_err());
+        assert!(Sandbox::remove(tmp.path()).is_err());
         assert!(root.is_dir());
         Ok(())
     }

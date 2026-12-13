@@ -1,10 +1,10 @@
 #[path = "../tests/support/isolated.rs"]
 mod isolated;
 
-use std::{fs, net::Ipv4Addr, path::Path, sync::Arc};
+use std::{fs, fs::TryLockError, net::Ipv4Addr, path::Path, sync::Arc};
 
 use anyhow::{Context, Result, ensure};
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use time::OffsetDateTime;
@@ -19,16 +19,17 @@ use trakkin::{
     storage::connections::ConnectionMasterKey,
 };
 use trakkin_fixtures::{
-    corpus,
+    SERVICES, Service, corpus,
     git::GitService,
     registry::Registry,
     sandbox::{Sandbox, read, save},
-    upstream::Library,
+    upstream::{Fault, Library},
 };
 use trakkin_web::PublicUrl;
 use uuid::Uuid;
 
 #[derive(Parser)]
+#[command(args_conflicts_with_subcommands = true)]
 struct Args {
     #[arg(long, default_value_t = 18725)]
     port: u16,
@@ -36,6 +37,30 @@ struct Args {
     services_port: u16,
     #[arg(long, help = "Discard only the local demo sandbox before starting")]
     reset: bool,
+    #[command(subcommand)]
+    action: Option<Action>,
+}
+
+#[derive(Subcommand)]
+enum Action {
+    Advance {
+        #[arg(long, default_value = Service::TvTracker.slug())]
+        provider: Service,
+        #[arg(long, default_value_t = 8)]
+        item: u32,
+    },
+    Fail {
+        #[arg(long, default_value = Service::AnimeTracker.slug())]
+        provider: Service,
+        #[arg(long, default_value = "write")]
+        operation: Fault,
+    },
+    Restore {
+        #[arg(long)]
+        provider: Option<Service>,
+    },
+    Change,
+    Reset,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -65,15 +90,65 @@ impl Credentials {
     }
 }
 
-async fn seed(session: &Path) -> Result<()> {
+async fn client(root: &Path, args: &[&str]) -> Result<()> {
     let status = Command::new("node")
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../frontend"))
         .args(["--import", "tsx", "tests/demo.ts"])
-        .arg(session)
+        .arg(root.join("session.json"))
+        .args(args)
         .kill_on_drop(true)
         .status()
         .await?;
-    ensure!(status.success(), "Demo libraries could not be added");
+    ensure!(status.success(), "Demo client failed during {}", args[0]);
+    Ok(())
+}
+
+async fn command(parent: &Path, action: Action) -> Result<()> {
+    let root = parent.join("demo");
+    if matches!(action, Action::Reset) {
+        return Sandbox::remove(parent);
+    }
+    const STOPPED: &str = "The demo isn't running. Start it with `mise run demo`.";
+    let world = Sandbox::load(&root).context(STOPPED)?;
+    let session = fs::File::open(root.join("session.json")).context(STOPPED)?;
+    match session.try_lock_shared() {
+        Err(TryLockError::WouldBlock) => {}
+        Err(TryLockError::Error(error)) => return Err(error.into()),
+        Ok(()) => anyhow::bail!(STOPPED),
+    }
+    let credentials: Credentials = read(&root.join("credentials.json"))?;
+    let library = Library::open(root.join("upstream"), world, credentials.token.to_string())?;
+    match action {
+        Action::Advance { provider, item } => {
+            let entry = library.advance(provider, item)?;
+            client(&root, &["advance", provider.id(), &item.to_string()]).await?;
+            println!(
+                "{provider}: {} \u{2192} {} ticks",
+                entry.title, entry.progress
+            );
+        }
+        Action::Fail {
+            provider,
+            operation,
+        } => library.fault(provider, Some(operation))?,
+        Action::Restore { provider } => {
+            for service in SERVICES
+                .into_iter()
+                .filter(|s| provider.is_none_or(|p| p == *s))
+            {
+                library.fault(service, None)?;
+                client(&root, &["restore", service.id()]).await?;
+            }
+        }
+        Action::Change => {
+            {
+                let _lock = library.lock()?;
+                corpus::correct(&root.join("corpus.git"))?;
+            }
+            client(&root, &["change"]).await?;
+        }
+        Action::Reset => unreachable!(),
+    }
     Ok(())
 }
 
@@ -81,6 +156,9 @@ async fn seed(session: &Path) -> Result<()> {
 async fn main() -> Result<()> {
     let args = Args::parse();
     let parent = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../target"));
+    if let Some(action) = args.action {
+        return command(parent, action).await;
+    }
     let sandbox = Sandbox::open(parent, args.reset)?;
     let root = &sandbox.root;
     let world = &sandbox.world;
@@ -134,9 +212,11 @@ async fn main() -> Result<()> {
             }),
         )?;
         if !root.join("ready").try_exists()? {
-            seed(&session).await?;
+            client(root, &["seed"]).await?;
             fs::write(root.join("ready"), [])?;
         }
+        let active = fs::File::open(&session)?;
+        active.try_lock()?;
         eprintln!(
             "Demo ready: http://{address}{root_path} (sign in with demo / trakkin-demo)\nRegistry: http://127.0.0.1:{port}/demo/providers\nMappings: http://127.0.0.1:{port}/corpus.git\nState: {}",
             root.display()
@@ -154,5 +234,33 @@ async fn main() -> Result<()> {
     host.shutdown().await?;
     result?;
     cleared?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_a_live_session_accepts_changes() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let sandbox = Sandbox::open(parent.path(), false)?;
+    Credentials::open(&sandbox.root, 18726)?;
+    let path = sandbox.root.join("session.json");
+    save(&path, &json!({}))?;
+    let fail = || {
+        command(
+            parent.path(),
+            Action::Fail {
+                provider: Service::TvTracker,
+                operation: Fault::Read,
+            },
+        )
+    };
+    assert!(fail().await.is_err());
+    let session = fs::File::open(&path)?;
+    session.try_lock()?;
+    fail().await?;
+    drop(session);
+    let stopped = command(parent.path(), Action::Restore { provider: None }).await;
+    assert!(stopped.is_err());
+    let fault: Option<Fault> = read(&sandbox.root.join("upstream/tv-tracker"))?;
+    assert_eq!(fault, Some(Fault::Read));
     Ok(())
 }

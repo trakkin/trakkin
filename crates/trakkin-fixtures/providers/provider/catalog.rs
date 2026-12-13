@@ -79,6 +79,7 @@ pub fn profile(service: Service) -> Profile {
             deduplicates_operations: false,
         }),
         list_events: true,
+        callbacks: true,
         ..Default::default()
     }
 }

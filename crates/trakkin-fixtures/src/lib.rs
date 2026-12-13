@@ -15,6 +15,7 @@ pub use universe::{Change, ChangeKind, Entry, Page, Universe};
 
 use std::fmt;
 
+use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
 pub const MAINTAINER: &str = "Elias";
@@ -27,7 +28,7 @@ pub const SERVICES: [Service; 5] = [
 ];
 pub const SECOND_PART: u32 = 10_000_001;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize, ValueEnum)]
 #[serde(rename_all = "kebab-case")]
 pub enum Service {
     TvTracker,

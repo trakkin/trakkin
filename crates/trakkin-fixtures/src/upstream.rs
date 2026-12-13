@@ -1,6 +1,6 @@
 use std::{fs, path::PathBuf};
 
-use anyhow::Result;
+use anyhow::{Context, Result, ensure};
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -9,11 +9,22 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::{
     Change, ChangeKind, Entry, Page, Service, Universe,
     sandbox::{read, save},
 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize, clap::ValueEnum)]
+#[serde(rename_all = "kebab-case")]
+pub enum Fault {
+    Offline,
+    Read,
+    Scan,
+    Write,
+    LostReply,
+}
 
 #[derive(Clone)]
 pub struct Library {
@@ -58,6 +69,24 @@ impl Library {
 
     fn file(&self, service: Service, id: u32) -> PathBuf {
         self.directory.join(format!("{}-{id}.json", service.slug()))
+    }
+
+    pub fn fault(&self, service: Service, value: Option<Fault>) -> Result<()> {
+        let _lock = self.lock()?;
+        save(&self.directory.join(service.slug()), &value)
+    }
+
+    fn check(&self, service: Service, operation: Fault) -> Result<Option<Fault>, StatusCode> {
+        let path = self.directory.join(service.slug());
+        let fault: Option<Fault> = if path.exists() {
+            read(&path).map_err(internal)?
+        } else {
+            None
+        };
+        if fault == Some(Fault::Offline) || fault == Some(operation) {
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
+        }
+        Ok(fault)
     }
 
     fn entry(&self, service: Service, id: u32) -> Result<Option<Entry>> {
@@ -117,10 +146,31 @@ impl Library {
         Ok(Page { entries, next })
     }
 
-    fn lock(&self) -> Result<fs::File> {
+    pub fn lock(&self) -> Result<fs::File> {
         let lock = fs::File::open(&self.directory)?;
         lock.lock()?;
         Ok(lock)
+    }
+
+    pub fn advance(&self, service: Service, id: u32) -> Result<Entry> {
+        let _lock = self.lock()?;
+        let mut entry = self.entry(service, id)?.context("Unknown item")?;
+        ensure!(
+            service != Service::MediaServer || id != 1,
+            "Choose an episode, not the series"
+        );
+        ensure!(
+            entry.tracked,
+            "Add this item to the library before advancing it"
+        );
+        ensure!(
+            entry.progress < entry.total,
+            "This item is already complete"
+        );
+        entry.progress = (entry.progress + entry.scale).min(entry.total);
+        entry.revision += 1;
+        save(&self.file(service, id), &entry)?;
+        Ok(entry)
     }
 }
 
@@ -129,8 +179,12 @@ fn internal(error: anyhow::Error) -> StatusCode {
     StatusCode::INTERNAL_SERVER_ERROR
 }
 
-async fn open() -> StatusCode {
-    StatusCode::NO_CONTENT
+async fn open(
+    State(library): State<Library>,
+    Path(service): Path<Service>,
+) -> Result<StatusCode, StatusCode> {
+    library.check(service, Fault::Offline)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn list(
@@ -138,6 +192,7 @@ async fn list(
     Path(service): Path<Service>,
     Json((offset, limit)): Json<(u32, u32)>,
 ) -> Result<Json<Page>, StatusCode> {
+    library.check(service, Fault::Scan)?;
     if !(1..=500).contains(&limit) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -152,6 +207,7 @@ async fn items(
     Path(service): Path<Service>,
     Json(keys): Json<Vec<String>>,
 ) -> Result<Json<Vec<Option<Entry>>>, StatusCode> {
+    library.check(service, Fault::Read)?;
     if keys.len() > 500 {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -172,6 +228,7 @@ async fn write(
     Json(change): Json<Change>,
 ) -> Result<Response, StatusCode> {
     let _lock = library.lock().map_err(internal)?;
+    let fault = library.check(service, Fault::Write)?;
     let mut entry = library
         .entry(service, change.id)
         .map_err(internal)?
@@ -211,6 +268,9 @@ async fn write(
     }
     entry.revision += 1;
     save(&library.file(service, entry.id), &entry).map_err(internal)?;
+    if fault == Some(Fault::LostReply) {
+        return Err(StatusCode::BAD_GATEWAY);
+    }
     Ok(Json(entry).into_response())
 }
 
@@ -310,6 +370,49 @@ mod tests {
         let current = library.entry(service, id)?.unwrap();
         assert!(current.tracked);
         assert_eq!((current.revision, current.progress), (2, 2));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn lost_creation_reply_preserves_one_entry_across_retries() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let world = Universe::default();
+        let library = Library::open(directory.path().into(), world, "fixture".into())?;
+        library.fault(Service::AnimeTracker, Some(Fault::LostReply))?;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let service = Service::AnimeTracker;
+        let base = format!(
+            "http://{}/services/{}",
+            listener.local_addr()?,
+            service.slug()
+        );
+        let router = library.router();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await });
+        let client = reqwest::Client::builder().no_proxy().build()?;
+        let post = |op: &str| client.post(format!("{base}/{op}")).bearer_auth("fixture");
+        let create = Change {
+            id: 4,
+            kind: ChangeKind::Create,
+            progress: Some(7),
+            ..Default::default()
+        };
+        let response = post("write").json(&create).send().await?;
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+        library.fault(service, None)?;
+        let retry = post("write").json(&create).send().await?;
+        assert_eq!(retry.status(), StatusCode::CONFLICT);
+        let page: Page = post("list")
+            .json(&(0, 50))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let mut matches = page.entries.iter().filter(|item| item.id == 4);
+        let item = matches.next().unwrap();
+        assert_eq!((item.progress, item.revision), (7, 1));
+        assert!(matches.next().is_none());
+        server.abort();
         Ok(())
     }
 }

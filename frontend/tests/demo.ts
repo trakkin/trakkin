@@ -6,7 +6,7 @@ import * as api from "$/lib/api/generated/client";
 import { serverHref, setServerRoot } from "$/lib/api/paths";
 import { utf8Hex } from "$/lib/api/scalars";
 
-const [, , session] = process.argv;
+const [, , session, action, provider, item] = process.argv;
 const {
   port,
   root,
@@ -163,4 +163,25 @@ async function prepareReview(name: string, request: api.PreviewRequest) {
   console.log(`${name}: ${detail.impact.pending} changes ready to review`);
 }
 
-await seed();
+if (action === "seed") await seed();
+else if (action === "change") {
+  const state = await api.mappingSources();
+  const corpus = state.sources.find((s) => s.url === url);
+  assert(corpus);
+  await api.refreshMappingSource(corpus.id, { expectedFingerprint: state.fingerprint });
+} else {
+  const connections = (await api.listConnections()).filter((c) => c.providerId.endsWith(`/${provider}`));
+  assert.equal(connections.length, 1);
+  const [{ id }] = connections;
+  if (action === "restore") await scan(id);
+  else {
+    assert.equal(action, "advance");
+    const { path } = await api.getCallbackEndpoint(id);
+    const result = await fetch(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify([item]),
+    });
+    assert.equal(result.status, 204);
+  }
+}

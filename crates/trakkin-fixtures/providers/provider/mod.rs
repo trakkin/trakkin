@@ -111,6 +111,9 @@ impl Adapter {
             return Ok(uncertain());
         };
         let status = response.status();
+        if status == StatusCode::BAD_GATEWAY {
+            return Ok(uncertain());
+        }
         if status != StatusCode::CONFLICT && !status.is_success() {
             return Err(Failure::new(
                 FailureKind::Unavailable,
@@ -338,6 +341,21 @@ impl LibraryProvider for Adapter {
             return Err(Failure::unsupported());
         }
         catalog::history(SERVICE, cursor.as_deref(), limit, since)
+    }
+
+    async fn callback(&self, request: CallbackRequest) -> Result<CallbackResponse> {
+        let ids: Vec<String> = serde_json::from_slice(&request.body)
+            .map_err(|_| Failure::invalid("Expected a JSON array of item IDs"))?;
+        Ok(CallbackResponse {
+            status: 204,
+            signals: vec![Signal {
+                source: Some(Self::key("library")),
+                rescan: ids.is_empty(),
+                items: ids,
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
     }
 }
 

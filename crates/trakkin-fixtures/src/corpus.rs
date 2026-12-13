@@ -146,12 +146,29 @@ pub fn generate(root: &Path, world: &Universe) -> Result<()> {
     Ok(())
 }
 
+pub fn correct(root: &Path) -> Result<()> {
+    let path = folder(root, AnimeTracker).join("00/0.trk");
+    let mut text = fs::read_to_string(&path)?;
+    let mapping = trakkin_mappings_language::parse(&pair(7, AnimeTracker))?;
+    for record in mapping.records() {
+        let formatted = record.format();
+        if text.contains(&formatted) {
+            text = text.replace(&formatted, "");
+        } else {
+            text.push('\n');
+            text.push_str(&formatted);
+        }
+    }
+    write_shard(&path, &text)?;
+    commit(root, "data(demo): change Lost in Transit mapping")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn generated_corpora_are_reproducible() {
+    fn clean_corpus_and_correction_are_reproducible() {
         let tmp = tempfile::tempdir().unwrap();
         let world = Universe {
             pairs: 50,
@@ -159,7 +176,10 @@ mod tests {
         };
         let root = tmp.path().join("repo");
         generate(&root, &world).unwrap();
-        let first = checkout(&root).unwrap().refresh().unwrap();
+        let mut corpus = checkout(&root).unwrap();
+        let first = corpus.refresh().unwrap();
+        correct(&root).unwrap();
+        assert_eq!(corpus.refresh().unwrap().len(), first.len() + 2);
         let other = tmp.path().join("second");
         generate(&other, &world).unwrap();
         assert_eq!(
