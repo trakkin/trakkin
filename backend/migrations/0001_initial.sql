@@ -1035,6 +1035,7 @@ CREATE TABLE sync_policy_sources (
     source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
     role TEXT NOT NULL CHECK (role IN ('source', 'destination')),
     position INTEGER NOT NULL,
+    approved_profile TEXT,
     removal_baseline BIGINT NOT NULL DEFAULT 0,
     input_revision BIGINT NOT NULL DEFAULT 0 CHECK (input_revision >= 0),
     requested BIGINT NOT NULL DEFAULT 0,

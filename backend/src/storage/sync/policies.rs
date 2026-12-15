@@ -168,10 +168,10 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                 r#"
 INSERT INTO sync_policy_sources (
     policy_id,
-    source_id, role, position, requested, removal_baseline
+    source_id, role, position, approved_profile, requested, removal_baseline
 )
 SELECT
-    $1 AS policy_id, source_id, $2 AS role, position,
+    $1 AS policy_id, source_id, $2 AS role, position, approved_profile,
     CASE WHEN $2 = 'destination' THEN 1 ELSE 0 END AS requested,
     (
         SELECT revision
@@ -179,12 +179,19 @@ SELECT
         WHERE u.source_id = members.source_id
     ) AS removal_baseline
 FROM
-    UNNEST($3::UUID[]) WITH ORDINALITY AS members (source_id, position)
+    UNNEST($3::UUID[], $4::TEXT[]) WITH
+    ORDINALITY AS members (source_id, approved_profile, position)
 "#,
             )
             .bind(id)
             .bind(role)
             .bind(sources)
+            .bind(
+                sources
+                    .iter()
+                    .map(|id| profiles.get(id).map(Profile::fingerprint))
+                    .collect::<Vec<_>>(),
+            )
             .execute(&mut *tx)
             .await?;
         }

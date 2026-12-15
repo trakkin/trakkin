@@ -270,6 +270,30 @@ FOR UPDATE
         if claimed.is_none() {
             return Ok(());
         }
+        let mut mode = run.mode;
+        let mut plan = plan;
+        if matches!(mode, PlanMode::Apply)
+            && let Ok(preview) = &mut plan
+            && !preview.writes.is_empty()
+            && let Some(evidence) = &preview.evidence
+        {
+            let approved: Vec<(Uuid, Option<String>)> = sqlx::query_as(
+                "SELECT source_id, approved_profile
+FROM sync_policy_sources WHERE policy_id = $1",
+            )
+            .bind(run.policy_id)
+            .fetch_all(&mut *tx)
+            .await?;
+            if evidence.basis.iter().any(|item| {
+                item.profile.is_none()
+                    || !approved
+                        .iter()
+                        .any(|(source, profile)| *source == item.id && *profile == item.profile)
+            }) {
+                mode = PlanMode::Review;
+                preview.findings.note(FindingKind::Safeguard, None, "The provider changed what it can update. Review the changes and save the policy again before resuming automatic runs.");
+            }
+        }
         let plan = if run.recovery.is_none() && live_revision != Some(run.policy_revision) {
             Err("The policy changed before planning finished".into())
         } else if plan
@@ -291,7 +315,7 @@ FOR UPDATE
         };
         let (status, writes, findings, summary, evidence) = match plan {
             Ok(plan) => (
-                run.mode.status(plan.writes.is_empty()),
+                mode.status(plan.writes.is_empty()),
                 plan.writes,
                 plan.findings,
                 None,

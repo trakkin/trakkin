@@ -1463,6 +1463,7 @@ async fn expanded_effects_require_review_even_without_a_competing_policy() {
     let result = service.store.run(OWNER_ID, queued.run.id).await.unwrap();
     assert_eq!(result.impact.pending, 4);
     assert_eq!(result.impact.status_changes, 4);
+    assert!(result.run.finding_count > 0);
     assert!(harness.gateway.received_batches.lock().unwrap().is_empty());
 }
 
