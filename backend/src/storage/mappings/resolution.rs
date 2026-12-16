@@ -62,7 +62,7 @@ impl Component {
     pub(super) async fn load(
         connection: &mut PgConnection,
         references: &[String],
-        cache: &Checkpoints,
+        cache: Option<&Checkpoints>,
     ) -> Result<Self, ApplicationError> {
         let mut output = Self::default();
         let mut remaining = references.iter().cloned().collect::<BTreeSet<_>>();
@@ -97,7 +97,7 @@ impl Component {
                         output.isolate(group.roots);
                         continue;
                     }
-                    if let Some(resolved) = cache.get(&group) {
+                    if let Some(resolved) = cache.and_then(|cache| cache.get(&group)) {
                         output.append(&resolved);
                         continue;
                     }
@@ -119,7 +119,7 @@ impl Component {
         &mut self,
         connection: &mut PgConnection,
         groups: &[Group],
-        cache: &Checkpoints,
+        cache: Option<&Checkpoints>,
     ) -> Result<(), ApplicationError> {
         let ids = groups
             .iter()
@@ -146,7 +146,9 @@ WHERE c.claim_id = any($1) AND NOT o.blocked
                 continue;
             };
             self.append(&resolved);
-            cache.save(group, resolved);
+            if let Some(cache) = cache {
+                cache.save(group, resolved);
+            }
         }
         Ok(())
     }
@@ -222,7 +224,7 @@ WHERE c.claim_id = any($1) AND NOT o.blocked
     pub(super) async fn content(
         connection: &mut PgConnection,
         roots: &[String],
-        cache: &Checkpoints,
+        cache: Option<&Checkpoints>,
     ) -> Result<ContentMappings, ApplicationError> {
         let revision = sqlx::query_scalar("SELECT revision FROM mapping_evaluation")
             .fetch_one(&mut *connection)

@@ -3,13 +3,15 @@ use std::{
     sync::Arc,
 };
 
+use sha2::{Digest, Sha256};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::{
     ContentEvidence, FindingKind, Findings, Preview, PreviewRequest, Selection,
     acquire::{self, Acquisition},
     content::{self, Matching},
-    coverage::Graph,
+    coverage::{Graph, item_units},
     history,
     planner::{build_graph, plan_with_graph},
     policy::validate_request,
@@ -158,6 +160,75 @@ impl PreviewService {
     }
 }
 
+pub(crate) async fn replay(
+    tx: &mut PgConnection,
+    user_id: Uuid,
+    request: &PreviewRequest,
+    references: &[String],
+) -> Result<Preview, ApplicationError> {
+    let snapshot = Snapshot::read(
+        tx,
+        user_id,
+        &libraries(request),
+        &request.sources,
+        selected(request, Selection::History),
+        Scope::Related(references),
+    )
+    .await?;
+    let mappings = MappingStore::resolve_in(tx, &content::roots(&snapshot.items)).await?;
+    Inputs::new(request, snapshot, mappings)?.plan(request, &Locks::new(), None)
+}
+
+fn capture_candidates(
+    evidence: &mut ContentEvidence,
+    items: &[(Uuid, Item)],
+    graph: &Graph,
+    preview: &Preview,
+) {
+    if preview.writes.is_empty() {
+        return;
+    }
+    let wanted = preview
+        .writes
+        .iter()
+        .map(|write| (write.destination, write.item_key.as_str()))
+        .collect::<BTreeSet<_>>();
+    let targets = items
+        .iter()
+        .filter(|(source, item)| wanted.contains(&(*source, item.key.as_str())))
+        .map(|(source, item)| (*source, &item.key, graph.equivalent_units(item_units(item))))
+        .collect::<Vec<_>>();
+    let mut index = targets
+        .iter()
+        .flat_map(|(_, _, units)| units)
+        .map(|unit| (unit, Vec::new()))
+        .collect::<BTreeMap<_, _>>();
+    for (source, item) in items {
+        let mut interpretation = None;
+        for unit in item_units(item) {
+            if let Some(candidates) = index.get_mut(&(unit.domain, unit.lower)) {
+                let digest = interpretation.get_or_insert_with(|| item.interpretation());
+                candidates.push((source, item.key.as_str(), digest.clone()));
+            }
+        }
+    }
+    for (destination, item_key, units) in &targets {
+        let mut hash = Sha256::new();
+        for key in units {
+            let candidates = index.get(key).filter(|matches| !matches.is_empty());
+            hash.update(
+                serde_json::to_vec(&(key.0.json(), key.1.to_string(), candidates))
+                    .expect("candidate evidence serializes"),
+            );
+        }
+        evidence
+            .candidates
+            .entry(*destination)
+            .or_default()
+            .insert((*item_key).clone(), hash.finalize().into());
+    }
+}
+
 impl Inputs {
     fn new(
         request: &PreviewRequest,
@@ -267,6 +338,7 @@ impl Inputs {
         }
         let mut evidence = ContentEvidence::for_preview(basis, request, self.mapping_revision);
         evidence.coverage = Some(crate::models::sync::PlanCoverage { items: items.len() });
+        capture_candidates(&mut evidence, &items, &self.graph, &preview);
         self.graph.checked()?;
         preview.findings.merge(findings);
         preview.evidence = Some(evidence);

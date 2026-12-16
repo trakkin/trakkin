@@ -21,6 +21,7 @@ pub use engine::{Edit, SyncService};
 pub use findings::{FindingKind, FindingSummary, Findings};
 pub use planner::plan;
 pub use preview::PreviewService;
+pub(crate) use preview::replay;
 
 use serde::Serialize;
 use uuid::Uuid;

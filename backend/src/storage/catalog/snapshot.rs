@@ -92,7 +92,7 @@ WHERE source_id = $1 AND profile IS DISTINCT FROM $2
 }
 
 impl Snapshot {
-    async fn read(
+    pub(crate) async fn read(
         tx: &mut PgConnection,
         user_id: Uuid,
         sources: &[Uuid],

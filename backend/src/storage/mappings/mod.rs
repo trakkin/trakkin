@@ -95,9 +95,16 @@ impl MappingStore {
         roots: &[String],
     ) -> Result<ContentMappings, ApplicationError> {
         let mut transaction = self.begin_read().await?;
-        let mappings = Component::content(&mut transaction, roots, &self.checkpoints).await?;
+        let mappings = Component::content(&mut transaction, roots, Some(&self.checkpoints)).await?;
         transaction.commit().await.map_err(database_error)?;
         Ok(mappings)
+    }
+
+    pub(crate) async fn resolve_in(
+        tx: &mut PgConnection,
+        roots: &[String],
+    ) -> Result<ContentMappings, ApplicationError> {
+        Component::content(tx, roots, None).await
     }
 
     pub async fn resolve_units(
@@ -107,8 +114,12 @@ impl MappingStore {
         let mut transaction = self.begin_read().await?;
         let state = projection::state(&mut transaction).await?;
         state.check_fingerprint(command.expected_fingerprint.as_deref())?;
-        let component =
-            Component::load(&mut transaction, &command.unit_keys, &self.checkpoints).await?;
+        let component = Component::load(
+            &mut transaction,
+            &command.unit_keys,
+            Some(&self.checkpoints),
+        )
+        .await?;
         transaction.commit().await.map_err(database_error)?;
         Ok(component.units(command.unit_keys, state.fingerprint))
     }

@@ -257,7 +257,8 @@ FOR UPDATE
         {
             return Ok(Dispatch::default());
         }
-        if !super::evidence::content_current(&mut tx, delivery.run_id).await? {
+        let Some(validated) = super::evidence::dispatchable(&mut tx, delivery.run_id, ids).await?
+        else {
             let valid = sqlx::query_scalar::<_, Uuid>(
                 r#"
 SELECT source_id
@@ -275,11 +276,11 @@ FOR SHARE
                 tx.commit().await?;
             }
             return Ok(Dispatch::default());
-        }
+        };
         let permitted = super::evidence::permitted_writes(
             &mut tx,
             delivery.run_id,
-            Some(ids),
+            Some(&validated),
             WriteStatus::Queued,
         )
         .await?

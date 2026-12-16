@@ -236,6 +236,8 @@ pub struct ContentEvidence {
     pub(crate) baseline_policies: BTreeMap<Uuid, i64>,
     pub(crate) basis: Vec<LibraryRevision>,
     pub(crate) inputs: Vec<Uuid>,
+    #[serde(skip)]
+    pub(crate) candidates: BTreeMap<Uuid, BTreeMap<String, [u8; 32]>>,
     pub(crate) mapping_revision: String,
     pub(crate) coverage: Option<PlanCoverage>,
     pub(crate) planner_revision: u32,
@@ -411,6 +413,7 @@ impl ContentEvidence {
             basis,
             request: None,
             inputs: Vec::new(),
+            candidates: Default::default(),
             mapping_revision: String::new(),
             coverage: None,
             baseline_policies: Default::default(),
@@ -428,6 +431,13 @@ impl ContentEvidence {
             mapping_revision,
             ..Self::from_basis(basis)
         }
+    }
+
+    pub(crate) fn candidate_digest(&self, write: &ProposedWrite) -> Option<&[u8]> {
+        self.candidates
+            .get(&write.destination)?
+            .get(&write.item_key)
+            .map(|digest| digest.as_slice())
     }
 
     pub(crate) fn compatible(&self) -> bool {

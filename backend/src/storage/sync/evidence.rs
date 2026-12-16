@@ -27,6 +27,12 @@ struct RunEvidence {
     manual: bool,
 }
 
+enum Freshness {
+    Current,
+    Replayable,
+    Invalid,
+}
+
 pub(super) async fn permitted_writes(
     tx: &mut PgConnection,
     run: Uuid,
@@ -78,7 +84,6 @@ WHERE
         write
             .guard_revision
             .is_none_or(|revision| revision == row.valid_from)
-            && write.interpretation == row.item.interpretation()
             && same_values(&write.guarded_values(&row.item), &write.before)
             && grouped
                 .get(&row.id)
@@ -127,8 +132,8 @@ WHERE
     Ok(())
 }
 
-pub(super) async fn content_current(tx: &mut PgConnection, run: Uuid) -> Result<bool, Error> {
-    let row: RunEvidence = sqlx::query_as(
+async fn load(tx: &mut PgConnection, run: Uuid) -> Result<RunEvidence, Error> {
+    Ok(sqlx::query_as(
         r#"
 SELECT user_id, content_evidence, trigger IN ('edit', 'recovery') AS manual
 FROM sync_runs
@@ -136,8 +141,12 @@ WHERE id = $1
 "#,
     )
     .bind(run)
-    .fetch_one(&mut *tx)
-    .await?;
+    .fetch_one(tx)
+    .await?)
+}
+
+pub(super) async fn content_current(tx: &mut PgConnection, run: Uuid) -> Result<bool, Error> {
+    let row = load(tx, run).await?;
     let Some(evidence) = row.content_evidence else {
         return Ok(false);
     };
@@ -150,8 +159,86 @@ pub(super) async fn evidence_current(
     evidence: &ContentEvidence,
     policy_run: Option<Uuid>,
 ) -> Result<bool, Error> {
+    Ok(matches!(
+        check(tx, user_id, evidence, policy_run).await?,
+        Freshness::Current
+    ))
+}
+
+pub(super) async fn dispatchable(
+    tx: &mut PgConnection,
+    run: Uuid,
+    ids: &[Uuid],
+) -> Result<Option<Vec<Uuid>>, Error> {
+    let RunEvidence {
+        user_id,
+        manual,
+        content_evidence,
+    } = load(tx, run).await?;
+    let Some(evidence) = content_evidence else {
+        return Ok(None);
+    };
+    match check(tx, user_id, &evidence, (!manual).then_some(run)).await? {
+        Freshness::Current => return Ok(Some(ids.to_vec())),
+        Freshness::Replayable if !manual => {}
+        Freshness::Replayable | Freshness::Invalid => return Ok(None),
+    }
+    let Some(request) = evidence.request.as_ref() else {
+        return Ok(None);
+    };
+    let rows: Vec<(Uuid, Json<ProposedWrite>, Vec<u8>)> = sqlx::query_as(
+        r#"
+SELECT id, document, candidate_digest
+FROM sync_writes
+WHERE run_id = $1 AND id = ANY($2) AND candidate_digest IS NOT NULL
+"#,
+    )
+    .bind(run)
+    .bind(ids)
+    .fetch_all(&mut *tx)
+    .await?;
+    if rows.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    let references = rows
+        .iter()
+        .flat_map(|(_, write, _)| write.references.iter().cloned())
+        .collect::<Vec<_>>();
+    let Ok(current) = crate::services::sync::replay(tx, user_id, request, &references).await else {
+        return Ok(None);
+    };
+    let Some(fresh) = current.evidence else {
+        return Ok(None);
+    };
+    let mut valid = Vec::new();
+    for (id, Json(write), prior) in rows {
+        if fresh.candidate_digest(&write) == Some(prior.as_slice())
+            && current.writes.iter().any(|next| {
+                next.destination == write.destination
+                    && next.item_key == write.item_key
+                    && next.interpretation == write.interpretation
+                    && next.before == write.before
+                    && next.operation == write.operation
+                    && next.fields == write.fields
+                    && next.events == write.events
+                    && next.effects == write.effects
+                    && next.contributors == write.contributors
+            })
+        {
+            valid.push(id);
+        }
+    }
+    Ok(Some(valid))
+}
+
+async fn check(
+    tx: &mut PgConnection,
+    user_id: Uuid,
+    evidence: &ContentEvidence,
+    policy_run: Option<Uuid>,
+) -> Result<Freshness, Error> {
     if !evidence.compatible() {
-        return Ok(false);
+        return Ok(Freshness::Invalid);
     }
     if let Some(run) = policy_run {
         sqlx::query("SELECT pg_advisory_xact_lock_shared(34122)")
@@ -170,12 +257,12 @@ FOR NO KEY UPDATE OF p
         .fetch_optional(&mut *tx)
         .await?;
         let Some(mut policy) = live else {
-            return Ok(false);
+            return Ok(Freshness::Invalid);
         };
         policy.draft.enabled = true;
         match check_routes(tx, user_id, Some(policy.id), &policy.draft).await {
             Ok(()) => {}
-            Err(Error::Invalid(_)) => return Ok(false),
+            Err(Error::Invalid(_)) => return Ok(Freshness::Invalid),
             Err(error) => return Err(error),
         }
     }
@@ -203,25 +290,37 @@ FOR SHARE OF p
         .fetch_all(&mut *tx)
         .await?;
         if policies.into_iter().collect::<BTreeMap<_, _>>() != evidence.baseline_policies {
-            return Ok(false);
+            return Ok(Freshness::Invalid);
         }
     }
+    let mut mappings_changed = false;
     if policy_run.is_some() || !evidence.baseline_policies.is_empty() {
         let revision: String =
             sqlx::query_scalar("SELECT revision FROM mapping_evaluation FOR SHARE")
                 .fetch_one(&mut *tx)
                 .await?;
-        if revision != evidence.mapping_revision {
-            return Ok(false);
-        }
+        mappings_changed = revision != evidence.mapping_revision;
     }
     let sources = evidence.basis.iter().map(|row| row.id).collect::<Vec<_>>();
     let current =
         crate::storage::catalog::revisions(tx, user_id, &sources, &evidence.inputs, true).await?;
-    Ok(current.len() == evidence.basis.len()
-        && current.iter().zip(&evidence.basis).all(|(now, prior)| {
-            now.compatible(prior)
-                && (now.observations == prior.observations || !evidence.inputs.contains(&now.id))
-                && (now.addresses == prior.addresses || evidence.coverage.is_some())
-        }))
+    if current.len() != evidence.basis.len() {
+        return Ok(Freshness::Invalid);
+    }
+    let mut replay = mappings_changed;
+    for (now, prior) in current.iter().zip(&evidence.basis) {
+        if !now.compatible(prior) {
+            return Ok(Freshness::Invalid);
+        }
+        replay |= (now.addresses != prior.addresses
+            && (policy_run.is_some()
+                || evidence.inputs.contains(&now.id)
+                || evidence.coverage.is_none()))
+            || (evidence.inputs.contains(&now.id) && now.observations != prior.observations);
+    }
+    Ok(if replay {
+        Freshness::Replayable
+    } else {
+        Freshness::Current
+    })
 }

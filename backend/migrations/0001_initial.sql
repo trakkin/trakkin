@@ -1153,6 +1153,7 @@ CREATE TABLE sync_writes (
     title TEXT NOT NULL,
     impact TEXT [] NOT NULL,
     document JSONB NOT NULL,
+    candidate_digest BYTEA CHECK (octet_length(candidate_digest) = 32),
     attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     preflight_failures INTEGER NOT NULL DEFAULT 0 CHECK (
         preflight_failures >= 0

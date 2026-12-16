@@ -72,6 +72,7 @@ struct WriteEntry<'a> {
     title: &'a str,
     impact: Vec<&'static str>,
     document: &'a ProposedWrite,
+    digest: Option<String>,
 }
 
 impl PlanMode {
@@ -335,7 +336,7 @@ FROM sync_policy_sources WHERE policy_id = $1",
         } else {
             status
         };
-        insert_writes(&mut tx, run.id, status, &writes).await?;
+        insert_writes(&mut tx, run.id, status, &writes, evidence.as_ref()).await?;
         insert_findings(&mut tx, run.id, &findings).await?;
         sqlx::query(
             r#"
@@ -396,7 +397,7 @@ VALUES ($1, $2, 'Catalog edit', $3, $5, 'edit', $4)
         .bind(status)
         .execute(&mut *tx)
         .await?;
-        insert_writes(&mut tx, run, status, &[write]).await?;
+        insert_writes(&mut tx, run, status, &[write], None).await?;
         record_activity(&mut tx, run, None).await?;
         tx.commit().await?;
         self.run(user_id, run).await
@@ -476,6 +477,7 @@ async fn insert_writes(
     run: Uuid,
     status: RunStatus,
     writes: &[ProposedWrite],
+    evidence: Option<&ContentEvidence>,
 ) -> Result<(), Error> {
     let status = if status == RunStatus::Applying {
         WriteStatus::Queued
@@ -491,6 +493,9 @@ async fn insert_writes(
                 title: &write.title,
                 impact: review_impact(write),
                 document: write,
+                digest: evidence
+                    .and_then(|e| e.candidate_digest(write))
+                    .map(hex::encode),
             })
             .collect();
         sqlx::query(
@@ -504,7 +509,8 @@ INSERT INTO sync_writes (
     impact,
     document,
     status,
-    effect_receipts
+    effect_receipts,
+    candidate_digest
 )
 SELECT
     gen_random_uuid() AS id, $1 AS run_id, entries.destination,
@@ -513,13 +519,15 @@ SELECT
     entries.impact,
     entries.document,
     $2 AS status,
-    $4 AS effect_receipts
+    $4 AS effect_receipts,
+    decode(entries.digest, 'hex') AS candidate_digest
 FROM jsonb_to_recordset($3) AS entries (
     destination uuid,
     item_key text,
     title text,
     impact text[],
-    document jsonb
+    document jsonb,
+    digest text
 )
 "#,
         )

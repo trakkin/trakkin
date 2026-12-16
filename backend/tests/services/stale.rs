@@ -169,7 +169,7 @@ async fn stale_run_supersedes_only_unsent_work_and_replans_once_for_review() {
                 .iter()
                 .filter(|w| w.status == WriteStatus::Blocked)
                 .count(),
-            if approved { 2 } else { 4 }
+            if approved { 1 } else { 4 }
         );
         if approved {
             assert_eq!(
@@ -178,7 +178,7 @@ async fn stale_run_supersedes_only_unsent_work_and_replans_once_for_review() {
                     .iter()
                     .filter(|w| w.status == WriteStatus::Applied)
                     .count(),
-                1
+                2
             );
             assert_eq!(
                 after
@@ -256,7 +256,7 @@ async fn stale_run_supersedes_only_unsent_work_and_replans_once_for_review() {
         );
         assert_eq!(
             harness.gateway.received_batches.lock().unwrap().len(),
-            usize::from(approved)
+            2 * usize::from(approved)
         );
         harness.database.shutdown().await.unwrap();
     }
@@ -272,6 +272,47 @@ async fn matching_catalogs() -> Harness {
         .extend(["10", "20", "30", "40"].map(|key| (key.into(), 5)));
     harness.scan().await;
     harness
+}
+
+#[tokio::test]
+async fn a_new_competing_match_only_revokes_its_decision() {
+    let harness = Harness::scanned().await;
+    let service = &harness.service;
+    let saved = harness.save(policy(true)).await;
+    let run = harness.plan(&saved, false).await;
+    let (has_candidates, fingerprints): (bool, i64) = sqlx::query_as(
+        r#"
+SELECT
+    content_evidence ? 'candidates' AS has_candidates,
+    (
+        SELECT count(*) FROM sync_writes
+        WHERE run_id = $1 AND octet_length(candidate_digest) = 32
+    ) AS fingerprints
+FROM sync_runs WHERE id = $1
+"#,
+    )
+    .bind(run)
+    .fetch_one(&harness.database.pool())
+    .await
+    .unwrap();
+    assert!(!has_candidates);
+    assert_eq!(fingerprints, 4);
+    let mut competitor = item("10", 5);
+    competitor.key = "new".into();
+    let target = service.catalog.store.target(DESTINATION).await.unwrap();
+    service
+        .catalog
+        .store
+        .record(&target, &competitor)
+        .await
+        .unwrap();
+    while service.execute_next().await.unwrap() {}
+    let result = service.store.run(OWNER_ID, run).await.unwrap();
+    assert_eq!(result.writes.len(), 4);
+    for write in result.writes {
+        assert_eq!(write.attempts, i32::from(write.document.item_key != "10"));
+    }
+    harness.database.shutdown().await.unwrap();
 }
 
 #[tokio::test]
