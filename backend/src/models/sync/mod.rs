@@ -228,6 +228,7 @@ pub(crate) struct LibraryRevision {
 #[derive(Debug, Deserialize, Serialize)]
 pub struct PlanCoverage {
     pub items: usize,
+    pub incremental: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

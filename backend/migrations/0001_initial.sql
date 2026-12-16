@@ -954,6 +954,7 @@ CREATE TABLE catalog_items (
     version_artifact UUID,
     version_write UUID,
     version_scan UUID,
+    changed_revision BIGINT NOT NULL CHECK (changed_revision >= 0),
     document JSONB NOT NULL,
     attributes CATALOG_ATTRIBUTE [] NOT NULL,
     artwork CATALOG_ARTWORK [] NOT NULL,
@@ -974,6 +975,9 @@ CREATE INDEX catalog_items_browse ON catalog_items (
 CREATE INDEX catalog_items_reference ON catalog_items USING gin (
     item_references
 );
+CREATE INDEX catalog_items_changes ON catalog_items (
+    source_id, changed_revision
+) WHERE removed_at IS NULL;
 CREATE INDEX catalog_items_roots ON catalog_items USING gin (
     address_roots
 ) WHERE removed_at IS NULL;

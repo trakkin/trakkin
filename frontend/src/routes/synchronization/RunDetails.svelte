@@ -204,7 +204,10 @@ function review(decision: Api.ReviewDecision, write?: string) {
           >
             {#if detail.coverage}
               <p>
-                {countLabel(detail.coverage.items, "item")} evaluated
+                {detail.coverage.incremental ? "Changed groups" : "Full libraries"}: {countLabel(
+                  detail.coverage.items,
+                  "item",
+                )} evaluated
               </p>
             {/if}
             <div class="flex flex-wrap gap-1.5">

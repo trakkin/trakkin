@@ -118,11 +118,23 @@ impl SyncService {
             let mut request = policy.draft.request;
             let acquired = self.preview.acquire(run.user_id, &mut request).await?;
             let locks = self.store.destination_locks(&request.destinations).await?;
-            let mut preview = self.preview.capture(run.user_id, &request).await?.plan(
-                &request,
-                &locks,
-                Some(acquired),
-            )?;
+            let previous = if locks.is_empty()
+                && acquired.unavailable.is_empty()
+                && !request.rules.create_entries
+                && !request
+                    .selections
+                    .iter()
+                    .any(|s| s.data == super::Selection::History)
+            {
+                self.store.planning_baseline(&run).await?
+            } else {
+                None
+            };
+            let mut preview = self
+                .preview
+                .capture(run.user_id, &request, previous.as_ref())
+                .await?
+                .plan(&request, &locks, Some(acquired))?;
             if policy.draft.enabled && (request.rules.review_removals || !locks.is_empty()) {
                 self.removals(run.user_id, id, &request, &locks, &mut preview)
                     .await?;

@@ -67,6 +67,7 @@ impl SyncService {
         let mut evidence = self.protect(user, &mut plan).await?;
         evidence.coverage = Some(PlanCoverage {
             items: plan.compared,
+            incremental: false,
         });
         if plan.unchanged > 0 {
             plan.findings.note(

@@ -274,6 +274,147 @@ async fn matching_catalogs() -> Harness {
     harness
 }
 
+async fn plan_due(harness: &Harness) -> trakkin::storage::sync::RunDetail {
+    let service = &harness.service;
+    service.store.schedule_source_changes().await.unwrap();
+    let updated =
+        sqlx::query("UPDATE sync_policies SET pending_at = now() WHERE pending_at IS NOT NULL")
+            .execute(&harness.database.pool())
+            .await
+            .unwrap();
+    assert_eq!(updated.rows_affected(), 1);
+    assert!(service.store.queue_due().await.unwrap());
+    let run = service
+        .store
+        .runs(OWNER_ID, None, None, None)
+        .await
+        .unwrap()
+        .runs[0]
+        .id;
+    assert!(service.plan_next().await.unwrap());
+    service.store.run(OWNER_ID, run).await.unwrap()
+}
+
+#[tokio::test]
+async fn source_changes_replan_only_affected_groups_after_a_verified_baseline() {
+    let harness = matching_catalogs().await;
+    let service = &harness.service;
+    let saved = harness.save(policy(true)).await;
+    let source = service.catalog.store.target(SOURCE).await.unwrap();
+    let destination = service.catalog.store.target(DESTINATION).await.unwrap();
+    let run_due = || plan_due(&harness);
+    let initial = run_due().await;
+    let coverage = initial.coverage.unwrap();
+    assert_eq!(coverage.items, 8);
+    assert!(!coverage.incremental);
+    assert_eq!(initial.run.status, RunStatus::Completed);
+    let mut changed = item("10", 5);
+    changed.state.as_mut().unwrap().fields[0].changed_at = Some(12);
+    service
+        .catalog
+        .store
+        .record(&source, &changed)
+        .await
+        .unwrap();
+    let delta = run_due().await;
+    assert_eq!(delta.run.trigger, RunTrigger::SourceChange);
+    let coverage = delta.coverage.unwrap();
+    assert_eq!(coverage.items, 2);
+    assert!(coverage.incremental);
+    assert!(delta.writes.is_empty());
+
+    let mut structural = item("30", 5);
+    structural.extents.push(Extent {
+        axis: "episode".into(),
+        count: 10,
+        complete: true,
+    });
+    service
+        .catalog
+        .store
+        .record(&source, &structural)
+        .await
+        .unwrap();
+    let coverage = run_due().await.coverage.unwrap();
+    assert_eq!(coverage.items, 8);
+    assert!(!coverage.incremental);
+
+    service
+        .catalog
+        .store
+        .record(&destination, &item("20", 0))
+        .await
+        .unwrap();
+    service
+        .catalog
+        .store
+        .record(&source, &item("10", 7))
+        .await
+        .unwrap();
+    let delta = run_due().await;
+    let coverage = delta.coverage.unwrap();
+    assert!(coverage.incremental);
+    assert_eq!(coverage.items, 4);
+    let full = service
+        .preview_request(OWNER_ID, &saved.draft.request)
+        .await
+        .unwrap();
+    assert_eq!(delta.writes.len(), 2);
+    assert_eq!(delta.writes.len(), full.writes.len());
+    for row in delta.writes {
+        let expected = full
+            .writes
+            .iter()
+            .find(|w| w.item_key == row.document.item_key)
+            .unwrap();
+        assert_eq!(row.document.fields, expected.fields);
+        assert_eq!(row.document.contributors, expected.contributors);
+    }
+    harness.database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn released_locks_do_not_hide_changes_from_the_next_source_run() {
+    let harness = matching_catalogs().await;
+    let service = &harness.service;
+    service
+        .put_lock(OWNER_ID, DESTINATION, "10", LockMode::Permanent, progress())
+        .await
+        .unwrap();
+    let source = service.catalog.store.target(SOURCE).await.unwrap();
+    service
+        .catalog
+        .store
+        .record(&source, &item("10", 7))
+        .await
+        .unwrap();
+    harness.save(policy(true)).await;
+    let locked = plan_due(&harness).await;
+    assert_eq!(locked.run.status, RunStatus::Completed);
+    assert!(locked.writes.is_empty());
+    service
+        .store
+        .unlock(DESTINATION, "10", &progress())
+        .await
+        .unwrap();
+    service
+        .catalog
+        .store
+        .record(&source, &item("20", 6))
+        .await
+        .unwrap();
+    let unlocked = plan_due(&harness).await;
+    assert_eq!(unlocked.run.trigger, RunTrigger::SourceChange);
+    assert!(!unlocked.coverage.unwrap().incremental);
+    let keys = unlocked
+        .writes
+        .iter()
+        .map(|w| w.document.item_key.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(keys, ["10", "20"].into());
+    harness.database.shutdown().await.unwrap();
+}
+
 #[tokio::test]
 async fn a_new_competing_match_only_revokes_its_decision() {
     let harness = Harness::scanned().await;

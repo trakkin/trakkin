@@ -1340,6 +1340,7 @@ export interface Page {
 }
 
 export interface PlanCoverage {
+  incremental: boolean;
   items: number;
 }
 

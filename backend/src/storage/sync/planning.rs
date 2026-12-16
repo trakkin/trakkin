@@ -50,6 +50,7 @@ pub struct PlanningRun {
     pub policy_revision: i64,
     #[sqlx(json(nullable))]
     pub recovery: Option<RecoveryRequest>,
+    trigger: RunTrigger,
     lease: Uuid,
     mode: PlanMode,
 }
@@ -232,12 +233,65 @@ RETURNING
     r.user_id,
     r.policy_id,
     COALESCE(r.policy_revision, 0) AS policy_revision,
+    r.trigger,
     r.recovery,
     r.planning_lease AS lease, r.plan_mode AS mode
 "#,
         )
         .fetch_optional(&self.0)
         .await?)
+    }
+
+    pub(crate) async fn planning_baseline(
+        &self,
+        run: &PlanningRun,
+    ) -> Result<Option<ContentEvidence>, Error> {
+        if run.trigger != RunTrigger::SourceChange || !matches!(run.mode, PlanMode::Apply) {
+            return Ok(None);
+        }
+        let previous: Option<Json<ContentEvidence>> = sqlx::query_scalar(
+            r#"
+WITH previous AS (
+    SELECT id, status, content_evidence
+    FROM sync_runs
+    WHERE
+        user_id = $4 AND policy_id = $1 AND policy_revision = $2
+        AND id <> $3 AND plan_mode <> 'preview'
+    ORDER BY created_at DESC, id DESC
+    LIMIT 1
+)
+
+SELECT r.content_evidence
+FROM previous r
+WHERE
+    r.status = 'completed' AND r.content_evidence IS NOT NULL
+    AND NOT EXISTS (
+        SELECT 1 FROM sync_finding_groups f
+        WHERE f.run_id = r.id AND f.kind = 'locked'
+    )
+    AND NOT EXISTS (
+        SELECT 1 FROM sync_writes w
+        WHERE w.run_id = r.id AND w.status = 'skipped'
+    )
+    AND NOT EXISTS (
+        SELECT 1 FROM sync_policy_sources d
+        LEFT JOIN sync_run_destinations target
+            ON target.source_id = d.source_id AND target.run_id = r.id
+        WHERE
+            d.policy_id = $1 AND d.role = 'destination'
+            AND (target.generation IS NULL OR target.generation > d.verified)
+    )
+"#,
+        )
+        .bind(run.policy_id)
+        .bind(run.policy_revision)
+        .bind(run.id)
+        .bind(run.user_id)
+        .fetch_optional(&self.0)
+        .await?;
+        Ok(previous
+            .map(|row| row.0)
+            .filter(|checkpoint| checkpoint.compatible()))
     }
 
     pub async fn finish_plan(

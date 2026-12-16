@@ -6,7 +6,7 @@ use uuid::Uuid;
 use super::{CatalogStore, Error};
 use crate::models::{
     catalog::{CatalogEvent, Event, IdentifierPrecedence, Item, Profile},
-    sync::LibraryRevision,
+    sync::{ContentEvidence, LibraryRevision},
 };
 
 const MAX_SCOPE: usize = 4096;
@@ -15,6 +15,7 @@ const MAX_SCOPE: usize = 4096;
 pub(crate) enum Scope<'a> {
     All,
     Related(&'a [String]),
+    Since(&'a ContentEvidence),
 }
 
 pub(crate) struct Snapshot {
@@ -135,7 +136,7 @@ WHERE id = any($1)
         let (scope_revision, scope) = if history {
             None
         } else {
-            selection.resolve(tx, sources).await?
+            selection.resolve(tx, sources, &basis).await?
         }
         .unzip();
         let mut items = items(tx, sources, scope.as_deref()).await?;
@@ -228,16 +229,67 @@ impl Scope<'_> {
         self,
         tx: &mut PgConnection,
         sources: &[Uuid],
+        basis: &[LibraryRevision],
     ) -> Result<Option<(String, Vec<String>)>, Error> {
-        let Self::Related(seeds) = self else {
+        if matches!(self, Self::All) {
             return Ok(None);
-        };
+        }
         let revision: String = sqlx::query_scalar("SELECT revision FROM mapping_evaluation")
             .fetch_one(&mut *tx)
             .await?;
-        let roots = related_roots(tx, sources, seeds).await?;
+        let roots = match self {
+            Self::Related(seeds) => related_roots(tx, sources, seeds).await?,
+            Self::Since(previous) if previous.mapping_revision == revision => {
+                changes_since(tx, sources, previous, basis).await?
+            }
+            _ => None,
+        };
         Ok(roots.map(|roots| (revision, roots)))
     }
+}
+
+async fn changes_since(
+    tx: &mut PgConnection,
+    sources: &[Uuid],
+    previous: &ContentEvidence,
+    basis: &[LibraryRevision],
+) -> Result<Option<Vec<String>>, Error> {
+    if previous.basis.len() != basis.len()
+        || previous.basis.iter().zip(basis).any(|(then, now)| {
+            !now.compatible(then)
+                || now.incomplete
+                || now.addresses != then.addresses
+                || now.observations < then.observations
+        })
+    {
+        return Ok(None);
+    }
+    let (ids, revisions): (Vec<_>, Vec<_>) = previous
+        .basis
+        .iter()
+        .map(|row| (row.id, row.observations))
+        .unzip();
+    let changes: Vec<Vec<String>> = sqlx::query_scalar(
+        r#"
+SELECT item.address_roots
+FROM unnest($1::uuid[], $2::bigint[]) AS prior (source_id, revision)
+JOIN catalog_items item ON item.source_id = prior.source_id
+WHERE item.removed_at IS NULL AND item.changed_revision > prior.revision
+LIMIT $3
+"#,
+    )
+    .bind(ids)
+    .bind(revisions)
+    .bind((MAX_SCOPE + 1) as i64)
+    .fetch_all(&mut *tx)
+    .await?;
+    if changes.len() > MAX_SCOPE || changes.iter().any(Vec::is_empty) {
+        return Ok(None);
+    }
+    let mut seeds = changes.into_iter().flatten().collect::<Vec<_>>();
+    seeds.sort_unstable();
+    seeds.dedup();
+    related_roots(tx, sources, &seeds).await
 }
 
 async fn related_roots(

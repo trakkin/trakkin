@@ -131,7 +131,7 @@ impl PreviewService {
             return Err(crate::storage::catalog::Error::Unavailable.into());
         }
         if request.rules.create_entries {
-            let input = self.capture(user_id, request).await?;
+            let input = self.capture(user_id, request, None).await?;
             for (destination, refs) in input.required(request)? {
                 acquired
                     .lookup(

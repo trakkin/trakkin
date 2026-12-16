@@ -233,7 +233,7 @@ WHERE source_id = $1 AND item_key = any($2)
             r#"
 INSERT INTO catalog_items (
     source_id, item_key, parent_key, sort_order, title, item_references,
-    document, tracked, address_roots,
+    document, tracked, address_roots, changed_revision,
     valid_from, version_artifact, version_scan, version_write,
     attributes,
     artwork,
@@ -250,6 +250,7 @@ SELECT
     entry.document,
     entry.tracked,
     entry.address_roots,
+    $3 AS changed_revision,
     CASE WHEN entry.version_changed THEN $3 ELSE 0 END AS valid_from,
     $4 AS version_artifact, $5 AS version_scan, $6 AS version_write,
     entry.attributes,
@@ -290,6 +291,8 @@ ON CONFLICT (source_id, item_key) DO UPDATE SET
     rating = excluded.rating,
     started = excluded.started,
     finished = excluded.finished,
+    changed_revision
+    = greatest(catalog_items.changed_revision, excluded.changed_revision),
     valid_from = greatest(catalog_items.valid_from, excluded.valid_from),
     version_at = CASE
         WHEN excluded.valid_from > catalog_items.valid_from

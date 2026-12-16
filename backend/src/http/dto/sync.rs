@@ -152,9 +152,12 @@ pub(crate) struct ProposedWrite {
 }
 
 #[derive(Debug, Serialize, ToSchema)]
-#[schema(description = "The number of catalog items evaluated.")]
+#[schema(
+    description = "The number of catalog items evaluated and whether planning was restricted to changed groups."
+)]
 pub(crate) struct PlanCoverage {
     pub items: usize,
+    pub incremental: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
@@ -493,6 +496,7 @@ impl From<sync::PlanCoverage> for PlanCoverage {
     fn from(source: sync::PlanCoverage) -> Self {
         Self {
             items: source.items,
+            incremental: source.incremental,
         }
     }
 }

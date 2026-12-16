@@ -108,7 +108,7 @@ impl PreviewService {
         request: &PreviewRequest,
         locks: &Locks,
     ) -> Result<Preview, ApplicationError> {
-        self.capture(user_id, request)
+        self.capture(user_id, request, None)
             .await?
             .plan(request, locks, None)
     }
@@ -117,6 +117,7 @@ impl PreviewService {
         &self,
         user_id: Uuid,
         request: &PreviewRequest,
+        previous: Option<&ContentEvidence>,
     ) -> Result<Inputs, ApplicationError> {
         validate_request(request)?;
         self.capture_scope(
@@ -124,7 +125,7 @@ impl PreviewService {
             request,
             &libraries(request),
             selected(request, Selection::History),
-            Scope::All,
+            previous.map_or(Scope::All, Scope::Since),
         )
         .await
     }
@@ -295,11 +296,12 @@ impl Inputs {
             }
         }
         let Snapshot {
+            scope_revision,
             items,
             profiles,
             basis,
             events,
-            ..
+            precedences: _,
         } = self.snapshot;
         let mut findings = self.findings;
         for library in basis.iter().filter(|row| row.incomplete) {
@@ -337,7 +339,10 @@ impl Inputs {
             findings.merge(pending.findings);
         }
         let mut evidence = ContentEvidence::for_preview(basis, request, self.mapping_revision);
-        evidence.coverage = Some(crate::models::sync::PlanCoverage { items: items.len() });
+        evidence.coverage = Some(crate::models::sync::PlanCoverage {
+            items: items.len(),
+            incremental: scope_revision.is_some(),
+        });
         capture_candidates(&mut evidence, &items, &self.graph, &preview);
         self.graph.checked()?;
         preview.findings.merge(findings);
