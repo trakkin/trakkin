@@ -3,7 +3,7 @@ import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
 
 const code = "console-only-code";
 
-test("first run presents one decision at a time and opens the workspace", async ({ page }) => {
+test("first run presents one decision at a time and leads into optional onboarding", async ({ page }) => {
   let configured = false;
   await mockApi(page, async (route) => {
     const request = route.request();
@@ -56,7 +56,15 @@ test("first run presents one decision at a time and opens the workspace", async 
   await expect(page.getByRole("alert")).toContainText("passwords don't match");
   await page.getByLabel("Confirm password").fill("my test password");
   await submit.click();
-  await expect(page.getByText("No highlights yet")).toBeVisible();
+  const guide = page.getByRole("region", { name: "Get started" });
+  await expect(guide).toBeVisible();
+  await expect(page.getByText("No highlights yet")).toHaveCount(0);
+  await guide.getByText("About shared sources").click();
+  await expect(guide.getByRole("link", { name: "Mapping sources" })).toHaveAttribute("href", "/mappings/sources");
+  await guide.getByRole("button", { name: "Not now" }).click();
+  await page.reload();
+  await page.getByRole("button", { name: "Resume setup" }).click();
+  await expect(guide.getByRole("link", { name: "New connection" })).toBeVisible();
   expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(code);
 });
 
@@ -97,15 +105,16 @@ test("shared access needs confirmation and has no account or sign-out controls",
   expect(shared).toBe(false);
   await skip.click();
   await dialog.getByRole("button", { name: "Disable sign-in" }).click();
-  await expect(page.getByText("No highlights yet")).toBeVisible();
+  const guide = page.getByRole("region", { name: "Get started" });
+  await expect(guide.getByRole("tab", { name: "Provider" })).toBeVisible();
   await page.reload();
-  await expect(page.getByText("No highlights yet")).toBeVisible();
+  await expect(guide).toBeVisible();
   await expect(page.getByRole("button", { name: "Account", exact: true })).toHaveCount(0);
   await page.goto("/admin/configuration");
   await expect(page.getByText(/administrator access/)).toBeVisible();
 });
 
-test("people without administrator access can't open administration", async ({ page }) => {
+test("people without administrator access aren't asked to install providers", async ({ page }) => {
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/v1/auth/session")
@@ -117,9 +126,14 @@ test("people without administrator access can't open administration", async ({ p
         password: true,
         oidc: false,
       });
+    if (path === "/api/v1/providers") return json(route, []);
+    expect(path).not.toBe("/api/v1/provider-sources");
     return fallback(route);
   });
   await page.goto("/activity");
+  const guide = page.getByRole("region", { name: "Get started" });
+  await expect(guide).toContainText("Ask your administrator");
+  await expect(guide.getByRole("link")).toHaveCount(0);
   await page.getByRole("button", { name: "Account", exact: true }).click();
   await expect(page.getByRole("menuitem", { name: "Sign-in methods" })).toHaveCount(0);
   for (const path of ["/admin", "/admin/configuration", "/admin/users", "/admin/logs", "/admin/audit"]) {

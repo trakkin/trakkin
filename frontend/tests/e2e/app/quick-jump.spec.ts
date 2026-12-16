@@ -54,3 +54,42 @@ test("quick jump searches the active workspace and opens a specific item", async
   await page.getByRole("option", { name: /Northstar/ }).click();
   await expect(page.getByRole("region", { name: "Catalog details for Northstar" })).toBeVisible();
 });
+
+test("onboarding lets you preview any step without changing actual progress", async ({ page }) => {
+  await mockApi(page, (route) =>
+    new URL(route.request().url()).pathname === "/api/v1/connections" ? json(route, []) : fallback(route),
+  );
+  await page.goto("/activity");
+  const guide = page.getByRole("region", { name: "Get started" });
+  const account = guide.getByRole("tab", { name: "Account" });
+  await expect(account).toHaveAttribute("aria-selected", "true");
+  await expect(guide.getByRole("link", { name: "New connection" })).toHaveAttribute(
+    "href",
+    "/integrations/connections?create=1",
+  );
+  await guide.getByRole("tab", { name: "Source" }).click();
+  await expect(guide.getByRole("link", { name: "Add source" })).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(guide.getByRole("link", { name: "Browse providers" })).toHaveAttribute(
+    "href",
+    "/integrations/providers",
+  );
+  await guide.getByRole("tab", { name: "Libraries" }).click();
+  await expect(guide.getByRole("link", { name: "Manage connections" })).toHaveAttribute(
+    "href",
+    "/integrations/connections",
+  );
+  await expect(guide.getByText("2 of 4 complete")).toBeVisible();
+  await expect(account).toHaveAttribute("aria-current", "step");
+});
+
+test("a fresh workspace points to provider setup", async ({ page }) => {
+  await mockApi(page, async (route) => {
+    if (["/api/v1/connections", "/api/v1/providers"].includes(new URL(route.request().url()).pathname))
+      return json(route, []);
+    return fallback(route);
+  });
+  await page.goto("/activity");
+  await page.getByRole("region", { name: "Get started" }).getByRole("link", { name: "Add source" }).click();
+  await expect(page).toHaveURL(/\/integrations\/sources\?add=1$/);
+});

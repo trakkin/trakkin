@@ -7,6 +7,7 @@ import { countLabel } from "$/lib/presentation/format";
 import { dateBounds } from "$/lib/utils/date-range";
 import ActivityDetails from "$/routes/activity/ActivityDetails.svelte";
 import ActivityRow from "$/routes/activity/ActivityRow.svelte";
+import GettingStarted from "$/routes/activity/GettingStarted.svelte";
 import { Activity, CalendarDays, ChevronDown, SearchX } from "@lucide/svelte";
 import {
   Button,
@@ -120,26 +121,29 @@ $effect(() => {
           retry={() => revision++}
         />
       {:else}
-        <EmptyState
-          icon={overview ? Activity : SearchX}
-          description={range
-            ? "Try a different date range or clear the dates."
-            : overview
-              ? "Scan a library or run a sync policy to see what changed."
-              : "Try another filter or view the full timeline."}
-          title={!overview ? "No matching activity" : filter === "all" ? "No activity yet" : "No highlights yet"}
-        >
-          {#snippet actions()}
-            {#if range}<Button
-                size="sm"
-                onclick={() => (range = undefined)}>Clear dates</Button
-              >
-            {:else if filter !== "all"}<Button
-                size="sm"
-                onclick={() => (filter = "all")}>View all activity</Button
-              >{/if}
-          {/snippet}
-        </EmptyState>
+        {#snippet empty()}
+          <EmptyState
+            icon={overview ? Activity : SearchX}
+            description={range
+              ? "Try a different date range or clear the dates."
+              : overview
+                ? "Scan a library or run a sync policy to see what changed."
+                : "Try another filter or view the full timeline."}
+            title={!overview ? "No matching activity" : filter === "all" ? "No activity yet" : "No highlights yet"}
+          >
+            {#snippet actions()}
+              {#if range}<Button
+                  size="sm"
+                  onclick={() => (range = undefined)}>Clear dates</Button
+                >
+              {:else if filter !== "all"}<Button
+                  size="sm"
+                  onclick={() => (filter = "all")}>View all activity</Button
+                >{/if}
+            {/snippet}
+          </EmptyState>
+        {/snippet}
+        {#if overview}<GettingStarted {empty} />{:else}{@render empty()}{/if}
       {/if}
     {/each}
     {#if groups.length}<ResultsFooter
