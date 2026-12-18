@@ -1,5 +1,6 @@
 #![cfg(feature = "embedded-database")]
 
+mod catalog_scale;
 mod checkpoints;
 mod episodes;
 #[path = "../support/mappings.rs"]

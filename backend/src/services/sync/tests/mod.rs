@@ -7,3 +7,4 @@ mod matching;
 mod policies;
 mod progress;
 mod repeats;
+mod scale;
