@@ -1,4 +1,12 @@
-use std::{path::PathBuf, process::Stdio, sync::Arc};
+use std::{
+    path::PathBuf,
+    process::Stdio,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Instant,
+};
 
 use anyhow::{Context, Result, ensure};
 use axum::{
@@ -22,6 +30,8 @@ pub struct GitService {
     root: PathBuf,
     pub pause: watch::Sender<bool>,
     pub requested: Arc<Notify>,
+    pub response_bytes: Arc<AtomicU64>,
+    pub git_micros: Arc<AtomicU64>,
 }
 
 impl GitService {
@@ -30,6 +40,8 @@ impl GitService {
             root,
             pause: watch::channel(false).0,
             requested: Arc::default(),
+            response_bytes: Arc::default(),
+            git_micros: Arc::default(),
         }
     }
 
@@ -89,16 +101,24 @@ async fn git_http(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    serve_git(command, body).await.map_err(|error| {
+    let started = Instant::now();
+    let (response, size) = serve_git(command, body).await.map_err(|error| {
         eprintln!("Git service failed: {error:#}");
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             "Git service failed".into(),
         )
-    })
+    })?;
+    service
+        .response_bytes
+        .fetch_add(size as u64, Ordering::Relaxed);
+    service
+        .git_micros
+        .fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
+    Ok(response)
 }
 
-async fn serve_git(mut command: Command, body: Bytes) -> Result<Response> {
+async fn serve_git(mut command: Command, body: Bytes) -> Result<(Response, usize)> {
     let mut child = command.spawn()?;
     let mut input = child.stdin.take().context("Missing Git stdin")?;
     let send = async move { input.write_all(&body).await };
@@ -114,6 +134,7 @@ async fn serve_git(mut command: Command, body: Bytes) -> Result<Response> {
         .position(|part| part == b"\r\n\r\n")
         .context("Missing Git response headers")?;
     let headers = bytes.split_to(boundary + 4);
+    let size = bytes.len();
     let mut response = Response::new(Body::from(bytes));
     for line in std::str::from_utf8(&headers[..boundary])?.split("\r\n") {
         let (name, value) = line
@@ -132,5 +153,5 @@ async fn serve_git(mut command: Command, body: Bytes) -> Result<Response> {
             );
         }
     }
-    Ok(response)
+    Ok((response, size))
 }

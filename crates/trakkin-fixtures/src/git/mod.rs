@@ -65,7 +65,12 @@ impl GitServer {
     }
 
     pub async fn commit(&self, accepted: &str) -> String {
-        let records = parse(accepted).unwrap().into_records();
+        self.commit_records(parse(accepted).unwrap().into_records())
+            .await
+    }
+
+    pub async fn commit_records(&self, records: impl IntoIterator<Item = Record>) -> String {
+        let records = records.into_iter().collect::<Vec<_>>();
         let namespaces = std::iter::once("fixture".to_owned())
             .chain(records.iter().flat_map(|record| {
                 record

@@ -44,8 +44,8 @@ name = "library_preview"
 path = "tests/services/library_preview.rs"
 
 [[test]]
-name = "mapping_sources"
-path = "tests/storage/mapping_sources.rs"
+name = "mapping_scale"
+path = "tests/storage/mapping_scale.rs"
 
 [[test]]
 name = "provider_oci_installation"
