@@ -3,6 +3,7 @@
     "recommendations": [
       "bradlc.vscode-tailwindcss",
       "bufbuild.vscode-buf",
+      "github.vscode-github-actions",
       "hverlin.mise-vscode",
       "oxc.oxc-vscode",
       "redhat.vscode-yaml",

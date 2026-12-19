@@ -19,6 +19,8 @@ CARGO_TARGET_DIR = "{{config_root}}/target"
 "aqua:bufbuild/buf" = "1.72.0"
 "aqua:cargo-bins/cargo-binstall" = "1.24.0"
 "aqua:evilmartians/lefthook" = "2.2.2"
+"aqua:jdx/jactionlint" = "2.5.0"
+"aqua:koalaman/shellcheck" = "0.11.0"
 "aqua:oras-project/oras" = "1.3.6"
 "aqua:pnpm/pnpm" = "12.8.1"
 "aqua:quarylabs/sqruff" = "0.38.0"
@@ -28,6 +30,7 @@ CARGO_TARGET_DIR = "{{config_root}}/target"
 "core:rust" = { version = "1.97.1", components = "rust-analyzer,rust-src,rustfmt,clippy", targets = "aarch64-unknown-linux-musl,x86_64-unknown-linux-musl" }
 "github:skyf0l/sqlx-sqruff" = "1.0.0"
 "npm:@devcontainers/cli" = "0.89.0"
+"npm:actions-up" = "1.21.0"
 "npm:oxfmt" = "0.75.0"
 "npm:oxlint" = "1.90.0"
 "npm:oxlint-tsgolint" = "7.0.2005"
@@ -38,7 +41,7 @@ run = { task = "//backend:build" }
 
 [tasks.check]
 description = "Run all project checks"
-depends = [":check:config", "//backend:check", "//crates:check", "//docs:check", "//frontend:check"]
+run = [{ task = ":check:core" }, { task = "//docs:check" }]
 
 [tasks."check:api"]
 description = "Verify the generated client and policy against Rust"
@@ -48,9 +51,16 @@ run = { task = "//frontend:check:api" }
 description = "Check configuration formatting"
 run = { task = ":format:config", args = ["--check"] }
 
+[tasks."check:core"]
+depends = [":check:config", ":check:workflows", "//backend:check", "//crates:check", "//frontend:check"]
+
 [tasks."check:format"]
 description = "Check formatting across all projects"
 depends = [":check:config", "//...:check:format"]
+
+[tasks."check:workflows"]
+description = "Check GitHub Actions workflows"
+run = "jactionlint --profile correctness"
 
 [tasks.clean]
 description = "Remove build output and generated files"
@@ -124,13 +134,19 @@ run = { task = "//frontend:generate:api" }
 description = "Install dependencies, browsers and Git hooks"
 depends = [":setup:hooks", "//...:setup"]
 
+[tasks."setup:core"]
+depends = [":setup:hooks", "//backend:setup", "//crates:setup", "//frontend:setup:deps"]
+
 [tasks."setup:hooks"]
 description = "Install Git hooks"
 run = "lefthook install"
 
 [tasks.test]
 description = "Run the full test suite"
-run = [{ task = "//backend:test" }, { task = "//crates:test" }, { task = "//docs:test" }, { task = "//frontend:test" }]
+run = [{ task = ":test:core" }, { task = "//docs:test" }, { task = "//frontend:test:browser" }]
+
+[tasks."test:core"]
+run = [{ task = "//backend:test" }, { task = "//crates:test" }, { task = "//frontend:test:unit" }]
 
 [tasks.update]
 description = "Update project tools and dependencies"
@@ -138,6 +154,7 @@ run = [
   { task = ":update:tools" },
   { tasks = [
     ":update:devcontainer",
+    ":update:workflows",
     "//backend:update",
     "//crates:update",
     "//docs:update",
@@ -152,3 +169,7 @@ run = "devcontainer upgrade --workspace-folder ."
 [tasks."update:tools"]
 description = "Update mise-managed tools"
 run = "mise upgrade --bump"
+
+[tasks."update:workflows"]
+description = "Update and SHA-pin GitHub Actions dependencies"
+run = "actions-up --yes"
