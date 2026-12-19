@@ -76,7 +76,7 @@
     "version": "0.2.0",
   },
   "settings": {
-    "[css][html][javascript][json][jsonc][markdown][svelte][tailwindcss][toml][typescript][yaml]": {
+    "[css][html][javascript][javascriptreact][json][jsonc][markdown][mdx][svelte][tailwindcss][toml][typescript][typescriptreact][yaml]": {
       "editor.defaultFormatter": "oxc.oxc-vscode",
     },
     "[proto]": {

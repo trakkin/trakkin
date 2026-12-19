@@ -1,7 +1,7 @@
 monorepo_root = true
 
 [monorepo]
-config_roots = ["backend", "crates", "frontend"]
+config_roots = ["backend", "crates", "docs", "frontend"]
 lockfile = true
 
 [bootstrap.mise_shell_activate]
@@ -38,7 +38,7 @@ run = { task = "//backend:build" }
 
 [tasks.check]
 description = "Run all project checks"
-depends = [":check:config", "//backend:check", "//crates:check", "//frontend:check"]
+depends = [":check:config", "//backend:check", "//crates:check", "//docs:check", "//frontend:check"]
 
 [tasks."check:api"]
 description = "Verify the generated client and policy against Rust"
@@ -96,13 +96,14 @@ depends = ["//backend:dev", "//frontend:dev"]
 
 [tasks.fix]
 description = "Apply lint fixes across the project"
-run = [{ task = "//backend:fix" }, { task = "//crates:fix" }, { task = "//frontend:fix" }]
+run = [{ task = "//backend:fix" }, { task = "//crates:fix" }, { task = "//docs:fix" }, { task = "//frontend:fix" }]
 
 [tasks.format]
 description = "Format the project"
 run = [
   { task = "//backend:format" },
   { task = "//crates:format" },
+  { task = "//docs:format" },
   { task = "//frontend:format" },
   { task = ":format:config" },
 ]
@@ -139,6 +140,7 @@ run = [
     ":update:devcontainer",
     "//backend:update",
     "//crates:update",
+    "//docs:update",
     "//frontend:update",
   ] },
 ]

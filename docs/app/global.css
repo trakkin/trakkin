@@ -1,0 +1,65 @@
+@import "tailwindcss";
+@import "fumadocs-ui/css/neutral.css";
+@import "fumadocs-ui/css/preset.css";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+@import "@trakkin/tokens";
+
+@theme {
+  --font-sans: var(--tk-sans);
+  --font-mono: var(--tk-mono);
+  --color-fd-primary: color-mix(in srgb, var(--accent) 36%, var(--accent-contrast));
+  --color-fd-ring: var(--color-fd-primary);
+}
+
+.light {
+  color-scheme: light;
+  --color-fd-background: color-mix(in srgb, var(--text-primary) 50%, white);
+  --color-fd-foreground: var(--surface-workspace);
+  --color-fd-card: var(--text-primary);
+  --color-fd-muted-foreground: var(--text-disabled);
+  --color-fd-secondary: var(--text-primary);
+  --color-fd-border: color-mix(in srgb, var(--surface-workspace) 12%, transparent);
+  --color-fd-accent: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.dark {
+  color-scheme: dark;
+  --color-fd-background: var(--surface-workspace);
+  --color-fd-foreground: var(--text-primary);
+  --color-fd-card: var(--surface-panel);
+  --color-fd-popover: var(--surface-overlay);
+  --color-fd-card-foreground: var(--color-fd-foreground);
+  --color-fd-popover-foreground: var(--color-fd-foreground);
+  --color-fd-border: var(--border-subtle);
+  --color-fd-primary: var(--accent);
+  --color-fd-primary-foreground: var(--accent-contrast);
+  --color-fd-secondary-foreground: var(--text-secondary);
+  --color-fd-accent: var(--surface-selected);
+  --color-fd-accent-foreground: var(--color-fd-foreground);
+  --color-fd-ring: var(--focus-ring);
+  --color-fd-info: var(--info);
+  --color-fd-warning: var(--warning);
+  --color-fd-error: var(--danger);
+  --color-fd-success: var(--success);
+}
+
+.dark,
+.dark #nd-sidebar {
+  --color-fd-muted: var(--surface-panel);
+  --color-fd-muted-foreground: var(--text-muted);
+  --color-fd-secondary: var(--surface-raised);
+}
+
+.dark body {
+  background: var(--workspace-background);
+}
+
+.dark #nd-sidebar {
+  background: var(--canvas-background);
+}
+
+::selection {
+  color: var(--accent-contrast);
+  background: var(--accent);
+}

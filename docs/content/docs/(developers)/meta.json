@@ -1,0 +1,6 @@
+{
+  "title": "Developer Guide",
+  "icon": "CodeXml",
+  "root": true,
+  "pages": ["architecture", "providers", "mappings"]
+}

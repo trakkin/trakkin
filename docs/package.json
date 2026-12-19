@@ -1,0 +1,37 @@
+{
+  "name": "@trakkin/docs",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Docs for Trakkin",
+  "license": "Apache-2.0",
+  "author": "Elias Benbourenane",
+  "repository": "https://github.com/trakkin/trakkin",
+  "type": "module",
+  "scripts": {
+    "build": "next build",
+    "dev": "next dev"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist": "5.3.0",
+    "@fontsource-variable/geist-mono": "5.3.0",
+    "@trakkin/brand": "github:trakkin/trakkin-design#b5b339f843b370b6cfd0e6ef66c370902e030f63&path:/packages/brand",
+    "@trakkin/tokens": "github:trakkin/trakkin-design#b5b339f843b370b6cfd0e6ef66c370902e030f63&path:/packages/tokens",
+    "fumadocs-core": "16.20.5",
+    "fumadocs-mdx": "16.1.2",
+    "fumadocs-ui": "npm:@fumadocs/base-ui@16.20.5",
+    "lucide-react": "1.91.0",
+    "next": "16.5.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/mdx": "2.0.14",
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "postcss": "8.5.35",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3"
+  }
+}

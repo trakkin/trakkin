@@ -16,3 +16,5 @@ frontend/build/
 frontend/playwright-report/
 frontend/test-results/
 **/.trakkin/
+docs/**
+!docs/mise.toml

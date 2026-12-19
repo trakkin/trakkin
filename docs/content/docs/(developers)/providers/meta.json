@@ -1,0 +1,12 @@
+{
+  "title": "Providers",
+  "pages": [
+    "getting-started",
+    "implementation",
+    "testing",
+    "distribution",
+    "reference/sdk",
+    "reference/protocol",
+    "reference/manifest"
+  ]
+}

@@ -1,0 +1,29 @@
+[env]
+NEXT_TELEMETRY_DISABLED = "1"
+
+[tasks.build]
+run = "pnpm build"
+
+[tasks.check]
+run = [{ task = ":check:format" }, "pnpm exec next typegen", "oxlint .", "pnpm exec tsc --noEmit"]
+
+[tasks."check:format"]
+run = "oxfmt --check ."
+
+[tasks.clean]
+run = "rm -rf .next out next-env.d.ts tsconfig.tsbuildinfo"
+
+[tasks.dev]
+run = "pnpm dev"
+
+[tasks.fix]
+run = "oxlint --fix ."
+
+[tasks.format]
+run = "oxfmt ."
+
+[tasks.setup]
+run = "pnpm install --frozen-lockfile"
+
+[tasks.update]
+run = "pnpm update --latest"

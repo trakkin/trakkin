@@ -1,0 +1,10 @@
+{
+  "title": "Help & Community",
+  "pages": [
+    "troubleshooting",
+    "contributing-mappings",
+    "community",
+    "contact",
+    "external:[Contributing to Trakkin](https://github.com/trakkin/trakkin/blob/main/CONTRIBUTING.md)"
+  ]
+}

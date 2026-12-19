@@ -24,8 +24,11 @@
       ]
     }
   },
-  "forwardPorts": [5000, 5173, 8725, 8888],
+  "forwardPorts": [3000, 5000, 5173, 8725, 8888],
   "portsAttributes": {
+    "3000": {
+      "label": "Docs"
+    },
     "5000": {
       "label": "Registry"
     },

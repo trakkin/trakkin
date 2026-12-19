@@ -19,7 +19,7 @@ COPY --from=ghcr.io/jdx/mise:2026.12.6@sha256:69dd5e24afd791466468353c293028f47e
 WORKDIR /app
 
 COPY .config/mise.toml .config/mise.lock .config/
-COPY --parents backend/mise.toml crates/mise.toml frontend/mise.toml ./
+COPY --parents backend/mise.toml crates/mise.toml docs/mise.toml frontend/mise.toml ./
 
 RUN --mount=type=cache,target=/mise/cache \
     mise install core:rust core:node aqua:pnpm/pnpm
