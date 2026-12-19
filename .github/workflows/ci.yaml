@@ -47,8 +47,12 @@ jobs:
       - run: mise run test:core
 
   browser:
-    name: Browser tests
+    name: Browser tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     env:
       MISE_AUTO_INSTALL: "0"
     steps:
@@ -70,4 +74,4 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
       - run: mise run //frontend:setup --with-deps --only-shell
-      - run: mise run //frontend:test:browser
+      - run: mise run //frontend:test:browser --shard=${{ matrix.shard }}/${{ strategy.job-total }}
