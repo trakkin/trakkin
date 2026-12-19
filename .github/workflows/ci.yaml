@@ -31,9 +31,11 @@ jobs:
             backend -> ../target
             crates -> ../target
           cache-bin: false
-      - id: pnpm
+      - &pnpm-store
+        id: pnpm
         run: echo "store=$(pnpm --dir frontend store path)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - &pnpm-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.pnpm.outputs.store }}
           key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('frontend/pnpm-lock.yaml') }}
@@ -43,3 +45,29 @@ jobs:
       - run: mise exec -- cargo package --manifest-path crates/Cargo.toml --locked --list --workspace > /dev/null
       - run: mise run check:core
       - run: mise run test:core
+
+  browser:
+    name: Browser tests
+    runs-on: ubuntu-26.04
+    env:
+      MISE_AUTO_INSTALL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        with:
+          cache: true
+          install: true
+          install_args: core:node aqua:pnpm/pnpm
+          version: "2026.12.6"
+      - *pnpm-store
+      - *pnpm-cache
+      - id: playwright
+        run: jq -er '"version=" + .devDependencies["@playwright/test"]' frontend/package.json >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - run: mise run //frontend:setup --with-deps --only-shell
+      - run: mise run //frontend:test:browser
