@@ -1,10 +1,12 @@
 export const siteName = "Trakkin";
 export const repository = "https://github.com/trakkin/trakkin";
+export const developmentVersion = "main";
 export const apiContentDir = "(developers)/api";
+export const docsHome = `/${developmentVersion}`;
 
 export function githubFileUrl(path: string) {
-  const file = path.split("/").map(encodeURIComponent);
-  return `${repository}/blob/main/docs/content/docs/${file.join("/")}`;
+  const [ref, ...file] = path.split("/").map(encodeURIComponent);
+  return `${repository}/blob/${ref}/docs/content/docs/${file.join("/")}`;
 }
 
 export function markdownPath(path: string) {

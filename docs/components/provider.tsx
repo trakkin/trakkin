@@ -13,6 +13,7 @@ import {
   type SharedProps,
 } from "fumadocs-ui/components/dialog/search";
 import { RootProvider } from "fumadocs-ui/provider/next";
+import { useParams } from "next/navigation";
 import type { ReactNode } from "react";
 
 export function Provider({ children }: { children: ReactNode }) {
@@ -24,7 +25,11 @@ export function Provider({ children }: { children: ReactNode }) {
 }
 
 function StaticSearch(props: SharedProps) {
-  const search = useStaticSearch({ from: "/search.json" });
+  const { slug } = useParams<{ slug?: string[] }>();
+  const search = useStaticSearch({
+    from: "/search.json",
+    tag: slug?.[0],
+  });
 
   return (
     <SearchDialog {...search} {...props}>

@@ -11,7 +11,7 @@ run = [{ task = ":check:format" }, "pnpm exec next typegen", "oxlint .", "pnpm e
 run = "oxfmt --check ."
 
 [tasks.clean]
-run = "rm -rf .next out public/openapi.json next-env.d.ts tsconfig.tsbuildinfo"
+run = "rm -rf .next .releases .cache/openapi out public/openapi next-env.d.ts tsconfig.tsbuildinfo"
 
 [tasks.dev]
 run = "pnpm dev"
@@ -24,6 +24,9 @@ run = "oxfmt ."
 
 [tasks.setup]
 run = "pnpm install --frozen-lockfile"
+
+[tasks.test]
+run = "pnpm test"
 
 [tasks.update]
 run = "pnpm update --latest"

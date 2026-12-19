@@ -1,8 +1,16 @@
+import { readdirSync } from "node:fs";
+import { basename } from "node:path";
 import type { MetaData, StaticSource } from "fumadocs-core/source";
 import { createOpenAPI, type OpenAPIPageData } from "fumadocs-openapi/server";
 import { apiContentDir } from "./site";
 
-const openapi = createOpenAPI({ input: ["public/openapi.json"] });
+const input = Object.fromEntries(
+  readdirSync("public/openapi")
+    .filter((file) => file.endsWith(".json"))
+    .map((file) => [basename(file, ".json"), `public/openapi/${file}`]),
+);
+
+const openapi = createOpenAPI({ input });
 const schemas = await openapi.getSchemas();
 
 for (const { bundled } of Object.values(schemas)) {
@@ -18,7 +26,7 @@ for (const { bundled } of Object.values(schemas)) {
 
 export const api = await openapi.staticSource({
   per: "tag",
-  name: ({ tag }) => `${apiContentDir}/${tag?.name ?? "unknown"}`,
+  name: ({ schemaId, tag }) => `${schemaId}/${apiContentDir}/${tag?.name ?? "unknown"}`,
 });
 
 interface OverviewData {
@@ -29,9 +37,9 @@ interface OverviewData {
 }
 
 export const overview: StaticSource<{ pageData: OverviewData; metaData: MetaData }> = {
-  files: Object.values(schemas).map(({ bundled }) => ({
+  files: Object.entries(schemas).map(([version, { bundled }]) => ({
     type: "page",
-    path: `${apiContentDir}/index.mdx`,
+    path: `${version}/${apiContentDir}/index.mdx`,
     data: {
       title: "Overview",
       description: bundled.info?.description || undefined,

@@ -4,7 +4,7 @@ import { MarkdownCopyButton, ViewOptionsPopover } from "fumadocs-ui/layouts/docs
 import { githubFileUrl, markdownPath } from "@/lib/site";
 
 export function PageActions({ url, path }: { url: string; path?: string }) {
-  const markdownUrl = markdownPath(`${url === "/" ? "/index" : url}.md`);
+  const markdownUrl = markdownPath(`${url}.md`);
   const pageUrl = typeof window === "undefined" ? undefined : `${window.location.origin}${url}/`;
 
   return (

@@ -130,7 +130,7 @@ run = "lefthook install"
 
 [tasks.test]
 description = "Run the full test suite"
-run = [{ task = "//backend:test" }, { task = "//crates:test" }, { task = "//frontend:test" }]
+run = [{ task = "//backend:test" }, { task = "//crates:test" }, { task = "//docs:test" }, { task = "//frontend:test" }]
 
 [tasks.update]
 description = "Update project tools and dependencies"

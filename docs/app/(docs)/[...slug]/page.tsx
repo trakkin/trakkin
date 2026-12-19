@@ -4,10 +4,9 @@ import defaultComponents, { createRelativeLink } from "fumadocs-ui/mdx";
 import { notFound } from "next/navigation";
 import { OpenAPIPage } from "@/components/api-page";
 import { PageActions } from "@/components/page-actions";
-import { siteName } from "@/lib/site";
 import { apiGroups, source } from "@/lib/source";
 
-type Props = PageProps<"/[[...slug]]">;
+type Props = PageProps<"/[...slug]">;
 
 async function getPage({ params }: Props) {
   return source.getPage((await params).slug) ?? notFound();
@@ -18,13 +17,13 @@ export function generateStaticParams() {
 }
 
 export async function generateMetadata(props: Props) {
-  const { data } = await getPage(props);
-  return { title: `${data.title} \u00b7 ${siteName}`, description: data.description };
+  const { data, slugs } = await getPage(props);
+  return { title: `${data.title} \u00b7 ${slugs[0]}`, description: data.description };
 }
 
 export default async function Page(props: Props) {
   const page = await getPage(props);
-  const mdx = page.type === "docs" ? await page.data.load() : undefined;
+  const mdx = page.type === "current" || page.type === "releases" ? await page.data.load() : undefined;
   const toc = page.type === "api" ? page.data.toc : mdx?.toc;
 
   return (
@@ -38,7 +37,7 @@ export default async function Page(props: Props) {
             {apiGroups(page.url).map(({ title, url }) => (
               <Card key={url} title={title} href={url} />
             ))}
-            <Card title="OpenAPI specification" href="/openapi.json" external />
+            <Card title="OpenAPI specification" href={`/openapi/${page.slugs[0]}.json`} external />
           </Cards>
         )}
         {page.type === "api" && <OpenAPIPage {...page.data.getOpenAPIPageProps()} />}
