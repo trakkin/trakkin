@@ -25,5 +25,6 @@ frontend/test-results/
 docs/.next/
 docs/next-env.d.ts
 docs/out/
+docs/public/openapi.json
 
 .trakkin/

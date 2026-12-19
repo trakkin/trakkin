@@ -8,8 +8,8 @@
   "repository": "https://github.com/trakkin/trakkin",
   "type": "module",
   "scripts": {
-    "build": "next build",
-    "dev": "next dev"
+    "build": "node scripts/openapi.ts && next build",
+    "dev": "node scripts/openapi.ts && next dev"
   },
   "dependencies": {
     "@fontsource-variable/geist": "5.3.0",
@@ -18,6 +18,7 @@
     "@trakkin/tokens": "github:trakkin/trakkin-design#b5b339f843b370b6cfd0e6ef66c370902e030f63&path:/packages/tokens",
     "fumadocs-core": "16.20.5",
     "fumadocs-mdx": "16.1.2",
+    "fumadocs-openapi": "12.6.14",
     "fumadocs-ui": "npm:@fumadocs/base-ui@16.20.5",
     "lucide-react": "1.91.0",
     "next": "16.5.1",

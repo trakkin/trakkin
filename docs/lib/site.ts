@@ -1,5 +1,6 @@
 export const siteName = "Trakkin";
 export const repository = "https://github.com/trakkin/trakkin";
+export const apiContentDir = "(developers)/api";
 
 export function githubFileUrl(path: string) {
   const file = path.split("/").map(encodeURIComponent);

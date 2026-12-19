@@ -1,0 +1,16 @@
+{
+  "title": "API Reference",
+  "pages": [
+    "authentication",
+    "providers",
+    "connections",
+    "catalog",
+    "mappings",
+    "synchronization",
+    "activity",
+    "operations",
+    "notifications",
+    "logs",
+    "..."
+  ]
+}
