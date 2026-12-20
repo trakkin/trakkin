@@ -182,7 +182,7 @@ test("configures a route first and limits data and resolvers to that route's cap
   await expect(expression).toBeFocused();
   await expect(expression).toHaveAccessibleDescription("No matching date.");
   await expression.fill("5 7 * * 3,5");
-  await expect(expression).toHaveAccessibleDescription("Cron schedule");
+  await expect(expression).toHaveAccessibleDescription("At 07:05, on Wednesday and Friday.");
   await expect(expression).not.toHaveAttribute("aria-invalid", "true");
   await fields.getByRole("button", { name: "Minute", exact: true }).click();
   const picker = page.getByRole("dialog", { name: "Minute", exact: true });
@@ -194,7 +194,7 @@ test("configures a route first and limits data and resolvers to that route's cap
   await minute.fill("20");
   await minute.press("Enter");
   await expect(expression).toHaveValue("20 7 * * 3,5");
-  await expect(runSettings.getByText("Cron schedule")).toBeVisible();
+  await expect(runSettings.getByText("At 07:20, on Wednesday and Friday.")).toBeVisible();
   const progress = page.getByRole("group", { name: "Progress", exact: true });
   const progressToggle = progress.getByRole("checkbox", { name: "Sync progress", exact: true });
   await expect(progressToggle).toBeChecked();

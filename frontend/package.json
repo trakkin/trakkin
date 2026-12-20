@@ -28,7 +28,7 @@
     "@trakkin/svelte": "github:trakkin/trakkin-design#b5b339f843b370b6cfd0e6ef66c370902e030f63&path:/packages/svelte",
     "@trakkin/tokens": "github:trakkin/trakkin-design#b5b339f843b370b6cfd0e6ef66c370902e030f63&path:/packages/tokens",
     "bits-ui": "2.19.3",
-    "croner": "11.0.1",
+    "croner": "11.1.0",
     "svelte-dnd-action": "0.9.80"
   },
   "devDependencies": {

@@ -23,6 +23,7 @@ test("changing a picker field preserves the other cron tokens", () => {
 
 test("previews a five-field expression in UTC", () => {
   const preview = cronPreview("5 4 * * *", now);
+  assert.equal(preview?.description, "At 04:05.");
   assert.equal(preview?.next?.toISOString(), "2026-12-07T04:05:00.000Z");
   assert.equal(cronPreview("0 4 15 * MON", now)?.next?.toISOString(), "2026-12-07T04:00:00.000Z");
   assert.equal(cronPreview("60 * * * *", now), undefined);

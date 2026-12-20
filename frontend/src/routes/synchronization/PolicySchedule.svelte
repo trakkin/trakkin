@@ -84,7 +84,7 @@ function updateField(index: number, value: string) {
           id={`${id}-summary`}
           class="text-heading font-semibold text-text-primary"
         >
-          {expression ? "Cron schedule" : "No timer"}
+          {expression ? (preview?.description ?? "Cron schedule") : "No timer"}
         </p>
         {#if nextRun}
           <p class="text-meta text-text-muted">

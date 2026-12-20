@@ -25,7 +25,7 @@ export function cronPreview(expression: string, now = new Date()) {
   if (!cronParts(expression) || expression.length > 256) return;
   try {
     const cron = new Cron(expression.trim(), { mode: "5-part", timezone: "UTC", domAndDow: false });
-    return { next: cron.nextRun(now) };
+    return { description: cron.describe(), next: cron.nextRun(now) };
   } catch {
     return;
   }
