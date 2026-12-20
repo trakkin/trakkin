@@ -3,7 +3,7 @@ import { llms, loader } from "fumadocs-core/source";
 import { lucideIconsPlugin } from "fumadocs-core/source/plugins/lucide-icons";
 import { defineDocs } from "fumadocs-mdx/macro";
 import { api, operationText, overview } from "./openapi";
-import { developmentVersion, markdownPath } from "./site";
+import { basePath, developmentVersion, markdownPath } from "./site";
 
 const current = defineDocs({ dir: "content/docs" });
 const releases = defineDocs({ dir: ".releases" });
@@ -29,14 +29,14 @@ export function apiGroups(url: string) {
 export const docsLlms = llms(source, {
   renderPage: async (page) => {
     const { data, url, slugs } = page;
-    const text = [`# ${data.title} (${url})`, data.description];
+    const text = [`# ${data.title} (${basePath}${url})`, data.description];
     if (page.type === "api" || page.type === "overview") {
-      text.push(`[OpenAPI specification](/openapi/${slugs[0]}.json)`);
+      text.push(`[OpenAPI specification](${basePath}/openapi/${slugs[0]}.json)`);
       if (page.type === "api") text.push(operationText(page.data));
       else
         text.push(
           apiGroups(url)
-            .map((group) => `- [${group.title}](${group.url})`)
+            .map((group) => `- [${group.title}](${basePath}${group.url})`)
             .join("\n"),
         );
     } else {
@@ -44,6 +44,6 @@ export const docsLlms = llms(source, {
     }
     return text.filter(Boolean).join("\n\n");
   },
-  renderUrl: ({ url }) => (/^\/.*\.(md|txt)$/.test(url) ? markdownPath(url) : url),
+  renderUrl: ({ url }) => (/^\/.*\.(md|txt)$/.test(url) ? basePath + markdownPath(url) : url),
   section: (folder) => folder.root === "version" && { collapse: true },
 });

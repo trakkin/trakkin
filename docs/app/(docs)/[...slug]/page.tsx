@@ -4,6 +4,7 @@ import defaultComponents, { createRelativeLink } from "fumadocs-ui/mdx";
 import { notFound } from "next/navigation";
 import { OpenAPIPage } from "@/components/api-page";
 import { PageActions } from "@/components/page-actions";
+import { basePath } from "@/lib/site";
 import { apiGroups, source } from "@/lib/source";
 
 type Props = PageProps<"/[...slug]">;
@@ -37,7 +38,7 @@ export default async function Page(props: Props) {
             {apiGroups(page.url).map(({ title, url }) => (
               <Card key={url} title={title} href={url} />
             ))}
-            <Card title="OpenAPI specification" href={`/openapi/${page.slugs[0]}.json`} external />
+            <Card title="OpenAPI specification" href={`${basePath}/openapi/${page.slugs[0]}.json`} external />
           </Cards>
         )}
         {page.type === "api" && <OpenAPIPage {...page.data.getOpenAPIPageProps()} />}

@@ -2,6 +2,7 @@ export const siteName = "Trakkin";
 export const repository = "https://github.com/trakkin/trakkin";
 export const developmentVersion = "main";
 export const apiContentDir = "(developers)/api";
+export const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 export const docsHome = `/${developmentVersion}`;
 
 export function githubFileUrl(path: string) {
