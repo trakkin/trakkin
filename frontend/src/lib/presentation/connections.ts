@@ -1,6 +1,6 @@
-import type { Connection, ConnectionSource } from "$/lib/api/connections";
-import { sentenceLabel } from "$/lib/presentation/format";
 import type { ChipTone } from "@trakkin/svelte";
+import type { Connection, ConnectionSource } from "#/lib/api/connections.ts";
+import { sentenceLabel } from "#/lib/presentation/format.ts";
 
 export const connectionStatuses = {
   ready: { label: "Connected", tone: "success" },

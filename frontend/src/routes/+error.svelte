@@ -13,7 +13,9 @@ import { Button, EmptyState } from "@trakkin/svelte";
   description={page.status === 404 ? "Check the address or use Quick jump to find a page." : page.error?.message}
 >
   {#snippet actions()}<Button
-      href={resolve("/activity")}
-      size="sm"><ArrowLeft size={14} />Back to activity</Button
-    >{/snippet}
+      href={resolve("activity")}
+      size="sm"
+    >
+      <ArrowLeft size={14} />Back to activity
+    </Button>{/snippet}
 </EmptyState>

@@ -1,11 +1,11 @@
 <script lang="ts">
-import type { Policy, RunDetail } from "$/lib/api/generated/client";
-import type { SourceDirectory } from "$/lib/api/source-directory";
-import { formatInstant, sentenceLabel } from "$/lib/presentation/format";
-import { runTone, triggerLabel } from "$/lib/presentation/synchronization";
-import RunDetails from "$/routes/synchronization/RunDetails.svelte";
 import { CalendarClock } from "@lucide/svelte";
 import { Chip, Dialog, LoadingState } from "@trakkin/svelte";
+import type { Policy, RunDetail } from "#/lib/api/generated/client.ts";
+import type { SourceDirectory } from "#/lib/api/source-directory.ts";
+import { formatInstant, sentenceLabel } from "#/lib/presentation/format.ts";
+import { runTone, triggerLabel } from "#/lib/presentation/synchronization.ts";
+import RunDetails from "#/routes/synchronization/RunDetails.svelte";
 
 type Props = {
   detail?: RunDetail;
@@ -39,15 +39,17 @@ const run = $derived(detail?.run);
           <Chip
             size="inline"
             tone={runTone(run.status)}
-            status>{sentenceLabel(run.status)}</Chip
+            status
           >
-          <span class="inline-flex flex-wrap items-center gap-1.5"
-            ><CalendarClock
+            {sentenceLabel(run.status)}
+          </Chip>
+          <span class="inline-flex flex-wrap items-center gap-1.5">
+            <CalendarClock
               size={13}
               aria-hidden="true"
             />{triggerLabel(run.trigger)} &middot;
-            <time datetime={new Date(run.createdAt).toISOString()}>{formatInstant(run.createdAt)}</time></span
-          >
+            <time datetime={new Date(run.createdAt).toISOString()}>{formatInstant(run.createdAt)}</time>
+          </span>
         {/if}
       {/snippet}
     </Dialog.Header>

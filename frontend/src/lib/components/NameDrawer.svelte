@@ -1,7 +1,7 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
 import { Button, Dialog, Field, Notice, TextInput } from "@trakkin/svelte";
 import { tick, untrack } from "svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
 
 type Props = {
   open: boolean;
@@ -86,9 +86,9 @@ async function save(event: SubmitEvent) {
       disabled={busy}
       {onclose}
     />
-    <Dialog.Description class="sr-only"
-      >{initialName ? `Choose a new name for ${initialName}.` : "Choose a name."}</Dialog.Description
-    >
+    <Dialog.Description class="sr-only">
+      {initialName ? `Choose a new name for ${initialName}.` : "Choose a name."}
+    </Dialog.Description>
     <form
       class="flex min-h-0 flex-1 flex-col"
       onsubmit={save}
@@ -109,14 +109,18 @@ async function save(event: SubmitEvent) {
         <Button
           variant="ghost"
           disabled={busy}
-          onclick={onclose}>Cancel</Button
+          onclick={onclose}
         >
+          Cancel
+        </Button>
         <Button
           type="submit"
           variant="primary"
           loading={busy}
-          disabled={!changed}>{saveLabel}</Button
+          disabled={!changed}
         >
+          {saveLabel}
+        </Button>
       </Dialog.Footer>
     </form>
   </Dialog.Drawer>

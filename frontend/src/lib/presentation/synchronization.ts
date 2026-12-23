@@ -7,9 +7,9 @@ import type {
   ProposedWrite,
   RunStatus,
   RunTrigger,
-} from "$/lib/api/generated/client";
-import { countLabel, formatInstant, sentenceLabel } from "$/lib/presentation/format";
-import { formatProgress } from "$/lib/presentation/progress";
+} from "#/lib/api/generated/client.ts";
+import { countLabel, formatInstant, sentenceLabel } from "#/lib/presentation/format.ts";
+import { formatProgress } from "#/lib/presentation/progress.ts";
 
 export function runTone(status: RunStatus) {
   switch (status) {

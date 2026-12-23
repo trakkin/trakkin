@@ -1,10 +1,10 @@
 <script lang="ts">
-import type { WriteDetail } from "$/lib/api/generated/client";
-import type { SourceDirectoryEntry } from "$/lib/api/source-directory";
-import MappingReferences from "$/lib/components/mappings/MappingReferences.svelte";
-import { formatInstant, sentenceLabel } from "$/lib/presentation/format";
-import { fieldLabel, valueLabel } from "$/lib/presentation/synchronization";
 import { Disclosure } from "@trakkin/svelte";
+import type { WriteDetail } from "#/lib/api/generated/client.ts";
+import type { SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
+import MappingReferences from "#/lib/components/mappings/MappingReferences.svelte";
+import { formatInstant, sentenceLabel } from "#/lib/presentation/format.ts";
+import { fieldLabel, valueLabel } from "#/lib/presentation/synchronization.ts";
 
 type Props = { write: WriteDetail; libraries: Map<string, SourceDirectoryEntry> };
 let { write, libraries }: Props = $props();
@@ -18,7 +18,7 @@ const document = $derived(write.document);
 >
   <div class="mt-2.5 space-y-2 rounded-control bg-white/3 p-3">
     {#each document.contributors as contributor}
-      {@const library = libraries.get(contributor.source)}
+      {const library = $derived(libraries.get(contributor.source))}
       <div class="space-y-1 border-b border-border-subtle pb-2">
         <p class="font-medium text-text-secondary">
           {library ? [library.connection.displayName, library.source.displayName].join(" / ") : contributor.source}

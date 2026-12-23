@@ -54,9 +54,9 @@ const hint = $derived(managed ? "Set by environment" : disabledReason);
     </div>
     {#if variable}
       <div class="flex min-w-[min(9rem,100%)] flex-1 items-center justify-end gap-0.5 text-text-muted">
-        <code class="min-w-0 select-all text-right font-mono text-[0.6875rem] wrap-anywhere"
-          >{#each variable.split("_") as part, index}{#if index}_<wbr />{/if}{part}{/each}</code
-        >
+        <code class="min-w-0 select-all text-right font-mono text-[0.6875rem] wrap-anywhere">
+          {#each variable.split("_") as part, index}{#if index}_<wbr />{/if}{part}{/each}
+        </code>
         <CopyButton
           iconOnly
           label={`Copy ${variable}`}

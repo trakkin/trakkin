@@ -1,14 +1,14 @@
 <script lang="ts">
-import { itemReferences } from "$/lib/api/catalog";
-import { getErrorMessage } from "$/lib/api/client";
-import { getCatalog, mappingState, saveMapping, type Item } from "$/lib/api/generated/client";
-import { latestRequest } from "$/lib/api/latest-request";
-import type { SourceDirectory } from "$/lib/api/source-directory";
-import { isSimpleReference } from "$/lib/presentation/synchronization";
-import { sessionRequest } from "$/lib/state/session";
 import { Search } from "@lucide/svelte";
 import { Button, Notice, Select, TextInput } from "@trakkin/svelte";
 import { onDestroy, untrack } from "svelte";
+import { itemReferences } from "#/lib/api/catalog.ts";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import { getCatalog, mappingState, saveMapping, type Item } from "#/lib/api/generated/client.ts";
+import { latestRequest } from "#/lib/api/latest-request.ts";
+import type { SourceDirectory } from "#/lib/api/source-directory.ts";
+import { isSimpleReference } from "#/lib/presentation/synchronization.ts";
+import { sessionRequest } from "#/lib/state/session.ts";
 
 type Props = {
   reference: string;
@@ -114,8 +114,10 @@ async function save() {
       size="sm"
       variant="ghost"
       disabled={saving}
-      onclick={onclose}>{saved ? "Done" : "Cancel"}</Button
+      onclick={onclose}
     >
+      {saved ? "Done" : "Cancel"}
+    </Button>
   </div>
   {#if saved}
     <p
@@ -152,8 +154,10 @@ async function save() {
       <div class="min-w-0 flex-[1_1_15rem] space-y-1">
         <label
           for={`${id}-search`}
-          class="block text-meta text-text-muted">Search destination titles</label
+          class="block text-meta text-text-muted"
         >
+          Search destination titles
+        </label>
         <div class="flex min-w-0 items-center gap-2">
           <TextInput
             id={`${id}-search`}
@@ -200,8 +204,10 @@ async function save() {
             size="sm"
             variant="primary"
             loading={saving}
-            onclick={() => void save()}>Save mapping</Button
+            onclick={() => void save()}
           >
+            Save mapping
+          </Button>
         </div>{/if}
     {:else if entries}
       <p class="text-meta text-text-muted">No matching titles with a usable reference.</p>

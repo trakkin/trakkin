@@ -1,20 +1,20 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import * as Api from "$/lib/api/generated/client";
-import { latestRequest } from "$/lib/api/latest-request";
-import { loadSourceDirectory, type SourceDirectory } from "$/lib/api/source-directory";
-import { sessionRequest } from "$/lib/state/session";
-import { onCreateAction } from "$/lib/utils/create-action.svelte";
-import FindingsPanel from "$/routes/synchronization/FindingsPanel.svelte";
-import PolicyOverview from "$/routes/synchronization/PolicyOverview.svelte";
-import RuleEditor from "$/routes/synchronization/RuleEditor.svelte";
-import RunDrawer from "$/routes/synchronization/RunDrawer.svelte";
-import RunHistory from "$/routes/synchronization/RunHistory.svelte";
 import { goto } from "$app/navigation";
 import { page } from "$app/state";
 import { ArrowLeft } from "@lucide/svelte";
 import { AlertDialog, Button, Notice, PageFrame, Tabs, UnavailableState } from "@trakkin/svelte";
 import { onDestroy, untrack } from "svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import * as Api from "#/lib/api/generated/client.ts";
+import { latestRequest } from "#/lib/api/latest-request.ts";
+import { loadSourceDirectory, type SourceDirectory } from "#/lib/api/source-directory.ts";
+import { sessionRequest } from "#/lib/state/session.ts";
+import { onCreateAction } from "#/lib/utils/create-action.svelte.ts";
+import FindingsPanel from "#/routes/synchronization/FindingsPanel.svelte";
+import PolicyOverview from "#/routes/synchronization/PolicyOverview.svelte";
+import RuleEditor from "#/routes/synchronization/RuleEditor.svelte";
+import RunDrawer from "#/routes/synchronization/RunDrawer.svelte";
+import RunHistory from "#/routes/synchronization/RunHistory.svelte";
 
 let directory = $state<SourceDirectory>({ sources: [], unavailable: [] });
 let policies = $state<Api.Policy[]>([]);
@@ -45,10 +45,10 @@ function refresh() {
 }
 
 function changeSection(value: string) {
-  const url = new URL(page.url);
+  const url = new URL(page.url.href);
   if (value === "findings") url.searchParams.set("tab", "findings");
   else url.searchParams.delete("tab");
-  void goto(url, { keepFocus: true, noScroll: true });
+  void goto(url, { reset: false });
 }
 
 function edit(policy: Api.Policy) {
@@ -159,9 +159,9 @@ function closeRun() {
   loadingRun = false;
   detail = undefined;
   if (page.url.searchParams.has("run")) {
-    const url = new URL(page.url);
+    const url = new URL(page.url.href);
     url.searchParams.delete("run");
-    void goto(url, { replaceState: true, keepFocus: true, noScroll: true });
+    void goto(url, { replace: true, reset: false });
   }
 }
 </script>
@@ -176,8 +176,10 @@ function closeRun() {
         size="sm"
         variant="ghost"
         icon={ArrowLeft}
-        onclick={() => (editor = undefined)}>Back to policies</Button
-      >{/if}
+        onclick={() => (editor = undefined)}
+      >
+        Back to policies
+      </Button>{/if}
   {/snippet}
   {#key editor}
     <div class="page-gutter min-h-0 flex-1 space-y-5 overflow-y-auto py-4 sm:py-5">

@@ -1,18 +1,18 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import * as Api from "$/lib/api/generated/client";
-import { latestRequest } from "$/lib/api/latest-request";
-import { abortableDelay } from "$/lib/api/polling";
-import type { SourceDirectory } from "$/lib/api/source-directory";
-import RecoveryAction from "$/lib/components/RecoveryAction.svelte";
-import { countLabel, sentenceLabel } from "$/lib/presentation/format";
-import { strategies } from "$/lib/presentation/policy";
-import { sessionRequest } from "$/lib/state/session";
-import FindingsPanel from "$/routes/synchronization/FindingsPanel.svelte";
-import RunChange from "$/routes/synchronization/RunChange.svelte";
 import { CheckCheck, GitCompare, ListFilter } from "@lucide/svelte";
 import { Button, Chip, Dialog, Disclosure, EmptyState, LoadingState, Notice, Tabs } from "@trakkin/svelte";
 import { onDestroy } from "svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import * as Api from "#/lib/api/generated/client.ts";
+import { latestRequest } from "#/lib/api/latest-request.ts";
+import { abortableDelay } from "#/lib/api/polling.ts";
+import type { SourceDirectory } from "#/lib/api/source-directory.ts";
+import RecoveryAction from "#/lib/components/RecoveryAction.svelte";
+import { countLabel, sentenceLabel } from "#/lib/presentation/format.ts";
+import { strategies } from "#/lib/presentation/policy.ts";
+import { sessionRequest } from "#/lib/state/session.ts";
+import FindingsPanel from "#/routes/synchronization/FindingsPanel.svelte";
+import RunChange from "#/routes/synchronization/RunChange.svelte";
 
 type Props = {
   detail: Api.RunDetail;
@@ -157,12 +157,12 @@ function review(decision: Api.ReviewDecision, write?: string) {
   >
     <div class="shrink-0 border-b border-border-subtle px-(--dialog-padding)">
       <Tabs.List aria-label="Run sections">
-        <Tabs.Trigger value="changes"
-          >Changes{detail.run.writeCount ? ` (${detail.run.writeCount.toLocaleString()})` : ""}</Tabs.Trigger
-        >
-        <Tabs.Trigger value="findings"
-          >Findings{detail.run.findingCount ? ` (${detail.run.findingCount.toLocaleString()})` : ""}</Tabs.Trigger
-        >
+        <Tabs.Trigger value="changes">
+          Changes{detail.run.writeCount ? ` (${detail.run.writeCount.toLocaleString()})` : ""}
+        </Tabs.Trigger>
+        <Tabs.Trigger value="findings">
+          Findings{detail.run.findingCount ? ` (${detail.run.findingCount.toLocaleString()})` : ""}
+        </Tabs.Trigger>
       </Tabs.List>
     </div>
     <div
@@ -212,18 +212,16 @@ function review(decision: Api.ReviewDecision, write?: string) {
             {/if}
             <div class="flex flex-wrap gap-1.5">
               {#each detail.request.memberships ?? [] as route (JSON.stringify( [route.destination, route.destinationList] ))}
-                <Chip size="xs"
-                  >{route.sourceList} &rarr; {route.destinationList} &middot; {route.mirror
-                    ? "Mirror"
-                    : "Additions"}</Chip
-                >
+                <Chip size="xs">
+                  {route.sourceList} &rarr; {route.destinationList} &middot; {route.mirror ? "Mirror" : "Additions"}
+                </Chip>
               {/each}
               {#each detail.request.selections ?? [] as selected (selected.data)}
-                <Chip size="xs"
-                  >{sentenceLabel(selected.data)}: {strategies[selected.resolver].label}{selected.data === "progress"
+                <Chip size="xs">
+                  {sentenceLabel(selected.data)}: {strategies[selected.resolver].label}{selected.data === "progress"
                     ? " \u00b7 " + sentenceLabel(detail.request.progressCounting ?? "contiguous")
-                    : ""}</Chip
-                >
+                    : ""}
+                </Chip>
               {/each}
             </div>
             <p>Mapping revision: {detail.mappingRevision}</p>
@@ -265,8 +263,10 @@ function review(decision: Api.ReviewDecision, write?: string) {
             disabled={busy}
             class="mx-(--dialog-padding)"
             loading={paging}
-            onclick={() => void loadWrites()}>Load more changes</Button
+            onclick={() => void loadWrites()}
           >
+            Load more changes
+          </Button>
         {/if}
       </Tabs.Content>
       <Tabs.Content
@@ -287,12 +287,15 @@ function review(decision: Api.ReviewDecision, write?: string) {
     <Notice
       banner
       tone="warning"
-      >{error}
+    >
+      {error}
       {#snippet actions()}<Button
           size="sm"
           disabled={busy}
-          onclick={() => void perform((signal) => Api.run(detail.run.id, { signal }))}>Reload run</Button
-        >{/snippet}
+          onclick={() => void perform((signal) => Api.run(detail.run.id, { signal }))}
+        >
+          Reload run
+        </Button>{/snippet}
     </Notice>
   {/if}
   {#if active || reviewable}
@@ -324,15 +327,19 @@ function review(decision: Api.ReviewDecision, write?: string) {
           void perform(async (signal) => {
             await Api.cancel(detail.run.id, { signal });
             return Api.run(detail.run.id, { signal });
-          })}>Cancel run</Button
+          })}
       >
+        Cancel run
+      </Button>
       {#if reviewable}
         <Button
           variant="primary"
           icon={CheckCheck}
           disabled={busy || paging || impact?.pending === 0 || !!impact?.entryRemovals}
-          onclick={() => void review({ action: "approve" })}>Approve all changes</Button
+          onclick={() => void review({ action: "approve" })}
         >
+          Approve all changes
+        </Button>
       {/if}
     </Dialog.Footer>
   {/if}

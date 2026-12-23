@@ -1,6 +1,6 @@
-import { overview } from "$tests/e2e/admin/fixtures";
-import { apiError, configuration, fallback, json, mockApi } from "$tests/support/api";
-import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
+import { overview } from "#tests/e2e/admin/fixtures.ts";
+import { apiError, configuration, fallback, json, mockApi } from "#tests/support/api.ts";
+import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
 
 test("updates are checked on request and Logs is available through Quick jump", async ({ page }) => {
   let checks = 0;

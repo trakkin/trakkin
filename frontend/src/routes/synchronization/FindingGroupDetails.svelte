@@ -1,16 +1,16 @@
 <script lang="ts">
-import { catalogHref } from "$/lib/api/catalog";
-import { findingItems, type Finding, type FindingItem, type Policy } from "$/lib/api/generated/client";
-import { mappingHref } from "$/lib/api/mappings";
-import { PagedResults } from "$/lib/api/paged-results.svelte";
-import type { SourceDirectory } from "$/lib/api/source-directory";
-import ResultsFooter from "$/lib/components/ResultsFooter.svelte";
-import { isSimpleReference } from "$/lib/presentation/synchronization";
-import { currentUser } from "$/lib/state/session";
-import FindingItemActions from "$/routes/synchronization/FindingItemActions.svelte";
-import FindingMapping from "$/routes/synchronization/FindingMapping.svelte";
 import { resolve } from "$app/paths";
 import { Button } from "@trakkin/svelte";
+import { catalogHref } from "#/lib/api/catalog.ts";
+import { findingItems, type Finding, type FindingItem, type Policy } from "#/lib/api/generated/client.ts";
+import { mappingHref } from "#/lib/api/mappings.ts";
+import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
+import type { SourceDirectory } from "#/lib/api/source-directory.ts";
+import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
+import { isSimpleReference } from "#/lib/presentation/synchronization.ts";
+import { currentUser } from "#/lib/state/session.ts";
+import FindingItemActions from "#/routes/synchronization/FindingItemActions.svelte";
+import FindingMapping from "#/routes/synchronization/FindingMapping.svelte";
 
 type Props = {
   id: string;
@@ -50,21 +50,27 @@ $effect(() => {
       <Button
         size="sm"
         variant="secondary"
-        href={resolve("/mappings/sources")}>Mapping sources</Button
+        href={resolve("mappings/sources")}
       >
+        Mapping sources
+      </Button>
     </div>
   {:else if policy && editPolicy.has(finding.kind)}
     <Button
       size="sm"
       variant="secondary"
-      onclick={() => onedit(policy)}>Edit policy</Button
+      onclick={() => onedit(policy)}
     >
+      Edit policy
+    </Button>
   {:else if finding.kind === "destination_unavailable" || finding.kind === "lookup_failed"}
     <Button
       size="sm"
       variant="secondary"
-      href={resolve("/integrations/connections")}>Manage connections</Button
+      href={resolve("integrations/connections")}
     >
+      Manage connections
+    </Button>
   {:else if finding.kind === "mapping_diagnostic"}
     <p class="text-meta text-text-muted">
       Fix the conflicting references in Mappings before you preview again. Approving a run can't override a conflict.
@@ -72,8 +78,10 @@ $effect(() => {
     <Button
       size="sm"
       variant="secondary"
-      href={resolve("/mappings")}>Review mappings</Button
+      href={resolve("mappings")}
     >
+      Review mappings
+    </Button>
   {/if}
 
   {#if results.items.length}
@@ -94,11 +102,13 @@ $effect(() => {
         class="divide-y divide-border-subtle"
       >
         {#each results.items as item (item.position)}
-          {@const itemUrl =
-            library && item.itemKey ? catalogHref(library.connection.id, library.source.id, item.itemKey) : undefined}
-          {@const mappingUrl =
-            finding.kind === "no_destination_match" && item.reference ? mappingHref(item.reference) : undefined}
-          {@const title = item.title || item.detail || item.reference || item.itemKey || "Untitled finding"}
+          {const itemUrl = $derived(
+            library && item.itemKey ? catalogHref(library.connection.id, library.source.id, item.itemKey) : undefined,
+          )}
+          {const mappingUrl = $derived(
+            finding.kind === "no_destination_match" && item.reference ? mappingHref(item.reference) : undefined,
+          )}
+          {const title = $derived(item.title || item.detail || item.reference || item.itemKey || "Untitled finding")}
           <li class="space-y-2 py-2.5">
             <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2.5">
               <p class="wrap-anywhere text-label font-medium">{title}</p>
@@ -109,8 +119,10 @@ $effect(() => {
                       size="sm"
                       variant="secondary"
                       aria-expanded={mapping === item.position}
-                      onclick={() => (mapping = mapping === item.position ? undefined : item.position)}>Map item</Button
+                      onclick={() => (mapping = mapping === item.position ? undefined : item.position)}
                     >
+                      Map item
+                    </Button>
                   {/if}
                   <FindingItemActions
                     {itemUrl}

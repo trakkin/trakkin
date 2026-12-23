@@ -1,13 +1,13 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import { getSession } from "$/lib/api/generated/client";
-import { latestRequest } from "$/lib/api/latest-request";
-import FirstRun from "$/lib/components/auth/FirstRun.svelte";
-import SignIn from "$/lib/components/auth/SignIn.svelte";
-import { session, setSession, watchSignOut } from "$/lib/state/session";
 import { resolve } from "$app/paths";
 import { LoadingState, UnavailableState } from "@trakkin/svelte";
 import { onMount, type Snippet } from "svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import { getSession } from "#/lib/api/generated/client.ts";
+import { latestRequest } from "#/lib/api/latest-request.ts";
+import FirstRun from "#/lib/components/auth/FirstRun.svelte";
+import SignIn from "#/lib/components/auth/SignIn.svelte";
+import { session, setSession, watchSignOut } from "#/lib/state/session.ts";
 
 type Props = { children: Snippet };
 

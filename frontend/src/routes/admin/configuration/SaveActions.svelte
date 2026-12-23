@@ -18,13 +18,17 @@ let { busy, saving, oncancel, label = "Save changes", children }: Props = $props
   <Button
     size="sm"
     disabled={busy}
-    onclick={oncancel}>Cancel</Button
+    onclick={oncancel}
   >
+    Cancel
+  </Button>
   <Button
     type="submit"
     size="sm"
     variant="primary"
     disabled={busy}
-    loading={saving}>{label}</Button
+    loading={saving}
   >
+    {label}
+  </Button>
 </div>

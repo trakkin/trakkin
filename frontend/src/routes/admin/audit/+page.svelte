@@ -1,9 +1,4 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import { auditHistory, type AuditEvent } from "$/lib/api/generated/client";
-import { latestRequest } from "$/lib/api/latest-request";
-import { formatInstant, formatTimestamp } from "$/lib/presentation/format";
-import AdminFrame from "$/routes/admin/AdminFrame.svelte";
 import { resolve } from "$app/paths";
 import { ClipboardList, ScrollText } from "@lucide/svelte";
 import {
@@ -21,6 +16,11 @@ import {
   Table,
   UnavailableState,
 } from "@trakkin/svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import { auditHistory, type AuditEvent } from "#/lib/api/generated/client.ts";
+import { latestRequest } from "#/lib/api/latest-request.ts";
+import { formatInstant, formatTimestamp } from "#/lib/presentation/format.ts";
+import AdminFrame from "#/routes/admin/AdminFrame.svelte";
 
 const resources = [
   { value: "all", label: "All areas" },
@@ -128,31 +128,39 @@ $effect(() => {
           <th>Time</th>
         {/snippet}
         {#each entries as entry (entry.id)}
-          {@const failed = entry.status >= 400}
+          {const failed = $derived(entry.status >= 400)}
           <tr>
             <td>
               <button
                 class="block max-w-64 cursor-pointer truncate text-left font-medium hover:underline"
                 title={entry.action}
-                onclick={() => (selected = entry)}>{entry.action}</button
+                onclick={() => (selected = entry)}
               >
+                {entry.action}
+              </button>
             </td>
-            <td
-              ><Chip
+            <td>
+              <Chip
                 size="xs"
                 tone={failed ? "warning" : "success"}
-                status>{failed ? "Failed" : "Succeeded"}</Chip
-              ></td
-            >
+                status
+              >
+                {failed ? "Failed" : "Succeeded"}
+              </Chip>
+            </td>
             <td
               class="max-w-64 truncate text-meta text-text-muted"
-              title={entry.target ?? undefined}>{entry.target ?? "Instance"}</td
+              title={entry.target ?? undefined}
             >
+              {entry.target ?? "Instance"}
+            </td>
             <td>{entry.resource}</td>
             <td
               class="max-w-40 truncate"
-              title={entry.actor}>{entry.actor}</td
+              title={entry.actor}
             >
+              {entry.actor}
+            </td>
             <td class="text-meta text-text-muted">
               <time datetime={new Date(entry.occurredAt).toISOString()}>{formatTimestamp(entry.occurredAt)}</time>
             </td>
@@ -162,8 +170,10 @@ $effect(() => {
       {#if error}<Notice>{error}</Notice>{/if}
       {#if more}<Button
           loading={busy}
-          onclick={() => void load(entries.at(-1)?.id)}>Load older actions</Button
-        >{/if}
+          onclick={() => void load(entries.at(-1)?.id)}
+        >
+          Load older actions
+        </Button>{/if}
     </div>
   {/if}
 </AdminFrame>
@@ -175,7 +185,7 @@ $effect(() => {
 >
   <Dialog.Drawer>
     {#if selected}
-      {@const detail = selected}
+      {const detail = $derived(selected)}
       <Dialog.Header
         title={detail.action}
         closeLabel="Close audit details"
@@ -218,9 +228,10 @@ $effect(() => {
             </div>
             <Button
               icon={ScrollText}
-              href={resolve("/admin/logs") + "?request=" + encodeURIComponent(detail.requestId)}
-              >View related logs</Button
+              href={resolve("admin/logs") + "?request=" + encodeURIComponent(detail.requestId)}
             >
+              View related logs
+            </Button>
           {/if}
         </div>
       </Dialog.Body>

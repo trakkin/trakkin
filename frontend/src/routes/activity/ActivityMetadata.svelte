@@ -1,7 +1,7 @@
 <script lang="ts">
-import type { Activity, ActivityEvidence } from "$/lib/api/generated/client";
 import { CodeXml } from "@lucide/svelte";
 import { CopyButton, Disclosure } from "@trakkin/svelte";
+import type { Activity, ActivityEvidence } from "#/lib/api/generated/client.ts";
 
 type Props = { event: Activity; evidence?: ActivityEvidence | null };
 let { event, evidence }: Props = $props();

@@ -1,6 +1,6 @@
 <script lang="ts">
-import type { ProviderPublisher } from "$/lib/api/generated/client";
 import { Field, Select, Textarea, TextInput } from "@trakkin/svelte";
+import type { ProviderPublisher } from "#/lib/api/generated/client.ts";
 
 type Props = { publisher: ProviderPublisher | null; disabled: boolean; onedit: () => void };
 

@@ -1,13 +1,13 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import { connectOidc, disconnectOidc, type SignInSettings } from "$/lib/api/generated/client";
-import { oidcCallbackUrl } from "$/lib/api/paths";
-import SaveActions from "$/routes/admin/configuration/SaveActions.svelte";
-import SettingGrid from "$/routes/admin/configuration/SettingGrid.svelte";
-import SettingRow from "$/routes/admin/configuration/SettingRow.svelte";
 import { resolve } from "$app/paths";
 import { page } from "$app/state";
 import { AlertDialog, Button, CopyButton, Notice, TextInput } from "@trakkin/svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import { connectOidc, disconnectOidc, type SignInSettings } from "#/lib/api/generated/client.ts";
+import { oidcCallbackUrl } from "#/lib/api/paths.ts";
+import SaveActions from "#/routes/admin/configuration/SaveActions.svelte";
+import SettingGrid from "#/routes/admin/configuration/SettingGrid.svelte";
+import SettingRow from "#/routes/admin/configuration/SettingRow.svelte";
 
 type Props = { settings: SignInSettings; canDisconnect: boolean };
 
@@ -124,8 +124,10 @@ async function disconnect() {
           <Button
             size="sm"
             disabled={busy}
-            onclick={() => (clearSecret = !clearSecret)}>{clearSecret ? "Undo" : "Remove secret"}</Button
+            onclick={() => (clearSecret = !clearSecret)}
           >
+            {clearSecret ? "Undo" : "Remove secret"}
+          </Button>
         {/if}
       </div>
     </SettingRow>
@@ -168,16 +170,20 @@ async function disconnect() {
             onclick={() => {
               disconnectError = "";
               confirming = true;
-            }}>Disconnect</Button
+            }}
           >
+            Disconnect
+          </Button>
         </div>
       {:else}
         <p class="text-meta text-text-muted">
           {#if !settings.hasPassword}
             <a
               class="text-accent hover:underline"
-              href={resolve("/admin/users")}>Add a password in Users</a
-            > before disconnecting.
+              href={resolve("admin/users")}
+            >
+              Add a password in Users
+            </a> before disconnecting.
           {:else}
             Enable password sign-in before disconnecting.
           {/if}

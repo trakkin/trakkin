@@ -2,8 +2,8 @@
   lang="ts"
   generics="T, Cursor"
 >
-import type { PagedResults } from "$/lib/api/paged-results.svelte";
 import { Button, LoadingState, Notice } from "@trakkin/svelte";
+import type { PagedResults } from "#/lib/api/paged-results.svelte.ts";
 
 type Props = {
   results: PagedResults<T, Cursor>;
@@ -19,15 +19,19 @@ let { results, loadingLabel, moreLabel }: Props = $props();
     {results.error}
     {#snippet actions()}<Button
         size="sm"
-        onclick={() => results.load()}>Retry</Button
-      >{/snippet}
+        onclick={() => results.load()}
+      >
+        Retry
+      </Button>{/snippet}
   </Notice>
 {:else if results.cursor != null}
   <Button
     size="sm"
     loading={results.loading}
-    onclick={() => results.load()}>{moreLabel}</Button
+    onclick={() => results.load()}
   >
+    {moreLabel}
+  </Button>
 {:else if results.loading}
   <LoadingState
     inline

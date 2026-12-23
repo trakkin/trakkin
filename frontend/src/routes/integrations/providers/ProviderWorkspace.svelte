@@ -1,29 +1,4 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import {
-  changeProviderSourceChecks,
-  changeProviderSourceTrust,
-  changeProviderUpdatePolicy,
-  listProviderSources,
-  listProviders,
-  type ProviderResponse as Provider,
-  type ProviderSourceResponse as ProviderSource,
-  type TrustProviderSourceRequest,
-  refreshProviderSource,
-  removeProvider,
-  removeProviderSource,
-  trustProviderSource,
-} from "$/lib/api/generated/client";
-import { latestRequest } from "$/lib/api/latest-request";
-import DirectoryRow from "$/lib/components/DirectoryRow.svelte";
-import { formatInterval } from "$/lib/presentation/format";
-import { publishedId, providerName, sourceLabel } from "$/lib/presentation/providers";
-import { providerReleaseWorkflow } from "$/routes/integrations/providers/provider-release-workflow.svelte";
-import ProviderActions from "$/routes/integrations/providers/ProviderActions.svelte";
-import ProviderReleaseDrawer from "$/routes/integrations/providers/ProviderReleaseDrawer.svelte";
-import ProviderReleases from "$/routes/integrations/providers/ProviderReleases.svelte";
-import ProviderSourceDetails from "$/routes/integrations/providers/ProviderSourceDetails.svelte";
-import ProviderSourceForm from "$/routes/integrations/providers/ProviderSourceForm.svelte";
 import { goto } from "$app/navigation";
 import { resolve } from "$app/paths";
 import { page } from "$app/state";
@@ -44,6 +19,31 @@ import {
   UnavailableState,
 } from "@trakkin/svelte";
 import { onDestroy, onMount, tick } from "svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import {
+  changeProviderSourceChecks,
+  changeProviderSourceTrust,
+  changeProviderUpdatePolicy,
+  listProviderSources,
+  listProviders,
+  type ProviderResponse as Provider,
+  type ProviderSourceResponse as ProviderSource,
+  type TrustProviderSourceRequest,
+  refreshProviderSource,
+  removeProvider,
+  removeProviderSource,
+  trustProviderSource,
+} from "#/lib/api/generated/client.ts";
+import { latestRequest } from "#/lib/api/latest-request.ts";
+import DirectoryRow from "#/lib/components/DirectoryRow.svelte";
+import { formatInterval } from "#/lib/presentation/format.ts";
+import { publishedId, providerName, sourceLabel } from "#/lib/presentation/providers.ts";
+import { providerReleaseWorkflow } from "#/routes/integrations/providers/provider-release-workflow.svelte.ts";
+import ProviderActions from "#/routes/integrations/providers/ProviderActions.svelte";
+import ProviderReleaseDrawer from "#/routes/integrations/providers/ProviderReleaseDrawer.svelte";
+import ProviderReleases from "#/routes/integrations/providers/ProviderReleases.svelte";
+import ProviderSourceDetails from "#/routes/integrations/providers/ProviderSourceDetails.svelte";
+import ProviderSourceForm from "#/routes/integrations/providers/ProviderSourceForm.svelte";
 
 type Props = { view?: "providers" | "sources"; onLoadingChange?: (loading: boolean) => void };
 
@@ -171,18 +171,18 @@ function toggleSourceForm() {
   if (showSourceForm) void closeSourceForm();
   else {
     release.close();
-    void goto(resolve("/integrations/sources?add=1"), { keepFocus: true, noScroll: true });
+    void goto(resolve("integrations/sources?add=1"), { reset: false });
   }
 }
 
 async function closeSourceForm() {
-  await goto(resolve("/integrations/sources"), { replaceState: true, keepFocus: true, noScroll: true });
+  await goto(resolve("integrations/sources"), { replace: true, reset: false });
   await tick();
   document.getElementById("integration-add-source")?.focus();
 }
 
 function connectProvider(providerId: string) {
-  void goto(resolve(`/integrations/connections?create=1&provider=${encodeURIComponent(providerId)}`));
+  void goto(resolve(`integrations/connections?create=1&provider=${encodeURIComponent(providerId)}`));
 }
 
 function addSource(input: TrustProviderSourceRequest) {
@@ -359,8 +359,10 @@ function removalDescription(): string {
         icon={showSourceForm ? X : Plus}
         onclick={toggleSourceForm}
         aria-expanded={view === "sources" && showSourceForm}
-        aria-controls="provider-source-form">{showSourceForm ? "Close" : "Add source"}</Button
-      >{/snippet}
+        aria-controls="provider-source-form"
+      >
+        {showSourceForm ? "Close" : "Add source"}
+      </Button>{/snippet}
   </SearchToolbar>
   <div class="min-h-0 flex-1 overflow-y-auto">
     <div class="flex w-full flex-col">
@@ -373,8 +375,10 @@ function removalDescription(): string {
       {:else if errorMessage}
         <Notice
           banner
-          dismiss={{ label: "Dismiss error", onclick: () => (errorMessage = "") }}>{errorMessage}</Notice
+          dismiss={{ label: "Dismiss error", onclick: () => (errorMessage = "") }}
         >
+          {errorMessage}
+        </Notice>
       {/if}
 
       {#if sourceConfirmation}
@@ -402,8 +406,10 @@ function removalDescription(): string {
               icon={Plug}
               onclick={() => {
                 if (installedProvider) connectProvider(installedProvider.providerId);
-              }}>Create connection</Button
+              }}
             >
+              Create connection
+            </Button>
           {/snippet}
         </Notice>
       {/if}
@@ -437,8 +443,10 @@ function removalDescription(): string {
                 <Button
                   onclick={toggleSourceForm}
                   size="sm"
-                  variant="secondary"><Plus size={14} />Add source</Button
+                  variant="secondary"
                 >
+                  <Plus size={14} />Add source
+                </Button>
               {/snippet}
             </EmptyState>
           {:else}
@@ -461,13 +469,15 @@ function removalDescription(): string {
                       <span
                         class="line-clamp-2 wrap-anywhere text-warning"
                         title={source.lastError}
-                        role="alert">{source.lastError}</span
+                        role="alert"
                       >
+                        {source.lastError}
+                      </span>
                     {:else}
-                      <span
-                        >{source.availableProviders.length}
-                        {source.availableProviders.length === 1 ? "provider" : "providers"}</span
-                      >
+                      <span>
+                        {source.availableProviders.length}
+                        {source.availableProviders.length === 1 ? "provider" : "providers"}
+                      </span>
                       {#if source.publisher}
                         <span aria-hidden="true">&middot;</span>
                         <span>{source.publisher.method === "keyless" ? "Sigstore" : "Public key"}</span>
@@ -573,10 +583,10 @@ function removalDescription(): string {
               class="divide-y divide-border-subtle"
             >
               {#each visibleProviders as provider (provider.providerId)}
-                {@const name = providerName(provider)}
-                {@const source = sourcesById.get(provider.sourceId)}
-                {@const key = `provider:${provider.providerId}`}
-                {@const busy = !!pending[key]}
+                {const name = $derived(providerName(provider))}
+                {const source = $derived(sourcesById.get(provider.sourceId))}
+                {const key = $derived(`provider:${provider.providerId}`)}
+                {const busy = $derived(!!pending[key])}
                 <DirectoryRow
                   {name}
                   title={provider.providerId}
@@ -592,15 +602,20 @@ function removalDescription(): string {
                       <span
                         class="truncate text-danger"
                         title={provider.lastUpdateError}
-                        role="alert">Update failed: {provider.lastUpdateError}</span
+                        role="alert"
                       >
+                        Update failed: {provider.lastUpdateError}
+                      </span>
                     {:else}
-                      <span class="shrink-0 font-mono">v{provider.version}</span><span aria-hidden="true">&middot;</span
-                      >
+                      <span class="shrink-0 font-mono">v{provider.version}</span><span aria-hidden="true">
+                        &middot;
+                      </span>
                       <span
                         class="truncate"
-                        title={sourceLabel(source)}>{sourceLabel(source)}</span
+                        title={sourceLabel(source)}
                       >
+                        {sourceLabel(source)}
+                      </span>
                     {/if}
                   {/snippet}
                   {#snippet actions()}
@@ -634,13 +649,15 @@ function removalDescription(): string {
                   status={{ label: "Available", tone: "info" }}
                 >
                   {#snippet metadata()}
-                    <span class="shrink-0 font-mono">v{entry.versions[0] ?? "Unknown"}</span><span aria-hidden="true"
-                      >&middot;</span
-                    >
+                    <span class="shrink-0 font-mono">v{entry.versions[0] ?? "Unknown"}</span><span aria-hidden="true">
+                      &middot;
+                    </span>
                     <span
                       class="truncate"
-                      title={entry.source.repositoryUrl}>{sourceLabel(entry.source)}</span
+                      title={entry.source.repositoryUrl}
                     >
+                      {sourceLabel(entry.source)}
+                    </span>
                   {/snippet}
                   {#snippet actions()}
                     <IconButton
@@ -666,8 +683,10 @@ function removalDescription(): string {
                         <Button
                           size="xs"
                           title={`Preview v${version}`}
-                          onclick={() => release.review(entry.source.id, entry.providerId, version)}>v{version}</Button
+                          onclick={() => release.review(entry.source.id, entry.providerId, version)}
                         >
+                          v{version}
+                        </Button>
                       {:else}
                         <span class="text-meta text-text-muted">No releases listed.</span>
                       {/each}

@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     io,
     net::IpAddr,
     pin::Pin,
@@ -83,6 +83,11 @@ impl OciTransport {
         }
         Ok(Self {
             https: Arc::new(Client::new(ClientConfig {
+                // GitLab signs in through its main host.
+                trusted_token_origins: HashMap::from([(
+                    "registry.gitlab.com".into(),
+                    vec![Url::parse("https://gitlab.com").expect("GitLab URL is valid")],
+                )]),
                 extra_root_certificates: certificates,
                 connect_timeout: Some(std::time::Duration::from_secs(5)),
                 read_timeout: Some(std::time::Duration::from_secs(30)),
@@ -316,7 +321,7 @@ impl AsyncWrite for BoundedBuffer {
 pub(super) fn registry_error(error: OciDistributionError) -> String {
     match error {
         OciDistributionError::UnauthorizedError { .. }
-        | OciDistributionError::AuthenticationFailure(_)
+        | OciDistributionError::AuthenticationFailure { .. }
         | OciDistributionError::ServerError {
             code: 401 | 403, ..
         } => ACCESS_DENIED.into(),
@@ -329,6 +334,9 @@ pub(super) fn registry_error(error: OciDistributionError) -> String {
             }) =>
         {
             ACCESS_DENIED.into()
+        }
+        OciDistributionError::UntrustedTokenRealm { .. } => {
+            "The registry signs in through another host, which is not supported.".into()
         }
         OciDistributionError::RequestError(error) if error.is_timeout() => {
             "The registry took too long to respond.".into()
@@ -467,7 +475,7 @@ mod tests {
         use axum::{
             Router,
             http::{HeaderMap, StatusCode},
-            response::Redirect,
+            response::{IntoResponse, Redirect},
             routing::get,
         };
         let payload = b"verified redirected OCI bytes";
@@ -499,27 +507,24 @@ mod tests {
         let registry_address = registry_listener.local_addr().unwrap();
         let registry_credentials = Arc::new(AtomicBool::new(false));
         let credentials = registry_credentials.clone();
-        let registry = Router::new()
-            .route(
-                "/v2/",
-                get(|| async {
-                    (
-                        StatusCode::UNAUTHORIZED,
-                        [("www-authenticate", "Basic realm=\"fixture\"")],
-                    )
-                }),
-            )
-            .route(
-                "/v2/maps/blobs/{digest}",
-                get(move |headers: HeaderMap| {
-                    let location = location.clone();
-                    let credentials = credentials.clone();
-                    async move {
-                        credentials.store(headers.contains_key("authorization"), Ordering::SeqCst);
-                        Redirect::temporary(&location)
+        let registry = Router::new().route(
+            "/v2/maps/blobs/{digest}",
+            get(move |headers: HeaderMap| {
+                let location = location.clone();
+                let credentials = credentials.clone();
+                async move {
+                    if !headers.contains_key("authorization") {
+                        return (
+                            StatusCode::UNAUTHORIZED,
+                            [("www-authenticate", "Basic realm=\"fixture\"")],
+                        )
+                            .into_response();
                     }
-                }),
-            );
+                    credentials.store(true, Ordering::SeqCst);
+                    Redirect::temporary(&location).into_response()
+                }
+            }),
+        );
         let registry_server =
             tokio::spawn(async move { axum::serve(registry_listener, registry).await.unwrap() });
         let transport = OciTransport::default();

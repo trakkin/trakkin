@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { latestRequest } from "$/lib/api/latest-request";
+import { latestRequest } from "#/lib/api/latest-request.ts";
 
 test("latest request aborts superseded work and composes with its lifetime", () => {
   const requests = latestRequest();

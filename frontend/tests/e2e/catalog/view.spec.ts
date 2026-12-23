@@ -1,6 +1,6 @@
-import { connection, fallback, json, mockApi, source, sourceId } from "$tests/support/api";
-import { blockLocalStorage, expect, test, type Page } from "$tests/support/app";
-import { rootCatalog } from "$tests/support/catalog";
+import { connection, fallback, json, mockApi, source, sourceId } from "#tests/support/api.ts";
+import { blockLocalStorage, expect, test, type Page } from "#tests/support/app.ts";
+import { rootCatalog } from "#tests/support/catalog.ts";
 
 async function openCatalog(page: Page) {
   await mockApi(page, async (route) => {

@@ -1,15 +1,15 @@
 <script lang="ts">
-import AccountControls from "$/lib/components/layout/AccountControls.svelte";
-import { accessIssue, navigation as pages } from "$/lib/components/layout/navigation";
-import NotificationCenter from "$/lib/components/layout/NotificationCenter.svelte";
-import QuickJump from "$/lib/components/layout/QuickJump.svelte";
-import { noteActivity, session } from "$/lib/state/session";
 import { goto } from "$app/navigation";
 import { page } from "$app/state";
 import { Search } from "@lucide/svelte";
 import icon from "@trakkin/brand/main/icon.svg";
 import { IconButton, WorkspaceShell } from "@trakkin/svelte";
 import type { Snippet } from "svelte";
+import AccountControls from "#/lib/components/layout/AccountControls.svelte";
+import { accessIssue, navigation as pages } from "#/lib/components/layout/navigation.ts";
+import NotificationCenter from "#/lib/components/layout/NotificationCenter.svelte";
+import QuickJump from "#/lib/components/layout/QuickJump.svelte";
+import { noteActivity, session } from "#/lib/state/session.ts";
 
 type Props = {
   children: Snippet;
@@ -73,16 +73,20 @@ const current = $derived(
       />Quick jump
       <kbd
         aria-hidden="true"
-        class="ml-auto rounded border border-border-subtle px-1.5 font-sans text-meta">{shortcut}</kbd
+        class="ml-auto rounded border border-border-subtle px-1.5 font-sans text-meta"
       >
+        {shortcut}
+      </kbd>
     </button>
   {/snippet}
   {#snippet sidebarFooter()}
     <a
       class="mb-2 ml-auto block w-fit px-2 text-meta text-text-disabled transition-colors duration-(--motion-fast) hover:text-text-secondary"
       href="https://trakkin.dev"
-      title="Made by @eliasbenb">&copy; {year}</a
+      title="Made by @eliasbenb"
     >
+      &copy; {year}
+    </a>
     {#if !$session?.authenticationDisabled}<div class="border-t border-border-subtle pt-3">
         <AccountControls />
       </div>{/if}

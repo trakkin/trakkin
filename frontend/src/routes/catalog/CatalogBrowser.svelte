@@ -1,22 +1,4 @@
 <script lang="ts">
-import { catalogArtwork, type CatalogEntry } from "$/lib/api/catalog";
-import { ApiRequestError, getErrorMessage } from "$/lib/api/client";
-import { getCatalog } from "$/lib/api/generated/client";
-import { latestRequest } from "$/lib/api/latest-request";
-import type { SourceDirectory } from "$/lib/api/source-directory";
-import { artworkImages } from "$/lib/presentation/artwork";
-import { CatalogPages, type CatalogWindow } from "$/routes/catalog/catalog-pages";
-import { catalogScan } from "$/routes/catalog/catalog-scan.svelte";
-import CatalogDetails from "$/routes/catalog/CatalogDetails.svelte";
-import CatalogListing from "$/routes/catalog/CatalogListing.svelte";
-import CatalogRecovery from "$/routes/catalog/CatalogRecovery.svelte";
-import CatalogScanButton from "$/routes/catalog/CatalogScanButton.svelte";
-import CatalogSearch from "$/routes/catalog/CatalogSearch.svelte";
-import CatalogTrail from "$/routes/catalog/CatalogTrail.svelte";
-import { connectionRows, entryName, entryRow, sourceRows, type CatalogRow } from "$/routes/catalog/listing";
-import { catalogUrl, readCatalogLocation, type CatalogLocation } from "$/routes/catalog/location";
-import { catalogLayout } from "$/routes/catalog/page-layout";
-import { type CatalogViewMode, catalogViewPreference, isCatalogViewMode } from "$/routes/catalog/preferences";
 import { goto } from "$app/navigation";
 import { resolve } from "$app/paths";
 import { page } from "$app/state";
@@ -35,6 +17,24 @@ import {
   UnavailableState,
 } from "@trakkin/svelte";
 import { onMount, untrack } from "svelte";
+import { catalogArtwork, type CatalogEntry } from "#/lib/api/catalog.ts";
+import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
+import { getCatalog } from "#/lib/api/generated/client.ts";
+import { latestRequest } from "#/lib/api/latest-request.ts";
+import type { SourceDirectory } from "#/lib/api/source-directory.ts";
+import { artworkImages } from "#/lib/presentation/artwork.ts";
+import { CatalogPages, type CatalogWindow } from "#/routes/catalog/catalog-pages.ts";
+import { catalogScan } from "#/routes/catalog/catalog-scan.svelte.ts";
+import CatalogDetails from "#/routes/catalog/CatalogDetails.svelte";
+import CatalogListing from "#/routes/catalog/CatalogListing.svelte";
+import CatalogRecovery from "#/routes/catalog/CatalogRecovery.svelte";
+import CatalogScanButton from "#/routes/catalog/CatalogScanButton.svelte";
+import CatalogSearch from "#/routes/catalog/CatalogSearch.svelte";
+import CatalogTrail from "#/routes/catalog/CatalogTrail.svelte";
+import { connectionRows, entryName, entryRow, sourceRows, type CatalogRow } from "#/routes/catalog/listing.ts";
+import { catalogUrl, readCatalogLocation, type CatalogLocation } from "#/routes/catalog/location.ts";
+import { catalogLayout } from "#/routes/catalog/page-layout.ts";
+import { type CatalogViewMode, catalogViewPreference, isCatalogViewMode } from "#/routes/catalog/preferences.ts";
 
 type Props = { data: SourceDirectory; onreload: () => Promise<void> };
 
@@ -210,8 +210,8 @@ async function loadPage(start: number, turn = false) {
   }
 }
 
-function navigate(change: Partial<CatalogLocation>, replaceState = false) {
-  return goto(catalogUrl(page.url, { ...location, ...change }), { keepFocus: true, noScroll: true, replaceState });
+function navigate(change: Partial<CatalogLocation>, replace = false) {
+  return goto(catalogUrl(page.url, { ...location, ...change }), { reset: false, replace });
 }
 
 function clearSearch() {
@@ -312,19 +312,21 @@ function changeView(value: string) {
       <Tabs.Trigger
         aria-label="Grid view"
         value="grid"
-        ><LayoutGrid
+      >
+        <LayoutGrid
           aria-hidden="true"
           size={14}
-        /></Tabs.Trigger
-      >
+        />
+      </Tabs.Trigger>
       <Tabs.Trigger
         aria-label="List view"
         value="list"
-        ><List
+      >
+        <List
           aria-hidden="true"
           size={14}
-        /></Tabs.Trigger
-      >
+        />
+      </Tabs.Trigger>
     </Tabs.List>
   </Tabs.Root>
 {/snippet}
@@ -334,10 +336,9 @@ function changeView(value: string) {
     <summary class="cursor-pointer">History for unavailable or unselected libraries</summary>
     {#each data.unavailable as entry (entry.source.id)}
       <div class="flex items-center justify-between gap-2 py-1">
-        <span
-          >{entry.connection.displayName} &middot; {entry.source.displayName} &middot; {entry.source
-            .accountDisplayName}</span
-        >
+        <span>
+          {entry.connection.displayName} &middot; {entry.source.displayName} &middot; {entry.source.accountDisplayName}
+        </span>
         <CatalogRecovery
           sourceId={entry.source.id}
           available={false}
@@ -355,13 +356,14 @@ function changeView(value: string) {
     description="In Connections, select a library and choose Save and scan."
   >
     {#snippet actions()}<Button
-        href={resolve("/integrations/connections")}
+        href={resolve("integrations/connections")}
         size="sm"
-        >Manage connections<ArrowRight
+      >
+        Manage connections<ArrowRight
           aria-hidden="true"
           size={14}
-        /></Button
-      >{/snippet}
+        />
+      </Button>{/snippet}
   </EmptyState>
 {:else}
   <PageToolbar label="Catalog navigation">
@@ -403,8 +405,10 @@ function changeView(value: string) {
   {#if errorMessage && (currentPage || !source)}
     <Notice
       banner
-      dismiss={{ label: "Dismiss catalog error", onclick: () => (errorMessage = "") }}>{errorMessage}</Notice
+      dismiss={{ label: "Dismiss catalog error", onclick: () => (errorMessage = "") }}
     >
+      {errorMessage}
+    </Notice>
   {/if}
   <div
     class={[
@@ -458,9 +462,11 @@ function changeView(value: string) {
           description="Check whether this library is still listed in Connections."
         >
           {#snippet actions()}<Button
-              href={resolve("/integrations/connections")}
-              size="sm">Manage connections</Button
-            >{/snippet}
+              href={resolve("integrations/connections")}
+              size="sm"
+            >
+              Manage connections
+            </Button>{/snippet}
         </EmptyState>
       {:else}
         <div
@@ -493,8 +499,10 @@ function changeView(value: string) {
                   size="sm"
                   loading={scan.busy}
                   onclick={scan.start}
-                  icon={ScanLine}>Scan library</Button
-                >{/snippet}
+                  icon={ScanLine}
+                >
+                  Scan library
+                </Button>{/snippet}
             </EmptyState>
           {:else}
             <CatalogListing
@@ -509,7 +517,7 @@ function changeView(value: string) {
         </div>
         <div class="mt-4 h-(--control-height-sm) shrink-0">
           {#if currentPage && (currentPage.start || currentPage.nextCursor)}
-            {@const { start, limit, nextCursor } = currentPage}
+            {const { start, limit, nextCursor } = $derived(currentPage)}
             <Pagination
               label="Catalog pages"
               pageIndex={Math.floor(start / limit)}

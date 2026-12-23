@@ -1,10 +1,10 @@
 <script lang="ts">
-import { publishedId } from "$/lib/presentation/providers";
-import type { providerReleaseWorkflow } from "$/routes/integrations/providers/provider-release-workflow.svelte";
-import ProviderReleaseReview from "$/routes/integrations/providers/ProviderReleaseReview.svelte";
-import ReleasePolicy from "$/routes/integrations/providers/ReleasePolicy.svelte";
 import { Download, PackageOpen } from "@lucide/svelte";
 import { Button, Dialog, LoadingState, Notice, UnavailableState } from "@trakkin/svelte";
+import { publishedId } from "#/lib/presentation/providers.ts";
+import type { providerReleaseWorkflow } from "#/routes/integrations/providers/provider-release-workflow.svelte.ts";
+import ProviderReleaseReview from "#/routes/integrations/providers/ProviderReleaseReview.svelte";
+import ReleasePolicy from "#/routes/integrations/providers/ReleasePolicy.svelte";
 
 type Props = {
   release: ReturnType<typeof providerReleaseWorkflow>;
@@ -49,9 +49,9 @@ function submit(event: SubmitEvent) {
         disabled={busy}
         onclose={release.close}
       />
-      <Dialog.Description class="sr-only"
-        >{publishedId(release.providerId)} &middot; v{release.version}</Dialog.Description
-      >
+      <Dialog.Description class="sr-only">
+        {publishedId(release.providerId)} &middot; v{release.version}
+      </Dialog.Description>
       <Dialog.Body
         flush
         class="overflow-x-hidden"
@@ -75,11 +75,12 @@ function submit(event: SubmitEvent) {
           />
         {:else if release.inspection}
           <div class="space-y-3 p-4 sm:px-5">
-            {#if release.revoked}<Notice tone="warning">Trust this source before installing a provider from it.</Notice
-              >{/if}
-            {#if installed?.updatePolicy === "pinned"}<Notice tone="warning"
-                >Unpin the installed release before replacing it.</Notice
-              >{/if}
+            {#if release.revoked}<Notice tone="warning">
+                Trust this source before installing a provider from it.
+              </Notice>{/if}
+            {#if installed?.updatePolicy === "pinned"}<Notice tone="warning">
+                Unpin the installed release before replacing it.
+              </Notice>{/if}
             <ProviderReleaseReview
               inspection={release.inspection}
               source={release.source}
@@ -89,21 +90,26 @@ function submit(event: SubmitEvent) {
         {/if}
       </Dialog.Body>
       <Dialog.Footer>
-        {#snippet feedback()}{#if failure}<Notice class="mb-2 max-h-24 overflow-y-auto">{failure}</Notice
-            >{/if}{/snippet}
+        {#snippet feedback()}{#if failure}<Notice class="mb-2 max-h-24 overflow-y-auto">
+              {failure}
+            </Notice>{/if}{/snippet}
         <Button
           onclick={release.close}
           disabled={busy}
-          variant="ghost">Cancel</Button
+          variant="ghost"
         >
+          Cancel
+        </Button>
         <Button
           disabled={release.disabled}
           loading={busy}
           icon={installed ? Download : PackageOpen}
           id="confirm-provider-install"
           type="submit"
-          variant="primary">{release.action}</Button
+          variant="primary"
         >
+          {release.action}
+        </Button>
       </Dialog.Footer>
     </form>
   </Dialog.Drawer>

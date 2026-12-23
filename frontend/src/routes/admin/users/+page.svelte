@@ -1,9 +1,4 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import { deleteUser, listUsers, revokeSessions, setUserAccess, type Account } from "$/lib/api/generated/client";
-import { formatTimestamp } from "$/lib/presentation/format";
-import AdminFrame from "$/routes/admin/AdminFrame.svelte";
-import AccountEditor from "$/routes/admin/users/AccountEditor.svelte";
 import { Ellipsis, KeyRound, UserPlus } from "@lucide/svelte";
 import {
   AlertDialog,
@@ -22,6 +17,11 @@ import {
   UnavailableState,
 } from "@trakkin/svelte";
 import { onMount } from "svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import { deleteUser, listUsers, revokeSessions, setUserAccess, type Account } from "#/lib/api/generated/client.ts";
+import { formatTimestamp } from "#/lib/presentation/format.ts";
+import AdminFrame from "#/routes/admin/AdminFrame.svelte";
+import AccountEditor from "#/routes/admin/users/AccountEditor.svelte";
 
 type Confirmation = {
   title: string;
@@ -166,8 +166,10 @@ onMount(() => void load());
         <Button
           icon={UserPlus}
           variant="primary"
-          onclick={() => edit()}>Create account</Button
+          onclick={() => edit()}
         >
+          Create account
+        </Button>
       {/snippet}
     </SearchToolbar>
     <div class="page-gutter @container min-h-0 flex-1 space-y-3 overflow-y-auto py-4 sm:py-5">
@@ -183,8 +185,9 @@ onMount(() => void load());
             <th>Last sign-in</th>
             <th
               class="sticky right-0 w-12 bg-surface-raised @max-3xl:border-l @max-3xl:shadow-[-8px_0_10px_-2px_var(--surface-raised)]"
-              ><span class="sr-only">Actions</span></th
             >
+              <span class="sr-only">Actions</span>
+            </th>
           {/snippet}
           {#each visible as user (user.id)}
             <tr class="bg-surface-panel hover:bg-surface-raised! focus-within:bg-surface-raised!">
@@ -195,16 +198,20 @@ onMount(() => void load());
                   onclick={(event) => {
                     opener = event.currentTarget;
                     selected = user;
-                  }}>{user.name}</button
+                  }}
                 >
+                  {user.name}
+                </button>
               </td>
-              <td
-                ><Chip
+              <td>
+                <Chip
                   status
                   size="xs"
-                  tone={user.disabled ? "warning" : "success"}>{user.disabled ? "Disabled" : "Active"}</Chip
-                ></td
-              >
+                  tone={user.disabled ? "warning" : "success"}
+                >
+                  {user.disabled ? "Disabled" : "Active"}
+                </Chip>
+              </td>
               <td>{user.admin ? "Administrator" : "Member"}</td>
               <td class="text-text-muted">{methods(user)}</td>
               <td class="tabular-nums">{user.activeSessions}</td>
@@ -231,15 +238,15 @@ onMount(() => void load());
                         />{/snippet}
                     </DropdownMenu.Trigger>
                     <DropdownMenu.Content align="end">
-                      {#if user.password}<DropdownMenu.Item onSelect={() => edit(user)}
-                          >Reset password</DropdownMenu.Item
-                        >{/if}
-                      {#if user.activeSessions}<DropdownMenu.Item onSelect={() => ask(user, "revoke")}
-                          >Sign out everywhere</DropdownMenu.Item
-                        >{/if}
-                      <DropdownMenu.Item onSelect={() => ask(user, "access")}
-                        >{user.disabled ? "Enable account" : "Disable account"}</DropdownMenu.Item
-                      >
+                      {#if user.password}<DropdownMenu.Item onSelect={() => edit(user)}>
+                          Reset password
+                        </DropdownMenu.Item>{/if}
+                      {#if user.activeSessions}<DropdownMenu.Item onSelect={() => ask(user, "revoke")}>
+                          Sign out everywhere
+                        </DropdownMenu.Item>{/if}
+                      <DropdownMenu.Item onSelect={() => ask(user, "access")}>
+                        {user.disabled ? "Enable account" : "Disable account"}
+                      </DropdownMenu.Item>
                       <DropdownMenu.Item onSelect={() => ask(user, "delete")}>Delete account</DropdownMenu.Item>
                     </DropdownMenu.Content>
                   </DropdownMenu.Root>
@@ -269,7 +276,7 @@ onMount(() => void load());
 >
   <Dialog.Drawer>
     {#if selected}
-      {@const detail = selected}
+      {const detail = $derived(selected)}
       <Dialog.Header
         title={detail.name}
         closeLabel="Close account details"
@@ -293,8 +300,10 @@ onMount(() => void load());
         <Dialog.Footer>
           <Button
             icon={KeyRound}
-            onclick={() => edit(detail)}>{passwordAction(detail)}</Button
+            onclick={() => edit(detail)}
           >
+            {passwordAction(detail)}
+          </Button>
         </Dialog.Footer>
       {/if}
     {/if}
@@ -320,7 +329,9 @@ onMount(() => void load());
       confirmLabel={confirmation.label}
       {busy}
       error={actionError}
-      onconfirm={confirm}>{confirmation.description}</AlertDialog.Confirm
+      onconfirm={confirm}
     >
+      {confirmation.description}
+    </AlertDialog.Confirm>
   </AlertDialog.Root>
 {/if}

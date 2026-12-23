@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
-import { fallback, json, mockApi } from "$tests/support/api";
-import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
+import { fallback, json, mockApi } from "#tests/support/api.ts";
+import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
 
 test("jump to latest appears when reading older logs and keeps messages in view", async ({ page }) => {
   const entries = Array.from({ length: 60 }, (_, i) => ({
@@ -164,7 +164,7 @@ test("filters dense stdout-style runtime logs", async ({ page }) => {
     },
   ]);
 
-  await page.getByRole("button", { name: "Log level filter" }).click();
+  await page.getByRole("combobox", { name: "Log level filter" }).click();
   await page.getByRole("option", { name: "Error" }).click();
   await expect(page.getByText("HTTP server started", { exact: true })).not.toBeVisible();
   await expect(errorLog).toBeVisible();
@@ -198,7 +198,7 @@ test("filters dense stdout-style runtime logs", async ({ page }) => {
   await search.fill("");
   await clipboard.evaluate((element) => element.remove());
 
-  await page.getByRole("button", { name: "Log level filter" }).click();
+  await page.getByRole("combobox", { name: "Log level filter" }).click();
   await page.getByRole("option", { name: "All levels" }).click();
   await page.getByRole("textbox", { name: "Search logs" }).fill("server started");
   await expect(page.getByText("Database connection unavailable", { exact: true })).not.toBeVisible();

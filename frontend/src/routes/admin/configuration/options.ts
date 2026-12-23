@@ -1,4 +1,4 @@
-import type { InstanceSettings, Setting, SettingChange } from "$/lib/api/generated/client";
+import type { InstanceSettings, Setting, SettingChange } from "#/lib/api/generated/client.ts";
 
 export type SectionProps = {
   settings: InstanceSettings;

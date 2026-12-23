@@ -1,8 +1,8 @@
-import type { CatalogFilter, FilterGroup, FilterType } from "$/lib/api/generated/client";
-import { normalizeDecimal, parseCalendarDate, parseHexBytes, parseSigned64 } from "$/lib/api/scalars";
-import { sentenceLabel } from "$/lib/presentation/format";
-import type { Filter } from "$/routes/catalog/filters";
 import type { FilterHint, FilterStep } from "@trakkin/svelte";
+import type { CatalogFilter, FilterGroup, FilterType } from "#/lib/api/generated/client.ts";
+import { normalizeDecimal, parseCalendarDate, parseHexBytes, parseSigned64 } from "#/lib/api/scalars.ts";
+import { sentenceLabel } from "#/lib/presentation/format.ts";
+import type { Filter } from "#/routes/catalog/filters.ts";
 
 export type Step = FilterStep<CatalogFilter>;
 type ValueStep = Extract<Step, { kind: "value" }>;

@@ -4,8 +4,8 @@ import type {
   ScalarValue,
   ConnectionInspection,
   ReconfigureConnectionInput,
-} from "$/lib/api/connections";
-import { parseHexBytes, parseSigned64, utf8Hex } from "$/lib/api/scalars";
+} from "#/lib/api/connections.ts";
+import { parseHexBytes, parseSigned64, utf8Hex } from "#/lib/api/scalars.ts";
 
 export type FieldDrafts = Record<string, string>;
 export type FieldResult<Value> = { value: Value; missing: string[] } | { value?: undefined; missing: string[] };

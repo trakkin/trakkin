@@ -1,4 +1,4 @@
-import type { MappingSourceResponse as MappingSource } from "$/lib/api/generated/client";
+import type { MappingSourceResponse as MappingSource } from "#/lib/api/generated/client.ts";
 
 type SourceStatus = {
   label: string;

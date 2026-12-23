@@ -1,9 +1,9 @@
 <script lang="ts">
-import type { ProviderSourceChecks, ProviderSourceResponse } from "$/lib/api/generated/client";
-import { formatTimestamp } from "$/lib/presentation/format";
-import SourceChecks from "$/routes/integrations/providers/SourceChecks.svelte";
 import { RefreshCw, ShieldCheck } from "@lucide/svelte";
 import { Button, MetadataGrid, Notice, SectionHeading } from "@trakkin/svelte";
+import type { ProviderSourceChecks, ProviderSourceResponse } from "#/lib/api/generated/client.ts";
+import { formatTimestamp } from "#/lib/presentation/format.ts";
+import SourceChecks from "#/routes/integrations/providers/SourceChecks.svelte";
 
 type Props = {
   source: ProviderSourceResponse;
@@ -54,8 +54,10 @@ async function save(event: SubmitEvent) {
 
 <SectionHeading
   icon={RefreshCw}
-  level={4}>Release checks</SectionHeading
+  level={4}
 >
+  Release checks
+</SectionHeading>
 <form
   class="space-y-2"
   onsubmit={save}
@@ -74,24 +76,30 @@ async function save(event: SubmitEvent) {
       <Button
         size="sm"
         disabled={pending}
-        onclick={() => edit()}>Cancel</Button
+        onclick={() => edit()}
       >
+        Cancel
+      </Button>
       <Button
         type="submit"
         variant="primary"
         size="sm"
-        loading={pending}>Save checks</Button
+        loading={pending}
       >
+        Save checks
+      </Button>
     </div>
   {/if}
 </form>
 
 <SectionHeading
   icon={ShieldCheck}
-  level={4}>Source publisher</SectionHeading
+  level={4}
 >
+  Source publisher
+</SectionHeading>
 {#if source.publisher}
-  {@const publisher = source.publisher}
+  {const publisher = $derived(source.publisher)}
   <div class="min-w-0 space-y-1.5 text-meta wrap-anywhere text-text-secondary">
     <span class="text-text-muted">{publisher.method === "keyless" ? "Sigstore identity" : "Public key (PEM)"}</span>
     {#if publisher.method === "keyless"}

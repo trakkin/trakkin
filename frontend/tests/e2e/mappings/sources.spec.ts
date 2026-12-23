@@ -1,7 +1,7 @@
-import type { MappingSourceResponse as MappingSource } from "$/lib/api/generated/client";
-import { fingerprint, state } from "$tests/e2e/mappings/fixtures";
-import { fallback, json, localMappingSource, mockApi } from "$tests/support/api";
-import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
+import type { MappingSourceResponse as MappingSource } from "#/lib/api/generated/client.ts";
+import { fingerprint, state } from "#tests/e2e/mappings/fixtures.ts";
+import { fallback, json, localMappingSource, mockApi } from "#tests/support/api.ts";
+import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
 
 test("mapping sources contain local mappings and user-managed Git repositories", async ({ page }) => {
   let sources: MappingSource[] = [localMappingSource];
@@ -178,7 +178,7 @@ test("source filters preserve priority and prevent partial reorders", async ({ p
   const rows = page.getByRole("list", { name: "Mapping sources" }).getByRole("listitem");
   await search.fill("weekly");
   await expect(rows.getByRole("heading")).toHaveText(["Community", "Archive"]);
-  await page.getByRole("button", { name: "Source status" }).click();
+  await page.getByRole("combobox", { name: "Source status" }).click();
   await page.getByRole("option", { name: "Needs attention" }).click();
   await expect(rows).toHaveCount(1);
   await expect(rows.getByTitle("Priority 2")).toBeVisible();

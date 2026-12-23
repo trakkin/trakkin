@@ -1,12 +1,12 @@
 <script lang="ts">
-import { ApiRequestError, getErrorMessage } from "$/lib/api/client";
-import type {
-  MappingSourceResponse as MappingSource,
-  SaveMappingSourceRequest as SaveMappingSourceInput,
-} from "$/lib/api/generated/client";
 import { Plus, Save } from "@lucide/svelte";
 import { Button, Dialog, Disclosure, Field, Notice, Switch, TextInput } from "@trakkin/svelte";
 import { tick, untrack } from "svelte";
+import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
+import type {
+  MappingSourceResponse as MappingSource,
+  SaveMappingSourceRequest as SaveMappingSourceInput,
+} from "#/lib/api/generated/client.ts";
 
 type Props = {
   open: boolean;
@@ -160,8 +160,10 @@ async function save(event: SubmitEvent): Promise<void> {
         <div class="flex items-center justify-between gap-3 border-y border-border-subtle py-4">
           <label
             class="text-label text-text-secondary"
-            for="source-enabled">Use mappings</label
+            for="source-enabled"
           >
+            Use mappings
+          </label>
           <Switch
             id="source-enabled"
             title="Use mappings from this source"
@@ -212,15 +214,19 @@ async function save(event: SubmitEvent): Promise<void> {
         <Button
           disabled={saving}
           onclick={() => (open = false)}
-          variant="ghost">Cancel</Button
+          variant="ghost"
         >
+          Cancel
+        </Button>
         <Button
           loading={saving}
           disabled={!name.trim() || !url.trim()}
           type="submit"
           variant="primary"
-          icon={source ? Save : Plus}>{source ? "Save changes" : "Add source"}</Button
+          icon={source ? Save : Plus}
         >
+          {source ? "Save changes" : "Add source"}
+        </Button>
       </Dialog.Footer>
     </form>
   </Dialog.Drawer>

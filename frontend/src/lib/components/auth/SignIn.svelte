@@ -1,10 +1,10 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import { getSession, login, startOidc, type Session } from "$/lib/api/generated/client";
-import AuthPanel from "$/lib/components/auth/AuthPanel.svelte";
-import { setSession } from "$/lib/state/session";
 import { page } from "$app/state";
 import { Button, Field, Notice, TextInput } from "@trakkin/svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import { getSession, login, startOidc, type Session } from "#/lib/api/generated/client.ts";
+import AuthPanel from "#/lib/components/auth/AuthPanel.svelte";
+import { setSession } from "#/lib/state/session.ts";
 
 type Props = { methods: Pick<Session, "oidc" | "password"> };
 
@@ -49,8 +49,8 @@ async function signIn(method: "password" | "oidc") {
         void signIn("password");
       }}
     >
-      <Field label="Username"
-        ><TextInput
+      <Field label="Username">
+        <TextInput
           name="username"
           autocomplete="username"
           autocapitalize="none"
@@ -58,25 +58,27 @@ async function signIn(method: "password" | "oidc") {
           bind:value={username}
           disabled={busy}
           required
-        /></Field
-      >
-      <Field label="Password"
-        ><TextInput
+        />
+      </Field>
+      <Field label="Password">
+        <TextInput
           type="password"
           name="password"
           autocomplete="current-password"
           bind:value={password}
           disabled={busy}
           required
-        /></Field
-      >
+        />
+      </Field>
       <Button
         variant="primary"
         class="w-full"
         type="submit"
         loading={pending === "password"}
-        disabled={busy}>Sign in</Button
+        disabled={busy}
       >
+        Sign in
+      </Button>
     </form>
   {/if}
   {#if methods.oidc}
@@ -85,8 +87,10 @@ async function signIn(method: "password" | "oidc") {
       variant={methods.password ? "secondary" : "primary"}
       loading={pending === "oidc"}
       disabled={busy}
-      onclick={() => signIn("oidc")}>Sign in with OpenID Connect</Button
+      onclick={() => signIn("oidc")}
     >
+      Sign in with OpenID Connect
+    </Button>
   {:else if !methods.password}
     <Notice>No sign-in method is available. Ask the administrator to check the server configuration.</Notice>
   {/if}

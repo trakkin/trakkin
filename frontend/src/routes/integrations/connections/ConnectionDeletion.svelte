@@ -1,9 +1,9 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import { type Connection, type ConnectionDeletionImpact } from "$/lib/api/connections";
-import { deleteConnection, getConnectionDeletionImpact } from "$/lib/api/generated/client";
 import { AlertDialog, LoadingState } from "@trakkin/svelte";
 import { onDestroy } from "svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import { type Connection, type ConnectionDeletionImpact } from "#/lib/api/connections.ts";
+import { deleteConnection, getConnectionDeletionImpact } from "#/lib/api/generated/client.ts";
 
 type Props = {
   connection: Connection | null;
@@ -104,13 +104,13 @@ async function confirm() {
       {:else if impact && impact.activeDiscoveryCount !== "0"}
         <p class="mt-4 text-label text-danger">Wait for library discovery to finish before disconnecting.</p>
       {:else if impact}
-        <label class="mt-4 flex gap-2 text-label"
-          ><input
+        <label class="mt-4 flex gap-2 text-label">
+          <input
             type="checkbox"
             bind:checked={forget}
             disabled={deleting}
-          />Forget this connection and permanently delete its local libraries and policies</label
-        >
+          />Forget this connection and permanently delete its local libraries and policies
+        </label>
       {/if}
     {/snippet}
   </AlertDialog.Confirm>

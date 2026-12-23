@@ -1,11 +1,11 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import { recover, type Protection, type RecoveryTarget } from "$/lib/api/generated/client";
-import { sessionRequest } from "$/lib/state/session";
 import { goto } from "$app/navigation";
 import { resolve } from "$app/paths";
 import { History } from "@lucide/svelte";
 import { Button, Checkbox, Notice, Select } from "@trakkin/svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import { recover, type Protection, type RecoveryTarget } from "#/lib/api/generated/client.ts";
+import { sessionRequest } from "#/lib/state/session.ts";
 
 let { target, disabled = false }: { target: RecoveryTarget; disabled?: boolean } = $props();
 let protection = $state<Protection>("until_sources_change");
@@ -20,7 +20,7 @@ async function preview() {
   const { signal } = sessionRequest();
   try {
     const { run } = await recover({ target, protection, includeRemovals }, { signal });
-    if (!signal.aborted) await goto(resolve("/synchronization") + "?run=" + run.id);
+    if (!signal.aborted) await goto(resolve("synchronization") + "?run=" + run.id);
   } catch (cause) {
     if (!signal.aborted) error = getErrorMessage(cause, "Could not start the comparison.");
   } finally {

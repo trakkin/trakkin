@@ -17,6 +17,7 @@ use thiserror::Error;
 
 pub(crate) const LAST_BACKUP: &str = ".last-backup";
 const MANIFEST_PATH: &str = "backup.json";
+const POSTGRESQL_MAJOR: &str = "19";
 const MAX_MANIFEST_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_ENTRIES: usize = 100_000;
 const MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024 * 1024;
@@ -95,7 +96,7 @@ pub fn create(directory: &Path, destination: &Path) -> Result<(), BackupError> {
         return Err(BackupError::Invalid("invalid PostgreSQL major version"));
     }
     let postgresql_major = fs::read_to_string(directory.join("postgres/data/PG_VERSION"))?;
-    if postgresql_major.trim() != "18" {
+    if postgresql_major.trim() != POSTGRESQL_MAJOR {
         return Err(BackupError::Invalid("unsupported PostgreSQL major version"));
     }
     let parent = destination
@@ -125,7 +126,7 @@ fn publish(directory: &Path, destination: &Path, recipient: &str) -> Result<(), 
         schema: "trakkin.backup/v1".into(),
         architecture: std::env::consts::ARCH.into(),
         operating_system: std::env::consts::OS.into(),
-        postgresql_major: "18".into(),
+        postgresql_major: POSTGRESQL_MAJOR.into(),
         entries,
     };
     validate(&manifest)?;
@@ -322,7 +323,8 @@ pub fn restore(archive_path: &Path, destination: &Path) -> Result<(), BackupErro
         return Err(BackupError::Invalid("unindexed backup content"));
     }
     if fs::read(staging.path().join("master.key"))?.len() != 32
-        || fs::read_to_string(staging.path().join("postgres/data/PG_VERSION"))?.trim() != "18"
+        || fs::read_to_string(staging.path().join("postgres/data/PG_VERSION"))?.trim()
+            != POSTGRESQL_MAJOR
     {
         return Err(BackupError::Invalid(
             "incompatible restored database or master key",
@@ -431,7 +433,7 @@ fn excluded(path: &Path) -> bool {
 
 fn validate(manifest: &Manifest) -> Result<(), BackupError> {
     if manifest.schema != "trakkin.backup/v1"
-        || manifest.postgresql_major != "18"
+        || manifest.postgresql_major != POSTGRESQL_MAJOR
         || manifest.architecture != std::env::consts::ARCH
         || manifest.operating_system != std::env::consts::OS
         || manifest.entries.len() > MAX_ENTRIES
@@ -583,7 +585,11 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         fs::create_dir_all(directory.path().join("postgres/data/global")).unwrap();
         fs::create_dir_all(directory.path().join("postgres/data/pg_wal/archive_status")).unwrap();
-        fs::write(directory.path().join("postgres/data/PG_VERSION"), b"18\n").unwrap();
+        fs::write(
+            directory.path().join("postgres/data/PG_VERSION"),
+            format!("{POSTGRESQL_MAJOR}\n"),
+        )
+        .unwrap();
         fs::write(
             directory.path().join("postgres/data/global/pg_control"),
             b"control",

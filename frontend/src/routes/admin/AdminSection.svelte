@@ -15,8 +15,10 @@ let { title, icon, id, actions, children }: Props = $props();
   <div class="flex items-center justify-between gap-3">
     <SectionHeading
       {icon}
-      class="flex-1">{title}</SectionHeading
+      class="flex-1"
     >
+      {title}
+    </SectionHeading>
     {@render actions?.()}
   </div>
   {@render children()}

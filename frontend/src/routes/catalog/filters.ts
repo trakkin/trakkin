@@ -1,6 +1,6 @@
-import type { CatalogFilter } from "$/lib/api/generated/client";
 import { encodeQuery, QueryBuilder, type QueryEntry } from "@sift-query/client";
 import type { SearchFilter } from "@trakkin/svelte";
+import type { CatalogFilter } from "#/lib/api/generated/client.ts";
 
 export type Filter = SearchFilter<CatalogFilter>;
 export type Match = "all" | "any";

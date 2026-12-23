@@ -549,7 +549,7 @@ fn positions(reference: &str, target: &str, items: &[Item], offset: usize) -> Ma
                         .extents
                         .iter()
                         .find(|extent| extent.axis == counter.field)?;
-                    Some((counter, extent.count / counter.ticks_per_unit.get()))
+                    Some((counter, extent.count / counter.ticks_per_unit))
                 })
                 .flat_map(|(counter, count)| {
                     (1..=count).map(|ordinal| Position {

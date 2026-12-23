@@ -1,5 +1,5 @@
-import type { Connection, ConnectionSource } from "$/lib/api/connections";
-import { listConnections } from "$/lib/api/generated/client";
+import type { Connection, ConnectionSource } from "#/lib/api/connections.ts";
+import { listConnections } from "#/lib/api/generated/client.ts";
 
 export type SourceDirectoryEntry = {
   connection: Connection;

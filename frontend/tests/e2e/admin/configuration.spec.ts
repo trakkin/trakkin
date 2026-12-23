@@ -1,6 +1,6 @@
-import { overview } from "$tests/e2e/admin/fixtures";
-import { configuration, fallback, json, mockApi } from "$tests/support/api";
-import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
+import { overview } from "#tests/e2e/admin/fixtures.ts";
+import { configuration, fallback, json, mockApi } from "#tests/support/api.ts";
+import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
 
 test("an administrator can save a public URL and undo a pending change", async ({ page }) => {
   const address = "https://media.example.org/team/reader";

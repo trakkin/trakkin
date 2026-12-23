@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AuthenticationStep } from "$/lib/api/connections";
-import { authenticationPolling, mergePrompt } from "$/routes/integrations/connections/authentication-polling";
+import type { AuthenticationStep } from "#/lib/api/connections.ts";
+import { authenticationPolling, mergePrompt } from "#/routes/integrations/connections/authentication-polling.ts";
 
 const waiting: AuthenticationStep = {
   id: "authentication",

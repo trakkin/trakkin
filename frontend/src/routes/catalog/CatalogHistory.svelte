@@ -1,11 +1,11 @@
 <script lang="ts">
-import { itemEvents, type CatalogEvent, type Item } from "$/lib/api/generated/client";
-import { PagedResults } from "$/lib/api/paged-results.svelte";
-import { utf8Hex } from "$/lib/api/scalars";
-import { formatInstant, sentenceLabel } from "$/lib/presentation/format";
 import { resolve } from "$app/paths";
 import { ArrowUpRight, History } from "@lucide/svelte";
 import { Button, LoadingState, Notice, SectionHeading } from "@trakkin/svelte";
+import { itemEvents, type CatalogEvent, type Item } from "#/lib/api/generated/client.ts";
+import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
+import { utf8Hex } from "#/lib/api/scalars.ts";
+import { formatInstant, sentenceLabel } from "#/lib/presentation/format.ts";
 
 type Props = { sourceId: string; item: Item };
 
@@ -29,20 +29,20 @@ $effect(() => {
   <SectionHeading
     icon={History}
     level={3}
-    class="mb-4">Activity history</SectionHeading
+    class="mb-4"
   >
+    Activity history
+  </SectionHeading>
   {#if history.items.length}
     <ul class="divide-y divide-border-subtle">
       {#each history.items as { id, event } (id)}
         <li class="flex flex-wrap justify-between gap-x-3 py-2.5 text-label">
-          <span
-            >{sentenceLabel(event.kind)}{event.progress
-              ? ` \u00b7 ${event.progress.axis} ${event.progress.count}`
-              : ""}</span
-          >
-          <span class="text-meta text-text-muted"
-            >{event.time.kind === "instant" ? formatInstant(event.time.value) : event.time.value}</span
-          >
+          <span>
+            {sentenceLabel(event.kind)}{event.progress ? ` \u00b7 ${event.progress.axis} ${event.progress.count}` : ""}
+          </span>
+          <span class="text-meta text-text-muted">
+            {event.time.kind === "instant" ? formatInstant(event.time.value) : event.time.value}
+          </span>
         </li>
       {/each}
     </ul>
@@ -66,7 +66,7 @@ $effect(() => {
     </Button>
   {/if}
   <a
-    href={resolve("/synchronization")}
+    href={resolve("synchronization")}
     class="mt-5 inline-flex items-center gap-1 text-meta text-text-muted hover:text-text-primary"
   >
     View synchronization runs<ArrowUpRight size={12} />

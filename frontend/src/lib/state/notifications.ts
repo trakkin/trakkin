@@ -1,4 +1,5 @@
-import { getErrorMessage } from "$/lib/api/client";
+import { readable } from "svelte/store";
+import { getErrorMessage } from "#/lib/api/client.ts";
 import {
   actNotification,
   clearNotifications as clearNotices,
@@ -6,10 +7,9 @@ import {
   readNotifications,
   type NoticeAction,
   type Notification,
-} from "$/lib/api/generated/client";
-import { abortableDelay } from "$/lib/api/polling";
-import { currentUser } from "$/lib/state/session";
-import { readable } from "svelte/store";
+} from "#/lib/api/generated/client.ts";
+import { abortableDelay } from "#/lib/api/polling.ts";
+import { currentUser } from "#/lib/state/session.ts";
 
 type NotificationState = { notices: Notification[]; error: string };
 const emptyState: NotificationState = { notices: [], error: "" };

@@ -1,13 +1,13 @@
 <script lang="ts">
-import { catalogHref } from "$/lib/api/catalog";
-import type { AttemptAction, ReviewDecision, WriteDetail, WriteStatus } from "$/lib/api/generated/client";
-import type { SourceDirectoryEntry } from "$/lib/api/source-directory";
-import ValueChanges from "$/lib/components/ValueChanges.svelte";
-import { formatInstant, sentenceLabel } from "$/lib/presentation/format";
-import { fieldLabel, valueLabel, writeChanges } from "$/lib/presentation/synchronization";
-import WriteEvidence from "$/routes/synchronization/WriteEvidence.svelte";
 import { ArrowRight, ArrowUpRight, Check, Library } from "@lucide/svelte";
 import { Button, Chip, type ChipTone } from "@trakkin/svelte";
+import { catalogHref } from "#/lib/api/catalog.ts";
+import type { AttemptAction, ReviewDecision, WriteDetail, WriteStatus } from "#/lib/api/generated/client.ts";
+import type { SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
+import ValueChanges from "#/lib/components/ValueChanges.svelte";
+import { formatInstant, sentenceLabel } from "#/lib/presentation/format.ts";
+import { fieldLabel, valueLabel, writeChanges } from "#/lib/presentation/synchronization.ts";
+import WriteEvidence from "#/routes/synchronization/WriteEvidence.svelte";
 
 type Props = {
   write: WriteDetail;
@@ -80,13 +80,13 @@ const warnings = $derived.by(() => {
           aria-hidden="true"
         />
         {#if document.origin !== "policy" || sources.length}
-          <span
-            >{document.origin === "edit"
+          <span>
+            {document.origin === "edit"
               ? "Catalog edit"
               : document.origin === "recovery"
                 ? "Recovery"
-                : sources.join(", ")}</span
-          >
+                : sources.join(", ")}
+          </span>
           <ArrowRight
             size={12}
             aria-hidden="true"
@@ -106,15 +106,19 @@ const warnings = $derived.by(() => {
         {:else}<span>{destination?.source.displayName ?? "Unavailable library"}</span>{/if}
         {#if document.operation === "create"}<Chip
             size="inline"
-            tone="info">New library entry</Chip
-          >{/if}
+            tone="info"
+          >
+            New library entry
+          </Chip>{/if}
       </div>
     </div>
     <Chip
       size="inline"
       tone={tones[write.status]}
-      status>{sentenceLabel(write.status)}</Chip
+      status
     >
+      {sentenceLabel(write.status)}
+    </Chip>
   </div>
   {#if removing}
     <p class="text-label font-medium text-warning">Remove library entry</p>
@@ -148,15 +152,19 @@ const warnings = $derived.by(() => {
         size="sm"
         variant="secondary"
         disabled={busy}
-        onclick={() => onresolve("check_again")}>Check again</Button
+        onclick={() => onresolve("check_again")}
       >
+        Check again
+      </Button>
       {#if !write.resolution}
         <Button
           size="sm"
           variant="ghost"
           disabled={busy}
-          onclick={() => onresolve("acknowledge")}>Acknowledge unknown outcome</Button
+          onclick={() => onresolve("acknowledge")}
         >
+          Acknowledge unknown outcome
+        </Button>
       {/if}
     </div>
   {/if}
@@ -172,24 +180,30 @@ const warnings = $derived.by(() => {
           size="sm"
           variant="ghost"
           disabled={busy}
-          onclick={() => onreview({ action: "skip" })}>Skip</Button
+          onclick={() => onreview({ action: "skip" })}
         >
+          Skip
+        </Button>
         {#if document.fields.length}
           <Button
             size="sm"
             variant="ghost"
             title="Skip and lock these fields until the sources change"
             disabled={busy}
-            onclick={() => onreview({ action: "skip_and_lock", mode: "until_sources_change" })}>Skip and lock</Button
+            onclick={() => onreview({ action: "skip_and_lock", mode: "until_sources_change" })}
           >
+            Skip and lock
+          </Button>
         {/if}
         {#if removing}
           {#if confirming}
             <Button
               size="sm"
               variant="ghost"
-              onclick={() => (confirming = false)}>Keep entry</Button
+              onclick={() => (confirming = false)}
             >
+              Keep entry
+            </Button>
             <Button
               size="sm"
               variant="danger"
@@ -197,23 +211,29 @@ const warnings = $derived.by(() => {
               onclick={() => {
                 confirming = false;
                 onreview({ action: "confirm_removal" });
-              }}>Confirm removal</Button
+              }}
             >
+              Confirm removal
+            </Button>
           {:else}
             <Button
               size="sm"
               variant="secondary"
               disabled={busy}
-              onclick={() => (confirming = true)}>Review removal</Button
+              onclick={() => (confirming = true)}
             >
+              Review removal
+            </Button>
           {/if}
         {:else}
           <Button
             size="sm"
             icon={Check}
             disabled={busy}
-            onclick={() => onreview({ action: "approve" })}>Approve</Button
+            onclick={() => onreview({ action: "approve" })}
           >
+            Approve
+          </Button>
         {/if}
       </div>
     {/if}

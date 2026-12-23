@@ -1,9 +1,9 @@
 <script lang="ts">
-import type { ProviderPublisher, TrustProviderSourceRequest } from "$/lib/api/generated/client";
-import SourceChecks from "$/routes/integrations/providers/SourceChecks.svelte";
-import SourcePublisher from "$/routes/integrations/providers/SourcePublisher.svelte";
 import { ShieldCheck } from "@lucide/svelte";
 import { Button, Checkbox, Field, TextInput } from "@trakkin/svelte";
+import type { ProviderPublisher, TrustProviderSourceRequest } from "#/lib/api/generated/client.ts";
+import SourceChecks from "#/routes/integrations/providers/SourceChecks.svelte";
+import SourcePublisher from "#/routes/integrations/providers/SourcePublisher.svelte";
 
 type Props = {
   open: boolean;
@@ -122,15 +122,19 @@ async function addSource(browseOnly = false) {
         onclick={oncancel}
         size="sm"
         variant="ghost"
-        disabled={pending}>Cancel</Button
+        disabled={pending}
       >
+        Cancel
+      </Button>
       <Button
         size="sm"
         type="button"
         variant="secondary"
         disabled={pending || !repositoryUrl.trim()}
-        onclick={() => addSource(true)}>Browse only</Button
+        onclick={() => addSource(true)}
       >
+        Browse only
+      </Button>
       <Button
         disabled={!repositoryUrl.trim() || !trustConfirmed}
         loading={pending}

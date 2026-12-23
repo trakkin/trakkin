@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AdapterField, ConnectionInspection } from "$/lib/api/connections";
+import type { AdapterField, ConnectionInspection } from "#/lib/api/connections.ts";
 import {
   adapterValue,
   authenticationInput,
@@ -8,7 +8,7 @@ import {
   fieldValue,
   inspectionDrafts,
   valueToDraft,
-} from "$/routes/integrations/connections/fields";
+} from "#/routes/integrations/connections/fields.ts";
 
 const field: AdapterField = {
   key: "name",

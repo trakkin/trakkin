@@ -1,11 +1,11 @@
 <script lang="ts">
-import type { Activity, ActivityEvidence } from "$/lib/api/generated/client";
-import MappingReferences from "$/lib/components/mappings/MappingReferences.svelte";
-import ValueChanges from "$/lib/components/ValueChanges.svelte";
-import { formatInstant, sentenceLabel } from "$/lib/presentation/format";
-import { changeLabels, findingLabels, writeChanges } from "$/lib/presentation/synchronization";
 import { GitCompare, Link2, RefreshCw, ScanLine } from "@lucide/svelte";
 import { Chip, SectionHeading } from "@trakkin/svelte";
+import type { Activity, ActivityEvidence } from "#/lib/api/generated/client.ts";
+import MappingReferences from "#/lib/components/mappings/MappingReferences.svelte";
+import ValueChanges from "#/lib/components/ValueChanges.svelte";
+import { formatInstant, sentenceLabel } from "#/lib/presentation/format.ts";
+import { changeLabels, findingLabels, writeChanges } from "#/lib/presentation/synchronization.ts";
 
 type Props = { event: Activity; evidence: ActivityEvidence };
 
@@ -30,7 +30,7 @@ const changes = $derived.by(() => {
 </script>
 
 {#if evidence.kind === "change" || evidence.kind === "write"}
-  {@const observed = evidence.kind === "change"}
+  {const observed = $derived(evidence.kind === "change")}
   <section
     aria-label={observed ? "Observed changes" : "Synchronization changes"}
     class="space-y-2.5"
@@ -38,12 +38,9 @@ const changes = $derived.by(() => {
     <SectionHeading
       level={3}
       icon={GitCompare}
-      >{observed
-        ? "What changed"
-        : event.status === "review"
-          ? "Proposed changes"
-          : "Requested changes"}</SectionHeading
     >
+      {observed ? "What changed" : event.status === "review" ? "Proposed changes" : "Requested changes"}
+    </SectionHeading>
     <ValueChanges {changes} />
     {#if evidence.kind === "write"}
       {#each evidence.data.events ?? [] as appended}
@@ -67,8 +64,10 @@ const changes = $derived.by(() => {
   >
     <SectionHeading
       level={3}
-      icon={ScanLine}>Scan result</SectionHeading
+      icon={ScanLine}
     >
+      Scan result
+    </SectionHeading>
     <p class="text-label text-text-secondary">
       {evidence.data.itemCount.toLocaleString()}
       {evidence.data.itemCount === 1 ? "item" : "items"} scanned
@@ -84,8 +83,10 @@ const changes = $derived.by(() => {
   >
     <SectionHeading
       level={3}
-      icon={RefreshCw}>Current run</SectionHeading
+      icon={RefreshCw}
     >
+      Current run
+    </SectionHeading>
     {#if evidence.data.status !== event.status}
       <p class="text-label text-text-secondary">{sentenceLabel(evidence.data.status)}</p>
     {/if}
@@ -112,8 +113,10 @@ const changes = $derived.by(() => {
   <section aria-label="Related identifiers">
     <SectionHeading
       level={3}
-      icon={Link2}>Identifiers</SectionHeading
+      icon={Link2}
     >
+      Identifiers
+    </SectionHeading>
     <MappingReferences references={evidence.data.references} />
   </section>
 {/if}

@@ -1,7 +1,7 @@
 <script lang="ts">
-import type { Activity } from "$/lib/api/generated/client";
-import { activityConnectionIcon } from "$/lib/presentation/activity";
 import { Server } from "@lucide/svelte";
+import type { Activity } from "#/lib/api/generated/client.ts";
+import { activityConnectionIcon } from "#/lib/presentation/activity.ts";
 
 type Props = { event: Activity; detailed?: boolean };
 

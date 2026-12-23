@@ -1,13 +1,13 @@
 <script lang="ts">
-import { waitForScan, requireCompletedScan } from "$/lib/api/catalog";
-import { ApiRequestError, getErrorMessage } from "$/lib/api/client";
-import type { ConnectionSource } from "$/lib/api/connections";
-import { startScan, selectConnectionSources } from "$/lib/api/generated/client";
-import { countLabel } from "$/lib/presentation/format";
-import ConnectionSourceRow from "$/routes/integrations/connections/ConnectionSourceRow.svelte";
 import { Library, RefreshCw, Save } from "@lucide/svelte";
 import { AlertDialog, Button, Checkbox, EmptyState, LoadingState, Notice } from "@trakkin/svelte";
 import { onDestroy } from "svelte";
+import { waitForScan, requireCompletedScan } from "#/lib/api/catalog.ts";
+import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
+import type { ConnectionSource } from "#/lib/api/connections.ts";
+import { startScan, selectConnectionSources } from "#/lib/api/generated/client.ts";
+import { countLabel } from "#/lib/presentation/format.ts";
+import ConnectionSourceRow from "#/routes/integrations/connections/ConnectionSourceRow.svelte";
 
 type Props = {
   connectionId: string;
@@ -139,16 +139,20 @@ async function confirm() {
           disabled={!oncancel}
           onclick={oncancel}
           size="sm"
-          variant="ghost">Cancel</Button
+          variant="ghost"
         >
+          Cancel
+        </Button>
       {:else}
         <Button
           disabled={busy}
           onclick={ondiscover}
           size="sm"
           variant="ghost"
-          icon={RefreshCw}>Discover</Button
+          icon={RefreshCw}
         >
+          Discover
+        </Button>
       {/if}
     </div>
   </header>
@@ -193,7 +197,8 @@ async function confirm() {
         size="sm"
         variant="ghost"
         icon={Save}
-        >Save
+      >
+        Save
       </Button>
       <Button
         loading={busy}

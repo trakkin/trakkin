@@ -1,17 +1,17 @@
 <script lang="ts">
-import { type CatalogEntry, getCatalogItem } from "$/lib/api/catalog";
-import { getErrorMessage } from "$/lib/api/client";
-import { latestRequest } from "$/lib/api/latest-request";
-import CatalogMetadata from "$/lib/components/catalog/CatalogMetadata.svelte";
-import { sessionRequest } from "$/lib/state/session";
-import CatalogHistory from "$/routes/catalog/CatalogHistory.svelte";
-import CatalogMappings from "$/routes/catalog/CatalogMappings.svelte";
-import CatalogRecovery from "$/routes/catalog/CatalogRecovery.svelte";
-import CatalogState from "$/routes/catalog/CatalogState.svelte";
-import { entryName } from "$/routes/catalog/listing";
 import { FolderOpen, ScanLine, X } from "@lucide/svelte";
 import { Button, IconButton, LoadingState, MediaArtwork, Notice, Tabs, type ArtworkImage } from "@trakkin/svelte";
 import { SvelteSet } from "svelte/reactivity";
+import { type CatalogEntry, getCatalogItem } from "#/lib/api/catalog.ts";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import { latestRequest } from "#/lib/api/latest-request.ts";
+import CatalogMetadata from "#/lib/components/catalog/CatalogMetadata.svelte";
+import { sessionRequest } from "#/lib/state/session.ts";
+import CatalogHistory from "#/routes/catalog/CatalogHistory.svelte";
+import CatalogMappings from "#/routes/catalog/CatalogMappings.svelte";
+import CatalogRecovery from "#/routes/catalog/CatalogRecovery.svelte";
+import CatalogState from "#/routes/catalog/CatalogState.svelte";
+import { entryName } from "#/routes/catalog/listing.ts";
 
 type Props = {
   entry: CatalogEntry;
@@ -96,8 +96,10 @@ async function refresh() {
         size="sm"
         variant="ghost"
         icon={FolderOpen}
-        onclick={onbrowse}>Browse collection</Button
+        onclick={onbrowse}
       >
+        Browse collection
+      </Button>
     </div>
   {/if}
   <Tabs.Root
@@ -124,8 +126,10 @@ async function refresh() {
           {#snippet actions()}<Button
               size="sm"
               variant="ghost"
-              onclick={refresh}>Retry details</Button
-            >{/snippet}
+              onclick={refresh}
+            >
+              Retry details
+            </Button>{/snippet}
         </Notice>
       {/if}
       <Tabs.Content value="overview">

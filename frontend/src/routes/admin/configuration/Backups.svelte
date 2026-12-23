@@ -1,15 +1,15 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import { listBackups, startBackup, type BackupRun } from "$/lib/api/generated/client";
-import { formatBytes, formatTimestamp } from "$/lib/presentation/format";
-import AdminSection from "$/routes/admin/AdminSection.svelte";
-import { backupUnavailable } from "$/routes/admin/backups";
-import { setting, type SectionProps } from "$/routes/admin/configuration/options";
-import OptionsForm from "$/routes/admin/configuration/OptionsForm.svelte";
-import SettingRow from "$/routes/admin/configuration/SettingRow.svelte";
 import { Archive, RefreshCw } from "@lucide/svelte";
 import { Button, Chip, IconButton, Notice, Table } from "@trakkin/svelte";
 import { onMount } from "svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import { listBackups, startBackup, type BackupRun } from "#/lib/api/generated/client.ts";
+import { formatBytes, formatTimestamp } from "#/lib/presentation/format.ts";
+import AdminSection from "#/routes/admin/AdminSection.svelte";
+import { backupUnavailable } from "#/routes/admin/backups.ts";
+import { setting, type SectionProps } from "#/routes/admin/configuration/options.ts";
+import OptionsForm from "#/routes/admin/configuration/OptionsForm.svelte";
+import SettingRow from "#/routes/admin/configuration/SettingRow.svelte";
 
 let { settings, busy, onsave }: SectionProps = $props();
 let runs = $state.raw<BackupRun[]>([]);
@@ -79,8 +79,10 @@ onMount(() => {
       <Button
         size="sm"
         disabled={!destination || dirty || busy || loading || running}
-        onclick={() => void refresh(true)}>{running ? "Backing up\u2026" : "Back up now"}</Button
+        onclick={() => void refresh(true)}
       >
+        {running ? "Backing up\u2026" : "Back up now"}
+      </Button>
     {/if}
   {/snippet}
   {#if settings.backupsAvailable}
@@ -171,15 +173,16 @@ onMount(() => {
                 size="xs"
                 status
                 tone={run.error ? "warning" : run.removed ? "neutral" : run.finishedAt ? "success" : "info"}
-                >{run.error ? "Failed" : run.removed ? "Removed" : run.finishedAt ? "Verified" : "Running"}</Chip
               >
+                {run.error ? "Failed" : run.removed ? "Removed" : run.finishedAt ? "Verified" : "Running"}
+              </Chip>
               {#if run.error}<span class="ml-2 text-meta text-warning">{run.error}</span>{/if}
             </td>
             <td>{run.actor}</td>
             <td class="tabular-nums">{run.sizeBytes ? formatBytes(run.sizeBytes) : "\u2014"}</td>
-            <td class="select-all text-meta text-text-muted"
-              >{run.destination}/trakkin-{run.id}.tar{run.encrypted ? ".age" : ""}</td
-            >
+            <td class="select-all text-meta text-text-muted">
+              {run.destination}/trakkin-{run.id}.tar{run.encrypted ? ".age" : ""}
+            </td>
           </tr>
         {/each}
       </Table>

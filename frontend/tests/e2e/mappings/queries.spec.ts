@@ -1,9 +1,9 @@
-import type { MappingResult } from "$/lib/api/generated/client";
-import { utf8Hex } from "$/lib/api/scalars";
-import { checked, claim, corrected, fingerprint, original, state } from "$tests/e2e/mappings/fixtures";
-import { fallback, json, localMappingSource, mockApi } from "$tests/support/api";
-import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
-import { catalogEntry } from "$tests/support/catalog";
+import type { MappingResult } from "#/lib/api/generated/client.ts";
+import { utf8Hex } from "#/lib/api/scalars.ts";
+import { checked, claim, corrected, fingerprint, original, state } from "#tests/e2e/mappings/fixtures.ts";
+import { fallback, json, localMappingSource, mockApi } from "#tests/support/api.ts";
+import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
+import { catalogEntry } from "#tests/support/catalog.ts";
 
 test("mapping hints combine source, relationship and exact reference filters with catalog context", async ({
   page,

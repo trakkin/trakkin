@@ -1,6 +1,6 @@
-import { utf8Hex } from "$/lib/api/scalars";
-import { deletionImpact, configurationInspection, adapterField } from "$tests/e2e/connections/fixtures";
-import { communitySource } from "$tests/e2e/providers/fixtures";
+import { utf8Hex } from "#/lib/api/scalars.ts";
+import { deletionImpact, configurationInspection, adapterField } from "#tests/e2e/connections/fixtures.ts";
+import { communitySource } from "#tests/e2e/providers/fixtures.ts";
 import {
   apiError,
   connection,
@@ -13,8 +13,8 @@ import {
   refreshScan,
   discovery,
   timestamp,
-} from "$tests/support/api";
-import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
+} from "#tests/support/api.ts";
+import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
 
 test("shows connections without per-library reads or preloading provider choices", async ({ page }) => {
   const requests: string[] = [];
@@ -318,7 +318,7 @@ test("uses published IDs for providers available before installation", async ({ 
   await page.goto("/integrations/connections");
   await page.getByRole("button", { name: "New connection", exact: true }).first().click();
 
-  const provider = page.getByRole("button", { name: "Provider", exact: true });
+  const provider = page.getByRole("combobox", { name: "Provider", exact: true });
   await expect(provider).toHaveText(otherProviderId);
   await provider.press("Enter");
   await expect(page.getByRole("option", { name: otherProviderId, exact: true })).toBeVisible();
@@ -445,7 +445,7 @@ test("Library user remains a disabled selector before sign-in", async ({ page })
   });
   await page.goto("/integrations/connections");
   await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
-  const selector = page.getByRole("button", { name: "Library user", exact: true });
+  const selector = page.getByRole("combobox", { name: "Library user", exact: true });
   await expect(selector).toBeVisible();
   await expect(selector).toBeDisabled();
   await expect(selector).toContainText("Sign in to load Library users");
@@ -497,7 +497,7 @@ for (const administrator of [true, false]) {
     });
     await page.goto("/integrations/connections");
     await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
-    const selector = page.getByRole("button", { name: "Library user", exact: true });
+    const selector = page.getByRole("combobox", { name: "Library user", exact: true });
     if (administrator) {
       await expect(selector).toBeEnabled();
       await selector.click();
@@ -707,7 +707,7 @@ test("connection status and search survive the shared heading refresh without lo
     return fallback(route);
   });
   await page.goto("/integrations/connections");
-  const status = page.getByRole("button", { name: "Connection status", exact: true });
+  const status = page.getByRole("combobox", { name: "Connection status", exact: true });
   await status.click();
   await page.getByRole("option", { name: "Unavailable", exact: true }).click();
   await page.getByRole("textbox", { name: "Search connections" }).fill("unavailable");

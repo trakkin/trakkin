@@ -1,10 +1,10 @@
 <script lang="ts">
-import type { Activity } from "$/lib/api/generated/client";
-import { activityIconStyle, activityImages, activityKindLabel, activityStyle } from "$/lib/presentation/activity";
-import { sentenceLabel } from "$/lib/presentation/format";
-import ActivityConnection from "$/routes/activity/ActivityConnection.svelte";
 import { ChevronRight } from "@lucide/svelte";
 import { Chip, MediaArtwork } from "@trakkin/svelte";
+import type { Activity } from "#/lib/api/generated/client.ts";
+import { activityIconStyle, activityImages, activityKindLabel, activityStyle } from "#/lib/presentation/activity.ts";
+import { sentenceLabel } from "#/lib/presentation/format.ts";
+import ActivityConnection from "#/routes/activity/ActivityConnection.svelte";
 
 type Props = {
   event: Activity;
@@ -27,9 +27,9 @@ const images = $derived(activityImages(event));
     title={date.toLocaleString()}
   >
     <span class="hidden sm:inline">{date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}</span>
-    <span class="sm:hidden"
-      >{date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</span
-    >
+    <span class="sm:hidden">
+      {date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}
+    </span>
   </time>
   <span
     aria-hidden="true"
@@ -65,8 +65,10 @@ const images = $derived(activityImages(event));
           <ActivityConnection {event} />
           <span
             aria-hidden="true"
-            class="hidden @[15rem]:inline">&middot;</span
+            class="hidden @[15rem]:inline"
           >
+            &middot;
+          </span>
         {/if}
         <span class="shrink-0 @max-[15rem]:basis-full">{activityKindLabel(event.kind)}</span>
       </div>
@@ -76,8 +78,10 @@ const images = $derived(activityImages(event));
           class="@sm:col-start-2 @sm:row-span-3 @sm:row-start-1"
           size="inline"
           tone={style.tone}
-          status>{sentenceLabel(event.status)}</Chip
+          status
         >
+          {sentenceLabel(event.status)}
+        </Chip>
       {/if}
       {#if event.summary}<p
           class="col-start-1 line-clamp-2 basis-full text-meta leading-4.5 wrap-anywhere text-text-secondary"

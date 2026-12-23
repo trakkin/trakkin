@@ -6,7 +6,7 @@ import {
   inputRequiredAuthentication,
   waitingAuthentication,
   completedAuthentication,
-} from "$tests/e2e/connections/fixtures";
+} from "#tests/e2e/connections/fixtures.ts";
 import {
   apiError,
   authenticationId,
@@ -17,8 +17,8 @@ import {
   mockApi,
   source,
   discovery,
-} from "$tests/support/api";
-import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
+} from "#tests/support/api.ts";
+import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
 
 test("completed authentication can reconnect after saving configuration", async ({ page }) => {
   let configurationRequests = 0;

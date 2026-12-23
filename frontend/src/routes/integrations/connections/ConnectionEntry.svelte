@@ -1,31 +1,4 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import {
-  type Connection,
-  type ConnectionDiscovery,
-  type ConnectionInspection,
-  type ConnectionSource,
-  waitForDiscovery,
-} from "$/lib/api/connections";
-import {
-  cancelSourceDiscovery,
-  getCallbackEndpoint,
-  getSourceDiscovery,
-  inspectConnection,
-  reconfigureConnection,
-  profile as sourceProfile,
-  startSourceDiscovery,
-} from "$/lib/api/generated/client";
-import { latestRequest } from "$/lib/api/latest-request";
-import DirectoryRow from "$/lib/components/DirectoryRow.svelte";
-import { artworkImages } from "$/lib/presentation/artwork";
-import { connectionStatuses, connectionSummary } from "$/lib/presentation/connections";
-import { countLabel } from "$/lib/presentation/format";
-import { sessionRequest } from "$/lib/state/session";
-import { authenticationSession } from "$/routes/integrations/connections/authentication.svelte";
-import ConnectionSources from "$/routes/integrations/connections/ConnectionSources.svelte";
-import { configurationInput, type FieldDrafts, inspectionDrafts } from "$/routes/integrations/connections/fields";
-import SchemaFields from "$/routes/integrations/connections/SchemaFields.svelte";
 import { CircleCheck, ExternalLink, KeyRound, Pencil, Save, Server, Trash } from "@lucide/svelte";
 import {
   Button,
@@ -39,6 +12,33 @@ import {
   TextInput,
 } from "@trakkin/svelte";
 import { onDestroy, untrack } from "svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import {
+  type Connection,
+  type ConnectionDiscovery,
+  type ConnectionInspection,
+  type ConnectionSource,
+  waitForDiscovery,
+} from "#/lib/api/connections.ts";
+import {
+  cancelSourceDiscovery,
+  getCallbackEndpoint,
+  getSourceDiscovery,
+  inspectConnection,
+  reconfigureConnection,
+  profile as sourceProfile,
+  startSourceDiscovery,
+} from "#/lib/api/generated/client.ts";
+import { latestRequest } from "#/lib/api/latest-request.ts";
+import DirectoryRow from "#/lib/components/DirectoryRow.svelte";
+import { artworkImages } from "#/lib/presentation/artwork.ts";
+import { connectionStatuses, connectionSummary } from "#/lib/presentation/connections.ts";
+import { countLabel } from "#/lib/presentation/format.ts";
+import { sessionRequest } from "#/lib/state/session.ts";
+import { authenticationSession } from "#/routes/integrations/connections/authentication.svelte.ts";
+import ConnectionSources from "#/routes/integrations/connections/ConnectionSources.svelte";
+import { configurationInput, type FieldDrafts, inspectionDrafts } from "#/routes/integrations/connections/fields.ts";
+import SchemaFields from "#/routes/integrations/connections/SchemaFields.svelte";
 
 type Props = {
   connection: Connection;
@@ -265,8 +265,10 @@ function cancelDiscovery() {
   {#snippet metadata()}
     <span
       class="truncate"
-      title={summary}>{summary}</span
+      title={summary}
     >
+      {summary}
+    </span>
   {/snippet}
   {#snippet actions()}
     <IconButton
@@ -289,8 +291,10 @@ function cancelDiscovery() {
   {#if error}
     <Notice
       banner
-      dismiss={{ label: "Dismiss error", onclick: () => (error = "") }}>{error}</Notice
+      dismiss={{ label: "Dismiss error", onclick: () => (error = "") }}
     >
+      {error}
+    </Notice>
   {/if}
   <div
     id={detailsId}
@@ -300,9 +304,9 @@ function cancelDiscovery() {
     <Tabs.Root bind:value={section}>
       <div class="page-gutter border-t border-border-subtle">
         <Tabs.List aria-label={`${connection.displayName} sections`}>
-          <Tabs.Trigger value="libraries"
-            >Libraries <span class="ml-1 font-mono text-meta text-text-muted">{sources.length}</span></Tabs.Trigger
-          >
+          <Tabs.Trigger value="libraries">
+            Libraries <span class="ml-1 font-mono text-meta text-text-muted">{sources.length}</span>
+          </Tabs.Trigger>
           <Tabs.Trigger value="settings">Settings & account</Tabs.Trigger>
         </Tabs.List>
       </div>
@@ -318,8 +322,10 @@ function cancelDiscovery() {
             <p class="text-label text-warning">{settingsError}</p>
             <Button
               size="sm"
-              onclick={() => void refreshInspection()}>Retry settings</Button
+              onclick={() => void refreshInspection()}
             >
+              Retry settings
+            </Button>
           </div>
         {/if}
         {#if loading && !inspection}
@@ -391,8 +397,10 @@ function cancelDiscovery() {
                 </p>
                 <Button
                   onclick={auth.reset}
-                  size="sm">{authentication.status === "unsupported" ? "Back to sign-in" : "Try again"}</Button
+                  size="sm"
                 >
+                  {authentication.status === "unsupported" ? "Back to sign-in" : "Try again"}
+                </Button>
               </div>
             {:else if authentication}
               <div class="mt-4 grid gap-4">
@@ -407,14 +415,17 @@ function cancelDiscovery() {
                         icon={ExternalLink}
                         href={authentication.prompt.verificationUrl}
                         rel="noreferrer"
-                        target="_blank">Open provider</Button
+                        target="_blank"
                       >
+                        Open provider
+                      </Button>
                     {/if}
                     {#if authentication.prompt?.userCode}
                       <code
                         class="rounded-md border border-border-subtle bg-black/15 px-2.5 py-1.5 font-mono text-label text-text-primary"
-                        >{authentication.prompt.userCode}</code
                       >
+                        {authentication.prompt.userCode}
+                      </code>
                       <CopyButton
                         value={authentication.prompt.userCode}
                         label="Copy sign-in code"
@@ -434,17 +445,20 @@ function cancelDiscovery() {
                     disabled={auth.busy}
                     onclick={() => auth.advance()}
                     size="sm"
-                    >{#if auth.busy || authentication.status === "waiting"}
+                  >
+                    {#if auth.busy || authentication.status === "waiting"}
                       <Spinner size={13} />
                     {/if}
-                    {authentication.prompt?.fields.length ? "Continue" : "Check sign-in"}</Button
-                  >
+                    {authentication.prompt?.fields.length ? "Continue" : "Check sign-in"}
+                  </Button>
                   <Button
                     disabled={auth.cancelling}
                     onclick={auth.cancel}
                     size="sm"
-                    variant="ghost">{auth.cancelling ? "Cancelling\u2026" : "Cancel"}</Button
+                    variant="ghost"
                   >
+                    {auth.cancelling ? "Cancelling\u2026" : "Cancel"}
+                  </Button>
                 </div>
               </div>
             {:else if inspection.authenticationMethods.length === 0}
@@ -480,8 +494,10 @@ function cancelDiscovery() {
                   disabled={saving || loading}
                   onclick={startAuthentication}
                   size="sm"
-                  icon={KeyRound}>Connect</Button
+                  icon={KeyRound}
                 >
+                  Connect
+                </Button>
               </div>
             {/if}
           </section>

@@ -1,4 +1,4 @@
-import type { Entry, Page } from "$/lib/api/generated/client";
+import type { Entry, Page } from "#/lib/api/generated/client.ts";
 
 export function catalogEntry(title: string, key: string, hasChildren = false, asset = false): Entry {
   return {

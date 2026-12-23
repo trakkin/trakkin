@@ -1,13 +1,4 @@
 <script lang="ts">
-import { listActivity, type Activity as ActivityEvent, type TimelineFilter } from "$/lib/api/generated/client";
-import { PagedResults } from "$/lib/api/paged-results.svelte";
-import ResultsFooter from "$/lib/components/ResultsFooter.svelte";
-import { activityFilters, activityGroups } from "$/lib/presentation/activity";
-import { countLabel } from "$/lib/presentation/format";
-import { dateBounds } from "$/lib/utils/date-range";
-import ActivityDetails from "$/routes/activity/ActivityDetails.svelte";
-import ActivityRow from "$/routes/activity/ActivityRow.svelte";
-import GettingStarted from "$/routes/activity/GettingStarted.svelte";
 import { Activity, CalendarDays, ChevronDown, SearchX } from "@lucide/svelte";
 import {
   Button,
@@ -20,6 +11,15 @@ import {
   Select,
   UnavailableState,
 } from "@trakkin/svelte";
+import { listActivity, type Activity as ActivityEvent, type TimelineFilter } from "#/lib/api/generated/client.ts";
+import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
+import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
+import { activityFilters, activityGroups } from "#/lib/presentation/activity.ts";
+import { countLabel } from "#/lib/presentation/format.ts";
+import { dateBounds } from "#/lib/utils/date-range.ts";
+import ActivityDetails from "#/routes/activity/ActivityDetails.svelte";
+import ActivityRow from "#/routes/activity/ActivityRow.svelte";
+import GettingStarted from "#/routes/activity/GettingStarted.svelte";
 
 let filter = $state<TimelineFilter>("highlights");
 let range = $state.raw<DateRange>();
@@ -68,7 +68,7 @@ $effect(() => {
 
   <div class="page-gutter min-h-0 flex-1 space-y-5 overflow-y-auto py-4 sm:py-5">
     {#each groups as group, index (group.key)}
-      {@const expanded = !collapsed.includes(group.key)}
+      {const expanded = $derived(!collapsed.includes(group.key))}
       <section aria-label={`${group.title}, ${group.date}`}>
         <h2>
           <button
@@ -79,12 +79,14 @@ $effect(() => {
             onclick={() =>
               (collapsed = expanded ? [...collapsed, group.key] : collapsed.filter((key) => key !== group.key))}
           >
-            <span class="grid size-5 place-items-center rounded-control border border-accent/15 bg-accent/5 text-accent"
-              ><CalendarDays
+            <span
+              class="grid size-5 place-items-center rounded-control border border-accent/15 bg-accent/5 text-accent"
+            >
+              <CalendarDays
                 size={12}
                 aria-hidden="true"
-              /></span
-            >
+              />
+            </span>
             <span class="text-label font-semibold text-text-primary">{group.title}</span>
             <span>{group.date}</span>
             <span
@@ -134,12 +136,16 @@ $effect(() => {
             {#snippet actions()}
               {#if range}<Button
                   size="sm"
-                  onclick={() => (range = undefined)}>Clear dates</Button
+                  onclick={() => (range = undefined)}
                 >
+                  Clear dates
+                </Button>
               {:else if filter !== "all"}<Button
                   size="sm"
-                  onclick={() => (filter = "all")}>View all activity</Button
-                >{/if}
+                  onclick={() => (filter = "all")}
+                >
+                  View all activity
+                </Button>{/if}
             {/snippet}
           </EmptyState>
         {/snippet}

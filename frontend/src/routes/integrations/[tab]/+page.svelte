@@ -1,18 +1,18 @@
 <script lang="ts">
-import { currentUser } from "$/lib/state/session";
-import type { PageProps as Props } from "$/routes/integrations/[tab]/$types";
-import ConnectionsWorkspace from "$/routes/integrations/connections/ConnectionsWorkspace.svelte";
-import ProviderWorkspace from "$/routes/integrations/providers/ProviderWorkspace.svelte";
 import { goto } from "$app/navigation";
 import { resolve } from "$app/paths";
 import { PageFrame, Tabs } from "@trakkin/svelte";
+import { currentUser } from "#/lib/state/session.ts";
+import ConnectionsWorkspace from "#/routes/integrations/connections/ConnectionsWorkspace.svelte";
+import ProviderWorkspace from "#/routes/integrations/providers/ProviderWorkspace.svelte";
+import type { PageProps as Props } from "./$types";
 
 let { data }: Props = $props();
 let workspace = $state<{ refresh: () => Promise<void> }>();
 let refreshing = $state(true);
 
 function selectTab(tab: string) {
-  if (tab !== data.tab) void goto(resolve("/integrations/[tab]", { tab }), { keepFocus: true });
+  if (tab !== data.tab) void goto(resolve("/integrations/[tab]", { tab }), { reset: false });
 }
 </script>
 

@@ -1,23 +1,23 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
+import { Database, Download, Network } from "@lucide/svelte";
+import { LoadingState, TextInput, UnavailableState } from "@trakkin/svelte";
+import { onMount, tick } from "svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
 import {
   instanceSettings,
   updateInstanceSettings,
   type InstanceSettings,
   type SettingChange,
   type UpdateInstanceSettings,
-} from "$/lib/api/generated/client";
-import AdminFrame from "$/routes/admin/AdminFrame.svelte";
-import AdminSection from "$/routes/admin/AdminSection.svelte";
-import Authentication from "$/routes/admin/configuration/Authentication.svelte";
-import Backups from "$/routes/admin/configuration/Backups.svelte";
-import NetworkSetting from "$/routes/admin/configuration/NetworkSetting.svelte";
-import OptionsForm from "$/routes/admin/configuration/OptionsForm.svelte";
-import SettingGrid from "$/routes/admin/configuration/SettingGrid.svelte";
-import SettingRow from "$/routes/admin/configuration/SettingRow.svelte";
-import { Database, Download, Network } from "@lucide/svelte";
-import { LoadingState, TextInput, UnavailableState } from "@trakkin/svelte";
-import { onMount, tick } from "svelte";
+} from "#/lib/api/generated/client.ts";
+import AdminFrame from "#/routes/admin/AdminFrame.svelte";
+import AdminSection from "#/routes/admin/AdminSection.svelte";
+import Authentication from "#/routes/admin/configuration/Authentication.svelte";
+import Backups from "#/routes/admin/configuration/Backups.svelte";
+import NetworkSetting from "#/routes/admin/configuration/NetworkSetting.svelte";
+import OptionsForm from "#/routes/admin/configuration/OptionsForm.svelte";
+import SettingGrid from "#/routes/admin/configuration/SettingGrid.svelte";
+import SettingRow from "#/routes/admin/configuration/SettingRow.svelte";
 
 let settings = $state<InstanceSettings>();
 let busy = $state(false);
@@ -108,8 +108,8 @@ onMount(() => void load());
           icon={Database}
           id="database"
         >
-          <SettingGrid
-            ><SettingRow
+          <SettingGrid>
+            <SettingRow
               label="PostgreSQL"
               variable="TRAKKIN_APP_DATABASE_URL"
               managed={!settings.embedded}
@@ -122,8 +122,8 @@ onMount(() => void load());
                 value={settings.embedded ? "" : "External"}
                 placeholder="Embedded"
               />
-            </SettingRow></SettingGrid
-          >
+            </SettingRow>
+          </SettingGrid>
         </AdminSection>
         <Backups
           {settings}

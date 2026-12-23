@@ -1,14 +1,14 @@
 <script lang="ts">
+import { ExternalLink, ShieldAlert, ShieldCheck } from "@lucide/svelte";
+import { Chip, Disclosure, MetadataGrid, Notice } from "@trakkin/svelte";
 import type {
   ProviderReleaseInspectionResponse as ProviderReleaseInspection,
   ProviderResponse,
   ProviderSourceResponse,
-} from "$/lib/api/generated/client";
-import { formatBytes, formatTimestamp } from "$/lib/presentation/format";
-import { publishedId, providerName, sourceLabel } from "$/lib/presentation/providers";
-import ReleaseDigest from "$/routes/integrations/providers/ReleaseDigest.svelte";
-import { ExternalLink, ShieldAlert, ShieldCheck } from "@lucide/svelte";
-import { Chip, Disclosure, MetadataGrid, Notice } from "@trakkin/svelte";
+} from "#/lib/api/generated/client.ts";
+import { formatBytes, formatTimestamp } from "#/lib/presentation/format.ts";
+import { publishedId, providerName, sourceLabel } from "#/lib/presentation/providers.ts";
+import ReleaseDigest from "#/routes/integrations/providers/ReleaseDigest.svelte";
 
 type Props = {
   inspection: ProviderReleaseInspection;
@@ -73,8 +73,10 @@ const incompatibility = $derived(
       {#if !incompatibility}<Chip
           size="inline"
           status
-          tone="success">Compatible</Chip
-        >{/if}
+          tone="success"
+        >
+          Compatible
+        </Chip>{/if}
     </div>
     {#if !current && source}
       <p class="text-meta wrap-anywhere text-text-muted">

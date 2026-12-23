@@ -1,11 +1,11 @@
 <script lang="ts">
-import type { MappingSourceResponse } from "$/lib/api/generated/client";
-import type { MappingFilters } from "$/lib/api/mappings";
 import { goto } from "$app/navigation";
 import { page } from "$app/state";
 import { Database, GitCompareArrows, Hash } from "@lucide/svelte";
 import { FilterSearch, FilterSwitch, PageToolbar, type FilterEditor } from "@trakkin/svelte";
 import type { Snippet } from "svelte";
+import type { MappingSourceResponse } from "#/lib/api/generated/client.ts";
+import type { MappingFilters } from "#/lib/api/mappings.ts";
 
 type Props = {
   sources: MappingSourceResponse[];
@@ -81,15 +81,15 @@ const editor: FilterEditor<Field> = {
     field.label + ": " + (field.options?.find((item) => item.value === values[0])?.label ?? values[0]),
 };
 
-function update(conditions = applied, catalog = filters.catalogOnly, replaceState = false) {
-  const url = new URL(page.url);
+function update(conditions = applied, catalog = filters.catalogOnly, replace = false) {
+  const url = new URL(page.url.href);
   for (const field of fields) url.searchParams.delete(field.name);
   for (const { field, values } of conditions) url.searchParams.set(field.name, values[0]);
   if (catalog) url.searchParams.set("catalog", "true");
   else url.searchParams.delete("catalog");
   if (text.trim()) url.searchParams.set("q", text);
   else url.searchParams.delete("q");
-  if (url.search !== page.url.search) void goto(url, { keepFocus: true, noScroll: true, replaceState });
+  if (url.search !== page.url.search) void goto(url, { reset: false, replace });
 }
 
 $effect(() => {

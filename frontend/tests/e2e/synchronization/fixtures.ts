@@ -1,5 +1,5 @@
-import type { Policy } from "$/lib/api/generated/client";
-import { sourceId } from "$tests/support/api";
+import type { Policy } from "#/lib/api/generated/client.ts";
+import { sourceId } from "#tests/support/api.ts";
 
 export const destination = "22222222-3333-4444-5555-666666666666";
 export const secondSource = "aaaaaaaa-1111-4444-8888-000000000001";

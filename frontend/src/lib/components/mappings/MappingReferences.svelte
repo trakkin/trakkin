@@ -1,7 +1,7 @@
 <script lang="ts">
-import type { ItemIdentifier } from "$/lib/api/generated/client";
-import { mappingHref } from "$/lib/api/mappings";
 import { ArrowUpRight, Link2 } from "@lucide/svelte";
+import type { ItemIdentifier } from "#/lib/api/generated/client.ts";
+import { mappingHref } from "#/lib/api/mappings.ts";
 
 type Props = { references: (string | ItemIdentifier)[]; ordered?: boolean };
 let { references, ordered = false }: Props = $props();

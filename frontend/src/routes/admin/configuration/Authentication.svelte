@@ -1,16 +1,16 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import { signInSettings, type SignInSettings } from "$/lib/api/generated/client";
-import { session } from "$/lib/state/session";
-import AdminSection from "$/routes/admin/AdminSection.svelte";
-import OpenIdConnect from "$/routes/admin/configuration/OpenIdConnect.svelte";
-import { setting, type SectionProps } from "$/routes/admin/configuration/options";
-import OptionsForm from "$/routes/admin/configuration/OptionsForm.svelte";
-import SettingGrid from "$/routes/admin/configuration/SettingGrid.svelte";
-import SettingRow from "$/routes/admin/configuration/SettingRow.svelte";
 import { Clock, LockKeyhole, ShieldCheck } from "@lucide/svelte";
 import { LoadingState, Notice, Switch, UnavailableState } from "@trakkin/svelte";
 import { onMount } from "svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import { signInSettings, type SignInSettings } from "#/lib/api/generated/client.ts";
+import { session } from "#/lib/state/session.ts";
+import AdminSection from "#/routes/admin/AdminSection.svelte";
+import OpenIdConnect from "#/routes/admin/configuration/OpenIdConnect.svelte";
+import { setting, type SectionProps } from "#/routes/admin/configuration/options.ts";
+import OptionsForm from "#/routes/admin/configuration/OptionsForm.svelte";
+import SettingGrid from "#/routes/admin/configuration/SettingGrid.svelte";
+import SettingRow from "#/routes/admin/configuration/SettingRow.svelte";
 
 let { settings, busy, onsave }: SectionProps = $props();
 let methods = $state<SignInSettings>();

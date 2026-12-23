@@ -1,13 +1,13 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import type { ConnectionSource } from "$/lib/api/connections";
-import { catalogFilters, type CatalogFilter } from "$/lib/api/generated/client";
-import { sentenceLabel } from "$/lib/presentation/format";
-import { editInput, filterLabel, placeholder, suggestions } from "$/routes/catalog/filter-editor";
-import { decodeFilters, encodeFilters, fieldId } from "$/routes/catalog/filters";
 import { BookOpen, CircleCheck, Hash, Tags } from "@lucide/svelte";
 import { FilterSearch, type FilterEditor } from "@trakkin/svelte";
 import { getAbortSignal } from "svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import type { ConnectionSource } from "#/lib/api/connections.ts";
+import { catalogFilters, type CatalogFilter } from "#/lib/api/generated/client.ts";
+import { sentenceLabel } from "#/lib/presentation/format.ts";
+import { editInput, filterLabel, placeholder, suggestions } from "#/routes/catalog/filter-editor.ts";
+import { decodeFilters, encodeFilters, fieldId } from "#/routes/catalog/filters.ts";
 
 type Props = {
   source: ConnectionSource;

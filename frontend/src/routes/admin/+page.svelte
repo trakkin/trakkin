@@ -1,15 +1,15 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import { auditHistory, serverOverview, type AuditEvent, type Overview } from "$/lib/api/generated/client";
-import { formatBytes, formatTimestamp, formatUptime } from "$/lib/presentation/format";
-import { session } from "$/lib/state/session";
-import AdminFrame from "$/routes/admin/AdminFrame.svelte";
-import AdminSection from "$/routes/admin/AdminSection.svelte";
-import Maintenance from "$/routes/admin/Maintenance.svelte";
 import { resolve } from "$app/paths";
 import { Activity, ClipboardList, Database, HeartPulse } from "@lucide/svelte";
 import { Button, Chip, LoadingState, Notice, UnavailableState } from "@trakkin/svelte";
 import { onMount } from "svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import { auditHistory, serverOverview, type AuditEvent, type Overview } from "#/lib/api/generated/client.ts";
+import { formatBytes, formatTimestamp, formatUptime } from "#/lib/presentation/format.ts";
+import { session } from "#/lib/state/session.ts";
+import AdminFrame from "#/routes/admin/AdminFrame.svelte";
+import AdminSection from "#/routes/admin/AdminSection.svelte";
+import Maintenance from "#/routes/admin/Maintenance.svelte";
 
 let overview = $state<Overview>();
 let recent = $state.raw<AuditEvent[]>();
@@ -39,7 +39,7 @@ onMount(() => void load());
     />
   {:else if !overview}<LoadingState label="Loading overview&hellip;" />
   {:else}
-    {@const healthy = overview.databaseBytes != null && overview.workers === overview.runningWorkers}
+    {const healthy = $derived(overview.databaseBytes != null && overview.workers === overview.runningWorkers)}
     <div class="page-gutter @container min-h-0 flex-1 space-y-7 overflow-y-auto py-4 sm:py-5">
       <AdminSection
         title="Server"
@@ -48,13 +48,17 @@ onMount(() => void load());
         {#snippet actions()}<Button
             size="sm"
             variant="ghost"
-            href={resolve("/admin/logs")}>View logs</Button
-          >{/snippet}
+            href={resolve("admin/logs")}
+          >
+            View logs
+          </Button>{/snippet}
         <div class="flex flex-wrap items-center gap-3">
           <Chip
             tone={healthy ? "success" : "warning"}
-            status>{healthy ? "Server healthy" : "Server needs attention"}</Chip
+            status
           >
+            {healthy ? "Server healthy" : "Server needs attention"}
+          </Chip>
           <span class="text-label font-semibold">Trakkin {overview.version}</span>
           <span class="text-meta text-text-muted">Up for {formatUptime(overview.uptimeSeconds)}</span>
         </div>
@@ -98,9 +102,9 @@ onMount(() => void load());
             </dd>
           </div>
         </dl>
-        {#if $session?.authenticationDisabled}<Notice tone="warning"
-            >Sign-in is off. Anyone who can reach this server has administrator access.</Notice
-          >{/if}
+        {#if $session?.authenticationDisabled}<Notice tone="warning">
+            Sign-in is off. Anyone who can reach this server has administrator access.
+          </Notice>{/if}
         {#if overview.pendingRestart}<Notice tone="warning">Restart Trakkin to apply your network changes.</Notice>{/if}
         {#each overview.attention as title}<Notice tone="warning">{title}</Notice>{/each}
       </AdminSection>
@@ -118,8 +122,10 @@ onMount(() => void load());
         {#snippet actions()}<Button
             size="sm"
             variant="ghost"
-            href={resolve("/admin/audit")}>View audit history</Button
-          >{/snippet}
+            href={resolve("admin/audit")}
+          >
+            View audit history
+          </Button>{/snippet}
         <ol class="divide-y divide-border-subtle">
           {#each recent ?? [] as entry (entry.id)}
             <li class="flex flex-wrap items-center justify-between gap-2 py-2 text-meta">
@@ -130,8 +136,10 @@ onMount(() => void load());
               </div>
               <time
                 class="text-text-muted"
-                datetime={new Date(entry.occurredAt).toISOString()}>{formatTimestamp(entry.occurredAt)}</time
+                datetime={new Date(entry.occurredAt).toISOString()}
               >
+                {formatTimestamp(entry.occurredAt)}
+              </time>
             </li>
           {:else}
             <li class="text-meta text-text-muted">

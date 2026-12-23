@@ -1,4 +1,3 @@
-import type { Session } from "$/lib/api/generated/client";
 import { resolve } from "$app/paths";
 import {
   Activity,
@@ -14,44 +13,45 @@ import {
   Waypoints,
 } from "@lucide/svelte";
 import type { NavigationItem } from "@trakkin/svelte";
+import type { Session } from "#/lib/api/generated/client.ts";
 
 const adminPages = new Set<string>([
-  resolve("/integrations/providers"),
-  resolve("/integrations/sources"),
-  resolve("/admin"),
-  resolve("/mappings/sources"),
+  resolve("integrations/providers"),
+  resolve("integrations/sources"),
+  resolve("admin"),
+  resolve("mappings/sources"),
 ]);
 
 export const navigation: NavigationItem[] = [
-  { href: resolve("/activity"), icon: Activity, label: "Activity" },
-  { href: resolve("/catalog"), icon: Library, label: "Catalog" },
-  { href: resolve("/synchronization"), icon: RefreshCw, label: "Synchronization" },
-  { href: resolve("/integrations"), icon: Cable, label: "Integrations" },
-  { href: resolve("/mappings"), icon: Waypoints, label: "Mappings" },
-  { href: resolve("/admin"), icon: Settings, label: "Administration" },
+  { href: resolve("activity"), icon: Activity, label: "Activity" },
+  { href: resolve("catalog"), icon: Library, label: "Catalog" },
+  { href: resolve("synchronization"), icon: RefreshCw, label: "Synchronization" },
+  { href: resolve("integrations"), icon: Cable, label: "Integrations" },
+  { href: resolve("mappings"), icon: Waypoints, label: "Mappings" },
+  { href: resolve("admin"), icon: Settings, label: "Administration" },
 ];
 
 export const administration = [
-  { href: resolve("/admin"), icon: Gauge, label: "Overview" },
+  { href: resolve("admin"), icon: Gauge, label: "Overview" },
   {
-    href: resolve("/admin/configuration"),
+    href: resolve("admin/configuration"),
     icon: SlidersHorizontal,
     label: "Configuration",
     keywords: "settings network server bind url authentication sign-in oidc sessions database backups updates",
   },
-  { href: resolve("/admin/users"), icon: Users, label: "Users", keywords: "create account password sessions" },
-  { href: resolve("/admin/audit"), icon: ClipboardList, label: "Audit", keywords: "history events changes" },
-  { href: resolve("/admin/logs"), icon: ScrollText, label: "Logs", keywords: "diagnostics" },
+  { href: resolve("admin/users"), icon: Users, label: "Users", keywords: "create account password sessions" },
+  { href: resolve("admin/audit"), icon: ClipboardList, label: "Audit", keywords: "history events changes" },
+  { href: resolve("admin/logs"), icon: ScrollText, label: "Logs", keywords: "diagnostics" },
 ];
 
 export function accessIssue(href: string, session?: Session) {
   const [path, query] = href.split("?");
-  if (path === resolve("/admin/users") && session?.authenticationDisabled) return "Turn on sign-in to manage users.";
+  if (path === resolve("admin/users") && session?.authenticationDisabled) return "Turn on sign-in to manage users.";
   if (session?.user?.admin) return;
   if (
     adminPages.has(path) ||
-    path.startsWith(resolve("/admin") + "/") ||
-    (path === resolve("/mappings") && new URLSearchParams(query).has("create"))
+    path.startsWith(resolve("admin") + "/") ||
+    (path === resolve("mappings") && new URLSearchParams(query).has("create"))
   )
     return "Only administrators can open this page.";
 }

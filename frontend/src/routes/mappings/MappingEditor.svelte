@@ -1,11 +1,11 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import { mappingEditorSource } from "$/lib/api/mappings";
 import { resolve } from "$app/paths";
 import { Upload } from "@lucide/svelte";
 import { MappingEditor, type MappingDraft } from "@trakkin/mapping-editor";
 import { Button } from "@trakkin/svelte";
 import { untrack } from "svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import { mappingEditorSource } from "#/lib/api/mappings.ts";
 
 type Props = {
   open: boolean;
@@ -91,8 +91,10 @@ async function save(record: string) {
         disabled={!!pending}
         loading={pending === "upload"}
         icon={Upload}
-        onclick={() => fileInput?.click()}>Upload file</Button
+        onclick={() => fileInput?.click()}
       >
+        Upload file
+      </Button>
     {/if}
   {/snippet}
   {#snippet footer({ record, checking })}
@@ -100,7 +102,9 @@ async function save(record: string) {
       variant="primary"
       disabled={!record || checking}
       loading={pending === "save"}
-      onclick={() => record && void save(record)}>Save mapping</Button
+      onclick={() => record && void save(record)}
     >
+      Save mapping
+    </Button>
   {/snippet}
 </MappingEditor>

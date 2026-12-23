@@ -1,13 +1,13 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import type { Setting, SettingChange } from "$/lib/api/generated/client";
-import { setting } from "$/routes/admin/configuration/options";
-import SaveActions from "$/routes/admin/configuration/SaveActions.svelte";
-import SettingGrid from "$/routes/admin/configuration/SettingGrid.svelte";
-import SettingRow from "$/routes/admin/configuration/SettingRow.svelte";
 import { RotateCcw } from "@lucide/svelte";
 import { IconButton, Notice, Switch, TextInput } from "@trakkin/svelte";
 import type { Snippet } from "svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import type { Setting, SettingChange } from "#/lib/api/generated/client.ts";
+import { setting } from "#/routes/admin/configuration/options.ts";
+import SaveActions from "#/routes/admin/configuration/SaveActions.svelte";
+import SettingGrid from "#/routes/admin/configuration/SettingGrid.svelte";
+import SettingRow from "#/routes/admin/configuration/SettingRow.svelte";
 
 type Field = {
   key: string;
@@ -81,9 +81,9 @@ async function save(event: SubmitEvent) {
   <SettingGrid>
     {@render children?.()}
     {#each rows as row (row.variable)}
-      {@const managed = row.source === "environment"}
-      {@const disabled = busy || managed || !!row.disabledReason}
-      {@const effective = row.draft || row.defaultValue}
+      {const managed = $derived(row.source === "environment")}
+      {const disabled = $derived(busy || managed || !!row.disabledReason)}
+      {const effective = $derived(row.draft || row.defaultValue)}
       <SettingRow
         label={row.label}
         variable={row.variable}

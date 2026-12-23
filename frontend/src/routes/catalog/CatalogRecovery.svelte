@@ -1,16 +1,16 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import * as Api from "$/lib/api/generated/client";
-import { PagedResults } from "$/lib/api/paged-results.svelte";
-import { utf8Hex } from "$/lib/api/scalars";
-import RecoveryAction from "$/lib/components/RecoveryAction.svelte";
-import { formatInstant } from "$/lib/presentation/format";
-import { fieldKey, fieldLabel, valueLabel } from "$/lib/presentation/synchronization";
-import { sessionRequest } from "$/lib/state/session";
 import { History } from "@lucide/svelte";
 import { Button, Checkbox, Chip, Dialog, LoadingState, Notice, Tabs, TextInput } from "@trakkin/svelte";
 import { getAbortSignal } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import * as Api from "#/lib/api/generated/client.ts";
+import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
+import { utf8Hex } from "#/lib/api/scalars.ts";
+import RecoveryAction from "#/lib/components/RecoveryAction.svelte";
+import { formatInstant } from "#/lib/presentation/format.ts";
+import { fieldKey, fieldLabel, valueLabel } from "#/lib/presentation/synchronization.ts";
+import { sessionRequest } from "#/lib/state/session.ts";
 
 let { sourceId, itemKey, available = true }: { sourceId: string; itemKey?: string; available?: boolean } = $props();
 const checkpoints = new PagedResults<Api.Checkpoint, string>("Could not load library checkpoints.");
@@ -108,8 +108,10 @@ function close() {
   size="sm"
   variant="secondary"
   icon={History}
-  onclick={() => (open = true)}>{itemKey ? "Version history" : "Recovery"}</Button
+  onclick={() => (open = true)}
 >
+  {itemKey ? "Version history" : "Recovery"}
+</Button>
 <Dialog.Root
   {open}
   onOpenChange={(v) => {
@@ -137,8 +139,10 @@ function close() {
         <Button
           size="sm"
           variant="ghost"
-          onclick={() => (removedKey = undefined)}>Back to {available ? "removed" : "saved"} entries</Button
+          onclick={() => (removedKey = undefined)}
         >
+          Back to {available ? "removed" : "saved"} entries
+        </Button>
         {#if locked}
           <p class="text-meta text-text-secondary">
             This entry is locked against recreation. Unlocking it allows synchronization to add it again.
@@ -147,14 +151,16 @@ function close() {
             size="sm"
             variant="secondary"
             loading={unlocking}
-            onclick={() => void release()}>Unlock entry</Button
+            onclick={() => void release()}
           >
+            Unlock entry
+          </Button>
         {/if}
         {#if lockError}<Notice tone="warning">{lockError}</Notice>{/if}
       {/if}
-      {#if !available}<Notice tone="warning"
-          >Saved values are available offline. Reconnect or select this library to restore them.</Notice
-        >{/if}
+      {#if !available}<Notice tone="warning">
+          Saved values are available offline. Reconnect or select this library to restore them.
+        </Notice>{/if}
       {#if showingCheckpoints}
         <p class="text-meta text-text-muted">
           A checkpoint records what Trakkin last observed. A complete scan is required before a library restore.
@@ -166,18 +172,18 @@ function close() {
               disabled={!point.complete}
               onclick={() => (checkpoint = point)}
             >
-              <span class="block text-label font-medium"
-                >{formatInstant(point.capturedAt)} &middot; {point.runId
+              <span class="block text-label font-medium">
+                {formatInstant(point.capturedAt)} &middot; {point.runId
                   ? "Before changes"
                   : point.scanId
                     ? "Scan complete"
-                    : "Before provider change"}</span
-              >
-              <span class="block text-meta text-text-secondary"
-                >{point.complete ? "Complete" : "Partial \u00b7 item history only"} &middot; Revision {point.revision}{point.providerVersion
+                    : "Before provider change"}
+              </span>
+              <span class="block text-meta text-text-secondary">
+                {point.complete ? "Complete" : "Partial \u00b7 item history only"} &middot; Revision {point.revision}{point.providerVersion
                   ? " \u00b7 v" + point.providerVersion
-                  : ""}</span
-              >
+                  : ""}
+              </span>
             </button>
             {#if checkpoint?.id === point.id}
               <RecoveryAction
@@ -194,13 +200,15 @@ function close() {
             bind:value={search}
           />{/if}
         {#each versions.items as version (JSON.stringify([version.item.key, version.revision]))}
-          {@const item = version.item}
+          {const item = $derived(version.item)}
           <div class="space-y-3 border-b border-border-subtle pb-3">
             {#if !key}
               <Button
                 variant="ghost"
-                onclick={() => (removedKey = item.key)}>{item.title || item.key}</Button
+                onclick={() => (removedKey = item.key)}
               >
+                {item.title || item.key}
+              </Button>
               <p class="text-meta text-text-secondary">
                 Last tracked version &middot; {formatInstant(version.observedAt)}
               </p>
@@ -209,9 +217,9 @@ function close() {
                 class="block w-full cursor-pointer space-y-1 text-left hover:text-accent"
                 onclick={() => choose(version)}
               >
-                <span class="block text-label font-medium"
-                  >{item.title || item.key} &middot; {formatInstant(version.observedAt)}</span
-                >
+                <span class="block text-label font-medium">
+                  {item.title || item.key} &middot; {formatInstant(version.observedAt)}
+                </span>
                 <span class="block text-meta text-text-secondary">
                   Revision {version.revision} &middot; {version.writeId
                     ? "Confirmed change"
@@ -225,9 +233,11 @@ function close() {
               </button>
               {#if selected?.revision === version.revision && item.state?.tracked && !version.retired}
                 {#each item.state.fields as field (fieldKey(field.field))}
-                  {@const id = fieldKey(field.field)}
-                  {@const counter = item.addresses.find(
-                    (a) => a.kind === "counter" && field.field.kind === "progress" && a.field === field.field.axis,
+                  {const id = $derived(fieldKey(field.field))}
+                  {const counter = $derived(
+                    item.addresses.find(
+                      (a) => a.kind === "counter" && field.field.kind === "progress" && a.field === field.field.axis,
+                    ),
                   )}
                   <label class="flex items-start gap-2 text-label">
                     <Checkbox
@@ -266,19 +276,23 @@ function close() {
           inline
           label="Loading history&hellip;"
         />
-      {:else if page.error}<Notice tone="warning"
-          >{page.error}
+      {:else if page.error}<Notice tone="warning">
+          {page.error}
           {#snippet actions()}<Button
               size="sm"
-              onclick={() => void page.load()}>Retry</Button
-            >{/snippet}
+              onclick={() => void page.load()}
+            >
+              Retry
+            </Button>{/snippet}
         </Notice>
       {:else if !page.items.length}<p class="text-label text-text-muted">No saved history found.</p>
       {:else if page.cursor}<Button
           size="sm"
           variant="secondary"
-          onclick={() => void page.load()}>Load more</Button
+          onclick={() => void page.load()}
         >
+          Load more
+        </Button>
       {:else if showingCheckpoints}<p class="text-meta text-text-muted">
           Oldest retained checkpoint &middot; {formatInstant(checkpoints.items.at(-1)!.capturedAt)}
         </p>

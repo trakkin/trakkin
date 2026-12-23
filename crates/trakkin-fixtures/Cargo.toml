@@ -49,7 +49,7 @@ trakkin-provider-release = { workspace = true, optional = true }
 trakkin-provider-sdk = { workspace = true, optional = true }
 
 [dev-dependencies]
-crc32fast = "1.5.0"
+crc32fast = "1.5.6"
 flate2.workspace = true
 reqwest = { workspace = true, features = ["json"] }
 tempfile.workspace = true

@@ -1,8 +1,8 @@
 <script lang="ts">
-import type { ProviderResponse } from "$/lib/api/generated/client";
-import { providerName } from "$/lib/presentation/providers";
 import { Download, Pin, Plug, Trash } from "@lucide/svelte";
 import { IconButton, Switch } from "@trakkin/svelte";
+import type { ProviderResponse } from "#/lib/api/generated/client.ts";
+import { providerName } from "#/lib/presentation/providers.ts";
 
 type Props = {
   provider: ProviderResponse;

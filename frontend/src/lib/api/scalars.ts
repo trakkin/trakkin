@@ -1,4 +1,4 @@
-import type { HexBytes, Signed64 } from "$/lib/api/generated/client";
+import type { HexBytes, Signed64 } from "#/lib/api/generated/client.ts";
 
 const signed64Min = -(1n << 63n);
 const signed64Max = (1n << 63n) - 1n;

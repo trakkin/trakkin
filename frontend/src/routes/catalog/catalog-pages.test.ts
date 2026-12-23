@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CatalogPages } from "$/routes/catalog/catalog-pages";
-import { catalogEntry } from "$tests/support/catalog";
+import { CatalogPages } from "#/routes/catalog/catalog-pages.ts";
+import { catalogEntry } from "#tests/support/catalog.ts";
 
 function catalog(size: number) {
   const requests: [number, number][] = [];

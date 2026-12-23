@@ -1,9 +1,9 @@
 <script lang="ts">
-import { accessIssue, administration } from "$/lib/components/layout/navigation";
-import { session } from "$/lib/state/session";
 import { page } from "$app/state";
 import { PageFrame, Tabs } from "@trakkin/svelte";
 import type { ComponentProps } from "svelte";
+import { accessIssue, administration } from "#/lib/components/layout/navigation.ts";
+import { session } from "#/lib/state/session.ts";
 
 type Props = Pick<ComponentProps<typeof PageFrame>, "children" | "refresh">;
 

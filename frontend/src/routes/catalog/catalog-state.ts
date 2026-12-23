@@ -7,10 +7,10 @@ import {
   type Lock,
   type Profile,
   type ProgressCounter,
-} from "$/lib/api/generated/client";
-import { normalizeDecimal, parseCalendarDate } from "$/lib/api/scalars";
-import { formatProgress, parseProgress } from "$/lib/presentation/progress";
-import { fieldKey } from "$/lib/presentation/synchronization";
+} from "#/lib/api/generated/client.ts";
+import { normalizeDecimal, parseCalendarDate } from "#/lib/api/scalars.ts";
+import { formatProgress, parseProgress } from "#/lib/presentation/progress.ts";
+import { fieldKey } from "#/lib/presentation/synchronization.ts";
 
 export type StateRow = {
   id: string;

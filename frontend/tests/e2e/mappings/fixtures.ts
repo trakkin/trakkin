@@ -5,7 +5,7 @@ import type {
   MappingResult,
   PredicateForm,
   SelectionForm,
-} from "$/lib/api/generated/client";
+} from "#/lib/api/generated/client.ts";
 
 export const fingerprint = "e".repeat(64);
 export const original = "example.identities://title/tt0133093 <=> example.registry://movie/603";

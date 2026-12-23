@@ -1,22 +1,4 @@
 <script lang="ts">
-import { ApiRequestError, getErrorMessage } from "$/lib/api/client";
-import {
-  createMappingSource,
-  deleteMappingSource,
-  exportLocalMappings,
-  type MappingSourceResponse as MappingSource,
-  type SaveMappingSourceRequest as SaveMappingSourceInput,
-  mappingSources as getMappingSources,
-  orderMappingSources,
-  refreshMappingSource,
-  setMappingSourceEnabled,
-  updateMappingSource,
-} from "$/lib/api/generated/client";
-import { latestRequest } from "$/lib/api/latest-request";
-import { onCreateAction } from "$/lib/utils/create-action.svelte";
-import MappingNavigation from "$/routes/mappings/MappingNavigation.svelte";
-import MappingSourceEditor from "$/routes/mappings/sources/MappingSourceEditor.svelte";
-import MappingSourceRow from "$/routes/mappings/sources/MappingSourceRow.svelte";
 import { GitFork, ListOrdered, Plus } from "@lucide/svelte";
 import {
   AlertDialog,
@@ -32,6 +14,25 @@ import {
 } from "@trakkin/svelte";
 import { onDestroy, onMount, tick } from "svelte";
 import { dragHandleZone, SOURCES, TRIGGERS, type DndEvent } from "svelte-dnd-action";
+import { fromAction } from "svelte/attachments";
+import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
+import {
+  createMappingSource,
+  deleteMappingSource,
+  exportLocalMappings,
+  type MappingSourceResponse as MappingSource,
+  type SaveMappingSourceRequest as SaveMappingSourceInput,
+  mappingSources as getMappingSources,
+  orderMappingSources,
+  refreshMappingSource,
+  setMappingSourceEnabled,
+  updateMappingSource,
+} from "#/lib/api/generated/client.ts";
+import { latestRequest } from "#/lib/api/latest-request.ts";
+import { onCreateAction } from "#/lib/utils/create-action.svelte.ts";
+import MappingNavigation from "#/routes/mappings/MappingNavigation.svelte";
+import MappingSourceEditor from "#/routes/mappings/sources/MappingSourceEditor.svelte";
+import MappingSourceRow from "#/routes/mappings/sources/MappingSourceRow.svelte";
 
 let sources = $state<MappingSource[]>([]);
 let fingerprint = $state("");
@@ -336,8 +337,10 @@ async function remove(): Promise<void> {
           disabled={busy || dragging}
           id="add-mapping-source"
           onclick={() => edit()}
-          icon={Plus}>Add source</Button
+          icon={Plus}
         >
+          Add source
+        </Button>
       {/snippet}
     </SearchToolbar>
     <div class="min-h-0 flex-1 overflow-y-auto">
@@ -346,35 +349,39 @@ async function remove(): Promise<void> {
           <div
             class="page-gutter flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border-subtle py-2 text-meta text-text-muted"
           >
-            <span class="flex items-center gap-1.5 font-medium text-text-secondary"
-              ><ListOrdered
+            <span class="flex items-center gap-1.5 font-medium text-text-secondary">
+              <ListOrdered
                 size={14}
                 aria-hidden="true"
-              />Priority</span
-            >
+              />Priority
+            </span>
             {#if filtered}
               <button
                 type="button"
                 class="cursor-pointer text-accent hover:underline"
-                onclick={clearFilters}>Clear filters to reorder</button
+                onclick={clearFilters}
               >
+                Clear filters to reorder
+              </button>
             {:else}
-              <span id="mapping-priority-help"
-                >Drag to reorder<span class="hidden sm:inline"> &middot; Higher sources take precedence</span><span
-                  class="sr-only">. Press Enter, use the arrow keys, then Enter to save or Escape to cancel.</span
-                ></span
-              >
+              <span id="mapping-priority-help">
+                Drag to reorder<span class="hidden sm:inline"> &middot; Higher sources take precedence</span><span
+                  class="sr-only"
+                >
+                  . Press Enter, use the arrow keys, then Enter to save or Escape to cancel.
+                </span>
+              </span>
             {/if}
-            <span class="ml-auto tabular-nums"
-              >{sources.filter((source) => source.enabled).length} of {sources.length} in use</span
-            >
+            <span class="ml-auto tabular-nums">
+              {sources.filter((source) => source.enabled).length} of {sources.length} in use
+            </span>
           </div>
         {/if}
         {#if visibleSources.length}
           <ul
             aria-label="Mapping sources"
             class="divide-y divide-border-subtle"
-            use:dragHandleZone={{
+            {@attach fromAction(dragHandleZone, () => ({
               items: visibleSources,
               type: "mapping-sources",
               dragDisabled: busy || editorOpen || removeOpen || !reorderable,
@@ -383,7 +390,7 @@ async function remove(): Promise<void> {
               flipDurationMs: 0,
               dropAnimationDisabled: true,
               delayTouchStart: true,
-            }}
+            }))}
             onconsider={considerOrder}
             onfinalize={finalizeOrder}
             onkeydowncapture={(event) => {
@@ -422,8 +429,10 @@ async function remove(): Promise<void> {
                 size="sm"
                 disabled={busy}
                 onclick={() => edit()}
-                icon={Plus}>Add Git source</Button
-              >{/snippet}
+                icon={Plus}
+              >
+                Add Git source
+              </Button>{/snippet}
           </EmptyState>
         {/if}
       </section>

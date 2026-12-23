@@ -3,8 +3,8 @@ import type {
   ProviderResponse as Provider,
   ProviderReleaseInspectionResponse as ProviderReleaseInspection,
   ProviderSourceResponse as ProviderSource,
-} from "$/lib/api/generated/client";
-import { timestamp } from "$tests/support/api";
+} from "#/lib/api/generated/client.ts";
+import { timestamp } from "#tests/support/api.ts";
 
 export const communitySourceId = "00000000-0000-0000-0000-000000000001";
 export const exampleSourceId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";

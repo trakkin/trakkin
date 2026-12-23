@@ -1,8 +1,8 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import SaveActions from "$/routes/admin/configuration/SaveActions.svelte";
-import SettingRow from "$/routes/admin/configuration/SettingRow.svelte";
 import { Notice, TextInput } from "@trakkin/svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import SaveActions from "#/routes/admin/configuration/SaveActions.svelte";
+import SettingRow from "#/routes/admin/configuration/SettingRow.svelte";
 
 type Props = {
   label: string;

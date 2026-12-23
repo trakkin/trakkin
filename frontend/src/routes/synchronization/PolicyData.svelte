@@ -1,8 +1,8 @@
 <script lang="ts">
-import type { ProgressCounting, Resolver, Rules, Selected, Selection } from "$/lib/api/generated/client";
-import { type DataSafeguards, type DataSupport, resolvers, selections, strategies } from "$/lib/presentation/policy";
 import { CalendarDays, ClockArrowDown, NotebookPen, ListChecks, Play, Repeat2, Star } from "@lucide/svelte";
 import { Checkbox, Chip, Panel, Select } from "@trakkin/svelte";
+import type { ProgressCounting, Resolver, Rules, Selected, Selection } from "#/lib/api/generated/client.ts";
+import { type DataSafeguards, type DataSupport, resolvers, selections, strategies } from "#/lib/presentation/policy.ts";
 
 type Props = {
   chosen: Selected[];
@@ -57,19 +57,19 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
   {/if}
   <div class="grid items-start gap-2.5 xl:grid-cols-2">
     {#each selections.filter(({ kind }) => kind !== "membership") as data (data.kind)}
-      {@const selected = chosen.find((item) => item.data === data.kind)}
-      {@const capability = support[data.kind]}
-      {@const enabled = capability.availability === "available"}
-      {@const description = capability.reason ?? data.description}
-      {@const descriptionId = `${id}-${data.kind}-description`}
-      {@const label = `Sync ${data.title.toLowerCase()}`}
-      {@const checked = !!selected && capability.availability !== "unsupported"}
-      {@const Icon = icons[data.kind]}
-      {@const options = resolvers[data.kind]}
-      {@const strategy = selected && strategies[selected.resolver]}
-      {@const resolvable = enabled && capability.sources.capable > 1 && options.length > 1}
-      {@const showCounting = data.kind === "progress" && enabled && countable}
-      {@const controls = safeguards[data.kind] ?? []}
+      {const selected = $derived(chosen.find((item) => item.data === data.kind))}
+      {const capability = $derived(support[data.kind])}
+      {const enabled = $derived(capability.availability === "available")}
+      {const description = $derived(capability.reason ?? data.description)}
+      {const descriptionId = $derived(`${id}-${data.kind}-description`)}
+      {const label = $derived(`Sync ${data.title.toLowerCase()}`)}
+      {const checked = $derived(!!selected && capability.availability !== "unsupported")}
+      {const Icon = $derived(icons[data.kind])}
+      {const options = $derived(resolvers[data.kind])}
+      {const strategy = $derived(selected && strategies[selected.resolver])}
+      {const resolvable = $derived(enabled && capability.sources.capable > 1 && options.length > 1)}
+      {const showCounting = $derived(data.kind === "progress" && enabled && countable)}
+      {const controls = $derived(safeguards[data.kind] ?? [])}
       <Panel
         role="group"
         aria-label={data.title}
@@ -84,21 +84,22 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
                   ? "border-accent/15 bg-accent/8 text-accent"
                   : "border-border-subtle bg-surface-raised text-text-disabled",
               ]}
-              ><Icon
+            >
+              <Icon
                 size={16}
                 aria-hidden="true"
-              /></span
-            >
+              />
+            </span>
             <span class="flex min-w-0 items-center gap-2.5">
-              <span
-                class="shrink-0 text-label font-semibold"
-                class:text-text-muted={!enabled}>{data.title}</span
-              >
+              <span class={["shrink-0 text-label font-semibold", !enabled && "text-text-muted"]}>
+                {data.title}
+              </span>
               {#if description}<span
                   id={descriptionId}
                   class="min-w-0 wrap-anywhere border-l border-border-subtle pl-2.5 text-meta leading-[var(--text-label--line-height)] text-text-muted"
-                  >{description}</span
-                >{/if}
+                >
+                  {description}
+                </span>{/if}
             </span>
             <Checkbox
               aria-label={label}
@@ -181,8 +182,9 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
                     />
                     <span class="min-w-0">
                       <span class="block text-label font-medium">{control.label}</span>
-                      {#if control.description}<span class="block text-meta text-text-muted">{control.description}</span
-                        >{/if}
+                      {#if control.description}<span class="block text-meta text-text-muted">
+                          {control.description}
+                        </span>{/if}
                     </span>
                   </label>
                 {/each}

@@ -1,17 +1,17 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import type { NoticeAction } from "$/lib/api/generated/client";
+import { ArrowUpRight, Bell, Check, Package, TriangleAlert, X } from "@lucide/svelte";
+import { Button, EmptyState, IconButton, Notice } from "@trakkin/svelte";
+import { Popover } from "bits-ui";
+import { tick } from "svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import type { NoticeAction } from "#/lib/api/generated/client.ts";
 import {
   clearNotifications,
   markNotificationsRead,
   notificationState,
   updateNotification,
-} from "$/lib/state/notifications";
-import { sessionRequest } from "$/lib/state/session";
-import { ArrowUpRight, Bell, Check, Package, TriangleAlert, X } from "@lucide/svelte";
-import { Button, EmptyState, IconButton, Notice } from "@trakkin/svelte";
-import { Popover } from "bits-ui";
-import { tick } from "svelte";
+} from "#/lib/state/notifications.ts";
+import { sessionRequest } from "#/lib/state/session.ts";
 
 const titleId = $props.id();
 let panel = $state<HTMLDivElement | null>(null);
@@ -175,24 +175,25 @@ async function clearAll() {
               </h3>
               <p class="mt-1 text-label wrap-anywhere text-text-muted">{notice.message}</p>
               <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-text-muted">
-                <time datetime={new Date(notice.updatedAt).toISOString()}
-                  >{new Date(notice.updatedAt).toLocaleString(undefined, {
+                <time datetime={new Date(notice.updatedAt).toISOString()}>
+                  {new Date(notice.updatedAt).toLocaleString(undefined, {
                     month: "short",
                     day: "numeric",
                     hour: "2-digit",
                     minute: "2-digit",
-                  })}</time
-                >
+                  })}
+                </time>
                 {#if notice.resolvedAt}<span>Resolved</span>{/if}
                 {#if notice.href}<a
                     class="inline-flex items-center gap-1 text-text-muted transition-colors hover:text-text-primary"
                     href={notice.href}
                     onclick={() => (open = false)}
-                    >View details<ArrowUpRight
+                  >
+                    View details<ArrowUpRight
                       size={11}
                       aria-hidden="true"
-                    /></a
-                  >{/if}
+                    />
+                  </a>{/if}
               </div>
             </div>
             <div class="-mt-1 -mr-1 flex shrink-0 items-start">
@@ -200,8 +201,10 @@ async function clearAll() {
                   size="xs"
                   label={`Mark ${notice.title} as read`}
                   disabled={clearing || pending.has(notice.id)}
-                  onclick={() => act(notice.id, "read")}><Check size={13} /></IconButton
-                >{/if}
+                  onclick={() => act(notice.id, "read")}
+                >
+                  <Check size={13} />
+                </IconButton>{/if}
               <IconButton
                 size="xs"
                 label={`Dismiss ${notice.title}`}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { providerChoices } from "$/lib/presentation/providers";
+import { providerChoices } from "#/lib/presentation/providers.ts";
 
 test("chooses installed providers and the newest stable releases without rewriting adapter IDs", () => {
   const installed = {

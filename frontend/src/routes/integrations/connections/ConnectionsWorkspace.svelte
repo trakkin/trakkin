@@ -1,17 +1,17 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import { type Connection, type ConnectionDirectoryEntry, type ConnectionSource } from "$/lib/api/connections";
-import { listConnections, renameConnection } from "$/lib/api/generated/client";
-import NameDrawer from "$/lib/components/NameDrawer.svelte";
-import { connectionStatuses } from "$/lib/presentation/connections";
-import ConnectionCreation from "$/routes/integrations/connections/ConnectionCreation.svelte";
-import ConnectionDeletion from "$/routes/integrations/connections/ConnectionDeletion.svelte";
-import ConnectionEntry from "$/routes/integrations/connections/ConnectionEntry.svelte";
 import { goto } from "$app/navigation";
 import { page } from "$app/state";
 import { Plus, Server } from "@lucide/svelte";
 import { Button, EmptyState, LoadingState, NoResults, SearchToolbar, Select, UnavailableState } from "@trakkin/svelte";
 import { onDestroy, onMount, tick } from "svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import { type Connection, type ConnectionDirectoryEntry, type ConnectionSource } from "#/lib/api/connections.ts";
+import { listConnections, renameConnection } from "#/lib/api/generated/client.ts";
+import NameDrawer from "#/lib/components/NameDrawer.svelte";
+import { connectionStatuses } from "#/lib/presentation/connections.ts";
+import ConnectionCreation from "#/routes/integrations/connections/ConnectionCreation.svelte";
+import ConnectionDeletion from "#/routes/integrations/connections/ConnectionDeletion.svelte";
+import ConnectionEntry from "#/routes/integrations/connections/ConnectionEntry.svelte";
 
 type Props = { onLoadingChange?: (loading: boolean) => void };
 
@@ -76,16 +76,16 @@ async function loadDirectory() {
 }
 
 function openComposer() {
-  const url = new URL(page.url);
+  const url = new URL(page.url.href);
   url.searchParams.set("create", "1");
-  void goto(url, { keepFocus: true, noScroll: true });
+  void goto(url, { reset: false });
 }
 
 async function closeComposer() {
-  const url = new URL(page.url);
+  const url = new URL(page.url.href);
   url.searchParams.delete("create");
   url.searchParams.delete("provider");
-  await goto(url, { replaceState: true, keepFocus: true, noScroll: true });
+  await goto(url, { replace: true, reset: false });
   await tick();
   document.getElementById("connections-composer-toggle")?.focus();
 }
@@ -162,8 +162,10 @@ function entryAction(connection: Connection, action: "rename" | "delete", trigge
           }}
           aria-expanded={composerOpen}
           aria-controls="connection-composer"
-          icon={Plus}>New connection</Button
-        >{/snippet}
+          icon={Plus}
+        >
+          New connection
+        </Button>{/snippet}
     </SearchToolbar>
   {/if}
   {#if loaded}
@@ -195,8 +197,10 @@ function entryAction(connection: Connection, action: "rename" | "delete", trigge
             <Button
               onclick={openComposer}
               size="sm"
-              icon={Plus}>New connection</Button
+              icon={Plus}
             >
+              New connection
+            </Button>
           {/snippet}
         </EmptyState>
       {:else if loaded}

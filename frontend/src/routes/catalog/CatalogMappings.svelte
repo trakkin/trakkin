@@ -1,15 +1,15 @@
 <script lang="ts">
-import { getItemIdentifiers } from "$/lib/api/catalog";
-import { getErrorMessage } from "$/lib/api/client";
-import { queryMappings, type Item, type ItemIdentifiers, type MappingResult } from "$/lib/api/generated/client";
-import { mappingHref } from "$/lib/api/mappings";
-import { PagedResults } from "$/lib/api/paged-results.svelte";
-import IdentifierPrecedence from "$/lib/components/catalog/IdentifierPrecedence.svelte";
-import CatalogMatches from "$/lib/components/mappings/CatalogMatches.svelte";
-import MappingReferences from "$/lib/components/mappings/MappingReferences.svelte";
 import { ArrowUpRight, Check, GitMerge, Link2, ListOrdered } from "@lucide/svelte";
 import { MappingOperator } from "@trakkin/mapping-editor";
 import { Button, LoadingState, Notice, SectionHeading } from "@trakkin/svelte";
+import { getItemIdentifiers } from "#/lib/api/catalog.ts";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import { queryMappings, type Item, type ItemIdentifiers, type MappingResult } from "#/lib/api/generated/client.ts";
+import { mappingHref } from "#/lib/api/mappings.ts";
+import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
+import IdentifierPrecedence from "#/lib/components/catalog/IdentifierPrecedence.svelte";
+import CatalogMatches from "#/lib/components/mappings/CatalogMatches.svelte";
+import MappingReferences from "#/lib/components/mappings/MappingReferences.svelte";
 
 type Request = { endpoint: string; cursor?: string };
 type Cursor = { fingerprint: string; pending: Request[] };
@@ -88,8 +88,10 @@ function operatorLabel(operator: string) {
       size="xs"
       variant="ghost"
       icon={ListOrdered}
-      onclick={() => (ordering = true)}>Match order</Button
+      onclick={() => (ordering = true)}
     >
+      Match order
+    </Button>
   </div>
   {#if failure}
     <Notice tone="warning">
@@ -97,8 +99,10 @@ function operatorLabel(operator: string) {
       {#snippet actions()}<Button
           size="sm"
           variant="ghost"
-          onclick={() => revision++}>Retry identifiers</Button
-        >{/snippet}
+          onclick={() => revision++}
+        >
+          Retry identifiers
+        </Button>{/snippet}
     </Notice>
   {:else if !identifiers}
     <LoadingState
@@ -138,8 +142,10 @@ function operatorLabel(operator: string) {
     <SectionHeading
       icon={GitMerge}
       level={3}
-      class="flex-1">Mapping rules</SectionHeading
+      class="flex-1"
     >
+      Mapping rules
+    </SectionHeading>
     <a
       href={mappingHref(endpoints[0])}
       class="inline-flex items-center gap-1 text-meta text-text-muted hover:text-text-primary"
@@ -156,8 +162,10 @@ function operatorLabel(operator: string) {
       {#snippet actions()}<Button
           size="sm"
           variant="ghost"
-          onclick={() => revision++}>Retry mappings</Button
-        >{/snippet}
+          onclick={() => revision++}
+        >
+          Retry mappings
+        </Button>{/snippet}
     </Notice>
   {/if}
   {#if mappings.length}
@@ -165,12 +173,12 @@ function operatorLabel(operator: string) {
       {#each mappings as mapping (mapping.claimId)}
         <li class="py-3.5">
           <div class="flex items-center justify-between gap-2">
-            <span class="inline-flex items-center gap-1.5 text-meta text-text-muted"
-              ><MappingOperator
+            <span class="inline-flex items-center gap-1.5 text-meta text-text-muted">
+              <MappingOperator
                 value={mapping.operator}
                 inline
-              />{operatorLabel(mapping.operator)}</span
-            >
+              />{operatorLabel(mapping.operator)}
+            </span>
             {#if mapping.rejected}
               <span class="text-meta text-warning">Excluded</span>
             {:else}
@@ -209,7 +217,9 @@ function operatorLabel(operator: string) {
       size="sm"
       variant="ghost"
       loading={results.loading}
-      onclick={() => results.load()}>More mappings</Button
+      onclick={() => results.load()}
     >
+      More mappings
+    </Button>
   {/if}
 </section>

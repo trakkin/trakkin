@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { dateBounds } from "$/lib/utils/date-range";
 import { parseDate } from "@internationalized/date";
+import { dateBounds } from "#/lib/utils/date-range.ts";
 
 test("an inclusive calendar range ends at the next local midnight across daylight saving changes", () => {
   const zone = "America/New_York";

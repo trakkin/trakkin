@@ -1,11 +1,11 @@
 <script lang="ts">
-import { listConnections, listProviders, listProviderSources } from "$/lib/api/generated/client";
-import { currentUser } from "$/lib/state/session";
 import { resolve } from "$app/paths";
 import { ArrowRight, Cable, Check, Library, Package, ShieldCheck } from "@lucide/svelte";
 import { Button, Tabs } from "@trakkin/svelte";
 import { preference } from "@trakkin/svelte/preferences";
 import { onMount, type Snippet } from "svelte";
+import { listConnections, listProviders, listProviderSources } from "#/lib/api/generated/client.ts";
+import { currentUser } from "#/lib/state/session.ts";
 
 type Props = { empty: Snippet };
 
@@ -38,7 +38,7 @@ const steps = $derived(
         ? "No providers are available. Try refreshing a source or adding one you trust."
         : "Sources list the providers you can install. Choose one you trust.",
       action: existingSources ? "View sources" : "Add source",
-      href: resolve(existingSources ? "/integrations/sources" : "/integrations/sources?add=1"),
+      href: resolve(existingSources ? "integrations/sources" : "integrations/sources?add=1"),
     },
     {
       label: "Provider",
@@ -46,7 +46,7 @@ const steps = $derived(
       title: "Install a provider",
       description: "Choose the service you use and check the publisher before installing.",
       action: "Browse providers",
-      href: resolve("/integrations/providers"),
+      href: resolve("integrations/providers"),
     },
     {
       label: "Account",
@@ -56,7 +56,7 @@ const steps = $derived(
         ? "Open your connection to finish signing in."
         : "Choose a service and sign in to your account.",
       action: unfinishedAccount ? "Manage connections" : "New connection",
-      href: resolve(unfinishedAccount ? "/integrations/connections" : "/integrations/connections?create=1"),
+      href: resolve(unfinishedAccount ? "integrations/connections" : "integrations/connections?create=1"),
     },
     {
       label: "Libraries",
@@ -64,7 +64,7 @@ const steps = $derived(
       title: "Choose your libraries",
       description: "Under Libraries, select what to track and choose Save and scan.",
       action: "Manage connections",
-      href: resolve("/integrations/connections"),
+      href: resolve("integrations/connections"),
     },
   ].slice($currentUser?.admin ? 0 : 2),
 );
@@ -111,8 +111,10 @@ onMount(() => {
   <Button
     variant="ghost"
     size="sm"
-    onclick={() => hide(false)}>Resume setup</Button
+    onclick={() => hide(false)}
   >
+    Resume setup
+  </Button>
   {@render empty()}
 {:else if progress?.step === "waiting"}
   <section
@@ -128,8 +130,10 @@ onMount(() => {
     <Button
       variant="ghost"
       size="sm"
-      onclick={() => hide(true)}>Not now</Button
+      onclick={() => hide(true)}
     >
+      Not now
+    </Button>
   </section>
 {:else if progress}
   <section
@@ -237,12 +241,16 @@ onMount(() => {
           <div class="flex flex-wrap gap-3 pb-1 text-text-secondary">
             <a
               class="underline"
-              href={resolve("/integrations/sources")}>Provider sources</a
+              href={resolve("integrations/sources")}
             >
+              Provider sources
+            </a>
             <a
               class="underline"
-              href={resolve("/mappings/sources")}>Mapping sources</a
+              href={resolve("mappings/sources")}
             >
+              Mapping sources
+            </a>
           </div>
         </details>
       {/if}
@@ -250,8 +258,10 @@ onMount(() => {
         class="ml-auto"
         variant="ghost"
         size="sm"
-        onclick={() => hide(true)}>Not now</Button
+        onclick={() => hide(true)}
       >
+        Not now
+      </Button>
     </div>
   </section>
 {/if}

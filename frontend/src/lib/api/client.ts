@@ -1,6 +1,6 @@
-import type { ErrorResponse, FieldProblemResponse } from "$/lib/api/generated/client";
-import { serverHref } from "$/lib/api/paths";
-import { clearSession, consumeActivity, sessionRequest } from "$/lib/state/session";
+import type { ErrorResponse, FieldProblemResponse } from "#/lib/api/generated/client.ts";
+import { serverHref } from "#/lib/api/paths.ts";
+import { clearSession, consumeActivity, sessionRequest } from "#/lib/state/session.ts";
 
 export class ApiRequestError extends Error {
   readonly status: number;

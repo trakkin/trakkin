@@ -12,7 +12,7 @@ const links = $derived([
 </script>
 
 {#if links.length === 1}
-  {@const link = links[0]}
+  {const link = $derived(links[0])}
   <IconButton
     size="sm"
     href={link.href}

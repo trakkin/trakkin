@@ -1,10 +1,10 @@
 <script lang="ts">
-import type { MappingResult, MappingSourceResponse as MappingSource } from "$/lib/api/generated/client";
-import CatalogMatches from "$/lib/components/mappings/CatalogMatches.svelte";
-import { currentUser } from "$/lib/state/session";
 import { Ban, ChevronRight, Library, Pencil, RotateCcw, Trash, Undo2 } from "@lucide/svelte";
 import { MappingOperator } from "@trakkin/mapping-editor";
 import { Chip, IconButton, MetadataGrid } from "@trakkin/svelte";
+import type { MappingResult, MappingSourceResponse as MappingSource } from "#/lib/api/generated/client.ts";
+import CatalogMatches from "#/lib/components/mappings/CatalogMatches.svelte";
+import { currentUser } from "#/lib/state/session.ts";
 
 type Props = {
   claim: MappingResult;
@@ -59,8 +59,8 @@ const hasMatches = $derived(!!claim.catalogItems?.length);
               hasMatches
                 ? "flex items-center gap-1 text-text-muted"
                 : "grid grid-cols-[minmax(0,1fr)_auto] text-text-secondary sm:block sm:truncate sm:text-label",
+              claim.rejected && "opacity-65",
             ]}
-            class:opacity-65={claim.rejected}
           >
             <span class="truncate">{claim.left}</span>{" "}<MappingOperator
               value={claim.operator}
@@ -72,24 +72,29 @@ const hasMatches = $derived(!!claim.catalogItems?.length);
           <span
             title="In catalog"
             class="shrink-0 text-text-muted"
-            ><Library
+          >
+            <Library
               size={12}
               aria-hidden="true"
-            /><span class="sr-only">In catalog</span></span
-          >
+            /><span class="sr-only">In catalog</span>
+          </span>
         {/if}
       </span>
       <span
         class="order-last truncate text-meta text-text-muted sm:order-0 sm:hidden xl:block"
-        title={origins}>{selected ?? origins}</span
+        title={origins}
       >
+        {selected ?? origins}
+      </span>
       <Chip
         id={statusId}
         class="justify-self-start max-sm:ml-5"
         size="inline"
         tone={claim.rejected ? "neutral" : "success"}
-        status>{claim.rejected ? "Excluded" : "Valid"}</Chip
+        status
       >
+        {claim.rejected ? "Excluded" : "Valid"}
+      </Chip>
     </summary>
     <div class="@container mb-3 min-w-0 space-y-3 rounded-panel border border-border-subtle bg-surface-panel p-3">
       {#if open && hasMatches}<CatalogMatches

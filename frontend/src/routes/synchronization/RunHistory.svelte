@@ -1,11 +1,11 @@
 <script lang="ts">
-import { runs, type Policy, type Run, type RunStatus } from "$/lib/api/generated/client";
-import { PagedResults } from "$/lib/api/paged-results.svelte";
-import ResultsFooter from "$/lib/components/ResultsFooter.svelte";
-import { countLabel, sentenceLabel } from "$/lib/presentation/format";
-import { runTone, triggerLabel } from "$/lib/presentation/synchronization";
 import { CalendarDays, ChevronRight, History } from "@lucide/svelte";
 import { Chip, EmptyState, NoResults, SectionHeading, Select } from "@trakkin/svelte";
+import { runs, type Policy, type Run, type RunStatus } from "#/lib/api/generated/client.ts";
+import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
+import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
+import { countLabel, sentenceLabel } from "#/lib/presentation/format.ts";
+import { runTone, triggerLabel } from "#/lib/presentation/synchronization.ts";
 
 type Props = { policies: Policy[]; revision: number; onopen: (id: string) => void };
 
@@ -67,8 +67,10 @@ $effect(() => {
     >
       <SectionHeading
         level={3}
-        icon={CalendarDays}>{day}</SectionHeading
+        icon={CalendarDays}
       >
+        {day}
+      </SectionHeading>
       <div
         class="divide-y divide-border-subtle overflow-hidden rounded-panel border border-border-subtle bg-surface-panel"
       >
@@ -79,17 +81,19 @@ $effect(() => {
             class="interactive-row grid w-full min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-3 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent md:grid-cols-[minmax(0,1fr)_auto_auto]"
           >
             <span class="min-w-0 wrap-anywhere text-label font-medium">
-              <span class="control-group flex-wrap"
-                >{run.name}<Chip
+              <span class="control-group flex-wrap">
+                {run.name}<Chip
                   size="inline"
                   tone={runTone(run.status)}
-                  status>{sentenceLabel(run.status)}</Chip
-                ></span
-              >
-              <span class="mt-1 block text-meta font-normal text-text-muted"
-                >{new Date(run.createdAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} &middot;
-                {triggerLabel(run.trigger)}</span
-              >
+                  status
+                >
+                  {sentenceLabel(run.status)}
+                </Chip>
+              </span>
+              <span class="mt-1 block text-meta font-normal text-text-muted">
+                {new Date(run.createdAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} &middot;
+                {triggerLabel(run.trigger)}
+              </span>
             </span>
             {#if !["queued", "planning"].includes(run.status)}
               <span class="col-start-1 flex flex-wrap gap-x-3 text-meta text-text-muted md:col-start-2">

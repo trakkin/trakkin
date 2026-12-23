@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { normalizeDecimal } from "$/lib/api/scalars";
+import { normalizeDecimal } from "#/lib/api/scalars.ts";
 
 test("decimal input normalizes without rounding", () => {
   assert.equal(normalizeDecimal(" +0007.0000000000000001 "), "7.0000000000000001");

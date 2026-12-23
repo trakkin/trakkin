@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { catalogLayout, maxCatalogLimit } from "$/routes/catalog/page-layout";
+import { catalogLayout, maxCatalogLimit } from "#/routes/catalog/page-layout.ts";
 
 test("catalog grids fit complete rows within the measured space and API limit", () => {
   for (const [width, height] of [

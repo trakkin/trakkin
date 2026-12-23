@@ -1,17 +1,17 @@
 <script lang="ts">
-import { catalogHref } from "$/lib/api/catalog";
-import { getErrorMessage } from "$/lib/api/client";
-import { getActivity, type Activity, type ActivityDetail } from "$/lib/api/generated/client";
-import { activityIconStyle, activityImages, activityKindLabel, activityStyle } from "$/lib/presentation/activity";
-import { formatInstant, sentenceLabel } from "$/lib/presentation/format";
-import { triggerLabel } from "$/lib/presentation/synchronization";
-import { sessionRequest } from "$/lib/state/session";
-import ActivityConnection from "$/routes/activity/ActivityConnection.svelte";
-import ActivityEvidence from "$/routes/activity/ActivityEvidence.svelte";
-import ActivityMetadata from "$/routes/activity/ActivityMetadata.svelte";
 import { resolve } from "$app/paths";
 import { BookOpen, ChevronLeft, ChevronRight, GitMerge } from "@lucide/svelte";
 import { Button, Chip, Dialog, IconButton, LoadingState, MediaArtwork, Notice } from "@trakkin/svelte";
+import { catalogHref } from "#/lib/api/catalog.ts";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import { getActivity, type Activity, type ActivityDetail } from "#/lib/api/generated/client.ts";
+import { activityIconStyle, activityImages, activityKindLabel, activityStyle } from "#/lib/presentation/activity.ts";
+import { formatInstant, sentenceLabel } from "#/lib/presentation/format.ts";
+import { triggerLabel } from "#/lib/presentation/synchronization.ts";
+import { sessionRequest } from "#/lib/state/session.ts";
+import ActivityConnection from "#/routes/activity/ActivityConnection.svelte";
+import ActivityEvidence from "#/routes/activity/ActivityEvidence.svelte";
+import ActivityMetadata from "#/routes/activity/ActivityMetadata.svelte";
 
 type Props = {
   event?: Activity;
@@ -88,9 +88,10 @@ $effect(() => {
     }}
   >
     {#if shown}
-      {@const style = activityStyle(shown)}
-      {@const day =
-        evidence?.kind === "event" && evidence.data.time.kind === "date" ? evidence.data.time.value : undefined}
+      {const style = $derived(activityStyle(shown))}
+      {const day = $derived(
+        evidence?.kind === "event" && evidence.data.time.kind === "date" ? evidence.data.time.value : undefined,
+      )}
       <Dialog.Header
         title="Activity details"
         closeLabel="Close activity details"
@@ -112,8 +113,10 @@ $effect(() => {
               />
               <span
                 class="tabular-nums"
-                aria-live="polite">{position + 1} / {total}</span
+                aria-live="polite"
               >
+                {position + 1} / {total}
+              </span>
               <IconButton
                 label="Next activity"
                 title="Next activity (&rarr;)"
@@ -146,18 +149,20 @@ $effect(() => {
             {/if}
             <div class="grid min-w-0 gap-2 text-meta text-text-muted">
               <div class="control-group flex-wrap">
-                <span class={["grid size-5 place-items-center rounded-full border", activityIconStyle[style.tone]]}
-                  ><style.icon
+                <span class={["grid size-5 place-items-center rounded-full border", activityIconStyle[style.tone]]}>
+                  <style.icon
                     size={12}
                     aria-hidden="true"
-                  /></span
-                >
+                  />
+                </span>
                 <span class="font-medium text-text-secondary">{activityKindLabel(shown.kind)}</span>
                 {#if shown.status !== "observed"}<Chip
                     size="inline"
                     tone={style.tone}
-                    status>{sentenceLabel(shown.status)}</Chip
-                  >{/if}
+                    status
+                  >
+                    {sentenceLabel(shown.status)}
+                  </Chip>{/if}
               </div>
               <h2 class="text-title leading-tight font-semibold wrap-anywhere text-text-primary">{shown.title}</h2>
               <ActivityConnection
@@ -165,14 +170,15 @@ $effect(() => {
                 detailed
               />
               <div class="control-group flex-wrap">
-                <time datetime={day ?? new Date(shown.occurredAt).toISOString()}
-                  >{day ?? formatInstant(shown.occurredAt)}</time
-                >
+                <time datetime={day ?? new Date(shown.occurredAt).toISOString()}>
+                  {day ?? formatInstant(shown.occurredAt)}
+                </time>
                 {#if evidence?.kind === "run"}
                   <span>&middot; {triggerLabel(evidence.data.trigger)}</span>
-                {:else if evidence?.kind === "event" && evidence.data.progress}<span
-                    >&middot; {sentenceLabel(evidence.data.progress.axis)} {evidence.data.progress.count}</span
-                  >{/if}
+                {:else if evidence?.kind === "event" && evidence.data.progress}<span>
+                    &middot; {sentenceLabel(evidence.data.progress.axis)}
+                    {evidence.data.progress.count}
+                  </span>{/if}
               </div>
             </div>
           </section>
@@ -191,12 +197,14 @@ $effect(() => {
                 label="Loading activity details&hellip;"
               />
             {:else if error}
-              <Notice
-                >{error}{#snippet actions()}<Button
+              <Notice>
+                {error}{#snippet actions()}<Button
                     size="sm"
-                    onclick={() => revision++}>Retry</Button
-                  >{/snippet}</Notice
-              >
+                    onclick={() => revision++}
+                  >
+                    Retry
+                  </Button>{/snippet}
+              </Notice>
             {:else if evidence}
               <ActivityEvidence
                 event={shown}
@@ -217,22 +225,26 @@ $effect(() => {
               class="flex-1 whitespace-nowrap"
               icon={BookOpen}
               aria-label={shown.itemKey ? "Open item in catalog" : "Open library catalog"}
-              href={catalogHref(shown.connectionId, shown.sourceId, shown.itemKey)}>Open in catalog</Button
+              href={catalogHref(shown.connectionId, shown.sourceId, shown.itemKey)}
             >
+              Open in catalog
+            </Button>
           {/if}
           {#if shown.runId}
-            {@const review =
+            {const review = $derived(
               evidence?.kind === "run"
                 ? (evidence.data.writes.review ?? 0) > 0
-                : shown.status === "review" || shown.status === "awaiting_review"}
+                : shown.status === "review" || shown.status === "awaiting_review",
+            )}
             <Button
               class="flex-1 whitespace-nowrap"
               icon={GitMerge}
               aria-label={review ? "Review synchronization run" : "View synchronization run"}
               variant="primary"
-              href={resolve(`/synchronization?run=${encodeURIComponent(shown.runId)}`)}
-              >{review ? "Review run" : "View run"}</Button
+              href={resolve(`synchronization?run=${encodeURIComponent(shown.runId)}`)}
             >
+              {review ? "Review run" : "View run"}
+            </Button>
           {/if}
         </Dialog.Footer>
       {/if}

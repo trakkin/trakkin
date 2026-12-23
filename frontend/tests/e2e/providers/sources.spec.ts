@@ -1,4 +1,4 @@
-import type { ProviderSourceResponse as ProviderSource } from "$/lib/api/generated/client";
+import type { ProviderSourceResponse as ProviderSource } from "#/lib/api/generated/client.ts";
 import {
   communitySourceId,
   exampleSourceId,
@@ -7,9 +7,9 @@ import {
   inspection,
   provider,
   providerId,
-} from "$tests/e2e/providers/fixtures";
-import { fallback, json, mockApi, timestamp } from "$tests/support/api";
-import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
+} from "#tests/e2e/providers/fixtures.ts";
+import { fallback, json, mockApi, timestamp } from "#tests/support/api.ts";
+import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
 
 test("empty sources offer inline creation and preserve the trust requirement", async ({ page }) => {
   await mockApi(page, async (route) => {
@@ -45,7 +45,7 @@ test("execution trust applies only to the repository and publisher that were rev
   });
   await page.goto("/integrations/sources?add=1");
   const repository = page.getByLabel("OCI repository URL");
-  const method = page.getByRole("button", { name: "Verification method" });
+  const method = page.getByRole("combobox", { name: "Verification method" });
   const confirm = page.getByLabel("I trust this source and allow Trakkin to run its providers.");
   const submit = page.getByRole("button", { name: "Trust source", exact: true });
   await repository.fill(communitySource.repositoryUrl);
@@ -94,7 +94,7 @@ for (const publisher of [
     });
     await page.goto("/integrations/sources?add=1");
     await page.getByLabel("OCI repository URL").fill(communitySource.repositoryUrl);
-    const method = page.getByRole("button", { name: "Verification method" });
+    const method = page.getByRole("combobox", { name: "Verification method" });
     const browse = page.getByRole("button", { name: "Browse only" });
     await expect(method).toHaveText("Manual digest approval");
     await method.click();
@@ -338,7 +338,7 @@ test("source search and trust filters compose while shared refresh preserves dra
   const list = page.getByRole("list", { name: "Provider sources", exact: true });
   await expect(list.getByRole("listitem")).toHaveCount(3);
   const search = page.getByRole("textbox", { name: "Search sources", exact: true });
-  const status = page.getByRole("button", { name: "Source status", exact: true });
+  const status = page.getByRole("combobox", { name: "Source status", exact: true });
   await status.click();
   await page.getByRole("option", { name: "Trust revoked", exact: true }).click();
   await expect(list.getByRole("listitem")).toHaveCount(1);
@@ -372,7 +372,7 @@ test("source search and trust filters compose while shared refresh preserves dra
   const previousReads = providerReads;
   await refresh.click();
   await expect.poll(() => providerReads).toBe(previousReads + 1);
-  await expect(page.getByRole("button", { name: "Provider status", exact: true })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Provider status", exact: true })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });
 

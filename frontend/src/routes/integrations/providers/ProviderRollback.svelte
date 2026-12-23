@@ -1,6 +1,6 @@
 <script lang="ts">
-import type { RetainedProviderInstallationSnapshot } from "$/lib/api/generated/client";
 import { AlertDialog, Checkbox, Field, TextInput } from "@trakkin/svelte";
+import type { RetainedProviderInstallationSnapshot } from "#/lib/api/generated/client.ts";
 
 type Props = {
   installation?: RetainedProviderInstallationSnapshot;

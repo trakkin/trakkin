@@ -1,7 +1,7 @@
-import type { ProviderSourceResponse as ProviderSource } from "$/lib/api/generated/client";
-import { communitySourceId, communitySource } from "$tests/e2e/providers/fixtures";
-import { fallback, json, mockApi } from "$tests/support/api";
-import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
+import type { ProviderSourceResponse as ProviderSource } from "#/lib/api/generated/client.ts";
+import { communitySourceId, communitySource } from "#tests/e2e/providers/fixtures.ts";
+import { fallback, json, mockApi } from "#tests/support/api.ts";
+import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
 
 test("keeps large provider directories reachable without nested scrolling or horizontal overflow", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

@@ -85,8 +85,10 @@ function toggle() {
                 {#if href}
                   <a
                     {href}
-                    class="hover:text-accent hover:underline">{name}</a
+                    class="hover:text-accent hover:underline"
                   >
+                    {name}
+                  </a>
                 {:else if details || disclosure}
                   <button
                     type="button"
@@ -95,8 +97,10 @@ function toggle() {
                     title={toggleLabel}
                     disabled={detailsDisabled}
                     class="max-w-full cursor-pointer text-left outline-none after:absolute after:inset-0 after:rounded-control focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent disabled:cursor-wait"
-                    onclick={toggle}>{name}</button
+                    onclick={toggle}
                   >
+                    {name}
+                  </button>
                 {:else}{name}{/if}
               </h3>
               <Chip

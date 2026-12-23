@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { cronFieldCountError, cronParts, cronPreview, updateCronPart } from "$/lib/presentation/policy-schedule";
+import { cronFieldCountError, cronParts, cronPreview, updateCronPart } from "#/lib/presentation/policy-schedule.ts";
 
 const now = new Date("2026-12-07T00:00:00Z");
 

@@ -1,16 +1,16 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import * as Api from "$/lib/api/generated/client";
-import { pollTask } from "$/lib/api/polling";
-import { utf8Hex } from "$/lib/api/scalars";
-import { sentenceLabel } from "$/lib/presentation/format";
-import { fieldKey, fieldLabel, valueLabel } from "$/lib/presentation/synchronization";
-import { sessionRequest } from "$/lib/state/session";
-import { editText, editValue, stateRows, type StateRow } from "$/routes/catalog/catalog-state";
 import { resolve } from "$app/paths";
 import { ListChecks, Lock, Pencil, Unlock } from "@lucide/svelte";
 import { Button, IconButton, Notice, Panel, SectionHeading, Select, Textarea, TextInput } from "@trakkin/svelte";
 import { getAbortSignal } from "svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import * as Api from "#/lib/api/generated/client.ts";
+import { pollTask } from "#/lib/api/polling.ts";
+import { utf8Hex } from "#/lib/api/scalars.ts";
+import { sentenceLabel } from "#/lib/presentation/format.ts";
+import { fieldKey, fieldLabel, valueLabel } from "#/lib/presentation/synchronization.ts";
+import { sessionRequest } from "#/lib/state/session.ts";
+import { editText, editValue, stateRows, type StateRow } from "#/routes/catalog/catalog-state.ts";
 
 type Props = { sourceId: string; inspection: Api.Item; onchanged: () => Promise<void> };
 
@@ -120,8 +120,10 @@ async function release(row: StateRow) {
   <SectionHeading
     class="mb-3"
     level={3}
-    icon={ListChecks}>Current state</SectionHeading
+    icon={ListChecks}
   >
+    Current state
+  </SectionHeading>
   {#if accessError}
     <Notice
       tone="warning"
@@ -131,15 +133,19 @@ async function release(row: StateRow) {
       {#snippet actions()}<Button
           size="sm"
           variant="ghost"
-          onclick={() => revision++}>Retry</Button
-        >{/snippet}
+          onclick={() => revision++}
+        >
+          Retry
+        </Button>{/snippet}
     </Notice>
   {/if}
   {#if submitted}
     <a
       class="text-meta text-accent"
-      href={resolve(`/synchronization?run=${encodeURIComponent(submitted)}`)}>View submitted run</a
+      href={resolve(`synchronization?run=${encodeURIComponent(submitted)}`)}
     >
+      View submitted run
+    </a>
   {/if}
   {#if error}<p
       role="alert"
@@ -149,8 +155,8 @@ async function release(row: StateRow) {
     </p>{/if}
   <div class="space-y-2">
     {#each rows as row (row.id)}
-      {@const label = row.capability?.list?.label ?? fieldLabel(row.field)}
-      {@const member = row.value?.kind === "flag" && row.value.value}
+      {const label = $derived(row.capability?.list?.label ?? fieldLabel(row.field))}
+      {const member = $derived(row.value?.kind === "flag" && row.value.value)}
       <Panel class="p-3">
         <div class="flex items-center justify-between gap-2">
           <div>
@@ -253,15 +259,19 @@ async function release(row: StateRow) {
               <Button
                 type="submit"
                 size="sm"
-                loading={saving}>Save edit</Button
+                loading={saving}
               >
+                Save edit
+              </Button>
               <Button
                 type="button"
                 size="sm"
                 variant="ghost"
                 disabled={saving}
-                onclick={() => (editing = undefined)}>Cancel</Button
+                onclick={() => (editing = undefined)}
               >
+                Cancel
+              </Button>
             </div>
           </form>
         {/if}

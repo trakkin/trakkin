@@ -1,5 +1,5 @@
-import type { Session } from "$/lib/api/generated/client";
 import { derived, get, readonly, writable } from "svelte/store";
+import type { Session } from "#/lib/api/generated/client.ts";
 
 const state = writable<Session | undefined>();
 export const session = readonly(state);

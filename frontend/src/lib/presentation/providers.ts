@@ -1,4 +1,4 @@
-import type { ProviderResponse, ProviderSourceResponse } from "$/lib/api/generated/client";
+import type { ProviderResponse, ProviderSourceResponse } from "#/lib/api/generated/client.ts";
 
 export type ProviderChoice = {
   value: string;

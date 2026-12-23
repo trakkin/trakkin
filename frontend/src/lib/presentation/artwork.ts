@@ -1,5 +1,5 @@
-import type { BinaryAssetReferenceResponse } from "$/lib/api/generated/client";
 import type { ArtworkImage } from "@trakkin/svelte";
+import type { BinaryAssetReferenceResponse } from "#/lib/api/generated/client.ts";
 
 export function artworkImages(
   assets: BinaryAssetReferenceResponse[] = [],

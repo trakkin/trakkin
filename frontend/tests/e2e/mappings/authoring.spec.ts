@@ -1,8 +1,8 @@
-import type { CheckMappingRequest, MappingEntry, MappingResult } from "$/lib/api/generated/client";
-import { checked, claim, corrected, fingerprint, original, state } from "$tests/e2e/mappings/fixtures";
-import { fallback, json, localMappingSource, mockApi } from "$tests/support/api";
-import { blockLocalStorage, expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
-import { pickEntry } from "$tests/support/mappings";
+import type { CheckMappingRequest, MappingEntry, MappingResult } from "#/lib/api/generated/client.ts";
+import { checked, claim, corrected, fingerprint, original, state } from "#tests/e2e/mappings/fixtures.ts";
+import { fallback, json, localMappingSource, mockApi } from "#tests/support/api.ts";
+import { blockLocalStorage, expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
+import { pickEntry } from "#tests/support/mappings.ts";
 
 test("mapping editor uploads multi-mapping documents, checks them as they change and reports save failures", async ({
   page,
@@ -157,7 +157,7 @@ test("guided editing picks catalog entries, narrows them to positions and checks
   await pickEntry(choose, "expanse", /The Expanse/);
   await expect(editor.getByText("Shows · Fixture", { exact: true })).toBeVisible();
   await editor.getByRole("button", { name: "All of it" }).click();
-  await editor.getByRole("button", { name: "Part", exact: true }).click();
+  await editor.getByRole("combobox", { name: "Part", exact: true }).click();
   await page.getByRole("option", { name: /^Episode/ }).click();
   const first = editor.getByRole("button", { name: "season 1 · episode 1", exact: true });
   await first.click();

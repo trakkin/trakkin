@@ -1,6 +1,6 @@
-import { connection, connectionId, fallback, json, mockApi, runId, source, sourceId } from "$tests/support/api";
-import { expect, test } from "$tests/support/app";
-import { catalogEntry, catalogPage } from "$tests/support/catalog";
+import { connection, connectionId, fallback, json, mockApi, runId, source, sourceId } from "#tests/support/api.ts";
+import { expect, test } from "#tests/support/app.ts";
+import { catalogEntry, catalogPage } from "#tests/support/catalog.ts";
 
 const library = `/api/v1/sources/${sourceId}`;
 const run = {

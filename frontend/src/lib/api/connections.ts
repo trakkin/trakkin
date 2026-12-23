@@ -1,5 +1,5 @@
-import * as Api from "$/lib/api/generated/client";
-import { pollTask } from "$/lib/api/polling";
+import * as Api from "#/lib/api/generated/client.ts";
+import { pollTask } from "#/lib/api/polling.ts";
 
 export type AdapterField = Api.AdapterConfigurationFieldResponse;
 export type AdapterSetting = Api.AdapterSettingRequest;

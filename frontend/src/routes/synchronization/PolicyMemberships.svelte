@@ -1,9 +1,9 @@
 <script lang="ts">
-import type { MembershipRoute } from "$/lib/api/generated/client";
-import type { SourceDirectory } from "$/lib/api/source-directory";
-import { listOptions, type ProfileResults } from "$/lib/presentation/policy";
 import { ArrowRight, ListPlus, X } from "@lucide/svelte";
 import { Button, Checkbox, IconButton, Panel, Select } from "@trakkin/svelte";
+import type { MembershipRoute } from "#/lib/api/generated/client.ts";
+import type { SourceDirectory } from "#/lib/api/source-directory.ts";
+import { listOptions, type ProfileResults } from "#/lib/presentation/policy.ts";
 
 type Props = {
   directory: SourceDirectory;
@@ -55,8 +55,10 @@ function connect() {
   >
     <div class="flex items-center gap-2 text-label font-semibold"><ListPlus size={16} />List membership</div>
     {#each routes as route, index (JSON.stringify([route.destination, route.destinationList]))}
-      {@const source = inputs.find((item) => item.id === route.source && item.key === route.sourceList)}
-      {@const target = outputs.find((item) => item.id === route.destination && item.key === route.destinationList)}
+      {const source = $derived(inputs.find((item) => item.id === route.source && item.key === route.sourceList))}
+      {const target = $derived(
+        outputs.find((item) => item.id === route.destination && item.key === route.destinationList),
+      )}
       <div class="space-y-2 border-t border-border-subtle pt-3">
         <div class="flex items-center gap-2 text-label wrap-anywhere">
           <span>{source?.label ?? route.sourceList}</span><ArrowRight
@@ -82,9 +84,9 @@ function connect() {
             {#if target.removable}
               Mirror this list. Review removals when the source confirms an item is off the list.
             {:else}
-              <span class="text-warning"
-                >Turn off mirroring. This list no longer supports removals for every item type.</span
-              >
+              <span class="text-warning">
+                Turn off mirroring. This list no longer supports removals for every item type.
+              </span>
             {/if}
           </label>
         {:else}
@@ -116,8 +118,10 @@ function connect() {
           size="sm"
           type="button"
           disabled={!input || !output}
-          onclick={connect}>Connect lists</Button
+          onclick={connect}
         >
+          Connect lists
+        </Button>
       </div>
     {/if}
   </Panel>

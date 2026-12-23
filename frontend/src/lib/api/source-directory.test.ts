@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { loadSourceDirectory } from "$/lib/api/source-directory";
+import { loadSourceDirectory } from "#/lib/api/source-directory.ts";
 
 test("loads one workspace snapshot and separates selectable libraries from retained ones", async (context) => {
   const providerId = "Opaque/Provider?Case=YES";

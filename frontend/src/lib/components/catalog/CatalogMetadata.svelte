@@ -1,5 +1,5 @@
 <script lang="ts">
-import type { ItemMetadata } from "$/lib/api/generated/client";
+import type { ItemMetadata } from "#/lib/api/generated/client.ts";
 
 type Props = { metadata: ItemMetadata };
 let { metadata }: Props = $props();

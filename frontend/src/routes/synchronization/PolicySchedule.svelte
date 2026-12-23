@@ -1,14 +1,14 @@
 <script lang="ts">
-import type { Schedule } from "$/lib/api/generated/client";
+import { Checkbox, Panel, TextInput } from "@trakkin/svelte";
+import type { Schedule } from "#/lib/api/generated/client.ts";
 import {
   cronFields,
   cronParts,
   cronPreview,
   defaultCronParts,
   updateCronPart,
-} from "$/lib/presentation/policy-schedule";
-import PolicyCronField from "$/routes/synchronization/PolicyCronField.svelte";
-import { Checkbox, Panel, TextInput } from "@trakkin/svelte";
+} from "#/lib/presentation/policy-schedule.ts";
+import PolicyCronField from "#/routes/synchronization/PolicyCronField.svelte";
 
 type Props = {
   schedule: Schedule;
@@ -59,9 +59,9 @@ function updateField(index: number, value: string) {
       />
       <span>
         <span class="block text-label font-medium">Enable automatic runs</span>
-        <span class="block text-meta text-text-muted"
-          >Run when a source or mapping changes, or on the schedule below.</span
-        >
+        <span class="block text-meta text-text-muted">
+          Run when a source or mapping changes, or on the schedule below.
+        </span>
       </span>
     </label>
     <label class="flex items-start gap-2.5 border-b border-border-subtle px-4 py-3.5">
@@ -90,8 +90,10 @@ function updateField(index: number, value: string) {
           <p class="text-meta text-text-muted">
             Next: <time
               class="font-mono"
-              datetime={nextRun}>{nextRun.slice(0, 16).replace("T", " ")} UTC</time
+              datetime={nextRun}
             >
+              {nextRun.slice(0, 16).replace("T", " ")} UTC
+            </time>
           </p>
         {:else if expression && !enabled}
           <p class="text-meta text-text-muted">Automatic runs are off.</p>
@@ -99,8 +101,10 @@ function updateField(index: number, value: string) {
       </div>
       <label
         class="sr-only"
-        for={`${id}-expression`}>Cron expression (UTC)</label
+        for={`${id}-expression`}
       >
+        Cron expression (UTC)
+      </label>
       <TextInput
         id={`${id}-expression`}
         class="h-12 text-center font-mono text-xl tracking-wider"

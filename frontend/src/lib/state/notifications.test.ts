@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { notificationState } from "$/lib/state/notifications";
-import { clearSession, setSession } from "$/lib/state/session";
+import { notificationState } from "#/lib/state/notifications.ts";
+import { clearSession, setSession } from "#/lib/state/session.ts";
 
 test("notification controls share polling and discard late responses after a session change", async () => {
   const firstUser = "00000000-0000-0000-0000-000000000001";

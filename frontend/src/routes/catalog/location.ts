@@ -1,4 +1,5 @@
-import type { Ancestor } from "$/lib/api/generated/client";
+import type { ReadonlyURL } from "$app/state";
+import type { Ancestor } from "#/lib/api/generated/client.ts";
 
 export type CatalogLocation = {
   connection: string;
@@ -10,7 +11,7 @@ export type CatalogLocation = {
   entry: string;
 };
 
-export function readCatalogLocation(url: URL): CatalogLocation {
+export function readCatalogLocation(url: ReadonlyURL): CatalogLocation {
   const connection = url.searchParams.get("connection") ?? "";
   const source = connection ? (url.searchParams.get("source") ?? "") : "";
   let path: Ancestor[] = [];
@@ -45,8 +46,8 @@ function validPart(part: unknown): part is Ancestor {
   );
 }
 
-export function catalogUrl(current: URL, location: CatalogLocation): URL {
-  const url = new URL(current);
+export function catalogUrl(current: ReadonlyURL, location: CatalogLocation): URL {
+  const url = new URL(current.href);
   const values = {
     connection: location.connection,
     source: location.source,

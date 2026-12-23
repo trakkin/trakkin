@@ -1,5 +1,8 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
+import { Download, History, RotateCcw } from "@lucide/svelte";
+import { Button, Chip, Disclosure, LoadingState, MetadataGrid, Notice, SectionHeading } from "@trakkin/svelte";
+import { getAbortSignal, onDestroy, untrack } from "svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
 import {
   providerHistory,
   rollbackProvider,
@@ -7,15 +10,12 @@ import {
   type ProviderResponse,
   type ProviderSourceResponse,
   type RetainedProviderInstallationSnapshot as Installation,
-} from "$/lib/api/generated/client";
-import { formatTimestamp, sentenceLabel } from "$/lib/presentation/format";
-import { providerReleaseWorkflow } from "$/routes/integrations/providers/provider-release-workflow.svelte";
-import ProviderReleaseReview from "$/routes/integrations/providers/ProviderReleaseReview.svelte";
-import ProviderRollback from "$/routes/integrations/providers/ProviderRollback.svelte";
-import ReleaseDigest from "$/routes/integrations/providers/ReleaseDigest.svelte";
-import { Download, History, RotateCcw } from "@lucide/svelte";
-import { Button, Chip, Disclosure, LoadingState, MetadataGrid, Notice, SectionHeading } from "@trakkin/svelte";
-import { getAbortSignal, onDestroy, untrack } from "svelte";
+} from "#/lib/api/generated/client.ts";
+import { formatTimestamp, sentenceLabel } from "#/lib/presentation/format.ts";
+import { providerReleaseWorkflow } from "#/routes/integrations/providers/provider-release-workflow.svelte.ts";
+import ProviderReleaseReview from "#/routes/integrations/providers/ProviderReleaseReview.svelte";
+import ProviderRollback from "#/routes/integrations/providers/ProviderRollback.svelte";
+import ReleaseDigest from "#/routes/integrations/providers/ReleaseDigest.svelte";
 
 type Props = {
   provider: ProviderResponse;
@@ -123,8 +123,10 @@ async function restore(reason: string | null, report: (message: string) => void)
           variant="primary"
           loading={replacing}
           disabled={busy || review.disabled}
-          onclick={replace}>Replace provider</Button
+          onclick={replace}
         >
+          Replace provider
+        </Button>
       </div>
     {/if}
   {:else}
@@ -147,12 +149,14 @@ async function restore(reason: string | null, report: (message: string) => void)
       />
     </div>
     {#if review.error}
-      <Notice tone="warning"
-        >{review.error}
+      <Notice tone="warning">
+        {review.error}
         {#snippet actions()}<Button
             size="sm"
-            onclick={() => void review.inspect()}>Retry inspection</Button
-          >{/snippet}
+            onclick={() => void review.inspect()}
+          >
+            Retry inspection
+          </Button>{/snippet}
       </Notice>
     {:else}
       <p class="text-meta text-text-muted">
@@ -169,12 +173,14 @@ async function restore(reason: string | null, report: (message: string) => void)
 </section>
 
 {#if historyError}
-  <Notice
-    >{historyError}{#snippet actions()}<Button
+  <Notice>
+    {historyError}{#snippet actions()}<Button
         size="sm"
-        onclick={() => retry++}>Retry history</Button
-      >{/snippet}</Notice
-  >
+        onclick={() => retry++}
+      >
+        Retry history
+      </Button>{/snippet}
+  </Notice>
 {:else if !history}
   <LoadingState
     inline
@@ -187,14 +193,16 @@ async function restore(reason: string | null, report: (message: string) => void)
   >
     <SectionHeading
       level={4}
-      icon={History}>Past versions</SectionHeading
+      icon={History}
     >
+      Past versions
+    </SectionHeading>
     <ul
       aria-label="Retained provider installations"
       class="divide-y divide-border-subtle"
     >
       {#each past.slice(0, limit) as item (item.artifactId)}
-        {@const eligible = item.verified && item.compatible}
+        {const eligible = $derived(item.verified && item.compatible)}
         <li class="flex min-w-0 items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
           <div class="min-w-0 space-y-1">
             <div class="control-group flex-wrap text-meta text-text-muted">
@@ -202,13 +210,17 @@ async function restore(reason: string | null, report: (message: string) => void)
               <span class="wrap-anywhere">{item.platform || "Unknown platform"}</span>
               {#if !eligible}<Chip
                   size="inline"
-                  tone="warning">{item.verified ? "Incompatible" : "Unverified"}</Chip
-                >{/if}
+                  tone="warning"
+                >
+                  {item.verified ? "Incompatible" : "Unverified"}
+                </Chip>{/if}
             </div>
             <code
               class="block truncate text-meta text-text-muted"
-              title={item.indexDigest}>{item.indexDigest}</code
+              title={item.indexDigest}
             >
+              {item.indexDigest}
+            </code>
           </div>
           {#if eligible}
             <Button
@@ -219,8 +231,10 @@ async function restore(reason: string | null, report: (message: string) => void)
               aria-haspopup="dialog"
               onclick={() => {
                 if (history) selected = { installation: item, generation: history.generation };
-              }}>Restore</Button
+              }}
             >
+              Restore
+            </Button>
           {/if}
         </li>
       {/each}
@@ -228,8 +242,10 @@ async function restore(reason: string | null, report: (message: string) => void)
     {#if past.length > limit}<Button
         size="sm"
         variant="ghost"
-        onclick={() => (limit += 10)}>Show older versions</Button
-      >{/if}
+        onclick={() => (limit += 10)}
+      >
+        Show older versions
+      </Button>{/if}
   </section>
 {/if}
 {#if history?.activations.length}

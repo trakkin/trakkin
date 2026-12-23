@@ -1,7 +1,7 @@
 import type {
   ProviderResponse as Provider,
   ProviderSourceResponse as ProviderSource,
-} from "$/lib/api/generated/client";
+} from "#/lib/api/generated/client.ts";
 import {
   communitySourceId,
   exampleSourceId,
@@ -11,9 +11,9 @@ import {
   communitySource,
   provider,
   inspection,
-} from "$tests/e2e/providers/fixtures";
-import { apiError, fallback, json, mockApi, timestamp } from "$tests/support/api";
-import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
+} from "#tests/e2e/providers/fixtures.ts";
+import { apiError, fallback, json, mockApi, timestamp } from "#tests/support/api.ts";
+import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
 
 test("available providers show immediately and inspect releases only on selection", async ({ page }) => {
   const qualifiedId = `${communitySourceId}/dev.example.catalog`;

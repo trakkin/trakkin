@@ -1,7 +1,7 @@
-import type { CatalogFilter } from "$/lib/api/generated/client";
-import { connection, connectionId, fallback, json, mockApi, source, sourceId } from "$tests/support/api";
-import { expect, test, type Page } from "$tests/support/app";
-import { catalogEntry } from "$tests/support/catalog";
+import type { CatalogFilter } from "#/lib/api/generated/client.ts";
+import { connection, connectionId, fallback, json, mockApi, source, sourceId } from "#tests/support/api.ts";
+import { expect, test, type Page } from "#tests/support/app.ts";
+import { catalogEntry } from "#tests/support/catalog.ts";
 
 const fields: CatalogFilter[] = [
   {

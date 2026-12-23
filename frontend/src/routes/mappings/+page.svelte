@@ -1,32 +1,4 @@
 <script lang="ts">
-import { ApiRequestError, getErrorMessage } from "$/lib/api/client";
-import {
-  decideMapping,
-  deleteMapping,
-  mappingSources as getMappingSources,
-  mappingState as getMappingState,
-  type MappingPage,
-  type MappingResult,
-  type MappingSourceResponse as MappingSource,
-  type MappingStateResponse as MappingState,
-  queryMappings,
-  type QueryMappingsParams,
-  revertMapping,
-  saveMapping,
-} from "$/lib/api/generated/client";
-import { latestRequest } from "$/lib/api/latest-request";
-import { mappingDraft, mappingFilters } from "$/lib/api/mappings";
-import {
-  closeMappingEditor,
-  mappingEditorQuery,
-  openMappingEditor,
-  type MappingEditorQuery,
-} from "$/lib/state/mapping-editor";
-import { currentUser } from "$/lib/state/session";
-import MappingEditor from "$/routes/mappings/MappingEditor.svelte";
-import MappingNavigation from "$/routes/mappings/MappingNavigation.svelte";
-import MappingRecord from "$/routes/mappings/MappingRecord.svelte";
-import MappingSearch from "$/routes/mappings/MappingSearch.svelte";
 import { goto } from "$app/navigation";
 import { resolve } from "$app/paths";
 import { page as routePage } from "$app/state";
@@ -44,6 +16,34 @@ import {
   UnavailableState,
 } from "@trakkin/svelte";
 import { onDestroy, onMount, untrack } from "svelte";
+import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
+import {
+  decideMapping,
+  deleteMapping,
+  mappingSources as getMappingSources,
+  mappingState as getMappingState,
+  type MappingPage,
+  type MappingResult,
+  type MappingSourceResponse as MappingSource,
+  type MappingStateResponse as MappingState,
+  queryMappings,
+  type QueryMappingsParams,
+  revertMapping,
+  saveMapping,
+} from "#/lib/api/generated/client.ts";
+import { latestRequest } from "#/lib/api/latest-request.ts";
+import { mappingDraft, mappingFilters } from "#/lib/api/mappings.ts";
+import {
+  closeMappingEditor,
+  mappingEditorQuery,
+  openMappingEditor,
+  type MappingEditorQuery,
+} from "#/lib/state/mapping-editor.ts";
+import { currentUser } from "#/lib/state/session.ts";
+import MappingEditor from "#/routes/mappings/MappingEditor.svelte";
+import MappingNavigation from "#/routes/mappings/MappingNavigation.svelte";
+import MappingRecord from "#/routes/mappings/MappingRecord.svelte";
+import MappingSearch from "#/routes/mappings/MappingSearch.svelte";
 
 const pageLimit = 50;
 let mappingState = $state<MappingState>();
@@ -294,8 +294,10 @@ async function removeMapping(): Promise<void> {
           id="new-mapping"
           disabled={busy}
           onclick={() => openMappingEditor({ edit: null })}
-          icon={Plus}>New mapping</Button
-        >{/if}
+          icon={Plus}
+        >
+          New mapping
+        </Button>{/if}
     </MappingSearch>
     {#if queryError && currentPage?.items.length}<Notice banner>{queryError}</Notice>{/if}
     {#if queryLoading && !currentPage}
@@ -310,7 +312,7 @@ async function removeMapping(): Promise<void> {
       <NoResults
         fill
         title="No mappings found"
-        onclear={() => void goto(resolve("/mappings"))}
+        onclear={() => void goto(resolve("mappings"))}
       />
     {:else if !currentPage?.items.length}
       <EmptyState
@@ -325,8 +327,10 @@ async function removeMapping(): Promise<void> {
         {#snippet actions()}
           {#if $currentUser?.admin}<Button
               size="sm"
-              href={resolve("/mappings/sources?create=1")}>Add mapping source<ArrowRight size={14} /></Button
-            >{/if}
+              href={resolve("mappings/sources?create=1")}
+            >
+              Add mapping source<ArrowRight size={14} />
+            </Button>{/if}
         {/snippet}
       </EmptyState>
     {:else}

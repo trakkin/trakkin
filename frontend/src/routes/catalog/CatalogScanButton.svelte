@@ -1,9 +1,9 @@
 <script lang="ts">
-import type { Scan } from "$/lib/api/generated/client";
-import { formatInstant } from "$/lib/presentation/format";
 import { ChevronDown, ScanLine } from "@lucide/svelte";
 import { Button } from "@trakkin/svelte";
 import { Popover } from "bits-ui";
+import type { Scan } from "#/lib/api/generated/client.ts";
+import { formatInstant } from "#/lib/presentation/format.ts";
 
 type Props = {
   name: string;
@@ -81,8 +81,10 @@ const messages = $derived(
       {:else}
         <span
           role="status"
-          class="control-group text-meta text-text-secondary">{@render progress()}</span
+          class="control-group text-meta text-text-secondary"
         >
+          {@render progress()}
+        </span>
       {/if}
     </section>
   {/if}

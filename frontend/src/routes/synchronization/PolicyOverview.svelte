@@ -1,11 +1,11 @@
 <script lang="ts">
-import type { Policy } from "$/lib/api/generated/client";
-import type { SourceDirectory } from "$/lib/api/source-directory";
-import { formatInstant } from "$/lib/presentation/format";
-import { selections } from "$/lib/presentation/policy";
 import { resolve } from "$app/paths";
 import { ArrowRight, Clock3, Eye, GitMerge, Pencil, Play, Plus, Trash } from "@lucide/svelte";
 import { Button, Chip, EmptyState, IconButton, LoadingState, Panel, SectionHeading } from "@trakkin/svelte";
+import type { Policy } from "#/lib/api/generated/client.ts";
+import type { SourceDirectory } from "#/lib/api/source-directory.ts";
+import { formatInstant } from "#/lib/presentation/format.ts";
+import { selections } from "#/lib/presentation/policy.ts";
 
 type Props = {
   policies: Policy[];
@@ -42,18 +42,22 @@ function describe(ids: string[]) {
   <div class="flex flex-wrap items-center justify-between gap-3 pb-1">
     <SectionHeading
       icon={GitMerge}
-      class="flex-1">Policies</SectionHeading
+      class="flex-1"
     >
+      Policies
+    </SectionHeading>
     <Button
       id="create-policy"
       disabled={!!starting}
       size="sm"
       icon={Plus}
-      onclick={oncreate}>Create policy</Button
+      onclick={oncreate}
     >
+      Create policy
+    </Button>
   </div>
   {#each policies as policy (policy.id)}
-    {@const data = policy.draft.request.selections ?? [{ data: "progress" }]}
+    {const data = $derived(policy.draft.request.selections ?? [{ data: "progress" }])}
     <Panel class="grid min-w-0 items-center gap-3 p-3 @2xl:grid-cols-[minmax(0,1fr)_auto]">
       <div class="min-w-0 space-y-1.5">
         <div class="control-group flex-wrap text-label">
@@ -61,19 +65,24 @@ function describe(ids: string[]) {
           <Chip
             size="inline"
             tone={policy.draft.enabled ? "success" : "neutral"}
-            status>{policy.draft.enabled ? "Enabled" : "On demand"}</Chip
+            status
           >
+            {policy.draft.enabled ? "Enabled" : "On demand"}
+          </Chip>
           {#if policy.draft.review}<Chip
               size="inline"
-              tone="accent">Review required</Chip
-            >{/if}
+              tone="accent"
+            >
+              Review required
+            </Chip>{/if}
         </div>
         <p class="flex min-w-0 flex-wrap items-center gap-1.5 text-meta text-text-secondary">
           <span
             class="wrap-anywhere"
             title={policy.draft.request.sources.map((id) => labels.get(id)).join(", ")}
-            >{describe(policy.draft.request.sources)}</span
           >
+            {describe(policy.draft.request.sources)}
+          </span>
           <ArrowRight
             size={13}
             class="shrink-0 text-text-disabled"
@@ -82,23 +91,24 @@ function describe(ids: string[]) {
           <span
             class="wrap-anywhere"
             title={policy.draft.request.destinations.map((id) => labels.get(id)).join(", ")}
-            >{describe(policy.draft.request.destinations)}</span
           >
+            {describe(policy.draft.request.destinations)}
+          </span>
         </p>
         <p class="flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-text-muted">
-          <span
-            >{selections
+          <span>
+            {selections
               .filter(({ kind }) =>
                 kind === "membership"
                   ? policy.draft.request.memberships?.length
                   : data.some((value) => value.data === kind),
               )
               .map(({ title }) => title)
-              .join(" \u00b7 ")}</span
-          >
-          {#if policy.nextRunAt}<span class="inline-flex items-center gap-1"
-              ><Clock3 size={12} />Next run {formatInstant(policy.nextRunAt)}</span
-            >{/if}
+              .join(" \u00b7 ")}
+          </span>
+          {#if policy.nextRunAt}<span class="inline-flex items-center gap-1">
+              <Clock3 size={12} />Next run {formatInstant(policy.nextRunAt)}
+            </span>{/if}
         </p>
       </div>
       <div class="control-group flex-wrap @2xl:justify-end">
@@ -107,16 +117,20 @@ function describe(ids: string[]) {
           icon={Eye}
           disabled={!!starting}
           loading={starting?.id === policy.id && starting.preview}
-          onclick={() => void onstart(policy, true)}>Preview</Button
+          onclick={() => void onstart(policy, true)}
         >
+          Preview
+        </Button>
         <Button
           size="sm"
           icon={Play}
           variant="primary"
           disabled={!!starting}
           loading={starting?.id === policy.id && !starting.preview}
-          onclick={() => void onstart(policy, false)}>Run sync</Button
+          onclick={() => void onstart(policy, false)}
         >
+          Run sync
+        </Button>
         <div class="control-group shrink-0">
           <IconButton
             size="sm"
@@ -149,9 +163,11 @@ function describe(ids: string[]) {
           : "A policy sets which libraries to read from and what to update in each destination."}
       >
         {#snippet actions()}{#if directory.sources.length < 2}<Button
-              href={resolve("/integrations/connections")}
-              size="sm">Manage connections<ArrowRight size={14} /></Button
-            >{/if}{/snippet}
+              href={resolve("integrations/connections")}
+              size="sm"
+            >
+              Manage connections<ArrowRight size={14} />
+            </Button>{/if}{/snippet}
       </EmptyState>{/if}
   {/each}
 </section>

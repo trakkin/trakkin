@@ -1,4 +1,4 @@
-import type { CatalogViewMode } from "$/routes/catalog/preferences";
+import type { CatalogViewMode } from "#/routes/catalog/preferences.ts";
 
 export const maxCatalogLimit = 100;
 

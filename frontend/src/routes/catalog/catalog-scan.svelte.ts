@@ -1,8 +1,8 @@
-import { requireCompletedScan, waitForScan } from "$/lib/api/catalog";
-import { getErrorMessage } from "$/lib/api/client";
-import { latestScan, startScan, type Scan } from "$/lib/api/generated/client";
-import { latestRequest } from "$/lib/api/latest-request";
-import { sessionRequest } from "$/lib/state/session";
+import { requireCompletedScan, waitForScan } from "#/lib/api/catalog.ts";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import { latestScan, startScan, type Scan } from "#/lib/api/generated/client.ts";
+import { latestRequest } from "#/lib/api/latest-request.ts";
+import { sessionRequest } from "#/lib/state/session.ts";
 
 export function catalogScan({
   sourceId,

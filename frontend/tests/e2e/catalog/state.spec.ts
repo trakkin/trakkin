@@ -1,4 +1,4 @@
-import { utf8Hex } from "$/lib/api/scalars";
+import { utf8Hex } from "#/lib/api/scalars.ts";
 import {
   apiError,
   connection,
@@ -9,9 +9,9 @@ import {
   runId,
   source,
   sourceId,
-} from "$tests/support/api";
-import { expect, test } from "$tests/support/app";
-import { catalogEntry, catalogPage } from "$tests/support/catalog";
+} from "#tests/support/api.ts";
+import { expect, test } from "#tests/support/app.ts";
+import { catalogEntry, catalogPage } from "#tests/support/catalog.ts";
 
 test("state stays readable during a lock failure and a pending review keeps its run link", async ({ page }) => {
   const entry = catalogEntry("Northstar", "movie/1");

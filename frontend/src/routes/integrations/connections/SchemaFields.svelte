@@ -1,8 +1,8 @@
 <script lang="ts">
-import type { AdapterField } from "$/lib/api/connections";
-import { type FieldDrafts, fieldItems, fieldValue } from "$/routes/integrations/connections/fields";
 import { KeyRound } from "@lucide/svelte";
 import { Select, TextInput } from "@trakkin/svelte";
+import type { AdapterField } from "#/lib/api/connections.ts";
+import { type FieldDrafts, fieldItems, fieldValue } from "#/routes/integrations/connections/fields.ts";
 
 type Props = {
   id: string;
@@ -19,22 +19,22 @@ let { id, fields, drafts, missing = [], savedSecrets, onupdate }: Props = $props
 {#if fields.length > 0}
   <div class="grid gap-3 sm:grid-cols-2">
     {#each fields as field (field.key)}
-      {@const saved = field.secret && savedSecrets?.includes(field.key)}
-      {@const items = fieldItems(field)}
+      {const saved = $derived(field.secret && savedSecrets?.includes(field.key))}
+      {const items = $derived(fieldItems(field))}
       <label
         class="grid min-w-0 gap-1.5 text-label text-text-secondary"
         for={`${id}-${field.key}`}
       >
         <span class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <span
-            >{field.displayName}
+          <span>
+            {field.displayName}
             {#if field.valueKind === "bytes" && !field.optionsOnly && items.length === 0}
               <span class="text-text-secondary">(hexadecimal)</span>
             {/if}
             {#if field.required}
               <span class="text-danger"> *</span>
-            {/if}</span
-          >
+            {/if}
+          </span>
           {#if saved}
             <span class="inline-flex items-center gap-1 text-meta font-[520] text-success">
               <KeyRound

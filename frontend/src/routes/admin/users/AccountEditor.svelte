@@ -1,4 +1,5 @@
 <script lang="ts">
+import { Dialog } from "@trakkin/svelte";
 import {
   addPassword,
   changePassword,
@@ -6,9 +7,8 @@ import {
   resetPassword,
   type Account,
   type Credentials,
-} from "$/lib/api/generated/client";
-import PasswordForm from "$/lib/components/auth/PasswordForm.svelte";
-import { Dialog } from "@trakkin/svelte";
+} from "#/lib/api/generated/client.ts";
+import PasswordForm from "#/lib/components/auth/PasswordForm.svelte";
 
 type Props = {
   open: boolean;

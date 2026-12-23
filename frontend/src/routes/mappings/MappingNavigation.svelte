@@ -4,8 +4,8 @@ import { page } from "$app/state";
 import { Tabs } from "@trakkin/svelte";
 
 const items = [
-  { label: "Records", href: resolve("/mappings") },
-  { label: "Sources", href: resolve("/mappings/sources") },
+  { label: "Records", href: resolve("mappings") },
+  { label: "Sources", href: resolve("mappings/sources") },
 ];
 </script>
 

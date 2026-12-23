@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { abortableDelay, pollTask } from "$/lib/api/polling";
+import { abortableDelay, pollTask } from "#/lib/api/polling.ts";
 
 test("cancellation stops polling before another request", async (context) => {
   context.mock.timers.enable({ apis: ["setTimeout"] });

@@ -1,8 +1,17 @@
-import { utf8Hex } from "$/lib/api/scalars";
-import { claim, fingerprint, original } from "$tests/e2e/mappings/fixtures";
-import { connection, connectionId, fallback, json, mockApi, refreshScan, source, sourceId } from "$tests/support/api";
-import { expect, test } from "$tests/support/app";
-import { catalogEntry, catalogPage, rootCatalog } from "$tests/support/catalog";
+import { utf8Hex } from "#/lib/api/scalars.ts";
+import { claim, fingerprint, original } from "#tests/e2e/mappings/fixtures.ts";
+import {
+  connection,
+  connectionId,
+  fallback,
+  json,
+  mockApi,
+  refreshScan,
+  source,
+  sourceId,
+} from "#tests/support/api.ts";
+import { expect, test } from "#tests/support/app.ts";
+import { catalogEntry, catalogPage, rootCatalog } from "#tests/support/catalog.ts";
 
 test("the catalog uses the integration icon only for the connection", async ({ page }) => {
   const asset = (name: string) => ({

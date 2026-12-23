@@ -1,18 +1,18 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
+import { page } from "$app/state";
+import { ArrowRight, KeyRound, LockOpen } from "@lucide/svelte";
+import { AlertDialog, Button, Field, Notice, TextInput } from "@trakkin/svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
 import {
   setupOidc,
   setupPassword,
   setupWithoutAuthentication,
   verifySetup,
   type Credentials,
-} from "$/lib/api/generated/client";
-import AuthPanel from "$/lib/components/auth/AuthPanel.svelte";
-import OidcForm from "$/lib/components/auth/OidcForm.svelte";
-import PasswordForm from "$/lib/components/auth/PasswordForm.svelte";
-import { page } from "$app/state";
-import { ArrowRight, KeyRound, LockOpen } from "@lucide/svelte";
-import { AlertDialog, Button, Field, Notice, TextInput } from "@trakkin/svelte";
+} from "#/lib/api/generated/client.ts";
+import AuthPanel from "#/lib/components/auth/AuthPanel.svelte";
+import OidcForm from "#/lib/components/auth/OidcForm.svelte";
+import PasswordForm from "#/lib/components/auth/PasswordForm.svelte";
 
 type Props = {
   managed: boolean;
@@ -85,30 +85,31 @@ async function create(credentials: Credentials) {
         class="space-y-4"
         onsubmit={verify}
       >
-        <Field label="Setup code"
-          ><TextInput
+        <Field label="Setup code">
+          <TextInput
             bind:value={code}
             autocomplete="one-time-code"
             spellcheck={false}
             autocapitalize="none"
             required
             disabled={busy}
-          /></Field
-        >
-        {#if error}<Notice>{error}</Notice>{:else if failed}<Notice
-            >Sign-in failed. Enter your setup code to try again.</Notice
-          >{/if}
+          />
+        </Field>
+        {#if error}<Notice>{error}</Notice>{:else if failed}<Notice>
+            Sign-in failed. Enter your setup code to try again.
+          </Notice>{/if}
         <Button
           type="submit"
           class="w-full"
           variant="primary"
           loading={busy}
           disabled={!code.trim()}
-          >Continue <ArrowRight
+        >
+          Continue <ArrowRight
             size={15}
             aria-hidden="true"
-          /></Button
-        >
+          />
+        </Button>
       </form>
     {/if}
   {:else if step === "password"}
@@ -124,8 +125,10 @@ async function create(credentials: Credentials) {
         class="w-full"
         icon={KeyRound}
         disabled={busy}
-        onclick={() => (step = "oidc")}>Use OpenID Connect instead</Button
+        onclick={() => (step = "oidc")}
       >
+        Use OpenID Connect instead
+      </Button>
       {#if canDisableAuthentication}
         <Button
           variant="ghost"
@@ -135,8 +138,10 @@ async function create(credentials: Credentials) {
           onclick={() => {
             disableError = "";
             confirming = true;
-          }}>Continue without sign-in</Button
+          }}
         >
+          Continue without sign-in
+        </Button>
         <AlertDialog.Root bind:open={confirming}>
           <AlertDialog.Confirm
             title="Disable sign-in?"
@@ -146,9 +151,9 @@ async function create(credentials: Credentials) {
             onconfirm={disableAuthentication}
           >
             <span class="block">Anyone who can reach this server will have administrator access.</span>
-            <span class="block"
-              >To require sign-in later, set <code>TRAKKIN_APP_AUTH_ENABLED=true</code> and restart Trakkin.</span
-            >
+            <span class="block">
+              To require sign-in later, set <code>TRAKKIN_APP_AUTH_ENABLED=true</code> and restart Trakkin.
+            </span>
           </AlertDialog.Confirm>
         </AlertDialog.Root>
       {/if}

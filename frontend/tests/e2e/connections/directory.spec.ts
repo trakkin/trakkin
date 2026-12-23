@@ -1,5 +1,5 @@
-import { apiError, connection, fallback, json, mockApi } from "$tests/support/api";
-import { expect, test } from "$tests/support/app";
+import { apiError, connection, fallback, json, mockApi } from "#tests/support/api.ts";
+import { expect, test } from "#tests/support/app.ts";
 
 test("search reset keeps keyboard focus and refresh preserves filters", async ({ page }) => {
   const refresh = Promise.withResolvers<void>();

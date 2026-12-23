@@ -1,6 +1,3 @@
-import { type Activity, getGetBinaryAssetUrl, getGetDirectoryArtworkUrl } from "$/lib/api/generated/client";
-import { serverHref } from "$/lib/api/paths";
-import { utf8Hex } from "$/lib/api/scalars";
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -12,6 +9,9 @@ import {
   ShieldCheck,
 } from "@lucide/svelte";
 import type { ArtworkImage } from "@trakkin/svelte";
+import { type Activity, getGetBinaryAssetUrl, getGetDirectoryArtworkUrl } from "#/lib/api/generated/client.ts";
+import { serverHref } from "#/lib/api/paths.ts";
+import { utf8Hex } from "#/lib/api/scalars.ts";
 
 type ActivityGroup = { key: string; title: string; date: string; events: Activity[] };
 

@@ -1,5 +1,4 @@
 <script lang="ts">
-import type { SourceDirectory, SourceDirectoryEntry } from "$/lib/api/source-directory";
 import { resolve } from "$app/paths";
 import { ArrowDownLeft, ArrowUpRight, GripVertical, Library } from "@lucide/svelte";
 import { Button, Checkbox, EmptyState, Panel } from "@trakkin/svelte";
@@ -12,6 +11,8 @@ import {
   TRIGGERS,
   type DndEvent,
 } from "svelte-dnd-action";
+import { fromAction } from "svelte/attachments";
+import type { SourceDirectory, SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
 
 type Props = {
   directory: SourceDirectory;
@@ -97,7 +98,7 @@ const handleId = (id: string) => `priority-${zone}-${id}`;
 </script>
 
 {#snippet header(label: string, reading: boolean)}
-  {@const missing = reading ? sourceMissing : destinationMissing}
+  {const missing = $derived(reading ? sourceMissing : destinationMissing)}
   <div class="space-y-1 border-b border-border-subtle bg-surface-raised/45 px-4 py-3.5">
     <div class="flex items-center justify-between gap-2">
       <h3 class="flex items-center gap-2 text-label font-semibold">
@@ -126,20 +127,20 @@ const handleId = (id: string) => `priority-${zone}-${id}`;
         <span
           id={keyboardHelp}
           class="sr-only"
-          >Press Enter to pick up, then use the arrow keys. Press Enter to drop or Escape to cancel.</span
         >
+          Press Enter to pick up, then use the arrow keys. Press Enter to drop or Escape to cancel.
+        </span>
       {/if}
     </div>
   </div>
 {/snippet}
 
 {#snippet library(role: "sources" | "destinations", id: string, selected: boolean, opposite: boolean)}
-  {@const entry = entries.get(id)}
-  {@const conflict = opposite ? `Selected in ${role === "sources" ? "Write to" : "Read from"}` : undefined}
-  {@const conflictId = `${zone}-${role}-${id}-conflict`}
+  {const entry = $derived(entries.get(id))}
+  {const conflict = $derived(opposite ? `Selected in ${role === "sources" ? "Write to" : "Read from"}` : undefined)}
+  {const conflictId = $derived(`${zone}-${role}-${id}-conflict`)}
   <label
-    class="flex min-w-0 flex-1 items-center gap-3"
-    class:text-text-muted={opposite}
+    class={["flex min-w-0 flex-1 items-center gap-3", opposite && "text-text-muted"]}
     title={conflict}
   >
     <Checkbox
@@ -156,8 +157,10 @@ const handleId = (id: string) => `priority-${zone}-${id}`;
   </label>
   {#if conflict}<span
       id={conflictId}
-      class="sr-only">{conflict}</span
-    >{/if}
+      class="sr-only"
+    >
+      {conflict}
+    </span>{/if}
 {/snippet}
 
 {#if !sourceOrder.length && !destinationOrder.length}
@@ -172,8 +175,10 @@ const handleId = (id: string) => `priority-${zone}-${id}`;
   >
     {#snippet actions()}<Button
         size="sm"
-        href={resolve("/integrations/connections")}>Manage connections</Button
-      >{/snippet}
+        href={resolve("integrations/connections")}
+      >
+        Manage connections
+      </Button>{/snippet}
   </EmptyState>
 {:else}
   <div class="grid gap-3 sm:grid-cols-2 sm:grid-rows-[auto_1fr_auto] sm:gap-y-0">
@@ -190,7 +195,7 @@ const handleId = (id: string) => `priority-${zone}-${id}`;
         <ul
           aria-label="Source order"
           class="divide-y divide-border-subtle px-3"
-          use:dragHandleZone={{
+          {@attach fromAction(dragHandleZone, () => ({
             items: priority,
             type: zone,
             dragDisabled: !reorderable,
@@ -199,7 +204,7 @@ const handleId = (id: string) => `priority-${zone}-${id}`;
             flipDurationMs: 0,
             dropAnimationDisabled: true,
             delayTouchStart: true,
-          }}
+          }))}
           onconsider={consider}
           onfinalize={finalize}
           onkeydowncapture={(event) => {
@@ -207,7 +212,7 @@ const handleId = (id: string) => `priority-${zone}-${id}`;
           }}
         >
           {#each priority as item (item.id)}
-            {@const label = title(entries.get(item.sourceId))}
+            {const label = $derived(title(entries.get(item.sourceId)))}
             <li
               aria-label={label}
               data-is-dnd-shadow-item-hint={item[SHADOW_ITEM_MARKER_PROPERTY_NAME] || undefined}
@@ -221,7 +226,7 @@ const handleId = (id: string) => `priority-${zone}-${id}`;
               )}
               {#if reorderable}
                 <span
-                  use:dragHandle
+                  {@attach fromAction(dragHandle)}
                   role="button"
                   tabindex={0}
                   id={handleId(item.id)}
@@ -267,12 +272,14 @@ const handleId = (id: string) => `priority-${zone}-${id}`;
             </li>
           {/each}
         </ul>
-        {@const createTitle = canCreate
-          ? "Create missing entries"
-          : "Choose a destination that can add new entries for this data."}
+        {const createTitle = $derived(
+          canCreate ? "Create missing entries" : "Choose a destination that can add new entries for this data.",
+        )}
         <label
-          class="flex items-center gap-2.5 border-t border-border-subtle px-4 py-3 text-label"
-          class:text-text-muted={!canCreate}
+          class={[
+            "flex items-center gap-2.5 border-t border-border-subtle px-4 py-3 text-label",
+            !canCreate && "text-text-muted",
+          ]}
           title={createTitle}
         >
           <Checkbox

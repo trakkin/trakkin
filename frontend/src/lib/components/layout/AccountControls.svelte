@@ -1,9 +1,9 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import { logout } from "$/lib/api/generated/client";
-import { currentUser, signedOut } from "$/lib/state/session";
 import { resolve } from "$app/paths";
 import { AccountMenu } from "@trakkin/svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import { logout } from "#/lib/api/generated/client.ts";
+import { currentUser, signedOut } from "#/lib/state/session.ts";
 
 let error = $state("");
 let signingOut = $state(false);
@@ -15,7 +15,7 @@ async function signOut() {
   try {
     await logout();
     signedOut();
-    location.replace(resolve("/activity"));
+    location.replace(resolve("activity"));
   } catch (cause) {
     signingOut = false;
     error = getErrorMessage(cause, "Could not sign out.");

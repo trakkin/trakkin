@@ -1,13 +1,13 @@
 <script lang="ts">
-import { findings, type Finding, type Policy } from "$/lib/api/generated/client";
-import { PagedResults } from "$/lib/api/paged-results.svelte";
-import type { SourceDirectory } from "$/lib/api/source-directory";
-import ResultsFooter from "$/lib/components/ResultsFooter.svelte";
-import { countLabel, formatInstant } from "$/lib/presentation/format";
-import { findingLabels } from "$/lib/presentation/synchronization";
-import FindingGroupDetails from "$/routes/synchronization/FindingGroupDetails.svelte";
 import { ArrowUpRight, ChevronDown, ListChecks } from "@lucide/svelte";
 import { Button, Chip, EmptyState } from "@trakkin/svelte";
+import { findings, type Finding, type Policy } from "#/lib/api/generated/client.ts";
+import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
+import type { SourceDirectory } from "#/lib/api/source-directory.ts";
+import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
+import { countLabel, formatInstant } from "#/lib/presentation/format.ts";
+import { findingLabels } from "#/lib/presentation/synchronization.ts";
+import FindingGroupDetails from "#/routes/synchronization/FindingGroupDetails.svelte";
 
 type Props = {
   runId?: string;
@@ -46,8 +46,8 @@ $effect(() => {
       class="divide-y divide-border-subtle rounded-panel border border-border-subtle"
     >
       {#each results.items as finding (finding.id)}
-        {@const expanded = open === finding.id}
-        {@const detailsId = `${id}-${finding.id}`}
+        {const expanded = $derived(open === finding.id)}
+        {const detailsId = $derived(`${id}-${finding.id}`)}
         <li class="min-w-0">
           <div class="flex items-center gap-1 px-1 py-1">
             <button

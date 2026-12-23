@@ -1,10 +1,10 @@
 <script lang="ts">
-import type { CatalogEntry } from "$/lib/api/catalog";
-import type { CatalogRow } from "$/routes/catalog/listing";
-import type { CatalogLayout } from "$/routes/catalog/page-layout";
-import type { CatalogViewMode } from "$/routes/catalog/preferences";
 import { ChevronRight, File, Folder, FolderOpen, Server } from "@lucide/svelte";
 import { IconButton, MediaArtwork } from "@trakkin/svelte";
+import type { CatalogEntry } from "#/lib/api/catalog.ts";
+import type { CatalogRow } from "#/routes/catalog/listing.ts";
+import type { CatalogLayout } from "#/routes/catalog/page-layout.ts";
+import type { CatalogViewMode } from "#/routes/catalog/preferences.ts";
 
 type Props = {
   rows: CatalogRow[];
@@ -39,8 +39,9 @@ const listName = $derived(
     children={grid && row.type === "entry" ? caption : undefined}
   >
     {#snippet placeholder()}
-      {@const Icon =
-        row.type === "entry" ? (row.entry.hasChildren ? Folder : File) : row.type === "connection" ? Server : Folder}
+      {const Icon = $derived(
+        row.type === "entry" ? (row.entry.hasChildren ? Folder : File) : row.type === "connection" ? Server : Folder,
+      )}
       <Icon
         size={grid ? (row.type === "entry" ? 28 : 36) : 16}
         strokeWidth={1.5}
@@ -80,8 +81,8 @@ const listName = $derived(
       style:gap={grid && layout ? `${layout.gap}px` : undefined}
     >
       {#each rows as row (`${row.type}:${row.id}`)}
-        {@const active = row.type === "entry" && selected === row.id}
-        {@const action = row.type === "entry" ? `Inspect ${row.name}` : `Open ${row.type} ${row.label}`}
+        {const active = $derived(row.type === "entry" && selected === row.id)}
+        {const action = $derived(row.type === "entry" ? `Inspect ${row.name}` : `Open ${row.type} ${row.label}`)}
         <li
           style:height={layout ? `${layout.rowHeight}px` : undefined}
           class={[
@@ -110,13 +111,18 @@ const listName = $derived(
           >
             {#if grid}
               {@render artwork(row, active)}
-              {#if row.type !== "entry"}<span class="mt-2 block truncate text-label font-semibold">{row.name}</span
-                >{/if}
-              {@const subtitle = row.type === "entry" ? row.location || (hasLocations ? "Top level" : "") : row.details}
+              {#if row.type !== "entry"}<span class="mt-2 block truncate text-label font-semibold">
+                  {row.name}
+                </span>{/if}
+              {const subtitle = $derived(
+                row.type === "entry" ? row.location || (hasLocations ? "Top level" : "") : row.details,
+              )}
               {#if subtitle}<span
                   class="mt-1 block shrink-0 truncate text-meta text-text-muted"
-                  title={subtitle}>{subtitle}</span
-                >{/if}
+                  title={subtitle}
+                >
+                  {subtitle}
+                </span>{/if}
             {:else}
               <span class="flex min-w-0 items-center gap-2.5">
                 {@render artwork(row, active)}
@@ -124,15 +130,17 @@ const listName = $derived(
                   <span class="block truncate text-label font-medium text-text-primary">{row.name}</span>
                   {#if row.type === "entry" && row.location}<span
                       class="block truncate text-meta text-text-muted"
-                      title={row.location}>{row.location}</span
-                    >{/if}
+                      title={row.location}
+                    >
+                      {row.location}
+                    </span>{/if}
                   <span class="block truncate text-meta text-text-muted @xl:hidden">{row.details}</span>
                 </span>
               </span>
               <span class="truncate text-meta capitalize text-text-muted @xl:text-label">{row.typeLabel}</span>
-              <span class={["hidden truncate text-meta text-text-muted @xl:block", media && "font-mono"]}
-                >{row.details}</span
-              >
+              <span class={["hidden truncate text-meta text-text-muted @xl:block", media && "font-mono"]}>
+                {row.details}
+              </span>
               {#if !media}<ChevronRight
                   class="mx-auto text-text-muted"
                   size={14}

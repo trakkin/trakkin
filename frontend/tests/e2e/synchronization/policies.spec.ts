@@ -1,4 +1,4 @@
-import type { Policy, Profile } from "$/lib/api/generated/client";
+import type { Policy, Profile } from "#/lib/api/generated/client.ts";
 import {
   archiveLibrary,
   backupLibrary,
@@ -7,9 +7,9 @@ import {
   policy,
   secondSource,
   trackingLibrary,
-} from "$tests/e2e/synchronization/fixtures";
-import { apiError, connection, fallback, json, mockApi, source, sourceId } from "$tests/support/api";
-import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
+} from "#tests/e2e/synchronization/fixtures.ts";
+import { apiError, connection, fallback, json, mockApi, source, sourceId } from "#tests/support/api.ts";
+import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
 
 test("policy deletion confirms, keeps errors in context and restores keyboard focus", async ({ page }) => {
   let attempts = 0;
@@ -199,7 +199,7 @@ test("configures a route first and limits data and resolvers to that route's cap
   const progressToggle = progress.getByRole("checkbox", { name: "Sync progress", exact: true });
   await expect(progressToggle).toBeChecked();
   await expect(progressToggle).toBeEnabled();
-  await expect(progress.getByRole("button", { name: "Progress resolver" })).toHaveCount(0);
+  await expect(progress.getByRole("combobox", { name: "Progress resolver" })).toHaveCount(0);
   const counting = progress.getByRole("group", { name: "Count progress with gaps" });
   await expect(counting.getByRole("radio", { name: /Stop at the first gap/ })).toBeChecked();
   const highest = counting.getByRole("radio", { name: /Use the highest number/ });
@@ -261,7 +261,7 @@ test("configures a route first and limits data and resolvers to that route's cap
   expect(saved).toBeUndefined();
   await expect(deriveStatus).not.toBeChecked();
   await expectNoHorizontalOverflow(page);
-  const resolver = progress.getByRole("button", { name: "Progress resolver" });
+  const resolver = progress.getByRole("combobox", { name: "Progress resolver" });
   await expect(resolver).toBeEnabled();
   await resolver.click();
   await page.getByRole("option", { name: /Follow source order/ }).click();

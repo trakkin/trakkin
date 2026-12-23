@@ -1,7 +1,7 @@
-import { utf8Hex } from "$/lib/api/scalars";
-import { connection, fallback, json, mockApi, source, sourceId } from "$tests/support/api";
-import { expect, test } from "$tests/support/app";
-import { catalogEntry, catalogPage } from "$tests/support/catalog";
+import { utf8Hex } from "#/lib/api/scalars.ts";
+import { connection, fallback, json, mockApi, source, sourceId } from "#tests/support/api.ts";
+import { expect, test } from "#tests/support/app.ts";
+import { catalogEntry, catalogPage } from "#tests/support/catalog.ts";
 
 test("quick jump opens editors from the sidebar and keyboard, and returns focus on escape", async ({ page }) => {
   await mockApi(page, async (route) => {

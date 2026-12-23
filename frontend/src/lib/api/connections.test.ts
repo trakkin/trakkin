@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { waitForDiscovery } from "$/lib/api/connections";
-import type { ConnectionDiscovery } from "$/lib/api/generated/client";
+import { waitForDiscovery } from "#/lib/api/connections.ts";
+import type { ConnectionDiscovery } from "#/lib/api/generated/client.ts";
 
 const discoveryTask: ConnectionDiscovery = {
   id: "discovery",

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ApiRequestError, generatedFetch, getErrorMessage } from "$/lib/api/client";
+import { ApiRequestError, generatedFetch, getErrorMessage } from "#/lib/api/client.ts";
 import {
   createConnection,
   downloadLogs,
@@ -12,9 +12,9 @@ import {
   inspectConnection,
   removeProvider,
   streamLogs,
-} from "$/lib/api/generated/client";
-import { serverHref, setServerRoot } from "$/lib/api/paths";
-import { clearSession, setSession } from "$/lib/state/session";
+} from "#/lib/api/generated/client.ts";
+import { serverHref, setServerRoot } from "#/lib/api/paths.ts";
+import { clearSession, setSession } from "#/lib/state/session.ts";
 
 test("generated URLs encode each path segment and preserve query values", () => {
   assert.equal(getUpdateMappingSourceUrl("personal/source"), "/api/v1/mappings/sources/personal%2Fsource");

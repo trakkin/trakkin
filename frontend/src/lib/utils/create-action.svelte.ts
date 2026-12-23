@@ -5,9 +5,9 @@ import { untrack } from "svelte";
 export function onCreateAction(ready: () => boolean, create: () => void) {
   $effect(() => {
     if (page.url.searchParams.get("create") !== "1" || !ready()) return;
-    const url = new URL(page.url);
+    const url = new URL(page.url.href);
     url.searchParams.delete("create");
     untrack(create);
-    void goto(url, { replaceState: true, keepFocus: true, noScroll: true });
+    void goto(url, { replace: true, reset: false });
   });
 }

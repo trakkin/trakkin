@@ -1,5 +1,5 @@
-import * as Api from "$/lib/api/generated/client";
-import { serverHref } from "$/lib/api/paths";
+import * as Api from "#/lib/api/generated/client.ts";
+import { serverHref } from "#/lib/api/paths.ts";
 
 export type LogEntry = Api.LogEntryResponse;
 

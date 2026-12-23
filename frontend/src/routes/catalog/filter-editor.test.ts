@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { CatalogFilter, FilterOperator } from "$/lib/api/generated/client";
-import { editInput, filterLabel, suggestions, type Step } from "$/routes/catalog/filter-editor";
+import type { CatalogFilter, FilterOperator } from "#/lib/api/generated/client.ts";
+import { editInput, filterLabel, suggestions, type Step } from "#/routes/catalog/filter-editor.ts";
 
 const between: FilterOperator = { name: "range", label: "between", arity: "pair" };
 const price: CatalogFilter = {

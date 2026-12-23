@@ -1,4 +1,4 @@
-import { authenticationId, connectionId } from "$tests/support/api";
+import { authenticationId, connectionId } from "#tests/support/api.ts";
 
 export function deletionImpact() {
   return {

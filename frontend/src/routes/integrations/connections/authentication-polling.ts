@@ -1,5 +1,5 @@
-import type { AuthenticationStep } from "$/lib/api/connections";
-import { retryAfterMilliseconds } from "$/lib/api/connections";
+import type { AuthenticationStep } from "#/lib/api/connections.ts";
+import { retryAfterMilliseconds } from "#/lib/api/connections.ts";
 
 export function authenticationPolling(signal: AbortSignal, poll: () => void) {
   let timer: ReturnType<typeof setTimeout> | undefined;

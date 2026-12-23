@@ -1,5 +1,5 @@
-import { fallback, json, mockApi } from "$tests/support/api";
-import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
+import { fallback, json, mockApi } from "#tests/support/api.ts";
+import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
 
 test("integration tabs and composers follow browser history and reload", async ({ page }) => {
   await mockApi(page, async (route) => {

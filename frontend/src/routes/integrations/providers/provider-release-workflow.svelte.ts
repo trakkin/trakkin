@@ -1,4 +1,4 @@
-import { getErrorMessage } from "$/lib/api/client";
+import { getErrorMessage } from "#/lib/api/client.ts";
 import {
   inspectProviderRelease,
   installProvider,
@@ -7,8 +7,8 @@ import {
   type ProviderResponse,
   type ProviderSourceResponse,
   type ProviderUpdatePolicy,
-} from "$/lib/api/generated/client";
-import { latestRequest } from "$/lib/api/latest-request";
+} from "#/lib/api/generated/client.ts";
+import { latestRequest } from "#/lib/api/latest-request.ts";
 
 export function providerReleaseWorkflow(
   getSources: () => ProviderSourceResponse[],

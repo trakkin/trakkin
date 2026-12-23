@@ -1,22 +1,22 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import type { Connection } from "$/lib/api/connections";
+import { resolve } from "$app/paths";
+import { PackageOpen, Plus, X, ArrowRight } from "@lucide/svelte";
+import { Button, EmptyState, Field, IconButton, LoadingState, Notice, Select, TextInput } from "@trakkin/svelte";
+import { onDestroy, tick, untrack } from "svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import type { Connection } from "#/lib/api/connections.ts";
 import {
   createConnection,
   type ProviderResponse,
   type ProviderSourceResponse,
   listProviders,
   listProviderSources,
-} from "$/lib/api/generated/client";
-import { type ProviderChoice, providerChoices } from "$/lib/presentation/providers";
-import { currentUser, sessionRequest } from "$/lib/state/session";
-import { providerReleaseWorkflow } from "$/routes/integrations/providers/provider-release-workflow.svelte";
-import ProviderReleaseReview from "$/routes/integrations/providers/ProviderReleaseReview.svelte";
-import ReleasePolicy from "$/routes/integrations/providers/ReleasePolicy.svelte";
-import { resolve } from "$app/paths";
-import { PackageOpen, Plus, X, ArrowRight } from "@lucide/svelte";
-import { Button, EmptyState, Field, IconButton, LoadingState, Notice, Select, TextInput } from "@trakkin/svelte";
-import { onDestroy, tick, untrack } from "svelte";
+} from "#/lib/api/generated/client.ts";
+import { type ProviderChoice, providerChoices } from "#/lib/presentation/providers.ts";
+import { currentUser, sessionRequest } from "#/lib/state/session.ts";
+import { providerReleaseWorkflow } from "#/routes/integrations/providers/provider-release-workflow.svelte.ts";
+import ProviderReleaseReview from "#/routes/integrations/providers/ProviderReleaseReview.svelte";
+import ReleasePolicy from "#/routes/integrations/providers/ReleasePolicy.svelte";
 type Props = {
   open: boolean;
   oncreated: (connection: Connection, reveal: boolean) => void;
@@ -149,8 +149,10 @@ async function submit(event: SubmitEvent) {
       <h2 class="flex items-center gap-2 text-label font-medium"><Plus size={14} />New connection</h2>
       <IconButton
         label="Close new connection"
-        onclick={onclose}><X size={14} /></IconButton
+        onclick={onclose}
       >
+        <X size={14} />
+      </IconButton>
     </header>
     <form
       class="page-gutter space-y-3 py-3"
@@ -169,15 +171,15 @@ async function submit(event: SubmitEvent) {
             placeholder="My account"
           />
         </Field>
-        <Field label="Service"
-          ><Select
+        <Field label="Service">
+          <Select
             ariaLabel="Provider"
             bind:value={providerId}
             items={providers.map((provider) => ({ value: provider.value, label: provider.label }))}
             required
             disabled={busy || loadingProviders || Boolean(providerError)}
-          /></Field
-        >
+          />
+        </Field>
       </div>
       {#if loadingProviders}
         <LoadingState
@@ -185,12 +187,14 @@ async function submit(event: SubmitEvent) {
           label="Loading providers&hellip;"
         />
       {:else if providerError}
-        <Notice
-          >{providerError}
+        <Notice>
+          {providerError}
           {#snippet actions()}<Button
               size="sm"
-              onclick={() => (retry += 1)}>Retry</Button
-            >{/snippet}
+              onclick={() => (retry += 1)}
+            >
+              Retry
+            </Button>{/snippet}
         </Notice>
       {:else if !providers.length}
         <EmptyState
@@ -203,8 +207,10 @@ async function submit(event: SubmitEvent) {
         >
           {#snippet actions()}{#if $currentUser?.admin}<Button
                 size="sm"
-                href={resolve("/integrations/sources")}>View provider sources<ArrowRight size={13} /></Button
-              >{/if}{/snippet}
+                href={resolve("integrations/sources")}
+              >
+                View provider sources<ArrowRight size={13} />
+              </Button>{/if}{/snippet}
         </EmptyState>
       {:else if installation}
         {#if release.loading}<LoadingState
@@ -215,8 +221,10 @@ async function submit(event: SubmitEvent) {
             {release.error}
             {#snippet actions()}<Button
                 size="sm"
-                onclick={() => void release.inspect()}>Retry inspection</Button
-              >{/snippet}
+                onclick={() => void release.inspect()}
+              >
+                Retry inspection
+              </Button>{/snippet}
           </Notice>
         {:else if release.inspection}
           <ReleasePolicy
@@ -245,11 +253,12 @@ async function submit(event: SubmitEvent) {
             !name.trim() ||
             !providerId ||
             Boolean(installation && release.disabled)}
-          >{#if busy}Preparing connection&hellip;{:else}Continue<ArrowRight
+        >
+          {#if busy}Preparing connection&hellip;{:else}Continue<ArrowRight
               aria-hidden="true"
               size={14}
-            />{/if}</Button
-        >
+            />{/if}
+        </Button>
       </div>
     </form>
   </section>{/if}

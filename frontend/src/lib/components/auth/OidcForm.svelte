@@ -1,8 +1,8 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import type { LoginRedirect, OidcClient } from "$/lib/api/generated/client";
-import { oidcCallbackUrl } from "$/lib/api/paths";
 import { Button, CopyButton, Field, Notice, TextInput } from "@trakkin/svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import type { LoginRedirect, OidcClient } from "#/lib/api/generated/client.ts";
+import { oidcCallbackUrl } from "#/lib/api/paths.ts";
 
 type Props = {
   managed?: boolean;
@@ -50,8 +50,8 @@ async function submit(event: SubmitEvent) {
         />
       </div>
     </div>
-    <Field label="Issuer URL"
-      ><TextInput
+    <Field label="Issuer URL">
+      <TextInput
         type="url"
         placeholder="https://id.example.com"
         spellcheck={false}
@@ -59,25 +59,25 @@ async function submit(event: SubmitEvent) {
         bind:value={issuer}
         required
         disabled={busy}
-      /></Field
-    >
-    <Field label="Client ID"
-      ><TextInput
+      />
+    </Field>
+    <Field label="Client ID">
+      <TextInput
         bind:value={clientId}
         spellcheck={false}
         autocapitalize="none"
         required
         disabled={busy}
-      /></Field
-    >
-    <Field label="Client secret"
-      ><TextInput
+      />
+    </Field>
+    <Field label="Client secret">
+      <TextInput
         type="password"
         bind:value={clientSecret}
         autocomplete="off"
         disabled={busy}
-      /></Field
-    >
+      />
+    </Field>
     <p class="-mt-2 text-meta text-text-muted">Leave blank for a public client.</p>
   {/if}
   <p class="text-label text-text-muted">Sign in with the account you want to use as administrator.</p>
@@ -86,12 +86,16 @@ async function submit(event: SubmitEvent) {
     <Button
       variant="ghost"
       onclick={onback}
-      disabled={busy}>Back</Button
+      disabled={busy}
     >
+      Back
+    </Button>
     <Button
       type="submit"
       variant="primary"
-      loading={busy}>Continue to sign in</Button
+      loading={busy}
     >
+      Continue to sign in
+    </Button>
   </div>
 </form>

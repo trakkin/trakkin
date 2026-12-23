@@ -6,41 +6,41 @@ resolver = "3"
 version = "0.0.0"
 authors = ["Elias Benbourenane"]
 edition = "2024"
-rust-version = "1.97.1"
+rust-version = "1.100.1"
 repository = "https://github.com/trakkin/trakkin"
 license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 axum = "0.8.9"
-clap = { version = "4.6.7", features = ["derive"] }
-flate2 = "1.1.10"
+clap = { version = "4.6.10", features = ["derive"] }
+flate2 = "1.1.11"
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
-getrandom = "0.4.3"
+getrandom = "0.4.4"
 hex = "0.4.3"
 num-rational = "0.4.2"
-prost = "0.14.4"
+prost = "0.14.6"
 reqwest = { version = "0.13.5", default-features = false }
-rust-embed = "8.12.0"
+rust-embed = "8.14.0"
 rust_decimal = { version = "1.43.0", default-features = false, features = ["std"] }
 semver = { version = "1.0.28", features = ["serde"] }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
-sha2 = "0.11.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 time = { version = "0.3.55", default-features = false, features = ["std"] }
-tokio = { version = "1.53.3", features = ["macros", "rt", "sync"] }
-tokio-util = "0.7.19"
-tonic = "0.14.6"
-tracing = "0.1.44"
+tokio = { version = "1.54.2", features = ["macros", "rt", "sync"] }
+tokio-util = "0.7.20"
+tonic = "0.14.11"
+tracing = "0.1.45"
 trakkin-identifiers = { version = "0.0.0", path = "trakkin-identifiers" }
 trakkin-mappings-corpus = { path = "trakkin-mappings-corpus" }
 trakkin-mappings-language = { version = "0.0.0", path = "trakkin-mappings-language" }
 trakkin-provider-release = { path = "trakkin-provider-release" }
 trakkin-provider-sdk = { path = "trakkin-provider-sdk" }
-url = "2.5.8"
+url = "2.5.9"
 utoipa = "6.0.0"
 
 [profile.dev]

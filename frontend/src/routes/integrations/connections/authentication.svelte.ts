@@ -1,8 +1,8 @@
-import { ApiRequestError, getErrorMessage } from "$/lib/api/client";
-import type { AdapterField, AuthenticationStep } from "$/lib/api/connections";
-import { cancelAuthentication, continueAuthentication, startAuthentication } from "$/lib/api/generated/client";
-import { authenticationPolling, mergePrompt } from "$/routes/integrations/connections/authentication-polling";
-import { authenticationInput, type FieldDrafts } from "$/routes/integrations/connections/fields";
+import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
+import type { AdapterField, AuthenticationStep } from "#/lib/api/connections.ts";
+import { cancelAuthentication, continueAuthentication, startAuthentication } from "#/lib/api/generated/client.ts";
+import { authenticationPolling, mergePrompt } from "#/routes/integrations/connections/authentication-polling.ts";
+import { authenticationInput, type FieldDrafts } from "#/routes/integrations/connections/fields.ts";
 
 type SessionOptions = {
   connectionId: string;

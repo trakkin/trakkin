@@ -1,7 +1,7 @@
 <script lang="ts">
-import type { CronField } from "$/lib/presentation/policy-schedule";
 import { Button, TextInput } from "@trakkin/svelte";
 import { Popover } from "bits-ui";
+import type { CronField } from "#/lib/presentation/policy-schedule.ts";
 
 type Props = {
   field: CronField;
@@ -36,8 +36,9 @@ function apply(value: string) {
   <Popover.Trigger
     {disabled}
     class="rounded-control px-1.5 py-1 text-meta text-text-muted underline decoration-border-strong underline-offset-4 outline-none hover:text-accent focus-visible:ring-2 focus-visible:ring-accent/40 data-[state=open]:text-accent disabled:opacity-50"
-    >{field.label}</Popover.Trigger
   >
+    {field.label}
+  </Popover.Trigger>
   <Popover.Portal>
     <Popover.Content
       role="dialog"
@@ -58,20 +59,24 @@ function apply(value: string) {
           size="sm"
           variant="ghost"
           aria-pressed={value === "*"}
-          onclick={() => apply("*")}>Any (*)</Button
+          onclick={() => apply("*")}
         >
+          Any (*)
+        </Button>
       </div>
       {#if field.choices}
         <div class="grid grid-cols-3 gap-1">
           {#each field.choices as label, index (label)}
-            {@const option = String(index + field.min)}
+            {const option = $derived(String(index + field.min))}
             <Button
               type="button"
               size="sm"
               variant={value === option ? "primary" : "ghost"}
               aria-pressed={value === option}
-              onclick={() => apply(option)}>{label}</Button
+              onclick={() => apply(option)}
             >
+              {label}
+            </Button>
           {/each}
         </div>
       {:else}
@@ -99,8 +104,10 @@ function apply(value: string) {
             type="submit"
             size="sm"
             variant="primary"
-            disabled={!inRange(exact)}>Set</Button
+            disabled={!inRange(exact)}
           >
+            Set
+          </Button>
         </form>
       {/if}
     </Popover.Content>

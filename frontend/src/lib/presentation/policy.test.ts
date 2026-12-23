@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Field, FieldProfile, Profile } from "$/lib/api/generated/client";
-import { dataSafeguards, dataSupport, indirectEffects, listOptions } from "$/lib/presentation/policy";
+import type { Field, FieldProfile, Profile } from "#/lib/api/generated/client.ts";
+import { dataSafeguards, dataSupport, indirectEffects, listOptions } from "#/lib/presentation/policy.ts";
 
 const writable = (field: Field, clearable = false): FieldProfile => ({ field, clearable, writable: true });
 const fields = [

@@ -63,7 +63,7 @@ CREATE TABLE login_setup (
 CREATE TABLE login_identities (
     provider TEXT NOT NULL,
     subject TEXT NOT NULL,
-    user_id UUID NOT NULL REFERENCES app_users (id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
     password_hash TEXT,
     PRIMARY KEY (provider, subject),
     UNIQUE (user_id, provider),
@@ -79,8 +79,8 @@ CREATE TABLE login_oidc (
 
 CREATE TABLE login_sessions (
     token_hash BYTEA PRIMARY KEY,
-    user_id UUID NOT NULL REFERENCES app_users (id) ON DELETE CASCADE,
-    oidc_id UUID REFERENCES login_oidc (id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+    oidc_id UUID REFERENCES login_oidc(id) ON DELETE CASCADE,
     issued_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
     expires_at TIMESTAMPTZ,
     idle_seconds BIGINT,
@@ -126,7 +126,7 @@ CREATE TABLE providers (
         AND length(split_part(provider_id, '/', 2)) <= 256
     ),
     artifact_id UUID NOT NULL UNIQUE,
-    source_id UUID NOT NULL REFERENCES provider_sources (id) ON DELETE RESTRICT,
+    source_id UUID NOT NULL REFERENCES provider_sources(id) ON DELETE RESTRICT,
     version TEXT NOT NULL CHECK (version <> ''),
     platform TEXT NOT NULL CHECK (
         platform IN ('linux/amd64', 'linux/arm64')
@@ -180,7 +180,7 @@ CREATE TABLE provider_installations (
 );
 
 CREATE TABLE provider_installation_authorizations (
-    artifact_id UUID PRIMARY KEY REFERENCES provider_installations (
+    artifact_id UUID PRIMARY KEY REFERENCES provider_installations(
         artifact_id
     ) DEFERRABLE INITIALLY DEFERRED,
     provider_id TEXT NOT NULL,
@@ -238,8 +238,8 @@ FOR EACH ROW EXECUTE FUNCTION retain_provider_installation_authorization();
 CREATE TABLE provider_activation_history (
     provider_id TEXT NOT NULL,
     generation BIGINT NOT NULL,
-    previous_artifact_id UUID REFERENCES provider_installations (artifact_id),
-    artifact_id UUID NOT NULL REFERENCES provider_installations (artifact_id),
+    previous_artifact_id UUID REFERENCES provider_installations(artifact_id),
+    artifact_id UUID NOT NULL REFERENCES provider_installations(artifact_id),
     selection_kind TEXT NOT NULL CHECK (
         selection_kind IN ('activate', 'rollback', 'operator_recovery')
     ),
@@ -254,7 +254,7 @@ CREATE TABLE provider_activation_history (
 
 CREATE TABLE provider_deployments (
     provider_id TEXT PRIMARY KEY,
-    artifact_id UUID NOT NULL REFERENCES provider_installations (artifact_id),
+    artifact_id UUID NOT NULL REFERENCES provider_installations(artifact_id),
     generation BIGINT NOT NULL DEFAULT 1 CHECK (generation > 0),
     activated_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp
 );
@@ -308,7 +308,7 @@ FOR EACH ROW EXECUTE FUNCTION activate_provider_deployment();
 
 CREATE TABLE connections (
     id UUID PRIMARY KEY,
-    user_id UUID NOT NULL REFERENCES app_users (id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
     provider_id TEXT NOT NULL CHECK (provider_id <> ''),
     display_name TEXT NOT NULL CHECK (display_name <> ''),
     artwork JSONB NOT NULL DEFAULT '[]'::JSONB,
@@ -353,7 +353,7 @@ BEFORE UPDATE OF user_id ON connections
 FOR EACH ROW EXECUTE FUNCTION guard_connection_owner();
 
 CREATE TABLE connection_settings (
-    connection_id UUID NOT NULL REFERENCES connections (id) ON DELETE CASCADE,
+    connection_id UUID NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
     setting_key TEXT NOT NULL CHECK (setting_key <> ''),
     value JSONB NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL,
@@ -372,10 +372,10 @@ CREATE TABLE encrypted_secrets (
 );
 
 CREATE TABLE connection_secret_bindings (
-    connection_id UUID NOT NULL REFERENCES connections (id) ON DELETE CASCADE,
+    connection_id UUID NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
     setting_key TEXT NOT NULL CHECK (setting_key <> ''),
     secret_id UUID NOT NULL
-    REFERENCES encrypted_secrets (id) ON DELETE RESTRICT,
+    REFERENCES encrypted_secrets(id) ON DELETE RESTRICT,
     updated_at TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (connection_id, setting_key)
 );
@@ -385,7 +385,7 @@ ON connection_secret_bindings (secret_id);
 
 CREATE TABLE authentication_sessions (
     id UUID PRIMARY KEY,
-    connection_id UUID NOT NULL REFERENCES connections (id) ON DELETE CASCADE,
+    connection_id UUID NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
     provider_authentication_id TEXT NOT NULL CHECK (
         provider_authentication_id <> ''
     ),
@@ -411,7 +411,7 @@ WHERE status IN ('waiting', 'input_required');
 
 CREATE TABLE accounts (
     id UUID PRIMARY KEY,
-    connection_id UUID NOT NULL REFERENCES connections (id) ON DELETE CASCADE,
+    connection_id UUID NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
     provider_key_namespace TEXT NOT NULL CHECK (provider_key_namespace <> ''),
     provider_key_value TEXT NOT NULL CHECK (
         provider_key_value <> ''
@@ -455,7 +455,7 @@ FOR EACH ROW EXECUTE FUNCTION guard_account_owner();
 
 CREATE TABLE sources (
     id UUID PRIMARY KEY,
-    connection_id UUID NOT NULL REFERENCES connections (id) ON DELETE CASCADE,
+    connection_id UUID NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
     account_id UUID NOT NULL,
     provider_key_namespace TEXT NOT NULL CHECK (provider_key_namespace <> ''),
     provider_key_value TEXT NOT NULL CHECK (
@@ -469,8 +469,8 @@ CREATE TABLE sources (
         availability IN ('available', 'unavailable', 'removed')
     ),
     included BOOLEAN NOT NULL DEFAULT FALSE,
-    preferred_identifiers TEXT [] NOT NULL DEFAULT '{}',
-    ignored_identifiers TEXT [] NOT NULL DEFAULT '{}',
+    preferred_identifiers TEXT[] NOT NULL DEFAULT '{}',
+    ignored_identifiers TEXT[] NOT NULL DEFAULT '{}',
     capabilities JSONB NOT NULL,
     capability_revision BIGINT NOT NULL DEFAULT 1 CHECK (
         capability_revision > 0
@@ -479,7 +479,7 @@ CREATE TABLE sources (
     last_seen_at TIMESTAMPTZ NOT NULL,
     removed_at TIMESTAMPTZ,
     FOREIGN KEY (account_id, connection_id)
-    REFERENCES accounts (id, connection_id) ON DELETE CASCADE,
+    REFERENCES accounts(id, connection_id) ON DELETE CASCADE,
     UNIQUE (
         connection_id, account_id, provider_key_namespace, provider_key_value
     ),
@@ -503,7 +503,7 @@ BEFORE UPDATE OF connection_id ON sources
 FOR EACH ROW EXECUTE FUNCTION guard_source_connection();
 
 CREATE TABLE connection_discoveries (
-    connection_id UUID PRIMARY KEY REFERENCES connections (
+    connection_id UUID PRIMARY KEY REFERENCES connections(
         id
     ) ON DELETE CASCADE,
     id UUID NOT NULL UNIQUE,
@@ -599,13 +599,13 @@ SELECT parent || '_' || md5(source)
 $$;
 
 CREATE TABLE mapping_origins (
-    source_id TEXT NOT NULL REFERENCES mapping_sources (id) ON DELETE CASCADE,
+    source_id TEXT NOT NULL REFERENCES mapping_sources(id) ON DELETE CASCADE,
     claim_id TEXT NOT NULL,
     record_revision TEXT NOT NULL,
     canonical_statement TEXT NOT NULL,
     canonical_record TEXT NOT NULL,
     operator TEXT NOT NULL,
-    metadata TEXT [] NOT NULL,
+    metadata TEXT[] NOT NULL,
     semantic_revision TEXT NOT NULL,
     rejected BOOLEAN NOT NULL,
     blocked BOOLEAN NOT NULL,
@@ -660,7 +660,7 @@ CREATE TABLE mapping_endpoints (
         mapping_reference_hash(reference)
     ) STORED,
     PRIMARY KEY (reference_hash, source_id, claim_id),
-    FOREIGN KEY (source_id, claim_id) REFERENCES mapping_origins (
+    FOREIGN KEY (source_id, claim_id) REFERENCES mapping_origins(
         source_id, claim_id
     ) ON DELETE CASCADE
 ) PARTITION BY LIST (source_id);
@@ -678,7 +678,7 @@ BEGIN
 END
 $$;
 
-CREATE FUNCTION stage_mapping_partitions(source TEXT) RETURNS TEXT []
+CREATE FUNCTION stage_mapping_partitions(source TEXT) RETURNS TEXT[]
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE
     parent TEXT;
@@ -893,7 +893,7 @@ FOR EACH STATEMENT EXECUTE FUNCTION mark_mapping_semantics();
 
 CREATE TABLE notifications (
     id TEXT PRIMARY KEY,
-    user_id UUID REFERENCES app_users (id) ON DELETE CASCADE,
+    user_id UUID REFERENCES app_users(id) ON DELETE CASCADE,
     kind TEXT NOT NULL,
     severity TEXT NOT NULL CHECK (severity IN ('info', 'warning', 'error')),
     title TEXT NOT NULL,
@@ -911,7 +911,7 @@ CREATE INDEX notifications_user ON notifications (
 
 CREATE TABLE catalog_scans (
     id UUID PRIMARY KEY,
-    source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    source_id UUID NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
     revision BIGINT GENERATED ALWAYS AS IDENTITY,
     status TEXT NOT NULL CHECK (
         status IN ('queued', 'running', 'complete', 'partial', 'failed')
@@ -928,27 +928,27 @@ CREATE UNIQUE INDEX catalog_one_active_scan ON catalog_scans (source_id)
 WHERE status IN ('queued', 'running');
 CREATE INDEX catalog_scan_history ON catalog_scans (source_id, revision DESC);
 
-CREATE TYPE catalog_attribute AS (
+CREATE TYPE CATALOG_ATTRIBUTE AS (
     selector TEXT,
     label TEXT,
     content TEXT,
     amount NUMERIC
 );
 
-CREATE TYPE catalog_artwork AS (
+CREATE TYPE CATALOG_ARTWORK AS (
     namespace TEXT,
     key TEXT,
     kind TEXT
 );
 
 CREATE TABLE catalog_items (
-    source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    source_id UUID NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
     item_key TEXT NOT NULL,
     parent_key TEXT,
-    sort_order BIGINT [] NOT NULL,
+    sort_order BIGINT[] NOT NULL,
     title TEXT NOT NULL,
-    item_references TEXT [] NOT NULL,
-    address_roots TEXT [] NOT NULL,
+    item_references TEXT[] NOT NULL,
+    address_roots TEXT[] NOT NULL,
     valid_from BIGINT NOT NULL DEFAULT 0,
     version_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     version_artifact UUID,
@@ -956,8 +956,8 @@ CREATE TABLE catalog_items (
     version_scan UUID,
     changed_revision BIGINT NOT NULL CHECK (changed_revision >= 0),
     document JSONB NOT NULL,
-    attributes CATALOG_ATTRIBUTE [] NOT NULL,
-    artwork CATALOG_ARTWORK [] NOT NULL,
+    attributes CATALOG_ATTRIBUTE[] NOT NULL,
+    artwork CATALOG_ARTWORK[] NOT NULL,
     status TEXT,
     completed BOOLEAN,
     completions BIGINT,
@@ -988,15 +988,15 @@ CREATE INDEX catalog_items_title ON catalog_items USING gin (
 CREATE TABLE catalog_sightings (
     source_id UUID NOT NULL,
     item_key TEXT NOT NULL,
-    scan_id UUID REFERENCES catalog_scans (id) ON DELETE SET NULL,
+    scan_id UUID REFERENCES catalog_scans(id) ON DELETE SET NULL,
     observed_at TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (source_id, item_key),
     FOREIGN KEY (source_id, item_key)
-    REFERENCES catalog_items (source_id, item_key) ON DELETE CASCADE
+    REFERENCES catalog_items(source_id, item_key) ON DELETE CASCADE
 ) WITH (fillfactor = 80);
 
 CREATE TABLE catalog_source_updates (
-    source_id UUID PRIMARY KEY REFERENCES sources (id) ON DELETE CASCADE,
+    source_id UUID PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
     revision BIGINT NOT NULL DEFAULT 0,
     addresses BIGINT NOT NULL DEFAULT 0,
     restore_pending BOOLEAN NOT NULL DEFAULT FALSE,
@@ -1017,7 +1017,7 @@ FOR EACH ROW EXECUTE FUNCTION initialize_catalog_revision();
 
 CREATE TABLE sync_policies (
     id UUID PRIMARY KEY,
-    user_id UUID NOT NULL REFERENCES app_users (id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
     revision BIGINT NOT NULL DEFAULT 1 CHECK (revision > 0),
     name TEXT NOT NULL,
     enabled BOOLEAN NOT NULL,
@@ -1035,8 +1035,8 @@ CREATE TABLE sync_policies (
 CREATE INDEX sync_policy_schedule ON sync_policies (next_run_at) WHERE enabled;
 
 CREATE TABLE sync_policy_sources (
-    policy_id UUID NOT NULL REFERENCES sync_policies (id) ON DELETE CASCADE,
-    source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    policy_id UUID NOT NULL REFERENCES sync_policies(id) ON DELETE CASCADE,
+    source_id UUID NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
     role TEXT NOT NULL CHECK (role IN ('source', 'destination')),
     position INTEGER NOT NULL,
     approved_profile TEXT,
@@ -1053,8 +1053,8 @@ CREATE INDEX sync_policies_by_source ON sync_policy_sources (source_id, role);
 
 CREATE TABLE sync_runs (
     id UUID PRIMARY KEY,
-    user_id UUID NOT NULL REFERENCES app_users (id) ON DELETE CASCADE,
-    policy_id UUID REFERENCES sync_policies (id) ON DELETE SET NULL,
+    user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+    policy_id UUID REFERENCES sync_policies(id) ON DELETE SET NULL,
     policy_revision BIGINT,
     name TEXT NOT NULL,
     status TEXT NOT NULL CHECK (status IN (
@@ -1096,8 +1096,8 @@ CREATE INDEX sync_planning_queue ON sync_runs (created_at, id)
 WHERE status IN ('queued', 'planning');
 
 CREATE TABLE sync_run_destinations (
-    run_id UUID NOT NULL REFERENCES sync_runs (id) ON DELETE CASCADE,
-    source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    run_id UUID NOT NULL REFERENCES sync_runs(id) ON DELETE CASCADE,
+    source_id UUID NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
     generation BIGINT NOT NULL CHECK (generation > 0),
     PRIMARY KEY (run_id, source_id)
 );
@@ -1120,7 +1120,7 @@ EXECUTE FUNCTION request_sync_work();
 
 CREATE TABLE sync_finding_groups (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    run_id UUID NOT NULL REFERENCES sync_runs (id) ON DELETE CASCADE,
+    run_id UUID NOT NULL REFERENCES sync_runs(id) ON DELETE CASCADE,
     kind TEXT NOT NULL,
     source_id UUID,
     count BIGINT NOT NULL CHECK (count > 0)
@@ -1128,7 +1128,7 @@ CREATE TABLE sync_finding_groups (
 CREATE INDEX sync_finding_groups_by_run ON sync_finding_groups (run_id, id);
 
 CREATE TABLE sync_finding_items (
-    group_id UUID NOT NULL REFERENCES sync_finding_groups (
+    group_id UUID NOT NULL REFERENCES sync_finding_groups(
         id
     ) ON DELETE CASCADE,
     position INTEGER NOT NULL,
@@ -1151,11 +1151,11 @@ INNER JOIN accounts AS a ON s.account_id = a.id;
 
 CREATE TABLE sync_writes (
     id UUID PRIMARY KEY,
-    run_id UUID NOT NULL REFERENCES sync_runs (id) ON DELETE CASCADE,
-    source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    run_id UUID NOT NULL REFERENCES sync_runs(id) ON DELETE CASCADE,
+    source_id UUID NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
     item_key TEXT NOT NULL,
     title TEXT NOT NULL,
-    impact TEXT [] NOT NULL,
+    impact TEXT[] NOT NULL,
     document JSONB NOT NULL,
     candidate_digest BYTEA CHECK (octet_length(candidate_digest) = 32),
     attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
@@ -1209,7 +1209,7 @@ WHERE r.trigger = 'recovery' AND (
 );
 
 CREATE TABLE sync_deliveries (
-    source_id UUID PRIMARY KEY REFERENCES sources (id) ON DELETE CASCADE,
+    source_id UUID PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
     catalog TEXT NOT NULL UNIQUE,
     lease UUID NOT NULL UNIQUE,
     expires_at TIMESTAMPTZ NOT NULL
@@ -1224,14 +1224,14 @@ CREATE TABLE catalog_field_origins (
     source_id UUID NOT NULL,
     item_key TEXT NOT NULL,
     field_key JSONB NOT NULL,
-    write_id UUID NOT NULL REFERENCES sync_writes (id) ON DELETE CASCADE,
+    write_id UUID NOT NULL REFERENCES sync_writes(id) ON DELETE CASCADE,
     PRIMARY KEY (source_id, item_key, field_key),
     FOREIGN KEY (source_id, item_key)
-    REFERENCES catalog_items (source_id, item_key) ON DELETE CASCADE
+    REFERENCES catalog_items(source_id, item_key) ON DELETE CASCADE
 );
 
 CREATE TABLE catalog_item_versions (
-    source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    source_id UUID NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
     item_key TEXT NOT NULL,
     valid_from BIGINT NOT NULL,
     valid_until BIGINT NOT NULL CHECK (valid_until > valid_from),
@@ -1312,7 +1312,7 @@ EXECUTE FUNCTION archive_item_version();
 
 CREATE TABLE catalog_checkpoints (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    source_id UUID NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
     revision BIGINT NOT NULL,
     captured_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     artifact_id UUID NOT NULL,
@@ -1368,7 +1368,7 @@ CREATE TABLE catalog_locks (
 
 CREATE TABLE activity (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id UUID NOT NULL REFERENCES app_users (id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
     kind TEXT NOT NULL,
     status TEXT NOT NULL,
     source_id UUID,
@@ -1386,7 +1386,7 @@ CREATE TABLE activity (
 CREATE INDEX activity_timeline ON activity (user_id, occurred_at DESC, id);
 
 CREATE TABLE catalog_event_cursors (
-    source_id UUID PRIMARY KEY REFERENCES sources (id) ON DELETE CASCADE,
+    source_id UUID PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
     connection_revision BIGINT NOT NULL,
     deployment_generation BIGINT NOT NULL,
     replay_cursor TEXT,
@@ -1397,7 +1397,7 @@ CREATE TABLE catalog_event_cursors (
 
 CREATE TABLE catalog_events (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    source_id UUID NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
     event_key TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('started', 'progressed', 'completed')),
     item_key TEXT,
@@ -1412,7 +1412,7 @@ CREATE INDEX catalog_event_history ON catalog_events (
 
 CREATE TABLE sync_event_dispatches (
     catalog TEXT NOT NULL,
-    source_id UUID NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    source_id UUID NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
     item_key TEXT NOT NULL,
     event_key TEXT NOT NULL,
     occurred_at TIMESTAMPTZ NOT NULL,

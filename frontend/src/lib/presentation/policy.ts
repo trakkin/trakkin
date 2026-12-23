@@ -1,5 +1,13 @@
-import type { Field, FieldProfile, ListProfile, Profile, Resolver, Rules, Selection } from "$/lib/api/generated/client";
-import { policy } from "$/lib/api/generated/policy";
+import type {
+  Field,
+  FieldProfile,
+  ListProfile,
+  Profile,
+  Resolver,
+  Rules,
+  Selection,
+} from "#/lib/api/generated/client.ts";
+import { policy } from "#/lib/api/generated/policy.ts";
 
 export type Safeguard = { rule: keyof Rules; label: string; inverted?: boolean; description?: string };
 

@@ -1,5 +1,5 @@
-import type { Activity, ActivityDetail } from "$/lib/api/generated/client";
-import { utf8Hex } from "$/lib/api/scalars";
+import type { Activity, ActivityDetail } from "#/lib/api/generated/client.ts";
+import { utf8Hex } from "#/lib/api/scalars.ts";
 import {
   apiError,
   connection,
@@ -11,9 +11,9 @@ import {
   source,
   sourceId,
   timestamp,
-} from "$tests/support/api";
-import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
-import { catalogEntry, catalogPage, rootCatalog } from "$tests/support/catalog";
+} from "#tests/support/api.ts";
+import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
+import { catalogEntry, catalogPage, rootCatalog } from "#tests/support/catalog.ts";
 
 const artworkNamespace = "example.library";
 const observed: Activity = {
@@ -177,7 +177,7 @@ test("the date picker applies complete local days across months, filters and ear
   await picker.getByRole("button", { name: "Last 7 days" }).click();
   await page.keyboard.press("Escape");
   await expect(picker).toBeHidden();
-  await page.getByRole("button", { name: "Activity filter" }).click();
+  await page.getByRole("combobox", { name: "Activity filter" }).click();
   await page.getByRole("option", { name: "Ready for review" }).click();
   await expect(page.getByText("No matching activity")).toBeVisible();
   expect(requests.at(-1)).toEqual({ filter: "review", ...bounds });
@@ -213,7 +213,7 @@ test("retrying an earlier page keeps the visible timeline and resets when the fi
   await alert.getByRole("button", { name: "Retry" }).click();
   await expect(page.getByRole("button", { name: /^View activity:/ })).toHaveCount(2);
   await expect(earlier).toHaveCount(0);
-  await page.getByRole("button", { name: "Activity filter" }).click();
+  await page.getByRole("combobox", { name: "Activity filter" }).click();
   await page.getByRole("option", { name: "Needs attention" }).click();
   await expect(page.getByText("No matching activity")).toBeVisible();
   await expect(page.getByRole("button", { name: /^View activity:/ })).toHaveCount(0);

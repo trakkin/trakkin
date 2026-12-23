@@ -1,8 +1,8 @@
-import { catalogArtwork, type CatalogEntry } from "$/lib/api/catalog";
-import type { SourceDirectoryEntry } from "$/lib/api/source-directory";
-import { artworkImages } from "$/lib/presentation/artwork";
-import { connectionSummary, sourceSummary } from "$/lib/presentation/connections";
 import type { ArtworkImage } from "@trakkin/svelte";
+import { catalogArtwork, type CatalogEntry } from "#/lib/api/catalog.ts";
+import type { SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
+import { artworkImages } from "#/lib/presentation/artwork.ts";
+import { connectionSummary, sourceSummary } from "#/lib/presentation/connections.ts";
 
 export type CatalogRow = {
   id: string;

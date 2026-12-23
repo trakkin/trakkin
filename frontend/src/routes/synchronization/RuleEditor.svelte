@@ -1,8 +1,12 @@
 <script lang="ts">
-import { ApiRequestError, getErrorMessage } from "$/lib/api/client";
-import { profile, type PolicyDraft, type Resolver, type Selected, type Selection } from "$/lib/api/generated/client";
-import { policy } from "$/lib/api/generated/policy";
-import type { SourceDirectory } from "$/lib/api/source-directory";
+import { CalendarClock, Layers, Workflow } from "@lucide/svelte";
+import { Button, Checkbox, Notice, SectionHeading, TextInput } from "@trakkin/svelte";
+import { tick, untrack } from "svelte";
+import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
+import { profile, type PolicyDraft, type Resolver, type Selected, type Selection } from "#/lib/api/generated/client.ts";
+import { policy } from "#/lib/api/generated/policy.ts";
+import type { SourceDirectory } from "#/lib/api/source-directory.ts";
+import { cronFieldCountError } from "#/lib/presentation/policy-schedule.ts";
 import {
   dataSafeguards,
   dataSupport,
@@ -11,16 +15,12 @@ import {
   type ProfileResults,
   resolvers,
   selections,
-} from "$/lib/presentation/policy";
-import { cronFieldCountError } from "$/lib/presentation/policy-schedule";
-import { sessionRequest } from "$/lib/state/session";
-import PolicyData from "$/routes/synchronization/PolicyData.svelte";
-import PolicyMemberships from "$/routes/synchronization/PolicyMemberships.svelte";
-import PolicyRoute from "$/routes/synchronization/PolicyRoute.svelte";
-import PolicySchedule from "$/routes/synchronization/PolicySchedule.svelte";
-import { CalendarClock, Layers, Workflow } from "@lucide/svelte";
-import { Button, Checkbox, Notice, SectionHeading, TextInput } from "@trakkin/svelte";
-import { tick, untrack } from "svelte";
+} from "#/lib/presentation/policy.ts";
+import { sessionRequest } from "#/lib/state/session.ts";
+import PolicyData from "#/routes/synchronization/PolicyData.svelte";
+import PolicyMemberships from "#/routes/synchronization/PolicyMemberships.svelte";
+import PolicyRoute from "#/routes/synchronization/PolicyRoute.svelte";
+import PolicySchedule from "#/routes/synchronization/PolicySchedule.svelte";
 
 type Props = {
   directory: SourceDirectory;
@@ -237,8 +237,10 @@ async function save() {
     <div class="w-full space-y-1.5 sm:max-w-md">
       <label
         for={`${id}-name`}
-        class="block text-label font-medium">Policy name</label
+        class="block text-label font-medium"
       >
+        Policy name
+      </label>
       <TextInput
         id={`${id}-name`}
         bind:value={draft.name}
@@ -261,8 +263,10 @@ async function save() {
   >
     <SectionHeading
       id={`${id}-schedule-heading`}
-      icon={CalendarClock}>When to run</SectionHeading
+      icon={CalendarClock}
     >
+      When to run
+    </SectionHeading>
     <PolicySchedule
       bind:schedule={draft.schedule}
       bind:enabled={draft.enabled}
@@ -276,8 +280,10 @@ async function save() {
   >
     <SectionHeading
       id={`${id}-route-heading`}
-      icon={Workflow}>Route</SectionHeading
+      icon={Workflow}
     >
+      Route
+    </SectionHeading>
     <PolicyRoute
       {directory}
       {sourceOrder}
@@ -312,8 +318,10 @@ async function save() {
   >
     <SectionHeading
       id={`${id}-data-heading`}
-      icon={Layers}>Data</SectionHeading
+      icon={Layers}
     >
+      Data
+    </SectionHeading>
     {#if dataMissing}<p
         class="text-meta text-danger"
         id={`${id}-data-required`}
@@ -361,8 +369,10 @@ async function save() {
       {#snippet actions()}<Button
           size="sm"
           variant="ghost"
-          onclick={retry}>Retry</Button
-        >{/snippet}
+          onclick={retry}
+        >
+          Retry
+        </Button>{/snippet}
     </Notice>
   {/if}
   {#if error}<Notice>{error}</Notice>{/if}
@@ -372,19 +382,25 @@ async function save() {
       size="sm"
       variant="ghost"
       disabled={busy}
-      onclick={oncancel}>Cancel</Button
+      onclick={oncancel}
     >
+      Cancel
+    </Button>
     <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
       {#if attempted && routeReady && checking}<span
           role="status"
-          class="text-meta text-text-muted">Checking libraries&hellip;</span
-        >{/if}
+          class="text-meta text-text-muted"
+        >
+          Checking libraries&hellip;
+        </span>{/if}
       <Button
         type="submit"
         size="sm"
         variant="primary"
-        disabled={busy}>{busy ? "Saving\u2026" : "Save policy"}</Button
+        disabled={busy}
       >
+        {busy ? "Saving\u2026" : "Save policy"}
+      </Button>
     </div>
   </footer>
 </form>

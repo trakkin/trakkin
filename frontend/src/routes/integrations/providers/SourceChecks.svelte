@@ -1,6 +1,6 @@
 <script lang="ts">
-import type { ProviderSourceChecks } from "$/lib/api/generated/client";
 import { Field, Switch, TextInput } from "@trakkin/svelte";
+import type { ProviderSourceChecks } from "#/lib/api/generated/client.ts";
 
 type Props = {
   checks: ProviderSourceChecks;

@@ -1,4 +1,4 @@
-import { authenticationInspection, configurationInspection } from "$tests/e2e/connections/fixtures";
+import { authenticationInspection, configurationInspection } from "#tests/e2e/connections/fixtures.ts";
 import {
   apiError,
   connection,
@@ -11,8 +11,8 @@ import {
   refreshScan,
   discoveryId,
   discovery,
-} from "$tests/support/api";
-import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
+} from "#tests/support/api.ts";
+import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
 
 test("unavailable native sources cannot scan", async ({ page }) => {
   let scanRequests = 0;

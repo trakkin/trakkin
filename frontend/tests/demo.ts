@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { waitForDiscovery } from "$/lib/api/connections";
-import * as api from "$/lib/api/generated/client";
-import { serverHref, setServerRoot } from "$/lib/api/paths";
-import { utf8Hex } from "$/lib/api/scalars";
+import { waitForDiscovery } from "#/lib/api/connections.ts";
+import * as api from "#/lib/api/generated/client.ts";
+import { serverHref, setServerRoot } from "#/lib/api/paths.ts";
+import { utf8Hex } from "#/lib/api/scalars.ts";
 
 const [, , session, action, provider, item] = process.argv;
 const {

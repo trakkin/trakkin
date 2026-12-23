@@ -1,10 +1,10 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import { latestRequest } from "$/lib/api/latest-request";
-import { loadSourceDirectory, type SourceDirectory } from "$/lib/api/source-directory";
-import CatalogBrowser from "$/routes/catalog/CatalogBrowser.svelte";
 import { LoadingState, Notice, PageFrame, UnavailableState } from "@trakkin/svelte";
 import { onMount } from "svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import { latestRequest } from "#/lib/api/latest-request.ts";
+import { loadSourceDirectory, type SourceDirectory } from "#/lib/api/source-directory.ts";
+import CatalogBrowser from "#/routes/catalog/CatalogBrowser.svelte";
 
 let data = $state<SourceDirectory | null>(null);
 let loading = $state(true);
@@ -45,8 +45,10 @@ async function refresh() {
   {:else}
     {#if errorMessage}<Notice
         banner
-        dismiss={{ label: "Dismiss refresh error", onclick: () => (errorMessage = "") }}>{errorMessage}</Notice
-      >{/if}
+        dismiss={{ label: "Dismiss refresh error", onclick: () => (errorMessage = "") }}
+      >
+        {errorMessage}
+      </Notice>{/if}
     <CatalogBrowser
       {data}
       onreload={refresh}

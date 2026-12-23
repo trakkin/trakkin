@@ -1,6 +1,6 @@
-import { getErrorMessage } from "$/lib/api/client";
-import { sessionRequest } from "$/lib/state/session";
 import { getAbortSignal, untrack } from "svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import { sessionRequest } from "#/lib/state/session.ts";
 
 type FetchPage<T, Cursor> = (
   cursor: Cursor | undefined,

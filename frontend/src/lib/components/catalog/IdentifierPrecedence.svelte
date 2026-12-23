@@ -1,10 +1,10 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import { identifierSettings, setIdentifierSettings } from "$/lib/api/generated/client";
-import { countLabel } from "$/lib/presentation/format";
 import { ArrowDown, ArrowUp } from "@lucide/svelte";
 import { Button, Dialog, IconButton, LoadingState, Notice, Switch } from "@trakkin/svelte";
 import { onDestroy, onMount } from "svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import { identifierSettings, setIdentifierSettings } from "#/lib/api/generated/client.ts";
+import { countLabel } from "#/lib/presentation/format.ts";
 
 type Props = { sourceId: string; sourceName: string; onclose: () => void; onsave?: () => void };
 
@@ -78,8 +78,10 @@ async function save() {
         variant="ghost"
         aria-label={`Prefer ${namespace}`}
         disabled={busy || ignored.includes(namespace)}
-        onclick={() => (preferred = [...preferred, namespace])}>Prefer</Button
+        onclick={() => (preferred = [...preferred, namespace])}
       >
+        Prefer
+      </Button>
     {:else}
       <IconButton
         size="xs"
@@ -102,8 +104,10 @@ async function save() {
         variant="ghost"
         aria-label={`Unpin ${namespace}`}
         disabled={busy}
-        onclick={() => (preferred = preferred.filter((item) => item !== namespace))}>Unpin</Button
+        onclick={() => (preferred = preferred.filter((item) => item !== namespace))}
       >
+        Unpin
+      </Button>
     {/if}
   </li>
 {/snippet}
@@ -167,19 +171,25 @@ async function save() {
         onclick={() => {
           preferred = [];
           ignored = [];
-        }}>Reset</Button
+        }}
       >
+        Reset
+      </Button>
       <Button
         variant="ghost"
         disabled={busy}
-        onclick={onclose}>Cancel</Button
+        onclick={onclose}
       >
+        Cancel
+      </Button>
       <Button
         variant="primary"
         loading={busy}
         disabled={!counts}
-        onclick={save}>Save</Button
+        onclick={save}
       >
+        Save
+      </Button>
     </Dialog.Footer>
   </Dialog.Drawer>
 </Dialog.Root>

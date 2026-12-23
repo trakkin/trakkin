@@ -1,9 +1,4 @@
 <script lang="ts">
-import { catalogHref } from "$/lib/api/catalog";
-import { getCatalog } from "$/lib/api/generated/client";
-import { loadSourceDirectory, type SourceDirectoryEntry } from "$/lib/api/source-directory";
-import { accessIssue, administration, navigation } from "$/lib/components/layout/navigation";
-import { session } from "$/lib/state/session";
 import { goto } from "$app/navigation";
 import { resolve } from "$app/paths";
 import {
@@ -27,6 +22,11 @@ import {
 import { Dialog, EmptyState, IconButton, Spinner, type NavigationItem } from "@trakkin/svelte";
 import { Command } from "bits-ui";
 import { tick } from "svelte";
+import { catalogHref } from "#/lib/api/catalog.ts";
+import { getCatalog } from "#/lib/api/generated/client.ts";
+import { loadSourceDirectory, type SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
+import { accessIssue, administration, navigation } from "#/lib/components/layout/navigation.ts";
+import { session } from "#/lib/state/session.ts";
 
 type Props = { open: boolean };
 
@@ -37,34 +37,34 @@ let { open = $bindable() }: Props = $props();
 const actions: Destination[] = [
   {
     label: "New connection",
-    href: resolve("/integrations/connections?create=1"),
+    href: resolve("integrations/connections?create=1"),
     icon: CirclePlus,
     keywords: "add create account",
   },
   {
     label: "Add provider source",
-    href: resolve("/integrations/sources?add=1"),
+    href: resolve("integrations/sources?add=1"),
     icon: CirclePlus,
     keywords: "trust repository",
   },
-  { label: "New mapping", href: resolve("/mappings?create=1"), icon: CirclePlus, keywords: "add create edit import" },
+  { label: "New mapping", href: resolve("mappings?create=1"), icon: CirclePlus, keywords: "add create edit import" },
   {
     label: "Add mapping source",
-    href: resolve("/mappings/sources?create=1"),
+    href: resolve("mappings/sources?create=1"),
     icon: CirclePlus,
     keywords: "git repository",
   },
-  { label: "Create policy", href: resolve("/synchronization?create=1"), icon: CirclePlus, keywords: "new sync rule" },
+  { label: "Create policy", href: resolve("synchronization?create=1"), icon: CirclePlus, keywords: "new sync rule" },
 ];
 const views: Destination[] = [
   ...administration.slice(1),
-  { label: "Connections", href: resolve("/integrations/connections"), icon: Cable },
-  { label: "Providers", href: resolve("/integrations/providers"), icon: Package, keywords: "install releases" },
-  { label: "Provider sources", href: resolve("/integrations/sources"), icon: ShieldCheck },
-  { label: "Mapping sources", href: resolve("/mappings/sources"), icon: GitBranch },
-  { label: "Local mappings", href: resolve("/mappings?source=local"), icon: Folder },
-  { label: "Run history", href: resolve("/synchronization?tab=runs"), icon: History, keywords: "synchronization" },
-  { label: "Findings", href: resolve("/synchronization?tab=findings"), icon: ListChecks, keywords: "synchronization" },
+  { label: "Connections", href: resolve("integrations/connections"), icon: Cable },
+  { label: "Providers", href: resolve("integrations/providers"), icon: Package, keywords: "install releases" },
+  { label: "Provider sources", href: resolve("integrations/sources"), icon: ShieldCheck },
+  { label: "Mapping sources", href: resolve("mappings/sources"), icon: GitBranch },
+  { label: "Local mappings", href: resolve("mappings?source=local"), icon: Folder },
+  { label: "Run history", href: resolve("synchronization?tab=runs"), icon: History, keywords: "synchronization" },
+  { label: "Findings", href: resolve("synchronization?tab=findings"), icon: ListChecks, keywords: "synchronization" },
 ];
 let query = $state("");
 let sources = $state.raw<SourceDirectoryEntry[]>([]);
@@ -221,16 +221,18 @@ async function select(href: string) {
         <IconButton
           size="sm"
           label="Close quick jump"
-          onclick={() => (open = false)}><X size={15} /></IconButton
+          onclick={() => (open = false)}
         >
+          <X size={15} />
+        </IconButton>
       </div>
       <Command.List class="h-[min(24rem,55dvh)] min-h-0 overflow-y-auto p-2">
         <Command.Viewport>
           {#each groups as group (group.label)}
             <Command.Group value={group.label}>
-              <Command.GroupHeading class="px-2 pt-3 pb-1.5 text-meta font-medium text-text-muted"
-                >{group.label}</Command.GroupHeading
-              >
+              <Command.GroupHeading class="px-2 pt-3 pb-1.5 text-meta font-medium text-text-muted">
+                {group.label}
+              </Command.GroupHeading>
               <Command.GroupItems>
                 {#each group.items as item (item.href)}
                   <Command.Item
@@ -245,8 +247,9 @@ async function select(href: string) {
                       class="shrink-0"
                     />
                     <span class="min-w-0 flex-1 truncate">{item.label}</span>
-                    {#if item.detail}<span class="max-w-2/5 truncate text-meta text-text-muted">{item.detail}</span
-                      >{/if}
+                    {#if item.detail}<span class="max-w-2/5 truncate text-meta text-text-muted">
+                        {item.detail}
+                      </span>{/if}
                     <ArrowRight
                       size={14}
                       class="shrink-0 opacity-0 group-data-selected:opacity-100"

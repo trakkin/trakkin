@@ -1,12 +1,12 @@
-import type { ConnectionDiscovery } from "$/lib/api/connections";
+import type { Page, Route } from "@playwright/test";
+import type { ConnectionDiscovery } from "#/lib/api/connections.ts";
 import type {
   ConnectionResponse,
   InstanceSettings,
   MappingSourceResponse as MappingSource,
   ProviderResponse,
   Scan,
-} from "$/lib/api/generated/client";
-import type { Page, Route } from "@playwright/test";
+} from "#/lib/api/generated/client.ts";
 
 const providerSourceId = "88888888-8888-4888-8888-888888888888";
 

@@ -1,8 +1,8 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import type { Credentials } from "$/lib/api/generated/client";
 import { Button, Field, Notice, TextInput } from "@trakkin/svelte";
 import { onMount } from "svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import type { Credentials } from "#/lib/api/generated/client.ts";
 
 type Props = {
   label: string;
@@ -125,12 +125,16 @@ async function submit(event: SubmitEvent) {
     <Button
       variant="ghost"
       onclick={onback}
-      disabled={busy}>{backLabel}</Button
+      disabled={busy}
     >
+      {backLabel}
+    </Button>
     <Button
       variant="primary"
       type="submit"
-      loading={busy}>{label}</Button
+      loading={busy}
     >
+      {label}
+    </Button>
   </div>
 </form>

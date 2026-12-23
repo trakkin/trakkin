@@ -1,7 +1,7 @@
-import type { RunDetail } from "$/lib/api/generated/client";
-import { destination, policy } from "$tests/e2e/synchronization/fixtures";
-import { connection, fallback, json, mockApi, runId, source, sourceId } from "$tests/support/api";
-import { expect, test } from "$tests/support/app";
+import type { RunDetail } from "#/lib/api/generated/client.ts";
+import { destination, policy } from "#tests/e2e/synchronization/fixtures.ts";
+import { connection, fallback, json, mockApi, runId, source, sourceId } from "#tests/support/api.ts";
+import { expect, test } from "#tests/support/app.ts";
 
 test("refreshing synchronization reloads policies and runs", async ({ page }) => {
   let policies = 0;

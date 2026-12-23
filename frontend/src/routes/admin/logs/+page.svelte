@@ -1,10 +1,4 @@
 <script lang="ts">
-import { getErrorMessage } from "$/lib/api/client";
-import { downloadLogs, listLogs, type LogEntryResponse as LogEntry } from "$/lib/api/generated/client";
-import { latestRequest } from "$/lib/api/latest-request";
-import { streamLogs } from "$/lib/api/logs";
-import { inlineFields, levelClass, logJson, logTimestamp, messageFor, searchableText } from "$/lib/presentation/logs";
-import AdminFrame from "$/routes/admin/AdminFrame.svelte";
 import { page } from "$app/state";
 import { ArrowDownToLine, Download, ScrollText } from "@lucide/svelte";
 import {
@@ -21,6 +15,19 @@ import {
   UnavailableState,
 } from "@trakkin/svelte";
 import { onDestroy, onMount, tick } from "svelte";
+import { getErrorMessage } from "#/lib/api/client.ts";
+import { downloadLogs, listLogs, type LogEntryResponse as LogEntry } from "#/lib/api/generated/client.ts";
+import { latestRequest } from "#/lib/api/latest-request.ts";
+import { streamLogs } from "#/lib/api/logs.ts";
+import {
+  inlineFields,
+  levelClass,
+  logJson,
+  logTimestamp,
+  messageFor,
+  searchableText,
+} from "#/lib/presentation/logs.ts";
+import AdminFrame from "#/routes/admin/AdminFrame.svelte";
 
 const levelItems = [
   { label: "All levels", value: "ALL" },
@@ -332,8 +339,8 @@ const streamTones = { live: "success", paused: "neutral", connecting: "info", re
             bind:this={logViewport}
           >
             {#each filteredEntries as entry, index (entryKey(entry, index))}
-              {@const message = messageFor(entry)}
-              {@const stamp = logTimestamp(entry.timestamp)}
+              {const message = $derived(messageFor(entry))}
+              {const stamp = $derived(logTimestamp(entry.timestamp))}
               <article
                 aria-label={`${entry.level} log: ${message}`}
                 class="interactive-row flex h-8 w-max min-w-full items-center gap-2 whitespace-nowrap border-b border-border-subtle px-2.5 font-mono text-meta last:border-b-0 @xl:gap-3 @xl:px-4"
@@ -342,10 +349,11 @@ const streamTones = { live: "success", paused: "neutral", connecting: "info", re
                   class="shrink-0 text-text-muted"
                   datetime={entry.timestamp}
                   title={entry.timestamp}
-                  ><span class="hidden @xl:inline">{stamp.date}</span>{stamp.time}<span class="hidden @lg:inline"
-                    >{stamp.precision}</span
-                  ></time
                 >
+                  <span class="hidden @xl:inline">{stamp.date}</span>{stamp.time}<span class="hidden @lg:inline">
+                    {stamp.precision}
+                  </span>
+                </time>
                 <span class="w-10 shrink-0 font-[650] {levelClass(entry.level)}">
                   {entry.level}
                 </span>
@@ -379,8 +387,9 @@ const streamTones = { live: "success", paused: "neutral", connecting: "info", re
               status
               tone={streamTones[liveStatus]}
               title={lastUpdatedAt ? `Last update: ${lastUpdatedAt.toLocaleTimeString()}` : undefined}
-              >{streamLabels[liveStatus]}</Chip
             >
+              {streamLabels[liveStatus]}
+            </Chip>
             {#if showLatest && logViewport}<IconButton
                 label="Jump to latest logs"
                 size="xs"

@@ -1,8 +1,8 @@
-import type { Finding, FindingItem, Policy, Run } from "$/lib/api/generated/client";
-import { utf8Hex } from "$/lib/api/scalars";
-import { connection, fallback, json, mockApi, runId, source, sourceId, timestamp } from "$tests/support/api";
-import { expect, expectNoHorizontalOverflow, test } from "$tests/support/app";
-import { catalogEntry, catalogPage } from "$tests/support/catalog";
+import type { Finding, FindingItem, Policy, Run } from "#/lib/api/generated/client.ts";
+import { utf8Hex } from "#/lib/api/scalars.ts";
+import { connection, fallback, json, mockApi, runId, source, sourceId, timestamp } from "#tests/support/api.ts";
+import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
+import { catalogEntry, catalogPage } from "#tests/support/catalog.ts";
 
 const destination = "22222222-3333-4444-5555-666666666666";
 const policy: Policy = {
@@ -129,7 +129,7 @@ test("loads grouped findings on demand and saves an explicit item mapping", asyn
   const mapping = latest.getByRole("region", { name: "Create item mapping" });
   expect(searches).toBe(0);
   await mapping.getByRole("button", { name: "Search", exact: true }).click();
-  await mapping.getByRole("button", { name: "Matching destination item" }).click();
+  await mapping.getByRole("combobox", { name: "Matching destination item" }).click();
   await expect(page.getByRole("option", { name: /First light collection/ })).toBeVisible();
   await page.getByRole("option", { name: /First light in destination/ }).click();
   expect(saved).toBe(0);
@@ -187,7 +187,7 @@ test("run history pages and cancels requests for an abandoned filter", async ({ 
   await expect(history.getByRole("button", { name: /Library merge/ })).toContainText("2,051 findings");
   await history.getByRole("button", { name: "Load older runs" }).click();
   await expect(history.getByRole("button", { name: /Older run/ })).toBeVisible();
-  const statusFilter = history.getByRole("button", { name: "Filter runs by status" });
+  const statusFilter = history.getByRole("combobox", { name: "Filter runs by status" });
   try {
     await statusFilter.click();
     const pending = page.waitForRequest((request) => pendingFilter(request.url()));

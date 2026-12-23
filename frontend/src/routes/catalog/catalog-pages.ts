@@ -1,5 +1,5 @@
-import type { CatalogPage } from "$/lib/api/catalog";
-import { maxCatalogLimit } from "$/routes/catalog/page-layout";
+import type { CatalogPage } from "#/lib/api/catalog.ts";
+import { maxCatalogLimit } from "#/routes/catalog/page-layout.ts";
 
 export type CatalogWindow = CatalogPage & { start: number; limit: number };
 type FetchPage = (limit: number, cursor?: string) => Promise<CatalogPage>;

@@ -1,6 +1,6 @@
 <script lang="ts">
-import type { providerReleaseWorkflow } from "$/routes/integrations/providers/provider-release-workflow.svelte";
 import { Checkbox, Field, Select, Switch, TextInput } from "@trakkin/svelte";
+import type { providerReleaseWorkflow } from "#/routes/integrations/providers/provider-release-workflow.svelte.ts";
 
 type Props = {
   release: ReturnType<typeof providerReleaseWorkflow>;
