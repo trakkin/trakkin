@@ -14,10 +14,11 @@ use trakkin::{
     },
     error::{ApplicationError, ApplicationErrorCode},
     models::providers::{
-        ChangeProviderUpdatePolicy, InspectProviderRelease, InstallProvider, ProviderApiFuture,
-        ProviderRegistryApi, ProviderReleaseInspectionSnapshot, ProviderSnapshot,
-        ProviderSourceSnapshot, RefreshProviderSource, RemoveProvider, RemoveProviderSource,
-        SharedProviderRegistry, TrustProviderSource, UpdateProvider,
+        ChangeProviderRelease, ChangeProviderUpdatePolicy, InspectProviderRelease, InstallProvider,
+        ProviderApiFuture, ProviderInstallationSnapshot, ProviderRegistryApi,
+        ProviderReleaseInspectionSnapshot, ProviderSnapshot, ProviderSourceSnapshot,
+        RefreshProviderSource, RemoveProvider, RemoveProviderSource, SharedProviderRegistry,
+        TrustProviderSource,
     },
     services::{
         assets::{AssetFuture, BinaryAssetInteraction, ReadItemArtwork},
@@ -51,14 +52,7 @@ impl ProviderRegistryApi for StaticProviderRegistry {
     fn provider_history(
         &self,
         _provider_id: String,
-    ) -> ProviderApiFuture<'_, trakkin::models::providers::ProviderHistorySnapshot> {
-        unsupported_provider_operation()
-    }
-
-    fn rollback_provider(
-        &self,
-        _command: trakkin::models::providers::RollbackProvider,
-    ) -> ProviderApiFuture<'_, ProviderSnapshot> {
+    ) -> ProviderApiFuture<'_, Vec<ProviderInstallationSnapshot>> {
         unsupported_provider_operation()
     }
 
@@ -120,7 +114,10 @@ impl ProviderRegistryApi for StaticProviderRegistry {
         unsupported_provider_operation()
     }
 
-    fn update_provider(&self, _command: UpdateProvider) -> ProviderApiFuture<'_, ProviderSnapshot> {
+    fn change_provider_release(
+        &self,
+        _command: ChangeProviderRelease,
+    ) -> ProviderApiFuture<'_, ProviderSnapshot> {
         unsupported_provider_operation()
     }
 

@@ -18,8 +18,7 @@ pub struct PostgresProviderAccessRepository {
 struct DirectoryArtworkTargetRow {
     connection_id: Uuid,
     provider: String,
-    #[sqlx(flatten)]
-    deployment: crate::models::providers::ProviderDeployment,
+    artifact: Uuid,
     execution_revision: i64,
     capability_revision: i64,
     account_id: Uuid,
@@ -34,8 +33,7 @@ struct DirectoryArtworkTargetRow {
 struct AssetTargetRow {
     connection_id: Uuid,
     provider: String,
-    #[sqlx(flatten)]
-    deployment: crate::models::providers::ProviderDeployment,
+    artifact: Uuid,
     execution_revision: i64,
     capability_revision: i64,
     account_id: Uuid,
@@ -72,7 +70,7 @@ impl PostgresProviderAccessRepository {
             "SELECT
     source.connection_id,
     connection.provider_id AS provider,
-    deployment.artifact_id, deployment.generation,
+    provider.artifact_id AS artifact,
     connection.execution_revision,
     source.capability_revision,
     source.account_id,
@@ -84,8 +82,8 @@ impl PostgresProviderAccessRepository {
 FROM sources AS source
 INNER JOIN connections AS connection ON connection.id = source.connection_id
 INNER JOIN
-    provider_deployments AS deployment
-    ON deployment.provider_id = connection.provider_id
+    providers AS provider
+    ON provider.provider_id = connection.provider_id
 WHERE
     source.id = $1
     AND source.availability <> 'removed'
@@ -113,7 +111,7 @@ WHERE
         Ok(BinaryAssetTarget {
             connection_id: row.connection_id,
             provider: row.provider,
-            deployment: row.deployment,
+            artifact: row.artifact,
             execution_revision: row.execution_revision,
             capability_revision: row.capability_revision,
             account_id: row.account_id,
@@ -143,7 +141,7 @@ WHERE
             "SELECT
     source.connection_id,
     connection.provider_id AS provider,
-    deployment.artifact_id, deployment.generation,
+    provider.artifact_id AS artifact,
     connection.execution_revision,
     source.capability_revision,
     source.account_id,
@@ -167,8 +165,8 @@ WHERE
 FROM sources AS source
 INNER JOIN connections AS connection ON connection.id = source.connection_id
 INNER JOIN
-    provider_deployments AS deployment
-    ON deployment.provider_id = connection.provider_id
+    providers AS provider
+    ON provider.provider_id = connection.provider_id
 WHERE
     source.id = $1
     AND source.included AND source.availability <> 'removed'
@@ -193,7 +191,7 @@ WHERE
         Ok(BinaryAssetTarget {
             connection_id: row.connection_id,
             provider: row.provider,
-            deployment: row.deployment,
+            artifact: row.artifact,
             execution_revision: row.execution_revision,
             capability_revision: row.capability_revision,
             account_id: row.account_id,

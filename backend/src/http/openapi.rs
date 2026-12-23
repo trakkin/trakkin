@@ -26,11 +26,12 @@ use crate::{
                 SetMappingSourceEnabledRequest,
             },
             providers::{
-                AvailableProviderSnapshot, ChangeProviderUpdatePolicyRequest,
-                InstallProviderRequest, ProviderMaintainerSnapshot, ProviderPublisher,
-                ProviderReleaseCompatibility, ProviderReleaseInspectionResponse, ProviderResponse,
-                ProviderSourceChecks, ProviderSourceResponse, ProviderUpdatePolicy,
-                ProviderUpdateResponse, TrustProviderSourceRequest, UpdateProviderRequest,
+                AvailableProviderSnapshot, ChangeProviderReleaseRequest,
+                ChangeProviderUpdatePolicyRequest, InstallProviderRequest,
+                ProviderMaintainerSnapshot, ProviderPublisher, ProviderReleaseCompatibility,
+                ProviderReleaseInspectionResponse, ProviderResponse, ProviderSourceChecks,
+                ProviderSourceResponse, ProviderUpdatePolicy, ProviderUpdateResponse,
+                TrustProviderSourceRequest,
             },
             sources::{BinaryAssetReferenceResponse, TermResponse},
             value::ScalarValueDto,
@@ -133,9 +134,8 @@ use crate::{
         providers::inspect_provider_release,
         providers::list_providers,
         providers::provider_history,
-        providers::rollback_provider,
         providers::install_provider,
-        providers::update_provider,
+        providers::change_provider_release,
         providers::change_provider_update_policy,
         providers::remove_provider,
         sources::get_catalog,
@@ -232,7 +232,7 @@ use crate::{
         ProviderSourceChecks,
         ProviderPublisher,
         InstallProviderRequest,
-        UpdateProviderRequest,
+        ChangeProviderReleaseRequest,
         ChangeProviderUpdatePolicyRequest,
         ProviderUpdatePolicy,
         AvailableProviderSnapshot,
@@ -413,10 +413,6 @@ mod tests {
         assert_eq!(
             schemas["AdapterSecretRequest"]["properties"]["value"]["$ref"],
             "#/components/schemas/HexBytes"
-        );
-        assert_eq!(
-            schemas["ProviderHistoryResponse"]["properties"]["generation"]["$ref"],
-            "#/components/schemas/Signed64"
         );
         assert_eq!(schemas["Key"]["properties"]["value"]["type"], "string");
         assert_eq!(schemas["BinaryAssetBody"]["format"], "binary");

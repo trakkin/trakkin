@@ -375,9 +375,9 @@ WHERE id = $1
         }
         if !dispatch.attempts.is_empty() {
             sqlx::query(
-                "SELECT checkpoint_catalog(s.id, d.artifact_id, NULL, $2)
+                "SELECT checkpoint_catalog(s.id, p.artifact_id, NULL, $2)
 FROM sources s JOIN connections c ON c.id = s.connection_id
-JOIN provider_deployments d ON d.provider_id = c.provider_id
+JOIN providers p ON p.provider_id = c.provider_id
 WHERE s.id = $1",
             )
             .bind(delivery.source_id)

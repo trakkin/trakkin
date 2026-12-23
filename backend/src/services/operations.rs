@@ -29,8 +29,6 @@ pub struct Operations {
 pub struct LibraryOperations {
     pub source_id: Uuid,
     pub name: String,
-    #[doc = "The active deployment number for the provider."]
-    pub provider_generation: Option<i64>,
     #[doc = "The provider source still needs verification after a restore."]
     pub quarantined: bool,
     #[doc = "Trakkin needs a fresh observation of this library after a restore."]
@@ -73,8 +71,7 @@ impl OperationsService {
 SELECT
     s.id AS source_id,
     s.display_name AS name,
-    d.generation AS provider_generation,
-    coalesce(p.restore_quarantined, FALSE) AS quarantined,
+    coalesce(origin.restore_quarantined, FALSE) AS quarantined,
     u.restore_pending,
     (extract(EPOCH FROM scan.finished_at) * 1000)::bigint AS last_complete_at,
     (extract(EPOCH FROM h.completed_through) * 1000)::bigint AS history_through,
@@ -93,15 +90,14 @@ SELECT
 FROM sources s
 JOIN connections c ON s.connection_id = c.id
 JOIN catalog_source_updates u ON u.source_id = s.id
-LEFT JOIN provider_deployments d ON d.provider_id = c.provider_id
-LEFT JOIN provider_installations i ON i.artifact_id = d.artifact_id
-LEFT JOIN provider_sources p ON p.id = i.source_id
+LEFT JOIN providers p ON p.provider_id = c.provider_id
+LEFT JOIN provider_sources origin ON origin.id = p.source_id
 LEFT JOIN
     catalog_event_cursors h
     ON
         h.source_id = s.id
         AND h.connection_revision = c.execution_revision
-        AND h.deployment_generation = d.generation
+        AND h.artifact_id = p.artifact_id
 LEFT JOIN LATERAL (
     SELECT finished_at FROM catalog_scans
     WHERE source_id = s.id AND status = 'complete'

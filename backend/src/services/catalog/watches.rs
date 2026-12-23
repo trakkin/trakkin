@@ -102,7 +102,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn permanent_streams_rotate_and_deployment_changes_clear_unsupported() {
+    fn permanent_streams_rotate_and_release_changes_clear_unsupported() {
         let mut policy = Admission::default();
         let mut sources = (1..=417)
             .map(|id| WatchKey {
@@ -128,7 +128,7 @@ mod tests {
             served.extend(selected);
         }
         assert_eq!(served.len(), sources.len());
-        sources[0].generation += 1;
+        sources[0].artifact = Uuid::from_u128(1);
         assert!((0..30).any(|_| policy.select(sources.clone()).contains(&sources[0])));
     }
 }

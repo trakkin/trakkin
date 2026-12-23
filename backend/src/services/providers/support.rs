@@ -47,33 +47,6 @@ pub(super) fn validate_index_digest(value: &str) -> Result<(), ApplicationError>
     ))
 }
 
-pub(super) fn validate_update_selection(
-    current_version: &Version,
-    current_index_digest: &str,
-    requested_version: &Version,
-    requested_index_digest: &str,
-) -> Result<(), ApplicationError> {
-    if requested_version < current_version {
-        return Err(ApplicationError::field(
-            ApplicationErrorCode::InvalidField,
-            "provider update request is invalid",
-            "version",
-            "provider_version_not_newer",
-            "provider update version must not be older than the installed version",
-        ));
-    }
-    if requested_version == current_version && requested_index_digest == current_index_digest {
-        return Err(ApplicationError::field(
-            ApplicationErrorCode::ProviderConflict,
-            "provider release is already installed",
-            "indexDigest",
-            "provider_digest_already_installed",
-            "select a release with a different index digest",
-        ));
-    }
-    Ok(())
-}
-
 pub(super) fn inspection_snapshot(
     inspection: InspectedProviderArtifact,
     platform: String,

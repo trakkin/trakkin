@@ -42,13 +42,17 @@ fn workflow(issuer: &str, identity: &str) -> ProviderPublisher {
     }
 }
 
-fn public_key(signer: &KeyPair) -> ProviderPublisher {
+pub(in crate::services::providers) fn public_key(signer: &KeyPair) -> ProviderPublisher {
     ProviderPublisher::PublicKey {
         pem: signer.public_key_der().unwrap().to_pem(),
     }
 }
 
-fn signed_bundle(signer: &KeyPair, repository: &str, digest: &str) -> Vec<u8> {
+pub(in crate::services::providers) fn signed_bundle(
+    signer: &KeyPair,
+    repository: &str,
+    digest: &str,
+) -> Vec<u8> {
     let media = "application/vnd.in-toto+json";
     let payload = serde_json::to_vec(&serde_json::json!({
         "_type": "https://in-toto.io/Statement/v1",
@@ -132,11 +136,7 @@ fn signed_index_requires_exact_subject_and_authorized_key() {
     let digest = format!("sha256:{}", "a".repeat(64));
     let bundle = signed_bundle(&key, REPOSITORY, &digest);
     let signer = Signer::parse(&public_key(&key)).unwrap();
-    let proof = signer.verify(REPOSITORY, &digest, &bundle).unwrap();
-    assert_eq!(
-        proof.bundle_digest,
-        format!("sha256:{}", hex::encode(Sha256::digest(&bundle)))
-    );
+    assert!(signer.verify(REPOSITORY, &digest, &bundle).is_some());
     assert!(
         signer
             .verify("registry.example.org/other", &digest, &bundle)
@@ -184,12 +184,12 @@ async fn one_publisher_covers_every_provider_in_its_source_only() {
     );
     for (name, digest) in [("org.example.books", &books), ("org.example.music", &music)] {
         let provider = format!("{id}/{name}");
-        let proof = registry
+        let publisher = registry
             .verify_publisher(&source, &provider, digest)
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(proof.publisher, expected);
+        assert_eq!(publisher, expected);
         let foreign = format!("{}/{name}", default.id);
         assert!(
             registry

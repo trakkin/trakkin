@@ -132,30 +132,9 @@ async fn restored_oci_sources_require_successful_explicit_refresh_before_activat
     assert!(!management.refresh_due_source(due).await.unwrap());
     assert_eq!(releases.calls.load(Ordering::SeqCst), 0);
 
-    let metadata = fixtures::metadata(&registry.platform);
-    let digest = format!("sha256:{}", "a".repeat(64));
-    let prepared = PreparedArtifact {
-        artifact_id: Uuid::new_v4(),
-        artifact: PulledProviderArtifact {
-            metadata: serde_json::from_value(metadata.clone()).unwrap(),
-            metadata_value: metadata,
-            binary: b"fixture".to_vec(),
-            index_digest: digest.clone(),
-            manifest_digest: digest.clone(),
-            metadata_digest: digest.clone(),
-            binary_digest: digest,
-        },
-    };
-    let provider_id = format!("{source_id}/dev.trakkin.fixture");
     let mut transaction = pool.begin().await.unwrap();
     let blocked = registry
-        .authorize_activation(
-            &mut transaction,
-            source_id,
-            &provider_id,
-            "0.0.0",
-            &prepared,
-        )
+        .authorize_source(&mut transaction, source_id)
         .await
         .unwrap_err();
     assert_eq!(blocked.code, ApplicationErrorCode::ProviderConflict);
@@ -199,13 +178,7 @@ async fn restored_oci_sources_require_successful_explicit_refresh_before_activat
     );
     let mut transaction = pool.begin().await.unwrap();
     registry
-        .authorize_activation(
-            &mut transaction,
-            source_id,
-            &provider_id,
-            "0.0.0",
-            &prepared,
-        )
+        .authorize_source(&mut transaction, source_id)
         .await
         .unwrap();
     transaction.rollback().await.unwrap();

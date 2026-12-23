@@ -3,25 +3,30 @@ use std::os::unix::fs::PermissionsExt;
 
 use super::*;
 
+#[derive(FromRow)]
+struct PreviousArtifactRow {
+    artifact_id: Uuid,
+    platform: String,
+    index_digest: String,
+    binary_digest: String,
+    metadata: Value,
+    publisher: Option<String>,
+}
+
 impl PostgresProviderRegistry {
-    pub(super) async fn prepare_artifact(
+    pub(super) async fn pull_artifact(
         &self,
         source: &ProviderSourceSnapshot,
         provider_id: &str,
         version: &Version,
         index_digest: &str,
-        artifact_id: Uuid,
-    ) -> Result<PreparedArtifact, ApplicationError> {
+    ) -> Result<PulledProviderArtifact, ApplicationError> {
         ProviderIdentity::parse_for_source(provider_id, source.id).map_err(|_| {
             ApplicationError::new(
                 ApplicationErrorCode::ProviderConflict,
                 "provider identity does not match the approved source",
             )
         })?;
-        let staging_root = self.persistent_root.join("staging");
-        ensure_plain_directory(&staging_root)
-            .await
-            .map_err(internal_error)?;
         let artifact = self
             .artifact_source
             .pull_pinned(source, provider_id, version, index_digest, &self.platform)
@@ -38,166 +43,71 @@ impl PostgresProviderRegistry {
         self.validate_artifact_metadata(
             provider_id,
             &version.to_string(),
-            &self.platform,
             artifact.metadata_value.clone(),
         )
         .map_err(internal_error)?;
-        self.stage_artifact(artifact_id, &artifact.binary).await?;
-        Ok(PreparedArtifact {
-            artifact_id,
-            artifact,
-        })
+        Ok(artifact)
     }
 
-    pub(super) async fn admit_cache_artifact(
+    /// Stages the previous release from disk, so going back to it works without its registry.
+    pub(super) async fn prepare_previous(
         &self,
-        incoming_bytes: u64,
-    ) -> Result<(), ApplicationError> {
-        let exhausted = || {
-            ApplicationError::new(
-                ApplicationErrorCode::ProviderConflict,
-                "provider cache capacity is exhausted; retained installations remain pinned",
-            )
-        };
-        let mut bytes = incoming_bytes;
-        let mut artifacts = 1_u64;
-        if bytes > self.cache_maximum_bytes {
-            return Err(exhausted());
-        }
-        for name in ["artifacts", "staging"] {
-            let root = self.persistent_root.join(name);
-            ensure_plain_directory(&root)
-                .await
-                .map_err(internal_error)?;
-            let mut entries = tokio::fs::read_dir(root).await.map_err(internal_error)?;
-            while let Some(entry) = entries.next_entry().await.map_err(internal_error)? {
-                if !entry.file_type().await.map_err(internal_error)?.is_dir() {
-                    return Err(ApplicationError::new(
-                        ApplicationErrorCode::InvalidProviderData,
-                        "provider cache contains an invalid artifact directory",
-                    ));
-                }
-                artifacts += 1;
-                if artifacts > u64::from(self.cache_maximum_artifacts) {
-                    return Err(exhausted());
-                }
-                let metadata = tokio::fs::symlink_metadata(entry.path().join(PROVIDER_EXECUTABLE))
-                    .await
-                    .map_err(internal_error)?;
-                if !metadata.is_file() {
-                    return Err(ApplicationError::new(
-                        ApplicationErrorCode::InvalidProviderData,
-                        "provider cache contains an invalid executable",
-                    ));
-                }
-                bytes = bytes.checked_add(metadata.len()).ok_or_else(exhausted)?;
-                if bytes > self.cache_maximum_bytes {
-                    return Err(exhausted());
-                }
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) async fn prepare_retained(
-        &self,
-        provider_id: &str,
-        active_id: Uuid,
-        retained_id: Uuid,
-        new_id: Uuid,
-    ) -> Result<PreparedArtifact, ApplicationError> {
-        if new_id.is_nil() || new_id == active_id || new_id == retained_id {
-            return Err(ApplicationError::new(
-                ApplicationErrorCode::ProviderConflict,
-                "rollback requires a new installation identity",
-            ));
-        }
-        let retained = sqlx::query_as::<_, RetainedProviderArtifactRow>(
+        command: &ChangeProviderRelease,
+        previous_artifact_id: Option<Uuid>,
+    ) -> Result<Option<PreparedArtifact>, ApplicationError> {
+        let Some(previous) = sqlx::query_as::<_, PreviousArtifactRow>(
             "SELECT
-    installation.artifact_id,
-    installation.version,
-    verified.platform,
-    verified.index_digest,
-    verified.manifest_digest,
-    verified.metadata_digest,
-    verified.binary_digest,
-    verified.metadata
-FROM provider_installations installation
-JOIN
-    provider_installation_authorizations verified
-    ON verified.artifact_id = installation.artifact_id
-WHERE
-    installation.artifact_id = $1
-    AND installation.provider_id = $2
-    AND verified.provider_id = installation.provider_id
-    AND installation.index_digest = verified.index_digest
-    AND installation.binary_digest = verified.binary_digest
-    AND installation.metadata = verified.metadata
+    artifact_id, platform, index_digest, binary_digest, metadata, publisher
+FROM provider_installations
+WHERE artifact_id = $1 AND version = $2 AND index_digest = $3
 ",
         )
-        .bind(retained_id)
-        .bind(provider_id)
+        .bind(previous_artifact_id)
+        .bind(&command.version)
+        .bind(&command.index_digest)
         .fetch_optional(&self.pool)
         .await
         .map_err(internal_error)?
-        .ok_or_else(|| {
-            ApplicationError::new(
-                ApplicationErrorCode::ProviderConflict,
-                "verified retained provider installation is unavailable",
+        else {
+            return Ok(None);
+        };
+        if self
+            .validate_artifact_metadata(
+                &command.provider_id,
+                &command.version,
+                previous.metadata.clone(),
             )
-        })?;
-        self.validate_artifact_metadata(
-            provider_id,
-            &retained.version,
-            &retained.platform,
-            retained.metadata.clone(),
+            .is_err()
+            || !self
+                .artifact_usable(
+                    previous.artifact_id,
+                    &previous.platform,
+                    &previous.binary_digest,
+                )
+                .await
+                .map_err(internal_error)?
+        {
+            return Ok(None);
+        }
+        let binary = tokio::fs::read(
+            self.artifact_directory(previous.artifact_id)
+                .join(PROVIDER_EXECUTABLE),
         )
-        .map_err(|_| {
-            ApplicationError::new(
-                ApplicationErrorCode::InvalidProviderData,
-                "retained provider metadata is incompatible",
-            )
-        })?;
-        let directory = self.artifact_directory(retained.artifact_id);
-        if !artifact_matches(&directory, &retained.binary_digest)
-            .await
-            .map_err(internal_error)?
-        {
-            return Err(ApplicationError::new(
-                ApplicationErrorCode::InvalidProviderData,
-                "exact retained provider bytes are missing or invalid",
-            ));
-        }
-        let mut binary = Vec::new();
-        tokio::fs::File::open(directory.join(PROVIDER_EXECUTABLE))
-            .await
-            .map_err(internal_error)?
-            .take(MAXIMUM_BINARY_BYTES as u64 + 1)
-            .read_to_end(&mut binary)
-            .await
-            .map_err(internal_error)?;
-        if binary.len() > MAXIMUM_BINARY_BYTES
-            || format!("sha256:{}", hex::encode(Sha256::digest(&binary))) != retained.binary_digest
-        {
-            return Err(ApplicationError::new(
-                ApplicationErrorCode::InvalidProviderData,
-                "retained provider bytes changed during preparation",
-            ));
-        }
-        self.stage_artifact(new_id, &binary).await?;
-        Ok(PreparedArtifact {
-            artifact_id: new_id,
+        .await
+        .map_err(internal_error)?;
+        self.stage_artifact(command.artifact_id, &binary).await?;
+        Ok(Some(PreparedArtifact {
+            artifact_id: command.artifact_id,
             artifact: PulledProviderArtifact {
-                metadata: serde_json::from_value(retained.metadata.clone())
+                metadata: serde_json::from_value(previous.metadata.clone())
                     .map_err(internal_error)?,
-                metadata_value: retained.metadata,
+                metadata_value: previous.metadata,
                 binary,
-                index_digest: retained.index_digest,
-                manifest_digest: retained.manifest_digest,
-                metadata_digest: retained.metadata_digest,
-                binary_digest: retained.binary_digest,
+                index_digest: previous.index_digest,
+                binary_digest: previous.binary_digest,
             },
-        })
+            publisher: previous.publisher,
+        }))
     }
 
     pub(super) async fn stage_artifact(
@@ -210,9 +120,11 @@ WHERE
             .join("staging")
             .join(artifact_id.to_string());
         let artifact = self.artifact_directory(artifact_id);
-        ensure_plain_directory(&self.persistent_root.join("artifacts"))
-            .await
-            .map_err(internal_error)?;
+        for name in ["staging", "artifacts"] {
+            ensure_plain_directory(&self.persistent_root.join(name))
+                .await
+                .map_err(internal_error)?;
+        }
         remove_path_if_present(&staging)
             .await
             .map_err(internal_error)?;
@@ -225,7 +137,6 @@ WHERE
                 "provider artifact ID already exists",
             ));
         }
-        self.admit_cache_artifact(binary.len() as u64).await?;
         tokio::fs::create_dir(&staging)
             .await
             .map_err(internal_error)?;
@@ -246,6 +157,27 @@ WHERE
             .await
             .map_err(internal_error)?;
         Ok(())
+    }
+
+    pub(super) async fn artifact_usable(
+        &self,
+        artifact_id: Uuid,
+        platform: &str,
+        binary_digest: &str,
+    ) -> Result<bool, std::io::Error> {
+        Ok(platform == self.platform
+            && artifact_matches(&self.artifact_directory(artifact_id), binary_digest).await?)
+    }
+
+    pub(super) async fn remove_artifact(&self, artifact_id: Uuid) {
+        for path in [
+            self.artifact_directory(artifact_id),
+            self.runtime_root.join(artifact_id.to_string()),
+        ] {
+            if let Err(error) = remove_path_if_present(&path).await {
+                tracing::warn!(%artifact_id, kind = ?error.kind(), "unable to remove provider files");
+            }
+        }
     }
 }
 

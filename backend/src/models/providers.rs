@@ -26,12 +26,6 @@ pub struct ProviderIdentityError;
 pub type ProviderFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, ProviderLaunchError>> + Send + 'a>>;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, sqlx::FromRow)]
-pub struct ProviderDeployment {
-    pub artifact_id: Uuid,
-    pub generation: i64,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProviderLaunchTarget {
     pub provider_id: String,
@@ -105,6 +99,13 @@ pub struct ProviderUpdateSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PreviousProviderRelease {
+    pub version: String,
+    pub index_digest: String,
+    pub compatible: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProviderSnapshot {
     pub publisher: Option<String>,
     pub provider_id: String,
@@ -117,9 +118,19 @@ pub struct ProviderSnapshot {
     pub binary_digest: String,
     pub update_policy: ProviderUpdatePolicy,
     pub available_update: Option<ProviderUpdateSnapshot>,
+    pub previous_release: Option<PreviousProviderRelease>,
     pub last_update_error: Option<String>,
     pub installed_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug, sqlx::FromRow)]
+pub struct ProviderInstallationSnapshot {
+    pub version: String,
+    pub index_digest: String,
+    pub publisher: Option<String>,
+    pub automatic: bool,
+    pub installed_at: OffsetDateTime,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -218,55 +229,12 @@ pub struct InstallProvider {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UpdateProvider {
+pub struct ChangeProviderRelease {
     pub provider_id: String,
     pub artifact_id: Uuid,
     pub version: String,
     pub index_digest: String,
-    pub updated_at: OffsetDateTime,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RollbackProvider {
-    pub provider_id: String,
-    pub retained_artifact_id: Uuid,
-    pub new_artifact_id: Uuid,
-    pub expected_generation: i64,
-    pub recovery_reason: Option<String>,
-    pub selected_at: OffsetDateTime,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RetainedProviderInstallationSnapshot {
-    pub artifact_id: Uuid,
-    pub version: String,
-    pub index_digest: String,
-    pub binary_digest: String,
-    pub platform: Option<String>,
-    pub active: bool,
-    pub verified: bool,
-    pub compatible: bool,
-}
-
-#[derive(Clone, Debug, Serialize, sqlx::FromRow)]
-#[serde(rename_all = "camelCase")]
-pub struct ProviderActivationSnapshot {
-    pub generation: i64,
-    pub previous_artifact_id: Option<Uuid>,
-    pub artifact_id: Uuid,
-    pub selection_kind: String,
-    pub reason: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProviderHistorySnapshot {
-    pub provider_id: String,
-    pub artifact_id: Uuid,
-    pub generation: i64,
-    pub installations: Vec<RetainedProviderInstallationSnapshot>,
-    pub activations: Vec<ProviderActivationSnapshot>,
+    pub changed_at: OffsetDateTime,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -285,12 +253,7 @@ pub trait ProviderRegistryApi: Send + Sync {
     fn provider_history(
         &self,
         provider_id: String,
-    ) -> ProviderApiFuture<'_, ProviderHistorySnapshot>;
-
-    fn rollback_provider(
-        &self,
-        command: RollbackProvider,
-    ) -> ProviderApiFuture<'_, ProviderSnapshot>;
+    ) -> ProviderApiFuture<'_, Vec<ProviderInstallationSnapshot>>;
 
     fn ensure_provider_installed(&self, provider_id: &str) -> ProviderApiFuture<'_, ()>;
 
@@ -328,7 +291,10 @@ pub trait ProviderRegistryApi: Send + Sync {
     fn install_provider(&self, command: InstallProvider)
     -> ProviderApiFuture<'_, ProviderSnapshot>;
 
-    fn update_provider(&self, command: UpdateProvider) -> ProviderApiFuture<'_, ProviderSnapshot>;
+    fn change_provider_release(
+        &self,
+        command: ChangeProviderRelease,
+    ) -> ProviderApiFuture<'_, ProviderSnapshot>;
 
     fn change_provider_update_policy(
         &self,

@@ -13,9 +13,9 @@ use super::{
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::providers::{
-        AvailableProviderSnapshot, ChangeProviderSourceChecks, ChangeProviderSourceTrust,
-        ProviderPublisher, ProviderSourceChecks, ProviderSourceSnapshot, ProviderUpdatePolicy,
-        RefreshProviderSource, RemoveProviderSource, TrustProviderSource, UpdateProvider,
+        AvailableProviderSnapshot, ChangeProviderRelease, ChangeProviderSourceChecks,
+        ChangeProviderSourceTrust, ProviderPublisher, ProviderSourceChecks, ProviderSourceSnapshot,
+        ProviderUpdatePolicy, RefreshProviderSource, RemoveProviderSource, TrustProviderSource,
     },
 };
 
@@ -37,6 +37,7 @@ pub(super) struct SourceRow {
 #[derive(FromRow)]
 struct DiscoveryRow {
     provider_id: String,
+    artifact_id: Uuid,
     version: String,
     index_digest: String,
     update_policy: ProviderUpdatePolicy,
@@ -321,7 +322,7 @@ RETURNING id
         &self,
         command: &RefreshProviderSource,
         recover_restore: bool,
-    ) -> Result<(ProviderSourceSnapshot, Vec<UpdateProvider>), ApplicationError> {
+    ) -> Result<(ProviderSourceSnapshot, Vec<ChangeProviderRelease>), ApplicationError> {
         let source = self.listed_source(command.source_id).await?;
         if source.restore_quarantined && (!recover_restore || source.revoked_at.is_some()) {
             return Err(provider_source_restore_required());
@@ -369,9 +370,14 @@ RETURNING
             return Ok((row.snapshot(), Vec::new()));
         }
         let providers = sqlx::query_as::<_, DiscoveryRow>(
-            "SELECT provider_id, version, index_digest, update_policy
-FROM providers
-WHERE source_id = $1
+            "SELECT
+    provider.provider_id, provider.artifact_id, provider.update_policy,
+    installation.version, installation.index_digest
+FROM providers provider
+JOIN
+    provider_installations installation
+    ON installation.artifact_id = provider.artifact_id
+WHERE provider.source_id = $1
 ",
         )
         .bind(command.source_id)
@@ -427,14 +433,14 @@ WHERE source_id = $1
         WHEN available_index_digest = $3 THEN last_update_error ELSE NULL
     END,
     available_version = $2, available_index_digest = $3
-WHERE provider_id = $1 AND index_digest = $5
+WHERE provider_id = $1 AND artifact_id = $5
 ",
             )
             .bind(&provider.provider_id)
             .bind(&version)
             .bind(&digest)
             .bind(command.checked_at)
-            .bind(&provider.index_digest)
+            .bind(provider.artifact_id)
             .execute(&mut *transaction)
             .await
             .map_err(internal_error)?;
@@ -442,12 +448,12 @@ WHERE provider_id = $1 AND index_digest = $5
                 && provider.update_policy == ProviderUpdatePolicy::Automatic
                 && let (Some(version), Some(index_digest)) = (version, digest)
             {
-                automatic.push(UpdateProvider {
+                automatic.push(ChangeProviderRelease {
                     provider_id: provider.provider_id,
                     artifact_id: crate::random_uuid()?,
                     version,
                     index_digest,
-                    updated_at: command.checked_at,
+                    changed_at: command.checked_at,
                 });
             }
         }

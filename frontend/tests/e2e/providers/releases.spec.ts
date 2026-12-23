@@ -7,7 +7,7 @@ import {
   exampleSourceId,
   providerId,
   inspectedIndexDigest,
-  currentHistory,
+  installation,
   communitySource,
   provider,
   inspection,
@@ -219,7 +219,7 @@ test("publisher verification failure cannot be overridden by digest review or pi
   await expect(install).toBeDisabled();
 });
 
-test("provider rows expose direct actions and load the current release and past versions only on expansion", async ({
+test("provider rows expose direct actions and load the current release and history only on expansion", async ({
   page,
 }) => {
   const installed = provider({ publisher: "Trusted signer" });
@@ -234,17 +234,10 @@ test("provider rows expose direct actions and load the current release and past 
     }
     if (path.endsWith("/history")) {
       reads.push("history");
-      return json(route, {
-        providerId,
-        artifactId: "current",
-        generation: "2",
-        activations: [],
-        installations: [
-          { ...installed, artifactId: "current", active: true, verified: true, compatible: true },
-          { ...installed, artifactId: "older", version: "0.9.0", active: false, verified: true, compatible: true },
-          { ...installed, artifactId: "unknown", version: "0.8.0", active: false, verified: false, compatible: true },
-        ],
-      });
+      return json(route, [
+        installation({ automatic: true }),
+        ...Array.from({ length: 5 }, (_, index) => installation({ version: `0.${9 - index}.0` })),
+      ]);
     }
     return fallback(route);
   });
@@ -265,11 +258,13 @@ test("provider rows expose direct actions and load the current release and past 
   await expect(current.getByText("Verified publisher: Trusted signer")).toBeVisible();
   await expect(current.getByText("Apache-2.0")).toBeVisible();
   await expect(current.getByRole("button", { name: "Replace provider" })).toHaveCount(0);
-  const versions = row.getByRole("region", { name: "Past versions" });
-  await expect(versions.getByRole("listitem")).toHaveCount(2);
-  await expect(versions.getByText("v1.0.0", { exact: true })).toHaveCount(0);
-  await expect(versions.getByText("Unverified")).toBeVisible();
-  await expect(versions.getByRole("button", { name: /Restore/ })).toHaveCount(1);
+  const versions = row.getByRole("region", { name: "Version history" });
+  await expect(versions.getByRole("listitem")).toHaveCount(5);
+  await expect(versions.getByRole("listitem").first()).toContainText("v1.0.0");
+  await expect(versions.getByRole("listitem").first()).toContainText("Automatic");
+  await versions.getByRole("button", { name: "Show older versions" }).click();
+  await expect(versions.getByRole("listitem").last()).toContainText("v0.5.0");
+  await expect(versions.getByRole("button", { name: /Switch back/ })).toHaveCount(0);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(reads.sort()).toEqual(["1.0.0", "history"]);
   await expectNoHorizontalOverflow(page);
@@ -281,130 +276,112 @@ test("provider rows expose direct actions and load the current release and past 
   await expect(versions).toHaveCount(0);
 });
 
-test("restoring a compatible version switches to manual updates and records an optional recovery reason", async ({
-  page,
-}) => {
-  const nativeId = `${communitySourceId}/dev.example.provider`;
-  const activeId = "11111111-1111-4111-8111-111111111111";
-  const retainedId = "22222222-2222-4222-8222-222222222222";
-  const incompatibleId = "33333333-3333-4333-8333-333333333333";
-  let installed = provider({ providerId: nativeId, name: "Example provider", version: "1.0.0" });
+test("switching back uses the saved copy and keeps a failure in the dialog", async ({ page }) => {
+  const saved = { version: "1.0.0", indexDigest: `sha256:${"b".repeat(64)}`, compatible: true };
+  let installed = provider({ version: "1.1.0", updatePolicy: "automatic", previousRelease: saved });
   let attempts = 0;
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/v1/provider-sources") return json(route, [communitySource]);
     if (path === "/api/v1/providers") return json(route, [installed]);
-    if (path === `/api/v1/providers/${encodeURIComponent(nativeId)}/history`)
-      return json(route, {
-        providerId: nativeId,
-        artifactId: activeId,
-        generation: "9007199254740993",
-        installations: [
-          {
-            artifactId: activeId,
-            version: "1.0.0",
-            indexDigest: inspectedIndexDigest,
-            binaryDigest: inspectedIndexDigest,
-            platform: "linux/amd64",
-            active: true,
-            verified: true,
-            compatible: true,
-          },
-          {
-            artifactId: retainedId,
-            version: "0.0.0",
-            indexDigest: digestFor("b"),
-            binaryDigest: digestFor("c"),
-            platform: "linux/amd64",
-            active: false,
-            verified: true,
-            compatible: true,
-          },
-          {
-            artifactId: incompatibleId,
-            version: "0.0.0",
-            indexDigest: digestFor("d"),
-            binaryDigest: digestFor("e"),
-            platform: "linux/arm64",
-            active: false,
-            verified: true,
-            compatible: false,
-          },
-        ],
-        activations: [
-          {
-            generation: "9007199254740993",
-            previousArtifactId: retainedId,
-            artifactId: activeId,
-            selectionKind: "activate",
-            reason: null,
-          },
-        ],
-      });
-    if (path === `/api/v1/providers/${encodeURIComponent(nativeId)}/rollback`) {
+    if (path.includes("/releases/")) return json(route, inspection({ version: path.split("/").at(-1)! }));
+    if (path.endsWith("/history")) return json(route, [installation()]);
+    if (path === `/api/v1/providers/${encodeURIComponent(providerId)}/release`) {
       attempts += 1;
-      const request = route.request().postDataJSON();
-      if (attempts === 1) {
-        expect(request).toEqual({
-          retainedArtifactId: retainedId,
-          expectedGeneration: "9007199254740993",
-          recoveryReason: null,
-        });
-        return json(
-          route,
-          {
-            code: "provider_conflict",
-            message: "Publisher source is quarantined; active deployment remains selected",
-            fieldProblems: [],
-          },
-          409,
-        );
-      }
-      expect(request).toEqual({
-        retainedArtifactId: retainedId,
-        expectedGeneration: "9007199254740993",
-        recoveryReason: "Verified retained native code for recovery",
-      });
-      installed = { ...installed, version: "0.0.0", updatePolicy: "manual" };
+      expect(route.request().method()).toBe("PUT");
+      expect(route.request().postDataJSON()).toEqual({ version: saved.version, indexDigest: saved.indexDigest });
+      if (attempts === 1)
+        return apiError(route, 409, "provider_conflict", "A sync is using this provider. Try again when it ends.");
+      installed = provider({ version: saved.version, indexDigest: saved.indexDigest });
       return json(route, installed);
     }
     return fallback(route);
   });
   await page.goto("/integrations/providers");
-  await page.getByRole("button", { name: "Releases for Example provider" }).click();
-  const past = page.getByRole("region", { name: "Past versions" });
-  await expect(past.getByRole("listitem").filter({ hasText: "linux/arm64" })).toContainText("Incompatible");
-  await expect(past.getByRole("button", { name: /Restore/ })).toHaveCount(1);
-  await page.getByText("Activation history", { exact: true }).click();
-  await expect(page.getByRole("list", { name: "Provider activation history" })).toContainText(
-    "Generation 9007199254740993",
-  );
-  await past.getByRole("button", { name: "Restore v0.0.0 (linux/amd64)" }).click();
-  const drawer = page.getByRole("alertdialog", { name: "Restore past version?" });
-  await expect(drawer).toContainText(digestFor("c"));
-  const submit = drawer.getByRole("button", { name: "Restore version" });
-  await expect(submit).toBeDisabled();
-  await expect(drawer).toContainText("switch to manual updates");
-  await drawer.getByRole("checkbox", { name: /won't undo changes to my accounts/ }).check();
+  await page.getByRole("button", { name: "Releases for Fixture provider" }).click();
+  await page.getByRole("button", { name: "Switch back to saved v1.0.0" }).click();
+  const dialog = page.getByRole("alertdialog", { name: "Switch back to saved v1.0.0?" });
+  await expect(dialog).toContainText("doesn't undo changes to your accounts");
+  const submit = dialog.getByRole("button", { name: "Switch version" });
   await submit.click();
-  await expect(drawer.getByRole("alert")).toHaveText(
-    "Publisher source is quarantined; active deployment remains selected",
-  );
-  await drawer.getByRole("checkbox", { name: "Record this restore as a recovery" }).check();
-  await expect(submit).toBeDisabled();
-  await drawer.getByLabel("Reason for recovery", { exact: true }).fill("Verified retained native code for recovery");
+  await expect(dialog.getByRole("alert")).toHaveText("A sync is using this provider. Try again when it ends.");
   await expectNoHorizontalOverflow(page);
   await submit.click();
-  await expect(drawer).not.toBeVisible();
+  await expect(dialog).not.toBeVisible();
   expect(attempts).toBe(2);
-  await expect(
-    page.getByRole("switch", { name: "Automatic updates for Example provider", exact: true }),
-  ).not.toBeChecked();
+  await expect(page.getByRole("switch", { name: "Automatic updates for Fixture provider" })).not.toBeChecked();
 });
 
-function digestFor(character: string) {
-  return `sha256:${character.repeat(64)}`;
-}
+test("any listed version can replace the installed one", async ({ page }) => {
+  let installed = provider({ version: "1.1.0" });
+  let request: unknown;
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/provider-sources") return json(route, [communitySource]);
+    if (path === "/api/v1/providers") return json(route, [installed]);
+    if (path.includes("/releases/")) {
+      const version = path.split("/").at(-1)!;
+      return json(
+        route,
+        inspection({ version, indexDigest: version === "1.1.0" ? installed.indexDigest : inspectedIndexDigest }),
+      );
+    }
+    if (path.endsWith("/history")) return json(route, [installation()]);
+    if (path === `/api/v1/providers/${encodeURIComponent(providerId)}/release`) {
+      request = route.request().postDataJSON();
+      installed = provider({ indexDigest: inspectedIndexDigest });
+      return json(route, installed);
+    }
+    return fallback(route);
+  });
+  await page.goto("/integrations/providers");
+  await page.getByRole("button", { name: "Releases for Fixture provider" }).click();
+  await page.getByRole("button", { name: "Choose another version" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: "Installed", exact: true })).toBeDisabled();
+  await expect(dialog.getByText("turns off automatic updates")).toHaveCount(0);
+  await dialog.getByLabel("Version", { exact: true }).click();
+  await page.getByRole("option", { name: "1.0.0" }).click();
+  await expect(dialog.getByText("turns off automatic updates")).toBeVisible();
+  await expect(dialog.getByRole("switch", { name: "Automatic verified updates" })).toHaveCount(0);
+  await expectNoHorizontalOverflow(page);
+  await dialog.getByRole("button", { name: "Switch to v1.0.0" }).click();
+  await expect(dialog).not.toBeVisible();
+  expect(request).toEqual({ version: "1.0.0", indexDigest: inspectedIndexDigest });
+});
+
+test("a pinned provider keeps its version and an incompatible saved copy can't be used", async ({ page }) => {
+  let updatePolicy: Provider["updatePolicy"] = "pinned";
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/provider-sources") return json(route, [communitySource]);
+    if (path === "/api/v1/providers")
+      return json(route, [
+        provider({
+          version: "1.1.0",
+          updatePolicy,
+          previousRelease: { version: "1.0.0", indexDigest: inspectedIndexDigest, compatible: false },
+        }),
+      ]);
+    if (path.includes("/releases/")) return json(route, inspection({ version: path.split("/").at(-1)! }));
+    if (path.endsWith("/history")) return json(route, [installation()]);
+    return fallback(route);
+  });
+  await page.goto("/integrations/providers");
+  const releases = page.getByRole("button", { name: "Releases for Fixture provider" });
+  const back = page.getByRole("button", { name: "Switch back to saved v1.0.0" });
+  const choose = page.getByRole("button", { name: "Choose another version" });
+  await releases.click();
+  await expect(back).toBeDisabled();
+  await expect(choose).toBeDisabled();
+  await expect(page.getByText("Unpin this release before changing its version.")).toBeVisible();
+  updatePolicy = "manual";
+  await page.reload();
+  await releases.click();
+  await expect(back).toBeDisabled();
+  await expect(back).toHaveAttribute("title", "This version of Trakkin can't run v1.0.0");
+  await expect(choose).toBeEnabled();
+});
 
 test("trusts a source and installs a provider before creating a connection", async ({ page }) => {
   const calendarId = `${exampleSourceId}/dev.example.calendar`;
@@ -555,7 +532,7 @@ test("notifies and applies a manual update without creating another installation
     if (url.pathname.includes("/releases/") && method === "GET") {
       return json(route, inspection({ version: "1.1.0" }));
     }
-    if (url.pathname === `/api/v1/providers/${encodeURIComponent(providerId)}/update` && method === "POST") {
+    if (url.pathname === `/api/v1/providers/${encodeURIComponent(providerId)}/release` && method === "PUT") {
       updateRequest = route.request().postDataJSON();
       await updateGate;
       const updated = provider({ version: "1.1.0", availableUpdate: null, publisher: "Trusted signer" });
@@ -573,7 +550,9 @@ test("notifies and applies a manual update without creating another installation
 
   await page.goto("/integrations/providers");
   await expect(
-    page.getByRole("listitem", { name: "Fixture provider", exact: true }).getByText("1.1.0 available", { exact: true }),
+    page
+      .getByRole("listitem", { name: "Fixture provider", exact: true })
+      .getByText("Update available", { exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Review update for Fixture provider" }).click();
   await expect(page.getByText("Release digest", { exact: true })).toBeVisible();
@@ -581,7 +560,7 @@ test("notifies and applies a manual update without creating another installation
   expect(updateRequest).toEqual({ version: "1.1.0", indexDigest: inspectedIndexDigest });
   releaseUpdate();
 
-  await expect(page.getByText("1.1.0 available", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Update available", { exact: true })).toHaveCount(0);
   await expect(page.getByText("v1.1.0", { exact: true })).toHaveCount(1);
   const automaticUpdates = page.getByRole("switch", { name: "Automatic updates for Fixture provider" });
   await automaticUpdates.check();
@@ -609,9 +588,9 @@ test("offers an explicit replacement when the current SemVer tag has a new diges
     if (url.pathname === "/api/v1/provider-sources") return json(route, [communitySource]);
     if (url.pathname === "/api/v1/providers" && method === "GET") return json(route, providers);
     if (url.pathname === `/api/v1/providers/${encodeURIComponent(providerId)}/history` && method === "GET")
-      return json(route, currentHistory());
+      return json(route, [installation()]);
     if (url.pathname.includes("/releases/") && method === "GET") return json(route, inspection());
-    if (url.pathname === `/api/v1/providers/${encodeURIComponent(providerId)}/update` && method === "POST") {
+    if (url.pathname === `/api/v1/providers/${encodeURIComponent(providerId)}/release` && method === "PUT") {
       updateRequest = route.request().postDataJSON();
       const replacement = provider({ indexDigest: inspectedIndexDigest });
       providers = [replacement];
@@ -663,7 +642,7 @@ test("renders durable source and update failures and keeps removal errors in con
   await page.getByRole("tab", { name: /^Sources/ }).click();
   await expect(page.getByRole("alert").filter({ hasText: "registry tag discovery timed out" })).toBeVisible();
   await page.getByRole("tab", { name: "Providers", exact: true }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "Update failed" })).toContainText("provider probe failed");
+  await expect(page.getByRole("alert").filter({ hasText: "Needs attention" })).toContainText("provider probe failed");
   await page.getByRole("button", { name: "Remove provider Fixture provider" }).click();
   const dialog = page.getByRole("alertdialog");
   await dialog.getByRole("button", { name: "Remove", exact: true }).click();

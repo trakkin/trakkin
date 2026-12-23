@@ -21,10 +21,7 @@ use uuid::Uuid;
 
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
-    models::{
-        catalog::{Item, SourceTarget},
-        providers::ProviderDeployment,
-    },
+    models::catalog::{Item, SourceTarget},
 };
 use observations::{Observation, ScanStamp, record_items};
 
@@ -90,7 +87,6 @@ pub(crate) struct WatchKey {
     pub user_id: Uuid,
     pub connection: Uuid,
     pub revision: i64,
-    pub generation: i64,
     pub artifact: Uuid,
     pub capabilities: i64,
 }
@@ -100,8 +96,7 @@ struct TargetRow {
     id: Uuid,
     connection: Uuid,
     provider: String,
-    #[sqlx(flatten)]
-    deployment: ProviderDeployment,
+    artifact: Uuid,
     namespace: String,
     key: String,
     revision: i64,
@@ -130,7 +125,7 @@ impl From<TargetRow> for SourceTarget {
             id: row.id,
             connection: row.connection,
             provider: row.provider,
-            deployment: row.deployment,
+            artifact: row.artifact,
             namespace: row.namespace,
             key: row.key,
             revision: row.revision,
@@ -178,11 +173,11 @@ SELECT EXISTS(
             r#"
 SELECT
     s.id, c.id AS connection, c.provider_id AS provider,
-    d.artifact_id, d.generation, s.provider_key_namespace AS namespace,
+    p.artifact_id AS artifact, s.provider_key_namespace AS namespace,
     s.provider_key_value AS key, c.execution_revision AS revision
 FROM sources s
 JOIN connections c ON c.id = s.connection_id
-JOIN provider_deployments d ON d.provider_id = c.provider_id
+JOIN providers p ON p.provider_id = c.provider_id
 WHERE
     s.id = $1
     AND s.included AND s.removed_at IS NULL
@@ -233,13 +228,13 @@ SELECT
 FROM catalog_scans AS scan
 JOIN sources s ON s.id = scan.source_id
 JOIN connections c ON c.id = s.connection_id
-LEFT JOIN provider_deployments d ON d.provider_id = c.provider_id
+LEFT JOIN providers p ON p.provider_id = c.provider_id
 LEFT JOIN
     catalog_event_cursors AS checkpoint
     ON
         scan.source_id = checkpoint.source_id
         AND checkpoint.connection_revision = c.execution_revision
-        AND checkpoint.deployment_generation = d.generation
+        AND checkpoint.artifact_id = p.artifact_id
 WHERE scan.source_id = $1
 ORDER BY scan.revision DESC
 LIMIT 1
@@ -255,11 +250,11 @@ LIMIT 1
             r#"
 SELECT
     s.id AS source, c.user_id, c.id AS connection,
-    c.execution_revision AS revision, d.generation, d.artifact_id AS artifact,
+    c.execution_revision AS revision, p.artifact_id AS artifact,
     s.capability_revision AS capabilities
 FROM sources s
 JOIN connections c ON c.id = s.connection_id
-JOIN provider_deployments d ON d.provider_id = c.provider_id
+JOIN providers p ON p.provider_id = c.provider_id
 WHERE
     s.included AND s.removed_at IS NULL
     AND s.availability = 'available'
@@ -328,11 +323,11 @@ WHERE
             r#"
 SELECT
     s.id, c.id AS connection, c.provider_id AS provider,
-    d.artifact_id, d.generation, s.provider_key_namespace AS namespace,
+    p.artifact_id AS artifact, s.provider_key_namespace AS namespace,
     s.provider_key_value AS key, c.execution_revision AS revision
 FROM sources s
 JOIN connections c ON c.id = s.connection_id
-JOIN provider_deployments d ON d.provider_id = c.provider_id
+JOIN providers p ON p.provider_id = c.provider_id
 WHERE
     c.callback_key = $1
     AND s.included AND s.removed_at IS NULL
@@ -512,7 +507,7 @@ SELECT EXISTS(
             user_id,
             items,
             Observation {
-                artifact: target.deployment.artifact_id,
+                artifact: target.artifact,
                 scan: Some(ScanStamp {
                     id: scan,
                     started_at,
@@ -569,7 +564,7 @@ WHERE
             .bind(scan)
             .bind(started_at)
             .bind(absent)
-            .bind(target.deployment.artifact_id)
+            .bind(target.artifact)
             .execute(&mut *tx)
             .await?
             .rows_affected()
@@ -598,7 +593,7 @@ WHERE source_id = $1 AND restore_pending AND NOT EXISTS (
             .await?;
             sqlx::query("SELECT checkpoint_catalog($1, $2, $3, NULL)")
                 .bind(target.id)
-                .bind(target.deployment.artifact_id)
+                .bind(target.artifact)
                 .bind(scan)
                 .execute(&mut *tx)
                 .await?;
@@ -651,7 +646,7 @@ WHERE
         )
         .bind(target.id)
         .bind(key)
-        .bind(target.deployment.artifact_id)
+        .bind(target.artifact)
         .execute(&mut *tx)
         .await?;
         if retired.rows_affected() > 0 {
@@ -710,7 +705,7 @@ JOIN connections c ON c.id = s.connection_id
             user,
             items,
             Observation {
-                artifact: target.deployment.artifact_id,
+                artifact: target.artifact,
                 scan: None,
                 activity: true,
                 write: None,
@@ -735,31 +730,33 @@ pub(crate) async fn check_target(
 ) -> Result<Uuid, Error> {
     sqlx::query_scalar(
         r#"
+WITH provider AS (
+    SELECT provider_id FROM providers WHERE artifact_id = $5
+    FOR KEY SHARE
+)
+
 SELECT c.user_id
 FROM sources s
 JOIN connections c ON c.id = s.connection_id
-JOIN provider_deployments d ON d.provider_id = c.provider_id
+JOIN provider p ON p.provider_id = c.provider_id
 WHERE
     s.id = $1
     AND s.provider_key_namespace = $2
     AND s.provider_key_value = $3
     AND c.execution_revision = $4
-    AND d.generation = $5
-    AND d.artifact_id = $6
     AND s.included AND s.removed_at IS NULL
     AND s.availability = 'available'
     AND c.status = 'ready'
 FOR NO KEY
 UPDATE OF s
-FOR SHARE OF c, d
+FOR SHARE OF c
 "#,
     )
     .bind(target.id)
     .bind(&target.namespace)
     .bind(&target.key)
     .bind(target.revision)
-    .bind(target.deployment.generation)
-    .bind(target.deployment.artifact_id)
+    .bind(target.artifact)
     .fetch_optional(tx)
     .await?
     .ok_or(Error::Changed)

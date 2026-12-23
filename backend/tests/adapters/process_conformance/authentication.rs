@@ -139,15 +139,15 @@ pub(super) async fn exercise_authentication_admission() {
     );
 
     let mut blocker = pool.begin().await.unwrap();
-    sqlx::query("LOCK TABLE provider_deployments IN ACCESS EXCLUSIVE MODE\n")
+    sqlx::query("LOCK TABLE providers IN ACCESS EXCLUSIVE MODE\n")
         .execute(&mut *blocker)
         .await
         .unwrap();
     tokio::select! {
         result = coordinator.cancel_connection_authentication(user_id, cancel.clone()) => {
-            panic!("authentication must wait for deployment admission: {result:?}");
+            panic!("authentication must wait for provider admission: {result:?}");
         }
-        _ = wait_for_table_lock(&pool, "provider_deployments") => {}
+        _ = wait_for_table_lock(&pool, "providers") => {}
     }
     assert_eq!(
         sessions.len(),
@@ -222,11 +222,24 @@ pub(super) async fn exercise_authentication_admission() {
         "an old authentication cannot take its replacement"
     );
     sqlx::query(
-        "UPDATE provider_deployments SET generation = generation + 1
-WHERE provider_id = $1
+        "WITH installation AS (
+    INSERT INTO provider_installations (
+        artifact_id, provider_id, version, platform, index_digest,
+        binary_digest, metadata, automatic, installed_at
+    )
+    SELECT
+        gen_random_uuid() AS artifact_id, provider_id, version, platform,
+        index_digest, binary_digest, metadata, automatic, installed_at
+    FROM provider_installations
+    WHERE artifact_id = $1
+    RETURNING artifact_id, provider_id
+)
+
+UPDATE providers SET artifact_id = installation.artifact_id
+FROM installation WHERE providers.provider_id = installation.provider_id
 ",
     )
-    .bind(&target.provider_id)
+    .bind(target.artifact_id)
     .execute(&pool)
     .await
     .unwrap();
@@ -239,6 +252,12 @@ WHERE provider_id = $1
         ApplicationErrorCode::ProviderConflict,
     );
     assert!(sessions.is_empty());
+    sqlx::query("UPDATE providers SET artifact_id = $1 WHERE provider_id = $2")
+        .bind(target.artifact_id)
+        .bind(&target.provider_id)
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let discovery = ConnectionDiscoveryStore::new(pool.clone());
     let worker = DiscoveryWorker::new(
@@ -401,8 +420,8 @@ WHERE provider_id = $1
         id: source,
         connection,
         provider: target.provider_id.clone(),
-        deployment: sessions
-            .active_deployment(&target.provider_id)
+        artifact: sessions
+            .active_artifact(&target.provider_id)
             .await
             .unwrap()
             .unwrap(),
@@ -491,15 +510,14 @@ async fn revoke_during_preflight(
 
     use sha2::{Digest, Sha256};
     use trakkin::{
-        models::providers::RollbackProvider,
+        models::providers::{ChangeProviderRelease, ProviderRegistryApi},
         services::providers::{PostgresProviderRegistry, ProbedProviderRegistry},
     };
     let root = &target.working_directory;
     let artifacts = root.join("artifacts");
-    let retained = Uuid::new_v4();
-    let directory = artifacts.join(retained.to_string());
+    let previous = Uuid::new_v4();
+    let directory = artifacts.join(previous.to_string());
     std::fs::create_dir_all(&directory).unwrap();
-    std::fs::create_dir_all(root.join("staging")).unwrap();
     let file = directory.join("provider");
     assert!(
         std::process::Command::new("strip")
@@ -516,10 +534,10 @@ async fn revoke_during_preflight(
         hex::encode(Sha256::digest(std::fs::read(file).unwrap()))
     );
     let version = env!("CARGO_PKG_VERSION");
-    let (generation, source, platform): (i64, Uuid, String) = sqlx::query_as(
+    let (source, platform): (Uuid, String) = sqlx::query_as(
         r#"
-SELECT d.generation, p.source_id, p.platform
-FROM providers p JOIN provider_deployments d ON p.provider_id = d.provider_id
+SELECT p.source_id, i.platform
+FROM providers p JOIN provider_installations i ON i.artifact_id = p.artifact_id
 WHERE p.provider_id = $1
 "#,
     )
@@ -527,49 +545,31 @@ WHERE p.provider_id = $1
     .fetch_one(pool)
     .await
     .unwrap();
-    let metadata = serde_json::json!({
+    sqlx::query(
+        r#"
+WITH installation AS (
+    INSERT INTO provider_installations (
+        artifact_id, provider_id, version, platform, index_digest,
+        binary_digest, metadata, automatic, installed_at
+    ) VALUES ($1, $2, $3, $4, $5, $5, $6, FALSE, CURRENT_TIMESTAMP)
+)
+
+UPDATE providers SET previous_artifact_id = $1 WHERE provider_id = $2
+"#,
+    )
+    .bind(previous)
+    .bind(&target.provider_id)
+    .bind(version)
+    .bind(&platform)
+    .bind(&digest)
+    .bind(serde_json::json!({
         "schema": trakkin_provider_release::PROVIDER_SCHEMA,
         "id": PROVIDER,
-        "name": "Retained",
+        "name": "Previous",
         "version": version,
         "platforms": [platform],
         "protocol": trakkin_provider_sdk::PROTOCOL_VERSION.to_string(),
-    });
-    sqlx::query(
-        r#"
-INSERT INTO provider_installations (
-    artifact_id,
-    provider_id,
-    source_id,
-    version,
-    index_digest,
-    binary_digest,
-    metadata
-) VALUES ($1, $2, $3, $4, $5, $5, $6)
-"#,
-    )
-    .bind(retained)
-    .bind(&target.provider_id)
-    .bind(source)
-    .bind(version)
-    .bind(&digest)
-    .bind(&metadata)
-    .execute(pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        r#"
-INSERT INTO provider_installation_authorizations (
-    artifact_id, provider_id, platform, index_digest, manifest_digest,
-    metadata_digest, binary_digest, metadata
-) VALUES ($1, $2, $3, $4, $4, $4, $4, $5)
-"#,
-    )
-    .bind(retained)
-    .bind(&target.provider_id)
-    .bind(platform)
-    .bind(&digest)
-    .bind(metadata)
+    }))
     .execute(pool)
     .await
     .unwrap();
@@ -583,13 +583,12 @@ INSERT INTO provider_installation_authorizations (
     let steps = ["launched", "validated", "opened"];
     for step in steps {
         let candidate = Uuid::new_v4();
-        let rollback = management.rollback(RollbackProvider {
+        let change = management.change_provider_release(ChangeProviderRelease {
             provider_id: target.provider_id.clone(),
-            retained_artifact_id: retained,
-            new_artifact_id: candidate,
-            expected_generation: generation,
-            recovery_reason: None,
-            selected_at: OffsetDateTime::now_utc(),
+            artifact_id: candidate,
+            version: version.into(),
+            index_digest: digest.clone(),
+            changed_at: OffsetDateTime::now_utc(),
         });
         let revoke = async {
             for expected in steps {
@@ -609,9 +608,9 @@ INSERT INTO provider_installation_authorizations (
                 }
             }
         };
-        tokio::pin!(rollback);
-        tokio::select! {result=&mut rollback=>panic!("before {step}: {result:?}"),()=revoke=>{}}
-        assert!(rollback.await.is_err());
+        tokio::pin!(change);
+        tokio::select! {result=&mut change=>panic!("before {step}: {result:?}"),()=revoke=>{}}
+        assert!(change.await.is_err());
         assert!(!artifacts.join(candidate.to_string()).exists());
         assert!(
             tokio::time::timeout(Duration::from_millis(20), events.accept())
@@ -619,13 +618,12 @@ INSERT INTO provider_installation_authorizations (
                 .is_err(),
             "provider continued after revocation at {step}"
         );
-        let active: Uuid = sqlx::query_scalar(
-            "SELECT artifact_id FROM provider_deployments WHERE provider_id = $1",
-        )
-        .bind(&target.provider_id)
-        .fetch_one(pool)
-        .await
-        .unwrap();
+        let active: Uuid =
+            sqlx::query_scalar("SELECT artifact_id FROM providers WHERE provider_id = $1")
+                .bind(&target.provider_id)
+                .fetch_one(pool)
+                .await
+                .unwrap();
         assert_eq!(active, target.artifact_id);
         sqlx::query("UPDATE provider_sources SET revoked_at = NULL WHERE id = $1")
             .bind(source)

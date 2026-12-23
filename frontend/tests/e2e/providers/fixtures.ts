@@ -1,5 +1,5 @@
 import type {
-  ProviderHistoryResponse,
+  ProviderInstallationResponse,
   ProviderResponse as Provider,
   ProviderReleaseInspectionResponse as ProviderReleaseInspection,
   ProviderSourceResponse as ProviderSource,
@@ -23,13 +23,14 @@ export const communitySource: ProviderSource = {
   lastError: null,
 };
 
-export function currentHistory(): ProviderHistoryResponse {
+export function installation(overrides: Partial<ProviderInstallationResponse> = {}): ProviderInstallationResponse {
   return {
-    providerId,
-    artifactId: "33333333-3333-4333-8333-333333333333",
-    generation: "1",
-    activations: [],
-    installations: [],
+    version: "1.0.0",
+    indexDigest: `sha256:${"a".repeat(64)}`,
+    publisher: null,
+    automatic: false,
+    installedAt: timestamp,
+    ...overrides,
   };
 }
 

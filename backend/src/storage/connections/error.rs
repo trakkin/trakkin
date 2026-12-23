@@ -10,7 +10,7 @@ pub enum ConnectionPersistenceError {
     #[error("This account is already connected by another user")]
     AccountOwnerConflict,
     #[error("provider changed during the connection operation")]
-    ProviderDeploymentChanged,
+    ProviderReleaseChanged,
     #[error("source discovery no longer owns publication")]
     DiscoveryOwnershipLost,
     #[error("connection does not exist")]
@@ -70,7 +70,7 @@ impl IntoApplicationError for ConnectionPersistenceError {
             Self::AccountOwnerConflict => {
                 ApplicationError::new(ApplicationErrorCode::ProviderConflict, self.to_string())
             }
-            Self::ProviderDeploymentChanged => ApplicationError::new(
+            Self::ProviderReleaseChanged => ApplicationError::new(
                 ApplicationErrorCode::ProviderConflict,
                 "provider changed during the connection operation",
             ),

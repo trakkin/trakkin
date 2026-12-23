@@ -62,10 +62,11 @@ async fn connections_and_remote_accounts_cannot_cross_user_boundaries() {
     sqlx::query(
         "INSERT INTO connections (
     id, user_id, provider_id, display_name, status, created_at, updated_at
-) VALUES ($1, $2, 'fixture', 'Books', 'ready', now(), now())",
+) VALUES ($1, $2, $3, 'Books', 'ready', now(), now())",
     )
     .bind(connection)
     .bind(other)
+    .bind(catalog::PROVIDER)
     .execute(&pool)
     .await
     .unwrap();

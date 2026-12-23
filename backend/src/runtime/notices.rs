@@ -88,12 +88,13 @@ WHERE status = 'unavailable'
     }
     for row in sqlx::query(
         "SELECT
-    provider_id,
-    metadata,
-    available_version,
-    last_update_error
-FROM providers
-WHERE available_version IS NOT NULL OR last_update_error IS NOT NULL
+    p.provider_id,
+    i.metadata,
+    p.available_version,
+    p.last_update_error
+FROM providers p
+JOIN provider_installations i ON i.artifact_id = p.artifact_id
+WHERE p.available_version IS NOT NULL OR p.last_update_error IS NOT NULL
 ",
     )
     .fetch_all(pool)
@@ -111,7 +112,7 @@ WHERE available_version IS NOT NULL OR last_update_error IS NOT NULL
                 "{} {}",
                 metadata.name.unwrap_or_else(|| row.get("provider_id")),
                 if error.is_some() {
-                    "update failed"
+                    "needs attention"
                 } else {
                     "update available"
                 }
@@ -171,17 +172,13 @@ WHERE available_version IS NOT NULL OR last_update_error IS NOT NULL
     }
     for row in sqlx::query(
         "SELECT
-    h.provider_id,
-    h.generation,
-    p.version,
-    p.metadata
-FROM provider_activation_history h
-JOIN
-    providers p
-    ON p.provider_id = h.provider_id AND p.artifact_id = h.artifact_id
-WHERE h.previous_artifact_id IS NOT NULL AND h.selection_kind = 'activate'
-ORDER BY h.generation DESC
-LIMIT 100
+    i.provider_id,
+    i.artifact_id,
+    i.version,
+    i.metadata
+FROM providers p
+JOIN provider_installations i ON i.artifact_id = p.artifact_id
+WHERE i.automatic
 ",
     )
     .fetch_all(pool)
@@ -193,7 +190,7 @@ LIMIT 100
                 id: format!(
                     "provider-updated:{}:{}",
                     row.get::<String, _>("provider_id"),
-                    row.get::<i64, _>("generation")
+                    row.get::<uuid::Uuid, _>("artifact_id")
                 ),
                 user_id: None,
                 kind: "provider_update".into(),

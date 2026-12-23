@@ -3,6 +3,7 @@ use tempfile::TempDir;
 use trakkin::storage::database::DatabaseRuntime;
 use uuid::Uuid;
 
+pub const PROVIDER: &str = "00000000-0000-0000-0000-0000000000ff/fixture";
 pub const SOURCE: Uuid = Uuid::from_u128(3);
 pub const DESTINATION: Uuid = Uuid::from_u128(13);
 
@@ -14,31 +15,35 @@ pub async fn seeded_database() -> (TempDir, DatabaseRuntime) {
 }
 
 pub async fn seed(pool: &PgPool) {
-    let artifact = Uuid::new_v4();
+    let provider_source = Uuid::from_u128(0xff);
     sqlx::query(
-        "INSERT INTO provider_installations (
-    artifact_id,
-    provider_id,
-    source_id,
-    version,
-    index_digest,
-    binary_digest,
-    metadata
-) VALUES ($1, 'fixture', $2, '0.0.0', 'fixture', 'fixture', '{}')
+        "INSERT INTO provider_sources (id, repository_url, trusted_at)
+VALUES ($1, 'https://fixture.invalid/providers', CURRENT_TIMESTAMP)
 ",
     )
-    .bind(artifact)
-    .bind(Uuid::new_v4())
+    .bind(provider_source)
     .execute(pool)
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO provider_deployments (provider_id, artifact_id) VALUES (
-    'fixture', $1
+        "WITH provider AS (
+    INSERT INTO providers (
+        provider_id, source_id, artifact_id, update_policy, updated_at
+    ) VALUES ($1, $2, $3, 'manual', CURRENT_TIMESTAMP)
+)
+
+INSERT INTO provider_installations (
+    artifact_id, provider_id, version, platform, index_digest, binary_digest,
+    metadata, automatic, installed_at
+) VALUES (
+    $3, $1, '0.0.0', 'linux/amd64', $4, $4, '{}', FALSE, CURRENT_TIMESTAMP
 )
 ",
     )
-    .bind(artifact)
+    .bind(PROVIDER)
+    .bind(provider_source)
+    .bind(Uuid::new_v4())
+    .bind(format!("sha256:{}", "a".repeat(64)))
     .execute(pool)
     .await
     .unwrap();
@@ -54,12 +59,13 @@ pub async fn seed_source(pool: &PgPool, source: Uuid) {
         "INSERT INTO connections (
     id, user_id, provider_id, display_name, status, created_at, updated_at
 ) VALUES (
-    $1, $2, 'fixture', 'Fixture', 'ready', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    $1, $2, $3, 'Fixture', 'ready', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 )
 ",
     )
     .bind(connection)
     .bind(trakkin::models::auth::OWNER_ID)
+    .bind(PROVIDER)
     .execute(pool)
     .await
     .unwrap();

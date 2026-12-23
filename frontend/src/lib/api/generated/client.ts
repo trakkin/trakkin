@@ -644,6 +644,11 @@ export interface ChangePassword {
   password: string;
 }
 
+export interface ChangeProviderReleaseRequest {
+  indexDigest: string;
+  version: string;
+}
+
 export interface ChangeProviderSourceTrustRequest {
   trusted: boolean;
 }
@@ -1062,7 +1067,6 @@ export interface LibraryOperations {
   nextRetryAt?: number | null;
   oldestQueuedAt?: number | null;
   oldestUncertainAt?: number | null;
-  providerGeneration?: number | null;
   quarantined: boolean;
   rateLimitedUntil?: number | null;
   restorePending: boolean;
@@ -1418,6 +1422,12 @@ export interface Preview {
   writes: ProposedWrite[];
 }
 
+export interface PreviousProviderReleaseResponse {
+  compatible: boolean;
+  indexDigest: string;
+  version: string;
+}
+
 export interface WriteEffect {
   affects: Selection[];
   description: string;
@@ -1446,31 +1456,12 @@ export const Protection = {
   none: "none",
 } as const;
 
-export interface ProviderActivationResponse {
-  artifactId: string;
-  generation: Signed64;
-  previousArtifactId?: string | null;
-  reason?: string | null;
-  selectionKind: string;
-}
-
-export interface RetainedProviderInstallationSnapshot {
-  active: boolean;
-  artifactId: string;
-  binaryDigest: string;
-  compatible: boolean;
+export interface ProviderInstallationResponse {
+  automatic: boolean;
   indexDigest: string;
-  platform?: string | null;
-  verified: boolean;
+  installedAt: string;
+  publisher?: string | null;
   version: string;
-}
-
-export interface ProviderHistoryResponse {
-  activations: ProviderActivationResponse[];
-  artifactId: string;
-  generation: Signed64;
-  installations: RetainedProviderInstallationSnapshot[];
-  providerId: string;
 }
 
 export interface ProviderMaintainerSnapshot {
@@ -1540,6 +1531,7 @@ export interface ProviderResponse {
   lastUpdateError?: string | null;
   name?: string | null;
   platform: string;
+  previousRelease?: PreviousProviderReleaseResponse | null;
   providerId: string;
   publisher?: string | null;
   sourceId: string;
@@ -1641,12 +1633,6 @@ export interface ReviewImpact {
   pending: number;
   ratingChanges: number;
   statusChanges: number;
-}
-
-export interface RollbackProviderRequest {
-  expectedGeneration: Signed64;
-  recoveryReason?: string | null;
-  retainedArtifactId: string;
 }
 
 export interface Run {
@@ -1843,11 +1829,6 @@ export type UpdateInstanceSettings =
 export interface UpdatePolicy {
   policy: PolicyDraft;
   revision: number;
-}
-
-export interface UpdateProviderRequest {
-  indexDigest: string;
-  version: string;
 }
 
 export interface WritesPage {
@@ -2961,40 +2942,25 @@ export const getProviderHistoryUrl = (providerId: string) => {
 export const providerHistory = async (
   providerId: string,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<ProviderHistoryResponse> => {
-  return generatedFetch<ProviderHistoryResponse>(getProviderHistoryUrl(providerId), {
+): Promise<ProviderInstallationResponse[]> => {
+  return generatedFetch<ProviderInstallationResponse[]>(getProviderHistoryUrl(providerId), {
     ...options,
     method: "GET",
   });
 };
 
-export const getRollbackProviderUrl = (providerId: string) => {
-  return `/api/v1/providers/${encodeURIComponent(String(providerId))}/rollback`;
+export const getChangeProviderReleaseUrl = (providerId: string) => {
+  return `/api/v1/providers/${encodeURIComponent(String(providerId))}/release`;
 };
 
-export const rollbackProvider = async (
+export const changeProviderRelease = async (
   providerId: string,
-  rollbackProviderRequest: RollbackProviderRequest,
+  changeProviderReleaseRequest: ChangeProviderReleaseRequest,
   options?: Parameters<typeof generatedFetch>[1],
 ): Promise<ProviderResponse> => {
-  return generatedFetch<ProviderResponse>(getRollbackProviderUrl(providerId), {
+  return generatedFetch<ProviderResponse>(getChangeProviderReleaseUrl(providerId), {
     ...options,
-    ...jsonRequestOptions("POST", rollbackProviderRequest, options?.headers),
-  });
-};
-
-export const getUpdateProviderUrl = (providerId: string) => {
-  return `/api/v1/providers/${encodeURIComponent(String(providerId))}/update`;
-};
-
-export const updateProvider = async (
-  providerId: string,
-  updateProviderRequest: UpdateProviderRequest,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<ProviderResponse> => {
-  return generatedFetch<ProviderResponse>(getUpdateProviderUrl(providerId), {
-    ...options,
-    ...jsonRequestOptions("POST", updateProviderRequest, options?.headers),
+    ...jsonRequestOptions("PUT", changeProviderReleaseRequest, options?.headers),
   });
 };
 

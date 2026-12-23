@@ -22,7 +22,7 @@ pub type AssetFuture<'a, T, E> = Pin<Box<dyn Future<Output = Result<T, E>> + Sen
 pub struct BinaryAssetTarget {
     pub connection_id: Uuid,
     pub provider: String,
-    pub deployment: crate::models::providers::ProviderDeployment,
+    pub artifact: Uuid,
     pub execution_revision: i64,
     pub capability_revision: i64,
     pub account_id: Uuid,
@@ -126,7 +126,7 @@ impl BinaryAssetService {
         let (mut reader, retired) = access
             .ready(
                 &target.provider,
-                target.deployment,
+                target.artifact,
                 AdapterProcess::asset_reader,
             )
             .await
@@ -150,7 +150,7 @@ impl BinaryAssetService {
             return Err(ProviderAccessError::PublicationExpired.into());
         }
         self.sessions
-            .require_deployment(&target.provider, target.deployment)
+            .require_artifact(&target.provider, target.artifact)
             .await
             .map_err(BinaryAssetServiceError::Admission)?;
         let command = ReadAdapterAsset {
@@ -169,7 +169,7 @@ impl BinaryAssetService {
                 BinaryAssetServiceError::Rejected(error)
             })?;
         self.sessions
-            .require_deployment(&target.provider, target.deployment)
+            .require_artifact(&target.provider, target.artifact)
             .await
             .map_err(BinaryAssetServiceError::Admission)?;
         // A rescan can revoke access while the image is still in flight.

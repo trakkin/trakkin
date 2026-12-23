@@ -226,6 +226,14 @@ function requestProviderUpdate(provider: Provider) {
   if (!release.open) errorMessage = "The update is no longer listed. Refresh the provider source and try again.";
 }
 
+function chooseProviderVersion(provider: Provider) {
+  const versions = sourcesById
+    .get(provider.sourceId)
+    ?.availableProviders.find((available) => available.providerId === provider.providerId)?.versions;
+  release.review(provider.sourceId, provider.providerId, versions?.includes(provider.version) ? provider.version : "");
+  if (!release.open) errorMessage = "The source doesn't list any versions. Refresh it and try again.";
+}
+
 async function changePolicy(provider: Provider, updatePolicy: Provider["updatePolicy"]) {
   if (updatePolicy === provider.updatePolicy) return;
   await runMutation(`provider:${provider.providerId}`, (signal) =>
@@ -594,7 +602,7 @@ function removalDescription(): string {
                   detailsLabel={`Releases for ${name}`}
                   detailsDisabled={busy}
                   status={provider.availableUpdate
-                    ? { label: `${provider.availableUpdate.version} available`, tone: "warning" }
+                    ? { label: "Update available", tone: "warning" }
                     : { label: "Installed", tone: "success" }}
                 >
                   {#snippet metadata()}
@@ -604,7 +612,7 @@ function removalDescription(): string {
                         title={provider.lastUpdateError}
                         role="alert"
                       >
-                        Update failed: {provider.lastUpdateError}
+                        Needs attention: {provider.lastUpdateError}
                       </span>
                     {:else}
                       <span class="shrink-0 font-mono">v{provider.version}</span><span aria-hidden="true">
@@ -634,6 +642,7 @@ function removalDescription(): string {
                       {provider}
                       {source}
                       {busy}
+                      onchoose={() => chooseProviderVersion(provider)}
                       onmutate={(mutation, report) => runMutation(key, mutation, report)}
                     />
                   {/snippet}

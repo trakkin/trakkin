@@ -96,18 +96,16 @@ WHERE
     )
     AND NOT EXISTS (
         SELECT 1 FROM sources s JOIN connections c ON c.id = s.connection_id
-        JOIN
-            provider_deployments deployment
-            ON deployment.provider_id = c.provider_id
+        JOIN providers provider ON provider.provider_id = c.provider_id
         WHERE s.id IN ($2, $3) AND (
-            deployment.artifact_id
+            provider.artifact_id
             <> CASE
                 WHEN s.id = $2 THEN i.version_artifact ELSE d.version_artifact
             END
             OR NOT COALESCE((
                 SELECT
                     scan.status = 'complete'
-                    AND h.artifact_id = deployment.artifact_id
+                    AND h.artifact_id = provider.artifact_id
                 FROM catalog_scans scan
                 LEFT JOIN catalog_checkpoints h ON h.scan_id = scan.id
                 WHERE scan.source_id = s.id ORDER BY scan.revision DESC LIMIT 1

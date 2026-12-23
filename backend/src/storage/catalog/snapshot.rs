@@ -171,11 +171,12 @@ SELECT s.id
 FROM sources s
 JOIN accounts a ON a.id = s.account_id
 JOIN connections c ON c.id = s.connection_id
-JOIN provider_deployments d ON d.provider_id = c.provider_id
+JOIN providers p ON p.provider_id = c.provider_id
 JOIN catalog_source_updates u ON u.source_id = s.id
 WHERE s.id = ANY($1)
 ORDER BY s.id
-FOR SHARE OF s, a, c, d, u
+FOR SHARE OF s, a, c, u
+FOR KEY SHARE OF p
 "#,
         )
         .bind(sources)
@@ -188,7 +189,7 @@ SELECT
     s.id,
     encode(sha256(convert_to(jsonb_build_array(
         c.provider_id, c.id, c.execution_revision,
-        d.artifact_id, d.generation, a.id, a.provider_key_namespace,
+        p.artifact_id, a.id, a.provider_key_namespace,
         a.provider_key_value, s.provider_key_namespace, s.provider_key_value,
         s.capability_revision, s.kind_namespace, s.kind_name,
         s.preferred_identifiers, s.ignored_identifiers
@@ -207,7 +208,7 @@ SELECT
 FROM sources s
 JOIN accounts a ON a.id = s.account_id
 JOIN connections c ON c.id = s.connection_id
-JOIN provider_deployments d ON d.provider_id = c.provider_id
+JOIN providers p ON p.provider_id = c.provider_id
 JOIN catalog_source_updates u ON u.source_id = s.id
 WHERE
     c.user_id = $1 AND s.id = any($2)

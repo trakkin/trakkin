@@ -6,14 +6,15 @@ use crate::{
     error::ApplicationError,
     http::dto::timestamp,
     models::providers::{
-        self, ProviderReleaseInspectionSnapshot, ProviderSnapshot, ProviderSourceSnapshot,
+        self, ProviderInstallationSnapshot, ProviderReleaseInspectionSnapshot, ProviderSnapshot,
+        ProviderSourceSnapshot,
     },
 };
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[schema(
-    description = "`manual` requires an explicit update. `automatic` can install verified newer versions. `pinned` prevents replacement, including rollback."
+    description = "`manual` requires an explicit update. `automatic` can install verified newer versions. `pinned` prevents any release change."
 )]
 pub(crate) enum ProviderUpdatePolicy {
     #[default]
@@ -71,22 +72,6 @@ pub(crate) struct ProviderMaintainerSnapshot {
     pub url: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-#[schema(description = "A retained installation that may be available for rollback.")]
-pub(crate) struct RetainedProviderInstallationSnapshot {
-    #[doc = "Use this ID as `retainedArtifactId` to select this installation."]
-    pub artifact_id: Uuid,
-    pub version: String,
-    pub index_digest: String,
-    pub binary_digest: String,
-    pub platform: Option<String>,
-    #[doc = "Whether this installation is currently serving requests."]
-    pub active: bool,
-    pub verified: bool,
-    pub compatible: bool,
-}
-
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schema(description = "Grant or revoke permission to run binaries from an existing registry.")]
@@ -138,9 +123,9 @@ pub struct InstallProviderRequest {
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[schema(description = "Selects a newer version or a different digest of the current version.")]
-pub struct UpdateProviderRequest {
-    #[doc = "Use rollback to select an older installation."]
+#[schema(description = "Selects the published release to switch to, newer or older.")]
+pub struct ChangeProviderReleaseRequest {
+    #[doc = "The version you inspected, without a leading `v`."]
     pub version: String,
     #[doc = "The `sha256:` digest of the OCI index returned by release inspection, not the binary digest."]
     pub index_digest: String,
@@ -198,7 +183,7 @@ pub struct ProviderReleaseInspectionResponse {
     pub protocol: String,
     pub compatibility: ProviderReleaseCompatibility,
     pub platform: String,
-    #[doc = "Pin this digest when installing or updating the inspected release."]
+    #[doc = "Pass this digest when installing or switching to the inspected release."]
     pub index_digest: String,
     #[doc = "Digest of the manifest for the selected platform."]
     pub manifest_digest: Option<String>,
@@ -211,11 +196,23 @@ pub struct ProviderReleaseInspectionResponse {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 #[schema(
-    description = "An available release. Inspect it to get the digest required for an update."
+    description = "An available release. Inspect it to get the digest required to switch to it."
 )]
 pub struct ProviderUpdateResponse {
     pub version: String,
     pub discovered_at: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(
+    description = "The release that was active before the current one. Trakkin keeps a copy, so switching back to it works while the registry is offline."
+)]
+pub struct PreviousProviderReleaseResponse {
+    pub version: String,
+    pub index_digest: String,
+    #[doc = "Whether this version of Trakkin can still run the release."]
+    pub compatible: bool,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -236,36 +233,24 @@ pub struct ProviderResponse {
     pub binary_digest: String,
     pub update_policy: ProviderUpdatePolicy,
     pub available_update: Option<ProviderUpdateResponse>,
-    #[doc = "Why the most recent update attempt failed."]
+    pub previous_release: Option<PreviousProviderReleaseResponse>,
+    #[doc = "Why the last automatic update failed, or why the installed release cannot run."]
     pub last_update_error: Option<String>,
     pub installed_at: String,
     pub updated_at: String,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-#[schema(description = "Current deployment and installation history for one provider.")]
-pub struct ProviderHistoryResponse {
-    provider_id: String,
-    #[doc = "The active installation."]
-    artifact_id: Uuid,
-    #[doc = "Copy this value to `expectedGeneration` when requesting a rollback."]
-    generation: super::scalars::Signed64,
-    installations: Vec<RetainedProviderInstallationSnapshot>,
-    activations: Vec<ProviderActivationResponse>,
-}
-
-#[derive(Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-#[schema(description = "A switch from one installed artifact to another.")]
-struct ProviderActivationResponse {
-    #[doc = "Deployment number assigned by this activation."]
-    generation: super::scalars::Signed64,
-    previous_artifact_id: Option<Uuid>,
-    artifact_id: Uuid,
-    selection_kind: String,
-    #[doc = "Operator-supplied reason for recovery, if recorded."]
-    reason: Option<String>,
+#[schema(description = "One time a release became active on this instance.")]
+pub struct ProviderInstallationResponse {
+    pub version: String,
+    pub index_digest: String,
+    #[doc = "The verified signer, if the source has a publisher."]
+    pub publisher: Option<String>,
+    #[doc = "Whether an automatic update made the switch."]
+    pub automatic: bool,
+    pub installed_at: String,
 }
 
 impl From<providers::ProviderUpdatePolicy> for ProviderUpdatePolicy {
@@ -339,23 +324,6 @@ impl From<providers::ProviderMaintainerSnapshot> for ProviderMaintainerSnapshot 
             name: source.name,
             email: source.email,
             url: source.url,
-        }
-    }
-}
-
-impl From<providers::RetainedProviderInstallationSnapshot>
-    for RetainedProviderInstallationSnapshot
-{
-    fn from(source: providers::RetainedProviderInstallationSnapshot) -> Self {
-        Self {
-            artifact_id: source.artifact_id,
-            version: source.version,
-            index_digest: source.index_digest,
-            binary_digest: source.binary_digest,
-            platform: source.platform,
-            active: source.active,
-            verified: source.verified,
-            compatible: source.compatible,
         }
     }
 }
@@ -447,6 +415,13 @@ impl ProviderResponse {
                     })
                 })
                 .transpose()?,
+            previous_release: snapshot.previous_release.map(|release| {
+                PreviousProviderReleaseResponse {
+                    version: release.version,
+                    index_digest: release.index_digest,
+                    compatible: release.compatible,
+                }
+            }),
             last_update_error: snapshot.last_update_error,
             installed_at: timestamp(snapshot.installed_at)?,
             updated_at: timestamp(snapshot.updated_at)?,
@@ -454,24 +429,14 @@ impl ProviderResponse {
     }
 }
 
-impl From<crate::models::providers::ProviderHistorySnapshot> for ProviderHistoryResponse {
-    fn from(snapshot: crate::models::providers::ProviderHistorySnapshot) -> Self {
-        Self {
-            provider_id: snapshot.provider_id,
-            artifact_id: snapshot.artifact_id,
-            generation: super::scalars::Signed64(snapshot.generation),
-            installations: snapshot.installations.into_iter().map(Into::into).collect(),
-            activations: snapshot
-                .activations
-                .into_iter()
-                .map(|activation| ProviderActivationResponse {
-                    generation: super::scalars::Signed64(activation.generation),
-                    previous_artifact_id: activation.previous_artifact_id,
-                    artifact_id: activation.artifact_id,
-                    selection_kind: activation.selection_kind,
-                    reason: activation.reason,
-                })
-                .collect(),
-        }
+impl ProviderInstallationResponse {
+    pub fn from_snapshot(snapshot: ProviderInstallationSnapshot) -> Result<Self, ApplicationError> {
+        Ok(Self {
+            version: snapshot.version,
+            index_digest: snapshot.index_digest,
+            publisher: snapshot.publisher,
+            automatic: snapshot.automatic,
+            installed_at: timestamp(snapshot.installed_at)?,
+        })
     }
 }

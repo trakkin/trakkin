@@ -141,33 +141,13 @@ async fn discovery_pins_same_version_replacements_and_skips_the_installed_digest
                     metadata_value: inspected.metadata_value,
                     binary: b"fixture".to_vec(),
                     index_digest: digest.clone(),
-                    manifest_digest: digest.clone(),
-                    metadata_digest: digest.clone(),
                     binary_digest: digest,
                 },
+                publisher: None,
             },
         )
         .await
         .unwrap();
-    let management = ProbedProviderRegistry::new(registry.clone());
-    let unauthorized = RollbackProvider {
-        provider_id: provider_id.clone(),
-        retained_artifact_id: Uuid::new_v4(),
-        new_artifact_id: Uuid::new_v4(),
-        expected_generation: 1,
-        recovery_reason: Some("unverified rollback".into()),
-        selected_at: OffsetDateTime::now_utc(),
-    };
-    assert!(management.rollback(unauthorized.clone()).await.is_err());
-    assert!(
-        !registry
-            .artifact_directory(unauthorized.new_artifact_id)
-            .exists()
-    );
-    assert_eq!(
-        registry.provider(&provider_id).await.unwrap().index_digest,
-        format!("sha256:{}", "a".repeat(64))
-    );
     let command = RefreshProviderSource {
         source_id,
         checked_at: OffsetDateTime::now_utc(),
@@ -235,8 +215,6 @@ VALUES ($1, $2, CURRENT_TIMESTAMP)
             binary_digest: format!("sha256:{}", hex::encode(Sha256::digest(&binary))),
             binary,
             index_digest: digest.clone(),
-            manifest_digest: digest.clone(),
-            metadata_digest: digest.clone(),
         },
         pool: pool.clone(),
         revoke: false.into(),

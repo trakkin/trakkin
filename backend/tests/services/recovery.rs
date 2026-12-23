@@ -198,7 +198,8 @@ async fn managed_restore_fences_old_plans_and_preserves_dispatched_attempts() {
         mapping_source(&mappings, &source).await.revision,
         Some(next)
     );
-    sqlx::query("UPDATE connections SET status = 'ready' WHERE provider_id = 'fixture'")
+    sqlx::query("UPDATE connections SET status = 'ready' WHERE provider_id = $1")
+        .bind(support::PROVIDER)
         .execute(&pool)
         .await
         .unwrap();

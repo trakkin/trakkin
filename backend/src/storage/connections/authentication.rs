@@ -30,10 +30,10 @@ impl PostgresConnectionRepository {
         }
         let status = command.step.state.name();
         let mut transaction = self.pool.begin().await?;
-        super::require_deployment(
+        super::require_artifact(
             &mut transaction,
             command.connection_id,
-            command.expected_deployment,
+            command.expected_artifact,
         )
         .await?;
         lock_active_connection(&mut transaction, command.connection_id).await?;
@@ -98,10 +98,10 @@ WHERE id = $1
         command: MarkAuthenticationCancelled,
     ) -> Result<(), ConnectionPersistenceError> {
         let mut transaction = self.pool.begin().await?;
-        super::require_deployment(
+        super::require_artifact(
             &mut transaction,
             command.connection_id,
-            Some(command.expected_deployment),
+            Some(command.expected_artifact),
         )
         .await?;
         lock_active_connection(&mut transaction, command.connection_id).await?;

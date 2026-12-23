@@ -5,9 +5,8 @@ use uuid::Uuid;
 
 use super::{
     ConnectionPersistenceError, PostgresConnectionRepository, StoredConnection,
-    apply_secret_patches, require_deployment,
+    apply_secret_patches, require_artifact,
 };
-use crate::models::providers::ProviderDeployment;
 
 enum CredentialReply {
     Unchanged,
@@ -18,7 +17,7 @@ enum CredentialReply {
 
 struct Binding {
     connection: Uuid,
-    deployment: ProviderDeployment,
+    artifact: Uuid,
     candidate_revision: Option<i64>,
 }
 
@@ -27,12 +26,12 @@ impl PostgresConnectionRepository {
         &self,
         mut session: Session,
         stored: &StoredConnection,
-        deployment: ProviderDeployment,
+        artifact: Uuid,
         candidate_revision: Option<i64>,
     ) {
         let binding = Binding {
             connection: stored.connection_id,
-            deployment,
+            artifact,
             candidate_revision,
         };
         let mut revision = stored.secret_revision;
@@ -97,12 +96,7 @@ impl PostgresConnectionRepository {
         update: Option<CredentialsUpdate>,
     ) -> Result<CredentialReply, ConnectionPersistenceError> {
         let mut transaction = self.pool.begin().await?;
-        require_deployment(
-            &mut transaction,
-            binding.connection,
-            Some(binding.deployment),
-        )
-        .await?;
+        require_artifact(&mut transaction, binding.connection, Some(binding.artifact)).await?;
         let revision: i64 = sqlx::query_scalar(
             "SELECT secret_revision FROM connections
 WHERE

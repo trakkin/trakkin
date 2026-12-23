@@ -146,12 +146,12 @@ VALUES (
             r#"
 SELECT revision, replay_cursor, cursor
 FROM catalog_event_cursors
-WHERE source_id = $1 AND connection_revision = $2 AND deployment_generation = $3
+WHERE source_id = $1 AND connection_revision = $2 AND artifact_id = $3
 "#,
         )
         .bind(target.id)
         .bind(target.revision)
-        .bind(target.deployment.generation)
+        .bind(target.artifact)
         .fetch_optional(&self.0)
         .await?
         .unwrap_or_default())
@@ -180,7 +180,7 @@ WHERE source_id = $1 AND connection_revision = $2 AND deployment_generation = $3
 INSERT INTO catalog_event_cursors (
     source_id,
     connection_revision,
-    deployment_generation,
+    artifact_id,
     replay_cursor,
     revision,
     cursor,
@@ -193,7 +193,7 @@ INSERT INTO catalog_event_cursors (
 ON CONFLICT (source_id) DO UPDATE
     SET
         connection_revision = excluded.connection_revision,
-        deployment_generation = excluded.deployment_generation,
+        artifact_id = excluded.artifact_id,
         replay_cursor = excluded.replay_cursor,
         revision = excluded.revision,
         completed_through = CASE
@@ -201,20 +201,19 @@ ON CONFLICT (source_id) DO UPDATE
             WHEN
                 catalog_event_cursors.connection_revision
                 = excluded.connection_revision
-                AND catalog_event_cursors.deployment_generation
-                = excluded.deployment_generation
+                AND catalog_event_cursors.artifact_id = excluded.artifact_id
                 THEN catalog_event_cursors.completed_through
         END,
         cursor = excluded.cursor
     WHERE catalog_event_cursors.revision = $5
     OR catalog_event_cursors.connection_revision <> $2
-    OR catalog_event_cursors.deployment_generation <> $3
+    OR catalog_event_cursors.artifact_id <> $3
 RETURNING revision, replay_cursor, cursor
 "#,
         )
         .bind(target.id)
         .bind(target.revision)
-        .bind(target.deployment.generation)
+        .bind(target.artifact)
         .bind(replay)
         .bind(checkpoint.revision)
         .bind(page.cursor)

@@ -112,9 +112,13 @@ async fn authentication_tracks_lifecycle_without_persisting_its_prompt() {
     let (_directory, database) = native_support::seeded_database().await;
     let repository =
         PostgresConnectionRepository::new(database.pool(), ConnectionMasterKey::new([7; 32]));
+    let artifact = sqlx::query_scalar("SELECT artifact_id FROM providers")
+        .fetch_one(&database.pool())
+        .await
+        .unwrap();
     let authentication_id = uuid::Uuid::new_v4();
     let mut command = SaveAuthenticationStep {
-        expected_deployment: None,
+        expected_artifact: Some(artifact),
         authentication_id,
         connection_id: CONNECTION_ID,
         method: "fixture/device".into(),
@@ -245,7 +249,7 @@ async fn discovery_preserves_source_choices_and_leaves_new_sources_unselected() 
     };
     let mut snapshot = PublishConnectionSnapshot {
         connection_id: CONNECTION_ID,
-        expected_deployment: None,
+        expected_artifact: None,
         discovery_id: None,
         opened: OpenConnectionResult {
             artwork: Vec::new(),

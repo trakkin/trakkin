@@ -100,8 +100,6 @@ pub(crate) struct PulledProviderArtifact {
     pub metadata_value: Value,
     pub binary: Vec<u8>,
     pub index_digest: String,
-    pub manifest_digest: String,
-    pub metadata_digest: String,
     pub binary_digest: String,
 }
 
@@ -393,8 +391,6 @@ impl OciProviderSource {
             metadata_value: inspection.metadata_value,
             binary,
             index_digest: inspection.index_digest,
-            manifest_digest: inspection.manifest_digest,
-            metadata_digest: inspection.metadata_digest,
             binary_digest: inspection.binary_digest,
         })
     }

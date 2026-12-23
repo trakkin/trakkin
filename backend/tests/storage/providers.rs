@@ -44,7 +44,7 @@ struct SeedProvider<'a> {
 }
 
 #[tokio::test]
-async fn active_oci_deployment_fences_authentication_without_publisher_enrollment() {
+async fn installed_artifact_fences_authentication_without_publisher_enrollment() {
     let directory = tempdir().unwrap();
     let database = DatabaseRuntime::start(directory.path()).await.unwrap();
     let provider_id = qualified(COMMUNITY_SOURCE_ID, "dev.trakkin.fixture");
@@ -85,16 +85,10 @@ async fn active_oci_deployment_fences_authentication_without_publisher_enrollmen
     .unwrap();
     let first = ProcessSessionRegistry::<()>::for_scope(database.pool());
     let independent = ProcessSessionRegistry::<()>::for_scope(database.pool());
-    assert!(
-        first
-            .active_deployment(&provider_id)
-            .await
-            .unwrap()
-            .is_some()
-    );
+    assert!(first.active_artifact(&provider_id).await.unwrap().is_some());
     assert!(
         independent
-            .active_deployment(&provider_id)
+            .active_artifact(&provider_id)
             .await
             .unwrap()
             .is_some()
@@ -109,15 +103,11 @@ async fn active_oci_deployment_fences_authentication_without_publisher_enrollmen
     .unwrap();
     assert_eq!(status, "ready");
     assert_eq!(provider_count(&database.pool(), &provider_id).await, 1);
-    let deployment = first
-        .active_deployment(&provider_id)
-        .await
-        .unwrap()
-        .unwrap();
+    let artifact = first.active_artifact(&provider_id).await.unwrap().unwrap();
     let connections =
         PostgresConnectionRepository::new(database.pool(), ConnectionMasterKey::new([7; 32]));
     let mut step = SaveAuthenticationStep {
-        expected_deployment: Some(deployment),
+        expected_artifact: Some(artifact),
         authentication_id: Uuid::new_v4(),
         connection_id,
         method: "fixture/device".into(),
@@ -135,29 +125,28 @@ async fn active_oci_deployment_fences_authentication_without_publisher_enrollmen
         .save_authentication_step(step.clone())
         .await
         .unwrap();
-    sqlx::query(
-        "UPDATE provider_deployments SET generation = generation + 1
-WHERE provider_id = $1\n",
-    )
-    .bind(&provider_id)
-    .execute(&database.pool())
-    .await
-    .unwrap();
+    let next = record_installation(&database.pool(), artifact, "0.0.1", b"next-provider").await;
+    sqlx::query("UPDATE providers SET artifact_id = $1 WHERE provider_id = $2")
+        .bind(next)
+        .bind(&provider_id)
+        .execute(&database.pool())
+        .await
+        .unwrap();
     step.step.state = AuthenticationState::Completed { accounts: vec![] };
     assert!(matches!(
         connections.save_authentication_step(step.clone()).await,
-        Err(ConnectionPersistenceError::ProviderDeploymentChanged)
+        Err(ConnectionPersistenceError::ProviderReleaseChanged)
     ));
     assert!(matches!(
         connections
             .mark_authentication_cancelled(MarkAuthenticationCancelled {
                 authentication_id: step.authentication_id,
                 connection_id,
-                expected_deployment: deployment,
+                expected_artifact: artifact,
                 cancelled_at: timestamp(2),
             })
             .await,
-        Err(ConnectionPersistenceError::ProviderDeploymentChanged)
+        Err(ConnectionPersistenceError::ProviderReleaseChanged)
     ));
     assert!(
         connections
@@ -177,16 +166,10 @@ WHERE provider_id = $1\n",
             .active
     );
     first.stop_dispatch();
-    assert!(
-        !first
-            .active_deployment(&provider_id)
-            .await
-            .unwrap()
-            .is_some()
-    );
+    assert!(!first.active_artifact(&provider_id).await.unwrap().is_some());
     assert!(
         independent
-            .active_deployment(&provider_id)
+            .active_artifact(&provider_id)
             .await
             .unwrap()
             .is_some()
@@ -242,13 +225,7 @@ async fn revoked_sources_fence_runtime_instances_without_removing_installed_data
     let management = ProbedProviderRegistry::new(registry.clone());
     let first = ProcessSessionRegistry::<()>::for_scope(database.pool());
     let independent = ProcessSessionRegistry::<()>::for_scope(database.pool());
-    assert!(
-        first
-            .active_deployment(&provider_id)
-            .await
-            .unwrap()
-            .is_some()
-    );
+    assert!(first.active_artifact(&provider_id).await.unwrap().is_some());
     let source = management
         .change_provider_source_trust(ChangeProviderSourceTrust {
             source_id: COMMUNITY_SOURCE_ID,
@@ -258,16 +235,10 @@ async fn revoked_sources_fence_runtime_instances_without_removing_installed_data
         .await
         .unwrap();
     assert_eq!(source.revoked_at, Some(timestamp(2)));
-    assert!(
-        !first
-            .active_deployment(&provider_id)
-            .await
-            .unwrap()
-            .is_some()
-    );
+    assert!(!first.active_artifact(&provider_id).await.unwrap().is_some());
     assert!(
         !independent
-            .active_deployment(&provider_id)
+            .active_artifact(&provider_id)
             .await
             .unwrap()
             .is_some()
@@ -336,16 +307,10 @@ async fn revoked_sources_fence_runtime_instances_without_removing_installed_data
         .await
         .unwrap();
     assert!(source.revoked_at.is_none());
-    assert!(
-        first
-            .active_deployment(&provider_id)
-            .await
-            .unwrap()
-            .is_some()
-    );
+    assert!(first.active_artifact(&provider_id).await.unwrap().is_some());
     assert!(
         independent
-            .active_deployment(&provider_id)
+            .active_artifact(&provider_id)
             .await
             .unwrap()
             .is_some()
@@ -365,7 +330,6 @@ async fn reconciliation_preserves_selected_releases_and_blocks_missing_or_invali
     let missing_artifact_id = Uuid::from_u128(11);
     let mismatched_artifact_id = Uuid::from_u128(12);
     let orphan_artifact_id = Uuid::from_u128(13);
-    let retained_artifact_id = Uuid::from_u128(14);
     let valid_source_id = Uuid::from_u128(101);
     let missing_source_id = Uuid::from_u128(102);
     let mismatched_source_id = Uuid::from_u128(103);
@@ -387,33 +351,29 @@ async fn reconciliation_preserves_selected_releases_and_blocks_missing_or_invali
         },
     )
     .await;
-    write_executable(
-        &artifact_directory(&persistent_root, retained_artifact_id).join("provider"),
-        b"previous-valid-provider",
-    )
-    .await;
-    sqlx::query(
-        "INSERT INTO provider_installations (
-    artifact_id,
-    provider_id,
-    source_id,
-    version,
-    index_digest,
-    binary_digest,
-    metadata
-) SELECT
-    $1 AS artifact_id, provider_id, source_id, version, index_digest,
-    $2 AS binary_digest,
-    metadata
-FROM providers WHERE provider_id = $3
-",
-    )
-    .bind(retained_artifact_id)
-    .bind(digest(b"previous-valid-provider"))
-    .bind(qualified(valid_source_id, "dev.trakkin.valid"))
-    .execute(&database.pool())
-    .await
-    .unwrap();
+    let mut installations = Vec::new();
+    for (version, binary) in [
+        ("0.8.0", b"older-valid-provider".as_slice()),
+        ("0.9.0", b"previous-valid-provider".as_slice()),
+    ] {
+        let artifact_id =
+            record_installation(&database.pool(), valid_artifact_id, version, binary).await;
+        write_executable(
+            &artifact_directory(&persistent_root, artifact_id).join("provider"),
+            binary,
+        )
+        .await;
+        installations.push(artifact_id);
+    }
+    let [older_artifact_id, previous_artifact_id] = installations[..] else {
+        unreachable!()
+    };
+    sqlx::query("UPDATE providers SET previous_artifact_id = $1 WHERE artifact_id = $2")
+        .bind(previous_artifact_id)
+        .bind(valid_artifact_id)
+        .execute(&database.pool())
+        .await
+        .unwrap();
     seed_provider(
         &database.pool(),
         &persistent_root,
@@ -436,11 +396,19 @@ FROM providers WHERE provider_id = $3
         SeedProvider {
             artifact_id: mismatched_artifact_id,
             provider_id: &qualified(mismatched_source_id, "dev.trakkin.mismatched"),
-            metadata_provider_id: "dev.trakkin.someone-else",
+            metadata_provider_id: "dev.trakkin.mismatched",
             source_id: mismatched_source_id,
             version: "1.0.0",
-            binary: b"mismatched-provider",
+            binary: b"approved-provider",
         },
+    )
+    .await;
+    tokio::fs::remove_dir_all(artifact_directory(&persistent_root, mismatched_artifact_id))
+        .await
+        .unwrap();
+    write_executable(
+        &artifact_directory(&persistent_root, mismatched_artifact_id).join("provider"),
+        b"mismatched-provider",
     )
     .await;
     write_executable(
@@ -494,23 +462,21 @@ FROM providers WHERE provider_id = $3
             .expect("valid artifact path")
     );
     assert!(
-        !tokio::fs::try_exists(artifact_directory(&persistent_root, orphan_artifact_id))
+        tokio::fs::try_exists(artifact_directory(&persistent_root, previous_artifact_id))
             .await
-            .expect("orphan artifact path")
+            .expect("previous artifact path")
     );
-    assert!(
-        tokio::fs::try_exists(artifact_directory(&persistent_root, retained_artifact_id))
-            .await
-            .expect("retained artifact path")
-    );
-    assert_eq!(
-        tokio::fs::read(
-            artifact_directory(&persistent_root, mismatched_artifact_id).join("provider")
-        )
-        .await
-        .unwrap(),
-        b"mismatched-provider"
-    );
+    for pruned in [
+        older_artifact_id,
+        mismatched_artifact_id,
+        orphan_artifact_id,
+    ] {
+        assert!(
+            !tokio::fs::try_exists(artifact_directory(&persistent_root, pruned))
+                .await
+                .expect("pruned artifact path")
+        );
+    }
     assert_directory_empty(&persistent_root.join("staging")).await;
     assert_directory_empty(&runtime_root.join("executables")).await;
     assert_eq!(
@@ -539,7 +505,9 @@ FROM providers WHERE provider_id = $3
         .unwrap();
         assert_eq!(
             error.as_deref(),
-            Some("Installed artifact is missing or invalid; restore the exact selected release")
+            Some(
+                "The installed release is missing or damaged. Refresh its source to download it again."
+            )
         );
     }
     write_executable(
@@ -562,24 +530,8 @@ FROM providers WHERE provider_id = $3
     .await
     .unwrap();
     assert!(error.is_none());
-    let selected: Vec<(String, Uuid, String)> = sqlx::query_as(
-        "SELECT provider_id, artifact_id, binary_digest
-FROM providers
-ORDER BY provider_id
-",
-    )
-    .fetch_all(&database.pool())
-    .await
-    .unwrap();
-    let history: Vec<(String, i64, Uuid, String)> = sqlx::query_as(
-        "SELECT provider_id, generation, artifact_id, selection_kind
-FROM provider_activation_history
-ORDER BY provider_id, generation
-",
-    )
-    .fetch_all(&database.pool())
-    .await
-    .unwrap();
+    let history = installation_history(&database.pool()).await;
+    assert_eq!(history.len(), 5);
     database.shutdown().await.expect("database shuts down");
     std::fs::write(directory.path().join("master.key"), [7; 32]).unwrap();
     tokio::fs::remove_dir_all(artifact_directory(&persistent_root, missing_artifact_id))
@@ -597,30 +549,7 @@ ORDER BY provider_id, generation
         restored.join("runtime"),
     );
     registry.reconcile().await.unwrap();
-    assert_eq!(
-        sqlx::query_as::<_, (String, Uuid, String)>(
-            "SELECT provider_id, artifact_id, binary_digest
-FROM providers
-ORDER BY provider_id
-"
-        )
-        .fetch_all(&database.pool())
-        .await
-        .unwrap(),
-        selected
-    );
-    assert_eq!(
-        sqlx::query_as::<_, (String, i64, Uuid, String)>(
-            "SELECT provider_id, generation, artifact_id, selection_kind
-FROM provider_activation_history
-ORDER BY provider_id, generation
-"
-        )
-        .fetch_all(&database.pool())
-        .await
-        .unwrap(),
-        history
-    );
+    assert_eq!(installation_history(&database.pool()).await, history);
     let valid = registry
         .resolve_provider(&qualified(valid_source_id, "dev.trakkin.valid"))
         .await
@@ -628,7 +557,7 @@ ORDER BY provider_id, generation
     assert_eq!(valid.artifact_id, valid_artifact_id);
     assert!(valid.executable.starts_with(&restored));
     assert!(
-        artifact_directory(&restored.join("providers"), retained_artifact_id)
+        artifact_directory(&restored.join("providers"), previous_artifact_id)
             .join("provider")
             .is_file()
     );
@@ -695,125 +624,38 @@ WHERE provider_id = $1
 
     let duplicate_source_id = Uuid::from_u128(2);
     seed_source(&database.pool(), duplicate_source_id).await;
-    sqlx::query(
-        "INSERT INTO providers (
-    provider_id,
-    artifact_id,
-    source_id,
-    version,
-    platform,
-    index_digest,
-    manifest_digest,
-    metadata_digest,
-    binary_digest,
-    metadata,
-    update_policy,
-    available_version,
-    available_index_digest,
-    available_discovered_at,
-    last_update_error,
-    installed_at,
-    updated_at
-)
-SELECT
-    $4 AS provider_id, $2 AS artifact_id, $3 AS source_id, version, platform,
-    index_digest, manifest_digest, metadata_digest, binary_digest, metadata,
-    update_policy,
-    available_version,
-    available_index_digest,
-    available_discovered_at,
-    last_update_error, installed_at, updated_at
-FROM providers WHERE provider_id = $1
-",
-    )
-    .bind(&provider_id)
-    .bind(Uuid::from_u128(21))
-    .bind(duplicate_source_id)
-    .bind(qualified(duplicate_source_id, "dev.trakkin.fixture"))
-    .execute(&database.pool())
-    .await
-    .expect("a same-named provider from another source remains independent");
+    for (artifact_id, source_id, metadata_provider_id) in [
+        (21, duplicate_source_id, "dev.trakkin.fixture"),
+        (22, COMMUNITY_SOURCE_ID, "dev.trakkin.fixture-copy"),
+    ] {
+        seed_provider(
+            &database.pool(),
+            &persistent_root,
+            SeedProvider {
+                artifact_id: Uuid::from_u128(artifact_id),
+                provider_id: &qualified(source_id, metadata_provider_id),
+                metadata_provider_id,
+                source_id,
+                version: "1.0.0",
+                binary: b"fixture-provider",
+            },
+        )
+        .await;
+    }
     let duplicate_identity = sqlx::query(
         "INSERT INTO providers (
-    provider_id,
-    artifact_id,
-    source_id,
-    version,
-    platform,
-    index_digest,
-    manifest_digest,
-    metadata_digest,
-    binary_digest,
-    metadata,
-    update_policy,
-    available_version,
-    available_index_digest,
-    available_discovered_at,
-    last_update_error,
-    installed_at,
-    updated_at
-) SELECT
-    provider_id, $2 AS artifact_id, source_id, version, platform,
-    index_digest, manifest_digest, metadata_digest, binary_digest, metadata,
-    update_policy,
-    available_version,
-    available_index_digest,
-    available_discovered_at,
-    last_update_error,
-    installed_at, updated_at
-FROM providers WHERE provider_id = $1
+    provider_id, source_id, artifact_id, update_policy, updated_at
+) VALUES ($1, $2, $3, 'manual', $4)
 ",
     )
     .bind(&provider_id)
+    .bind(COMMUNITY_SOURCE_ID)
     .bind(Uuid::from_u128(23))
+    .bind(timestamp(1))
     .execute(&database.pool())
     .await
     .expect_err("the same source-qualified provider cannot be installed twice");
     assert_database_code(&duplicate_identity, "23505");
-
-    sqlx::query(
-        "INSERT INTO providers (
-    provider_id,
-    artifact_id,
-    source_id,
-    version,
-    platform,
-    index_digest,
-    manifest_digest,
-    metadata_digest,
-    binary_digest,
-    metadata,
-    update_policy,
-    available_version,
-    available_index_digest,
-    available_discovered_at,
-    last_update_error,
-    installed_at,
-    updated_at
-)
-SELECT
-    source_id::text || '/dev.trakkin.fixture-copy' AS provider_id,
-    $2 AS artifact_id,
-    source_id,
-    version,
-    platform,
-    index_digest, manifest_digest, metadata_digest, binary_digest,
-    jsonb_set(
-        metadata, '{id}', to_jsonb('dev.trakkin.fixture-copy'::text)
-    ) AS metadata,
-    update_policy,
-    available_version,
-    available_index_digest,
-    available_discovered_at,
-    last_update_error, installed_at, updated_at
-FROM providers WHERE provider_id = $1
-",
-    )
-    .bind(&provider_id)
-    .bind(Uuid::from_u128(22))
-    .execute(&database.pool())
-    .await
-    .expect("one source can represent multiple installed providers");
     assert_eq!(
         sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM providers WHERE source_id = $1
@@ -836,7 +678,10 @@ FROM providers WHERE provider_id = $1
         .list_providers()
         .await
         .expect("providers are listed");
-    let provider = providers.first().expect("installed provider");
+    let provider = providers
+        .iter()
+        .find(|provider| provider.provider_id == provider_id)
+        .expect("installed provider");
     assert_eq!(provider.update_policy, ProviderUpdatePolicy::Manual);
     assert_eq!(
         provider
@@ -913,21 +758,11 @@ WHERE provider_id = $1
         ProviderUpdatePolicy::Manual
     );
     sqlx::query(
-        "INSERT INTO provider_release_decisions (
-    artifact_id, provider_id, repository_url, version, platform, index_digest,
-    manifest_digest, metadata_digest, binary_digest, authority, publisher,
-    bundle_digest
-)
-SELECT
-    p.artifact_id, p.provider_id, s.repository_url, p.version, p.platform,
-    p.index_digest, p.manifest_digest, p.metadata_digest, p.binary_digest,
-    'manual' AS authority, 'fixture' AS publisher, $2 AS bundle_digest
-FROM providers AS p
-INNER JOIN provider_sources AS s ON s.id = p.source_id
-WHERE p.provider_id = $1",
+        "UPDATE provider_installations SET publisher = 'fixture'
+WHERE provider_id = $1
+",
     )
     .bind(&provider_id)
-    .bind(digest(b"bundle"))
     .execute(&database.pool())
     .await
     .unwrap();
@@ -959,7 +794,7 @@ WHERE p.provider_id = $1",
         provider
             .last_update_error
             .as_deref()
-            .is_some_and(|error| error.contains("older"))
+            .is_some_and(|error| error.contains("newer"))
     );
     database.shutdown().await.expect("database shuts down");
 }
@@ -1046,54 +881,73 @@ async fn seed_provider(pool: &sqlx::PgPool, persistent_root: &Path, seed: SeedPr
         "platforms": [platform],
     });
     sqlx::query(
-        "INSERT INTO providers (
-    provider_id, artifact_id, source_id, version, platform, index_digest,
-    manifest_digest, metadata_digest, binary_digest, metadata, update_policy,
-    installed_at, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'manual', $11, $11)
+        "WITH provider AS (
+    INSERT INTO providers (
+        provider_id, source_id, artifact_id, update_policy, updated_at
+    ) VALUES ($1, $2, $3, 'manual', $8)
+)
+
+INSERT INTO provider_installations (
+    artifact_id, provider_id, version, platform, index_digest, binary_digest,
+    metadata, automatic, installed_at
+) VALUES ($3, $1, $4, $5, $6, $7, $9, FALSE, $8)
 ",
     )
     .bind(seed.provider_id)
-    .bind(seed.artifact_id)
     .bind(seed.source_id)
+    .bind(seed.artifact_id)
     .bind(seed.version)
     .bind(platform)
     .bind(digest(b"index"))
-    .bind(digest(b"manifest"))
-    .bind(digest(b"metadata"))
     .bind(digest(seed.binary))
-    .bind(metadata)
     .bind(timestamp(1))
+    .bind(metadata)
     .execute(pool)
     .await
     .expect("provider is seeded");
-    sqlx::query(
-        "INSERT INTO provider_installation_authorizations (
-        artifact_id,
-        provider_id,
-        platform,
-        index_digest,
-        manifest_digest,
-        metadata_digest,
-        binary_digest,
-        metadata
+}
+
+async fn record_installation(
+    pool: &sqlx::PgPool,
+    from: Uuid,
+    version: &str,
+    binary: &[u8],
+) -> Uuid {
+    sqlx::query_scalar(
+        "INSERT INTO provider_installations (
+    artifact_id, provider_id, version, platform, index_digest, binary_digest,
+    metadata, automatic, installed_at
+)
+SELECT
+    gen_random_uuid() AS artifact_id, provider_id, $2 AS version, platform,
+    $3 AS index_digest, $3 AS binary_digest, metadata, automatic, installed_at
+FROM provider_installations
+WHERE artifact_id = $1
+RETURNING artifact_id
+",
     )
-    SELECT
-        artifact_id,
-        provider_id,
-        platform,
-        index_digest,
-        manifest_digest,
-        metadata_digest,
-        binary_digest,
-        metadata
-    FROM providers
-    WHERE artifact_id = $1",
-    )
-    .bind(seed.artifact_id)
-    .execute(pool)
+    .bind(from)
+    .bind(version)
+    .bind(digest(binary))
+    .fetch_one(pool)
     .await
-    .unwrap();
+    .unwrap()
+}
+
+async fn installation_history(pool: &sqlx::PgPool) -> Vec<(Uuid, String, String, bool)> {
+    sqlx::query_as(
+        "SELECT
+    installation.artifact_id, installation.provider_id,
+    installation.binary_digest,
+    installation.artifact_id = provider.artifact_id AS active
+FROM provider_installations installation
+JOIN providers provider ON provider.provider_id = installation.provider_id
+ORDER BY installation.artifact_id
+",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
 }
 
 async fn seed_source(pool: &sqlx::PgPool, source_id: Uuid) {

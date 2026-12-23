@@ -61,8 +61,10 @@ impl PostgresConnectionRepository {
     c.created_at,
     c.updated_at,
     c.user_id,
-    p.metadata
-FROM connections c LEFT JOIN providers p ON p.provider_id = c.provider_id
+    i.metadata
+FROM connections c
+LEFT JOIN providers p ON p.provider_id = c.provider_id
+LEFT JOIN provider_installations i ON i.artifact_id = p.artifact_id
 WHERE c.user_id = $1
 ORDER BY c.created_at, c.id
 ",

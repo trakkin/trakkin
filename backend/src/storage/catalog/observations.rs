@@ -95,7 +95,7 @@ pub(crate) async fn record_observation(
 ) -> Result<(), Error> {
     let user_id = check_target(tx, target).await?;
     let observation = Observation {
-        artifact: target.deployment.artifact_id,
+        artifact: target.artifact,
         scan: None,
         activity: change.is_none(),
         write: change.map(|(id, fields)| ConfirmedWrite { id, fields }),

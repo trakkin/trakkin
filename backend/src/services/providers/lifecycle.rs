@@ -5,7 +5,6 @@ struct CandidateAdmission {
     restore_quarantined: bool,
     revoked_at: Option<OffsetDateTime>,
     artifact_id: Option<Uuid>,
-    generation: Option<i64>,
 }
 
 fn no_publisher() -> ApplicationError {
@@ -19,162 +18,23 @@ impl ProbedProviderRegistry {
     pub async fn history(
         &self,
         provider_id: &str,
-    ) -> Result<ProviderHistorySnapshot, ApplicationError> {
-        let mut transaction = self
-            .registry
-            .pool
-            .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-            .await
-            .map_err(internal_error)?;
-        let (artifact_id, generation): (Uuid, i64) = sqlx::query_as(
-            "SELECT artifact_id, generation FROM provider_deployments WHERE provider_id = $1
-",
-        )
-        .bind(provider_id)
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(internal_error)?
-        .ok_or_else(provider_not_found)?;
-        let rows = sqlx::query_as::<_, RetainedProviderHistoryRow>(
-            "SELECT
-    installation.artifact_id,
-    installation.version,
-    installation.index_digest,
-    installation.binary_digest,
-    verified.platform,
-    verified.metadata,
-    installation.artifact_id = $2 AS active
-FROM provider_installations installation
-LEFT JOIN provider_installation_authorizations verified
-    ON
-        verified.artifact_id = installation.artifact_id
-        AND verified.provider_id = installation.provider_id
-        AND verified.index_digest = installation.index_digest
-        AND verified.binary_digest = installation.binary_digest
-        AND verified.metadata = installation.metadata
-WHERE installation.provider_id = $1
-ORDER BY installation.installed_at DESC, installation.artifact_id
-LIMIT 1000
-",
-        )
-        .bind(provider_id)
-        .bind(artifact_id)
-        .fetch_all(&mut *transaction)
-        .await
-        .map_err(internal_error)?;
-        let installations = rows
-            .into_iter()
-            .map(|row| {
-                let compatible = row.metadata.as_ref().is_some_and(|metadata| {
-                    self.registry
-                        .validate_artifact_metadata(
-                            provider_id,
-                            &row.version,
-                            row.platform.as_deref().unwrap_or_default(),
-                            metadata.clone(),
-                        )
-                        .is_ok()
-                });
-                Ok(RetainedProviderInstallationSnapshot {
-                    artifact_id: row.artifact_id,
-                    version: row.version,
-                    index_digest: row.index_digest,
-                    binary_digest: row.binary_digest,
-                    platform: row.platform,
-                    active: row.active,
-                    verified: row.metadata.is_some(),
-                    compatible,
-                })
-            })
-            .collect::<Result<Vec<_>, ApplicationError>>()?;
-        let activations = sqlx::query_as(
-            "SELECT generation, previous_artifact_id, artifact_id, selection_kind, reason
-FROM provider_activation_history
+    ) -> Result<Vec<ProviderInstallationSnapshot>, ApplicationError> {
+        let installations = sqlx::query_as(
+            "SELECT version, index_digest, publisher, automatic, installed_at
+FROM provider_installations
 WHERE provider_id = $1
-ORDER BY generation DESC
-LIMIT 1000
+ORDER BY installed_at DESC, artifact_id
+LIMIT 100
 ",
         )
         .bind(provider_id)
-        .fetch_all(&mut *transaction)
+        .fetch_all(&self.registry.pool)
         .await
         .map_err(internal_error)?;
-        transaction.commit().await.map_err(internal_error)?;
-        Ok(ProviderHistorySnapshot {
-            provider_id: provider_id.into(),
-            artifact_id,
-            generation,
-            installations,
-            activations,
-        })
-    }
-
-    pub async fn rollback(
-        &self,
-        command: RollbackProvider,
-    ) -> Result<ProviderSnapshot, ApplicationError> {
-        let selection = if let Some(reason) = command.recovery_reason.as_deref() {
-            let reason = reason.trim();
-            if !(8..=1024).contains(&reason.len()) || reason.chars().any(char::is_control) {
-                return Err(ApplicationError::new(
-                    ApplicationErrorCode::InvalidRequest,
-                    "provider recovery requires a bounded audit reason",
-                ));
-            }
-            ProviderSelection::OperatorRecovery(reason.into())
-        } else {
-            ProviderSelection::Rollback
-        };
-        let _lifecycle = self
-            .registry
-            .acquire_lifecycle_lock()
-            .await
-            .map_err(internal_error)?;
-        let current = self.registry.update_target(&command.provider_id).await?;
-        if current.update_policy == ProviderUpdatePolicy::Pinned {
-            return Err(ApplicationError::new(
-                ApplicationErrorCode::ProviderConflict,
-                "Unpin the installed release before replacing it.",
-            ));
+        if installations.is_empty() {
+            return Err(provider_not_found());
         }
-        if current.generation != command.expected_generation {
-            return Err(ApplicationError::new(
-                ApplicationErrorCode::ProviderConflict,
-                "provider deployment changed before rollback",
-            ));
-        }
-        let prepared = self
-            .registry
-            .prepare_retained(
-                &command.provider_id,
-                current.artifact_id,
-                command.retained_artifact_id,
-                command.new_artifact_id,
-            )
-            .await?;
-        let evidence = self
-            .registry
-            .retained_evidence(command.retained_artifact_id)
-            .await?;
-        let connections = self
-            .validate_candidate(
-                &prepared,
-                &command.provider_id,
-                Some(current.deployment()),
-                "retained",
-                evidence.as_ref(),
-            )
-            .await?;
-        let update = UpdateProvider {
-            provider_id: command.provider_id,
-            artifact_id: prepared.artifact_id,
-            version: prepared.artifact.metadata.version.to_string(),
-            index_digest: prepared.artifact.index_digest.clone(),
-            updated_at: command.selected_at,
-        };
-        self.registry
-            .commit_update(update, current, prepared, connections, selection)
-            .await
+        Ok(installations)
     }
 
     pub fn new(registry: PostgresProviderRegistry) -> Self {
@@ -232,44 +92,24 @@ LIMIT 1000
             .await
             .map_err(internal_error)?;
         let source = self.registry.source(command.source_id).await?;
-        let evidence = self
-            .registry
-            .verify_publisher(&source, &command.provider_id, &command.index_digest)
-            .await?;
-        if command.update_policy == ProviderUpdatePolicy::Automatic && evidence.is_none() {
-            return Err(no_publisher());
-        }
         let prepared = self
-            .registry
-            .prepare_artifact(
+            .prepare_release(
                 &source,
                 &command.provider_id,
                 &version,
                 &command.index_digest,
                 command.artifact_id,
+                command.update_policy == ProviderUpdatePolicy::Automatic,
             )
             .await?;
-        self.validate_candidate(
-            &prepared,
-            &command.provider_id,
-            None,
-            "manual",
-            evidence.as_ref(),
-        )
-        .await?;
+        self.validate_candidate(&prepared, &command.provider_id, None)
+            .await?;
         self.registry.commit_install(command, prepared).await
     }
 
-    pub(super) async fn update(
+    pub(super) async fn change_release(
         &self,
-        command: UpdateProvider,
-    ) -> Result<ProviderSnapshot, ApplicationError> {
-        self.apply_update(command, false).await
-    }
-
-    async fn apply_update(
-        &self,
-        command: UpdateProvider,
+        command: ChangeProviderRelease,
         automatic: bool,
     ) -> Result<ProviderSnapshot, ApplicationError> {
         let version = parse_provider_version(&command.version)?;
@@ -280,93 +120,66 @@ LIMIT 1000
             .acquire_lifecycle_lock()
             .await
             .map_err(internal_error)?;
-        let current = self.registry.update_target(&command.provider_id).await?;
+        let current = self
+            .registry
+            .installed_release(&command.provider_id)
+            .await?;
         if current.update_policy == ProviderUpdatePolicy::Pinned {
             return Err(ApplicationError::new(
                 ApplicationErrorCode::ProviderConflict,
-                "Unpin the installed release before replacing it.",
+                "Unpin this release before changing its version.",
+            ));
+        }
+        if current.index_digest == command.index_digest {
+            return Err(ApplicationError::new(
+                ApplicationErrorCode::ProviderConflict,
+                "This release is already installed.",
+            ));
+        }
+        let offered = current.available_version.as_deref() == Some(command.version.as_str())
+            && current.available_index_digest.as_deref() == Some(command.index_digest.as_str());
+        if automatic && !(offered && current.update_policy == ProviderUpdatePolicy::Automatic) {
+            return Err(ApplicationError::new(
+                ApplicationErrorCode::ProviderConflict,
+                "The source no longer offers this update.",
             ));
         }
         let current_version = Version::parse(&current.version).map_err(internal_error)?;
-        validate_update_selection(
-            &current_version,
-            &current.index_digest,
-            &version,
-            &command.index_digest,
-        )?;
-        if automatic
-            && (current.update_policy != ProviderUpdatePolicy::Automatic
-                || current.available_index_digest.as_deref() != Some(command.index_digest.as_str())
-                || current.available_version.as_deref() != Some(command.version.as_str())
-                || version <= current_version
-                || (current_version.pre.is_empty() && !version.pre.is_empty())
-                || !version.build.is_empty())
-        {
-            return Err(ApplicationError::new(
-                ApplicationErrorCode::ProviderConflict,
-                "Only a newer compatible release on the selected channel can update automatically. Review changed digests manually.",
-            ));
-        }
-        let source = current.source_snapshot()?;
-        let evidence = self
-            .registry
-            .verify_publisher(&source, &command.provider_id, &command.index_digest)
-            .await?;
-        if automatic && evidence.is_none() {
-            return Err(no_publisher());
-        }
+        let update_policy = if offered || version > current_version {
+            current.update_policy
+        } else {
+            ProviderUpdatePolicy::Manual
+        };
+        let source = current.source.clone().trusted_snapshot()?;
         let prepared = match self
             .registry
-            .prepare_artifact(
-                &source,
-                &command.provider_id,
-                &version,
-                &command.index_digest,
-                command.artifact_id,
-            )
-            .await
+            .prepare_previous(&command, current.previous_artifact_id)
+            .await?
         {
-            Ok(prepared) => prepared,
-            Err(error) => {
-                self.registry
-                    .record_update_error(
-                        &command.provider_id,
-                        &provider_update_error_message(&error),
-                        command.updated_at,
-                    )
-                    .await?;
-                return Err(error);
+            Some(prepared) => prepared,
+            None => {
+                self.prepare_release(
+                    &source,
+                    &command.provider_id,
+                    &version,
+                    &command.index_digest,
+                    command.artifact_id,
+                    automatic,
+                )
+                .await?
             }
         };
-        let connections = match self
-            .validate_candidate(
-                &prepared,
-                &command.provider_id,
-                Some(current.deployment()),
-                if automatic { "automatic" } else { "manual" },
-                evidence.as_ref(),
-            )
-            .await
-        {
-            Ok(connections) => connections,
-            Err(error) => {
-                self.registry
-                    .record_update_error(
-                        &command.provider_id,
-                        &provider_update_error_message(&error),
-                        command.updated_at,
-                    )
-                    .await?;
-                return Err(error);
-            }
-        };
+        let connections = self
+            .validate_candidate(&prepared, &command.provider_id, Some(current.artifact_id))
+            .await?;
         self.registry
-            .commit_update(
+            .commit_release(
                 command,
                 current,
                 prepared,
                 connections,
-                ProviderSelection::Forward,
+                automatic,
+                update_policy,
             )
             .await
     }
@@ -382,15 +195,12 @@ LIMIT 1000
                 .await
                 .map_err(internal_error)?;
             if command.update_policy == ProviderUpdatePolicy::Automatic {
-                let current = self.registry.update_target(&command.provider_id).await?;
-                let source = current.source_snapshot()?;
-                if source.publisher.is_none()
-                    || self
-                        .registry
-                        .retained_evidence(current.artifact_id)
-                        .await?
-                        .is_none()
-                {
+                let current = self
+                    .registry
+                    .installed_release(&command.provider_id)
+                    .await?;
+                let verified = current.verified_publisher.is_some();
+                if current.source.trusted_snapshot()?.publisher.is_none() || !verified {
                     return Err(no_publisher());
                 }
             }
@@ -402,12 +212,12 @@ LIMIT 1000
         if command.update_policy != ProviderUpdatePolicy::Automatic {
             return Ok(provider);
         }
-        self.automatic_update(UpdateProvider {
+        self.automatic_update(ChangeProviderRelease {
             provider_id: command.provider_id,
             artifact_id: crate::random_uuid()?,
             version: update.version,
             index_digest: update.index_digest,
-            updated_at: command.updated_at,
+            changed_at: command.updated_at,
         })
         .await?;
         self.registry.provider(&provider.provider_id).await
@@ -422,14 +232,108 @@ LIMIT 1000
             .registry
             .discover_updates(&command, recover_restore)
             .await?;
+        if source.revoked_at.is_none() {
+            self.repair_releases(&source, command.checked_at).await?;
+        }
         for update in updates {
             self.automatic_update(update).await?;
         }
         Ok(source)
     }
 
-    async fn automatic_update(&self, command: UpdateProvider) -> Result<(), ApplicationError> {
-        if let Err(error) = self.apply_update(command.clone(), true).await {
+    async fn repair_releases(
+        &self,
+        source: &ProviderSourceSnapshot,
+        checked_at: OffsetDateTime,
+    ) -> Result<(), ApplicationError> {
+        let provider_ids: Vec<String> = sqlx::query_scalar(
+            "SELECT provider_id FROM providers WHERE source_id = $1 ORDER BY provider_id",
+        )
+        .bind(source.id)
+        .fetch_all(&self.registry.pool)
+        .await
+        .map_err(internal_error)?;
+        for provider_id in provider_ids {
+            if let Err(error) = self.repair_release(source, &provider_id).await {
+                self.registry
+                    .record_update_error(
+                        &provider_id,
+                        &provider_update_error_message(&error),
+                        checked_at,
+                    )
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Downloads the installed release again if its files are missing, damaged or built for another
+    /// platform. Its index digest was approved when it was installed and covers every platform.
+    async fn repair_release(
+        &self,
+        source: &ProviderSourceSnapshot,
+        provider_id: &str,
+    ) -> Result<(), ApplicationError> {
+        let _lifecycle_lock = self
+            .registry
+            .acquire_lifecycle_lock()
+            .await
+            .map_err(internal_error)?;
+        let current = self.registry.installed_release(provider_id).await?;
+        if self
+            .registry
+            .artifact_usable(
+                current.artifact_id,
+                &current.platform,
+                &current.binary_digest,
+            )
+            .await
+            .map_err(internal_error)?
+        {
+            return Ok(());
+        }
+        let version = Version::parse(&current.version).map_err(internal_error)?;
+        let artifact = self
+            .registry
+            .pull_artifact(source, provider_id, &version, &current.index_digest)
+            .await?;
+        self.registry.remove_artifact(current.artifact_id).await;
+        self.registry
+            .stage_artifact(current.artifact_id, &artifact.binary)
+            .await?;
+        sqlx::query(
+            "WITH repaired AS (
+    UPDATE provider_installations
+    SET platform = $2, binary_digest = $3, metadata = $4
+    WHERE artifact_id = $1
+    RETURNING provider_id
+)
+
+UPDATE providers SET last_update_error = NULL
+WHERE provider_id IN (SELECT provider_id FROM repaired)
+",
+        )
+        .bind(current.artifact_id)
+        .bind(&self.registry.platform)
+        .bind(&artifact.binary_digest)
+        .bind(&artifact.metadata_value)
+        .execute(&self.registry.pool)
+        .await
+        .map_err(internal_error)?;
+        tracing::info!(
+            provider.id = %provider_id,
+            provider.version = %current.version,
+            provider.artifact.id = %current.artifact_id,
+            "provider release downloaded again"
+        );
+        Ok(())
+    }
+
+    async fn automatic_update(
+        &self,
+        command: ChangeProviderRelease,
+    ) -> Result<(), ApplicationError> {
+        if let Err(error) = self.change_release(command.clone(), true).await {
             sqlx::query(
                 "UPDATE providers SET last_update_error = $3
 WHERE
@@ -474,7 +378,7 @@ WHERE
             .verify_publisher(&source, &snapshot.provider_id, &snapshot.index_digest)
             .await
         {
-            Ok(evidence) => snapshot.publisher = evidence.map(|e| e.publisher),
+            Ok(publisher) => snapshot.publisher = publisher,
             Err(error) => snapshot.verification_error = Some(error.message),
         }
         Ok(snapshot)
@@ -483,17 +387,14 @@ WHERE
     async fn authorize_candidate(
         &self,
         provider_id: &str,
-        expected: Option<ProviderDeployment>,
+        expected: Option<Uuid>,
     ) -> Result<(), ApplicationError> {
         let identity = ProviderIdentity::parse(provider_id).map_err(internal_error)?;
         let row: Option<CandidateAdmission> = sqlx::query_as(
             r#"
-SELECT s.restore_quarantined, s.revoked_at, p.artifact_id, d.generation
+SELECT s.restore_quarantined, s.revoked_at, p.artifact_id
 FROM provider_sources s
 LEFT JOIN providers p ON p.provider_id = $2 AND p.source_id = s.id
-LEFT JOIN
-    provider_deployments d
-    ON d.provider_id = p.provider_id AND d.artifact_id = p.artifact_id
 WHERE s.id = $1
 "#,
         )
@@ -509,29 +410,52 @@ WHERE s.id = $1
         if admission.restore_quarantined {
             return Err(provider_source_restore_required());
         }
-        if admission.artifact_id != expected.map(|v| v.artifact_id)
-            || admission.generation != expected.map(|v| v.generation)
-        {
+        if admission.artifact_id != expected {
             return Err(ApplicationError::new(
                 ApplicationErrorCode::ProviderConflict,
-                "provider deployment changed before preflight",
+                "provider changed while its release was being prepared",
             ));
         }
         Ok(())
+    }
+
+    async fn prepare_release(
+        &self,
+        source: &ProviderSourceSnapshot,
+        provider_id: &str,
+        version: &Version,
+        index_digest: &str,
+        artifact_id: Uuid,
+        automatic: bool,
+    ) -> Result<PreparedArtifact, ApplicationError> {
+        let publisher = self
+            .registry
+            .verify_publisher(source, provider_id, index_digest)
+            .await?;
+        if automatic && publisher.is_none() {
+            return Err(no_publisher());
+        }
+        let artifact = self
+            .registry
+            .pull_artifact(source, provider_id, version, index_digest)
+            .await?;
+        self.registry
+            .stage_artifact(artifact_id, &artifact.binary)
+            .await?;
+        Ok(PreparedArtifact {
+            artifact_id,
+            artifact,
+            publisher,
+        })
     }
 
     async fn validate_candidate(
         &self,
         prepared: &PreparedArtifact,
         provider_id: &str,
-        expected: Option<ProviderDeployment>,
-        authority: &str,
-        evidence: Option<&publisher::Evidence>,
+        expected: Option<Uuid>,
     ) -> Result<Vec<(Uuid, i64)>, ApplicationError> {
         let result = async {
-            self.registry
-                .record_decision(prepared, provider_id, authority, evidence)
-                .await?;
             self.verify_staged(prepared).await?;
             self.authorize_candidate(provider_id, expected).await?;
             self.probe(prepared).await?;
@@ -546,7 +470,7 @@ WHERE s.id = $1
         }
         .await;
         if result.is_err() {
-            self.registry.discard_candidate(prepared.artifact_id).await;
+            self.registry.remove_artifact(prepared.artifact_id).await;
         }
         result
     }
@@ -572,7 +496,7 @@ WHERE s.id = $1
         &self,
         prepared: &PreparedArtifact,
         provider_id: &str,
-        active: ProviderDeployment,
+        active: Uuid,
     ) -> Result<Vec<(Uuid, i64)>, ApplicationError> {
         let selected = sqlx::query_as::<_, (Uuid, i64)>(
             "SELECT connection.id, connection.execution_revision
@@ -594,7 +518,7 @@ ORDER BY connection.id
             let repository = self.connections.as_ref().ok_or_else(|| {
                 ApplicationError::new(
                     ApplicationErrorCode::ProviderConflict,
-                    "provider update requires connection-aware candidate validation",
+                    "provider release change requires connection-aware candidate validation",
                 )
             })?;
             let stored = repository

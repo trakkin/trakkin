@@ -20,24 +20,29 @@ use crate::{
     models::providers::{ProviderIdentity, ProviderLaunchError, ProviderLaunchTarget},
 };
 
+const RELEASE_DAMAGED: &str =
+    "The installed release is missing or damaged. Refresh its source to download it again.";
+
 pub(crate) struct ProviderLifecycleLock {
     _file: std::fs::File,
 }
 
 #[derive(FromRow)]
-struct CachedArtifactRow {
+struct StoredArtifactRow {
     artifact_id: Uuid,
     provider_id: String,
-    version: String,
     platform: String,
     binary_digest: String,
-    metadata: Value,
+    active: bool,
 }
 
 #[derive(FromRow)]
 struct LaunchArtifactRow {
-    #[sqlx(flatten)]
-    artifact: CachedArtifactRow,
+    artifact_id: Uuid,
+    version: String,
+    platform: String,
+    binary_digest: String,
+    metadata: Value,
     trusted: bool,
 }
 
@@ -54,37 +59,34 @@ impl PostgresProviderRegistry {
             .await
             .map_err(internal_error)?;
 
-        let rows = sqlx::query_as::<_, CachedArtifactRow>(
-            "SELECT artifact_id, provider_id, version, platform, binary_digest, metadata
-FROM providers
+        let rows = sqlx::query_as::<_, StoredArtifactRow>(
+            "SELECT
+    installation.artifact_id,
+    installation.provider_id,
+    installation.platform,
+    installation.binary_digest,
+    installation.artifact_id = provider.artifact_id AS active
+FROM provider_installations installation
+JOIN providers provider ON provider.provider_id = installation.provider_id
+WHERE
+    installation.artifact_id
+    IN (provider.artifact_id, provider.previous_artifact_id)
 ",
         )
         .fetch_all(&self.pool)
         .await
         .map_err(internal_error)?;
-        let mut verified_bytes = HashSet::new();
-        let mut invalid_providers = Vec::new();
+        let mut usable = HashSet::new();
+        let mut damaged_providers = Vec::new();
         for row in rows {
-            let intact = artifact_matches(
-                &self.artifact_directory(row.artifact_id),
-                &row.binary_digest,
-            )
-            .await
-            .map_err(internal_error)?;
-            if intact {
-                verified_bytes.insert(row.artifact_id);
-            }
-            if !intact
-                || self
-                    .parse_artifact_metadata(
-                        &row.provider_id,
-                        &row.version,
-                        &row.platform,
-                        row.metadata,
-                    )
-                    .is_err()
+            if self
+                .artifact_usable(row.artifact_id, &row.platform, &row.binary_digest)
+                .await
+                .map_err(internal_error)?
             {
-                invalid_providers.push(row.provider_id);
+                usable.insert(row.artifact_id);
+            } else if row.active {
+                damaged_providers.push(row.provider_id);
             }
         }
         sqlx::query(
@@ -95,27 +97,11 @@ WHERE
     OR (provider_id <> ALL($1) AND last_update_error = $2)
 ",
         )
-        .bind(&invalid_providers)
-        .bind("Installed artifact is missing or invalid; restore the exact selected release")
+        .bind(&damaged_providers)
+        .bind(RELEASE_DAMAGED)
         .execute(&self.pool)
         .await
         .map_err(internal_error)?;
-
-        let retained = sqlx::query_as::<_, (Uuid, String)>(
-            "SELECT artifact_id, binary_digest FROM provider_installations",
-        )
-        .fetch_all(&self.pool)
-        .await
-        .map_err(internal_error)?;
-        for (id, digest) in retained {
-            if !verified_bytes.contains(&id)
-                && artifact_matches(&self.artifact_directory(id), &digest)
-                    .await
-                    .map_err(internal_error)?
-            {
-                verified_bytes.insert(id);
-            }
-        }
 
         let artifacts = self.persistent_root.join("artifacts");
         ensure_plain_directory(&artifacts)
@@ -129,7 +115,7 @@ WHERE
                 .file_name()
                 .to_str()
                 .and_then(|name| Uuid::parse_str(name).ok())
-                .is_some_and(|artifact_id| verified_bytes.contains(&artifact_id));
+                .is_some_and(|artifact_id| usable.contains(&artifact_id));
             if !keep {
                 remove_path_if_present(&entry.path())
                     .await
@@ -143,19 +129,24 @@ WHERE
         &self,
         provider_id: &str,
     ) -> Result<ProviderLaunchTarget, ProviderLaunchError> {
+        let _lifecycle_lock = self
+            .acquire_lifecycle_lock()
+            .await
+            .map_err(|error| ProviderLaunchError::Registry(error.to_string()))?;
         let row = sqlx::query_as::<_, LaunchArtifactRow>(
             "SELECT
-    p.artifact_id,
-    p.provider_id,
-    p.version,
-    p.platform,
-    p.binary_digest,
-    p.metadata,
-    (
-        s.id IS NOT NULL AND s.revoked_at IS NULL AND NOT s.restore_quarantined
-    ) AS trusted
-FROM providers p LEFT JOIN provider_sources s ON s.id = p.source_id
-WHERE p.provider_id = $1
+    installation.artifact_id,
+    installation.version,
+    installation.platform,
+    installation.binary_digest,
+    installation.metadata,
+    source.revoked_at IS NULL AND NOT source.restore_quarantined AS trusted
+FROM providers provider
+JOIN
+    provider_installations installation
+    ON installation.artifact_id = provider.artifact_id
+JOIN provider_sources source ON source.id = provider.source_id
+WHERE provider.provider_id = $1
 ",
         )
         .bind(provider_id)
@@ -169,68 +160,23 @@ WHERE p.provider_id = $1
                 "provider source execution trust is not active",
             ));
         }
-        let target = self.launch_target(row.artifact).await?;
-        let current: bool = sqlx::query_scalar(
-            "SELECT EXISTS(
-    SELECT 1 FROM providers p
-    JOIN provider_sources s ON s.id = p.source_id
-    JOIN
-        provider_deployments d
-        ON d.provider_id = p.provider_id AND d.artifact_id = p.artifact_id
-    JOIN
-        provider_installation_authorizations a
-        ON a.artifact_id = p.artifact_id AND a.provider_id = p.provider_id
-    WHERE
-        p.provider_id = $1
-        AND p.artifact_id = $2
-        AND s.revoked_at IS NULL
-        AND NOT s.restore_quarantined
-        AND a.index_digest = p.index_digest
-        AND a.manifest_digest = p.manifest_digest
-        AND a.metadata_digest = p.metadata_digest
-        AND a.binary_digest = p.binary_digest
-        AND a.platform = p.platform
-        AND a.metadata = p.metadata
-)",
-        )
-        .bind(provider_id)
-        .bind(target.artifact_id)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(|error| ProviderLaunchError::Registry(error.to_string()))?;
-        if !current {
-            return Err(invalid_artifact(
-                provider_id,
-                "provider authorization changed before launch",
-            ));
+        self.validate_artifact_metadata(provider_id, &row.version, row.metadata)
+            .map_err(|reason| invalid_artifact(provider_id, reason))?;
+        if !self
+            .artifact_usable(row.artifact_id, &row.platform, &row.binary_digest)
+            .await?
+        {
+            return Err(invalid_artifact(provider_id, RELEASE_DAMAGED));
         }
-        Ok(target)
-    }
-
-    async fn launch_target(
-        &self,
-        row: CachedArtifactRow,
-    ) -> Result<ProviderLaunchTarget, ProviderLaunchError> {
-        self.validate_artifact_metadata(
-            &row.provider_id,
-            &row.version,
-            &row.platform,
-            row.metadata,
-        )
-        .map_err(|reason| invalid_artifact(&row.provider_id, reason))?;
         let working_directory = self
-            .materialize(row.artifact_id, &row.binary_digest, &row.provider_id)
+            .materialize(row.artifact_id, &row.binary_digest, provider_id)
             .await?;
+        let identity = ProviderIdentity::parse(provider_id).map_err(|_| {
+            invalid_artifact(provider_id, "provider identity is not source-qualified")
+        })?;
         Ok(ProviderLaunchTarget {
-            published_id: ProviderIdentity::parse(&row.provider_id)
-                .map_err(|_| {
-                    invalid_artifact(
-                        &row.provider_id,
-                        "provider identity is not source-qualified",
-                    )
-                })?
-                .published_id,
-            provider_id: row.provider_id,
+            provider_id: provider_id.to_owned(),
+            published_id: identity.published_id,
             version: row.version,
             artifact_id: row.artifact_id,
             executable: working_directory.join(PROVIDER_EXECUTABLE),
@@ -242,33 +188,16 @@ WHERE p.provider_id = $1
         &self,
         provider_id: &str,
         version: &str,
-        platform: &str,
         metadata: Value,
     ) -> Result<(), String> {
-        self.parse_artifact_metadata(provider_id, version, platform, metadata)?
-            .compatibility(true)
-            .require_compatible()
-            .map_err(|error| error.message)
-    }
-
-    fn parse_artifact_metadata(
-        &self,
-        provider_id: &str,
-        version: &str,
-        platform: &str,
-        metadata: Value,
-    ) -> Result<ProviderMetadata, String> {
-        if platform != self.platform {
-            return Err("provider platform does not match this host".to_owned());
-        }
         let version = Version::parse(version).map_err(|error| error.to_string())?;
         let metadata = serde_json::from_value::<ProviderMetadata>(metadata)
             .map_err(|error| error.to_string())?;
         let identity = ProviderIdentity::parse(provider_id).map_err(|error| error.to_string())?;
         metadata
-            .validate(&identity.published_id, &version, platform)
-            .map_err(|error| error.message)?;
-        Ok(metadata)
+            .validate(&identity.published_id, &version, &self.platform)
+            .and_then(|()| metadata.compatibility(true).require_compatible())
+            .map_err(|error| error.message)
     }
 
     async fn materialize(
@@ -277,17 +206,6 @@ WHERE p.provider_id = $1
         binary_digest: &str,
         provider_id: &str,
     ) -> Result<PathBuf, ProviderLaunchError> {
-        let _lifecycle_lock = self
-            .acquire_lifecycle_lock()
-            .await
-            .map_err(|error| ProviderLaunchError::Registry(error.to_string()))?;
-        let source = self.artifact_directory(artifact_id);
-        if !artifact_matches(&source, binary_digest).await? {
-            return Err(invalid_artifact(
-                provider_id,
-                "provider binary does not match its database record",
-            ));
-        }
         let destination = self.runtime_root.join(artifact_id.to_string());
         if artifact_matches(&destination, binary_digest).await? {
             return Ok(destination);
@@ -298,7 +216,12 @@ WHERE p.provider_id = $1
         remove_path_if_present(&staging).await?;
         tokio::fs::create_dir(&staging).await?;
         let executable = staging.join(PROVIDER_EXECUTABLE);
-        tokio::fs::copy(source.join(PROVIDER_EXECUTABLE), &executable).await?;
+        tokio::fs::copy(
+            self.artifact_directory(artifact_id)
+                .join(PROVIDER_EXECUTABLE),
+            &executable,
+        )
+        .await?;
         set_executable_permissions(&executable).await?;
         if !artifact_matches(&staging, binary_digest).await? {
             let _ = tokio::fs::remove_dir_all(&staging).await;

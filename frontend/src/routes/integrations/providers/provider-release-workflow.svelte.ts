@@ -1,8 +1,8 @@
 import { getErrorMessage } from "#/lib/api/client.ts";
 import {
+  changeProviderRelease,
   inspectProviderRelease,
   installProvider,
-  updateProvider,
   type ProviderReleaseInspectionResponse,
   type ProviderResponse,
   type ProviderSourceResponse,
@@ -85,15 +85,16 @@ export function providerReleaseWorkflow(
       installed && inspection && installed.version === version && installed.indexDigest === inspection.indexDigest,
     ),
   );
-  const action = $derived(
-    !installed
-      ? "Install provider"
-      : alreadyInstalled
-        ? "Installed"
-        : installed.version === version
-          ? "Replace provider"
-          : "Update provider",
+  const newer = $derived(
+    Boolean(installed && versions.includes(version)) &&
+      versions.indexOf(version) < versions.indexOf(installed?.version ?? ""),
   );
+  const action = $derived.by(() => {
+    if (!installed) return "Install provider";
+    if (alreadyInstalled) return "Installed";
+    if (installed.version === version) return "Replace provider";
+    return newer ? "Update provider" : `Switch to v${version}`;
+  });
   const pendingKey = $derived(installed ? `provider:${installed.providerId}` : "provider:install");
 
   const disabled = $derived(
@@ -109,11 +110,15 @@ export function providerReleaseWorkflow(
     const reviewed = inspection;
     const digest = reviewed.indexDigest;
     const selected = { sourceId, providerId, version, indexDigest: digest, updatePolicy: policy };
-    const updating = Boolean(installed);
+    const replacing = Boolean(installed);
     return async (signal: AbortSignal) => {
       let added: ProviderResponse | undefined;
-      if (updating)
-        await updateProvider(selected.providerId, { version: selected.version, indexDigest: digest }, { signal });
+      if (replacing)
+        await changeProviderRelease(
+          selected.providerId,
+          { version: selected.version, indexDigest: digest },
+          { signal },
+        );
       else added = await installProvider(selected, { signal });
       if (!signal.aborted && inspection === reviewed) close();
       return added;
@@ -154,6 +159,9 @@ export function providerReleaseWorkflow(
     },
     get installed() {
       return installed;
+    },
+    get newer() {
+      return newer;
     },
     get loading() {
       return loading;

@@ -125,25 +125,9 @@ CREATE TABLE providers (
         AND split_part(provider_id, '/', 2) ~ '^[a-z0-9]+([.-][a-z0-9]+)*$'
         AND length(split_part(provider_id, '/', 2)) <= 256
     ),
-    artifact_id UUID NOT NULL UNIQUE,
     source_id UUID NOT NULL REFERENCES provider_sources(id) ON DELETE RESTRICT,
-    version TEXT NOT NULL CHECK (version <> ''),
-    platform TEXT NOT NULL CHECK (
-        platform IN ('linux/amd64', 'linux/arm64')
-    ),
-    index_digest TEXT NOT NULL CHECK (
-        index_digest ~ '^sha256:[0-9a-f]{64}$'
-    ),
-    manifest_digest TEXT NOT NULL CHECK (
-        manifest_digest ~ '^sha256:[0-9a-f]{64}$'
-    ),
-    metadata_digest TEXT NOT NULL CHECK (
-        metadata_digest ~ '^sha256:[0-9a-f]{64}$'
-    ),
-    binary_digest TEXT NOT NULL CHECK (
-        binary_digest ~ '^sha256:[0-9a-f]{64}$'
-    ),
-    metadata JSONB NOT NULL,
+    artifact_id UUID NOT NULL UNIQUE,
+    previous_artifact_id UUID,
     update_policy TEXT NOT NULL CHECK (
         update_policy IN ('manual', 'automatic', 'pinned')
     ),
@@ -153,143 +137,54 @@ CREATE TABLE providers (
     ),
     available_discovered_at TIMESTAMPTZ,
     last_update_error TEXT,
-    installed_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL,
-    selection_kind TEXT NOT NULL DEFAULT 'activate' CHECK (
-        selection_kind IN ('activate', 'rollback', 'operator_recovery')
-    ),
-    selection_reason TEXT,
     CHECK (
         (available_version IS NULL) = (available_discovered_at IS NULL)
     ),
-    CHECK ((available_version IS NULL) = (available_index_digest IS NULL)),
-    CHECK (
-        available_version IS NULL OR available_index_digest <> index_digest
-    )
+    CHECK ((available_version IS NULL) = (available_index_digest IS NULL))
 );
 
 CREATE TABLE provider_installations (
     artifact_id UUID PRIMARY KEY,
-    provider_id TEXT NOT NULL,
-    source_id UUID NOT NULL,
-    version TEXT NOT NULL,
-    index_digest TEXT NOT NULL,
-    binary_digest TEXT NOT NULL,
+    provider_id TEXT NOT NULL REFERENCES providers(
+        provider_id
+    ) ON DELETE CASCADE,
+    version TEXT NOT NULL CHECK (version <> ''),
+    platform TEXT NOT NULL CHECK (
+        platform IN ('linux/amd64', 'linux/arm64')
+    ),
+    index_digest TEXT NOT NULL CHECK (
+        index_digest ~ '^sha256:[0-9a-f]{64}$'
+    ),
+    binary_digest TEXT NOT NULL CHECK (
+        binary_digest ~ '^sha256:[0-9a-f]{64}$'
+    ),
     metadata JSONB NOT NULL,
-    installed_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp
-);
-
-CREATE TABLE provider_installation_authorizations (
-    artifact_id UUID PRIMARY KEY REFERENCES provider_installations(
-        artifact_id
-    ) DEFERRABLE INITIALLY DEFERRED,
-    provider_id TEXT NOT NULL,
-    platform TEXT NOT NULL CHECK (platform IN ('linux/amd64', 'linux/arm64')),
-    index_digest TEXT NOT NULL CHECK (index_digest ~ '^sha256:[0-9a-f]{64}$'),
-    manifest_digest TEXT NOT NULL CHECK (
-        manifest_digest ~ '^sha256:[0-9a-f]{64}$'
-    ),
-    metadata_digest TEXT NOT NULL CHECK (
-        metadata_digest ~ '^sha256:[0-9a-f]{64}$'
-    ),
-    binary_digest TEXT NOT NULL CHECK (binary_digest ~ '^sha256:[0-9a-f]{64}$'),
-    metadata JSONB NOT NULL,
-    verified_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp
-);
-
-CREATE FUNCTION retain_provider_installation_authorization() RETURNS TRIGGER
-LANGUAGE plpgsql AS $$
-BEGIN
-    IF TG_OP='DELETE' OR NEW IS DISTINCT FROM OLD THEN
-        RAISE EXCEPTION 'provider installation authorization is immutable' USING ERRCODE='55000';
-    END IF;
-    RETURN NEW;
-END
-$$;
-
-CREATE TRIGGER provider_installation_authorization_immutable
-BEFORE UPDATE OR DELETE ON provider_installation_authorizations
-FOR EACH ROW EXECUTE FUNCTION retain_provider_installation_authorization();
-
-CREATE TABLE provider_release_decisions (
-    artifact_id UUID PRIMARY KEY,
-    provider_id TEXT NOT NULL,
-    repository_url TEXT NOT NULL,
-    version TEXT NOT NULL,
-    platform TEXT NOT NULL,
-    index_digest TEXT NOT NULL,
-    manifest_digest TEXT NOT NULL,
-    metadata_digest TEXT NOT NULL,
-    binary_digest TEXT NOT NULL,
-    authority TEXT NOT NULL CHECK (
-        authority IN ('manual', 'automatic', 'retained')
-    ),
     publisher TEXT,
-    bundle_digest TEXT,
-    decided_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
-    CHECK (authority <> 'automatic' OR publisher IS NOT NULL),
-    CHECK ((publisher IS NULL) = (bundle_digest IS NULL))
+    automatic BOOLEAN NOT NULL,
+    installed_at TIMESTAMPTZ NOT NULL
 );
 
-CREATE TRIGGER provider_release_decision_immutable
-BEFORE UPDATE OR DELETE ON provider_release_decisions
-FOR EACH ROW EXECUTE FUNCTION retain_provider_installation_authorization();
-
-CREATE TABLE provider_activation_history (
-    provider_id TEXT NOT NULL,
-    generation BIGINT NOT NULL,
-    previous_artifact_id UUID REFERENCES provider_installations(artifact_id),
-    artifact_id UUID NOT NULL REFERENCES provider_installations(artifact_id),
-    selection_kind TEXT NOT NULL CHECK (
-        selection_kind IN ('activate', 'rollback', 'operator_recovery')
-    ),
-    reason TEXT,
-    activated_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
-    PRIMARY KEY (provider_id, generation),
-    CHECK (
-        selection_kind <> 'operator_recovery'
-        OR length(reason) BETWEEN 8 AND 1024
-    )
+CREATE INDEX provider_installation_history ON provider_installations (
+    provider_id, installed_at DESC
 );
 
-CREATE TABLE provider_deployments (
-    provider_id TEXT PRIMARY KEY,
-    artifact_id UUID NOT NULL REFERENCES provider_installations(artifact_id),
-    generation BIGINT NOT NULL DEFAULT 1 CHECK (generation > 0),
-    activated_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp
-);
+ALTER TABLE providers
+ADD FOREIGN KEY (artifact_id) REFERENCES provider_installations(
+    artifact_id
+) DEFERRABLE INITIALLY DEFERRED,
+ADD FOREIGN KEY (previous_artifact_id) REFERENCES provider_installations(
+    artifact_id
+) DEFERRABLE INITIALLY DEFERRED;
 
-CREATE FUNCTION activate_provider_deployment() RETURNS TRIGGER
+CREATE FUNCTION rediscover_provider_connections() RETURNS TRIGGER
 LANGUAGE plpgsql AS $$
-DECLARE
-    next_generation BIGINT;
-    previous_artifact UUID;
 BEGIN
-    IF TG_OP = 'UPDATE' AND NEW.artifact_id = OLD.artifact_id THEN
-        RETURN NEW;
-    END IF;
-    SELECT artifact_id INTO previous_artifact FROM provider_deployments
-    WHERE provider_id = NEW.provider_id FOR UPDATE;
     IF EXISTS (
         SELECT 1 FROM connection_discoveries discovery
         JOIN connections connection ON connection.id=discovery.connection_id
         WHERE connection.provider_id=NEW.provider_id AND discovery.status IN ('running','cancelling')
     ) THEN RAISE EXCEPTION 'provider source discovery is active' USING ERRCODE='55000'; END IF;
-    INSERT INTO provider_installations (
-        artifact_id, provider_id, source_id, version, index_digest, binary_digest, metadata
-    ) VALUES (
-        NEW.artifact_id, NEW.provider_id, NEW.source_id, NEW.version,
-        NEW.index_digest, NEW.binary_digest, NEW.metadata
-    ) ON CONFLICT (artifact_id) DO NOTHING;
-    INSERT INTO provider_deployments (provider_id, artifact_id)
-    VALUES (NEW.provider_id, NEW.artifact_id)
-    ON CONFLICT (provider_id) DO UPDATE SET
-        artifact_id = excluded.artifact_id,
-        generation = provider_deployments.generation + 1,
-        activated_at = CURRENT_TIMESTAMP
-    RETURNING generation INTO next_generation;
-    INSERT INTO provider_activation_history(provider_id,generation,previous_artifact_id,artifact_id,selection_kind,reason)
-    VALUES(NEW.provider_id,next_generation,previous_artifact,NEW.artifact_id,NEW.selection_kind,NEW.selection_reason);
     INSERT INTO connection_discoveries (connection_id,id,status)
     SELECT connection.id,gen_random_uuid(),'queued'
     FROM connections connection
@@ -302,9 +197,10 @@ BEGIN
 END
 $$;
 
-CREATE TRIGGER provider_deployment_activation
-BEFORE INSERT OR UPDATE OF artifact_id ON providers
-FOR EACH ROW EXECUTE FUNCTION activate_provider_deployment();
+CREATE TRIGGER providers_rediscover_connections
+BEFORE UPDATE OF artifact_id ON providers
+FOR EACH ROW WHEN (old.artifact_id <> new.artifact_id)
+EXECUTE FUNCTION rediscover_provider_connections();
 
 CREATE TABLE connections (
     id UUID PRIMARY KEY,
@@ -1353,8 +1249,8 @@ BEGIN
 END
 $$;
 
-CREATE TRIGGER checkpoint_before_activation
-BEFORE UPDATE OF artifact_id ON provider_deployments
+CREATE TRIGGER providers_checkpoint_catalog
+BEFORE UPDATE OF artifact_id ON providers
 FOR EACH ROW WHEN (old.artifact_id <> new.artifact_id)
 EXECUTE FUNCTION checkpoint_provider();
 
@@ -1388,7 +1284,7 @@ CREATE INDEX activity_timeline ON activity (user_id, occurred_at DESC, id);
 CREATE TABLE catalog_event_cursors (
     source_id UUID PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
     connection_revision BIGINT NOT NULL,
-    deployment_generation BIGINT NOT NULL,
+    artifact_id UUID NOT NULL,
     replay_cursor TEXT,
     revision BIGINT NOT NULL,
     completed_through TIMESTAMPTZ,

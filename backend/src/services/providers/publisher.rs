@@ -8,13 +8,9 @@ use sigstore_verify::{
     trust_root::{SIGSTORE_PRODUCTION_TRUSTED_ROOT, TrustedRoot},
     types::{Bundle, DerPublicKey, Sha256Hash, SignatureContent},
 };
-use sqlx::FromRow;
 use uuid::Uuid;
 
-use super::{
-    PostgresProviderRegistry, PreparedArtifact, sources::provider_source_revoked,
-    support::internal_error,
-};
+use super::{PostgresProviderRegistry, support::internal_error};
 use crate::{
     adapters::oci::parse_repository_url,
     error::{ApplicationError, ApplicationErrorCode},
@@ -24,12 +20,6 @@ use crate::{
 const OFFICIAL_SOURCE: Uuid = uuid::uuid!("714f3570-8870-4c39-a621-27fb1307b610");
 const OFFICIAL_IDENTITY: &str =
     "https://github.com/trakkin/trakkin-providers/.github/workflows/publish.yaml@refs/heads/main";
-
-#[derive(FromRow)]
-pub(super) struct Evidence {
-    pub publisher: String,
-    bundle_digest: String,
-}
 
 enum Signer {
     Keyless(Vec<(String, VerificationPolicy)>),
@@ -144,7 +134,7 @@ impl Signer {
         }
     }
 
-    fn verify(&self, repository: &str, digest: &str, bytes: &[u8]) -> Option<Evidence> {
+    fn verify(&self, repository: &str, digest: &str, bytes: &[u8]) -> Option<String> {
         let hex_digest = digest.strip_prefix("sha256:")?;
         let artifact = Sha256Hash::from_hex(hex_digest).ok()?;
         let bundle = Bundle::from_json(std::str::from_utf8(bytes).ok()?).ok()?;
@@ -172,10 +162,7 @@ impl Signer {
                 label
             }
         };
-        Some(Evidence {
-            publisher: publisher.clone(),
-            bundle_digest: format!("sha256:{}", hex::encode(Sha256::digest(bytes))),
-        })
+        Some(publisher.clone())
     }
 }
 
@@ -213,7 +200,7 @@ impl PostgresProviderRegistry {
         source: &ProviderSourceSnapshot,
         provider_id: &str,
         digest: &str,
-    ) -> Result<Option<Evidence>, ApplicationError> {
+    ) -> Result<Option<String>, ApplicationError> {
         ProviderIdentity::parse_for_source(provider_id, source.id).map_err(|_| unverified())?;
         let Some(publisher) = &source.publisher else {
             return Ok(None);
@@ -229,90 +216,17 @@ impl PostgresProviderRegistry {
         .map_err(|_| attestations_unavailable())?
         .map_err(|_| attestations_unavailable())?;
         let digest = digest.to_owned();
-        let proof = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             bundles
                 .iter()
                 .find_map(|bytes| signer.verify(&repository.reference, &digest, bytes))
         })
         .await
         .map_err(internal_error)?
-        .ok_or_else(unverified)?;
-        Ok(Some(proof))
-    }
-
-    pub(super) async fn retained_evidence(
-        &self,
-        artifact_id: Uuid,
-    ) -> Result<Option<Evidence>, ApplicationError> {
-        sqlx::query_as(
-            "SELECT publisher, bundle_digest
-FROM provider_release_decisions
-WHERE artifact_id = $1 AND publisher IS NOT NULL",
-        )
-        .bind(artifact_id)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(internal_error)
-    }
-
-    pub(super) async fn record_decision(
-        &self,
-        prepared: &PreparedArtifact,
-        provider_id: &str,
-        authority: &str,
-        proof: Option<&Evidence>,
-    ) -> Result<(), ApplicationError> {
-        let identity = ProviderIdentity::parse(provider_id).map_err(internal_error)?;
-        let artifact = &prepared.artifact;
-        let inserted = sqlx::query(
-            r#"
-INSERT INTO provider_release_decisions (
-    artifact_id, provider_id, repository_url, version, platform, index_digest,
-    manifest_digest,
-    metadata_digest,
-    binary_digest,
-    authority,
-    publisher,
-    bundle_digest
-)
-SELECT
-    $1 AS artifact_id,
-    $2 AS provider_id,
-    repository_url,
-    $3 AS version,
-    $4 AS platform,
-    $5 AS index_digest,
-    $6 AS manifest_digest,
-    $7 AS metadata_digest,
-    $8 AS binary_digest,
-    $9 AS authority,
-    $10 AS publisher,
-    $11 AS bundle_digest
-FROM provider_sources
-WHERE id = $12 AND revoked_at IS NULL AND NOT restore_quarantined
-"#,
-        )
-        .bind(prepared.artifact_id)
-        .bind(provider_id)
-        .bind(artifact.metadata.version.to_string())
-        .bind(&self.platform)
-        .bind(&artifact.index_digest)
-        .bind(&artifact.manifest_digest)
-        .bind(&artifact.metadata_digest)
-        .bind(&artifact.binary_digest)
-        .bind(authority)
-        .bind(proof.map(|p| &p.publisher))
-        .bind(proof.map(|p| &p.bundle_digest))
-        .bind(identity.source_id)
-        .execute(&self.pool)
-        .await
-        .map_err(internal_error)?;
-        if inserted.rows_affected() != 1 {
-            return Err(provider_source_revoked());
-        }
-        Ok(())
+        .ok_or_else(unverified)
+        .map(Some)
     }
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

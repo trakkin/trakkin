@@ -1,33 +1,32 @@
 <script lang="ts">
-import { Download, History, RotateCcw } from "@lucide/svelte";
-import { Button, Chip, Disclosure, LoadingState, MetadataGrid, Notice, SectionHeading } from "@trakkin/svelte";
+import { Download, History, RotateCcw, Tags } from "@lucide/svelte";
+import { AlertDialog, Button, Chip, LoadingState, MetadataGrid, Notice, SectionHeading } from "@trakkin/svelte";
 import { getAbortSignal, onDestroy, untrack } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import {
+  changeProviderRelease,
   providerHistory,
-  rollbackProvider,
-  type ProviderHistoryResponse,
+  type ProviderInstallationResponse,
   type ProviderResponse,
   type ProviderSourceResponse,
-  type RetainedProviderInstallationSnapshot as Installation,
 } from "#/lib/api/generated/client.ts";
-import { formatTimestamp, sentenceLabel } from "#/lib/presentation/format.ts";
+import { formatTimestamp } from "#/lib/presentation/format.ts";
 import { providerReleaseWorkflow } from "#/routes/integrations/providers/provider-release-workflow.svelte.ts";
 import ProviderReleaseReview from "#/routes/integrations/providers/ProviderReleaseReview.svelte";
-import ProviderRollback from "#/routes/integrations/providers/ProviderRollback.svelte";
 import ReleaseDigest from "#/routes/integrations/providers/ReleaseDigest.svelte";
 
 type Props = {
   provider: ProviderResponse;
   source?: ProviderSourceResponse;
   busy: boolean;
+  onchoose: () => void;
   onmutate: (
     mutation: (signal: AbortSignal) => Promise<unknown>,
     onerror: (message: string) => void,
   ) => Promise<boolean>;
 };
 
-let { provider, source, busy, onmutate }: Props = $props();
+let { provider, source, busy, onchoose, onmutate }: Props = $props();
 
 const lifetime = new AbortController();
 onDestroy(() => lifetime.abort());
@@ -37,17 +36,17 @@ const review = providerReleaseWorkflow(
   lifetime.signal,
 );
 const pinned = $derived(provider.updatePolicy === "pinned");
+const locked = $derived(busy || pinned || !source || Boolean(source.revokedAt));
+const previous = $derived(provider.previousRelease);
 const changed = $derived(review.inspection && review.inspection.indexDigest !== provider.indexDigest);
-let history = $state.raw<ProviderHistoryResponse>();
+let history = $state.raw<ProviderInstallationResponse[]>();
 let historyError = $state("");
 let retry = $state(0);
 let replaceError = $state("");
 let replacing = $state(false);
 let limit = $state(5);
-let selected = $state<{ installation: Installation; generation: string }>();
-const past = $derived(
-  history?.installations.filter((item) => !item.active && item.artifactId !== history?.artifactId) ?? [],
-);
+let switching = $state(false);
+let switchError = $state("");
 
 $effect(() => {
   const target = provider;
@@ -86,17 +85,15 @@ async function replace() {
   }
 }
 
-async function restore(reason: string | null, report: (message: string) => void) {
-  if (!selected || busy || pinned) return;
-  const { installation, generation } = selected;
-  if (!installation.compatible || !installation.verified || installation.active) return;
-  const request = {
-    retainedArtifactId: installation.artifactId,
-    expectedGeneration: generation,
-    recoveryReason: reason,
-  };
-  const restored = await onmutate((signal) => rollbackProvider(provider.providerId, request, { signal }), report);
-  if (restored) selected = undefined;
+async function switchBack() {
+  if (!previous || locked) return;
+  const { version, indexDigest } = previous;
+  switchError = "";
+  const switched = await onmutate(
+    (signal) => changeProviderRelease(provider.providerId, { version, indexDigest }, { signal }),
+    (message) => (switchError = message),
+  );
+  if (switched) switching = false;
 }
 </script>
 
@@ -167,112 +164,106 @@ async function restore(reason: string | null, report: (message: string) => void)
     {/if}
   {/if}
   {#if replaceError}<Notice>{replaceError}</Notice>{/if}
-  {#if pinned}<p class="text-meta text-text-muted">
-      Unpin this release before replacing it or restoring a past version.
-    </p>{/if}
+  {#if pinned}<p class="text-meta text-text-muted">Unpin this release before changing its version.</p>{/if}
 </section>
 
-{#if historyError}
-  <Notice>
-    {historyError}{#snippet actions()}<Button
-        size="sm"
-        onclick={() => retry++}
-      >
-        Retry history
-      </Button>{/snippet}
-  </Notice>
-{:else if !history}
-  <LoadingState
-    inline
-    label="Loading history&hellip;"
-  />
-{:else if past.length}
-  <section
-    aria-label="Past versions"
-    class="min-w-0 space-y-2 pt-1"
+<section
+  aria-label="Version history"
+  class="min-w-0 space-y-2 pt-1"
+>
+  <SectionHeading
+    level={4}
+    icon={History}
   >
-    <SectionHeading
-      level={4}
-      icon={History}
+    Version history
+  </SectionHeading>
+  <div class="control-group flex-wrap">
+    {#if previous}
+      <Button
+        size="sm"
+        icon={RotateCcw}
+        disabled={locked || !previous.compatible}
+        title={previous.compatible
+          ? "Use the copy saved on this server"
+          : `This version of Trakkin can't run v${previous.version}`}
+        aria-haspopup="dialog"
+        onclick={() => {
+          switchError = "";
+          switching = true;
+        }}
+      >
+        Switch back to saved v{previous.version}
+      </Button>
+    {/if}
+    <Button
+      size="sm"
+      icon={Tags}
+      disabled={locked}
+      aria-haspopup="dialog"
+      onclick={onchoose}
     >
-      Past versions
-    </SectionHeading>
-    <ul
-      aria-label="Retained provider installations"
+      Choose another version
+    </Button>
+  </div>
+  {#if historyError}
+    <Notice>
+      {historyError}{#snippet actions()}<Button
+          size="sm"
+          onclick={() => retry++}
+        >
+          Retry history
+        </Button>{/snippet}
+    </Notice>
+  {:else if !history}
+    <LoadingState
+      inline
+      label="Loading history&hellip;"
+    />
+  {:else}
+    <ol
+      aria-label="Installed versions"
       class="divide-y divide-border-subtle"
     >
-      {#each past.slice(0, limit) as item (item.artifactId)}
-        {const eligible = $derived(item.verified && item.compatible)}
-        <li class="flex min-w-0 items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
-          <div class="min-w-0 space-y-1">
-            <div class="control-group flex-wrap text-meta text-text-muted">
-              <span class="font-mono font-medium wrap-anywhere text-text-primary">v{item.version}</span>
-              <span class="wrap-anywhere">{item.platform || "Unknown platform"}</span>
-              {#if !eligible}<Chip
-                  size="inline"
-                  tone="warning"
-                >
-                  {item.verified ? "Incompatible" : "Unverified"}
-                </Chip>{/if}
-            </div>
-            <code
-              class="block truncate text-meta text-text-muted"
-              title={item.indexDigest}
-            >
-              {item.indexDigest}
-            </code>
+      {#each history.slice(0, limit) as item, index (index)}
+        <li class="min-w-0 space-y-1 py-2 text-meta text-text-muted last:pb-0">
+          <div class="control-group flex-wrap">
+            <span class="font-mono font-medium wrap-anywhere text-text-primary">v{item.version}</span>
+            <span>{formatTimestamp(item.installedAt)}</span>
+            <Chip size="inline">{item.automatic ? "Automatic" : "Manual"}</Chip>
           </div>
-          {#if eligible}
-            <Button
-              size="sm"
-              icon={RotateCcw}
-              disabled={busy || pinned}
-              aria-label={`Restore v${item.version} (${item.platform || "Unknown platform"})`}
-              aria-haspopup="dialog"
-              onclick={() => {
-                if (history) selected = { installation: item, generation: history.generation };
-              }}
-            >
-              Restore
-            </Button>
-          {/if}
+          <code
+            class="block truncate"
+            title={item.indexDigest}
+          >
+            {item.indexDigest}
+          </code>
         </li>
       {/each}
-    </ul>
-    {#if past.length > limit}<Button
+    </ol>
+    {#if history.length > limit}<Button
         size="sm"
         variant="ghost"
         onclick={() => (limit += 10)}
       >
         Show older versions
       </Button>{/if}
-  </section>
-{/if}
-{#if history?.activations.length}
-  <Disclosure
-    label="Activation history"
-    class="border-t border-border-subtle pt-3"
+  {/if}
+</section>
+<AlertDialog.Root
+  open={switching && !!previous}
+  onOpenChange={(open) => {
+    if (!open && !busy) switching = false;
+  }}
+>
+  <AlertDialog.Confirm
+    title={`Switch back to saved v${previous?.version}?`}
+    confirmLabel="Switch version"
+    variant="primary"
+    {busy}
+    error={switchError}
+    onconfirm={switchBack}
   >
-    <ol
-      aria-label="Provider activation history"
-      class="mt-2 divide-y divide-border-subtle text-meta text-text-muted"
-    >
-      {#each history.activations as activation (activation.generation)}
-        <li class="space-y-1 py-2 wrap-anywhere last:pb-0">
-          <p class="text-text-secondary">
-            Generation {activation.generation} &middot; {sentenceLabel(activation.selectionKind)}
-          </p>
-          <code class="block">{activation.artifactId}</code>
-          {#if activation.reason}<p>{activation.reason}</p>{/if}
-        </li>
-      {/each}
-    </ol>
-  </Disclosure>
-{/if}
-<ProviderRollback
-  installation={selected?.installation}
-  {busy}
-  {pinned}
-  onrestore={restore}
-  onclose={() => (selected = undefined)}
-/>
+    Trakkin will use the copy saved on this server. Automatic updates turn off unless that copy is a newer version.
+    Switching doesn't undo changes to your accounts.
+  </AlertDialog.Confirm>
+</AlertDialog.Root>

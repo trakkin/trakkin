@@ -23,9 +23,9 @@ use trakkin::{
     },
     models::{
         providers::{
-            ChangeProviderUpdatePolicy, InspectProviderRelease, InstallProvider, ProviderPublisher,
-            ProviderRegistryApi, ProviderUpdatePolicy, RefreshProviderSource, RollbackProvider,
-            TrustProviderSource,
+            ChangeProviderRelease, ChangeProviderUpdatePolicy, InspectProviderRelease,
+            InstallProvider, ProviderPublisher, ProviderRegistryApi, ProviderUpdatePolicy,
+            RefreshProviderSource, TrustProviderSource,
         },
         value::ScalarValue,
     },
@@ -403,16 +403,16 @@ async fn signed_installation_and_automatic_replacement() {
     let pinned = manager.list_providers().await.unwrap().remove(0);
     assert_eq!(pinned.index_digest, digest);
     assert_eq!(pinned.available_update.unwrap().index_digest, next);
-    let blocked = manager
-        .update_provider(trakkin::models::providers::UpdateProvider {
+    let change = |artifact_id, version: &str, index_digest: &str| {
+        manager.change_provider_release(ChangeProviderRelease {
             provider_id: id.clone(),
-            artifact_id: Uuid::from_u128(12),
-            version: "0.0.1".to_owned(),
-            index_digest: next.clone(),
-            updated_at: OffsetDateTime::now_utc(),
+            artifact_id: Uuid::from_u128(artifact_id),
+            version: version.into(),
+            index_digest: index_digest.into(),
+            changed_at: OffsetDateTime::now_utc(),
         })
-        .await
-        .unwrap_err();
+    };
+    let blocked = change(12, "0.0.1", &next).await.unwrap_err();
     assert!(blocked.message.contains("Unpin"));
     let updated = policy(ProviderUpdatePolicy::Automatic).await.unwrap();
     assert_eq!(
@@ -420,28 +420,26 @@ async fn signed_installation_and_automatic_replacement() {
         "{:?}",
         updated.last_update_error
     );
-    let generation = manager
-        .provider_history(id.clone())
-        .await
-        .unwrap()
-        .generation;
-    let restored = manager
-        .rollback_provider(RollbackProvider {
-            provider_id: id.clone(),
-            retained_artifact_id: Uuid::from_u128(11),
-            new_artifact_id: Uuid::from_u128(13),
-            expected_generation: generation,
-            recovery_reason: None,
-            selected_at: OffsetDateTime::now_utc(),
-        })
-        .await
-        .unwrap();
+    let unsigned = publish("example.release", "0.0.0-rc.1", "0.0.0");
+    let refused = change(13, "0.0.0-rc.1", &unsigned).await.unwrap_err();
+    assert!(refused.message.contains("attestation"));
+    let restored = change(14, "0.0.0", &digest).await.unwrap();
+    assert_eq!(restored.index_digest, digest);
     assert_eq!(restored.update_policy, ProviderUpdatePolicy::Manual);
     refresh().await.unwrap();
     assert_eq!(
         manager.list_providers().await.unwrap()[0].index_digest,
         digest
     );
+    let history = manager.provider_history(id.clone()).await.unwrap();
+    assert_eq!(
+        history
+            .iter()
+            .map(|installation| (installation.version.as_str(), installation.automatic))
+            .collect::<Vec<_>>(),
+        [("0.0.0", false), ("0.0.1", true), ("0.0.0", false)]
+    );
+    assert!(history.iter().all(|item| item.publisher.is_some()));
 }
 
 fn timestamp(second: i64) -> OffsetDateTime {

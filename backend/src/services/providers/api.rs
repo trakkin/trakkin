@@ -11,15 +11,8 @@ impl ProviderRegistryApi for ProbedProviderRegistry {
     fn provider_history(
         &self,
         provider_id: String,
-    ) -> ProviderApiFuture<'_, ProviderHistorySnapshot> {
+    ) -> ProviderApiFuture<'_, Vec<ProviderInstallationSnapshot>> {
         Box::pin(async move { self.history(&provider_id).await })
-    }
-
-    fn rollback_provider(
-        &self,
-        command: RollbackProvider,
-    ) -> ProviderApiFuture<'_, ProviderSnapshot> {
-        Box::pin(self.rollback(command))
     }
 
     fn ensure_provider_installed(&self, provider_id: &str) -> ProviderApiFuture<'_, ()> {
@@ -126,7 +119,7 @@ impl ProviderRegistryApi for ProbedProviderRegistry {
     }
 
     fn list_providers(&self) -> ProviderApiFuture<'_, Vec<ProviderSnapshot>> {
-        Box::pin(self.registry.providers())
+        Box::pin(self.registry.providers(None))
     }
 
     fn install_provider(
@@ -158,23 +151,26 @@ impl ProviderRegistryApi for ProbedProviderRegistry {
         })
     }
 
-    fn update_provider(&self, command: UpdateProvider) -> ProviderApiFuture<'_, ProviderSnapshot> {
+    fn change_provider_release(
+        &self,
+        command: ChangeProviderRelease,
+    ) -> ProviderApiFuture<'_, ProviderSnapshot> {
         Box::pin(async move {
             let provider_id = command.provider_id.clone();
             let artifact_id = command.artifact_id;
-            let result = self.update(command).await;
+            let result = self.change_release(command, false).await;
             match &result {
                 Ok(provider) => tracing::info!(
                     provider.id = %provider.provider_id,
                     provider.version = %provider.version,
                     provider.artifact.id = %artifact_id,
-                    "provider updated"
+                    "provider release changed"
                 ),
                 Err(error) => tracing::warn!(
                     provider.id = %provider_id,
                     provider.artifact.id = %artifact_id,
                     error.code = error.code.as_str(),
-                    "provider update failed"
+                    "provider release change failed"
                 ),
             }
             result

@@ -56,14 +56,11 @@ function submit(event: SubmitEvent) {
         flush
         class="overflow-x-hidden"
       >
-        {#if !installed}
-          <ReleasePolicy
-            {release}
-            disabled={busy}
-            selectable
-            class="border-b border-border-subtle bg-surface-raised/35 px-4 py-3 sm:px-5"
-          />
-        {/if}
+        <ReleasePolicy
+          {release}
+          disabled={busy}
+          class="border-b border-border-subtle bg-surface-raised/35 px-4 py-3 sm:px-5"
+        />
         {#if release.loading}
           <LoadingState label="Inspecting release&hellip;" />
         {:else if release.error}
@@ -79,7 +76,7 @@ function submit(event: SubmitEvent) {
                 Trust this source before installing a provider from it.
               </Notice>{/if}
             {#if installed?.updatePolicy === "pinned"}<Notice tone="warning">
-                Unpin the installed release before replacing it.
+                Unpin this release before changing its version.
               </Notice>{/if}
             <ProviderReleaseReview
               inspection={release.inspection}

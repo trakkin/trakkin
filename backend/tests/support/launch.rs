@@ -44,19 +44,21 @@ VALUES ($1, $2, CURRENT_TIMESTAMP)
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO providers (
-    provider_id, artifact_id, source_id, version, platform, index_digest,
-    manifest_digest, metadata_digest, binary_digest, metadata, update_policy,
-    installed_at, updated_at
-) VALUES (
-    $1, $2, $3, $4, $5, $6, $6, $6, $6, '{}', 'manual',
-    CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+        "WITH provider AS (
+    INSERT INTO providers (
+        provider_id, source_id, artifact_id, update_policy, updated_at
+    ) VALUES ($1, $2, $3, 'manual', CURRENT_TIMESTAMP)
 )
+
+INSERT INTO provider_installations (
+    artifact_id, provider_id, version, platform, index_digest, binary_digest,
+    metadata, automatic, installed_at
+) VALUES ($3, $1, $4, $5, $6, $6, '{}', FALSE, CURRENT_TIMESTAMP)
 ",
     )
     .bind(&provider)
-    .bind(artifact)
     .bind(source)
+    .bind(artifact)
     .bind(version)
     .bind(if cfg!(target_arch = "aarch64") {
         "linux/arm64"

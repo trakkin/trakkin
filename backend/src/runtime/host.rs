@@ -633,29 +633,21 @@ mod tests {
         };
         let platform = format!("linux/{arch}");
         sqlx::query(
-            "INSERT INTO providers (
-    provider_id,
-    artifact_id,
-    source_id,
-    version,
-    platform,
-    index_digest,
-    manifest_digest,
-    metadata_digest,
-    binary_digest,
-    metadata,
-    update_policy,
-    installed_at,
-    updated_at
-) VALUES (
-    $1, $2, $3, '0.0.0', $4, $5, $5, $5, $5, $6, 'manual',
-    CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+            "WITH provider AS (
+    INSERT INTO providers (
+        provider_id, source_id, artifact_id, update_policy, updated_at
+    ) VALUES ($1, $2, $3, 'manual', CURRENT_TIMESTAMP)
 )
+
+INSERT INTO provider_installations (
+    artifact_id, provider_id, version, platform, index_digest, binary_digest,
+    metadata, automatic, installed_at
+) VALUES ($3, $1, '0.0.0', $4, $5, $5, $6, FALSE, CURRENT_TIMESTAMP)
 ",
         )
         .bind(&provider)
-        .bind(artifact)
         .bind(source)
+        .bind(artifact)
         .bind(&platform)
         .bind(format!("sha256:{}", hex::encode(Sha256::digest(script))))
         .bind(serde_json::json!({
@@ -696,34 +688,6 @@ mod tests {
         .await
         .unwrap();
 
-        assert!(registry.resolve_provider(&provider).await.is_err());
-        sqlx::query(
-            "INSERT INTO provider_installation_authorizations (
-        artifact_id,
-        provider_id,
-        platform,
-        index_digest,
-        manifest_digest,
-        metadata_digest,
-        binary_digest,
-        metadata
-    )
-    SELECT
-        artifact_id,
-        provider_id,
-        platform,
-        index_digest,
-        manifest_digest,
-        metadata_digest,
-        binary_digest,
-        metadata
-    FROM providers
-    WHERE artifact_id = $1",
-        )
-        .bind(artifact)
-        .execute(&pool)
-        .await
-        .unwrap();
         registry.resolve_provider(&provider).await.unwrap();
 
         let [first, unavailable, second, queued, pending] = [1, 2, 3, 4, 5].map(Uuid::from_u128);

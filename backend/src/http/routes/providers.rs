@@ -10,36 +10,21 @@ use uuid::Uuid;
 
 use crate::{
     http::{
-        dto::{
-            providers::{
-                ChangeProviderSourceTrustRequest, ChangeProviderUpdatePolicyRequest,
-                InstallProviderRequest, ProviderHistoryResponse, ProviderReleaseInspectionResponse,
-                ProviderResponse, ProviderSourceChecks, ProviderSourceResponse,
-                TrustProviderSourceRequest, UpdateProviderRequest,
-            },
-            scalars::Signed64,
+        dto::providers::{
+            ChangeProviderReleaseRequest, ChangeProviderSourceTrustRequest,
+            ChangeProviderUpdatePolicyRequest, InstallProviderRequest,
+            ProviderInstallationResponse, ProviderReleaseInspectionResponse, ProviderResponse,
+            ProviderSourceChecks, ProviderSourceResponse, TrustProviderSourceRequest,
         },
         error::{ErrorResponse, HttpError},
         state::HttpState,
     },
     models::providers::{
-        ChangeProviderSourceChecks, ChangeProviderSourceTrust, ChangeProviderUpdatePolicy,
-        InspectProviderRelease, InstallProvider, RefreshProviderSource, RemoveProvider,
-        RemoveProviderSource, RollbackProvider, TrustProviderSource, UpdateProvider,
+        ChangeProviderRelease, ChangeProviderSourceChecks, ChangeProviderSourceTrust,
+        ChangeProviderUpdatePolicy, InspectProviderRelease, InstallProvider, RefreshProviderSource,
+        RemoveProvider, RemoveProviderSource, TrustProviderSource,
     },
 };
-
-#[derive(Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[schema(description = "Select a retained installation using the latest deployment history.")]
-pub(super) struct RollbackProviderRequest {
-    #[doc = "The installation to reactivate."]
-    retained_artifact_id: Uuid,
-    #[doc = "Reject the rollback if the active deployment has changed since this generation."]
-    expected_generation: Signed64,
-    #[doc = "Supply only for operator recovery. The trimmed reason must be 8 to 1,024 bytes with no control characters."]
-    recovery_reason: Option<String>,
-}
 
 #[derive(Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Path)]
@@ -114,8 +99,8 @@ pub(super) fn administration(audit: &super::audit::Audit) -> Router<HttpState> {
             audit.track("Removed provider", delete(remove_provider)),
         )
         .route(
-            "/api/v1/providers/{provider_id}/update",
-            audit.track("Updated provider", post(update_provider)),
+            "/api/v1/providers/{provider_id}/release",
+            audit.track("Changed provider release", put(change_provider_release)),
         )
         .route(
             "/api/v1/providers/{provider_id}/update-policy",
@@ -128,24 +113,20 @@ pub(super) fn administration(audit: &super::audit::Audit) -> Router<HttpState> {
             "/api/v1/providers/{provider_id}/history",
             get(provider_history),
         )
-        .route(
-            "/api/v1/providers/{provider_id}/rollback",
-            audit.track("Rolled back provider", post(rollback_provider)),
-        )
 }
 
 #[utoipa::path(
     get, path = "/api/v1/providers/{provider_id}/history",
     tag = "providers",
     summary = "Get provider installation history",
-    description = "Use `generation` and a retained artifact ID from this response to request a \
-        rollback.",
+    description = "Lists the last 100 times a release became active, newest first. To return to one, \
+        inspect that version and change the release.",
     params(ProviderPath),
     responses(
         (
             status = 200,
-            description = "The active deployment, retained installations and past activations.",
-            body = ProviderHistoryResponse
+            description = "The releases that have been active since the provider was installed.",
+            body = [ProviderInstallationResponse]
         ),
         (status = 404, description = "The provider is not installed.", body = ErrorResponse)
     )
@@ -153,56 +134,17 @@ pub(super) fn administration(audit: &super::audit::Audit) -> Router<HttpState> {
 pub(super) async fn provider_history(
     State(state): State<HttpState>,
     Path(path): Path<ProviderPath>,
-) -> Result<Json<ProviderHistoryResponse>, HttpError> {
+) -> Result<Json<Vec<ProviderInstallationResponse>>, HttpError> {
     Ok(Json(
         state
             .application
             .providers
             .provider_history(path.provider_id)
             .await?
-            .into(),
+            .into_iter()
+            .map(ProviderInstallationResponse::from_snapshot)
+            .collect::<Result<_, _>>()?,
     ))
-}
-
-#[utoipa::path(
-    post, path = "/api/v1/providers/{provider_id}/rollback",
-    tag = "providers",
-    summary = "Reactivate a retained provider release",
-    description = "Checks the retained binary and its compatibility with existing connections before \
-        switching. A successful rollback sets the update policy to manual.",
-    params(ProviderPath),
-    request_body = RollbackProviderRequest,
-    responses(
-        (status = 200, description = "The newly active provider.", body = ProviderResponse),
-        (status = 400, description = "The artifact or recovery reason is invalid.", body = ErrorResponse),
-        (status = 404, description = "The provider or installation was not found.", body = ErrorResponse),
-        (
-            status = 409,
-            description = "The provider is pinned, the deployment changed or the candidate cannot be activated.",
-            body = ErrorResponse
-        )
-    )
-)]
-pub(super) async fn rollback_provider(
-    State(state): State<HttpState>,
-    Path(path): Path<ProviderPath>,
-    body: Result<Json<RollbackProviderRequest>, JsonRejection>,
-) -> Result<Json<ProviderResponse>, HttpError> {
-    let Json(body) =
-        body.map_err(|_| HttpError::invalid_request("provider rollback request is invalid"))?;
-    let provider = state
-        .application
-        .providers
-        .rollback_provider(RollbackProvider {
-            provider_id: path.provider_id,
-            retained_artifact_id: body.retained_artifact_id,
-            new_artifact_id: crate::random_uuid()?,
-            expected_generation: body.expected_generation.0,
-            recovery_reason: body.recovery_reason,
-            selected_at: OffsetDateTime::now_utc(),
-        })
-        .await?;
-    Ok(Json(ProviderResponse::from_snapshot(provider)?))
 }
 
 #[utoipa::path(
@@ -411,7 +353,7 @@ pub(super) async fn remove_provider_source(
     tag = "providers",
     summary = "Inspect a provider release",
     description = "Resolves the version tag and checks the release for this host. Review \
-        `compatibility` and `verificationError` before passing `indexDigest` to install or update.",
+        `compatibility` and `verificationError` before passing `indexDigest` to install or switch to it.",
     params(ReleasePath),
     responses(
         (
@@ -519,18 +461,25 @@ pub(super) async fn install_provider(
 }
 
 #[utoipa::path(
-    post, path = "/api/v1/providers/{provider_id}/update",
+    put, path = "/api/v1/providers/{provider_id}/release",
     tag = "providers",
-    summary = "Replace the active provider release",
-    description = "Inspect the target release first. The digest identifies the exact index to install, \
-        even if the version tag moves. Unpin the provider before updating it.",
+    summary = "Change the active provider release",
+    description = "Switches to a newer or older release. Inspect the target first, or use \
+        `previousRelease` from the provider. The digest identifies the exact index to install, even \
+        if the version tag moves. Trakkin checks the release against existing connections before \
+        switching. Switching to an older version sets the update policy to manual. Unpin the \
+        provider first.",
     params(ProviderPath),
-    request_body = UpdateProviderRequest,
+    request_body = ChangeProviderReleaseRequest,
     responses(
         (status = 200, description = "The provider after activation.", body = ProviderResponse),
-        (status = 400, description = "The release is invalid or older than the installed version.", body = ErrorResponse),
-        (status = 404, description = "The provider is not installed.", body = ErrorResponse),
-        (status = 409, description = "The provider is pinned, the digest is already active or the deployment changed.", body = ErrorResponse),
+        (status = 400, description = "The release selection is invalid.", body = ErrorResponse),
+        (status = 404, description = "The provider is not installed or the release was not found.", body = ErrorResponse),
+        (
+            status = 409,
+            description = "The provider is pinned, the release is already active or an existing connection cannot use it.",
+            body = ErrorResponse
+        ),
         (status = 500, description = "Trakkin could not complete the registry operation.", body = ErrorResponse),
         (
             status = 502,
@@ -539,22 +488,22 @@ pub(super) async fn install_provider(
         )
     )
 )]
-pub(super) async fn update_provider(
+pub(super) async fn change_provider_release(
     State(state): State<HttpState>,
     Path(path): Path<ProviderPath>,
-    payload: Result<Json<UpdateProviderRequest>, JsonRejection>,
+    payload: Result<Json<ChangeProviderReleaseRequest>, JsonRejection>,
 ) -> Result<Json<ProviderResponse>, HttpError> {
     let Json(payload) =
         payload.map_err(|_| HttpError::invalid_request("request body is invalid"))?;
     let provider = state
         .application
         .providers
-        .update_provider(UpdateProvider {
+        .change_provider_release(ChangeProviderRelease {
             provider_id: path.provider_id,
             artifact_id: crate::random_uuid()?,
             version: payload.version,
             index_digest: payload.index_digest,
-            updated_at: OffsetDateTime::now_utc(),
+            changed_at: OffsetDateTime::now_utc(),
         })
         .await?;
     Ok(Json(ProviderResponse::from_snapshot(provider)?))

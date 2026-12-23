@@ -43,7 +43,9 @@ pub(super) fn command(executable: &Path) -> io::Result<Command> {
         }
     }
     #[cfg(test)]
-    allow(&mut command, RUN, Path::new("/bin/bash"));
+    for path in ["/bin/bash".into(), std::env::current_exe()?] {
+        allow(&mut command, RUN, &path);
+    }
     command.arg("--").arg(executable);
     Ok(command)
 }

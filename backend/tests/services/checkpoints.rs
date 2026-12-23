@@ -1,3 +1,4 @@
+use tokio::time::timeout;
 use trakkin::{
     models::sync::{Operation, Protection, RecoveryRequest, RecoveryTarget},
     storage::sync::RunDetail,
@@ -431,31 +432,21 @@ async fn confirmed_source_removal_requires_separate_approval_and_is_reversible()
 }
 
 #[tokio::test]
-async fn activation_and_rollback_preserve_the_outgoing_versions_until_retention_expires() {
+async fn release_changes_preserve_the_outgoing_versions_until_retention_expires() {
     let h = Harness::scanned().await;
     let pool = h.database.pool();
     let store = &h.service.catalog.store;
-    let original = store
-        .target(DESTINATION)
-        .await
-        .unwrap()
-        .deployment
-        .artifact_id;
+    let original = store.target(DESTINATION).await.unwrap().artifact;
     let next = Uuid::new_v4();
     sqlx::query(
         r#"
 INSERT INTO provider_installations (
-    artifact_id,
-    provider_id,
-    source_id,
-    version,
-    index_digest,
-    binary_digest,
-    metadata
+    artifact_id, provider_id, version, platform, index_digest, binary_digest,
+    metadata, automatic, installed_at
 )
 SELECT
-    $1 AS artifact_id, provider_id, source_id, '2.0.0' AS version,
-    index_digest, binary_digest, metadata
+    $1 AS artifact_id, provider_id, '2.0.0' AS version, platform, index_digest,
+    binary_digest, metadata, automatic, installed_at
 FROM provider_installations WHERE artifact_id = $2
 "#,
     )
@@ -465,12 +456,9 @@ FROM provider_installations WHERE artifact_id = $2
     .await
     .unwrap();
     let activate = |id| {
-        sqlx::query(
-            "UPDATE provider_deployments
-             SET artifact_id = $1, generation = generation + 1
-             WHERE provider_id = 'fixture'",
-        )
-        .bind(id)
+        sqlx::query("UPDATE providers SET artifact_id = $1 WHERE provider_id = $2")
+            .bind(id)
+            .bind(support::PROVIDER)
     };
     let checkpoints = || store.checkpoints(OWNER_ID, DESTINATION, None, 25);
     let versions = || store.versions(OWNER_ID, DESTINATION, "10", None, 25);
@@ -512,5 +500,25 @@ FROM provider_installations WHERE artifact_id = $2
     store.prune_history(30).await.unwrap();
     assert!(checkpoints().await.unwrap().is_empty());
     assert_eq!(versions().await.unwrap().len(), 1);
+    h.database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn observations_wait_for_release_changes_but_not_for_update_checks() {
+    let h = Harness::scanned().await;
+    let pool = h.database.pool();
+    let store = &h.service.catalog.store;
+    let target = store.target(DESTINATION).await.unwrap();
+    let observed = item("10", 3);
+    for (update, waits) in [
+        ("UPDATE providers SET last_update_error = 'offline'", false),
+        ("UPDATE providers SET artifact_id = gen_random_uuid()", true),
+    ] {
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query(update).execute(&mut *tx).await.unwrap();
+        let recorded = timeout(Duration::from_secs(1), store.record(&target, &observed)).await;
+        assert_eq!(recorded.is_err(), waits, "{update}");
+        tx.rollback().await.unwrap();
+    }
     h.database.shutdown().await.unwrap();
 }
