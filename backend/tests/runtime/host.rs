@@ -75,6 +75,8 @@ fn host_command(directory: &std::path::Path, address: &str) -> Command {
         )
         .env_remove("TRAKKIN_APP_DATABASE_URL")
         .env_remove("TRAKKIN_APP_MASTER_KEY")
+        // A new installation downloads the official mappings, which is slow and needs the network.
+        .env("https_proxy", "http://127.0.0.1:1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
