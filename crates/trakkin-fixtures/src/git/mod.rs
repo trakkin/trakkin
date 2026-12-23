@@ -25,7 +25,13 @@ impl GitServer {
     pub async fn open(root: &Path) -> Self {
         let source = root.join("community");
         let output = Command::from(git_command())
-            .args(["init", "--bare", "--initial-branch=main", "--template="])
+            .args([
+                "init",
+                "--bare",
+                "--initial-branch=main",
+                "--object-format=sha1",
+                "--template=",
+            ])
             .arg(&source)
             .output()
             .await

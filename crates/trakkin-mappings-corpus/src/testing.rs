@@ -26,7 +26,7 @@ impl Repository {
     pub fn init() -> Self {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
-        git(root, &["init", "-b", "main"]);
+        git(root, &["init", "--object-format=sha1", "-b", "main"]);
         git(root, &["config", "user.name", "Mappings Test"]);
         git(root, &["config", "user.email", "test@example.invalid"]);
         let git = GitRepository::open(root).unwrap();

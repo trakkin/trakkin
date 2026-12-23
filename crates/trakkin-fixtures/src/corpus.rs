@@ -103,7 +103,10 @@ pub fn generate(root: &Path, world: &Universe, editorial: bool) -> Result<()> {
         fs::remove_dir_all(&staging)?;
     }
     fs::create_dir(&staging)?;
-    git(&staging, &["init", "--template=", "-b", "main"])?;
+    git(
+        &staging,
+        &["init", "--object-format=sha1", "--template=", "-b", "main"],
+    )?;
     git(&staging, &["config", "user.name", MAINTAINER])?;
     git(&staging, &["config", "user.email", "demo@example.invalid"])?;
     git(&staging, &["config", "commit.gpgsign", "false"])?;

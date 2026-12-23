@@ -171,7 +171,11 @@ impl GitRepository {
         let repository = Self {
             path: fs::canonicalize(path)?,
         };
-        repository.run(&["init", "--bare", "--template="], 4096)?;
+        // Git 3.0 creates SHA-256 repositories by default, which cannot fetch from SHA-1 remotes.
+        repository.run(
+            &["init", "--bare", "--object-format=sha1", "--template="],
+            4096,
+        )?;
         Ok(repository)
     }
 
