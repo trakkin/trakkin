@@ -1,4 +1,5 @@
 export const siteName = "Trakkin";
+export const tagline = "Put your media tracking on autopilot";
 export const repository = "https://github.com/trakkin/trakkin";
 export const developmentVersion = "main";
 export const apiContentDir = "(developers)/api";

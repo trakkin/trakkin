@@ -4,7 +4,7 @@ import defaultComponents, { createRelativeLink } from "fumadocs-ui/mdx";
 import { notFound } from "next/navigation";
 import { OpenAPIPage } from "@/components/api-page";
 import { PageActions } from "@/components/page-actions";
-import { basePath } from "@/lib/site";
+import { basePath, tagline } from "@/lib/site";
 import { apiGroups, source } from "@/lib/source";
 
 type Props = PageProps<"/[...slug]">;
@@ -19,7 +19,7 @@ export function generateStaticParams() {
 
 export async function generateMetadata(props: Props) {
   const { data, slugs } = await getPage(props);
-  return { title: `${data.title} \u00b7 ${slugs[0]}`, description: data.description };
+  return { title: `${data.title} \u00b7 ${slugs[0]}`, description: data.description ?? tagline };
 }
 
 export default async function Page(props: Props) {

@@ -1,9 +1,9 @@
 import favicon from "@trakkin/brand/main/icon.svg";
 import { Provider } from "@/components/provider";
-import { siteName } from "@/lib/site";
+import { siteName, tagline } from "@/lib/site";
 import "./global.css";
 
-export const metadata = { title: siteName, icons: { icon: favicon.src } };
+export const metadata = { title: siteName, description: tagline, icons: { icon: favicon.src } };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
