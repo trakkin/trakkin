@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
+use base64::{Engine, prelude::BASE64_STANDARD};
 use semver::{Version, VersionReq};
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, de::IgnoredAny};
 use url::Url;
 
 pub const PROVIDER_ARTIFACT_TYPE: &str = "application/vnd.trakkin.provider.v1";
@@ -10,6 +11,9 @@ pub const PROVIDER_METADATA_MEDIA_TYPE: &str = "application/vnd.trakkin.provider
 pub const PROVIDER_SCHEMA: &str = "trakkin.provider/v1";
 pub const SCHEMA: &str = include_str!("../schemas/provider-v1.schema.json");
 pub const PARITY: &str = include_str!("../metadata-parity.json");
+
+/// 128 KiB as a data URL.
+const MAXIMUM_ICON_LENGTH: usize = 174_787;
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct ProviderMetadata {
@@ -34,6 +38,8 @@ pub struct ProviderMetadata {
     pub license: Option<String>,
     #[serde(default, deserialize_with = "present")]
     pub maintainer: Option<ProviderMaintainer>,
+    #[serde(default, deserialize_with = "usable_icon")]
+    pub icon: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -135,6 +141,36 @@ fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
     T::deserialize(deserializer).map(Some)
 }
 
+/// Skips icons that this version can't show, so that their release stays installable.
+fn usable_icon<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Icon {
+        Text(String),
+        Other(IgnoredAny),
+    }
+
+    Ok(match Icon::deserialize(deserializer)? {
+        Icon::Text(icon) => decode_icon(&icon).is_some().then_some(icon),
+        Icon::Other(_) => None,
+    })
+}
+
+/// Returns the content type and the content of an embedded icon.
+pub fn decode_icon(icon: &str) -> Option<(&'static str, Vec<u8>)> {
+    if icon.len() > MAXIMUM_ICON_LENGTH {
+        return None;
+    }
+    let (content_type, content) = icon.strip_prefix("data:")?.split_once(";base64,")?;
+    let content_type = match content_type {
+        "image/png" => "image/png",
+        "image/webp" => "image/webp",
+        _ => return None,
+    };
+    let content = BASE64_STANDARD.decode(content).ok()?;
+    (!content.is_empty()).then_some((content_type, content))
+}
+
 pub fn valid_provider_key(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 256
@@ -202,6 +238,42 @@ mod tests {
             let readable = case.get("readable").unwrap_or(&case["valid"]);
             assert_eq!(Some(valid), readable.as_bool(), "{}", case["name"]);
         }
+    }
+
+    #[test]
+    fn unusable_icons_are_skipped() {
+        let suite: Value = serde_json::from_str(PARITY).unwrap();
+        let icon = |icon: Value| {
+            let mut doc = suite["base"].clone();
+            doc["icon"] = icon;
+            serde_json::from_value::<ProviderMetadata>(doc)
+                .unwrap()
+                .icon
+        };
+        let largest = |bytes| {
+            format!(
+                "data:image/webp;base64,{}",
+                BASE64_STANDARD.encode(vec![0; bytes])
+            )
+        };
+        for usable in ["data:image/png;base64,iVBORw0KGgo=", &largest(128 * 1024)] {
+            assert_eq!(icon(usable.into()).as_deref(), Some(usable));
+        }
+        for unusable in [
+            Value::Null,
+            serde_json::json!({ "light": "data:image/png;base64,iVBORw0KGgo=" }),
+            "https://example.invalid/icon.png".into(),
+            "data:image/svg+xml;base64,iVBORw0KGgo=".into(),
+            "data:image/png;base64,".into(),
+            "data:image/png;base64,iVBORw0KGgo".into(),
+            largest(128 * 1024 + 2).into(),
+        ] {
+            assert_eq!(icon(unusable), None);
+        }
+        assert_eq!(
+            decode_icon("data:image/png;base64,iVBORw0KGgo="),
+            Some(("image/png", b"\x89PNG\r\n\x1a\n".to_vec()))
+        );
     }
 
     #[test]

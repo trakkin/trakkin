@@ -34,7 +34,7 @@ use crate::{
 
 const MAXIMUM_INDEX_BYTES: usize = 1024 * 1024;
 const MAXIMUM_MANIFEST_BYTES: usize = 1024 * 1024;
-const MAXIMUM_METADATA_BYTES: usize = 64 * 1024;
+const MAXIMUM_METADATA_BYTES: usize = 256 * 1024;
 pub(crate) const MAXIMUM_BINARY_BYTES: usize = 256 * 1024 * 1024;
 const MAXIMUM_TAGS: usize = 100_000;
 
@@ -958,6 +958,7 @@ mod tests {
                 email: None,
                 url: Some("https://trakkin.dev".to_owned()),
             }),
+            icon: None,
         };
 
         metadata

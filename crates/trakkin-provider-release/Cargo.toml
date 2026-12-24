@@ -10,6 +10,7 @@ license.workspace = true
 publish = true
 
 [dependencies]
+base64.workspace = true
 semver.workspace = true
 serde.workspace = true
 thiserror.workspace = true

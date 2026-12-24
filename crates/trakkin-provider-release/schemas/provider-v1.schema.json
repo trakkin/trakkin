@@ -18,7 +18,8 @@
       "maintainer": {
         "name": "Elias Benbourenane",
         "url": "https://github.com/eliasbenb"
-      }
+      },
+      "icon": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
     }
   ],
   "type": "object",
@@ -94,6 +95,12 @@
     },
     "release_notes": {
       "$ref": "#/$defs/httpsUrl"
+    },
+    "icon": {
+      "description": "Square PNG or WebP picture of up to 128 KiB, embedded as a data URL",
+      "type": "string",
+      "pattern": "^data:image/(png|webp);base64,([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)$",
+      "maxLength": 174787
     }
   },
   "additionalProperties": false,

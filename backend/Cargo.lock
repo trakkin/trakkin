@@ -5620,6 +5620,7 @@ dependencies = [
 name = "trakkin-provider-release"
 version = "0.0.0"
 dependencies = [
+ "base64 0.23.1",
  "semver",
  "serde",
  "thiserror 2.0.21",

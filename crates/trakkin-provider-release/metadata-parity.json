@@ -44,6 +44,25 @@
         "maintainer": { "name": "Library", "url": "https://example.invalid" }
       }
     },
+    { "name": "embedded icon", "valid": true, "patch": { "icon": "data:image/png;base64,iVBORw0KGgo=" } },
+    {
+      "name": "icon URL",
+      "valid": false,
+      "readable": true,
+      "patch": { "icon": "https://example.invalid/icon.png" }
+    },
+    {
+      "name": "unsupported icon format",
+      "valid": false,
+      "readable": true,
+      "patch": { "icon": "data:image/svg+xml;base64,iVBORw0KGgo=" }
+    },
+    {
+      "name": "malformed icon",
+      "valid": false,
+      "readable": true,
+      "patch": { "icon": "data:image/png;base64,iVBORw0KGgo" }
+    },
     { "name": "invalid ID", "valid": false, "patch": { "id": "Books.Example" } },
     {
       "name": "duplicate platform",
