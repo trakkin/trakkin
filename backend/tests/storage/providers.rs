@@ -794,7 +794,7 @@ WHERE provider_id = $1
         provider
             .last_update_error
             .as_deref()
-            .is_some_and(|error| error.contains("newer"))
+            .is_some_and(|error| error.contains("release attestations"))
     );
     database.shutdown().await.expect("database shuts down");
 }
