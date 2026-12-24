@@ -1,14 +1,21 @@
 <script lang="ts">
-import type { IconProps } from "@lucide/svelte";
 import ChevronDown from "@lucide/svelte/icons/chevron-down";
-import { Chip, IconButton, MediaArtwork, Spinner, type ArtworkImage, type ChipTone } from "@trakkin/svelte";
-import type { Component, Snippet } from "svelte";
+import {
+  Chip,
+  IconButton,
+  MediaArtwork,
+  Spinner,
+  type ArtworkImage,
+  type ChipTone,
+  type IconComponent,
+} from "@trakkin/svelte";
+import type { Snippet } from "svelte";
 
 type Props = {
   name: string;
   title?: string;
   href?: string;
-  icon: Component<Omit<IconProps, "icon" | "iconNode">>;
+  icon: IconComponent;
   images?: ArtworkImage[];
   inline?: boolean;
   leading?: Snippet;

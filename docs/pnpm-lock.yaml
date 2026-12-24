@@ -15,11 +15,11 @@ importers:
         specifier: 5.3.1
         version: 5.3.1
       '@trakkin/brand':
-        specifier: github:trakkin/trakkin-design#e197e1f948fc7b9856db10d79b1dfb7e9fc67fdd&path:/packages/brand
-        version: git+https://github.com/trakkin/trakkin-design.git#e197e1f948fc7b9856db10d79b1dfb7e9fc67fdd&path:/packages/brand
+        specifier: github:trakkin/trakkin-design#3f5356de42c2e6975a84aa92baea07b338c70442&path:/packages/brand
+        version: https://codeload.github.com/trakkin/trakkin-design/tar.gz/3f5356de42c2e6975a84aa92baea07b338c70442#path:/packages/brand
       '@trakkin/tokens':
-        specifier: github:trakkin/trakkin-design#e197e1f948fc7b9856db10d79b1dfb7e9fc67fdd&path:/packages/tokens
-        version: git+https://github.com/trakkin/trakkin-design.git#e197e1f948fc7b9856db10d79b1dfb7e9fc67fdd&path:/packages/tokens
+        specifier: github:trakkin/trakkin-design#3f5356de42c2e6975a84aa92baea07b338c70442&path:/packages/tokens
+        version: https://codeload.github.com/trakkin/trakkin-design/tar.gz/3f5356de42c2e6975a84aa92baea07b338c70442#path:/packages/tokens
       fumadocs-core:
         specifier: 17.0.3
         version: 17.0.3(@fumari/oxc-wasm@0.1.0)(@mdx-js/mdx@3.1.1)(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.4)(lucide-react@1.94.0(@types/react@19.3.4)(react@19.3.1))(next@16.5.3(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
@@ -622,12 +622,12 @@ packages:
   '@tailwindcss/postcss@4.3.5':
     resolution: {integrity: sha512-FAV37Tlx9wBiT/hkfgVD0Q6CWsP2oUX3lf28nrfjW8+ksILjnpuFulUqWDfNR4/ZiEHHDRBX8DUTzD1Rys687A==}
 
-  '@trakkin/brand@git+https://github.com/trakkin/trakkin-design.git#e197e1f948fc7b9856db10d79b1dfb7e9fc67fdd&path:/packages/brand':
-    resolution: {commit: e197e1f948fc7b9856db10d79b1dfb7e9fc67fdd, path: /packages/brand, repo: https://github.com/trakkin/trakkin-design.git, type: git}
+  '@trakkin/brand@https://codeload.github.com/trakkin/trakkin-design/tar.gz/3f5356de42c2e6975a84aa92baea07b338c70442#path:/packages/brand':
+    resolution: {gitHosted: true, integrity: sha512-SGvgUVY4ov2yjOyscfy1QHqZOiaMyPeUakJtHKjlGv8blgGspaPr7Au/qpodUVv3jizkBv5lk95JiEHfnIZjYw==, path: /packages/brand, tarball: https://codeload.github.com/trakkin/trakkin-design/tar.gz/3f5356de42c2e6975a84aa92baea07b338c70442}
     version: 0.0.0
 
-  '@trakkin/tokens@git+https://github.com/trakkin/trakkin-design.git#e197e1f948fc7b9856db10d79b1dfb7e9fc67fdd&path:/packages/tokens':
-    resolution: {commit: e197e1f948fc7b9856db10d79b1dfb7e9fc67fdd, path: /packages/tokens, repo: https://github.com/trakkin/trakkin-design.git, type: git}
+  '@trakkin/tokens@https://codeload.github.com/trakkin/trakkin-design/tar.gz/3f5356de42c2e6975a84aa92baea07b338c70442#path:/packages/tokens':
+    resolution: {gitHosted: true, integrity: sha512-SGvgUVY4ov2yjOyscfy1QHqZOiaMyPeUakJtHKjlGv8blgGspaPr7Au/qpodUVv3jizkBv5lk95JiEHfnIZjYw==, path: /packages/tokens, tarball: https://codeload.github.com/trakkin/trakkin-design/tar.gz/3f5356de42c2e6975a84aa92baea07b338c70442}
     version: 0.0.0
 
   '@types/debug@4.1.13':
@@ -2130,9 +2130,9 @@ snapshots:
       postcss: 8.5.35
       tailwindcss: 4.3.5
 
-  '@trakkin/brand@git+https://github.com/trakkin/trakkin-design.git#e197e1f948fc7b9856db10d79b1dfb7e9fc67fdd&path:/packages/brand': {}
+  '@trakkin/brand@https://codeload.github.com/trakkin/trakkin-design/tar.gz/3f5356de42c2e6975a84aa92baea07b338c70442#path:/packages/brand': {}
 
-  '@trakkin/tokens@git+https://github.com/trakkin/trakkin-design.git#e197e1f948fc7b9856db10d79b1dfb7e9fc67fdd&path:/packages/tokens': {}
+  '@trakkin/tokens@https://codeload.github.com/trakkin/trakkin-design/tar.gz/3f5356de42c2e6975a84aa92baea07b338c70442#path:/packages/tokens': {}
 
   '@types/debug@4.1.13':
     dependencies:

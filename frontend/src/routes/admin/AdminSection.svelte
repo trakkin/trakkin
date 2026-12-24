@@ -1,9 +1,8 @@
 <script lang="ts">
-import type { LucideIcon } from "@lucide/svelte";
-import { SectionHeading } from "@trakkin/svelte";
+import { SectionHeading, type IconComponent } from "@trakkin/svelte";
 import type { Snippet } from "svelte";
 
-type Props = { title: string; icon: LucideIcon; id?: string; actions?: Snippet; children: Snippet };
+type Props = { title: string; icon: IconComponent; id?: string; actions?: Snippet; children: Snippet };
 let { title, icon, id, actions, children }: Props = $props();
 </script>
 
