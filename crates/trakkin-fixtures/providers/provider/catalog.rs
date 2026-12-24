@@ -173,10 +173,17 @@ pub fn item(service: Service, entry: Entry) -> Item {
             fields,
             revision: Some(entry.revision.to_string()),
         }),
-        artwork: vec![Artwork {
-            key: Some(Key::new("demo", entry.color.to_string())),
-            kind: "poster".into(),
-        }],
+        artwork: Some(if episode {
+            Artwork {
+                landscape: Some(format!("landscape/{}", entry.color)),
+                ..Default::default()
+            }
+        } else {
+            Artwork {
+                portrait: Some(format!("portrait/{}", entry.color)),
+                ..Default::default()
+            }
+        }),
         ..Default::default()
     };
     for (name, label, value) in [

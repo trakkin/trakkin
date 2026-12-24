@@ -1,7 +1,6 @@
 import { resolve } from "$app/paths";
 import { QueryBuilder } from "@sift-query/client";
 import * as Api from "#/lib/api/generated/client.ts";
-import { serverHref } from "#/lib/api/paths.ts";
 import { pollTask } from "#/lib/api/polling.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
 
@@ -21,17 +20,6 @@ export function catalogHref(connectionId: string, sourceId?: string, itemKey?: s
     params.set("entry", itemKey);
   }
   return resolve(`catalog?${params}`);
-}
-
-export function catalogArtwork(
-  source: string,
-  item: Pick<Api.Item, "key" | "artwork">,
-): Api.BinaryAssetReferenceResponse[] {
-  return item.artwork.map((asset) => ({
-    key: { namespace: asset.namespace, value: asset.key },
-    kind: { namespace: "dev.trakkin.artwork", name: asset.kind },
-    href: serverHref(Api.getGetBinaryAssetUrl(source, utf8Hex(item.key), utf8Hex(asset.namespace), utf8Hex(asset.key))),
-  }));
 }
 
 export const getCatalogItem = (source: string, key: string, signal?: AbortSignal) =>

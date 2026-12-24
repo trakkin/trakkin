@@ -214,7 +214,7 @@ impl ProviderControl for Fixture {
                 key: model::Key::new("fixture", "account"),
                 display_name: "Account".into(),
             }],
-            artwork: Vec::new(),
+            icon: None,
         })
     }
 
@@ -229,20 +229,15 @@ impl ProviderControl for Fixture {
                     name: "library".into(),
                 },
                 availability: model::SourceAvailability::Available,
-                capabilities: model::SourceCapabilities::default(),
-                artwork: Vec::new(),
+                icon: None,
             }],
         })
     }
 
-    async fn read_asset(
-        &self,
-        request: model::ReadAssetRequest,
-    ) -> ControlResult<model::ReadAssetResult> {
-        Ok(model::ReadAssetResult {
+    async fn read_image(&self, request: model::ReadImageRequest) -> ControlResult<model::Image> {
+        Ok(model::Image {
             content: vec![42; request.maximum_bytes as usize],
             content_type: "image/png".into(),
-            cache_control: "private".into(),
         })
     }
 }
@@ -329,18 +324,14 @@ async fn exercise_process() {
         model::Key::new("fixture", "library")
     );
 
-    let asset = control
-        .read_asset(
-            model::ReadAssetRequest {
-                owner: model::AssetOwner::Connection,
-                asset_key: model::Key::new("fixture", "large-artwork"),
-                maximum_bytes: control::MAXIMUM_ASSET_BYTES,
-            },
-            &["image/png".into()],
-        )
+    let image = control
+        .read_image(model::ReadImageRequest {
+            image: model::ImageReference::ConnectionIcon("large".into()),
+            maximum_bytes: control::MAXIMUM_IMAGE_BYTES,
+        })
         .await
         .unwrap();
-    assert_eq!(asset.content.len() as u64, control::MAXIMUM_ASSET_BYTES);
+    assert_eq!(image.content.len() as u64, control::MAXIMUM_IMAGE_BYTES);
 
     let library = &mut provider.library;
     let source = library::Key::new("fixture", "library");

@@ -1,11 +1,12 @@
 <script lang="ts">
-import { ExternalLink, ShieldAlert, ShieldCheck } from "@lucide/svelte";
-import { Chip, Disclosure, MetadataGrid, Notice } from "@trakkin/svelte";
+import { ExternalLink, Plug, ShieldAlert, ShieldCheck } from "@lucide/svelte";
+import { Chip, Disclosure, MediaArtwork, MetadataGrid, Notice } from "@trakkin/svelte";
 import type {
   ProviderReleaseInspectionResponse as ProviderReleaseInspection,
   ProviderResponse,
   ProviderSourceResponse,
 } from "#/lib/api/generated/client.ts";
+import { iconImages } from "#/lib/presentation/artwork.ts";
 import { formatBytes, formatTimestamp } from "#/lib/presentation/format.ts";
 import { publishedId, providerName, sourceLabel } from "#/lib/presentation/providers.ts";
 import ReleaseDigest from "#/routes/integrations/providers/ReleaseDigest.svelte";
@@ -63,30 +64,48 @@ const incompatibility = $derived(
   aria-label={`Release details for ${name} ${inspection.version}`}
   class="@container grid min-w-0 grid-cols-1 gap-3"
 >
-  <div class="min-w-0 space-y-1">
-    <div class={["control-group flex-wrap", current ? "text-label" : "text-heading"]}>
-      {#if current}<h4 class="font-semibold">Current release</h4>
-      {:else}<h2 class="min-w-0 font-semibold wrap-anywhere text-text-primary">
-          {name}
-        </h2>{/if}
-      <Chip size="inline">v{inspection.version}</Chip>
-      {#if !incompatibility}<Chip
-          size="inline"
-          status
-          tone="success"
-        >
-          Compatible
-        </Chip>{/if}
-    </div>
-    {#if !current && source}
-      <p class="text-meta wrap-anywhere text-text-muted">
-        {#if name !== key}<span class="font-mono">{key}</span> &middot;
-        {/if}{sourceLabel(source)}
-      </p>
+  <div class="flex min-w-0 items-start gap-2.5">
+    {#if !current}
+      <MediaArtwork
+        shape="square"
+        class="size-9 shrink-0"
+        images={iconImages(inspection.icon)}
+      >
+        {#snippet placeholder()}
+          <Plug
+            aria-hidden="true"
+            class="text-text-secondary"
+            size={17}
+            strokeWidth={1.7}
+          />
+        {/snippet}
+      </MediaArtwork>
     {/if}
-    {#if inspection.description}<p class="text-label leading-5 wrap-anywhere text-text-secondary">
-        {inspection.description}
-      </p>{/if}
+    <div class="min-w-0 space-y-1">
+      <div class={["control-group flex-wrap", current ? "text-label" : "text-heading"]}>
+        {#if current}<h4 class="font-semibold">Current release</h4>
+        {:else}<h2 class="min-w-0 font-semibold wrap-anywhere text-text-primary">
+            {name}
+          </h2>{/if}
+        <Chip size="inline">v{inspection.version}</Chip>
+        {#if !incompatibility}<Chip
+            size="inline"
+            status
+            tone="success"
+          >
+            Compatible
+          </Chip>{/if}
+      </div>
+      {#if !current && source}
+        <p class="text-meta wrap-anywhere text-text-muted">
+          {#if name !== key}<span class="font-mono">{key}</span> &middot;
+          {/if}{sourceLabel(source)}
+        </p>
+      {/if}
+      {#if inspection.description}<p class="text-label leading-5 wrap-anywhere text-text-secondary">
+          {inspection.description}
+        </p>{/if}
+    </div>
   </div>
 
   <div class="flex items-start gap-2.5 rounded-panel border border-border-subtle bg-surface-raised/50 p-3 text-label">

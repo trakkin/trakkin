@@ -1,6 +1,6 @@
 use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::IgnoredAny};
 use thiserror::Error;
 use time::OffsetDateTime;
 use trakkin_provider_release::valid_provider_key;
@@ -11,6 +11,7 @@ pub(crate) struct ProviderDisplay {
     pub name: Option<String>,
     pub description: Option<String>,
     pub release_notes: Option<String>,
+    pub icon: Option<IgnoredAny>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -111,6 +112,7 @@ pub struct ProviderSnapshot {
     pub provider_id: String,
     pub source_id: Uuid,
     pub name: Option<String>,
+    pub icon: bool,
     pub description: Option<String>,
     pub version: String,
     pub platform: String,
@@ -155,6 +157,7 @@ pub struct ProviderReleaseInspectionSnapshot {
     pub provider_id: String,
     pub version: String,
     pub name: Option<String>,
+    pub icon: Option<String>,
     pub description: Option<String>,
     pub repository_url: Option<String>,
     pub homepage_url: Option<String>,

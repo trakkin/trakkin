@@ -14,10 +14,11 @@ use std::{
 use mappings::{add_git_source, mapping_query, mapping_source};
 use tempfile::tempdir;
 use trakkin::{
+    adapters::contract::{AdapterImageReference, AdapterKey},
     error::ApplicationErrorCode,
     models::{
         auth::OWNER_ID,
-        catalog::{Artwork, ContentAddress, Item, MetadataField, Profile},
+        catalog::{Artwork, ArtworkShape, ContentAddress, Item, MetadataField, Profile},
         mappings::{
             CheckMapping, DecideMapping, LOCAL_SOURCE, ListMappingPositions, MappingField,
             MappingFieldRole, OrderMappingSources, QueryMappings, ResolveMappingUnits, SaveMapping,
@@ -27,6 +28,7 @@ use trakkin::{
     },
     storage::{
         catalog::CatalogStore,
+        images::{ImageAccessError, PostgresImageRepository},
         mappings::{MappingStore, MappingUpdates},
     },
 };
@@ -87,6 +89,84 @@ async fn connections_and_remote_accounts_cannot_cross_user_boundaries() {
         Some("account_owner")
     );
     database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn images_belong_to_the_user_who_can_open_their_owner() {
+    let (_directory, database) = catalog::seeded_database().await;
+    let pool = database.pool();
+    let images = PostgresImageRepository::new(pool.clone());
+    let connection = catalog::connection_id(catalog::SOURCE);
+    let other = Uuid::from_u128(99);
+    for missing in [
+        images.connection_icon(OWNER_ID, connection).await,
+        images.source_icon(OWNER_ID, catalog::SOURCE).await,
+    ] {
+        assert!(matches!(missing, Err(ImageAccessError::NotFound)));
+    }
+    assert!(matches!(
+        images.provider_icon(catalog::PROVIDER).await,
+        Err(ImageAccessError::NotFound)
+    ));
+    for statement in [
+        "UPDATE provider_installations
+        SET metadata = '{\"icon\": \"data:image/png;base64,iVBORw0KGgo=\"}'",
+        "UPDATE connections SET icon = 'avatar'",
+        "UPDATE sources SET icon = 'composite'",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    let icon = images.provider_icon(catalog::PROVIDER).await.unwrap();
+    assert_eq!(icon.content_type, "image/png");
+    assert_eq!(icon.content, b"\x89PNG\r\n\x1a\n");
+
+    let store = CatalogStore::new(pool.clone());
+    let source = store.target(catalog::SOURCE).await.unwrap();
+    let album = Item {
+        key: "album".into(),
+        title: "Album".into(),
+        artwork: Artwork {
+            square: Some("cover".into()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    store.record(&source, &album).await.unwrap();
+    let artwork = |user, shape| images.item_artwork(user, catalog::SOURCE, "album", shape);
+    let key = AdapterKey::new("fixture", catalog::SOURCE.to_string());
+    for (target, expected) in [
+        (
+            images.connection_icon(OWNER_ID, connection).await,
+            AdapterImageReference::ConnectionIcon("avatar".into()),
+        ),
+        (
+            images.source_icon(OWNER_ID, catalog::SOURCE).await,
+            AdapterImageReference::SourceIcon {
+                source: key.clone(),
+                key: "composite".into(),
+            },
+        ),
+        (
+            artwork(OWNER_ID, ArtworkShape::Square).await,
+            AdapterImageReference::ItemArtwork {
+                source: key,
+                item: "album".into(),
+                key: "cover".into(),
+            },
+        ),
+    ] {
+        let target = target.unwrap();
+        assert_eq!(target.access.connection_id, connection);
+        assert_eq!(target.image, expected);
+    }
+    for hidden in [
+        artwork(OWNER_ID, ArtworkShape::Portrait).await,
+        artwork(other, ArtworkShape::Square).await,
+        images.connection_icon(other, connection).await,
+        images.source_icon(other, catalog::SOURCE).await,
+    ] {
+        assert!(matches!(hidden, Err(ImageAccessError::NotFound)));
+    }
 }
 
 #[tokio::test]
@@ -408,11 +488,10 @@ async fn catalog_examples_prefer_direct_identifiers_and_follow_user_visibility()
             },
         )]
         .into(),
-        artwork: vec![Artwork {
-            namespace: "example".into(),
-            key: "poster/1".into(),
-            kind: "poster".into(),
-        }],
+        artwork: Artwork {
+            portrait: Some("poster/1".into()),
+            ..Default::default()
+        },
         ..Default::default()
     };
     catalog.record(&destination, &movie).await.unwrap();
@@ -428,7 +507,7 @@ async fn catalog_examples_prefer_direct_identifiers_and_follow_user_visibility()
         .await
         .unwrap();
     assert_eq!(details.metadata, movie.metadata);
-    assert_eq!(item.artwork[0].key, "poster/1");
+    assert_eq!(item.artwork, movie.artwork);
     assert_eq!(
         item.connection_id,
         catalog::connection_id(catalog::DESTINATION)
@@ -488,18 +567,11 @@ async fn mapping_editor_reads_entries_and_positions_from_the_users_catalog() {
             ContentAddress::reference(reference),
             ContentAddress::counter(reference, "episode", "episode"),
         ],
-        artwork: vec![
-            Artwork {
-                namespace: "example".into(),
-                key: "backdrop/1".into(),
-                kind: "backdrop".into(),
-            },
-            Artwork {
-                namespace: "example".into(),
-                key: "poster/1".into(),
-                kind: "poster".into(),
-            },
-        ],
+        artwork: Artwork {
+            portrait: Some("poster/1".into()),
+            landscape: Some("backdrop/1".into()),
+            square: None,
+        },
         ..Default::default()
     };
     catalog.record(&source, &show).await.unwrap();
@@ -526,7 +598,7 @@ async fn mapping_editor_reads_entries_and_positions_from_the_users_catalog() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].reference, reference);
     assert_eq!(entries[0].title, "The Expanse");
-    assert_eq!(entries[0].artwork.len(), 2);
+    assert_eq!(entries[0].artwork, show.artwork);
     assert_eq!(entries[0].parts[0].target, "episode");
     assert_eq!(
         entries[0].parts[0].fields,

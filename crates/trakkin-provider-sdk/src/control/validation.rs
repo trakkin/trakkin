@@ -1,13 +1,14 @@
 use std::collections::HashSet;
 
 use semver::Version;
-use sha2::{Digest, Sha256};
 
 use super::{common_wire, wire::*};
 use crate::{
     PROTOCOL_VERSION,
     wire::trakkin::common::v1::{Key, Scalar, scalar},
 };
+
+const IMAGE_CONTENT_TYPES: [&str; 4] = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ValidationError {
@@ -19,14 +20,10 @@ pub enum ValidationError {
     Invalid(&'static str),
     #[error("provider error response contains successful payload data")]
     ErrorWithPayload,
-    #[error("asset content length {actual} exceeds maximum {maximum}")]
-    AssetTooLarge { actual: usize, maximum: u64 },
-    #[error("asset full length does not match returned content")]
-    AssetLengthMismatch,
-    #[error("asset content type is not allowed")]
-    AssetContentType,
-    #[error("asset SHA-256 hash is invalid")]
-    AssetHash,
+    #[error("image has {actual} bytes, more than the maximum of {maximum}")]
+    ImageTooLarge { actual: usize, maximum: u64 },
+    #[error("image is not a JPEG, PNG, WebP or GIF")]
+    ImageContentType,
     #[error("duplicate {0}")]
     Duplicate(&'static str),
     #[error("source refers to an account not returned by the open connection")]
@@ -47,24 +44,6 @@ pub(super) fn key(key: &Key, field: &'static str) -> Result<(), ValidationError>
 pub(super) fn term(term: &Term, field: &'static str) -> Result<(), ValidationError> {
     non_empty_text(&term.namespace, field)?;
     non_empty_text(&term.name, field)
-}
-
-pub(super) fn source_capabilities(
-    capabilities: &SourceCapabilities,
-) -> Result<(), ValidationError> {
-    if let Some(assets) = &capabilities.assets {
-        if assets.maximum_bytes == 0 {
-            return Err(ValidationError::Invalid("asset maximum bytes"));
-        }
-        let mut content_types = HashSet::new();
-        for content_type in &assets.content_types {
-            non_empty_text(content_type, "asset content type")?;
-            if !content_types.insert(content_type) {
-                return Err(ValidationError::Duplicate("asset content type"));
-            }
-        }
-    }
-    Ok(())
 }
 
 pub(super) fn authentication_progress(
@@ -228,7 +207,7 @@ pub(super) fn field_problems(
 }
 
 pub(super) fn open_connection_result(result: &OpenConnectionResult) -> Result<(), ValidationError> {
-    artwork(&result.artwork)?;
+    icon(result.icon.as_deref(), "connection icon")?;
     account_snapshots(&result.accounts)
 }
 
@@ -269,76 +248,18 @@ pub(super) fn source_accounts<'a>(
     Ok(())
 }
 
-pub(super) fn asset_result(
-    result: &ReadAssetResult,
-    maximum_bytes: u64,
-    allowed_content_types: &[String],
-) -> Result<(), ValidationError> {
-    asset_content(
-        &result.content,
-        &result.content_type,
-        &result.cache_control,
-        maximum_bytes,
-    )?;
-    if result.full_length != result.content.len() as u64 {
-        return Err(ValidationError::AssetLengthMismatch);
+pub(super) fn image(image: &Image, maximum_bytes: u64) -> Result<(), ValidationError> {
+    if image.content.is_empty() {
+        return Err(ValidationError::Empty("image content"));
     }
-    asset_content_type(&result.content_type, allowed_content_types)?;
-    let hash = result
-        .hash
-        .as_ref()
-        .ok_or(ValidationError::Missing("asset hash"))?;
-    let algorithm = hash
-        .algorithm
-        .as_ref()
-        .ok_or(ValidationError::Missing("asset hash algorithm"))?;
-    if algorithm.namespace != "trakkin" || algorithm.name != "sha256" {
-        return Err(ValidationError::AssetHash);
-    }
-    if hash.digest.as_slice() != Sha256::digest(&result.content).as_slice() {
-        return Err(ValidationError::AssetHash);
-    }
-    Ok(())
-}
-
-pub(super) fn asset_content_type(
-    content_type: &str,
-    allowed_content_types: &[impl AsRef<str>],
-) -> Result<(), ValidationError> {
-    if !allowed_content_types
-        .iter()
-        .any(|allowed| allowed.as_ref() == content_type)
-    {
-        return Err(ValidationError::AssetContentType);
-    }
-    Ok(())
-}
-
-pub(super) fn asset_content(
-    content: &[u8],
-    content_type: &str,
-    cache_control: &str,
-    maximum_bytes: u64,
-) -> Result<(), ValidationError> {
-    if content.is_empty() {
-        return Err(ValidationError::Empty("asset content"));
-    }
-    if content.len() as u64 > maximum_bytes {
-        return Err(ValidationError::AssetTooLarge {
-            actual: content.len(),
+    if image.content.len() as u64 > maximum_bytes {
+        return Err(ValidationError::ImageTooLarge {
+            actual: image.content.len(),
             maximum: maximum_bytes,
         });
     }
-    non_empty_text(content_type, "asset content type")?;
-    if content_type.len() > 256 {
-        return Err(ValidationError::AssetContentType);
-    }
-    if cache_control.is_empty()
-        || cache_control.len() > 1024
-        || !cache_control.is_ascii()
-        || cache_control.chars().any(char::is_control)
-    {
-        return Err(ValidationError::Invalid("asset cache control"));
+    if !IMAGE_CONTENT_TYPES.contains(&image.content_type.as_str()) {
+        return Err(ValidationError::ImageContentType);
     }
     Ok(())
 }
@@ -355,7 +276,7 @@ fn account_snapshot(account: &AccountSnapshot) -> Result<(), ValidationError> {
 }
 
 fn source_snapshot(source: &SourceSnapshot) -> Result<(), ValidationError> {
-    artwork(&source.artwork)?;
+    icon(source.icon.as_deref(), "source icon")?;
     key(
         source
             .key
@@ -385,60 +306,34 @@ fn source_snapshot(source: &SourceSnapshot) -> Result<(), ValidationError> {
             .as_ref()
             .ok_or(ValidationError::Missing("source kind"))?,
         "source kind",
-    )?;
-    source_capabilities(
-        source
-            .capabilities
-            .as_ref()
-            .ok_or(ValidationError::Missing("source capabilities"))?,
     )
 }
 
-pub(super) fn artwork(assets: &[BinaryAssetReference]) -> Result<(), ValidationError> {
-    if assets.len() > 32 {
-        return Err(ValidationError::Invalid("artwork count"));
+pub(super) fn image_request(request: &ReadImageRequest) -> Result<(), ValidationError> {
+    use read_image_request::Image;
+    if !(1..=super::MAXIMUM_IMAGE_BYTES).contains(&request.maximum_bytes) {
+        return Err(ValidationError::Invalid("image request bounds"));
     }
-    let mut keys = HashSet::new();
-    for asset in assets {
-        let asset_key = asset
-            .key
-            .as_ref()
-            .ok_or(ValidationError::Missing("artwork key"))?;
-        key(asset_key, "artwork key")?;
-        term(
-            asset
-                .kind
-                .as_ref()
-                .ok_or(ValidationError::Missing("artwork kind"))?,
-            "artwork kind",
-        )?;
-        if !keys.insert(asset_key) {
-            return Err(ValidationError::Duplicate("artwork key"));
+    let (source, image_key) = match &request.image {
+        Some(Image::ConnectionIcon(key)) => return non_empty_text(key, "image key"),
+        Some(Image::SourceIcon(icon)) => (&icon.source, &icon.key),
+        Some(Image::ItemArtwork(artwork)) => {
+            non_empty_text(&artwork.item, "item key")?;
+            (&artwork.source, &artwork.key)
         }
-    }
-    Ok(())
+        None => return Err(ValidationError::Missing("image")),
+    };
+    key(
+        source
+            .as_ref()
+            .ok_or(ValidationError::Missing("source key"))?,
+        "source key",
+    )?;
+    non_empty_text(image_key, "image key")
 }
 
-pub(super) fn asset_request(request: &ReadAssetRequest) -> Result<(), ValidationError> {
-    if !(1..=super::MAXIMUM_ASSET_BYTES).contains(&request.maximum_bytes) {
-        return Err(ValidationError::Invalid("asset request bounds"));
-    }
-    if request.entity_key.is_some() && request.source_key.is_none() {
-        return Err(ValidationError::Invalid("item artwork requires a source"));
-    }
-    for value in [&request.source_key, &request.entity_key]
-        .into_iter()
-        .flatten()
-    {
-        key(value, "asset owner key")?;
-    }
-    key(
-        request
-            .asset_key
-            .as_ref()
-            .ok_or(ValidationError::Missing("asset key"))?,
-        "asset key",
-    )
+fn icon(icon: Option<&str>, field: &'static str) -> Result<(), ValidationError> {
+    icon.map_or(Ok(()), |key| non_empty_text(key, field))
 }
 
 pub(super) fn non_empty_text(value: &str, field: &'static str) -> Result<(), ValidationError> {
@@ -466,23 +361,51 @@ mod tests {
     }
 
     #[test]
-    fn artwork_owner_shapes_preserve_opaque_text_keys_and_reject_unscoped_items() {
-        let key = Key {
-            namespace: "opaque".into(),
-            value: "opaque:\0:日本語".into(),
+    fn images_are_small_enough_and_in_a_known_format() {
+        let valid = Image {
+            content: vec![0, 128, 255],
+            content_type: "image/png".into(),
         };
-        let mut request = ReadAssetRequest {
-            source_key: None,
-            entity_key: None,
-            asset_key: Some(key.clone()),
-            maximum_bytes: 1024,
-        };
-        assert!(asset_request(&request).is_ok());
-        request.entity_key = Some(key.clone());
-        assert!(asset_request(&request).is_err());
-        request.source_key = Some(key);
-        assert!(asset_request(&request).is_ok());
-        request.entity_key = None;
-        assert!(asset_request(&request).is_ok());
+        assert_eq!(image(&valid, 3), Ok(()));
+        assert_eq!(
+            image(&valid, 2),
+            Err(ValidationError::ImageTooLarge {
+                actual: 3,
+                maximum: 2
+            })
+        );
+        assert_eq!(
+            image(
+                &Image {
+                    content: Vec::new(),
+                    ..valid.clone()
+                },
+                3
+            ),
+            Err(ValidationError::Empty("image content"))
+        );
+        assert_eq!(
+            image(
+                &Image {
+                    content_type: "image/svg+xml".into(),
+                    ..valid
+                },
+                3
+            ),
+            Err(ValidationError::ImageContentType)
+        );
+    }
+
+    #[test]
+    fn icons_are_absent_or_have_a_key() {
+        let mut result = OpenConnectionResult::default();
+        assert_eq!(open_connection_result(&result), Ok(()));
+        result.icon = Some("avatar".into());
+        assert_eq!(open_connection_result(&result), Ok(()));
+        result.icon = Some(String::new());
+        assert_eq!(
+            open_connection_result(&result),
+            Err(ValidationError::Empty("connection icon"))
+        );
     }
 }

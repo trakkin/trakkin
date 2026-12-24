@@ -1,17 +1,11 @@
 use axum::{
     Extension, Json, Router,
-    body::Body,
-    extract::{Path, State, rejection::PathRejection},
-    http::{
-        HeaderValue, StatusCode,
-        header::{CONTENT_LENGTH, CONTENT_TYPE, ETAG},
-    },
-    response::Response,
+    extract::State,
+    http::StatusCode,
     routing::{get, post},
 };
 use serde::Deserialize;
 use trakkin_provider_sdk::Namespace;
-use utoipa::openapi::schema::{KnownFormat, ObjectBuilder, SchemaFormat, Type};
 use uuid::Uuid;
 
 use crate::{
@@ -27,23 +21,12 @@ use crate::{
     },
     models::{
         auth::User,
-        catalog::{BinaryAssetKey, ContentAddress, Field, IdentifierPrecedence, ProviderItemKey},
+        catalog::{ContentAddress, Field, IdentifierPrecedence},
         mappings::{ItemMapping, ResolveMappingUnits},
         sync::LockMode,
     },
-    services::assets::{ReadDirectoryArtwork, ReadItemArtwork},
     storage::catalog::{Browse, CatalogFilter, Scan},
 };
-
-struct BinaryAssetBody;
-
-#[derive(Deserialize)]
-pub(in crate::http) struct DirectoryArtworkPath {
-    source_id: Uuid,
-    scope: String,
-    asset_namespace: String,
-    asset_value: String,
-}
 
 #[derive(Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Path)]
@@ -52,14 +35,6 @@ pub(super) struct ItemPath {
     source_id: Uuid,
     #[doc = "Hex-encoded UTF-8 item key. For example, `42` becomes `3432`."]
     key: String,
-}
-
-#[derive(Deserialize)]
-pub(in crate::http) struct BinaryAssetPath {
-    source_id: Uuid,
-    provider_item_value: String,
-    asset_namespace: String,
-    asset_value: String,
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -125,43 +100,36 @@ pub(super) struct SetLock {
     mode: LockMode,
 }
 
-impl utoipa::PartialSchema for BinaryAssetBody {
-    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
-        ObjectBuilder::new()
-            .schema_type(Type::String)
-            .description(Some(
-                "Raw artwork bytes. Read `Content-Type` to determine the image format.",
-            ))
-            .format(Some(SchemaFormat::KnownFormat(KnownFormat::Binary)))
-            .into()
-    }
-}
-
-impl utoipa::ToSchema for BinaryAssetBody {}
-
 pub(super) fn router() -> Router<HttpState> {
     Router::new()
-        .route(
-            "/api/v1/sources/{source_id}/artwork/{scope}/{asset_namespace}/{asset_value}",
-            get(get_directory_artwork),
-        )
         .route("/api/v1/sources/{source_id}/checkpoints", get(checkpoints))
         .route("/api/v1/sources/{source_id}/versions", get(versions))
         .route("/api/v1/sources/{source_id}/items", get(get_catalog))
-        .route("/api/v1/sources/{source_id}/items/filters", get(catalog_filters))
-        .route("/api/v1/sources/{source_id}/items/{key}/edits", post(edit_item))
-        .route("/api/v1/sources/{source_id}/items/{key}/events", get(item_events))
-        .route("/api/v1/sources/{source_id}/items/{key}/mappings", get(item_mappings))
-        .route("/api/v1/sources/{source_id}/items/{key}/identifiers", get(item_identifiers))
+        .route(
+            "/api/v1/sources/{source_id}/items/filters",
+            get(catalog_filters),
+        )
+        .route(
+            "/api/v1/sources/{source_id}/items/{key}/edits",
+            post(edit_item),
+        )
+        .route(
+            "/api/v1/sources/{source_id}/items/{key}/events",
+            get(item_events),
+        )
+        .route(
+            "/api/v1/sources/{source_id}/items/{key}/mappings",
+            get(item_mappings),
+        )
+        .route(
+            "/api/v1/sources/{source_id}/items/{key}/identifiers",
+            get(item_identifiers),
+        )
         .route(
             "/api/v1/sources/{source_id}/items/{key}/locks",
             get(item_locks).put(set_lock).delete(remove_lock),
         )
         .route("/api/v1/sources/{source_id}/items/{key}", get(get_item))
-        .route(
-            "/api/v1/sources/{source_id}/items/{provider_item_value}/artwork/{asset_namespace}/{asset_value}",
-            get(get_binary_asset),
-        )
         .route("/api/v1/sources/{source_id}/scans", post(start_scan))
         .route("/api/v1/sources/{source_id}/scans/latest", get(latest_scan))
         .route("/api/v1/sources/{source_id}/profile", get(profile))
@@ -204,7 +172,7 @@ pub(super) async fn get_catalog(
         .browse(user.id, source, browse)
         .await
         .map_err(crate::error::ApplicationError::from)?;
-    Ok(Json(page.into()))
+    Ok(Json(Page::from_page(page, source, state.public_url())))
 }
 
 #[utoipa::path(
@@ -254,7 +222,7 @@ pub(super) async fn get_item(
     Extension(user): Extension<User>,
     ApiPath(path): ApiPath<ItemPath>,
 ) -> Result<Json<Item>, HttpError> {
-    let key = decode_hex_namespace(&path.key, "itemKey")?;
+    let key = decode_item_key(&path.key)?;
     let item = state
         .application
         .catalog
@@ -262,7 +230,11 @@ pub(super) async fn get_item(
         .item(user.id, path.source_id, &key)
         .await
         .map_err(crate::error::ApplicationError::from)?;
-    Ok(Json(item.into()))
+    Ok(Json(Item::from_item(
+        item,
+        path.source_id,
+        state.public_url(),
+    )))
 }
 
 #[utoipa::path(
@@ -460,7 +432,7 @@ pub(super) async fn item_identifiers(
     Extension(user): Extension<User>,
     ApiPath(path): ApiPath<ItemPath>,
 ) -> Result<Json<ItemIdentifiers>, HttpError> {
-    let key = decode_hex_namespace(&path.key, "itemKey")?;
+    let key = decode_item_key(&path.key)?;
     let store = &state.application.catalog.store;
     let item = store
         .item(user.id, path.source_id, &key)
@@ -538,7 +510,7 @@ pub(super) async fn edit_item(
     ApiPath(path): ApiPath<ItemPath>,
     JsonBody(edit): JsonBody<Edit>,
 ) -> Result<Json<RunDetail>, HttpError> {
-    let key = decode_hex_namespace(&path.key, "itemKey")?;
+    let key = decode_item_key(&path.key)?;
     Ok(Json(
         state
             .application
@@ -568,7 +540,7 @@ pub(super) async fn item_events(
     ApiPath(path): ApiPath<ItemPath>,
     ApiQuery(query): ApiQuery<EventQuery>,
 ) -> Result<Json<EventPage>, HttpError> {
-    let key = decode_hex_namespace(&path.key, "itemKey")?;
+    let key = decode_item_key(&path.key)?;
     Ok(Json(
         state
             .application
@@ -599,7 +571,7 @@ pub(super) async fn item_mappings(
     Extension(user): Extension<User>,
     ApiPath(path): ApiPath<ItemPath>,
 ) -> Result<Json<Vec<ItemMapping>>, HttpError> {
-    let key = decode_hex_namespace(&path.key, "itemKey")?;
+    let key = decode_item_key(&path.key)?;
     let item = state
         .application
         .catalog
@@ -643,7 +615,7 @@ pub(super) async fn set_lock(
     ApiPath(path): ApiPath<ItemPath>,
     JsonBody(lock): JsonBody<SetLock>,
 ) -> Result<Json<Lock>, HttpError> {
-    let key = decode_hex_namespace(&path.key, "itemKey")?;
+    let key = decode_item_key(&path.key)?;
     Ok(Json(
         state
             .application
@@ -672,7 +644,7 @@ pub(super) async fn item_locks(
     Extension(user): Extension<User>,
     ApiPath(path): ApiPath<ItemPath>,
 ) -> Result<Json<Vec<Lock>>, HttpError> {
-    let key = decode_hex_namespace(&path.key, "itemKey")?;
+    let key = decode_item_key(&path.key)?;
     state
         .application
         .catalog
@@ -714,7 +686,7 @@ pub(super) async fn remove_lock(
     ApiPath(path): ApiPath<ItemPath>,
     JsonBody(field): JsonBody<Field>,
 ) -> Result<StatusCode, HttpError> {
-    let key = decode_hex_namespace(&path.key, "itemKey")?;
+    let key = decode_item_key(&path.key)?;
     state
         .application
         .catalog
@@ -732,179 +704,17 @@ pub(super) async fn remove_lock(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[utoipa::path(
-    get, path = "/api/v1/sources/{source_id}/artwork/{scope}/{asset_namespace}/{asset_value}",
-    tag = "catalog",
-    summary = "Fetch source or connection artwork",
-    description = "Use the `href` on the artwork reference returned by source discovery. The response \
-        contains the original bytes.",
-    params(
-        ("source_id" = Uuid, Path, description = "ID of the library returned by the connection's sources endpoint."),
-        ("scope" = String, Path, description = "Use `source` for library artwork or `connection` for the connection icon."),
-        ("asset_namespace" = String, Path, description = "UTF-8 asset namespace encoded as hex."),
-        ("asset_value" = String, Path, description = "Asset key bytes encoded as hex.")
-    ),
-    responses(
-        (
-            status = 200,
-            description = "Artwork in the media type reported by the provider.",
-            body = BinaryAssetBody,
-            content_type = "*/*"
-        ),
-        (status = 400, description = "The scope or encoded asset key is invalid.", body = ErrorResponse),
-        (status = 404, description = "The source or artwork was not found.", body = ErrorResponse)
-    )
-)]
-pub(in crate::http) async fn get_directory_artwork(
-    State(state): State<HttpState>,
-    Extension(user): Extension<User>,
-    ApiPath(path): ApiPath<DirectoryArtworkPath>,
-) -> Result<Response, HttpError> {
-    let connection = match path.scope.as_str() {
-        "connection" => true,
-        "source" => false,
-        _ => return Err(HttpError::invalid_request("artwork scope is invalid")),
-    };
-    let asset_key = BinaryAssetKey::new(
-        decode_hex_namespace(&path.asset_namespace, "assetNamespace")?,
-        decode_hex_value(&path.asset_value, "assetValue")?,
-    )
-    .map_err(|_| invalid_binary_asset_key("assetValue"))?;
-    let asset = state
-        .application
-        .binary_assets
-        .read_directory_artwork(ReadDirectoryArtwork {
-            user_id: user.id,
-            source_id: path.source_id,
-            connection,
-            asset_key,
-        })
-        .await?;
-    binary_asset_http_response(asset)
-}
-
-#[utoipa::path(
-    get, path = "/api/v1/sources/{source_id}/items/{provider_item_value}/artwork/{asset_namespace}/{asset_value}",
-    tag = "catalog",
-    summary = "Fetch item artwork",
-    description = "Use the item key and the namespace and key from its artwork entry. Encode each path \
-        component as hex, except for the source UUID.",
-    params(
-        ("source_id" = Uuid, Path, description = "ID of the library returned by the connection's sources endpoint."),
-        ("provider_item_value" = String, Path, description = "Provider item key bytes encoded as hex."),
-        ("asset_namespace" = String, Path, description = "UTF-8 asset namespace encoded as hex."),
-        ("asset_value" = String, Path, description = "Asset key bytes encoded as hex.")
-    ),
-    responses(
-        (
-            status = 200,
-            description = "The artwork bytes.",
-            body = BinaryAssetBody,
-            content_type = "*/*",
-            headers(
-                ("content-type" = String, description = "Provider-declared binary asset content type"),
-                ("content-length" = String, description = "Complete binary asset length"),
-                ("cache-control" = String, description = "Private artwork is not cached"),
-                ("etag" = String, description = "Quoted SHA-256 digest"),
-                ("x-content-type-options" = String, description = "Always nosniff")
-            )
-        ),
-        (status = 400, description = "The item key or asset key is invalid.", body = ErrorResponse),
-        (status = 404, description = "The item or artwork was not found.", body = ErrorResponse),
-        (status = 409, description = "The connection cannot serve artwork right now.", body = ErrorResponse),
-        (status = 500, description = "Trakkin could not serve the artwork.", body = ErrorResponse),
-        (status = 502, description = "The provider returned invalid artwork.", body = ErrorResponse)
-    )
-)]
-pub(in crate::http) async fn get_binary_asset(
-    State(state): State<HttpState>,
-    Extension(user): Extension<User>,
-    path: Result<Path<BinaryAssetPath>, PathRejection>,
-) -> Result<Response, HttpError> {
-    let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
-    let provider_item_key = ProviderItemKey::new(
-        "item",
-        decode_hex_value(&path.provider_item_value, "providerItemValue")?,
-    )
-    .map_err(|_| invalid_binary_asset_key("providerItemValue"))?;
-    let asset_key = BinaryAssetKey::new(
-        decode_hex_namespace(&path.asset_namespace, "assetNamespace")?,
-        decode_hex_value(&path.asset_value, "assetValue")?,
-    )
-    .map_err(|_| invalid_binary_asset_key("assetValue"))?;
-    let asset = state
-        .application
-        .binary_assets
-        .read_item_artwork(ReadItemArtwork {
-            user_id: user.id,
-            source_id: path.source_id,
-            provider_item_key,
-            asset_key,
-        })
-        .await?;
-    binary_asset_http_response(asset)
-}
-
-fn decode_hex_namespace(value: &str, path: &str) -> Result<String, HttpError> {
-    let bytes = decode_hex_value(value, path)?;
-    String::from_utf8(bytes).map_err(|_| {
-        HttpError::invalid_field(
-            path,
-            "invalid_namespace",
-            "key namespace must be hexadecimal UTF-8",
-        )
-    })
-}
-
-fn decode_hex_value(value: &str, path: &str) -> Result<Vec<u8>, HttpError> {
+pub(super) fn decode_item_key(value: &str) -> Result<String, HttpError> {
     hex::decode(value)
-        .map_err(|_| HttpError::invalid_field(path, "invalid_hex", "key part must be hexadecimal"))
-}
-
-fn invalid_binary_asset_key(path: &str) -> HttpError {
-    HttpError::invalid_field(
-        path,
-        "invalid_key",
-        "binary asset key parts must not be empty",
-    )
-}
-
-fn binary_asset_http_response(
-    asset: crate::adapters::contract::AdapterBinaryAsset,
-) -> Result<Response, HttpError> {
-    let mut response = Response::new(Body::from(asset.content));
-    let headers = response.headers_mut();
-    headers.insert(
-        CONTENT_TYPE,
-        binary_asset_header(&asset.content_type, "binary asset content type is invalid")?,
-    );
-    headers.insert(
-        CONTENT_LENGTH,
-        binary_asset_header(
-            &asset.full_length.to_string(),
-            "binary asset length is invalid",
-        )?,
-    );
-    headers.insert(
-        "content-security-policy",
-        HeaderValue::from_static("default-src 'none'; sandbox"),
-    );
-    headers.insert(
-        ETAG,
-        binary_asset_header(
-            &format!("\"{}\"", hex::encode(asset.sha256_digest)),
-            "binary asset digest is invalid",
-        )?,
-    );
-    headers.insert(
-        "x-content-type-options",
-        HeaderValue::from_static("nosniff"),
-    );
-    Ok(response)
-}
-
-fn binary_asset_header(value: &str, message: &'static str) -> Result<HeaderValue, HttpError> {
-    HeaderValue::from_str(value).map_err(|_| HttpError::invalid_provider_data(message))
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .ok_or_else(|| {
+            HttpError::invalid_field(
+                "itemKey",
+                "invalid_key",
+                "item key must be hexadecimal UTF-8",
+            )
+        })
 }
 
 #[utoipa::path(
@@ -988,33 +798,8 @@ pub(super) async fn versions(
                 write_id: v.write_id,
                 scan_id: v.scan_id,
                 retired: v.retired,
-                item: v.document.into(),
+                item: Item::from_item(v.document, source, state.public_url()),
             })
             .collect(),
     ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::adapters::contract::AdapterBinaryAsset;
-
-    #[tokio::test]
-    async fn binary_asset_response_preserves_non_utf8_bytes() {
-        let content: Vec<u8> = (0..=255).collect();
-        let response = binary_asset_http_response(AdapterBinaryAsset {
-            full_length: content.len() as u64,
-            content: content.clone(),
-            content_type: "image/png".into(),
-            sha256_digest: vec![0; 32],
-            cache_control: "no-store".into(),
-        })
-        .unwrap_or_else(|_| panic!("binary asset should be returned"));
-        assert_eq!(response.headers()[CONTENT_LENGTH], "256");
-        assert_eq!(response.headers()[CONTENT_TYPE], "image/png");
-        let body = axum::body::to_bytes(response.into_body(), content.len())
-            .await
-            .unwrap();
-        assert_eq!(body.as_ref(), content);
-    }
 }

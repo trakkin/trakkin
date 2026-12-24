@@ -1,11 +1,10 @@
 pub use super::credentials::{Credentials, CredentialsError, Revision, Secrets};
 pub use crate::common::{FailureKind, FieldProblem, Key, ScalarValue};
-pub use wire::{AssetCapability, Term};
+pub use wire::Term;
 
 use std::time::Duration;
 
 use semver::Version;
-use sha2::{Digest, Sha256};
 
 use super::{
     Failure,
@@ -14,7 +13,7 @@ use super::{
 };
 use crate::codec::Wire;
 
-crate::codec::identity!(AssetCapability, Term);
+crate::codec::identity!(Term);
 
 macro_rules! record {
     ($(#[$attr:meta])* $name:ident { $($field:ident: $ty:ty => $codec:ident,)* }) => {
@@ -92,19 +91,10 @@ record! {
 }
 
 record! {
-    #[derive(Debug, serde::Deserialize, serde::Serialize)]
-    #[serde(deny_unknown_fields)]
-    BinaryAssetReference {
-        key: Key => message,
-        kind: Term => message,
-    }
-}
-
-record! {
     #[derive(Debug)]
     OpenConnectionResult {
         accounts: Vec<AccountSnapshot> => many,
-        artwork: Vec<BinaryAssetReference> => many,
+        icon: Option<String> => same,
     }
 }
 
@@ -181,13 +171,6 @@ crate::codec::protocol_enum! {
 }
 
 record! {
-    #[derive(Debug, Default)]
-    SourceCapabilities {
-        assets: Option<AssetCapability> => optional,
-    }
-}
-
-record! {
     #[derive(Debug)]
     SourceSnapshot {
         key: Key => message,
@@ -195,8 +178,7 @@ record! {
         display_name: String => same,
         kind: Term => message,
         availability: SourceAvailability => scalar,
-        capabilities: SourceCapabilities => message,
-        artwork: Vec<BinaryAssetReference> => many,
+        icon: Option<String> => same,
     }
 }
 
@@ -208,24 +190,31 @@ record! {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum AssetOwner {
-    Connection,
-    Source(Key),
-    Item { source: Key, entity: Key },
+pub enum ImageReference {
+    ConnectionIcon(String),
+    SourceIcon {
+        source: Key,
+        key: String,
+    },
+    ItemArtwork {
+        source: Key,
+        item: String,
+        key: String,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ReadAssetRequest {
-    pub owner: AssetOwner,
-    pub asset_key: Key,
+pub struct ReadImageRequest {
+    pub image: ImageReference,
     pub maximum_bytes: u64,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ReadAssetResult {
-    pub content: Vec<u8>,
-    pub content_type: String,
-    pub cache_control: String,
+record! {
+    #[derive(Debug)]
+    Image {
+        content: Vec<u8> => same,
+        content_type: String => same,
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -352,25 +341,5 @@ impl DiscoverSourcesResult {
             account_keys,
             self.sources.iter().map(|source| &source.account_key),
         )
-    }
-}
-
-impl ReadAssetResult {
-    pub fn validate(
-        &self,
-        maximum_bytes: u64,
-        allowed_content_types: &[impl AsRef<str>],
-    ) -> Result<(), ValidationError> {
-        super::validation::asset_content(
-            &self.content,
-            &self.content_type,
-            &self.cache_control,
-            maximum_bytes,
-        )?;
-        super::validation::asset_content_type(&self.content_type, allowed_content_types)
-    }
-
-    pub fn sha256_digest(&self) -> [u8; 32] {
-        Sha256::digest(&self.content).into()
     }
 }

@@ -9,6 +9,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
+use base64::{Engine, prelude::BASE64_STANDARD};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use trakkin_provider_release::{
@@ -17,7 +18,7 @@ use trakkin_provider_release::{
 };
 use trakkin_provider_sdk::PROTOCOL_VERSION;
 
-use crate::{SERVICES, Service};
+use crate::{SERVICES, Service, art};
 
 const INDEX: &str = "application/vnd.oci.image.index.v1+json";
 const MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
@@ -45,6 +46,8 @@ impl Registry {
         };
         let config = this.object("application/vnd.oci.empty.v1+json", b"{}".to_vec());
         for service in SERVICES {
+            let icon = art::picture(service.color(), 128, 128)?;
+            let icon = format!("data:image/png;base64,{}", BASE64_STANDARD.encode(icon));
             for &version in if service == Service::TvTracker && updates {
                 &["1.0.0", "1.1.0"][..]
             } else {
@@ -65,6 +68,7 @@ impl Registry {
                     "description": format!("Local demo provider for {service}."),
                     "platforms": [format!("linux/{arch}")],
                     "protocol": PROTOCOL_VERSION.to_string(),
+                    "icon": icon,
                 });
                 let meta =
                     this.object(PROVIDER_METADATA_MEDIA_TYPE, serde_json::to_vec(&metadata)?);

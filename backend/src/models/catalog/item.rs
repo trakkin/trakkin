@@ -43,7 +43,7 @@ pub struct Item {
     pub title: String,
     pub order: Vec<i64>,
     pub metadata: BTreeMap<String, MetadataField>,
-    pub artwork: Vec<Artwork>,
+    pub artwork: Artwork,
     pub addresses: Vec<ContentAddress>,
     pub alternates: Vec<ContentAddress>,
     pub extents: Vec<Extent>,
@@ -81,12 +81,19 @@ pub struct MetadataField {
     pub values: Vec<ScalarValue>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ArtworkShape {
+    Portrait,
+    Landscape,
+    Square,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 pub struct Artwork {
-    pub namespace: String,
-    pub key: String,
-    pub kind: String,
+    pub portrait: Option<String>,
+    pub landscape: Option<String>,
+    pub square: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]

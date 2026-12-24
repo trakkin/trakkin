@@ -21,7 +21,7 @@ pub struct Application {
     pub discovery: std::sync::Arc<storage::discovery::ConnectionDiscoveryStore>,
     pub connections: std::sync::Arc<services::connections::ConnectionService>,
     pub connection_interaction: std::sync::Arc<dyn services::connections::ConnectionInteraction>,
-    pub binary_assets: std::sync::Arc<dyn services::assets::BinaryAssetInteraction>,
+    pub images: std::sync::Arc<dyn services::images::ImageInteraction>,
     pub providers: models::providers::SharedProviderRegistry,
     pub mappings: std::sync::Arc<storage::mappings::MappingStore>,
 }

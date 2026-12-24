@@ -271,7 +271,7 @@ fn status(code: ApplicationErrorCode) -> StatusCode {
         | ApplicationErrorCode::ConnectionNotFound
         | ApplicationErrorCode::ProviderNotFound
         | ApplicationErrorCode::AuthenticationNotFound
-        | ApplicationErrorCode::BinaryAssetNotFound
+        | ApplicationErrorCode::ImageNotFound
         | ApplicationErrorCode::SourceNotFound
         | ApplicationErrorCode::StreamNotFound
         | ApplicationErrorCode::DiscoveryNotFound => StatusCode::NOT_FOUND,
@@ -281,10 +281,8 @@ fn status(code: ApplicationErrorCode) -> StatusCode {
         | ApplicationErrorCode::AuthenticationNotActive
         | ApplicationErrorCode::AuthenticationSessionUnavailable
         | ApplicationErrorCode::CatalogPublicationExpired
-        | ApplicationErrorCode::ProviderCapabilityUnavailable
         | ApplicationErrorCode::ProviderAlreadyInstalled
-        | ApplicationErrorCode::CatalogCursorExpired
-        | ApplicationErrorCode::StreamUnavailable => StatusCode::CONFLICT,
+        | ApplicationErrorCode::CatalogCursorExpired => StatusCode::CONFLICT,
         ApplicationErrorCode::SynchronizationChanged | ApplicationErrorCode::MappingsChanged => {
             StatusCode::CONFLICT
         }

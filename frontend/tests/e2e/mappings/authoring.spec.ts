@@ -2,6 +2,7 @@ import type { CheckMappingRequest, MappingEntry, MappingResult } from "#/lib/api
 import { checked, claim, corrected, fingerprint, original, state } from "#tests/e2e/mappings/fixtures.ts";
 import { fallback, json, localMappingSource, mockApi } from "#tests/support/api.ts";
 import { blockLocalStorage, expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
+import { noArtwork } from "#tests/support/catalog.ts";
 import { pickEntry } from "#tests/support/mappings.ts";
 
 test("mapping editor uploads multi-mapping documents, checks them as they change and reports save failures", async ({
@@ -109,7 +110,7 @@ test("guided editing picks catalog entries, narrows them to positions and checks
     reference: "example.tracker://show/1",
     title: "The Expanse",
     detail: "Shows · Fixture",
-    image: null,
+    artwork: noArtwork,
     link: null,
     parts: [
       {

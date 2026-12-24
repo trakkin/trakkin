@@ -14,9 +14,15 @@ message MetadataField {
   repeated trakkin.common.v1.Scalar values = 2;
 }
 
+// Pictures of an item, by shape. Send every shape you have, in the best size available.
+// Each value is a key that Trakkin passes back through ReadImage.
 message Artwork {
-  trakkin.common.v1.Key key = 1;
-  string kind = 2;
+  // Taller than wide, such as a film poster, a book cover or box art.
+  optional string portrait = 1;
+  // Wider than tall, such as a backdrop, a banner, an episode still or a screenshot.
+  optional string landscape = 2;
+  // As wide as tall, such as an album cover or an app icon.
+  optional string square = 3;
 }
 
 message Extent {
@@ -47,7 +53,7 @@ message Item {
   string title = 4;
   repeated int64 order = 5;
   map<string, MetadataField> metadata = 6;
-  repeated Artwork artwork = 7;
+  Artwork artwork = 7;
   repeated ContentAddress addresses = 8;
   repeated ContentAddress alternates = 9;
   repeated Extent extents = 10;

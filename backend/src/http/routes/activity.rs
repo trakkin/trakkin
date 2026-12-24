@@ -49,14 +49,12 @@ pub(super) async fn list_activity(
     Extension(user): Extension<User>,
     ApiQuery(query): ApiQuery<ActivityQuery>,
 ) -> Result<Json<ActivityPage>, HttpError> {
-    Ok(Json(
-        state
-            .application
-            .activity
-            .page(user.id, query.filter, query.cursor, query.from, query.until)
-            .await?
-            .into(),
-    ))
+    let page = state
+        .application
+        .activity
+        .page(user.id, query.filter, query.cursor, query.from, query.until)
+        .await?;
+    Ok(Json(ActivityPage::from_page(page, state.public_url())))
 }
 
 #[utoipa::path(
@@ -79,7 +77,9 @@ pub(super) async fn get_activity(
     Extension(user): Extension<User>,
     ApiPath(id): ApiPath<Uuid>,
 ) -> Result<Json<ActivityDetail>, HttpError> {
-    Ok(Json(
-        state.application.activity.detail(user.id, id).await?.into(),
-    ))
+    let detail = state.application.activity.detail(user.id, id).await?;
+    Ok(Json(ActivityDetail::from_detail(
+        detail,
+        state.public_url(),
+    )))
 }

@@ -2,6 +2,7 @@
 import { ChevronRight, File, Folder, FolderOpen, Server } from "@lucide/svelte";
 import { IconButton, MediaArtwork } from "@trakkin/svelte";
 import type { CatalogEntry } from "#/lib/api/catalog.ts";
+import { artworkImages } from "#/lib/presentation/artwork.ts";
 import type { CatalogRow } from "#/routes/catalog/listing.ts";
 import type { CatalogLayout } from "#/routes/catalog/page-layout.ts";
 import type { CatalogViewMode } from "#/routes/catalog/preferences.ts";
@@ -25,6 +26,7 @@ const listName = $derived(
 </script>
 
 {#snippet artwork(row: CatalogRow, active: boolean)}
+  {const shape = $derived(grid && row.type === "entry" ? "portrait" : "square")}
   <MediaArtwork
     class={grid
       ? [
@@ -33,9 +35,9 @@ const listName = $derived(
           active && "border-accent/70 ring-1 ring-accent/35",
         ]
       : "size-8 shrink-0"}
-    shape={grid && row.type === "entry" ? "poster" : "square"}
+    {shape}
     frame={grid ? "card" : "thumbnail"}
-    images={row.images}
+    images={row.type === "entry" ? artworkImages(row.entry.item.artwork, shape) : row.images}
     children={grid && row.type === "entry" ? caption : undefined}
   >
     {#snippet placeholder()}

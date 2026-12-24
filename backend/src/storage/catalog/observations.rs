@@ -52,7 +52,7 @@ struct Document<'a> {
     item_key: &'a str,
     parent_key: Option<&'a str>,
     title: &'a str,
-    artwork: &'a [Artwork],
+    artwork: &'a Artwork,
     #[serde(flatten)]
     filters: super::projection::Filters,
     document: Cow<'a, Item>,
@@ -265,7 +265,7 @@ FROM
     jsonb_to_recordset($2)
         AS entry (
             item_key text, parent_key text, title text,
-            attributes catalog_attribute[], artwork catalog_artwork[],
+            attributes catalog_attribute[], artwork catalog_artwork,
             status text,
             completed boolean,
             completions bigint,

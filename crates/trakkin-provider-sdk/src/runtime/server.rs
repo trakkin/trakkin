@@ -155,8 +155,8 @@ mod tests {
     fn rpc_routes_are_scoped_to_provider_services() {
         for (path, route) in [
             (
-                "/trakkin.control.v1.ControlService/ReadAsset",
-                ("trakkin.control.v1.ControlService", "ReadAsset"),
+                "/trakkin.control.v1.ControlService/ReadImage",
+                ("trakkin.control.v1.ControlService", "ReadImage"),
             ),
             (
                 "/trakkin.control.v1.ControlService/FutureMethod",

@@ -84,6 +84,7 @@ pub(super) fn inspection_snapshot(
         provider_id: metadata.id,
         version: metadata.version.to_string(),
         name: metadata.name,
+        icon: metadata.icon,
         description: metadata.description,
         repository_url: metadata.repo,
         homepage_url: metadata.homepage,

@@ -1,10 +1,11 @@
 use serde::{Deserialize, Serialize};
+use trakkin_web::PublicUrl;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::{
     error::ApplicationError,
-    http::dto::timestamp,
+    http::dto::{images::provider_icon, timestamp},
     models::providers::{
         self, ProviderInstallationSnapshot, ProviderReleaseInspectionSnapshot, ProviderSnapshot,
         ProviderSourceSnapshot,
@@ -168,6 +169,9 @@ pub struct ProviderReleaseInspectionResponse {
     pub provider_id: String,
     pub version: String,
     pub name: Option<String>,
+    #[doc = "Data URL of the picture embedded in the release."]
+    #[schema(required = true)]
+    pub icon: Option<String>,
     pub description: Option<String>,
     pub repository_url: Option<String>,
     pub homepage_url: Option<String>,
@@ -224,6 +228,9 @@ pub struct ProviderResponse {
     pub provider_id: String,
     pub source_id: Uuid,
     pub name: Option<String>,
+    #[doc = "Path to the provider's icon."]
+    #[schema(required = true)]
+    pub icon: Option<String>,
     pub description: Option<String>,
     pub version: String,
     pub platform: String,
@@ -368,6 +375,7 @@ impl ProviderReleaseInspectionResponse {
             provider_id: snapshot.provider_id,
             version: snapshot.version,
             name: snapshot.name,
+            icon: snapshot.icon,
             description: snapshot.description,
             repository_url: snapshot.repository_url,
             homepage_url: snapshot.homepage_url,
@@ -394,8 +402,14 @@ impl ProviderReleaseInspectionResponse {
 }
 
 impl ProviderResponse {
-    pub fn from_snapshot(snapshot: ProviderSnapshot) -> Result<Self, ApplicationError> {
+    pub fn from_snapshot(
+        snapshot: ProviderSnapshot,
+        public_url: &PublicUrl,
+    ) -> Result<Self, ApplicationError> {
         Ok(Self {
+            icon: snapshot
+                .icon
+                .then(|| provider_icon(&snapshot.provider_id, public_url)),
             provider_id: snapshot.provider_id,
             source_id: snapshot.source_id,
             name: snapshot.name,

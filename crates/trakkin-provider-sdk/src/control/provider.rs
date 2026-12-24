@@ -54,7 +54,7 @@ pub trait ProviderControl: Send + Sync + 'static {
 
     async fn discover_sources(&self) -> ControlResult<DiscoverSourcesResult>;
 
-    async fn read_asset(&self, _request: ReadAssetRequest) -> ControlResult<ReadAssetResult> {
+    async fn read_image(&self, _request: ReadImageRequest) -> ControlResult<Image> {
         Err(unsupported())
     }
 

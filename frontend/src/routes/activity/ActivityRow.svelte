@@ -2,7 +2,8 @@
 import { ChevronRight } from "@lucide/svelte";
 import { Chip, MediaArtwork } from "@trakkin/svelte";
 import type { Activity } from "#/lib/api/generated/client.ts";
-import { activityIconStyle, activityImages, activityKindLabel, activityStyle } from "#/lib/presentation/activity.ts";
+import { activityIconStyle, activityKindLabel, activityStyle } from "#/lib/presentation/activity.ts";
+import { artworkImages } from "#/lib/presentation/artwork.ts";
 import { sentenceLabel } from "#/lib/presentation/format.ts";
 import ActivityConnection from "#/routes/activity/ActivityConnection.svelte";
 
@@ -15,7 +16,7 @@ type Props = {
 let { event, selected, oninspect }: Props = $props();
 const style = $derived(activityStyle(event));
 const date = $derived(new Date(event.occurredAt));
-const images = $derived(activityImages(event));
+const images = $derived(artworkImages(event.artwork, "portrait"));
 </script>
 
 <li

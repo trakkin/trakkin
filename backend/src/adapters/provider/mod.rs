@@ -7,7 +7,7 @@ mod session;
 mod transport;
 
 pub use error::AdapterProcessError;
-pub use session::{AdapterAssetReader, AdapterProcess, ProviderLibraryClient};
+pub use session::{AdapterImageReader, AdapterProcess, ProviderLibraryClient};
 
 use trakkin_provider_sdk::control::model::Health;
 

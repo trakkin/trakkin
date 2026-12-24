@@ -319,7 +319,7 @@ async fn load_records(
                                 c.display_name AS "connectionName",
                                 i.item_key AS "itemKey", i.title,
                                 endpoint.reference = ANY(i.item_references) AS direct,
-                                TO_JSONB(i.artwork[1:3]) AS artwork
+                                TO_JSONB(i.artwork) AS artwork
                             FROM catalog_items i
                             JOIN
                                 sources s

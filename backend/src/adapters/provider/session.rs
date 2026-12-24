@@ -1,17 +1,17 @@
 use trakkin_provider_sdk::control::{
     ClientError,
-    model::{AssetOwner, Health, Key, ReadAssetRequest},
+    model::{Health, Key},
 };
 
 use super::{
     AdapterProcessError,
-    process::{ProviderAssetClient, ProviderProcess},
+    process::{ProviderImageClient, ProviderProcess},
 };
 use crate::adapters::contract::{
-    AdapterAssetOwner, AdapterAuthenticationStep, AdapterBinaryAsset, AdapterConfiguration,
-    AdapterConnectionSchema, AdapterConnectionValidation, AdapterIdentity, AdapterOperationResult,
+    AdapterAuthenticationStep, AdapterConfiguration, AdapterConnectionSchema,
+    AdapterConnectionValidation, AdapterIdentity, AdapterImage, AdapterOperationResult,
     AdapterRetirement, AdapterSession, CancelAdapterAuthentication, ContinueAdapterAuthentication,
-    DiscoveredAdapterSources, OpenedAdapterConnection, ReadAdapterAsset,
+    DiscoveredAdapterSources, OpenedAdapterConnection, ReadAdapterImage,
     StartAdapterAuthentication,
 };
 
@@ -21,8 +21,8 @@ pub struct AdapterProcess {
 }
 
 #[derive(Clone)]
-pub struct AdapterAssetReader {
-    process: ProviderAssetClient,
+pub struct AdapterImageReader {
+    process: ProviderImageClient,
 }
 
 pub type ProviderLibraryClient =
@@ -44,9 +44,9 @@ impl AdapterProcess {
         self.process.library_client()
     }
 
-    pub fn asset_reader(&self) -> AdapterAssetReader {
-        AdapterAssetReader {
-            process: self.process.asset_client(),
+    pub fn image_reader(&self) -> AdapterImageReader {
+        AdapterImageReader {
+            process: self.process.image_client(),
         }
     }
 
@@ -184,11 +184,11 @@ impl AdapterSession for AdapterProcess {
         )
     }
 
-    async fn read_asset(
+    async fn read_image(
         &mut self,
-        command: ReadAdapterAsset,
-    ) -> Result<AdapterOperationResult<AdapterBinaryAsset>, Self::Error> {
-        self.asset_reader().read(command).await
+        command: ReadAdapterImage,
+    ) -> Result<AdapterOperationResult<AdapterImage>, Self::Error> {
+        self.image_reader().read(command).await
     }
 
     async fn retire(self) -> Result<AdapterRetirement, Self::Error> {
@@ -196,20 +196,20 @@ impl AdapterSession for AdapterProcess {
     }
 }
 
-impl AdapterAssetReader {
+impl AdapterImageReader {
     pub(crate) async fn reserve(
         &self,
     ) -> Result<tokio::sync::OwnedSemaphorePermit, AdapterProcessError> {
         self.process
             .reserve()
             .await
-            .map_err(|error| AdapterProcessError::control("ReadAsset", error))
+            .map_err(|error| AdapterProcessError::control("ReadImage", error))
     }
 
     pub async fn read(
         &mut self,
-        command: ReadAdapterAsset,
-    ) -> Result<AdapterOperationResult<AdapterBinaryAsset>, AdapterProcessError> {
+        command: ReadAdapterImage,
+    ) -> Result<AdapterOperationResult<AdapterImage>, AdapterProcessError> {
         let permit = self.reserve().await?;
         self.read_reserved(&permit, command).await
     }
@@ -217,33 +217,11 @@ impl AdapterAssetReader {
     pub(crate) async fn read_reserved(
         &mut self,
         permit: &tokio::sync::OwnedSemaphorePermit,
-        command: ReadAdapterAsset,
-    ) -> Result<AdapterOperationResult<AdapterBinaryAsset>, AdapterProcessError> {
-        let owner = match command.owner {
-            AdapterAssetOwner::Connection => AssetOwner::Connection,
-            AdapterAssetOwner::Source(source) => AssetOwner::Source(source),
-            AdapterAssetOwner::Item { source, item } => AssetOwner::Item {
-                source,
-                entity: item,
-            },
-        };
-        let request = ReadAssetRequest {
-            owner,
-            asset_key: command.asset_key,
-            maximum_bytes: command.maximum_bytes,
-        };
-        Ok(outcome(
-            "ReadAsset",
-            self.process
-                .read_reserved(permit, request, &command.allowed_content_types)
-                .await,
-        )?
-        .map(|result| AdapterBinaryAsset {
-            full_length: result.content.len() as u64,
-            sha256_digest: result.sha256_digest().to_vec(),
-            content: result.content,
-            content_type: result.content_type,
-            cache_control: result.cache_control,
-        }))
+        command: ReadAdapterImage,
+    ) -> Result<AdapterOperationResult<AdapterImage>, AdapterProcessError> {
+        outcome(
+            "ReadImage",
+            self.process.read_reserved(permit, command).await,
+        )
     }
 }

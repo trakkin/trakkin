@@ -4,7 +4,7 @@ import { PackageOpen, Plus, X, ArrowRight } from "@lucide/svelte";
 import { Button, EmptyState, Field, IconButton, LoadingState, Notice, Select, TextInput } from "@trakkin/svelte";
 import { onDestroy, tick, untrack } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import type { Connection } from "#/lib/api/connections.ts";
+import type { ConnectionDirectoryEntry } from "#/lib/api/connections.ts";
 import {
   createConnection,
   type ProviderResponse,
@@ -19,7 +19,7 @@ import ProviderReleaseReview from "#/routes/integrations/providers/ProviderRelea
 import ReleasePolicy from "#/routes/integrations/providers/ReleasePolicy.svelte";
 type Props = {
   open: boolean;
-  oncreated: (connection: Connection, reveal: boolean) => void;
+  oncreated: (connection: ConnectionDirectoryEntry, reveal: boolean) => void;
   onclose: () => void;
   selectedProvider?: string;
 };
@@ -128,7 +128,17 @@ async function submit(event: SubmitEvent) {
     if (!signal.aborted) {
       const owns =
         open && session === submittedSession && name.trim() === submittedName && providerId === submittedProvider;
-      oncreated(connection, owns);
+      const provider = installed.find((item) => item.providerId === submittedProvider);
+      oncreated(
+        {
+          ...connection,
+          icon: null,
+          providerIcon: provider?.icon ?? null,
+          providerName: provider?.name,
+          sources: [],
+        },
+        owns,
+      );
       if (owns) name = "";
     }
   } catch (cause) {

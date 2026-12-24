@@ -90,9 +90,9 @@ async function closeComposer() {
   document.getElementById("connections-composer-toggle")?.focus();
 }
 
-function created(connection: Connection, reveal: boolean) {
+function created(connection: ConnectionDirectoryEntry, reveal: boolean) {
   revision += 1;
-  entries = [...entries.filter((entry) => entry.id !== connection.id), { ...connection, sources: [] }];
+  entries = [...entries.filter((entry) => entry.id !== connection.id), connection];
   if (reveal) {
     expandedId = connection.id;
     search = "";
@@ -126,6 +126,7 @@ function deleted(id: string, forget: boolean) {
 
 function updateSources(id: string, sources: ConnectionSource[], discovered = false) {
   updateEntry(id, (entry) => ({ ...entry, sources, status: discovered ? "ready" : entry.status }));
+  if (discovered) void refresh();
 }
 
 function restoreActionFocus() {

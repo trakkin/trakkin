@@ -303,6 +303,14 @@ fn item(item: &Item) -> Result<()> {
     {
         return Err(data("invalid item identity"));
     }
+    if let Some(artwork) = &item.artwork
+        && [&artwork.portrait, &artwork.landscape, &artwork.square]
+            .into_iter()
+            .flatten()
+            .any(|key| !valid_key(key))
+    {
+        return Err(data("invalid item artwork"));
+    }
     if let Some(state) = &item.state {
         let mut fields = HashSet::new();
         for value in &state.fields {
@@ -706,6 +714,23 @@ mod tests {
         assert!(profile(&declared).is_err());
         let mut entry = book("1");
         entry.capability_profile.clear();
+        assert!(item(&entry).is_err());
+    }
+
+    #[test]
+    fn artwork_is_optional_and_has_no_empty_keys() {
+        let mut entry = book("1");
+        assert!(item(&entry).is_ok());
+        entry.artwork = Some(Artwork {
+            portrait: Some("cover".into()),
+            ..Default::default()
+        });
+        assert!(item(&entry).is_ok());
+        entry.artwork = Some(Artwork {
+            portrait: Some("cover".into()),
+            square: Some(String::new()),
+            ..Default::default()
+        });
         assert!(item(&entry).is_err());
     }
 

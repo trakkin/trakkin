@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
 
 use serde::Serialize;
-use trakkin_provider_sdk::common::Key;
+use trakkin_web::PublicUrl;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::{
-    catalog::{Artwork, Event, FieldValue, ProgressCounter},
+    catalog::{Event, FieldValue, ProgressCounter},
+    images::{Artwork, provider_icon},
     sync::ProposedWrite,
 };
 use crate::{
@@ -28,13 +29,12 @@ pub(crate) struct Activity {
     pub source_name: Option<String>,
     pub connection_id: Option<Uuid>,
     pub connection_name: Option<String>,
-
-    pub connection_icon: Option<Key>,
+    #[doc = "Path to the icon of the connection's provider."]
+    #[schema(required = true)]
+    pub provider_icon: Option<String>,
     pub item_key: Option<String>,
-    #[doc = "Key of the item that supplies the artwork. It can be an ancestor of the affected item."]
-    pub artwork_item_key: Option<String>,
-
-    pub artwork: Vec<Artwork>,
+    #[doc = "Pictures of the nearest item with a portrait: the affected item, its parent or its grandparent. Otherwise the affected item's own pictures."]
+    pub artwork: Artwork,
     pub run_id: Option<Uuid>,
     #[doc = "The individual write behind this event, when applicable."]
     pub write_id: Option<Uuid>,
@@ -120,9 +120,19 @@ pub(crate) struct ActivityPage {
     pub next_cursor: Option<Uuid>,
 }
 
-impl From<activity::Activity> for Activity {
-    fn from(source: activity::Activity) -> Self {
+impl Activity {
+    fn from_activity(source: activity::Activity, public_url: &PublicUrl) -> Self {
         Self {
+            provider_icon: source
+                .provider_id
+                .filter(|_| source.provider_icon)
+                .map(|provider_id| provider_icon(&provider_id, public_url)),
+            artwork: source.source_id.zip(source.artwork_item_key).map_or_else(
+                Artwork::default,
+                |(source_id, item_key)| {
+                    Artwork::from_item(&source.artwork, source_id, &item_key, public_url)
+                },
+            ),
             id: source.id,
             kind: source.kind,
             status: source.status,
@@ -130,10 +140,7 @@ impl From<activity::Activity> for Activity {
             source_name: source.source_name,
             connection_id: source.connection_id,
             connection_name: source.connection_name,
-            connection_icon: source.connection_icon,
             item_key: source.item_key,
-            artwork_item_key: source.artwork_item_key,
-            artwork: source.artwork.into_iter().map(Into::into).collect(),
             run_id: source.run_id,
             write_id: source.write_id,
             title: source.title,
@@ -143,10 +150,13 @@ impl From<activity::Activity> for Activity {
     }
 }
 
-impl From<activity::ActivityDetail> for ActivityDetail {
-    fn from(source: activity::ActivityDetail) -> Self {
+impl ActivityDetail {
+    pub(in crate::http) fn from_detail(
+        source: activity::ActivityDetail,
+        public_url: &PublicUrl,
+    ) -> Self {
         Self {
-            event: source.event.into(),
+            event: Activity::from_activity(source.event, public_url),
             evidence: source.evidence.map(Into::into),
         }
     }
@@ -207,10 +217,17 @@ impl From<activity::RunEvidence> for RunEvidence {
     }
 }
 
-impl From<activity::ActivityPage> for ActivityPage {
-    fn from(source: activity::ActivityPage) -> Self {
+impl ActivityPage {
+    pub(in crate::http) fn from_page(
+        source: activity::ActivityPage,
+        public_url: &PublicUrl,
+    ) -> Self {
         Self {
-            events: source.events.into_iter().map(Into::into).collect(),
+            events: source
+                .events
+                .into_iter()
+                .map(|event| Activity::from_activity(event, public_url))
+                .collect(),
             next_cursor: source.next_cursor,
         }
     }

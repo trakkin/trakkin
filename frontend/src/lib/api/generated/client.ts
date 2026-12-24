@@ -1,9 +1,9 @@
 import { generatedFetch } from "#/lib/api/client.ts";
 import { generatedEmptyFetch } from "#/lib/api/client.ts";
+import { generatedBinaryFetch } from "#/lib/api/client.ts";
 import { generatedNdjsonFetch } from "#/lib/api/client.ts";
 import { generatedEventStreamFetch } from "#/lib/api/client.ts";
 import { generatedTextFetch } from "#/lib/api/client.ts";
-import { generatedBinaryFetch } from "#/lib/api/client.ts";
 export interface Account {
   activeSessions: number;
   admin: boolean;
@@ -20,26 +20,20 @@ export interface AccountAccess {
 }
 
 export interface Artwork {
-  key: string;
-  kind: string;
-  namespace: string;
-}
-
-export interface Key {
-  namespace: string;
-  value: string;
+  landscape: string | null;
+  portrait: string | null;
+  square: string | null;
 }
 
 export interface Activity {
-  artwork: Artwork[];
-  artworkItemKey?: string | null;
-  connectionIcon?: Key | null;
+  artwork: Artwork;
   connectionId?: string | null;
   connectionName?: string | null;
   id: string;
   itemKey?: string | null;
   kind: string;
   occurredAt: number;
+  providerIcon: string | null;
   runId?: string | null;
   sourceId?: string | null;
   sourceName?: string | null;
@@ -480,6 +474,11 @@ export interface AuditEvent {
   target?: string | null;
 }
 
+export interface Key {
+  namespace: string;
+  value: string;
+}
+
 export interface AuthenticationAccountResponse {
   displayName: string;
   key: Key;
@@ -544,14 +543,6 @@ export interface BackupRun {
   removed: boolean;
   sizeBytes?: number | null;
   startedAt: number;
-}
-
-export type BinaryAssetBody = Blob;
-
-export interface BinaryAssetReferenceResponse {
-  href: string;
-  key: Key;
-  kind: TermResponse;
 }
 
 export interface CallbackEndpoint {
@@ -773,17 +764,17 @@ export const SourceAvailabilityResponse = {
 export interface ConnectionSourceResponse {
   accountDisplayName: string;
   accountId: string;
-  artwork: BinaryAssetReferenceResponse[];
   availability: SourceAvailabilityResponse;
-  capabilityRevision: Signed64;
-  connectionArtwork: BinaryAssetReferenceResponse[];
   displayName: string;
+  icon: string | null;
   id: string;
   included: boolean;
   kind: TermResponse;
 }
 
 export type ConnectionDirectoryResponse = ConnectionResponse & {
+  icon: string | null;
+  providerIcon: string | null;
   providerName?: string | null;
   sources: ConnectionSourceResponse[];
 };
@@ -913,7 +904,7 @@ export type ItemMetadata = { [key: string]: MetadataField };
 export interface Item {
   addresses: ContentAddress[];
   alternates: ContentAddress[];
-  artwork: Artwork[];
+  artwork: Artwork;
   capabilityProfile: string;
   extents: Extent[];
   key: string;
@@ -992,6 +983,8 @@ export interface IdentifierSettings {
   namespaces: IdentifierNamespace[];
   preferred: string[];
 }
+
+export type ImageBody = Blob;
 
 export interface InstallProviderRequest {
   indexDigest: string;
@@ -1114,7 +1107,7 @@ export interface LoginRedirect {
 }
 
 export interface MappingCatalogItem {
-  artwork: Artwork[];
+  artwork: Artwork;
   connectionId: string;
   connectionName: string;
   direct: boolean;
@@ -1148,9 +1141,9 @@ export interface MappingIdentifier {
 }
 
 export interface MappingEntry {
+  artwork: Artwork;
   detail: string;
   identifiers: MappingIdentifier[];
-  image: string | null;
   link: string | null;
   parts: MappingPart[];
   reference: string;
@@ -1498,6 +1491,7 @@ export interface ProviderReleaseInspectionResponse {
   distributor?: string | null;
   documentationUrl?: string | null;
   homepageUrl?: string | null;
+  icon: string | null;
   indexDigest: string;
   license?: string | null;
   maintainer?: ProviderMaintainerSnapshot | null;
@@ -1526,6 +1520,7 @@ export interface ProviderResponse {
   availableUpdate?: ProviderUpdateResponse | null;
   binaryDigest: string;
   description?: string | null;
+  icon: string | null;
   indexDigest: string;
   installedAt: string;
   lastUpdateError?: string | null;
@@ -2342,6 +2337,17 @@ export const cancelSourceDiscovery = async (
   });
 };
 
+export const getGetConnectionIconUrl = (connectionId: string) => {
+  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/icon`;
+};
+
+export const getConnectionIcon = (connectionId: string, options?: Parameters<typeof generatedBinaryFetch>[1]) => {
+  return generatedBinaryFetch<ImageBody>(getGetConnectionIconUrl(connectionId), {
+    ...options,
+    method: "GET",
+  });
+};
+
 export const getInspectConnectionUrl = (connectionId: string) => {
   return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/inspection`;
 };
@@ -2949,6 +2955,17 @@ export const providerHistory = async (
   });
 };
 
+export const getGetProviderIconUrl = (providerId: string) => {
+  return `/api/v1/providers/${encodeURIComponent(String(providerId))}/icon`;
+};
+
+export const getProviderIcon = (providerId: string, options?: Parameters<typeof generatedBinaryFetch>[1]) => {
+  return generatedBinaryFetch<ImageBody>(getGetProviderIconUrl(providerId), {
+    ...options,
+    method: "GET",
+  });
+};
+
 export const getChangeProviderReleaseUrl = (providerId: string) => {
   return `/api/v1/providers/${encodeURIComponent(String(providerId))}/release`;
 };
@@ -3065,28 +3082,6 @@ export const addPassword = (credentials: Credentials, options?: Parameters<typeo
   });
 };
 
-export const getGetDirectoryArtworkUrl = (
-  sourceId: string,
-  scope: string,
-  assetNamespace: string,
-  assetValue: string,
-) => {
-  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/artwork/${encodeURIComponent(String(scope))}/${encodeURIComponent(String(assetNamespace))}/${encodeURIComponent(String(assetValue))}`;
-};
-
-export const getDirectoryArtwork = (
-  sourceId: string,
-  scope: string,
-  assetNamespace: string,
-  assetValue: string,
-  options?: Parameters<typeof generatedBinaryFetch>[1],
-) => {
-  return generatedBinaryFetch<BinaryAssetBody>(getGetDirectoryArtworkUrl(sourceId, scope, assetNamespace, assetValue), {
-    ...options,
-    method: "GET",
-  });
-};
-
 export const getCheckpointsUrl = (sourceId: string, params?: CheckpointsParams) => {
   const normalizedParams = new URLSearchParams();
 
@@ -3109,6 +3104,17 @@ export const checkpoints = async (
   options?: Parameters<typeof generatedFetch>[1],
 ): Promise<Checkpoint[]> => {
   return generatedFetch<Checkpoint[]>(getCheckpointsUrl(sourceId, params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetSourceIconUrl = (sourceId: string) => {
+  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/icon`;
+};
+
+export const getSourceIcon = (sourceId: string, options?: Parameters<typeof generatedBinaryFetch>[1]) => {
+  return generatedBinaryFetch<ImageBody>(getGetSourceIconUrl(sourceId), {
     ...options,
     method: "GET",
   });
@@ -3194,6 +3200,22 @@ export const getItem = async (
   options?: Parameters<typeof generatedFetch>[1],
 ): Promise<Item> => {
   return generatedFetch<Item>(getGetItemUrl(sourceId, key), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetItemArtworkUrl = (sourceId: string, key: string, shape: "portrait" | "landscape" | "square") => {
+  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items/${encodeURIComponent(String(key))}/artwork/${encodeURIComponent(String(shape))}`;
+};
+
+export const getItemArtwork = (
+  sourceId: string,
+  key: string,
+  shape: "portrait" | "landscape" | "square",
+  options?: Parameters<typeof generatedBinaryFetch>[1],
+) => {
+  return generatedBinaryFetch<ImageBody>(getGetItemArtworkUrl(sourceId, key, shape), {
     ...options,
     method: "GET",
   });
@@ -3318,31 +3340,6 @@ export const itemMappings = async (
     ...options,
     method: "GET",
   });
-};
-
-export const getGetBinaryAssetUrl = (
-  sourceId: string,
-  providerItemValue: string,
-  assetNamespace: string,
-  assetValue: string,
-) => {
-  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items/${encodeURIComponent(String(providerItemValue))}/artwork/${encodeURIComponent(String(assetNamespace))}/${encodeURIComponent(String(assetValue))}`;
-};
-
-export const getBinaryAsset = (
-  sourceId: string,
-  providerItemValue: string,
-  assetNamespace: string,
-  assetValue: string,
-  options?: Parameters<typeof generatedBinaryFetch>[1],
-) => {
-  return generatedBinaryFetch<BinaryAssetBody>(
-    getGetBinaryAssetUrl(sourceId, providerItemValue, assetNamespace, assetValue),
-    {
-      ...options,
-      method: "GET",
-    },
-  );
 };
 
 export const getProfileUrl = (sourceId: string) => {

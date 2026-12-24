@@ -15,6 +15,7 @@ import { onDestroy, untrack } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import {
   type Connection,
+  type ConnectionDirectoryEntry,
   type ConnectionDiscovery,
   type ConnectionInspection,
   type ConnectionSource,
@@ -31,7 +32,7 @@ import {
 } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import DirectoryRow from "#/lib/components/DirectoryRow.svelte";
-import { artworkImages } from "#/lib/presentation/artwork.ts";
+import { iconImages } from "#/lib/presentation/artwork.ts";
 import { connectionStatuses, connectionSummary } from "#/lib/presentation/connections.ts";
 import { countLabel } from "#/lib/presentation/format.ts";
 import { sessionRequest } from "#/lib/state/session.ts";
@@ -41,7 +42,7 @@ import { configurationInput, type FieldDrafts, inspectionDrafts } from "#/routes
 import SchemaFields from "#/routes/integrations/connections/SchemaFields.svelte";
 
 type Props = {
-  connection: Connection;
+  connection: ConnectionDirectoryEntry;
   sources: ConnectionSource[];
   expanded: boolean;
   providerName?: string;
@@ -258,7 +259,7 @@ function cancelDiscovery() {
 <DirectoryRow
   name={connection.displayName}
   icon={Server}
-  images={artworkImages(sources[0]?.connectionArtwork, "icon")}
+  images={iconImages(connection.icon, connection.providerIcon)}
   status={connectionStatuses[connection.status]}
   disclosure={{ expanded, controls: detailsId, toggle: ontoggle }}
 >

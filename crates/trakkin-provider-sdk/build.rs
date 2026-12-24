@@ -37,9 +37,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for message in ["LaunchRequest", "ReadyMessage"] {
         builder = builder.type_attribute(format!("trakkin.bootstrap.v1.{message}"), BOOTSTRAP_JSON);
     }
-    for message in ["Term", "BinaryAssetReference"] {
-        builder = builder.type_attribute(format!("trakkin.control.v1.{message}"), OWNED_JSON);
-    }
     for message in ["CalendarDate", "Key"] {
         let path = format!("trakkin.common.v1.{message}");
         builder = builder

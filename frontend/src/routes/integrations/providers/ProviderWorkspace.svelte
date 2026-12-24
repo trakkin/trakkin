@@ -36,6 +36,7 @@ import {
 } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import DirectoryRow from "#/lib/components/DirectoryRow.svelte";
+import { iconImages } from "#/lib/presentation/artwork.ts";
 import { formatInterval } from "#/lib/presentation/format.ts";
 import { publishedId, providerName, sourceLabel } from "#/lib/presentation/providers.ts";
 import { providerReleaseWorkflow } from "#/routes/integrations/providers/provider-release-workflow.svelte.ts";
@@ -599,6 +600,7 @@ function removalDescription(): string {
                   {name}
                   title={provider.providerId}
                   icon={Plug}
+                  images={iconImages(provider.icon)}
                   detailsLabel={`Releases for ${name}`}
                   detailsDisabled={busy}
                   status={provider.availableUpdate
@@ -654,7 +656,7 @@ function removalDescription(): string {
                   name={entry.name}
                   title={entry.providerId}
                   detailsLabel={`Releases for ${entry.name}`}
-                  icon={PackageOpen}
+                  icon={Plug}
                   status={{ label: "Available", tone: "info" }}
                 >
                   {#snippet metadata()}

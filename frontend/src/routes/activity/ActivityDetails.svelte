@@ -5,7 +5,8 @@ import { Button, Chip, Dialog, IconButton, LoadingState, MediaArtwork, Notice } 
 import { catalogHref } from "#/lib/api/catalog.ts";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { getActivity, type Activity, type ActivityDetail } from "#/lib/api/generated/client.ts";
-import { activityIconStyle, activityImages, activityKindLabel, activityStyle } from "#/lib/presentation/activity.ts";
+import { activityIconStyle, activityKindLabel, activityStyle } from "#/lib/presentation/activity.ts";
+import { artworkImages } from "#/lib/presentation/artwork.ts";
 import { formatInstant, sentenceLabel } from "#/lib/presentation/format.ts";
 import { triggerLabel } from "#/lib/presentation/synchronization.ts";
 import { sessionRequest } from "#/lib/state/session.ts";
@@ -89,6 +90,7 @@ $effect(() => {
   >
     {#if shown}
       {const style = $derived(activityStyle(shown))}
+      {const images = $derived(artworkImages(shown.artwork, "portrait"))}
       {const day = $derived(
         evidence?.kind === "event" && evidence.data.time.kind === "date" ? evidence.data.time.value : undefined,
       )}
@@ -140,10 +142,10 @@ $effect(() => {
             aria-label="Activity overview"
             class="flex items-center gap-4 border-b border-border-subtle bg-surface-raised/50 p-(--dialog-padding)"
           >
-            {#if shown.artwork?.length}
+            {#if images.length}
               <MediaArtwork
                 class="w-16 shrink-0 sm:w-20"
-                images={activityImages(shown)}
+                {images}
                 alt={`Artwork for ${shown.title}`}
               />
             {/if}

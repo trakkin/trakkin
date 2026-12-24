@@ -207,7 +207,7 @@ CREATE TABLE connections (
     user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
     provider_id TEXT NOT NULL CHECK (provider_id <> ''),
     display_name TEXT NOT NULL CHECK (display_name <> ''),
-    artwork JSONB NOT NULL DEFAULT '[]'::JSONB,
+    icon TEXT CHECK (icon <> ''),
     status TEXT NOT NULL CHECK (
         status IN ('pending', 'ready', 'unavailable', 'disabled')
     ),
@@ -358,7 +358,7 @@ CREATE TABLE sources (
         provider_key_value <> ''
     ),
     display_name TEXT NOT NULL CHECK (display_name <> ''),
-    artwork JSONB NOT NULL DEFAULT '[]'::JSONB,
+    icon TEXT CHECK (icon <> ''),
     kind_namespace TEXT NOT NULL CHECK (kind_namespace <> ''),
     kind_name TEXT NOT NULL CHECK (kind_name <> ''),
     availability TEXT NOT NULL CHECK (
@@ -367,10 +367,6 @@ CREATE TABLE sources (
     included BOOLEAN NOT NULL DEFAULT FALSE,
     preferred_identifiers TEXT[] NOT NULL DEFAULT '{}',
     ignored_identifiers TEXT[] NOT NULL DEFAULT '{}',
-    capabilities JSONB NOT NULL,
-    capability_revision BIGINT NOT NULL DEFAULT 1 CHECK (
-        capability_revision > 0
-    ),
     first_seen_at TIMESTAMPTZ NOT NULL,
     last_seen_at TIMESTAMPTZ NOT NULL,
     removed_at TIMESTAMPTZ,
@@ -832,9 +828,9 @@ CREATE TYPE CATALOG_ATTRIBUTE AS (
 );
 
 CREATE TYPE CATALOG_ARTWORK AS (
-    namespace TEXT,
-    key TEXT,
-    kind TEXT
+    portrait TEXT,
+    landscape TEXT,
+    square TEXT
 );
 
 CREATE TABLE catalog_items (
@@ -853,7 +849,7 @@ CREATE TABLE catalog_items (
     changed_revision BIGINT NOT NULL CHECK (changed_revision >= 0),
     document JSONB NOT NULL,
     attributes CATALOG_ATTRIBUTE[] NOT NULL,
-    artwork CATALOG_ARTWORK[] NOT NULL,
+    artwork CATALOG_ARTWORK NOT NULL,
     status TEXT,
     completed BOOLEAN,
     completions BIGINT,
@@ -1191,7 +1187,7 @@ BEGIN
     ) VALUES (
         OLD.source_id, OLD.item_key, OLD.valid_from, NEW.valid_from, OLD.version_at,
         OLD.version_artifact, OLD.version_write, OLD.version_scan, OLD.removed_at,
-        jsonb_set(jsonb_set(OLD.document, '{artwork}', '[]'), '{metadata}', '{}')
+        jsonb_set(jsonb_set(OLD.document, '{artwork}', '{}'), '{metadata}', '{}')
     );
     IF NEW.removed_at IS NOT NULL THEN
         NEW.document := jsonb_set(NEW.document, '{state}', 'null');

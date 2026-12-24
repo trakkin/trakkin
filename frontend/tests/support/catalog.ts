@@ -1,6 +1,10 @@
-import type { Entry, Page } from "#/lib/api/generated/client.ts";
+import type { Artwork, Entry, Page } from "#/lib/api/generated/client.ts";
+import { utf8Hex } from "#/lib/api/scalars.ts";
+import { sourceId } from "#tests/support/api.ts";
 
-export function catalogEntry(title: string, key: string, hasChildren = false, asset = false): Entry {
+export const noArtwork: Artwork = { portrait: null, landscape: null, square: null };
+
+export function catalogEntry(title: string, key: string, hasChildren = false, artwork = noArtwork): Entry {
   return {
     hasChildren,
     ancestors: [],
@@ -8,7 +12,7 @@ export function catalogEntry(title: string, key: string, hasChildren = false, as
       key,
       title,
       capabilityProfile: hasChildren ? "container" : "playable",
-      artwork: asset ? [{ namespace: "fixture", key: "poster", kind: "poster" }] : [],
+      artwork,
       metadata: {},
       addresses: [{ kind: "reference", reference: `dev.trakkin.fixture://${key}` }],
       alternates: [],
@@ -24,7 +28,9 @@ export function catalogPage(entries: Entry[]): Page {
 }
 
 export function rootCatalog() {
-  return catalogPage([catalogEntry("Northstar", "media/northstar", true, true)]);
+  const key = "media/northstar";
+  const portrait = `/api/v1/sources/${sourceId}/items/${utf8Hex(key)}/artwork/portrait`;
+  return catalogPage([catalogEntry("Northstar", key, true, { ...noArtwork, portrait })]);
 }
 
 export function childCatalog() {

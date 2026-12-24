@@ -135,19 +135,7 @@ pub(super) async fn list_connections(
     Ok(Json(
         directory
             .into_iter()
-            .map(|entry| {
-                Ok(ConnectionDirectoryResponse {
-                    connection: ConnectionResponse::from_summary(entry.connection)?,
-                    provider_name: entry.provider_name,
-                    sources: entry
-                        .sources
-                        .into_iter()
-                        .map(|source| {
-                            ConnectionSourceResponse::from_summary(source, state.public_url())
-                        })
-                        .collect(),
-                })
-            })
+            .map(|entry| ConnectionDirectoryResponse::from_entry(entry, state.public_url()))
             .collect::<Result<_, crate::error::ApplicationError>>()?,
     ))
 }

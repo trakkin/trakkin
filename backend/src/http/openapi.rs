@@ -33,12 +33,12 @@ use crate::{
                 ProviderSourceResponse, ProviderUpdatePolicy, ProviderUpdateResponse,
                 TrustProviderSourceRequest,
             },
-            sources::{BinaryAssetReferenceResponse, TermResponse},
+            sources::TermResponse,
             value::ScalarValueDto,
         },
         error::{ErrorResponse, FieldProblemResponse, HttpError, RetryAfterResponse},
         routes::{
-            accounts, activity, auth, callbacks, connections, instance, logs, mappings,
+            accounts, activity, auth, callbacks, connections, images, instance, logs, mappings,
             notifications, operations, providers, setup, sources, sync,
         },
         state::HttpState,
@@ -172,8 +172,10 @@ use crate::{
         sync::cancel,
         activity::list_activity,
         activity::get_activity,
-        sources::get_binary_asset,
-        sources::get_directory_artwork,
+        images::get_provider_icon,
+        images::get_connection_icon,
+        images::get_source_icon,
+        images::get_item_artwork,
         get_openapi
     ),
     components(schemas(
@@ -243,7 +245,6 @@ use crate::{
         ProviderUpdateResponse,
         ProviderResponse,
         TermResponse,
-        BinaryAssetReferenceResponse,
         ConnectionDiscovery
     )),
     tags(
@@ -403,7 +404,7 @@ mod tests {
     }
 
     #[test]
-    fn documents_exact_scalar_encodings_and_binary_asset_bodies() {
+    fn documents_exact_scalar_encodings_and_image_bodies() {
         let document = serde_json::to_value(super::openapi()).unwrap();
         let schemas = &document["components"]["schemas"];
         for name in ["Signed64", "Unsigned64", "HexBytes"] {
@@ -414,8 +415,7 @@ mod tests {
             schemas["AdapterSecretRequest"]["properties"]["value"]["$ref"],
             "#/components/schemas/HexBytes"
         );
-        assert_eq!(schemas["Key"]["properties"]["value"]["type"], "string");
-        assert_eq!(schemas["BinaryAssetBody"]["format"], "binary");
+        assert_eq!(schemas["ImageBody"]["format"], "binary");
     }
 
     #[test]

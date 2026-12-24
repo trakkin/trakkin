@@ -224,6 +224,7 @@ WHERE $1::TEXT IS NULL OR provider.provider_id = $1
             source_id: row.source_id,
             publisher: row.publisher,
             name: row.metadata.name,
+            icon: row.metadata.icon.is_some(),
             description: row.metadata.description,
             version: row.version,
             platform: row.platform,

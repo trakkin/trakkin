@@ -2,7 +2,7 @@
 import { ArrowUpRight, Library } from "@lucide/svelte";
 import { MediaArtwork } from "@trakkin/svelte";
 import { getAbortSignal } from "svelte";
-import { catalogArtwork, catalogHref, getCatalogItem } from "#/lib/api/catalog.ts";
+import { catalogHref, getCatalogItem } from "#/lib/api/catalog.ts";
 import type { MappingCatalogItem } from "#/lib/api/generated/client.ts";
 import CatalogMetadata from "#/lib/components/catalog/CatalogMetadata.svelte";
 import { artworkImages } from "#/lib/presentation/artwork.ts";
@@ -12,11 +12,12 @@ let { items, mode = "links" }: Props = $props();
 </script>
 
 {#snippet artwork(item: MappingCatalogItem)}
-  {#if item.artwork.length}
+  {const images = $derived(artworkImages(item.artwork, "portrait"))}
+  {#if images.length}
     <MediaArtwork
       frame="thumbnail"
       class={["shrink-0", mode === "summary" ? "size-4 sm:h-6" : "w-7"]}
-      images={artworkImages(catalogArtwork(item.sourceId, { key: item.itemKey, artwork: item.artwork }))}
+      {images}
     />
   {:else}
     <Library

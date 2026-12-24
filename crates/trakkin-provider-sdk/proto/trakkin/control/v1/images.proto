@@ -1,0 +1,39 @@
+syntax = "proto3";
+
+package trakkin.control.v1;
+
+import "trakkin/common/v1/error.proto";
+import "trakkin/common/v1/identity.proto";
+
+message SourceIcon {
+  trakkin.common.v1.Key source = 1;
+  string key = 2;
+}
+
+message ItemArtwork {
+  trakkin.common.v1.Key source = 1;
+  string item = 2;
+  string key = 3;
+}
+
+message ReadImageRequest {
+  oneof image {
+    string connection_icon = 1;
+    SourceIcon source_icon = 2;
+    ItemArtwork item_artwork = 3;
+  }
+  uint64 maximum_bytes = 4;
+}
+
+message Image {
+  bytes content = 1;
+  // Trakkin accepts image/jpeg, image/png, image/webp and image/gif.
+  string content_type = 2;
+}
+
+message ReadImageResponse {
+  oneof outcome {
+    Image result = 1;
+    trakkin.common.v1.Failure failure = 2;
+  }
+}

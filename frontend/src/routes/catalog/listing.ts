@@ -1,7 +1,7 @@
 import type { ArtworkImage } from "@trakkin/svelte";
-import { catalogArtwork, type CatalogEntry } from "#/lib/api/catalog.ts";
+import type { CatalogEntry } from "#/lib/api/catalog.ts";
 import type { SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
-import { artworkImages } from "#/lib/presentation/artwork.ts";
+import { iconImages } from "#/lib/presentation/artwork.ts";
 import { connectionSummary, sourceSummary } from "#/lib/presentation/connections.ts";
 
 export type CatalogRow = {
@@ -10,8 +10,10 @@ export type CatalogRow = {
   label: string;
   typeLabel: string;
   details: string;
-  images: ArtworkImage[];
-} & ({ type: "connection" | "source" } | { type: "entry"; entry: CatalogEntry; location: string });
+} & (
+  | { type: "connection" | "source"; images: ArtworkImage[] }
+  | { type: "entry"; entry: CatalogEntry; location: string }
+);
 
 function counts(values: string[]) {
   const result = new Map<string, number>();
@@ -30,7 +32,7 @@ export function connectionRows(sources: SourceDirectoryEntry[]): CatalogRow[] {
   const groups = [...connections.values()];
   const names = counts(groups.map(({ first }) => first.connection.displayName.trim().toLowerCase()));
   return groups.map(({ first, accounts }) => {
-    const { id, displayName: name } = first.connection;
+    const { id, displayName: name, icon, providerIcon } = first.connection;
     const details = connectionSummary(first.connection, first.providerName, ...accounts);
     return {
       type: "connection",
@@ -42,7 +44,7 @@ export function connectionRows(sources: SourceDirectoryEntry[]): CatalogRow[] {
         names.get(name.trim().toLowerCase()) === 1
           ? name
           : `${name} (${[details, id].filter(Boolean).join(" \u00b7 ")})`,
-      images: artworkImages(first.source.connectionArtwork, "icon"),
+      images: iconImages(icon, providerIcon),
     };
   });
 }
@@ -51,7 +53,7 @@ export function sourceRows(entries: SourceDirectoryEntry[]): CatalogRow[] {
   const names = counts(entries.map(({ source }) => source.displayName));
   const accounts = counts(entries.map(({ source }) => JSON.stringify([source.displayName, source.accountDisplayName])));
   return entries.map(({ source }) => {
-    const { id, displayName: name, accountDisplayName: account } = source;
+    const { id, displayName: name, accountDisplayName: account, icon } = source;
     const duplicate = accounts.get(JSON.stringify([name, account])) !== 1;
     return {
       type: "source",
@@ -61,7 +63,7 @@ export function sourceRows(entries: SourceDirectoryEntry[]): CatalogRow[] {
         names.get(name) === 1 ? name : [name, account, duplicate || !account ? id : ""].filter(Boolean).join(" / "),
       typeLabel: source.kind.name,
       details: sourceSummary(source),
-      images: [],
+      images: iconImages(icon),
     };
   });
 }
@@ -70,7 +72,7 @@ export function entryName({ item }: CatalogEntry) {
   return item.title.trim() || item.key;
 }
 
-export function entryRow(entry: CatalogEntry, sourceId: string): CatalogRow {
+export function entryRow(entry: CatalogEntry): CatalogRow {
   const name = entryName(entry);
   return {
     type: "entry",
@@ -81,6 +83,5 @@ export function entryRow(entry: CatalogEntry, sourceId: string): CatalogRow {
     typeLabel: entry.hasChildren ? "Collection" : "Item",
     details: entry.item.key,
     location: entry.ancestors.map((part) => part.title).join(" / "),
-    images: artworkImages(catalogArtwork(sourceId, entry.item)),
   };
 }

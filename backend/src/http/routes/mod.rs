@@ -4,6 +4,7 @@ mod audit;
 pub(super) mod auth;
 pub(super) mod callbacks;
 pub(super) mod connections;
+pub(super) mod images;
 pub(super) mod instance;
 pub(super) mod logs;
 pub(super) mod mappings;
@@ -32,6 +33,7 @@ pub(super) fn router(state: HttpState) -> Router<HttpState> {
         .merge(activity::router())
         .merge(callbacks::administration())
         .merge(connections::router())
+        .merge(images::router())
         .merge(mappings::router())
         .merge(notifications::router())
         .merge(operations::router())

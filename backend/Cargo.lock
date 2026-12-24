@@ -5562,7 +5562,10 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.23.1",
  "clap",
+ "crc32fast",
+ "flate2",
  "hex",
  "serde",
  "serde_json",
@@ -5641,7 +5644,6 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "sha2 0.11.3",
  "thiserror 2.0.21",
  "time",
  "tokio",

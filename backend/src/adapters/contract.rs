@@ -4,10 +4,11 @@ pub use trakkin_provider_sdk::{
         AuthenticationMethod as AdapterAuthenticationMethod,
         AuthenticationProgress as AdapterAuthenticationStep, ConfigurationValue as AdapterSetting,
         DiscoverSourcesResult as DiscoveredAdapterSources, FailureKind as AdapterFailureCategory,
-        FieldProblem as AdapterFieldProblem, Key as AdapterKey,
-        OpenConnectionResult as OpenedAdapterConnection, SecretPatch as AdapterSecretPatch,
-        SecretValue as AdapterSecret, SourceAvailability as AdapterSourceAvailability,
-        Term as AdapterTerm,
+        FieldProblem as AdapterFieldProblem, Image as AdapterImage,
+        ImageReference as AdapterImageReference, Key as AdapterKey,
+        OpenConnectionResult as OpenedAdapterConnection, ReadImageRequest as ReadAdapterImage,
+        SecretPatch as AdapterSecretPatch, SecretValue as AdapterSecret,
+        SourceAvailability as AdapterSourceAvailability, Term as AdapterTerm,
     },
 };
 
@@ -44,33 +45,6 @@ pub struct LaunchAdapter {
 pub struct AdapterIdentity {
     pub provider_id: String,
     pub process_instance_id: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum AdapterAssetOwner {
-    Connection,
-    Source(AdapterKey),
-    Item {
-        source: AdapterKey,
-        item: AdapterKey,
-    },
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ReadAdapterAsset {
-    pub owner: AdapterAssetOwner,
-    pub asset_key: AdapterKey,
-    pub maximum_bytes: u64,
-    pub allowed_content_types: Vec<String>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AdapterBinaryAsset {
-    pub content: Vec<u8>,
-    pub content_type: String,
-    pub full_length: u64,
-    pub sha256_digest: Vec<u8>,
-    pub cache_control: String,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -132,10 +106,10 @@ pub trait AdapterSession {
         &mut self,
     ) -> Result<AdapterOperationResult<DiscoveredAdapterSources>, Self::Error>;
 
-    async fn read_asset(
+    async fn read_image(
         &mut self,
-        command: ReadAdapterAsset,
-    ) -> Result<AdapterOperationResult<AdapterBinaryAsset>, Self::Error>;
+        command: ReadAdapterImage,
+    ) -> Result<AdapterOperationResult<AdapterImage>, Self::Error>;
 
     async fn retire(self) -> Result<AdapterRetirement, Self::Error>
     where

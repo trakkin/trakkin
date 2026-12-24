@@ -4,9 +4,11 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use trakkin_web::PublicUrl;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::images::Artwork;
 use crate::{
     models::{
         catalog::{self, Field},
@@ -51,7 +53,7 @@ pub(crate) struct Item {
     pub order: Vec<i64>,
     #[doc = "Provider attributes keyed by field name."]
     pub metadata: BTreeMap<String, MetadataField>,
-    pub artwork: Vec<Artwork>,
+    pub artwork: Artwork,
     #[doc = "References that identify the content or its position in a sequence."]
     pub addresses: Vec<ContentAddress>,
     #[doc = "Equivalent references or selections in other namespaces, most preferred first. Synchronization matches through the first that connects to the other libraries when the item's own addresses do not."]
@@ -137,17 +139,6 @@ pub(crate) struct ProgressCounter {
 pub(crate) struct MetadataField {
     pub label: String,
     pub values: Vec<ScalarValue>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-#[schema(description = "An image associated with a catalog item.")]
-pub(crate) struct Artwork {
-    #[doc = "Namespace of the artwork key, which can differ from the catalog namespace."]
-    pub namespace: String,
-    #[doc = "Encode the UTF-8 key as hex when fetching the image."]
-    pub key: String,
-    pub kind: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
@@ -437,9 +428,14 @@ impl From<Selection> for catalog::Selection {
     }
 }
 
-impl From<catalog::Item> for Item {
-    fn from(source: catalog::Item) -> Self {
+impl Item {
+    pub(in crate::http) fn from_item(
+        source: catalog::Item,
+        source_id: Uuid,
+        public_url: &PublicUrl,
+    ) -> Self {
         Self {
+            artwork: Artwork::from_item(&source.artwork, source_id, &source.key, public_url),
             key: source.key,
             parent: source.parent,
             capability_profile: source.capability_profile,
@@ -450,7 +446,6 @@ impl From<catalog::Item> for Item {
                 .into_iter()
                 .map(|(key, value)| (key, value.into()))
                 .collect(),
-            artwork: source.artwork.into_iter().map(Into::into).collect(),
             addresses: source.addresses.into_iter().map(Into::into).collect(),
             alternates: source.alternates.into_iter().map(Into::into).collect(),
             extents: source.extents.into_iter().map(Into::into).collect(),
@@ -503,16 +498,6 @@ impl From<catalog::MetadataField> for MetadataField {
         Self {
             label: source.label,
             values: source.values,
-        }
-    }
-}
-
-impl From<catalog::Artwork> for Artwork {
-    fn from(source: catalog::Artwork) -> Self {
-        Self {
-            namespace: source.namespace,
-            key: source.key,
-            kind: source.kind,
         }
     }
 }
@@ -761,19 +746,27 @@ impl From<catalog::CatalogEvent> for CatalogEvent {
     }
 }
 
-impl From<browse::Page> for Page {
-    fn from(source: browse::Page) -> Self {
+impl Page {
+    pub(in crate::http) fn from_page(
+        source: browse::Page,
+        source_id: Uuid,
+        public_url: &PublicUrl,
+    ) -> Self {
         Self {
-            entries: source.entries.into_iter().map(Into::into).collect(),
+            entries: source
+                .entries
+                .into_iter()
+                .map(|entry| Entry::from_entry(entry, source_id, public_url))
+                .collect(),
             next_cursor: source.next_cursor,
         }
     }
 }
 
-impl From<browse::Entry> for Entry {
-    fn from(source: browse::Entry) -> Self {
+impl Entry {
+    fn from_entry(source: browse::Entry, source_id: Uuid, public_url: &PublicUrl) -> Self {
         Self {
-            item: source.item.into(),
+            item: Item::from_item(source.item, source_id, public_url),
             has_children: source.has_children,
             ancestors: source.ancestors.into_iter().map(Into::into).collect(),
         }

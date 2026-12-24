@@ -213,7 +213,7 @@ async fn discovery_preserves_source_choices_and_leaves_new_sources_unselected() 
     use trakkin::services::connections::{CreateConnection, PublishConnectionSnapshot};
     use trakkin_provider_sdk::control::model::{
         AccountSnapshot, DiscoverSourcesResult, Key, OpenConnectionResult, SourceAvailability,
-        SourceCapabilities, SourceSnapshot, Term,
+        SourceSnapshot, Term,
     };
     let directory = tempdir().unwrap();
     let database = DatabaseRuntime::start(directory.path()).await.unwrap();
@@ -236,27 +236,26 @@ async fn discovery_preserves_source_choices_and_leaves_new_sources_unselected() 
         value: "account".into(),
     };
     let anime = SourceSnapshot {
-        artwork: Vec::new(),
         key: Key::new("fixture", "anime"),
         account_key: account_key.clone(),
         display_name: "Anime".into(),
+        icon: None,
         kind: Term {
             namespace: "fixture".into(),
             name: "library".into(),
         },
         availability: SourceAvailability::Available,
-        capabilities: SourceCapabilities::default(),
     };
     let mut snapshot = PublishConnectionSnapshot {
         connection_id: CONNECTION_ID,
         expected_artifact: None,
         discovery_id: None,
         opened: OpenConnectionResult {
-            artwork: Vec::new(),
             accounts: vec![AccountSnapshot {
                 key: account_key,
                 display_name: "Alex".into(),
             }],
+            icon: None,
         },
         discovered: DiscoverSourcesResult {
             sources: vec![anime.clone()],
@@ -274,7 +273,7 @@ async fn discovery_preserves_source_choices_and_leaves_new_sources_unselected() 
     assert_eq!(initial.len(), 1);
     assert!(!initial[0].included);
     let anime_id = initial[0].source_id;
-    let capability_revision = initial[0].capability_revision;
+    assert!(!initial[0].icon);
     repository
         .select_connection_sources(CONNECTION_ID, vec![anime_id], false)
         .await
@@ -282,7 +281,9 @@ async fn discovery_preserves_source_choices_and_leaves_new_sources_unselected() 
     let mut movies = anime;
     movies.key.value = "movies".into();
     movies.display_name = "Movies".into();
+    snapshot.opened.icon = Some("avatar".into());
     snapshot.discovered.sources[0].display_name = "Anime renamed".into();
+    snapshot.discovered.sources[0].icon = Some("composite".into());
     snapshot.discovered.sources.push(movies);
     snapshot.published_at = timestamp(2);
     let store = ConnectionDiscoveryStore::new(database.pool());
@@ -329,25 +330,21 @@ async fn discovery_preserves_source_choices_and_leaves_new_sources_unselected() 
         .await
         .unwrap();
     assert_eq!(rediscovered.len(), 2);
-    assert_eq!(
-        rediscovered
-            .iter()
-            .find(|source| source.source_id == anime_id)
-            .unwrap()
-            .capability_revision,
-        capability_revision
-    );
+    let connections = repository.directory(OWNER_ID).await.unwrap();
+    assert!(connections[0].icon);
+    assert!(!connections[0].provider_icon);
     assert!(
         rediscovered
             .iter()
             .any(|source| source.source_id == anime_id
                 && source.included
+                && source.icon
                 && source.display_name == "Anime renamed")
     );
     assert!(
         rediscovered
             .iter()
-            .any(|source| source.display_name == "Movies" && !source.included)
+            .any(|source| source.display_name == "Movies" && !source.included && !source.icon)
     );
     repository
         .select_connection_sources(CONNECTION_ID, Vec::new(), false)

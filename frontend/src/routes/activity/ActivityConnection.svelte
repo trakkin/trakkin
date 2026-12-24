@@ -1,12 +1,11 @@
 <script lang="ts">
 import { Server } from "@lucide/svelte";
 import type { Activity } from "#/lib/api/generated/client.ts";
-import { activityConnectionIcon } from "#/lib/presentation/activity.ts";
 
 type Props = { event: Activity; detailed?: boolean };
 
 let { event, detailed = false }: Props = $props();
-const icon = $derived(activityConnectionIcon(event));
+const icon = $derived(event.providerIcon);
 const names = $derived([...new Set([event.connectionName, event.sourceName].filter(Boolean))]);
 let failed = $state<string>();
 </script>

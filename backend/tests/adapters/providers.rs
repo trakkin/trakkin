@@ -15,9 +15,8 @@ use time::OffsetDateTime;
 use trakkin::{
     adapters::{
         contract::{
-            AdapterAssetOwner, AdapterConfiguration, AdapterKey, AdapterLauncher,
-            AdapterRetirement, AdapterSecret, AdapterSession, AdapterSetting, LaunchAdapter,
-            ReadAdapterAsset,
+            AdapterConfiguration, AdapterImageReference, AdapterLauncher, AdapterRetirement,
+            AdapterSecret, AdapterSession, AdapterSetting, LaunchAdapter, ReadAdapterImage,
         },
         provider::AdapterProcessLauncher,
     },
@@ -32,7 +31,7 @@ use trakkin::{
     services::providers::{PostgresProviderRegistry, ProbedProviderRegistry},
     storage::database::DatabaseRuntime,
 };
-use trakkin_provider_sdk::library::item_result::Outcome;
+use trakkin_provider_sdk::{control::MAXIMUM_IMAGE_BYTES, library::item_result::Outcome};
 use uuid::Uuid;
 
 const SOURCE_ID: Uuid = Uuid::from_u128(1);
@@ -50,7 +49,7 @@ struct NativeProvider {
 struct NativeProbe {
     settings: BTreeMap<String, String>,
     secrets: BTreeMap<String, String>,
-    expect_artwork: bool,
+    expect_icon: bool,
     expected_title: Option<String>,
     #[serde(default)]
     unavailable: bool,
@@ -214,26 +213,18 @@ async fn real_native_providers_install_and_launch_with_minimal_metadata() {
                     ));
                 }
             }
-            if probe.expect_artwork {
-                let asset = &opened
-                    .artwork
-                    .first()
-                    .expect("advertised connection artwork")
-                    .key;
+            if probe.expect_icon {
                 let read = session
-                    .read_asset(ReadAdapterAsset {
-                        owner: AdapterAssetOwner::Connection,
-                        asset_key: AdapterKey {
-                            namespace: asset.namespace.clone(),
-                            value: asset.value.clone(),
-                        },
-                        maximum_bytes: 1024,
-                        allowed_content_types: vec!["image/png".into()],
+                    .read_image(ReadAdapterImage {
+                        image: AdapterImageReference::ConnectionIcon(
+                            opened.icon.clone().expect("advertised connection icon"),
+                        ),
+                        maximum_bytes: MAXIMUM_IMAGE_BYTES,
                     })
                     .await
                     .unwrap()
                     .unwrap();
-                assert!(read.content.starts_with(b"\x89PNG\r\n\x1a\n"));
+                assert!(!read.content.is_empty());
             }
         }
         assert_eq!(session.retire().await.unwrap(), AdapterRetirement::Graceful);

@@ -9,8 +9,8 @@ use tokio::{
 use trakkin_provider_sdk::{
     BOOTSTRAP_VERSION, LaunchRequest, LaunchToken, MAXIMUM_BOOTSTRAP_MESSAGE_BYTES,
     control::{
-        Client as ControlClient, ClientError, MAXIMUM_CONCURRENT_ASSET_READS, Session,
-        model::{Handshake, ReadAssetRequest, ReadAssetResult},
+        Client as ControlClient, ClientError, MAXIMUM_CONCURRENT_IMAGE_READS, Session,
+        model::{Handshake, Image, ReadImageRequest},
     },
     library::Client as LibraryClient,
     parse_ready_message,
@@ -31,7 +31,7 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 const MAXIMUM_PROVIDER_LOG_LINE_BYTES: usize = 64 * 1024;
 
 #[derive(Clone)]
-pub(super) struct ProviderAssetClient {
+pub(super) struct ProviderImageClient {
     client: ControlClient<ProviderChannel>,
     permits: std::sync::Arc<tokio::sync::Semaphore>,
 }
@@ -44,21 +44,19 @@ pub(super) struct ProviderProcess {
     library: LibraryClient<ProviderChannel>,
     identity: AdapterIdentity,
     stderr_task: Option<ProviderStderrTask>,
-    asset_permits: std::sync::Arc<tokio::sync::Semaphore>,
+    image_permits: std::sync::Arc<tokio::sync::Semaphore>,
 }
 
 struct ProviderStderrTask(JoinHandle<()>);
 
-impl ProviderAssetClient {
+impl ProviderImageClient {
     #[cfg(test)]
-    pub(super) async fn read_asset(
+    pub(super) async fn read_image(
         &mut self,
-        request: ReadAssetRequest,
-        allowed_content_types: &[String],
-    ) -> Result<ReadAssetResult, ClientError> {
+        request: ReadImageRequest,
+    ) -> Result<Image, ClientError> {
         let permit = self.reserve().await?;
-        self.read_reserved(&permit, request, allowed_content_types)
-            .await
+        self.read_reserved(&permit, request).await
     }
 
     pub(super) async fn reserve(&self) -> Result<tokio::sync::OwnedSemaphorePermit, ClientError> {
@@ -66,19 +64,18 @@ impl ProviderAssetClient {
             .await
             .map_err(|_| {
                 ClientError::Transport(tonic::Status::deadline_exceeded(
-                    "asset admission timed out",
+                    "image admission timed out",
                 ))
             })
-            .map(|permit| permit.expect("asset semaphore is never closed"))
+            .map(|permit| permit.expect("image semaphore is never closed"))
     }
 
     pub(super) async fn read_reserved(
         &mut self,
         _permit: &tokio::sync::OwnedSemaphorePermit,
-        request: ReadAssetRequest,
-        allowed_content_types: &[String],
-    ) -> Result<ReadAssetResult, ClientError> {
-        self.client.read_asset(request, allowed_content_types).await
+        request: ReadImageRequest,
+    ) -> Result<Image, ClientError> {
+        self.client.read_image(request).await
     }
 }
 
@@ -164,8 +161,8 @@ impl ProviderProcess {
             library,
             identity,
             stderr_task: Some(stderr_task),
-            asset_permits: std::sync::Arc::new(tokio::sync::Semaphore::new(
-                MAXIMUM_CONCURRENT_ASSET_READS,
+            image_permits: std::sync::Arc::new(tokio::sync::Semaphore::new(
+                MAXIMUM_CONCURRENT_IMAGE_READS,
             )),
         })
     }
@@ -180,10 +177,10 @@ impl ProviderProcess {
         &self.identity
     }
 
-    pub(super) fn asset_client(&self) -> ProviderAssetClient {
-        ProviderAssetClient {
+    pub(super) fn image_client(&self) -> ProviderImageClient {
+        ProviderImageClient {
             client: self.control.clone(),
-            permits: std::sync::Arc::clone(&self.asset_permits),
+            permits: std::sync::Arc::clone(&self.image_permits),
         }
     }
 
@@ -590,13 +587,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stalled_asset_reads_are_bounded_without_blocking_control_requests() {
+    async fn stalled_image_reads_are_bounded_without_blocking_control_requests() {
         use axum::{Router, body::Body, http::Response as HttpResponse, routing::post};
-        use trakkin_provider_sdk::control::model::{AssetOwner, Key};
+        use trakkin_provider_sdk::control::model::ImageReference;
 
-        let message = || ReadAssetRequest {
-            owner: AssetOwner::Connection,
-            asset_key: Key::new("fixture", "icon"),
+        let message = || ReadImageRequest {
+            image: ImageReference::ConnectionIcon("icon".into()),
             maximum_bytes: 1024,
         };
 
@@ -605,7 +601,7 @@ mod tests {
         let gate = release.clone();
         let router = Router::new()
             .route(
-                "/trakkin.control.v1.ControlService/ReadAsset",
+                "/trakkin.control.v1.ControlService/ReadImage",
                 post(move || {
                     let started = started.clone();
                     let gate = gate.clone();
@@ -635,32 +631,30 @@ mod tests {
             .connect()
             .await
             .unwrap();
-        let channel = instrument_channel(channel, "fixture", "asset-concurrency");
+        let channel = instrument_channel(channel, "fixture", "image-concurrency");
         let mut control = ControlClient::new(
             channel,
             LaunchToken::new(&generate_launch_token().unwrap()).unwrap(),
             Duration::from_secs(5),
         )
         .unwrap();
-        let reader = ProviderAssetClient {
+        let reader = ProviderImageClient {
             client: control.clone(),
-            permits: Arc::new(tokio::sync::Semaphore::new(MAXIMUM_CONCURRENT_ASSET_READS)),
+            permits: Arc::new(tokio::sync::Semaphore::new(MAXIMUM_CONCURRENT_IMAGE_READS)),
         };
         let mut downloads = tokio::task::JoinSet::new();
-        for _ in 0..MAXIMUM_CONCURRENT_ASSET_READS {
+        for _ in 0..MAXIMUM_CONCURRENT_IMAGE_READS {
             let mut reader = reader.clone();
-            downloads
-                .spawn(async move { reader.read_asset(message(), &["image/png".into()]).await });
+            downloads.spawn(async move { reader.read_image(message()).await });
         }
-        for _ in 0..MAXIMUM_CONCURRENT_ASSET_READS {
+        for _ in 0..MAXIMUM_CONCURRENT_IMAGE_READS {
             timeout(Duration::from_secs(2), arrivals.recv())
                 .await
                 .unwrap()
                 .unwrap();
         }
         let mut queued = reader.clone();
-        let allowed = ["image/png".into()];
-        let queued_read = queued.read_asset(message(), &allowed);
+        let queued_read = queued.read_image(message());
         tokio::pin!(queued_read);
         assert!(futures_util::poll!(&mut queued_read).is_pending());
         assert!(arrivals.try_recv().is_err());
@@ -670,7 +664,7 @@ mod tests {
         assert!(
             matches!(response, Err(ClientError::Transport(status)) if status.code() == tonic::Code::Unimplemented)
         );
-        release.add_permits(MAXIMUM_CONCURRENT_ASSET_READS);
+        release.add_permits(MAXIMUM_CONCURRENT_IMAGE_READS);
         while let Some(result) = downloads.join_next().await {
             assert!(result.unwrap().is_err());
         }
@@ -678,7 +672,7 @@ mod tests {
         assert!(queued_read.await.is_err());
         assert_eq!(
             reader.permits.available_permits(),
-            MAXIMUM_CONCURRENT_ASSET_READS
+            MAXIMUM_CONCURRENT_IMAGE_READS
         );
         server.abort();
     }

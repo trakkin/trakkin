@@ -1,3 +1,4 @@
+pub mod art;
 #[cfg(feature = "corpus")]
 pub mod corpus;
 #[cfg(feature = "services")]
@@ -72,6 +73,16 @@ impl Service {
             Self::BookTracker => "book",
             Self::GameTracker => "game",
             _ => "series",
+        }
+    }
+
+    pub fn color(self) -> u32 {
+        match self {
+            Self::TvTracker => 0x1040_4080,
+            Self::AnimeTracker => 0x1040_80c0,
+            Self::MediaServer => 0x1080_a020,
+            Self::BookTracker => 0x1020_a0c0,
+            Self::GameTracker => 0x10c0_40a0,
         }
     }
 

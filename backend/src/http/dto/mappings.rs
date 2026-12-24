@@ -5,19 +5,8 @@ use trakkin_mappings_language::{Location, Severity, StatementForm};
 use trakkin_web::PublicUrl;
 use utoipa::{IntoParams, ToSchema};
 
-use super::scalars::Unsigned64;
+use super::{images::Artwork, scalars::Unsigned64};
 use crate::models::mappings::{self, MappingSource, MappingStateSnapshot};
-
-const ARTWORK_KINDS: [&str; 8] = [
-    "poster",
-    "cover",
-    "primary",
-    "thumbnail",
-    "thumb",
-    "icon",
-    "background",
-    "backdrop",
-];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -69,7 +58,7 @@ pub(crate) struct MappingCatalogItem {
     pub source_name: String,
     pub item_key: String,
     pub title: String,
-    pub artwork: Vec<super::catalog::Artwork>,
+    pub artwork: Artwork,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
@@ -129,9 +118,7 @@ pub(crate) struct MappingEntry {
     pub title: String,
     #[doc = "The libraries and connections that hold the item."]
     pub detail: String,
-    #[doc = "Item artwork URL."]
-    #[schema(required = true)]
-    pub image: Option<String>,
+    pub artwork: Artwork,
     #[schema(required = true)]
     pub link: Option<String>,
     #[doc = "Parts of the entry that a selection can narrow to, as seen in your catalog."]
@@ -385,8 +372,8 @@ impl From<MappingOperator> for mappings::MappingOperator {
     }
 }
 
-impl From<mappings::MappingResult> for MappingResult {
-    fn from(source: mappings::MappingResult) -> Self {
+impl MappingResult {
+    fn from_result(source: mappings::MappingResult, public_url: &PublicUrl) -> Self {
         Self {
             claim_id: source.claim_id,
             canonical_statement: source.canonical_statement,
@@ -399,14 +386,24 @@ impl From<mappings::MappingResult> for MappingResult {
             sources: source.sources,
             selected_source: source.selected_source,
             in_catalog: source.in_catalog,
-            catalog_items: source.catalog_items.into_iter().map(Into::into).collect(),
+            catalog_items: source
+                .catalog_items
+                .into_iter()
+                .map(|item| MappingCatalogItem::from_item(item, public_url))
+                .collect(),
         }
     }
 }
 
-impl From<mappings::MappingCatalogItem> for MappingCatalogItem {
-    fn from(source: mappings::MappingCatalogItem) -> Self {
+impl MappingCatalogItem {
+    fn from_item(source: mappings::MappingCatalogItem, public_url: &PublicUrl) -> Self {
         Self {
+            artwork: Artwork::from_item(
+                &source.artwork,
+                source.source_id,
+                &source.item_key,
+                public_url,
+            ),
             reference: source.reference,
             direct: source.direct,
             connection_id: source.connection_id,
@@ -415,16 +412,22 @@ impl From<mappings::MappingCatalogItem> for MappingCatalogItem {
             source_name: source.source_name,
             item_key: source.item_key,
             title: source.title,
-            artwork: source.artwork.into_iter().map(Into::into).collect(),
         }
     }
 }
 
-impl From<mappings::MappingPage> for MappingPage {
-    fn from(source: mappings::MappingPage) -> Self {
+impl MappingPage {
+    pub(in crate::http) fn from_page(
+        source: mappings::MappingPage,
+        public_url: &PublicUrl,
+    ) -> Self {
         Self {
             fingerprint: source.fingerprint,
-            items: source.items.into_iter().map(Into::into).collect(),
+            items: source
+                .items
+                .into_iter()
+                .map(|result| MappingResult::from_result(result, public_url))
+                .collect(),
             next_cursor: source.next_cursor,
         }
     }
@@ -463,25 +466,6 @@ impl MappingEntry {
         entry: mappings::MappingEntry,
         public_url: &PublicUrl,
     ) -> Self {
-        let image = entry
-            .artwork
-            .iter()
-            .min_by_key(|artwork| {
-                ARTWORK_KINDS
-                    .iter()
-                    .position(|kind| *kind == artwork.kind)
-                    .unwrap_or(ARTWORK_KINDS.len())
-            })
-            .map(|artwork| {
-                format!(
-                    "{}/api/v1/sources/{}/items/{}/artwork/{}/{}",
-                    public_url.prefix(),
-                    entry.source_id,
-                    hex::encode(&entry.item_key),
-                    hex::encode(&artwork.namespace),
-                    hex::encode(&artwork.key)
-                )
-            });
         Self {
             reference: entry.reference,
             title: entry.title,
@@ -496,7 +480,12 @@ impl MappingEntry {
                 })
                 .collect::<Vec<_>>()
                 .join(", "),
-            image,
+            artwork: Artwork::from_item(
+                &entry.artwork,
+                entry.source_id,
+                &entry.item_key,
+                public_url,
+            ),
             link: None,
             parts: entry.parts.into_iter().map(Into::into).collect(),
             identifiers: entry.identifiers.into_iter().map(Into::into).collect(),

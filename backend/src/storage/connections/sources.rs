@@ -1,6 +1,5 @@
 use std::collections::{HashMap, HashSet};
 
-use serde_json::Value;
 use sqlx::{FromRow, Postgres, QueryBuilder};
 use uuid::Uuid;
 
@@ -23,6 +22,7 @@ enum SourceScope {
 struct ConnectionDirectoryRow {
     #[sqlx(flatten)]
     connection: ConnectionSummaryRow,
+    icon: bool,
     #[sqlx(json(nullable))]
     metadata: Option<ProviderDisplay>,
 }
@@ -30,17 +30,15 @@ struct ConnectionDirectoryRow {
 #[derive(FromRow)]
 struct ConnectionSourceSummaryRow {
     connection_id: Uuid,
-    artwork: Value,
-    connection_artwork: Value,
     source_id: Uuid,
     included: bool,
     account_id: Uuid,
     account_display_name: String,
     display_name: String,
+    icon: bool,
     kind_namespace: String,
     kind_name: String,
     availability: String,
-    capability_revision: i64,
 }
 
 impl PostgresConnectionRepository {
@@ -61,6 +59,7 @@ impl PostgresConnectionRepository {
     c.created_at,
     c.updated_at,
     c.user_id,
+    c.icon IS NOT NULL AND c.status = 'ready' AS icon,
     i.metadata
 FROM connections c
 LEFT JOIN providers p ON p.provider_id = c.provider_id
@@ -88,11 +87,17 @@ ORDER BY c.created_at, c.id
             .into_iter()
             .map(|row| {
                 let connection = row.connection.into_summary()?;
+                let (provider_name, provider_icon) =
+                    row.metadata.map_or((None, false), |metadata| {
+                        (metadata.name, metadata.icon.is_some())
+                    });
                 Ok(ConnectionDirectoryEntry {
                     sources: sources
                         .remove(&connection.connection_id)
                         .unwrap_or_default(),
-                    provider_name: row.metadata.and_then(|metadata| metadata.name),
+                    icon: row.icon,
+                    provider_name,
+                    provider_icon,
                     connection,
                 })
             })
@@ -203,8 +208,8 @@ WHERE id = $1
 fn source_query(scope: SourceScope) -> QueryBuilder<Postgres> {
     let mut query = QueryBuilder::new(
         "SELECT s.connection_id, s.id AS source_id, s.account_id, a.display_name AS account_display_name,
-    s.display_name, s.kind_namespace, s.kind_name, s.availability, s.included,
-    s.capability_revision, s.artwork, c.artwork AS connection_artwork
+    s.display_name, s.icon IS NOT NULL AND c.status = 'ready' AS icon,
+    s.kind_namespace, s.kind_name, s.availability, s.included
 FROM sources s
 JOIN accounts a ON a.id = s.account_id
 JOIN connections c ON c.id = s.connection_id
@@ -226,16 +231,12 @@ impl ConnectionSourceSummaryRow {
             account_id: self.account_id,
             account_display_name: self.account_display_name,
             display_name: self.display_name,
+            icon: self.icon,
             kind: AdapterTerm {
                 namespace: self.kind_namespace,
                 name: self.kind_name,
             },
             availability: parse_source_availability(&self.availability)?,
-            capability_revision: self.capability_revision,
-            artwork: serde_json::from_value(self.artwork)
-                .map_err(|_| ConnectionPersistenceError::InvalidSettingValue)?,
-            connection_artwork: serde_json::from_value(self.connection_artwork)
-                .map_err(|_| ConnectionPersistenceError::InvalidSettingValue)?,
         })
     }
 }

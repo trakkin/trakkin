@@ -17,7 +17,7 @@ import {
   UnavailableState,
 } from "@trakkin/svelte";
 import { onMount, untrack } from "svelte";
-import { catalogArtwork, type CatalogEntry } from "#/lib/api/catalog.ts";
+import type { CatalogEntry } from "#/lib/api/catalog.ts";
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
 import { getCatalog } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
@@ -100,7 +100,7 @@ const pageSize = $derived(layout?.limit);
 const entries = $derived(currentPage?.entries ?? []);
 const selectedIndex = $derived(location.entry ? entries.findIndex(({ item }) => item.key === location.entry) : -1);
 const focusedEntry = $derived(inspected?.item.key === location.entry ? inspected : entries[selectedIndex]);
-const rows = $derived(source ? entries.map((entry) => entryRow(entry, sourceId)) : connection ? sources : connections);
+const rows = $derived(source ? entries.map(entryRow) : connection ? sources : connections);
 const scan = catalogScan({
   sourceId: () => source?.id,
   reload: () => onreload(),
@@ -540,7 +540,7 @@ function changeView(value: string) {
             entry={focusedEntry}
             {sourceId}
             sourceName={source.displayName}
-            images={artworkImages(catalogArtwork(sourceId, focusedEntry.item), "banner")}
+            images={artworkImages(focusedEntry.item.artwork, "landscape")}
             onclose={closeDetails}
             onbrowse={() => drillInto(focusedEntry)}
             onscan={scan.start}

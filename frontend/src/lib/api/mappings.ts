@@ -6,16 +6,22 @@ import {
   checkMapping,
   mappingEntries,
   mappingPositions,
+  type MappingEntry,
   type QueryMappingsParams,
 } from "#/lib/api/generated/client.ts";
+import { artworkImages } from "#/lib/presentation/artwork.ts";
 
 export type MappingFilters = Pick<QueryMappingsParams, "catalogOnly" | "endpoint" | "operator" | "search" | "source">;
 
 export const mappingEditorSource: MappingEditorSource = {
-  search: (search, signal) => request(mappingEntries({ search }, { signal })),
+  search: async (search, signal) => (await request(mappingEntries({ search }, { signal }))).map(editorEntry),
   positions: (reference, target, cursor, signal) =>
     request(mappingPositions({ reference, target, cursor: cursor ?? undefined }, { signal })),
-  check: (input, signal) => request(checkMapping(input, { signal })),
+  check: async (input, signal) => {
+    const checked = await request(checkMapping(input, { signal }));
+    const entries = Object.entries(checked.entries).map(([key, entry]) => [key, editorEntry(entry)]);
+    return { ...checked, entries: Object.fromEntries(entries) };
+  },
 };
 
 export function mappingHref(reference?: string) {
@@ -34,8 +40,12 @@ export function mappingFilters(params: ReadonlyURLSearchParams): MappingFilters 
 }
 
 export async function mappingDraft(text: string, signal: AbortSignal): Promise<MappingDraft> {
-  const { form, entries } = await request(checkMapping({ text, form: null }, { signal }));
+  const { form, entries } = await mappingEditorSource.check({ text, form: null }, signal);
   return { text, form, entries };
+}
+
+function editorEntry({ artwork, ...entry }: MappingEntry) {
+  return { ...entry, image: artworkImages(artwork, "portrait")[0]?.src ?? null };
 }
 
 async function request<T>(response: Promise<T>) {

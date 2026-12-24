@@ -13,49 +13,82 @@ import {
 import { expect, test } from "#tests/support/app.ts";
 import { catalogEntry, catalogPage, rootCatalog } from "#tests/support/catalog.ts";
 
-test("the catalog uses the integration icon only for the connection", async ({ page }) => {
-  const asset = (name: string) => ({
-    key: { namespace: "fixture", value: name },
-    kind: { namespace: "dev.trakkin.artwork", name },
-    href: `/api/v1/artwork/${name}`,
-  });
+const picture = {
+  contentType: "image/svg+xml",
+  body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><circle r="8" cx="10" cy="10"/></svg>',
+};
+
+test("connections fall back to the provider's icon and libraries show their own", async ({ page }) => {
+  const own = "/api/v1/connections/own/icon";
+  const provider = "/api/v1/providers/fixture/icon";
+  const library = "/api/v1/sources/library/icon";
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/v1/connections")
       return json(route, [
         {
           ...connection,
+          displayName: "Own",
+          icon: own,
+          providerIcon: provider,
           sources: [
-            {
-              ...source,
-              artwork: [asset("poster")],
-              connectionArtwork: [asset("poster"), asset("logo"), asset("icon")],
-            },
+            { ...source, displayName: "Films", icon: library },
+            { ...source, id: "plain", displayName: "Shows" },
           ],
         },
+        { ...connection, id: "inherited", displayName: "Inherited", icon: null, providerIcon: provider, sources: [] },
+        { ...connection, id: "plain", displayName: "Plain", icon: null, providerIcon: null, sources: [] },
       ]);
-    if (path === `/api/v1/sources/${sourceId}/items`) return json(route, rootCatalog());
-    if (path === "/api/v1/artwork/icon")
-      return route.fulfill({
-        contentType: "image/svg+xml",
-        body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><circle r="8" cx="10" cy="10"/></svg>',
-      });
+    if ([own, provider, library].includes(path)) return route.fulfill(picture);
     return fallback(route);
   });
   await page.goto("/integrations/connections");
-  const icon = page.getByRole("listitem", { name: connection.displayName }).locator("img");
-  await expect(icon).toHaveAttribute("src", /artwork\/icon$/);
-  const src = await icon.getAttribute("src");
+  const icon = (name: string) => page.getByRole("listitem", { name, exact: true }).locator("img");
+  await expect(icon("Own")).toHaveAttribute("src", own);
+  await expect(icon("Inherited")).toHaveAttribute("src", provider);
+  await expect(icon("Plain")).toHaveCount(0);
+  await expect(page.getByRole("listitem", { name: "Plain" }).locator("svg.lucide-server")).toBeVisible();
   await page.goto("/catalog");
-  const account = page.getByRole("button", { name: /^Open connection/ });
-  const image = account.locator("img");
-  await expect(image).toHaveAttribute("src", src!);
+  const account = page.getByRole("button", { name: "Open connection Own" });
+  await expect(account.locator("img")).toHaveAttribute("src", own);
   await account.click();
-  const library = page.getByRole("button", { name: /^Open source/ });
-  await expect(library.locator("img")).toHaveCount(0);
-  await library.click();
-  const entry = page.getByRole("button", { name: "Inspect Northstar" });
-  await expect(entry).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open source Films" }).locator("img")).toHaveAttribute("src", library);
+  const shows = page.getByRole("button", { name: "Open source Shows" });
+  await expect(shows.locator("img")).toHaveCount(0);
+  await expect(shows.locator("svg.lucide-folder")).toBeVisible();
+});
+
+test("items show the best picture that loads for each view and end in an icon", async ({ page }) => {
+  const artwork = {
+    portrait: "/api/v1/sources/library/items/61/artwork/portrait",
+    landscape: "/api/v1/sources/library/items/61/artwork/landscape",
+    square: "/api/v1/sources/library/items/61/artwork/square",
+  };
+  const missing = "/api/v1/sources/library/items/62/artwork/portrait";
+  const items = [
+    catalogEntry("Complete", "a", false, artwork),
+    catalogEntry("Broken", "b", false, { ...artwork, portrait: missing }),
+    catalogEntry("Bare", "c"),
+    catalogEntry("Bare collection", "d", true),
+  ];
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/connections")
+      return json(route, [{ ...connection, icon: null, providerIcon: null, sources: [source] }]);
+    if (path === `/api/v1/sources/${sourceId}/items`) return json(route, catalogPage(items));
+    if (Object.values(artwork).includes(path)) return route.fulfill(picture);
+    return fallback(route);
+  });
+  await page.goto(`/catalog?connection=${connectionId}&source=${sourceId}`);
+  const entry = (name: string) => page.getByRole("button", { name: `Inspect ${name}`, exact: true });
+  await expect(entry("Complete").locator("img")).toHaveAttribute("src", artwork.portrait);
+  await expect(entry("Broken").locator("img")).toHaveAttribute("src", artwork.square);
+  await expect(entry("Broken").locator("img")).toHaveClass(/object-scale-down/);
+  await expect(entry("Bare").locator("svg.lucide-file")).toBeVisible();
+  await expect(entry("Bare collection").locator("svg.lucide-folder")).toBeVisible();
+  await page.getByRole("tab", { name: "List view" }).click();
+  await expect(entry("Complete").locator("img")).toHaveAttribute("src", artwork.square);
+  await expect(entry("Bare").locator("svg.lucide-file")).toBeVisible();
 });
 
 test("catalog list navigation preserves the selected row and keyboard focus on the way back", async ({ page }) => {

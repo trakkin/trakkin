@@ -3,7 +3,6 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool, types::Json};
 use time::OffsetDateTime;
-use trakkin_provider_sdk::common::Key;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -23,15 +22,17 @@ COALESCE(item.title, a.title) AS title, a.summary,
 floor(extract(epoch FROM a.occurred_at) * 1000)::bigint AS occurred_at,
 CASE WHEN c.id IS NOT NULL THEN s.display_name END AS source_name,
 c.id AS connection_id, c.display_name AS connection_name,
-CASE WHEN c.status = 'ready' AND s.removed_at IS NULL THEN c.artwork ELSE '[]'::jsonb END AS connection_icon,
-poster.item_key AS artwork_item_key,
-COALESCE(poster.artwork, '[]'::jsonb) AS artwork
+c.provider_id, installation.metadata -> 'icon' IS NOT NULL AS provider_icon,
+picture.item_key AS artwork_item_key,
+COALESCE(picture.artwork, '{}'::jsonb) AS artwork
 "#;
 
 const JOINS: &str = r#"
 FROM activity a
 LEFT JOIN sources s ON s.id = a.source_id
 LEFT JOIN connections c ON c.id = s.connection_id AND c.user_id = a.user_id
+LEFT JOIN providers provider ON provider.provider_id = c.provider_id
+LEFT JOIN provider_installations installation ON installation.artifact_id = provider.artifact_id
 LEFT JOIN catalog_items item
     ON c.id IS NOT NULL AND item.source_id = s.id AND item.item_key = a.item_key
 LEFT JOIN catalog_items parent
@@ -41,21 +42,14 @@ LEFT JOIN LATERAL (
     FROM catalog_items candidate
     WHERE candidate.source_id = item.source_id AND candidate.removed_at IS NULL
         AND s.removed_at IS NULL AND s.included
-        AND cardinality(candidate.artwork) > 0
         AND candidate.item_key IN (item.item_key, item.parent_key, parent.parent_key)
-    ORDER BY EXISTS (
-        SELECT 1
-        FROM unnest(candidate.artwork) asset
-        WHERE asset.kind IN ('poster', 'cover')
-    ) DESC, (candidate.item_key = item.item_key) DESC,
-        (candidate.item_key = item.parent_key) DESC
+        AND (candidate.item_key = item.item_key OR (candidate.artwork).portrait IS NOT NULL)
+    ORDER BY (candidate.artwork).portrait IS NOT NULL DESC,
+        candidate.item_key = item.item_key DESC,
+        candidate.item_key = item.parent_key DESC
     LIMIT 1
-) poster ON TRUE
+) picture ON TRUE
 "#;
-
-#[derive(sqlx::Type)]
-#[sqlx(transparent)]
-struct ConnectionArtwork(Json<Vec<trakkin_provider_sdk::control::model::BinaryAssetReference>>);
 
 #[derive(Clone)]
 pub struct ActivityStore(PgPool);
@@ -70,12 +64,12 @@ pub struct Activity {
     pub source_name: Option<String>,
     pub connection_id: Option<Uuid>,
     pub connection_name: Option<String>,
-    #[sqlx(try_from = "ConnectionArtwork")]
-    pub connection_icon: Option<Key>,
+    pub provider_id: Option<String>,
+    pub provider_icon: bool,
     pub item_key: Option<String>,
     pub artwork_item_key: Option<String>,
     #[sqlx(json)]
-    pub artwork: Vec<Artwork>,
+    pub artwork: Artwork,
     pub run_id: Option<Uuid>,
     pub write_id: Option<Uuid>,
     pub title: String,
@@ -166,15 +160,6 @@ pub enum TimelineFilter {
 pub struct ActivityPage {
     pub events: Vec<Activity>,
     pub next_cursor: Option<Uuid>,
-}
-
-impl From<ConnectionArtwork> for Option<Key> {
-    fn from(ConnectionArtwork(Json(artwork)): ConnectionArtwork) -> Self {
-        artwork
-            .into_iter()
-            .find(|asset| asset.kind.name == "icon")
-            .map(|asset| asset.key)
-    }
 }
 
 impl ObservedChange {

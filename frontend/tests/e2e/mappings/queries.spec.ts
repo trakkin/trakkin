@@ -3,7 +3,7 @@ import { utf8Hex } from "#/lib/api/scalars.ts";
 import { checked, claim, corrected, fingerprint, original, state } from "#tests/e2e/mappings/fixtures.ts";
 import { fallback, json, localMappingSource, mockApi } from "#tests/support/api.ts";
 import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
-import { catalogEntry } from "#tests/support/catalog.ts";
+import { catalogEntry, noArtwork } from "#tests/support/catalog.ts";
 
 test("mapping hints combine source, relationship and exact reference filters with catalog context", async ({
   page,
@@ -18,7 +18,7 @@ test("mapping hints combine source, relationship and exact reference filters wit
     sourceName: "Films",
     itemKey: "movie/42",
     title: "The Matrix",
-    artwork: [{ namespace: "example", kind: "poster", key: "poster/42" }],
+    artwork: { ...noArtwork, portrait: "/api/v1/sources/films/items/6d/artwork/portrait" },
   };
   const item: MappingResult = { ...claim("known", original, ["local"]), inCatalog: true, catalogItems: [example] };
   const items = [item, claim("unmatched", corrected, ["local"])];

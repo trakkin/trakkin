@@ -8,10 +8,7 @@ import {
   ScanLine,
   ShieldCheck,
 } from "@lucide/svelte";
-import type { ArtworkImage } from "@trakkin/svelte";
-import { type Activity, getGetBinaryAssetUrl, getGetDirectoryArtworkUrl } from "#/lib/api/generated/client.ts";
-import { serverHref } from "#/lib/api/paths.ts";
-import { utf8Hex } from "#/lib/api/scalars.ts";
+import type { Activity } from "#/lib/api/generated/client.ts";
 
 type ActivityGroup = { key: string; title: string; date: string; events: Activity[] };
 
@@ -52,27 +49,6 @@ export function activityStyle(event: Activity) {
   if (event.kind === "run") return { icon: GitMerge, tone: "accent" } as const;
   if (event.kind === "scan") return { icon: ScanLine, tone: "neutral" } as const;
   return { icon: ArrowUpRight, tone: "neutral" } as const;
-}
-
-export function activityConnectionIcon({ sourceId, connectionIcon }: Activity) {
-  if (!sourceId || !connectionIcon) return;
-  return serverHref(
-    getGetDirectoryArtworkUrl(sourceId, "connection", utf8Hex(connectionIcon.namespace), utf8Hex(connectionIcon.value)),
-  );
-}
-
-export function activityImages(event: Activity): ArtworkImage[] {
-  if (!event.sourceId || !event.artworkItemKey) return [];
-  const source = event.sourceId;
-  const key = utf8Hex(event.artworkItemKey);
-  const rank = (kind: string) =>
-    ["poster", "cover"].includes(kind) ? 0 : ["thumb", "thumbnail"].includes(kind) ? 1 : 2;
-  return [...(event.artwork ?? [])]
-    .sort((a, b) => rank(a.kind) - rank(b.kind))
-    .map((asset) => ({
-      src: serverHref(getGetBinaryAssetUrl(source, key, utf8Hex(asset.namespace), utf8Hex(asset.key))),
-      fit: asset.kind === "icon" ? "contain" : "cover",
-    }));
 }
 
 export function activityGroups(events: Activity[]): ActivityGroup[] {

@@ -9,11 +9,11 @@ use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status};
 
 use super::{
-    ControlResult, MAXIMUM_CONCURRENT_ASSET_READS, ProviderControl, async_trait,
+    ControlResult, Failure, MAXIMUM_CONCURRENT_IMAGE_READS, ProviderControl, async_trait,
     codec::*,
     model::{
         CancelAuthenticationRequest, ConnectionConfiguration, ContinueAuthenticationRequest,
-        Credentials, Secrets, StartAuthenticationRequest,
+        Credentials, FailureKind, Secrets, StartAuthenticationRequest,
     },
     validation,
     validation::ValidationError,
@@ -27,7 +27,7 @@ pub struct Service<T> {
     handshaken: AtomicBool,
     credentials: OnceLock<Credentials>,
     process_instance_id: String,
-    asset_reads: Semaphore,
+    image_reads: Semaphore,
     shutdown: CancellationToken,
 }
 
@@ -72,7 +72,7 @@ impl<T> Service<T> {
             handshaken: AtomicBool::new(false),
             credentials: OnceLock::new(),
             process_instance_id: process_instance_id.into(),
-            asset_reads: Semaphore::new(MAXIMUM_CONCURRENT_ASSET_READS),
+            image_reads: Semaphore::new(MAXIMUM_CONCURRENT_IMAGE_READS),
             shutdown,
         }
     }
@@ -272,25 +272,31 @@ impl<T: ProviderControl> ControlService for Service<T> {
         })
     }
 
-    async fn read_asset(
+    async fn read_image(
         &self,
-        envelope: Request<wire::ReadAssetRequest>,
-    ) -> Result<Response<wire::ReadAssetResponse>, Status> {
-        let request = decode_asset_request(request(envelope)?).map_err(request_error)?;
+        envelope: Request<wire::ReadImageRequest>,
+    ) -> Result<Response<wire::ReadImageResponse>, Status> {
+        let request = decode_image_request(request(envelope)?).map_err(request_error)?;
         let maximum_bytes = request.maximum_bytes;
         let result = self
             .shutdown
             .run_until_cancelled(async {
                 let _permit = self
-                    .asset_reads
+                    .image_reads
                     .acquire()
                     .await
-                    .expect("asset semaphore is never closed");
-                self.provider.read_asset(request).await
+                    .expect("image semaphore is never closed");
+                self.provider.read_image(request).await
             })
             .await
             .ok_or_else(|| Status::cancelled("provider is shutting down"))?;
-        respond(result, |value| encode_asset(value, maximum_bytes))
+        // Providers pass on what their service returns, so a bad image isn't a protocol violation.
+        let result = result.map(Wire::into_wire).and_then(|image| {
+            validation::image(&image, maximum_bytes)
+                .map_err(|error| Failure::new(FailureKind::InvalidData, error.to_string()))?;
+            Ok(image)
+        });
+        respond(result, Ok)
     }
 
     async fn shutdown(

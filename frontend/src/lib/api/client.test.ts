@@ -4,8 +4,8 @@ import { ApiRequestError, generatedFetch, getErrorMessage } from "#/lib/api/clie
 import {
   createConnection,
   downloadLogs,
-  getBinaryAsset,
   getInspectProviderReleaseUrl,
+  getProviderIcon,
   getQueryMappingsUrl,
   getSourceDiscovery,
   getUpdateMappingSourceUrl,
@@ -79,12 +79,12 @@ test("generated operations distinguish empty bodies and JSON null", async (conte
   await assert.rejects(inspectConnection("connection"), { code: "unexpected_response" });
 });
 
-test("generated stream and asset operations leave bytes unconsumed", async (context) => {
+test("generated stream and image operations leave bytes unconsumed", async (context) => {
   const logs = '{"event":"first"}\n{"event":"second"}\n';
   for (const [read, payload, mediaType] of [
     [downloadLogs, logs, "application/x-ndjson; charset=utf-8"],
     [streamLogs, "event: log\ndata: {}\n\n", "text/event-stream"],
-    [() => getBinaryAsset("source", "62", "63", "64"), new Uint8Array([0, 128, 255]), "image/png"],
+    [() => getProviderIcon("provider"), new Uint8Array([0, 128, 255]), "image/png"],
   ] as const) {
     const response = new Response(payload, { headers: { "content-type": mediaType } });
     context.mock.method(globalThis, "fetch", async () => response);

@@ -1,10 +1,9 @@
-mod art;
 mod catalog;
 
 use std::{io, sync::OnceLock, time::Duration};
 
 use reqwest::{Client, StatusCode};
-use trakkin_fixtures::{Entry, MAINTAINER, Page, Service};
+use trakkin_fixtures::{Entry, MAINTAINER, Page, Service, art};
 use trakkin_provider_sdk::{
     control::{ProviderControl, async_trait, model as control},
     library::*,
@@ -193,7 +192,7 @@ impl ProviderControl for Adapter {
             .map_err(|_| Failure::invalid("Already open"))?;
         Ok(control::OpenConnectionResult {
             accounts: vec![Self::account()],
-            artwork: vec![],
+            icon: None,
         })
     }
 
@@ -215,34 +214,25 @@ impl ProviderControl for Adapter {
                     name: SERVICE.kind().into(),
                 },
                 availability: control::SourceAvailability::Available,
-                capabilities: control::SourceCapabilities {
-                    assets: Some(control::AssetCapability {
-                        maximum_bytes: 128 * 1024,
-                        content_types: vec!["image/png".into()],
-                    }),
-                },
-                artwork: vec![],
+                icon: None,
             }],
         })
     }
 
-    async fn read_asset(
-        &self,
-        request: control::ReadAssetRequest,
-    ) -> Result<control::ReadAssetResult> {
-        let seed = request
-            .asset_key
-            .value
-            .parse()
-            .map_err(|_| Failure::unsupported())?;
-        let content = art::poster(seed).map_err(unavailable)?;
-        if content.len() as u64 > request.maximum_bytes {
+    async fn read_image(&self, request: control::ReadImageRequest) -> Result<control::Image> {
+        let control::ImageReference::ItemArtwork { key, .. } = request.image else {
             return Err(Failure::unsupported());
-        }
-        Ok(control::ReadAssetResult {
-            content,
+        };
+        let (shape, seed) = key.split_once('/').ok_or_else(Failure::unsupported)?;
+        let seed = seed.parse().map_err(|_| Failure::unsupported())?;
+        let (width, height) = match shape {
+            "portrait" => (120, 180),
+            "landscape" => (240, 135),
+            _ => return Err(Failure::unsupported()),
+        };
+        Ok(control::Image {
+            content: art::picture(seed, width, height).map_err(unavailable)?,
             content_type: "image/png".into(),
-            cache_control: "private, max-age=86400".into(),
         })
     }
 }

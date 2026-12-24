@@ -50,6 +50,7 @@ export const activeFixtureProvider = {
   lastUpdateError: null,
   installedAt: timestamp,
   updatedAt: timestamp,
+  icon: null,
 } satisfies ProviderResponse;
 
 export const connection = {
@@ -69,9 +70,7 @@ export const source = {
   displayName: "Fixture Catalog",
   kind: { namespace: "fixture", name: "media" },
   availability: "available",
-  capabilityRevision: "1",
-  artwork: [],
-  connectionArtwork: [],
+  icon: null,
 };
 
 export const configuration: InstanceSettings = {
@@ -141,8 +140,8 @@ export async function fallback(route: Route) {
         operators: [{ name: "eq", label: "is", arity: "one" }],
       },
     ]);
-  if (/^\/api\/v1\/sources\/[^/]+\/items\/[^/]+\/artwork\/[^/]+\/[^/]+$/.test(url.pathname))
-    return apiError(route, 404, "not_found", "Artwork not available");
+  if (/^\/api\/v1\/sources\/[^/]+\/items\/[^/]+\/artwork\/[^/]+$/.test(url.pathname))
+    return apiError(route, 404, "image_not_found", "Image not found");
   if (/^\/api\/v1\/sources\/[^/]+\/profile$/.test(url.pathname))
     return json(route, {
       callbacks: false,

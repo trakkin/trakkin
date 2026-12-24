@@ -1,8 +1,8 @@
-import type { Connection, ConnectionSource } from "#/lib/api/connections.ts";
+import type { ConnectionDirectoryEntry, ConnectionSource } from "#/lib/api/connections.ts";
 import { listConnections } from "#/lib/api/generated/client.ts";
 
 export type SourceDirectoryEntry = {
-  connection: Connection;
+  connection: Omit<ConnectionDirectoryEntry, "providerName" | "sources">;
   source: ConnectionSource;
   providerName?: string;
 };

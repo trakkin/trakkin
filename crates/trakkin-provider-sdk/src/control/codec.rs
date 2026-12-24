@@ -4,9 +4,9 @@ use prost::Message;
 
 use super::{
     ControlResult, Failure, common_wire,
-    model::{self, AssetOwner, AuthenticationState, Health},
+    model::{self, AuthenticationState, Health, ImageReference},
     validation::{self, ValidationError},
-    wire::{self, AuthenticationStatus, HealthStatus},
+    wire::{self, AuthenticationStatus, HealthStatus, read_image_request},
 };
 use crate::{codec::Wire, common::time};
 
@@ -77,7 +77,7 @@ outcomes! {
     CancelAuthenticationResponse, cancel_authentication_response => ();
     OpenConnectionResponse, open_connection_response => wire::OpenConnectionResult;
     DiscoverSourcesResponse, discover_sources_response => wire::DiscoverSourcesResult;
-    ReadAssetResponse, read_asset_response => wire::ReadAssetResult;
+    ReadImageResponse, read_image_response => wire::Image;
 }
 
 pub(super) fn encode_outcome<R: Outcome, T>(
@@ -290,80 +290,53 @@ fn validate_authentication(
     Ok(())
 }
 
-pub(super) fn encode_asset_request(
-    value: model::ReadAssetRequest,
-) -> Result<wire::ReadAssetRequest, ValidationError> {
-    let (source_key, entity_key) = match value.owner {
-        AssetOwner::Connection => (None, None),
-        AssetOwner::Source(source) => (Some(source), None),
-        AssetOwner::Item { source, entity } => (Some(source), Some(entity)),
+pub(super) fn encode_image_request(
+    value: model::ReadImageRequest,
+) -> Result<wire::ReadImageRequest, ValidationError> {
+    use read_image_request::Image;
+    let image = match value.image {
+        ImageReference::ConnectionIcon(key) => Image::ConnectionIcon(key),
+        ImageReference::SourceIcon { source, key } => Image::SourceIcon(wire::SourceIcon {
+            source: Some(source),
+            key,
+        }),
+        ImageReference::ItemArtwork { source, item, key } => {
+            Image::ItemArtwork(wire::ItemArtwork {
+                source: Some(source),
+                item,
+                key,
+            })
+        }
     };
     checked(
-        wire::ReadAssetRequest {
-            source_key,
-            entity_key,
-            asset_key: Some(value.asset_key),
+        wire::ReadImageRequest {
+            image: Some(image),
             maximum_bytes: value.maximum_bytes,
         },
-        validation::asset_request,
+        validation::image_request,
     )
 }
 
-pub(super) fn decode_asset_request(
-    value: wire::ReadAssetRequest,
-) -> Result<model::ReadAssetRequest, ValidationError> {
-    validation::asset_request(&value)?;
-    let owner = match (value.source_key, value.entity_key) {
-        (None, None) => AssetOwner::Connection,
-        (Some(source), None) => AssetOwner::Source(source),
-        (Some(source), Some(entity)) => AssetOwner::Item { source, entity },
-        (None, Some(_)) => return Err(ValidationError::Invalid("item artwork requires a source")),
+pub(super) fn decode_image_request(
+    value: wire::ReadImageRequest,
+) -> Result<model::ReadImageRequest, ValidationError> {
+    use read_image_request::Image;
+    validation::image_request(&value)?;
+    let image = match value.image.expect("validated image") {
+        Image::ConnectionIcon(key) => ImageReference::ConnectionIcon(key),
+        Image::SourceIcon(icon) => ImageReference::SourceIcon {
+            source: icon.source.expect("validated source key"),
+            key: icon.key,
+        },
+        Image::ItemArtwork(artwork) => ImageReference::ItemArtwork {
+            source: artwork.source.expect("validated source key"),
+            item: artwork.item,
+            key: artwork.key,
+        },
     };
-    Ok(model::ReadAssetRequest {
-        owner,
-        asset_key: value
-            .asset_key
-            .ok_or(ValidationError::Missing("asset key"))?,
+    Ok(model::ReadImageRequest {
+        image,
         maximum_bytes: value.maximum_bytes,
-    })
-}
-
-pub(super) fn encode_asset(
-    value: model::ReadAssetResult,
-    maximum_bytes: u64,
-) -> Result<wire::ReadAssetResult, ValidationError> {
-    validation::asset_content(
-        &value.content,
-        &value.content_type,
-        &value.cache_control,
-        maximum_bytes,
-    )?;
-    let hash = wire::ContentHash {
-        algorithm: Some(wire::Term {
-            namespace: "trakkin".into(),
-            name: "sha256".into(),
-        }),
-        digest: value.sha256_digest().to_vec(),
-    };
-    Ok(wire::ReadAssetResult {
-        full_length: value.content.len() as u64,
-        content: value.content,
-        content_type: value.content_type,
-        cache_control: value.cache_control,
-        hash: Some(hash),
-    })
-}
-
-pub(super) fn decode_asset(
-    value: wire::ReadAssetResult,
-    maximum_bytes: u64,
-    allowed_content_types: &[String],
-) -> Result<model::ReadAssetResult, ValidationError> {
-    validation::asset_result(&value, maximum_bytes, allowed_content_types)?;
-    Ok(model::ReadAssetResult {
-        content: value.content,
-        content_type: value.content_type,
-        cache_control: value.cache_control,
     })
 }
 

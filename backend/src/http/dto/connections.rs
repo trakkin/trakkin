@@ -11,6 +11,7 @@ use crate::{
     error::ApplicationError,
     http::{
         dto::{
+            images::{connection_icon, provider_icon, source_icon},
             scalars::{HexBytes, Signed64},
             sources::TermResponse,
             timestamp,
@@ -19,8 +20,9 @@ use crate::{
         error::{FieldProblemResponse, RetryAfterResponse},
     },
     services::connections::{
-        ConnectionDeletionImpact, ConnectionInspection, ConnectionSourceSummary, ConnectionStatus,
-        ConnectionSummary, StartedConnectionAuthentication,
+        ConnectionDeletionImpact, ConnectionDirectoryEntry, ConnectionInspection,
+        ConnectionSourceSummary, ConnectionStatus, ConnectionSummary,
+        StartedConnectionAuthentication,
     },
 };
 
@@ -297,7 +299,13 @@ pub struct ConnectionResponse {
 pub struct ConnectionDirectoryResponse {
     #[serde(flatten)]
     pub connection: ConnectionResponse,
+    #[doc = "Path to a picture that identifies the connection, such as a profile picture."]
+    #[schema(required = true)]
+    pub icon: Option<String>,
     pub provider_name: Option<String>,
+    #[doc = "Path to the provider's icon."]
+    #[schema(required = true)]
+    pub provider_icon: Option<String>,
     pub sources: Vec<ConnectionSourceResponse>,
 }
 
@@ -325,13 +333,11 @@ pub struct ConnectionSourceResponse {
     pub account_id: String,
     pub account_display_name: String,
     pub display_name: String,
+    #[doc = "Path to a picture that identifies the library."]
+    #[schema(required = true)]
+    pub icon: Option<String>,
     pub kind: TermResponse,
     pub availability: SourceAvailabilityResponse,
-    #[doc = "Changes when the source's capabilities change."]
-    pub capability_revision: Signed64,
-    pub artwork: Vec<super::sources::BinaryAssetReferenceResponse>,
-    #[doc = "Artwork for the connection rather than this library."]
-    pub connection_artwork: Vec<super::sources::BinaryAssetReferenceResponse>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
@@ -551,6 +557,30 @@ impl ConnectionResponse {
     }
 }
 
+impl ConnectionDirectoryResponse {
+    pub(in crate::http) fn from_entry(
+        entry: ConnectionDirectoryEntry,
+        public_url: &PublicUrl,
+    ) -> Result<Self, ApplicationError> {
+        let connection = entry.connection;
+        Ok(Self {
+            icon: entry
+                .icon
+                .then(|| connection_icon(connection.connection_id, public_url)),
+            provider_name: entry.provider_name,
+            provider_icon: entry
+                .provider_icon
+                .then(|| provider_icon(&connection.provider_id, public_url)),
+            connection: ConnectionResponse::from_summary(connection)?,
+            sources: entry
+                .sources
+                .into_iter()
+                .map(|source| ConnectionSourceResponse::from_summary(source, public_url))
+                .collect(),
+        })
+    }
+}
+
 impl ConnectionSourceResponse {
     pub(in crate::http) fn from_summary(
         summary: ConnectionSourceSummary,
@@ -562,24 +592,14 @@ impl ConnectionSourceResponse {
             account_id: summary.account_id.to_string(),
             account_display_name: summary.account_display_name,
             display_name: summary.display_name,
+            icon: summary
+                .icon
+                .then(|| source_icon(summary.source_id, public_url)),
             kind: TermResponse {
                 namespace: summary.kind.namespace,
                 name: summary.kind.name,
             },
             availability: SourceAvailabilityResponse::from(summary.availability),
-            capability_revision: Signed64(summary.capability_revision),
-            artwork: super::sources::directory_artwork(
-                public_url,
-                summary.artwork,
-                summary.source_id,
-                false,
-            ),
-            connection_artwork: super::sources::directory_artwork(
-                public_url,
-                summary.connection_artwork,
-                summary.source_id,
-                true,
-            ),
         }
     }
 }

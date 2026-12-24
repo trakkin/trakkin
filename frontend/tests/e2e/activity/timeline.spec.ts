@@ -13,9 +13,9 @@ import {
   timestamp,
 } from "#tests/support/api.ts";
 import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
-import { catalogEntry, catalogPage, rootCatalog } from "#tests/support/catalog.ts";
+import { catalogEntry, catalogPage, noArtwork, rootCatalog } from "#tests/support/catalog.ts";
 
-const artworkNamespace = "example.library";
+const portrait = `/api/v1/sources/${sourceId}/items/${utf8Hex("show")}/artwork/portrait`;
 const observed: Activity = {
   id: "11111111-1111-4111-8111-111111111111",
   kind: "change",
@@ -27,8 +27,8 @@ const observed: Activity = {
   connectionId,
   connectionName: "Primary connection",
   itemKey: "episode/1",
-  artworkItemKey: "show",
-  artwork: [{ namespace: artworkNamespace, key: "poster/42", kind: "poster" }],
+  artwork: { ...noArtwork, portrait },
+  providerIcon: null,
 };
 const detail: ActivityDetail = {
   event: observed,
@@ -54,22 +54,20 @@ const detail: ActivityDetail = {
 };
 
 test("expanding a day and inspecting observed changes preserves the timeline", async ({ page }) => {
-  const poster = `/api/v1/sources/${sourceId}/items/${utf8Hex("show")}/artwork/${utf8Hex(artworkNamespace)}/${utf8Hex("poster/42")}`;
-  const connectionIcon = { namespace: "example", value: "library" };
-  const icon = `/api/v1/sources/${sourceId}/artwork/connection/${utf8Hex(connectionIcon.namespace)}/${utf8Hex(connectionIcon.value)}`;
+  const providerIcon = "/api/v1/providers/example/icon";
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/v1/activity")
       return json(route, {
         events: [
-          { ...observed, connectionIcon },
+          { ...observed, providerIcon },
           { ...observed, id: "22222222-2222-4222-8222-222222222222", title: "Second light" },
         ],
         nextCursor: null,
       });
     if (path === `/api/v1/activity/${observed.id}`)
-      return json(route, { ...detail, event: { ...observed, connectionIcon } });
-    if (path === poster || path === icon)
+      return json(route, { ...detail, event: { ...observed, providerIcon } });
+    if (path === portrait || path === providerIcon)
       return route.fulfill({
         contentType: "image/svg+xml",
         body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 30"><rect width="20" height="30" fill="#23628a"/></svg>',
@@ -87,8 +85,8 @@ test("expanding a day and inspecting observed changes preserves the timeline", a
   await dateHeading.getByRole("button").click();
   await expect(row).toContainText("Primary connection");
   await expect(row).toContainText("Library change");
-  await expect(row.locator('img[src*="/items/"]')).toHaveAttribute("src", new RegExp(poster));
-  await expect(row.locator('img[src*="/artwork/connection/"]')).toHaveAttribute("src", new RegExp(icon));
+  await expect(row.locator("img").first()).toHaveAttribute("src", portrait);
+  await expect(row.locator("img").last()).toHaveAttribute("src", providerIcon);
   await row.click();
   const drawer = page.getByRole("dialog", { name: "Activity details" });
   await expect(drawer.getByRole("img", { name: "Artwork for First light" })).toBeVisible();
@@ -223,7 +221,7 @@ test("opens the exact nested catalog item instead of its artwork parent", async 
   const item = catalogEntry("Nested item", "entry/été?part=1");
   item.ancestors = [{ key: "show", title: "Parent title" }];
   item.item.addresses = [];
-  const event = { ...observed, itemKey: item.item.key, artwork: [] };
+  const event = { ...observed, itemKey: item.item.key, artwork: noArtwork };
   const itemsPath = `/api/v1/sources/${sourceId}/items`;
   await mockApi(page, async (route) => {
     const { pathname, searchParams } = new URL(route.request().url());
@@ -248,7 +246,7 @@ test("opens the exact nested catalog item instead of its artwork parent", async 
 });
 
 test("history keeps provider dates and links opaque references to exact mapping searches", async ({ page }) => {
-  const event: Activity = { ...observed, kind: "event", summary: "Completed", artwork: [] };
+  const event: Activity = { ...observed, kind: "event", summary: "Completed", artwork: noArtwork };
   const reference = "example.library://item/1 + 2&3";
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -282,7 +280,8 @@ test("opens the completed run from an earlier request for review", async ({ page
     runId,
     title: name,
     occurredAt: observed.occurredAt,
-    artwork: [],
+    artwork: noArtwork,
+    providerIcon: null,
   };
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -327,7 +326,7 @@ test("shows the scan failure once and keeps the technical details", async ({ pag
     status: "failed",
     summary: "Provider timed out",
     title: "Television",
-    artwork: [],
+    artwork: noArtwork,
   } satisfies Activity;
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;

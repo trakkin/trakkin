@@ -21,16 +21,15 @@ use crate::{
     },
     error::ApplicationError,
     services::{
-        assets::BinaryAssetService,
         auth::{AuthConfig, AuthService},
         connections::{
             ConnectionCoordinator, ConnectionService, ConnectionStatus, discovery::DiscoveryWorker,
         },
+        images::ImageService,
         instance::InstanceService,
         providers::{PostgresProviderRegistry, ProbedProviderRegistry, RESTORE_REFRESH_REQUIRED},
     },
     storage::{
-        assets::PostgresProviderAccessRepository,
         auth::AuthStore,
         catalog::CatalogStore,
         connections::{
@@ -38,6 +37,7 @@ use crate::{
         },
         database::{DatabaseError, DatabaseRuntime},
         discovery::{ConnectionDiscoveryStore, DiscoveryError},
+        images::PostgresImageRepository,
         mappings::{MappingStore, MappingUpdates},
     },
 };
@@ -289,7 +289,7 @@ WHERE finished_at IS NULL",
             .await?;
         let provider_management = ProbedProviderRegistry::new(provider_registry.clone())
             .with_connections(connection_repository.clone());
-        let provider_access = PostgresProviderAccessRepository::new(pool.clone());
+        let images = PostgresImageRepository::new(pool.clone());
         let providers = Arc::new(provider_management.clone());
         let catalog_store = CatalogStore::new(pool.clone());
         catalog_store.recover().await?;
@@ -321,10 +321,7 @@ WHERE finished_at IS NULL",
                 launcher.clone(),
                 sessions.clone(),
             )),
-            binary_assets: Arc::new(BinaryAssetService::new(
-                provider_access.clone(),
-                sessions.clone(),
-            )),
+            images: Arc::new(ImageService::new(images, sessions.clone())),
             providers,
             mappings: mappings.clone(),
         };

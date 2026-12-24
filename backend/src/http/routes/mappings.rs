@@ -170,7 +170,7 @@ pub(super) async fn query_mappings(
             cursor: parameters.cursor,
         })
         .await?;
-    Ok(Json(page.into()))
+    Ok(Json(MappingPage::from_page(page, state.public_url())))
 }
 
 #[utoipa::path(

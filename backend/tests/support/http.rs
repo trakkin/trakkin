@@ -9,9 +9,7 @@ use serde_json::Value;
 use time::OffsetDateTime;
 use tower::ServiceExt;
 use trakkin::{
-    adapters::contract::{
-        AdapterAuthenticationMethod, AdapterAuthenticationStep, AdapterBinaryAsset,
-    },
+    adapters::contract::{AdapterAuthenticationMethod, AdapterAuthenticationStep},
     error::{ApplicationError, ApplicationErrorCode},
     models::providers::{
         ChangeProviderRelease, ChangeProviderUpdatePolicy, InspectProviderRelease, InstallProvider,
@@ -20,13 +18,10 @@ use trakkin::{
         RefreshProviderSource, RemoveProvider, RemoveProviderSource, SharedProviderRegistry,
         TrustProviderSource,
     },
-    services::{
-        assets::{AssetFuture, BinaryAssetInteraction, ReadItemArtwork},
-        connections::{
-            CancelConnectionAuthentication, ConnectionFuture, ConnectionInspection,
-            ConnectionInteraction, ContinueConnectionAuthentication, InspectConnection,
-            StartConnectionAuthentication, StartedConnectionAuthentication,
-        },
+    services::connections::{
+        CancelConnectionAuthentication, ConnectionFuture, ConnectionInspection,
+        ConnectionInteraction, ContinueConnectionAuthentication, InspectConnection,
+        StartConnectionAuthentication, StartedConnectionAuthentication,
     },
 };
 use trakkin_provider_sdk::control::model::{
@@ -41,8 +36,6 @@ pub const SOURCE_ID: Uuid = Uuid::from_u128(3);
 struct StaticProviderRegistry;
 
 pub struct StaticConnectionInteraction;
-
-pub struct StaticBinaryAssetInteraction;
 
 pub fn static_provider_registry() -> SharedProviderRegistry {
     Arc::new(StaticProviderRegistry)
@@ -228,39 +221,6 @@ impl ConnectionInteraction for StaticConnectionInteraction {
         _command: CancelConnectionAuthentication,
     ) -> ConnectionFuture<'_, (), ApplicationError> {
         Box::pin(async { Ok(()) })
-    }
-}
-
-impl BinaryAssetInteraction for StaticBinaryAssetInteraction {
-    fn read_directory_artwork(
-        &self,
-        _command: trakkin::services::assets::ReadDirectoryArtwork,
-    ) -> AssetFuture<'_, AdapterBinaryAsset, ApplicationError> {
-        Box::pin(async {
-            Err(ApplicationError::internal(
-                "unexpected directory artwork read",
-            ))
-        })
-    }
-
-    fn read_item_artwork(
-        &self,
-        command: ReadItemArtwork,
-    ) -> AssetFuture<'_, AdapterBinaryAsset, ApplicationError> {
-        Box::pin(async move {
-            assert_eq!(command.source_id, SOURCE_ID);
-            assert_eq!(command.provider_item_key.namespace(), "fixture");
-            assert_eq!(command.provider_item_key.value(), b"item.0");
-            assert_eq!(command.asset_key.namespace(), "fixture.asset");
-            assert_eq!(command.asset_key.value(), b"poster");
-            Ok(AdapterBinaryAsset {
-                content: b"poster-bytes".to_vec(),
-                content_type: "image/jpeg".to_owned(),
-                full_length: 12,
-                sha256_digest: vec![0xab; 32],
-                cache_control: "public, max-age=300".to_owned(),
-            })
-        })
     }
 }
 

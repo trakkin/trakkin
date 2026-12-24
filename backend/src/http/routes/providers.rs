@@ -406,7 +406,7 @@ pub(super) async fn list_providers(
             .list_providers()
             .await?
             .into_iter()
-            .map(ProviderResponse::from_snapshot)
+            .map(|provider| ProviderResponse::from_snapshot(provider, state.public_url()))
             .collect::<Result<_, _>>()?,
     ))
 }
@@ -456,7 +456,10 @@ pub(super) async fn install_provider(
         .await?;
     Ok((
         StatusCode::CREATED,
-        Json(ProviderResponse::from_snapshot(provider)?),
+        Json(ProviderResponse::from_snapshot(
+            provider,
+            state.public_url(),
+        )?),
     ))
 }
 
@@ -506,7 +509,10 @@ pub(super) async fn change_provider_release(
             changed_at: OffsetDateTime::now_utc(),
         })
         .await?;
-    Ok(Json(ProviderResponse::from_snapshot(provider)?))
+    Ok(Json(ProviderResponse::from_snapshot(
+        provider,
+        state.public_url(),
+    )?))
 }
 
 #[utoipa::path(
@@ -541,7 +547,10 @@ pub(super) async fn change_provider_update_policy(
             updated_at: OffsetDateTime::now_utc(),
         })
         .await?;
-    Ok(Json(ProviderResponse::from_snapshot(provider)?))
+    Ok(Json(ProviderResponse::from_snapshot(
+        provider,
+        state.public_url(),
+    )?))
 }
 
 #[utoipa::path(
