@@ -271,7 +271,7 @@ mod tests {
 
     #[tokio::test]
     async fn reconfiguration_waits_for_admitted_connection_reads() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::testing::prepared_directory().await;
         let database = DatabaseRuntime::start(directory.path()).await.unwrap();
         let pool = database.pool();
         let user_id = OWNER_ID;

@@ -1,6 +1,3 @@
-#![cfg(feature = "embedded-database")]
-
-use tempfile::tempdir;
 use time::OffsetDateTime;
 use trakkin::{
     models::auth::OWNER_ID,
@@ -9,9 +6,11 @@ use trakkin::{
 };
 use uuid::Uuid;
 
+use crate::support::database::prepared_directory;
+
 #[tokio::test]
 async fn startup_requeues_interrupted_discovery_and_preserves_cancellation() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let database = DatabaseRuntime::start(directory.path()).await.unwrap();
     let store = ConnectionDiscoveryStore::new(database.pool());
     let connections = [Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3)];

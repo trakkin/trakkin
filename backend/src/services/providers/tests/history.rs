@@ -188,7 +188,7 @@ impl ProviderArtifactSource for Releases {
 
 impl Harness {
     async fn start() -> Self {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::testing::prepared_directory().await;
         let (database, mut registry) = fixtures::registry(directory.path()).await;
         let source_id = Uuid::new_v4();
         let releases = Arc::new(Releases {

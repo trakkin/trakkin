@@ -190,7 +190,7 @@ mod tests {
     #[cfg(feature = "embedded-database")]
     #[tokio::test]
     async fn release_checks_preserve_dismissals_and_resolve_after_an_upgrade() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::testing::prepared_directory().await;
         let database = DatabaseRuntime::start(directory.path()).await.unwrap();
         let pool = database.pool();
         let notices = InAppNotifier::new(pool.clone());

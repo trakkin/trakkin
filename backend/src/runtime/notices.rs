@@ -221,7 +221,7 @@ mod tests {
 
     #[tokio::test]
     async fn health_notices_follow_published_operation_outcomes() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::testing::prepared_directory().await;
         let database = DatabaseRuntime::start(directory.path()).await.unwrap();
         let pool = database.pool();
         let definition = Uuid::new_v4();

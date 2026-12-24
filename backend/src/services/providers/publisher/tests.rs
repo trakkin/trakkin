@@ -154,7 +154,7 @@ fn signed_index_requires_exact_subject_and_authorized_key() {
 #[cfg(feature = "embedded-database")]
 #[tokio::test]
 async fn one_publisher_covers_every_provider_in_its_source_only() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::testing::prepared_directory().await;
     let (db, mut registry) = fixtures::registry(dir.path()).await;
     let key = KeyPair::generate_ecdsa_p256().unwrap();
     let books = format!("sha256:{}", "a".repeat(64));

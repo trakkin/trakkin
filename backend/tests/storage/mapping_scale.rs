@@ -1,15 +1,9 @@
-#![cfg(feature = "embedded-database")]
-
-#[path = "../support/mappings.rs"]
-mod mappings;
-
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
 
-use mappings::{add_git_source, mapping_query, mapping_source};
 use serde_json::json;
 use tempfile::tempdir_in;
 use tokio::process::Command;
@@ -24,9 +18,14 @@ use trakkin_fixtures::git::{GitServer, claim_id};
 use trakkin_mappings_corpus::{Corpus, Edit, GitRepository, Patch};
 use trakkin_mappings_language::{Record, parse};
 
+use crate::support::{
+    database::prepared_directory,
+    mappings::{self, add_git_source, mapping_query, mapping_source},
+};
+
 #[tokio::test]
 async fn third_party_axes_accept_a_local_veto_and_independent_removal() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = prepared_directory().await;
     let database = mappings::isolated_database(directory.path()).await;
     let store = Arc::new(
         MappingStore::open(database.pool(), &directory.path().join("mappings"))
@@ -156,7 +155,7 @@ fn record(index: usize) -> Record {
 
 #[tokio::test]
 async fn removing_and_restoring_a_source_preserves_local_mappings() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = prepared_directory().await;
     let database = mappings::isolated_database(directory.path()).await;
     let store = Arc::new(
         MappingStore::open(database.pool(), &directory.path().join("mappings"))
@@ -483,7 +482,7 @@ async fn large_corpus_remains_searchable_and_editable_after_reopening() {
 
 #[tokio::test]
 async fn merging_and_splitting_mappings_agrees_with_a_fresh_lookup() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = prepared_directory().await;
     let db = mappings::isolated_database(directory.path()).await;
     let root = directory.path().join("mappings");
     let store = MappingStore::open(db.pool(), &root).await.unwrap();
@@ -539,7 +538,7 @@ async fn merging_and_splitting_mappings_agrees_with_a_fresh_lookup() {
 #[tokio::test]
 #[ignore = "large connected component and 100,001 unrelated roots"]
 async fn isolate_an_oversized_component_without_losing_unrelated_roots() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = prepared_directory().await;
     let db = mappings::isolated_database(directory.path()).await;
     let store = Arc::new(
         MappingStore::open(db.pool(), &directory.path().join("mappings"))
@@ -605,7 +604,7 @@ async fn real_corpus_cold_start() {
         .unwrap();
     assert!(clone.success());
     let server = GitServer::serve(remote.path(), served.clone()).await;
-    let directory = tempfile::tempdir().unwrap();
+    let directory = prepared_directory().await;
     let database = mappings::isolated_database(directory.path()).await;
     let root = directory.path().join("mappings");
     let store = Arc::new(MappingStore::open(database.pool(), &root).await.unwrap());

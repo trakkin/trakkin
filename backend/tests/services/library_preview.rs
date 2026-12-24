@@ -1,10 +1,3 @@
-#![cfg(feature = "embedded-database")]
-
-#[path = "../support/catalog.rs"]
-mod support;
-#[path = "../support/sync.rs"]
-mod sync;
-
 use std::{
     collections::BTreeMap,
     sync::{
@@ -42,9 +35,11 @@ use trakkin::{
 };
 use uuid::Uuid;
 
-const FIRST: Uuid = support::SOURCE;
+use crate::support::{catalog, sync};
+
+const FIRST: Uuid = catalog::SOURCE;
 const SECOND: Uuid = Uuid::from_u128(23);
-const TRACKER: Uuid = support::DESTINATION;
+const TRACKER: Uuid = catalog::DESTINATION;
 const BOOK: &str = "reader.private://instance-a/collection/57";
 const COUNTER: &str = "tracker.private://instance-b/counter/42";
 
@@ -199,7 +194,7 @@ impl Gateway for Fixture {
 
 #[tokio::test]
 async fn browsing_siblings_preserves_source_scoped_ancestors_across_pages() {
-    let (_dir, database) = support::seeded_database().await;
+    let (_dir, database) = catalog::seeded_database().await;
     let store = CatalogStore::new(database.pool());
     let target = store.target(FIRST).await.unwrap();
     let other = store.target(TRACKER).await.unwrap();
@@ -269,7 +264,7 @@ async fn browsing_siblings_preserves_source_scoped_ancestors_across_pages() {
 
 #[tokio::test]
 async fn catalog_filters_combine_typed_values_and_groups() {
-    let (_dir, database) = support::seeded_database().await;
+    let (_dir, database) = catalog::seeded_database().await;
     let store = CatalogStore::new(database.pool());
     let target = store.target(FIRST).await.unwrap();
     let mut item = sheet(1);
@@ -401,7 +396,7 @@ async fn catalog_filters_combine_typed_values_and_groups() {
 
 #[tokio::test]
 async fn catalog_patterns_and_lists_match_values_not_joined_strings() {
-    let (_dir, database) = support::seeded_database().await;
+    let (_dir, database) = catalog::seeded_database().await;
     let store = CatalogStore::new(database.pool());
     let target = store.target(FIRST).await.unwrap();
     for (id, title, references, genres) in [
@@ -517,8 +512,8 @@ async fn catalog_patterns_and_lists_match_values_not_joined_strings() {
 
 #[tokio::test]
 async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_once() {
-    let (directory, database) = support::seeded_database().await;
-    support::seed_source(&database.pool(), SECOND).await;
+    let (directory, database) = catalog::seeded_database().await;
+    catalog::seed_source(&database.pool(), SECOND).await;
     let user_id = OWNER_ID;
     let gateway = Arc::new(Fixture::default());
     let service = sync::open(&database, directory.path(), gateway.clone()).await;
@@ -1018,7 +1013,7 @@ async fn history_pages_reconcile_corrections_late_plays_and_tombstones_by_occurr
         adapters::provider::library::Events,
         models::catalog::{Event, EventKind, Moment},
     };
-    let (_dir, database) = support::seeded_database().await;
+    let (_dir, database) = catalog::seeded_database().await;
     let store = CatalogStore::new(database.pool());
     let target = store.target(FIRST).await.unwrap();
     let play = |id: &str, time| Event {
@@ -1107,7 +1102,7 @@ async fn history_pages_reconcile_corrections_late_plays_and_tombstones_by_occurr
 
 #[tokio::test]
 async fn a_stuck_history_cursor_and_failed_checkpoint_are_visible_without_replaying_events() {
-    let (_dir, database) = support::seeded_database().await;
+    let (_dir, database) = catalog::seeded_database().await;
     let pool = database.pool();
     let gateway = Arc::new(HistoryFixture::default());
     let catalog = CatalogService {
@@ -1192,7 +1187,7 @@ WHERE relation = 'catalog_event_cursors'::regclass AND NOT granted
 }
 
 async fn history_case(receipt: bool) {
-    let (directory, database) = support::seeded_database().await;
+    let (directory, database) = catalog::seeded_database().await;
     let pool = database.pool();
     let user_id = OWNER_ID;
     let gateway = Arc::new(HistoryFixture {

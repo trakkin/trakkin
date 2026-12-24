@@ -96,7 +96,7 @@ impl ProviderArtifactSource for RevocableSource {
 
 #[tokio::test]
 async fn discovery_pins_same_version_replacements_and_skips_the_installed_digest() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::testing::prepared_directory().await;
     let (database, mut registry) = fixtures::registry(directory.path()).await;
     let pool = database.pool();
     let source_id = Uuid::new_v4();
@@ -184,7 +184,7 @@ async fn discovery_pins_same_version_replacements_and_skips_the_installed_digest
 #[cfg(unix)]
 #[tokio::test]
 async fn only_the_approved_origin_and_bytes_can_start_a_probe() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::testing::prepared_directory().await;
     let (database, mut registry) = fixtures::registry(directory.path()).await;
     let pool = database.pool();
     let source_id = Uuid::new_v4();

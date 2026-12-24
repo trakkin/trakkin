@@ -1,3 +1,5 @@
+#[path = "../../support/database.rs"]
+mod database;
 #[path = "../../support/launch.rs"]
 mod launch;
 
@@ -56,7 +58,7 @@ impl ProviderLaunchResolver for FixtureResolver {
 }
 
 pub(super) async fn exercise_authentication_admission() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = database::prepared_directory().await;
     let database = DatabaseRuntime::start(directory.path()).await.unwrap();
     let pool = database.pool();
     let target = launch::seed_provider(&pool, directory.path(), PROVIDER, FIXTURE_EXECUTABLE).await;

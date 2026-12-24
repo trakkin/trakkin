@@ -256,7 +256,7 @@ async fn undo_uses_confirmed_mutations_and_preserves_later_edits_and_ambiguous_r
 async fn approving_one_library_does_not_supersede_work_for_an_unselected_library() {
     let h = Harness::start().await;
     *h.gateway.removals.lock().unwrap() = true;
-    support::seed_source(&h.database.pool(), SECOND_DESTINATION).await;
+    catalog::seed_source(&h.database.pool(), SECOND_DESTINATION).await;
     sync::scan(
         &h.service.catalog,
         [SOURCE, DESTINATION, SECOND_DESTINATION],
@@ -458,7 +458,7 @@ FROM provider_installations WHERE artifact_id = $2
     let activate = |id| {
         sqlx::query("UPDATE providers SET artifact_id = $1 WHERE provider_id = $2")
             .bind(id)
-            .bind(support::PROVIDER)
+            .bind(catalog::PROVIDER)
     };
     let checkpoints = || store.checkpoints(OWNER_ID, DESTINATION, None, 25);
     let versions = || store.versions(OWNER_ID, DESTINATION, "10", None, 25);

@@ -115,7 +115,7 @@ fn preview_merges_partial_libraries_through_an_explicit_mapping() {
 #[tokio::test]
 #[cfg(feature = "embedded-database")]
 async fn coordinate_only_content_matches_without_a_corpus_and_denials_block_shared_aliases() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::testing::prepared_directory().await;
     let database = DatabaseRuntime::start(directory.path()).await.unwrap();
     let store = MappingStore::open(database.pool(), directory.path())
         .await

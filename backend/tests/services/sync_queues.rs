@@ -1,17 +1,8 @@
-#![cfg(feature = "embedded-database")]
-
 mod catalog_scale;
 mod checkpoints;
 mod episodes;
-#[path = "../support/mappings.rs"]
-mod mappings;
 mod recovery;
 mod stale;
-#[path = "../support/catalog.rs"]
-mod support;
-#[path = "../support/sync.rs"]
-mod sync;
-mod wire_replies;
 
 use std::{
     collections::BTreeMap,
@@ -52,8 +43,10 @@ use trakkin_fixtures::git::GitServer;
 use trakkin_provider_sdk::library::{ClientError, Failure, FailureKind};
 use uuid::Uuid;
 
-const SOURCE: Uuid = support::SOURCE;
-const DESTINATION: Uuid = support::DESTINATION;
+use crate::support::{catalog, mappings, sync};
+
+const SOURCE: Uuid = catalog::SOURCE;
+const DESTINATION: Uuid = catalog::DESTINATION;
 
 const ALIAS: Uuid = Uuid::from_u128(23);
 
@@ -313,7 +306,7 @@ impl Gateway for Fixture {
 
 impl Harness {
     async fn start() -> Self {
-        let (directory, database) = support::seeded_database().await;
+        let (directory, database) = catalog::seeded_database().await;
         let gateway = Arc::new(Fixture::default());
         let service = sync::open(&database, directory.path(), gateway.clone()).await;
         Self {
@@ -1222,7 +1215,7 @@ async fn deselection_pauses_routes_and_keeps_possible_dispatches() {
         .unwrap();
     let repo =
         PostgresConnectionRepository::new(h.database.pool(), ConnectionMasterKey::new([7; 32]));
-    let connection = support::connection_id(DESTINATION);
+    let connection = catalog::connection_id(DESTINATION);
     assert!(
         repo.select_connection_sources(connection, vec![], false)
             .await
@@ -1603,7 +1596,7 @@ async fn a_native_catalog_cannot_fill_both_roles_via_different_distribution_sour
         (DESTINATION, Uuid::from_u128(92)),
     ] {
         sqlx::query("UPDATE connections SET provider_id = $2 WHERE id = $1")
-            .bind(support::connection_id(source))
+            .bind(catalog::connection_id(source))
             .bind(format!("{publisher}/org.example.library"))
             .execute(&pool)
             .await
@@ -1614,7 +1607,7 @@ async fn a_native_catalog_cannot_fill_both_roles_via_different_distribution_sour
             .await
             .unwrap();
         sqlx::query("UPDATE accounts SET provider_key_value = 'server:1' WHERE id = $1")
-            .bind(support::account_id(source))
+            .bind(catalog::account_id(source))
             .execute(&pool)
             .await
             .unwrap();
@@ -1630,7 +1623,7 @@ async fn a_native_catalog_cannot_fill_both_roles_via_different_distribution_sour
 async fn aliased_destinations() -> Harness {
     let harness = Harness::start().await;
     let pool = harness.database.pool();
-    support::seed_source(&pool, ALIAS).await;
+    catalog::seed_source(&pool, ALIAS).await;
     sqlx::query("UPDATE sources SET provider_key_value = $2 WHERE id = $1")
         .bind(ALIAS)
         .bind(DESTINATION.to_string())
@@ -1638,8 +1631,8 @@ async fn aliased_destinations() -> Harness {
         .await
         .unwrap();
     sqlx::query("UPDATE accounts SET provider_key_value = $2 WHERE id = $1")
-        .bind(support::account_id(ALIAS))
-        .bind(support::account_id(DESTINATION).to_string())
+        .bind(catalog::account_id(ALIAS))
+        .bind(catalog::account_id(DESTINATION).to_string())
         .execute(&pool)
         .await
         .unwrap();

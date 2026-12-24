@@ -1,5 +1,3 @@
-#![cfg(feature = "embedded-database")]
-
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -32,6 +30,8 @@ use trakkin::{
 use trakkin_provider_sdk::control::model::{AuthenticationProgress, AuthenticationState};
 use uuid::Uuid;
 
+use crate::support::database::prepared_directory;
+
 const COMMUNITY_SOURCE_ID: Uuid = Uuid::from_u128(1);
 
 struct SeedProvider<'a> {
@@ -45,7 +45,7 @@ struct SeedProvider<'a> {
 
 #[tokio::test]
 async fn installed_artifact_fences_authentication_without_publisher_enrollment() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let database = DatabaseRuntime::start(directory.path()).await.unwrap();
     let provider_id = qualified(COMMUNITY_SOURCE_ID, "dev.trakkin.fixture");
     seed_source(&database.pool(), COMMUNITY_SOURCE_ID).await;
@@ -179,7 +179,7 @@ async fn installed_artifact_fences_authentication_without_publisher_enrollment()
 
 #[tokio::test]
 async fn revoked_sources_fence_runtime_instances_without_removing_installed_data() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let database = DatabaseRuntime::start(directory.path()).await.unwrap();
     let provider_id = qualified(COMMUNITY_SOURCE_ID, "dev.trakkin.fixture");
     seed_source(&database.pool(), COMMUNITY_SOURCE_ID).await;
@@ -320,7 +320,7 @@ async fn revoked_sources_fence_runtime_instances_without_removing_installed_data
 
 #[tokio::test]
 async fn reconciliation_preserves_selected_releases_and_blocks_missing_or_invalid_bytes() {
-    let directory = tempdir().expect("temporary directory");
+    let directory = prepared_directory().await;
     let database = DatabaseRuntime::start(directory.path())
         .await
         .expect("database starts");
@@ -586,7 +586,7 @@ async fn reconciliation_preserves_selected_releases_and_blocks_missing_or_invali
 
 #[tokio::test]
 async fn provider_identity_is_unique_and_one_source_hosts_multiple_providers() {
-    let directory = tempdir().expect("temporary directory");
+    let directory = prepared_directory().await;
     let database = DatabaseRuntime::start(directory.path())
         .await
         .expect("database starts");
@@ -702,7 +702,7 @@ WHERE provider_id = $1
 
 #[tokio::test]
 async fn automatic_policy_change_persists_when_pending_update_application_fails() {
-    let directory = tempdir().expect("temporary directory");
+    let directory = prepared_directory().await;
     let database = DatabaseRuntime::start(directory.path())
         .await
         .expect("database starts");
@@ -801,7 +801,7 @@ WHERE provider_id = $1
 
 #[tokio::test]
 async fn source_removal_is_blocked_until_its_provider_is_removed() {
-    let directory = tempdir().expect("temporary directory");
+    let directory = prepared_directory().await;
     let database = DatabaseRuntime::start(directory.path())
         .await
         .expect("database starts");

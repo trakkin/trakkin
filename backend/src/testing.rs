@@ -2,6 +2,13 @@ use std::sync::LazyLock;
 
 use tracing::{Dispatch, Subscriber, subscriber::NoSubscriber};
 
+#[cfg(feature = "embedded-database")]
+#[path = "../tests/support/database.rs"]
+mod database;
+
+#[cfg(feature = "embedded-database")]
+pub(crate) use database::prepared_directory;
+
 static INERT: LazyLock<[Dispatch; 2]> = LazyLock::new(|| {
     [
         Dispatch::new(NoSubscriber::new()),

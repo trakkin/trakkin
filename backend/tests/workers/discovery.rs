@@ -1,6 +1,3 @@
-#![cfg(feature = "embedded-database")]
-
-use tempfile::tempdir;
 use trakkin::{
     models::auth::OWNER_ID,
     storage::{
@@ -10,9 +7,11 @@ use trakkin::{
 };
 use uuid::Uuid;
 
+use crate::support::database::prepared_directory;
+
 #[tokio::test]
 async fn requests_coalesce_claims_are_exclusive_and_cancellation_is_scoped() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let database = DatabaseRuntime::start(directory.path()).await.unwrap();
     let store = ConnectionDiscoveryStore::new(database.pool());
     let a = Uuid::from_u128(1);
@@ -97,7 +96,7 @@ async fn requests_coalesce_claims_are_exclusive_and_cancellation_is_scoped() {
 
 #[tokio::test]
 async fn discovery_preserves_request_provenance() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let database = DatabaseRuntime::start(directory.path()).await.unwrap();
     let connection = Uuid::new_v4();
     sqlx::query(

@@ -1,15 +1,15 @@
 use reqwest::{Client, RequestBuilder};
 use serde_json::{Value, json};
-use tempfile::tempdir;
 
 use super::{
     available_address, cookie, host_command, isolated, json_response, status_code, stop_host,
     wait_until_listening,
 };
+use crate::support::database::prepared_directory;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn public_url_mounts_only_the_application_and_scopes_browser_credentials() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let address = available_address();
     let origin = format!("http://{address}");
     let base = format!("{origin}/team/reader");
@@ -120,7 +120,7 @@ async fn public_url_mounts_only_the_application_and_scopes_browser_credentials()
 
 #[tokio::test(flavor = "multi_thread")]
 async fn saved_public_url_applies_on_restart_and_survives_an_environment_override() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let address = available_address();
     let origin = format!("http://{address}");
     let public = format!("{origin}/team/reader");
@@ -211,7 +211,7 @@ async fn saved_public_url_applies_on_restart_and_survives_an_environment_overrid
 
 #[tokio::test(flavor = "multi_thread")]
 async fn administrators_manage_users_sessions_and_policy_without_exposing_credentials() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let address = available_address();
     let host = host_command(directory.path(), &address).spawn().unwrap();
     wait_until_listening(&address).await;
@@ -390,7 +390,7 @@ async fn administrators_manage_users_sessions_and_policy_without_exposing_creden
 
 #[tokio::test(flavor = "multi_thread")]
 async fn saved_listener_and_health_checks_change_together_on_restart() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let address = available_address();
     let other = available_address();
     let database = isolated::start(directory.path()).await.unwrap();
@@ -468,7 +468,7 @@ async fn saved_listener_and_health_checks_change_together_on_restart() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn session_overrides_are_locked_and_background_requests_do_not_extend_idle_time() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let address = available_address();
     let host = host_command(directory.path(), &address)
         .env("TRAKKIN_APP_SESSION_LIFETIME", "never")
@@ -528,7 +528,7 @@ async fn session_overrides_are_locked_and_background_requests_do_not_extend_idle
 #[tokio::test(flavor = "multi_thread")]
 async fn changing_the_administrator_password_requires_the_current_secret_and_revokes_other_sessions()
  {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let address = available_address();
     let host = host_command(directory.path(), &address).spawn().unwrap();
     wait_until_listening(&address).await;

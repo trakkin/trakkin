@@ -1,6 +1,3 @@
-#[path = "../support/launch.rs"]
-mod launch;
-
 use time::OffsetDateTime;
 use trakkin::{
     models::{mappings::SaveMapping, providers::ProviderLaunchResolver},
@@ -9,9 +6,10 @@ use trakkin::{
     storage::{mappings::MappingUpdates, sync::LockMode},
 };
 
-use super::{
+use super::*;
+use crate::support::{
+    launch,
     mappings::{add_git_source, mapping_query, mapping_source},
-    *,
 };
 
 #[tokio::test]
@@ -199,7 +197,7 @@ async fn managed_restore_fences_old_plans_and_preserves_dispatched_attempts() {
         Some(next)
     );
     sqlx::query("UPDATE connections SET status = 'ready' WHERE provider_id = $1")
-        .bind(support::PROVIDER)
+        .bind(catalog::PROVIDER)
         .execute(&pool)
         .await
         .unwrap();

@@ -3,12 +3,14 @@ use tempfile::TempDir;
 use trakkin::storage::database::DatabaseRuntime;
 use uuid::Uuid;
 
+use super::database::prepared_directory;
+
 pub const PROVIDER: &str = "00000000-0000-0000-0000-0000000000ff/fixture";
 pub const SOURCE: Uuid = Uuid::from_u128(3);
 pub const DESTINATION: Uuid = Uuid::from_u128(13);
 
 pub async fn seeded_database() -> (TempDir, DatabaseRuntime) {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = prepared_directory().await;
     let database = DatabaseRuntime::start(directory.path()).await.unwrap();
     seed(&database.pool()).await;
     (directory, database)

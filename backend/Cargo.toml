@@ -16,58 +16,13 @@ path = "demo/main.rs"
 required-features = ["bundled"]
 
 [[test]]
-name = "activity_details"
-path = "tests/services/activity.rs"
-
-[[test]]
-name = "connection_acquisition_http"
-path = "tests/http/connections.rs"
-
-[[test]]
-name = "connection_discovery"
-path = "tests/workers/discovery.rs"
-
-[[test]]
-name = "database_schema"
-path = "tests/storage/database.rs"
-
-[[test]]
-name = "host_runtime"
-path = "tests/runtime/host.rs"
-
-[[test]]
-name = "host_startup"
-path = "tests/runtime/startup.rs"
-
-[[test]]
-name = "library_preview"
-path = "tests/services/library_preview.rs"
-
-[[test]]
-name = "mapping_scale"
-path = "tests/storage/mapping_scale.rs"
-
-[[test]]
-name = "provider_oci_installation"
-path = "tests/adapters/providers.rs"
+name = "integration"
+path = "tests/main.rs"
 
 [[test]]
 name = "provider_process_conformance"
 path = "tests/adapters/process_conformance.rs"
 harness = false
-
-[[test]]
-name = "provider_registry_state"
-path = "tests/storage/providers.rs"
-
-[[test]]
-name = "sync_queues"
-path = "tests/services/sync_queues.rs"
-
-[[test]]
-name = "transfer"
-path = "tests/adapters/transfer.rs"
-required-features = ["embedded-database"]
 
 [dependencies]
 age = { version = "0.13.0", default-features = false }

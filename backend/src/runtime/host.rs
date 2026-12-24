@@ -593,7 +593,7 @@ mod tests {
             services::providers::PostgresProviderRegistry,
         };
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::testing::prepared_directory().await;
         let host = Host::start(directory.path(), OffsetDateTime::now_utc())
             .await
             .unwrap();
@@ -780,7 +780,7 @@ WHERE connection_id = $1
 
     #[tokio::test]
     async fn shutdown_closes_database_even_when_discovery_cleanup_fails() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::testing::prepared_directory().await;
         let mut host = Host::start(directory.path(), OffsetDateTime::now_utc())
             .await
             .unwrap();
@@ -816,7 +816,7 @@ WHERE connection_id = $1
 
     #[tokio::test]
     async fn restore_quarantines_trusted_sources_and_consumes_the_marker() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::testing::prepared_directory().await;
         let host =
             crate::runtime::host::Host::start(directory.path(), time::OffsetDateTime::now_utc())
                 .await

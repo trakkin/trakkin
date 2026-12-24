@@ -1,5 +1,3 @@
-#![cfg(all(feature = "embedded-database", unix))]
-
 use std::{process::Stdio, time::Duration};
 
 use reqwest::{RequestBuilder, Response, StatusCode};
@@ -12,10 +10,10 @@ use tokio::{
 
 use trakkin_fixtures::git::GitServer;
 
+use crate::support::{database::prepared_directory, isolated};
+
 mod administration;
 mod authentication;
-#[path = "../support/isolated.rs"]
-mod isolated;
 
 const ADMIN_PASSWORD: &str = "test-only password";
 
@@ -164,7 +162,7 @@ async fn automatic_quarantine_rejects_database_and_key_overrides() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn offline_key_rotation_fences_startup_backup_and_live_instances() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let address = available_address();
     let host = host_command(directory.path(), &address).spawn().unwrap();
     wait_until_listening(&address).await;
@@ -256,7 +254,7 @@ async fn offline_key_rotation_fences_startup_backup_and_live_instances() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn external_host_starts_with_user_controlled_provider_registry_and_stops_cleanly() {
-    let directory = tempdir().expect("temporary data directory is created");
+    let directory = tempdir().unwrap();
     let address = available_address();
     let child = host_command(directory.path(), &address)
         .spawn()
@@ -391,8 +389,8 @@ async fn external_host_starts_with_user_controlled_provider_registry_and_stops_c
 async fn independent_instances_keep_private_mappings_and_keys_separate_across_restart() {
     use std::os::unix::fs::PermissionsExt;
 
-    let first_directory = tempdir().unwrap();
-    let second_directory = tempdir().unwrap();
+    let first_directory = prepared_directory().await;
+    let second_directory = prepared_directory().await;
     let first_address = available_address();
     let first = host_command(first_directory.path(), &first_address)
         .spawn()
@@ -502,7 +500,7 @@ async fn external_database_survives_host_process_kill_and_recovery() {
     use sqlx::ConnectOptions;
     use trakkin::storage::database::DatabaseRuntime;
 
-    let database_directory = tempdir().unwrap();
+    let database_directory = prepared_directory().await;
     let database = DatabaseRuntime::start(database_directory.path())
         .await
         .unwrap();
@@ -590,7 +588,7 @@ async fn external_database_survives_host_process_kill_and_recovery() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn restore_command_preserves_private_overlays_without_serving() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let address = available_address();
     let child = host_command(directory.path(), &address).spawn().unwrap();
     wait_until_listening(&address).await;
@@ -633,7 +631,7 @@ async fn restore_command_preserves_private_overlays_without_serving() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn offline_backup_restores_instance_data_at_a_new_location() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let output = tempdir().unwrap();
     let address = available_address();
     let child = host_command(directory.path(), &address).spawn().unwrap();
@@ -791,7 +789,7 @@ async fn offline_backup_restores_instance_data_at_a_new_location() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn native_http_actions_have_local_request_ids_and_downloadable_private_value_free_logs() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let address = available_address();
     let child = host_command(directory.path(), &address).spawn().unwrap();
     wait_until_listening(&address).await;
@@ -874,7 +872,7 @@ fn mapping_source<'a>(page: &'a Value, id: &str) -> &'a Value {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn user_managed_git_sources_fetch_without_a_browser_and_control_activation() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let remote_directory = tempdir().unwrap();
     let server = GitServer::open(remote_directory.path()).await;
     let record = "example.identities://title/tt0133093 <=> example.registry://movie/603";
@@ -1047,7 +1045,7 @@ async fn live_browser_uses_an_isolated_host() {
 
 #[cfg(feature = "bundled")]
 async fn live_browser(prefix: &str) {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let database = isolated::start(directory.path()).await.unwrap();
     sqlx::query(
         "INSERT INTO provider_sources (id, repository_url, trusted_at, last_checked_at)
@@ -1086,7 +1084,7 @@ VALUES (
 
 #[tokio::test(flavor = "multi_thread")]
 async fn shutdown_retires_runtime_with_an_open_log_stream() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let address = available_address();
     let child = host_command(directory.path(), &address).spawn().unwrap();
     wait_until_listening(&address).await;
@@ -1192,7 +1190,7 @@ async fn request(
 async fn encrypted_online_backups_verify_restore_and_prune_only_our_archives() {
     use age::secrecy::ExposeSecret;
 
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let output = tempdir().unwrap();
     let address = available_address();
     let key = age::pq::Identity::generate();

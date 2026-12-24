@@ -5,7 +5,8 @@ use std::{
 
 use tracing_subscriber::{Layer, prelude::*};
 
-use super::{CatalogStore, DatabaseRuntime, OWNER_ID, SOURCE, ScanStatus, item, support};
+use super::{CatalogStore, DatabaseRuntime, OWNER_ID, SOURCE, ScanStatus, catalog, item};
+use crate::support::database::prepared_directory;
 
 static SQL: Queries = Queries(AtomicU64::new(0));
 
@@ -171,14 +172,14 @@ async fn account_costs() {
     let subscriber = tracing_subscriber::registry().with(&SQL);
     let _guard = tracing::subscriber::set_default(subscriber);
     let n = std::env::var("TRAKKIN_APP_TEST_ITEMS").map_or(1000, |n| n.parse::<usize>().unwrap());
-    let directory = tempfile::tempdir().unwrap();
+    let directory = prepared_directory().await;
     let external = std::env::var("TRAKKIN_APP_TEST_DISPOSABLE_PG").ok();
     let database = match &external {
         None => DatabaseRuntime::start(directory.path()).await.unwrap(),
         Some(url) => DatabaseRuntime::connect(url).await.unwrap(),
     };
     let pool = database.pool();
-    support::seed(&pool).await;
+    catalog::seed(&pool).await;
     let store = CatalogStore::new(pool.clone());
     let target = store.target(SOURCE).await.unwrap();
     let mut items = (0..n).map(|i| item(&i.to_string(), 1)).collect::<Vec<_>>();

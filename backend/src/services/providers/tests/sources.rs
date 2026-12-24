@@ -29,7 +29,7 @@ impl ProviderArtifactSource for Releases {
 
 #[tokio::test]
 async fn each_trusted_provider_source_checks_on_its_own_schedule() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::testing::prepared_directory().await;
     let (database, mut registry) = fixtures::registry(directory.path()).await;
     registry.artifact_source = Arc::new(Releases::default());
     let manager = ProbedProviderRegistry::new(registry.clone());
@@ -106,7 +106,7 @@ async fn each_trusted_provider_source_checks_on_its_own_schedule() {
 
 #[tokio::test]
 async fn restored_oci_sources_require_successful_explicit_refresh_before_activation() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::testing::prepared_directory().await;
     let (database, mut registry) = fixtures::registry(directory.path()).await;
     let pool = database.pool();
     sqlx::query("DELETE FROM provider_sources")

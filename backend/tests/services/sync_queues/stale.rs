@@ -61,7 +61,7 @@ async fn scheduling_observes_two_sources_committing_in_reverse_order() {
     let pool = harness.database.pool();
     let service = &harness.service;
     let second = Uuid::from_u128(23);
-    support::seed_source(&pool, second).await;
+    catalog::seed_source(&pool, second).await;
     let mut draft = policy(true);
     draft.request.sources.push(second);
     let saved = harness.save(draft).await;
@@ -590,7 +590,7 @@ async fn stale_observations_block_review_and_dispatch() {
                 }
                 "account" => {
                     sqlx::query("UPDATE accounts SET provider_key_value = 'another' WHERE id = $1")
-                        .bind(support::account_id(SOURCE))
+                        .bind(catalog::account_id(SOURCE))
                         .execute(&pool)
                         .await
                         .unwrap();

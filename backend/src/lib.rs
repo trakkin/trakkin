@@ -1,3 +1,7 @@
+// Lets unit tests share helpers with the integration tests.
+#[cfg(test)]
+extern crate self as trakkin;
+
 pub mod adapters;
 pub mod error;
 pub mod http;

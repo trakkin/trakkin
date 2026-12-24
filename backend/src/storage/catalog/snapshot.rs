@@ -423,7 +423,7 @@ async fn scoped_replay_follows_mapping_chains_aliases_and_denials() {
         storage::{database::DatabaseRuntime, mappings::MappingStore},
     };
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::testing::prepared_directory().await;
     let db = DatabaseRuntime::start(directory.path()).await.unwrap();
     let pool = db.pool();
     let mappings = MappingStore::open(pool.clone(), directory.path())

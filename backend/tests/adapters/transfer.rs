@@ -1,11 +1,3 @@
-#[allow(dead_code)]
-#[path = "../support/launch.rs"]
-mod launch;
-#[path = "../support/mappings.rs"]
-mod mappings;
-#[path = "../support/sync.rs"]
-mod sync;
-
 use std::{
     path::Path,
     sync::{
@@ -14,7 +6,6 @@ use std::{
     },
 };
 
-use mappings::{add_git_source, mapping_query, mapping_source};
 use serde_json::json;
 use sqlx::PgPool;
 use time::OffsetDateTime;
@@ -59,6 +50,13 @@ use uuid::Uuid;
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
     matchers::{method, path, query_param},
+};
+
+use crate::support::{
+    database::prepared_directory,
+    launch,
+    mappings::{self, add_git_source, mapping_query, mapping_source},
+    sync,
 };
 
 const PLEX: &str = "dev.trakkin.plex";
@@ -359,7 +357,7 @@ async fn myanimelist(server: &MockServer, progress: Arc<AtomicU32>, case: Case) 
 
 async fn webhook() {
     eprintln!("Plex callback");
-    let dir = tempfile::tempdir().unwrap();
+    let dir = prepared_directory().await;
     let db = DatabaseRuntime::start(dir.path()).await.unwrap();
     let pool = db.pool();
     let sessions = ProcessSessionRegistry::for_scope(pool.clone());
@@ -497,7 +495,7 @@ async fn assert_catalog_type(
 #[tokio::test]
 #[ignore = "requires the cross-repository AniList and MyAnimeList fixtures"]
 async fn reviewed_repeat_starts_once_across_independent_catalogs() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = prepared_directory().await;
     let db = mappings::isolated_database(dir.path()).await;
     let pool = db.pool();
     let sessions = ProcessSessionRegistry::for_scope(pool.clone());
@@ -614,7 +612,7 @@ async fn reviewed_repeat_starts_once_across_independent_catalogs() {
 
 async fn transfer(case: Case, provider: ListProvider) {
     eprintln!("Transfer to {provider:?}: {case:?}");
-    let dir = tempfile::tempdir().unwrap();
+    let dir = prepared_directory().await;
     let db = mappings::isolated_database(dir.path()).await;
     let pool = db.pool();
     let sessions = ProcessSessionRegistry::for_scope(pool.clone());

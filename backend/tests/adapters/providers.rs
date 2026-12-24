@@ -1,8 +1,3 @@
-#![cfg(all(feature = "embedded-database", unix))]
-
-#[path = "../support/native_oci.rs"]
-mod native_publisher;
-
 use std::{collections::BTreeMap, path::PathBuf};
 
 use serde::Deserialize;
@@ -34,6 +29,10 @@ use trakkin::{
 use trakkin_provider_sdk::{control::MAXIMUM_IMAGE_BYTES, library::item_result::Outcome};
 use uuid::Uuid;
 
+use crate::support::database::prepared_directory;
+
+mod native_oci;
+
 const SOURCE_ID: Uuid = Uuid::from_u128(1);
 
 #[derive(Deserialize)]
@@ -59,7 +58,7 @@ struct NativeProbe {
 #[ignore = "requires a disposable OCI registry and configured native provider binaries"]
 async fn real_native_providers_install_and_launch_with_minimal_metadata() {
     let repository = std::env::var("TRAKKIN_APP_TEST_PROVIDER_MUTATION_REPOSITORY_URL").unwrap();
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let database = DatabaseRuntime::start(directory.path()).await.unwrap();
     let registry = PostgresProviderRegistry::new(
         database.pool(),
@@ -92,16 +91,12 @@ async fn real_native_providers_install_and_launch_with_minimal_metadata() {
         let version = provider.version.as_deref().unwrap_or("0.0.0");
         let published = match provider.executable {
             Some(executable) => {
-                native_publisher::NativePublisher::for_provider(
-                    &repository,
-                    &executable,
-                    &provider.id,
-                )
-                .await
+                native_oci::NativePublisher::for_provider(&repository, &executable, &provider.id)
+                    .await
             }
             None => {
                 assert!(provider.index_digest.is_some());
-                native_publisher::NativePublisher {
+                native_oci::NativePublisher {
                     provider_id: format!("{SOURCE_ID}/{}", provider.id),
                 }
             }
@@ -241,13 +236,8 @@ async fn signed_installation_and_automatic_replacement() {
     let signer = KeyPair::generate_ecdsa_p256().unwrap();
     let fixtures = PathBuf::from(std::env::var_os("TRAKKIN_APP_TEST_RELEASE_FIXTURES").unwrap());
     let publish = |provider: &str, version: &str, executable: &str| {
-        native_publisher::NativePublisher::version(
-            &repo,
-            &fixtures.join(executable),
-            provider,
-            version,
-        );
-        native_publisher::oras(
+        native_oci::NativePublisher::version(&repo, &fixtures.join(executable), provider, version);
+        native_oci::oras(
             None,
             &[
                 "resolve",
@@ -272,7 +262,7 @@ async fn signed_installation_and_automatic_replacement() {
         });
         let dir = tempdir().unwrap();
         std::fs::write(dir.path().join("bundle.json"), bundle.to_string()).unwrap();
-        native_publisher::oras(
+        native_oci::oras(
             Some(dir.path()),
             &[
                 "attach",
@@ -284,7 +274,7 @@ async fn signed_installation_and_automatic_replacement() {
             ],
         );
     };
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let database = DatabaseRuntime::start(directory.path()).await.unwrap();
     let registry = PostgresProviderRegistry::new(
         database.pool(),

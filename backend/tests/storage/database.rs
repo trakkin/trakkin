@@ -1,17 +1,9 @@
-#![cfg(feature = "embedded-database")]
-
-#[path = "../support/catalog.rs"]
-mod catalog;
-#[path = "../support/mappings.rs"]
-mod mappings;
-
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
     time::Duration,
 };
 
-use mappings::{add_git_source, mapping_query, mapping_source};
 use tempfile::tempdir;
 use trakkin::{
     adapters::contract::{AdapterImageReference, AdapterKey},
@@ -35,6 +27,12 @@ use trakkin::{
 use trakkin_fixtures::git::{GitServer, claim_id};
 use trakkin_mappings_language::{StatementForm, parse_record};
 use uuid::Uuid;
+
+use crate::support::{
+    catalog,
+    database::prepared_directory,
+    mappings::{self, add_git_source, mapping_query, mapping_source},
+};
 
 const ORIGINAL: &str = "example.identities://title/tt0133093 <=> example.registry://movie/603";
 const CORRECTION: &str = "example.identities://title/tt0133093 <=> example.registry://movie/604";
@@ -171,7 +169,7 @@ async fn images_belong_to_the_user_who_can_open_their_owner() {
 
 #[tokio::test]
 async fn invalid_entries_reject_the_entire_mapping_submission() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let database = mappings::isolated_database(directory.path()).await;
     let store = MappingStore::open(database.pool(), &directory.path().join("mappings"))
         .await
@@ -209,7 +207,7 @@ async fn invalid_entries_reject_the_entire_mapping_submission() {
 
 #[tokio::test]
 async fn source_metadata_edits_preserve_health_and_pending_checks() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let remote_directory = tempdir().unwrap();
     let server = GitServer::open(remote_directory.path()).await;
     let database = mappings::isolated_database(directory.path()).await;
@@ -259,7 +257,7 @@ WHERE id = $1
 
 #[tokio::test]
 async fn mapping_readers_catch_up_other_instances_without_taking_the_writer_lock() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let database = mappings::isolated_database(directory.path()).await;
     let root = directory.path().join("mapping-repositories");
     let writer = MappingStore::open(database.pool(), &root).await.unwrap();
@@ -347,7 +345,7 @@ async fn mapping_readers_catch_up_other_instances_without_taking_the_writer_lock
 
 #[tokio::test]
 async fn mapping_checks_release_on_shutdown_and_recover_after_a_crash() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let remote_directory = tempdir().unwrap();
     let server = GitServer::open(remote_directory.path()).await;
     let database = mappings::isolated_database(directory.path()).await;
@@ -398,7 +396,7 @@ WHERE kind = 'git'
 
 #[tokio::test]
 async fn persistent_mapping_queries_keep_literal_search_and_cursor_scope() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let database = mappings::isolated_database(directory.path()).await;
     let store = MappingStore::open(database.pool(), &directory.path().join("mappings"))
         .await
@@ -695,7 +693,7 @@ async fn mapping_editor_reads_entries_and_positions_from_the_users_catalog() {
 
 #[tokio::test]
 async fn reopening_preserves_committed_mappings_and_search_results() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let database = mappings::isolated_database(directory.path()).await;
     let root = directory.path().join("mappings");
     let store = MappingStore::open(database.pool(), &root).await.unwrap();
@@ -721,7 +719,7 @@ async fn reopening_preserves_committed_mappings_and_search_results() {
 
 #[tokio::test]
 async fn mapping_pages_bound_large_documents_without_skipping_records() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let database = mappings::isolated_database(directory.path()).await;
     let store = MappingStore::open(database.pool(), &directory.path().join("mappings"))
         .await
@@ -769,7 +767,7 @@ async fn mapping_pages_bound_large_documents_without_skipping_records() {
 
 #[tokio::test]
 async fn authored_notes_change_browse_revision_without_invalidating_mapping_meaning() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let database = mappings::isolated_database(directory.path()).await;
     let root = directory.path().join("mappings");
     let store = MappingStore::open(database.pool(), &root).await.unwrap();
@@ -805,7 +803,7 @@ async fn authored_notes_change_browse_revision_without_invalidating_mapping_mean
 
 #[tokio::test]
 async fn reviewed_corpus_import_retains_last_good_commit_and_local_exclusions() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let remote = tempdir().unwrap();
     let server = GitServer::open(remote.path()).await;
     let revision = server.commit(ORIGINAL).await;
@@ -894,7 +892,7 @@ async fn reviewed_corpus_import_retains_last_good_commit_and_local_exclusions() 
 
 #[tokio::test]
 async fn lost_cache_can_fast_forward_but_rewritten_history_requires_an_explicit_reset() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let remote = tempdir().unwrap();
     let server = GitServer::open(remote.path()).await;
     let original = server.commit(ORIGINAL).await;
@@ -992,7 +990,7 @@ async fn lost_cache_can_fast_forward_but_rewritten_history_requires_an_explicit_
 
 #[tokio::test]
 async fn approved_denials_use_source_precedence_in_both_directions() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let remote = tempdir().unwrap();
     let server = GitServer::open(remote.path()).await;
     server.commit("a://1 <=> b://1").await;
@@ -1058,7 +1056,7 @@ async fn approved_denials_use_source_precedence_in_both_directions() {
 
 #[tokio::test]
 async fn imports_after_a_restart_match_a_fresh_catalog_with_local_overrides() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let remote = tempdir().unwrap();
     let server = GitServer::open(remote.path()).await;
     server
@@ -1141,7 +1139,7 @@ async fn imports_after_a_restart_match_a_fresh_catalog_with_local_overrides() {
     assert_eq!(installed.revision, Some(updated));
     assert_eq!(installed.cached_records, 3);
 
-    let clean = tempdir().unwrap();
+    let clean = prepared_directory().await;
     let cold = mappings::isolated_database(clean.path()).await;
     let rebuilt = Arc::new(
         MappingStore::open(cold.pool(), &clean.path().join("mappings"))
@@ -1178,7 +1176,7 @@ async fn imports_after_a_restart_match_a_fresh_catalog_with_local_overrides() {
 
 #[tokio::test]
 async fn local_exports_hold_authored_mappings_but_not_exclusions() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let remote = tempdir().unwrap();
     let server = GitServer::open(remote.path()).await;
     server.commit("a://1 <=> b://1").await;
@@ -1230,7 +1228,7 @@ async fn local_exports_hold_authored_mappings_but_not_exclusions() {
 
 #[tokio::test]
 async fn bundled_collections_follow_v1_and_can_move_to_other_repositories() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let database = trakkin::storage::database::DatabaseRuntime::start(directory.path())
         .await
         .unwrap();
@@ -1295,7 +1293,7 @@ async fn bundled_collections_follow_v1_and_can_move_to_other_repositories() {
 
 #[tokio::test]
 async fn moving_a_source_to_another_repository_replaces_its_mappings() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let (first_remote, second_remote) = (tempdir().unwrap(), tempdir().unwrap());
     let first = GitServer::open(first_remote.path()).await;
     let second = GitServer::open(second_remote.path()).await;
@@ -1351,7 +1349,7 @@ async fn moving_a_source_to_another_repository_replaces_its_mappings() {
 
 #[tokio::test]
 async fn moving_a_mapping_between_shards_preserves_its_meaning() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let remote = tempdir().unwrap();
     let server = GitServer::open(remote.path()).await;
     let manifest = "version = 1\ninstance = \"fixture\"\nlicenses = [\"CC0-1.0\"]\n[namespaces]\na = {}\nb = {}\n";
@@ -1401,7 +1399,7 @@ async fn moving_a_mapping_between_shards_preserves_its_meaning() {
 
 #[tokio::test]
 async fn a_new_evaluator_rebuilds_stored_mappings_when_the_catalog_opens() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let database = mappings::isolated_database(directory.path()).await;
     let pool = database.pool();
     let root = directory.path().join("mappings");
@@ -1436,7 +1434,7 @@ DELETE FROM mapping_endpoints;
 
 #[tokio::test]
 async fn invalid_stored_records_quarantine_only_their_component_even_after_a_cache_hit() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let database = mappings::isolated_database(directory.path()).await;
     let store = MappingStore::open(database.pool(), &directory.path().join("mappings"))
         .await

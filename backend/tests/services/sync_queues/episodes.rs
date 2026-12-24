@@ -4,7 +4,8 @@ use trakkin::{
     storage::mappings::MappingUpdates,
 };
 
-use super::{mappings::add_git_source, *};
+use super::*;
+use crate::support::{database::prepared_directory, mappings::add_git_source};
 
 const RULES: &str = "
 a://show :: episode(order=aired, episode=1..12) <=> b://show :: episode(order=aired, episode=1..12)
@@ -144,9 +145,9 @@ impl Gateway for Episodes {
 
 #[tokio::test]
 async fn partial_episode_creates_survive_restart_without_bypassing_an_id_denial() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = prepared_directory().await;
     let db = mappings::isolated_database(dir.path()).await;
-    support::seed(&db.pool()).await;
+    catalog::seed(&db.pool()).await;
     let remote = tempfile::tempdir().unwrap();
     let git = GitServer::open(remote.path()).await;
     git.commit(RULES).await;

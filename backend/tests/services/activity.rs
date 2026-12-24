@@ -1,8 +1,3 @@
-#![cfg(feature = "embedded-database")]
-
-#[path = "../support/catalog.rs"]
-mod support;
-
 use std::collections::BTreeSet;
 
 use trakkin::{
@@ -24,9 +19,11 @@ use trakkin::{
 };
 use uuid::Uuid;
 
+use crate::support::{catalog, database::prepared_directory};
+
 #[tokio::test]
 async fn timeline_resolves_the_show_poster_and_returns_scoped_event_and_change_evidence() {
-    let (_directory, database) = support::seeded_database().await;
+    let (_directory, database) = catalog::seeded_database().await;
     let pool = database.pool();
     let catalog = CatalogStore::new(pool.clone());
     let activity = ActivityStore::new(pool.clone());
@@ -35,7 +32,7 @@ async fn timeline_resolves_the_show_poster_and_returns_scoped_event_and_change_e
         .execute(&pool)
         .await
         .unwrap();
-    let target = catalog.target(support::SOURCE).await.unwrap();
+    let target = catalog.target(catalog::SOURCE).await.unwrap();
     let show = Item {
         key: "show".into(),
         capability_profile: "show".into(),
@@ -100,7 +97,7 @@ async fn timeline_resolves_the_show_poster_and_returns_scoped_event_and_change_e
     let event = page.events.first().unwrap();
     assert_eq!(event.source_name.as_deref(), Some("Source"));
     assert_eq!(event.title, "First light");
-    assert_eq!(event.provider_id.as_deref(), Some(support::PROVIDER));
+    assert_eq!(event.provider_id.as_deref(), Some(catalog::PROVIDER));
     assert!(event.provider_icon);
     assert_eq!(event.artwork_item_key.as_deref(), Some("show"));
     assert_eq!(event.artwork, show.artwork);
@@ -204,10 +201,10 @@ async fn timeline_resolves_the_show_poster_and_returns_scoped_event_and_change_e
 
 #[tokio::test]
 async fn progress_changes_retain_the_units_of_each_observation() {
-    let (_directory, database) = support::seeded_database().await;
+    let (_directory, database) = catalog::seeded_database().await;
     let catalog = CatalogStore::new(database.pool());
     let activity = ActivityStore::new(database.pool());
-    let target = catalog.target(support::SOURCE).await.unwrap();
+    let target = catalog.target(catalog::SOURCE).await.unwrap();
     let observation = |scale: u32, ticks| Item {
         key: "one".into(),
         title: "First light".into(),
@@ -251,7 +248,7 @@ async fn progress_changes_retain_the_units_of_each_observation() {
 
 #[tokio::test]
 async fn timeline_limits_the_date_range_before_paging() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = prepared_directory().await;
     let database = DatabaseRuntime::start(directory.path()).await.unwrap();
     let pool = database.pool();
     sqlx::query(

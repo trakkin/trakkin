@@ -240,7 +240,7 @@ mod tests {
     async fn rotation_recovers_after_commit_without_reencrypting_and_can_rotate_again() {
         use std::os::unix::fs::PermissionsExt;
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::testing::prepared_directory().await;
         let database = crate::storage::database::DatabaseRuntime::start(directory.path())
             .await
             .unwrap();
@@ -369,7 +369,7 @@ mod tests {
 
     #[tokio::test]
     async fn failed_decryption_rolls_back_every_credential_and_preserves_recovery_key() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::testing::prepared_directory().await;
         let database = crate::storage::database::DatabaseRuntime::start(directory.path())
             .await
             .unwrap();

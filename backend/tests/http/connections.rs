@@ -1,11 +1,3 @@
-#![cfg(feature = "embedded-database")]
-
-#[path = "../support/catalog.rs"]
-mod native_support;
-#[path = "../support/http.rs"]
-pub mod support;
-
-use tempfile::tempdir;
 use trakkin::{
     adapters::{provider::AdapterProcess, sessions::ProcessSessionRegistry},
     models::{auth::OWNER_ID, value::ScalarValue},
@@ -16,7 +8,11 @@ use trakkin::{
     },
 };
 
-use support::{CONNECTION_ID, static_provider_registry, timestamp};
+use crate::support::{
+    catalog,
+    database::prepared_directory,
+    http::{CONNECTION_ID, static_provider_registry, timestamp},
+};
 
 #[tokio::test]
 async fn invalid_configuration_changes_preserve_ready_connections() {
@@ -25,7 +21,7 @@ async fn invalid_configuration_changes_preserve_ready_connections() {
         error::ApplicationErrorCode,
         services::connections::*,
     };
-    let (_directory, database) = native_support::seeded_database().await;
+    let (_directory, database) = catalog::seeded_database().await;
     let repository =
         PostgresConnectionRepository::new(database.pool(), ConnectionMasterKey::new([7; 32]));
     let service = ConnectionService::new(
@@ -109,7 +105,7 @@ async fn authentication_tracks_lifecycle_without_persisting_its_prompt() {
         AccountSnapshot, AuthenticationProgress, AuthenticationPrompt, AuthenticationState, Key,
     };
 
-    let (_directory, database) = native_support::seeded_database().await;
+    let (_directory, database) = catalog::seeded_database().await;
     let repository =
         PostgresConnectionRepository::new(database.pool(), ConnectionMasterKey::new([7; 32]));
     let artifact = sqlx::query_scalar("SELECT artifact_id FROM providers")
@@ -215,7 +211,7 @@ async fn discovery_preserves_source_choices_and_leaves_new_sources_unselected() 
         AccountSnapshot, DiscoverSourcesResult, Key, OpenConnectionResult, SourceAvailability,
         SourceSnapshot, Term,
     };
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let database = DatabaseRuntime::start(directory.path()).await.unwrap();
     let repository =
         PostgresConnectionRepository::new(database.pool(), ConnectionMasterKey::new([7; 32]));

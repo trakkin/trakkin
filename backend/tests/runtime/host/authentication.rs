@@ -8,7 +8,6 @@ use openidconnect::{
 };
 use reqwest::{Client, Response};
 use serde_json::{Value, json};
-use tempfile::tempdir;
 use url::Url;
 use uuid::Uuid;
 use wiremock::{
@@ -20,10 +19,11 @@ use super::{
     available_address, cookie, host_command, isolated, json_response, request, setup_host,
     status_code, stop_host, unconfigured_host, wait_until_listening,
 };
+use crate::support::database::prepared_directory;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_setup_code_is_console_only_and_exactly_one_administrator_can_claim_it() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let address = available_address();
     let (host, old) = unconfigured_host(directory.path(), &address).await;
     stop_host(host).await;
@@ -165,7 +165,7 @@ async fn assert_shared(client: &Client, api: &str) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn guided_shared_access_requires_the_console_code_and_survives_restart() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let address = available_address();
     let client = Client::new();
     let api = format!("http://{address}/api/v1");
@@ -214,7 +214,7 @@ async fn guided_shared_access_requires_the_console_code_and_survives_restart() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_environment_override_bypasses_login_without_replacing_existing_credentials() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let address = available_address();
     let client = Client::new();
     let api = format!("http://{address}/api/v1");
@@ -256,7 +256,7 @@ async fn the_environment_override_bypasses_login_without_replacing_existing_cred
 
 #[tokio::test(flavor = "multi_thread")]
 async fn sessions_isolate_accounts_and_cannot_override_ownership() {
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     isolated::start(directory.path())
         .await
         .unwrap()
@@ -652,7 +652,7 @@ async fn oidc_flow(guided: bool) {
         )
         .mount(&server)
         .await;
-    let directory = tempdir().unwrap();
+    let directory = prepared_directory().await;
     let address = available_address();
     let mut prefix = if guided { "" } else { "/team/media" };
     let (mut child, code) = if guided {
