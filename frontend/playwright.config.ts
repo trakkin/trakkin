@@ -11,7 +11,6 @@ export default defineConfig({
   globalTimeout: 1_800_000,
   use: {
     baseURL: "http://127.0.0.1:4173",
-    trace: "retain-on-failure",
   },
   webServer: {
     command: "pnpm start --host 127.0.0.1 --port 4173 --strictPort",
