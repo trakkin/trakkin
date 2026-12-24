@@ -6,9 +6,9 @@ use std::{
 use std::{path::Path, time::Duration};
 
 #[cfg(feature = "embedded-database")]
-use postgresql_archive::configuration::theseus;
+use postgresql_archive::{VersionReq, configuration::theseus};
 #[cfg(feature = "embedded-database")]
-use postgresql_embedded::{PostgreSQL, SettingsBuilder};
+use postgresql_embedded::{PostgreSQL, Settings};
 use sqlx::{PgPool, migrate::Migrator, postgres::PgPoolOptions};
 use thiserror::Error;
 
@@ -116,25 +116,29 @@ impl DatabaseRuntime {
                 "database startup failed"
             );
         })?;
-        let builder = SettingsBuilder::new()
-            .releases_url(theseus::URL)
-            .installation_dir(runtime_directory)
-            .trust_installation_dir(true)
-            .data_dir(data_directory)
-            .password_file(pgpass_file)
-            .host("127.0.0.1")
-            .port(0)
-            .username(DATABASE_USER)
-            .password(password)
-            .temporary(false)
-            .config("fsync", "on")
-            .config("listen_addresses", "127.0.0.1")
-            .timeout(Some(Duration::from_secs(30)));
-
-        #[cfg(unix)]
-        let builder = builder.config("unix_socket_directories", "");
-
-        let mut postgresql = PostgreSQL::new(builder.build());
+        let mut postgresql = PostgreSQL::new(Settings {
+            releases_url: theseus::URL.into(),
+            version: VersionReq::STAR,
+            installation_dir: runtime_directory,
+            trust_installation_dir: true,
+            data_dir: data_directory,
+            password_file: pgpass_file,
+            host: "127.0.0.1".into(),
+            port: 0,
+            username: DATABASE_USER.into(),
+            password,
+            temporary: false,
+            timeout: Some(Duration::from_secs(30)),
+            configuration: [
+                ("fsync", "on"),
+                ("listen_addresses", "127.0.0.1"),
+                #[cfg(unix)]
+                ("unix_socket_directories", ""),
+            ]
+            .map(|(name, value)| (name.into(), value.into()))
+            .into(),
+            socket_dir: None,
+        });
         postgresql.setup().await.inspect_err(|_| {
             tracing::error!(
                 database.mode = "embedded",
