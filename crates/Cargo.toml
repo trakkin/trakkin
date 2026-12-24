@@ -47,5 +47,5 @@ utoipa = "6.0.0"
 [profile.dev]
 debug = "line-tables-only"
 
-[profile.test]
-debug = "line-tables-only"
+[profile.dev.package."*"]
+debug = false

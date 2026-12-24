@@ -129,6 +129,21 @@ embedded-database = ["dep:flate2", "dep:postgresql_archive", "dep:postgresql_emb
 [profile.dev]
 debug = "line-tables-only"
 
+[profile.dev.package."*"]
+debug = false
+
+[profile.dev.package.age]
+opt-level = 3
+
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
+[profile.dev.package.chacha20]
+opt-level = 3
+
 [profile.dev.package.crc32fast]
 opt-level = 3
 
@@ -138,11 +153,11 @@ opt-level = 3
 [profile.dev.package.miniz_oxide]
 opt-level = 3
 
-[profile.dev.package.tar]
+[profile.dev.package.poly1305]
 opt-level = 3
 
-[profile.test]
-debug = "line-tables-only"
+[profile.dev.package.sha2]
+opt-level = 3
 
-[profile.test.package.sha2]
+[profile.dev.package.tar]
 opt-level = 3
