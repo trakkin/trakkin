@@ -1,5 +1,8 @@
 <script lang="ts">
-import { GitCompare, Link2, RefreshCw, ScanLine } from "@lucide/svelte";
+import GitCompare from "@lucide/svelte/icons/git-compare";
+import Link2 from "@lucide/svelte/icons/link-2";
+import RefreshCw from "@lucide/svelte/icons/refresh-cw";
+import ScanLine from "@lucide/svelte/icons/scan-line";
 import { Chip, SectionHeading } from "@trakkin/svelte";
 import type { Activity, ActivityEvidence } from "#/lib/api/generated/client.ts";
 import MappingReferences from "#/lib/components/mappings/MappingReferences.svelte";

@@ -1,6 +1,6 @@
 <script lang="ts">
 import { resolve } from "$app/paths";
-import { Upload } from "@lucide/svelte";
+import Upload from "@lucide/svelte/icons/upload";
 import { MappingEditor, type MappingDraft } from "@trakkin/mapping-editor";
 import { Button } from "@trakkin/svelte";
 import { untrack } from "svelte";

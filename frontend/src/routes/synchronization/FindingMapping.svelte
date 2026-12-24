@@ -1,5 +1,5 @@
 <script lang="ts">
-import { Search } from "@lucide/svelte";
+import Search from "@lucide/svelte/icons/search";
 import { Button, Notice, Select, TextInput } from "@trakkin/svelte";
 import { onDestroy, untrack } from "svelte";
 import { itemReferences } from "#/lib/api/catalog.ts";

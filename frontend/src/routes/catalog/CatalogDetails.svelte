@@ -1,5 +1,7 @@
 <script lang="ts">
-import { FolderOpen, ScanLine, X } from "@lucide/svelte";
+import FolderOpen from "@lucide/svelte/icons/folder-open";
+import ScanLine from "@lucide/svelte/icons/scan-line";
+import X from "@lucide/svelte/icons/x";
 import { Button, IconButton, LoadingState, MediaArtwork, Notice, Tabs, type ArtworkImage } from "@trakkin/svelte";
 import { SvelteSet } from "svelte/reactivity";
 import { type CatalogEntry, getCatalogItem } from "#/lib/api/catalog.ts";

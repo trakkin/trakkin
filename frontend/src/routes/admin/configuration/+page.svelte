@@ -1,5 +1,7 @@
 <script lang="ts">
-import { Database, Download, Network } from "@lucide/svelte";
+import Database from "@lucide/svelte/icons/database";
+import Download from "@lucide/svelte/icons/download";
+import Network from "@lucide/svelte/icons/network";
 import { LoadingState, TextInput, UnavailableState } from "@trakkin/svelte";
 import { onMount, tick } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";

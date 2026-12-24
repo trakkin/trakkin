@@ -1,18 +1,16 @@
 <script lang="ts">
 import { goto } from "$app/navigation";
 import { resolve } from "$app/paths";
-import {
-  ArrowRight,
-  Database,
-  Download,
-  Ellipsis,
-  GitBranch,
-  GitFork,
-  GripVertical,
-  Pencil,
-  RefreshCw,
-  Trash,
-} from "@lucide/svelte";
+import ArrowRight from "@lucide/svelte/icons/arrow-right";
+import Database from "@lucide/svelte/icons/database";
+import Download from "@lucide/svelte/icons/download";
+import Ellipsis from "@lucide/svelte/icons/ellipsis";
+import GitBranch from "@lucide/svelte/icons/git-branch";
+import GitFork from "@lucide/svelte/icons/git-fork";
+import GripVertical from "@lucide/svelte/icons/grip-vertical";
+import Pencil from "@lucide/svelte/icons/pencil";
+import RefreshCw from "@lucide/svelte/icons/refresh-cw";
+import Trash from "@lucide/svelte/icons/trash";
 import { DropdownMenu, IconButton, MetadataGrid, Notice, Switch } from "@trakkin/svelte";
 import { dragHandle } from "svelte-dnd-action";
 import { fromAction } from "svelte/attachments";

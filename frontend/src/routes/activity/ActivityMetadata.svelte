@@ -1,5 +1,5 @@
 <script lang="ts">
-import { CodeXml } from "@lucide/svelte";
+import CodeXml from "@lucide/svelte/icons/code-xml";
 import { CopyButton, Disclosure } from "@trakkin/svelte";
 import type { Activity, ActivityEvidence } from "#/lib/api/generated/client.ts";
 

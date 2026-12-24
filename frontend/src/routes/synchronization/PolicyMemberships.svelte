@@ -1,5 +1,7 @@
 <script lang="ts">
-import { ArrowRight, ListPlus, X } from "@lucide/svelte";
+import ArrowRight from "@lucide/svelte/icons/arrow-right";
+import ListPlus from "@lucide/svelte/icons/list-plus";
+import X from "@lucide/svelte/icons/x";
 import { Button, Checkbox, IconButton, Panel, Select } from "@trakkin/svelte";
 import type { MembershipRoute } from "#/lib/api/generated/client.ts";
 import type { SourceDirectory } from "#/lib/api/source-directory.ts";

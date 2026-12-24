@@ -1,5 +1,6 @@
 <script lang="ts">
-import { ArrowDown, ArrowUp } from "@lucide/svelte";
+import ArrowDown from "@lucide/svelte/icons/arrow-down";
+import ArrowUp from "@lucide/svelte/icons/arrow-up";
 import { Button, Dialog, IconButton, LoadingState, Notice, Switch } from "@trakkin/svelte";
 import { onDestroy, onMount } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";

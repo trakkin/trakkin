@@ -1,5 +1,5 @@
 <script lang="ts">
-import { ChevronRight } from "@lucide/svelte";
+import ChevronRight from "@lucide/svelte/icons/chevron-right";
 import { Chip, MediaArtwork } from "@trakkin/svelte";
 import type { Activity } from "#/lib/api/generated/client.ts";
 import { activityIconStyle, activityKindLabel, activityStyle } from "#/lib/presentation/activity.ts";

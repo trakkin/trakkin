@@ -1,5 +1,6 @@
 <script lang="ts">
-import { ChevronDown, ScanLine } from "@lucide/svelte";
+import ChevronDown from "@lucide/svelte/icons/chevron-down";
+import ScanLine from "@lucide/svelte/icons/scan-line";
 import { Button } from "@trakkin/svelte";
 import { Popover } from "bits-ui";
 import type { Scan } from "#/lib/api/generated/client.ts";

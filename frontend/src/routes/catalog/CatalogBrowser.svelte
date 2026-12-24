@@ -2,7 +2,12 @@
 import { goto } from "$app/navigation";
 import { resolve } from "$app/paths";
 import { page } from "$app/state";
-import { ArrowRight, Database, Layers, LayoutGrid, List, ScanLine } from "@lucide/svelte";
+import ArrowRight from "@lucide/svelte/icons/arrow-right";
+import Database from "@lucide/svelte/icons/database";
+import Layers from "@lucide/svelte/icons/layers";
+import LayoutGrid from "@lucide/svelte/icons/layout-grid";
+import List from "@lucide/svelte/icons/list";
+import ScanLine from "@lucide/svelte/icons/scan-line";
 import {
   Button,
   Chip,

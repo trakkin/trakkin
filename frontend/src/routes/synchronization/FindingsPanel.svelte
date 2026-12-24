@@ -1,5 +1,7 @@
 <script lang="ts">
-import { ArrowUpRight, ChevronDown, ListChecks } from "@lucide/svelte";
+import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
+import ChevronDown from "@lucide/svelte/icons/chevron-down";
+import ListChecks from "@lucide/svelte/icons/list-checks";
 import { Button, Chip, EmptyState } from "@trakkin/svelte";
 import { findings, type Finding, type Policy } from "#/lib/api/generated/client.ts";
 import { PagedResults } from "#/lib/api/paged-results.svelte.ts";

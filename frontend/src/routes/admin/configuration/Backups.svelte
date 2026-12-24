@@ -1,5 +1,6 @@
 <script lang="ts">
-import { Archive, RefreshCw } from "@lucide/svelte";
+import Archive from "@lucide/svelte/icons/archive";
+import RefreshCw from "@lucide/svelte/icons/refresh-cw";
 import { Button, Chip, IconButton, Notice, Table } from "@trakkin/svelte";
 import { onMount } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";

@@ -1,5 +1,6 @@
 <script lang="ts">
-import { Plus, Save } from "@lucide/svelte";
+import Plus from "@lucide/svelte/icons/plus";
+import Save from "@lucide/svelte/icons/save";
 import { Button, Dialog, Disclosure, Field, Notice, Switch, TextInput } from "@trakkin/svelte";
 import { tick, untrack } from "svelte";
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";

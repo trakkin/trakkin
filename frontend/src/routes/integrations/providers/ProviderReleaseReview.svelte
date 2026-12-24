@@ -1,5 +1,8 @@
 <script lang="ts">
-import { ExternalLink, Plug, ShieldAlert, ShieldCheck } from "@lucide/svelte";
+import ExternalLink from "@lucide/svelte/icons/external-link";
+import Plug from "@lucide/svelte/icons/plug";
+import ShieldAlert from "@lucide/svelte/icons/shield-alert";
+import ShieldCheck from "@lucide/svelte/icons/shield-check";
 import { Chip, Disclosure, MediaArtwork, MetadataGrid, Notice } from "@trakkin/svelte";
 import type {
   ProviderReleaseInspectionResponse as ProviderReleaseInspection,

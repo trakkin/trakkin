@@ -1,5 +1,10 @@
 <script lang="ts">
-import { ArrowUpRight, Bell, Check, Package, TriangleAlert, X } from "@lucide/svelte";
+import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
+import Bell from "@lucide/svelte/icons/bell";
+import Check from "@lucide/svelte/icons/check";
+import Package from "@lucide/svelte/icons/package";
+import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
+import X from "@lucide/svelte/icons/x";
 import { Button, EmptyState, IconButton, Notice } from "@trakkin/svelte";
 import { Popover } from "bits-ui";
 import { tick } from "svelte";

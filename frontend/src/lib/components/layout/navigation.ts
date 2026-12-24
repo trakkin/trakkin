@@ -1,17 +1,15 @@
 import { resolve } from "$app/paths";
-import {
-  Activity,
-  Cable,
-  ClipboardList,
-  Gauge,
-  Library,
-  RefreshCw,
-  ScrollText,
-  SlidersHorizontal,
-  Settings,
-  Users,
-  Waypoints,
-} from "@lucide/svelte";
+import Activity from "@lucide/svelte/icons/activity";
+import Cable from "@lucide/svelte/icons/cable";
+import ClipboardList from "@lucide/svelte/icons/clipboard-list";
+import Gauge from "@lucide/svelte/icons/gauge";
+import Library from "@lucide/svelte/icons/library";
+import RefreshCw from "@lucide/svelte/icons/refresh-cw";
+import ScrollText from "@lucide/svelte/icons/scroll-text";
+import Settings from "@lucide/svelte/icons/settings";
+import SlidersHorizontal from "@lucide/svelte/icons/sliders-horizontal";
+import Users from "@lucide/svelte/icons/users";
+import Waypoints from "@lucide/svelte/icons/waypoints";
 import type { NavigationItem } from "@trakkin/svelte";
 import type { Session } from "#/lib/api/generated/client.ts";
 

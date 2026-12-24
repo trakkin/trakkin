@@ -1,7 +1,7 @@
 <script lang="ts">
 import { goto } from "$app/navigation";
 import { page } from "$app/state";
-import { Search } from "@lucide/svelte";
+import Search from "@lucide/svelte/icons/search";
 import icon from "@trakkin/brand/main/icon.svg";
 import { IconButton, WorkspaceShell } from "@trakkin/svelte";
 import type { Snippet } from "svelte";

@@ -1,5 +1,8 @@
 <script lang="ts">
-import { ArrowRight, ArrowUpRight, Check, Library } from "@lucide/svelte";
+import ArrowRight from "@lucide/svelte/icons/arrow-right";
+import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
+import Check from "@lucide/svelte/icons/check";
+import Library from "@lucide/svelte/icons/library";
 import { Button, Chip, type ChipTone } from "@trakkin/svelte";
 import { catalogHref } from "#/lib/api/catalog.ts";
 import type { AttemptAction, ReviewDecision, WriteDetail, WriteStatus } from "#/lib/api/generated/client.ts";

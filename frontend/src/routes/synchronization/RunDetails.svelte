@@ -1,5 +1,7 @@
 <script lang="ts">
-import { CheckCheck, GitCompare, ListFilter } from "@lucide/svelte";
+import CheckCheck from "@lucide/svelte/icons/check-check";
+import GitCompare from "@lucide/svelte/icons/git-compare";
+import ListFilter from "@lucide/svelte/icons/list-filter";
 import { Button, Chip, Dialog, Disclosure, EmptyState, LoadingState, Notice, Tabs } from "@trakkin/svelte";
 import { onDestroy } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";

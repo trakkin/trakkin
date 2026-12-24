@@ -1,5 +1,8 @@
 <script lang="ts">
-import { Download, Pin, Plug, Trash } from "@lucide/svelte";
+import Download from "@lucide/svelte/icons/download";
+import Pin from "@lucide/svelte/icons/pin";
+import Plug from "@lucide/svelte/icons/plug";
+import Trash from "@lucide/svelte/icons/trash";
 import { IconButton, Switch } from "@trakkin/svelte";
 import type { ProviderResponse } from "#/lib/api/generated/client.ts";
 import { providerName } from "#/lib/presentation/providers.ts";

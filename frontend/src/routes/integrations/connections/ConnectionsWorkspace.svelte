@@ -1,7 +1,8 @@
 <script lang="ts">
 import { goto } from "$app/navigation";
 import { page } from "$app/state";
-import { Plus, Server } from "@lucide/svelte";
+import Plus from "@lucide/svelte/icons/plus";
+import Server from "@lucide/svelte/icons/server";
 import { Button, EmptyState, LoadingState, NoResults, SearchToolbar, Select, UnavailableState } from "@trakkin/svelte";
 import { onDestroy, onMount, tick } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";

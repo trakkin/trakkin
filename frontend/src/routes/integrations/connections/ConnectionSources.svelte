@@ -1,5 +1,7 @@
 <script lang="ts">
-import { Library, RefreshCw, Save } from "@lucide/svelte";
+import Library from "@lucide/svelte/icons/library";
+import RefreshCw from "@lucide/svelte/icons/refresh-cw";
+import Save from "@lucide/svelte/icons/save";
 import { AlertDialog, Button, Checkbox, EmptyState, LoadingState, Notice } from "@trakkin/svelte";
 import { onDestroy } from "svelte";
 import { waitForScan, requireCompletedScan } from "#/lib/api/catalog.ts";

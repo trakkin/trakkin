@@ -1,5 +1,9 @@
 <script lang="ts">
-import { ChevronRight, File, Folder, FolderOpen, Server } from "@lucide/svelte";
+import ChevronRight from "@lucide/svelte/icons/chevron-right";
+import File from "@lucide/svelte/icons/file";
+import Folder from "@lucide/svelte/icons/folder";
+import FolderOpen from "@lucide/svelte/icons/folder-open";
+import Server from "@lucide/svelte/icons/server";
 import { IconButton, MediaArtwork } from "@trakkin/svelte";
 import type { CatalogEntry } from "#/lib/api/catalog.ts";
 import { artworkImages } from "#/lib/presentation/artwork.ts";

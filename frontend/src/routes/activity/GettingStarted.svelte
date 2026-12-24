@@ -1,6 +1,11 @@
 <script lang="ts">
 import { resolve } from "$app/paths";
-import { ArrowRight, Cable, Check, Library, Package, ShieldCheck } from "@lucide/svelte";
+import ArrowRight from "@lucide/svelte/icons/arrow-right";
+import Cable from "@lucide/svelte/icons/cable";
+import Check from "@lucide/svelte/icons/check";
+import Library from "@lucide/svelte/icons/library";
+import Package from "@lucide/svelte/icons/package";
+import ShieldCheck from "@lucide/svelte/icons/shield-check";
 import { Button, Tabs } from "@trakkin/svelte";
 import { preference } from "@trakkin/svelte/preferences";
 import { onMount, type Snippet } from "svelte";

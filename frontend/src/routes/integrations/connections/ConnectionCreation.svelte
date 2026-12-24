@@ -1,6 +1,9 @@
 <script lang="ts">
 import { resolve } from "$app/paths";
-import { PackageOpen, Plus, X, ArrowRight } from "@lucide/svelte";
+import ArrowRight from "@lucide/svelte/icons/arrow-right";
+import PackageOpen from "@lucide/svelte/icons/package-open";
+import Plus from "@lucide/svelte/icons/plus";
+import X from "@lucide/svelte/icons/x";
 import { Button, EmptyState, Field, IconButton, LoadingState, Notice, Select, TextInput } from "@trakkin/svelte";
 import { onDestroy, tick, untrack } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";

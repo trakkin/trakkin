@@ -1,5 +1,8 @@
 <script lang="ts">
-import { BookOpen, CircleCheck, Hash, Tags } from "@lucide/svelte";
+import BookOpen from "@lucide/svelte/icons/book-open";
+import CircleCheck from "@lucide/svelte/icons/circle-check";
+import Hash from "@lucide/svelte/icons/hash";
+import Tags from "@lucide/svelte/icons/tags";
 import { FilterSearch, type FilterEditor } from "@trakkin/svelte";
 import { getAbortSignal } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";

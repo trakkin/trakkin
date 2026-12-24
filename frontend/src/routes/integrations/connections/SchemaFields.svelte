@@ -1,5 +1,5 @@
 <script lang="ts">
-import { KeyRound } from "@lucide/svelte";
+import KeyRound from "@lucide/svelte/icons/key-round";
 import { Select, TextInput } from "@trakkin/svelte";
 import type { AdapterField } from "#/lib/api/connections.ts";
 import { type FieldDrafts, fieldItems, fieldValue } from "#/routes/integrations/connections/fields.ts";

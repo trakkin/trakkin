@@ -2,7 +2,9 @@
 import { goto } from "$app/navigation";
 import { resolve } from "$app/paths";
 import { page as routePage } from "$app/state";
-import { ArrowRight, Plus, Waypoints } from "@lucide/svelte";
+import ArrowRight from "@lucide/svelte/icons/arrow-right";
+import Plus from "@lucide/svelte/icons/plus";
+import Waypoints from "@lucide/svelte/icons/waypoints";
 import type { MappingDraft } from "@trakkin/mapping-editor";
 import {
   AlertDialog,

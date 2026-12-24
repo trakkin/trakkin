@@ -1,5 +1,7 @@
 <script lang="ts">
-import { GitFork, ListOrdered, Plus } from "@lucide/svelte";
+import GitFork from "@lucide/svelte/icons/git-fork";
+import ListOrdered from "@lucide/svelte/icons/list-ordered";
+import Plus from "@lucide/svelte/icons/plus";
 import {
   AlertDialog,
   Button,

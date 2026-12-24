@@ -1,6 +1,8 @@
 <script lang="ts">
 import { page } from "$app/state";
-import { ArrowDownToLine, Download, ScrollText } from "@lucide/svelte";
+import ArrowDownToLine from "@lucide/svelte/icons/arrow-down-to-line";
+import Download from "@lucide/svelte/icons/download";
+import ScrollText from "@lucide/svelte/icons/scroll-text";
 import {
   Button,
   Chip,

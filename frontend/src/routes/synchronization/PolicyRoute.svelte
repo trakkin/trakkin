@@ -1,6 +1,9 @@
 <script lang="ts">
 import { resolve } from "$app/paths";
-import { ArrowDownLeft, ArrowUpRight, GripVertical, Library } from "@lucide/svelte";
+import ArrowDownLeft from "@lucide/svelte/icons/arrow-down-left";
+import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
+import GripVertical from "@lucide/svelte/icons/grip-vertical";
+import Library from "@lucide/svelte/icons/library";
 import { Button, Checkbox, EmptyState, Panel } from "@trakkin/svelte";
 import { tick } from "svelte";
 import {

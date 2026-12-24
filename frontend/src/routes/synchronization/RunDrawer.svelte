@@ -1,5 +1,5 @@
 <script lang="ts">
-import { CalendarClock } from "@lucide/svelte";
+import CalendarClock from "@lucide/svelte/icons/calendar-clock";
 import { Chip, Dialog, LoadingState } from "@trakkin/svelte";
 import type { Policy, RunDetail } from "#/lib/api/generated/client.ts";
 import type { SourceDirectory } from "#/lib/api/source-directory.ts";

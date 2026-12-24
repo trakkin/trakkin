@@ -1,5 +1,6 @@
 <script lang="ts">
-import { RefreshCw, ShieldCheck } from "@lucide/svelte";
+import RefreshCw from "@lucide/svelte/icons/refresh-cw";
+import ShieldCheck from "@lucide/svelte/icons/shield-check";
 import { Button, MetadataGrid, Notice, SectionHeading } from "@trakkin/svelte";
 import type { ProviderSourceChecks, ProviderSourceResponse } from "#/lib/api/generated/client.ts";
 import { formatTimestamp } from "#/lib/presentation/format.ts";

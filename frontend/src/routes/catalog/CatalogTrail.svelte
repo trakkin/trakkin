@@ -1,5 +1,7 @@
 <script lang="ts">
-import { ArrowLeft, ChevronRight, Ellipsis } from "@lucide/svelte";
+import ArrowLeft from "@lucide/svelte/icons/arrow-left";
+import ChevronRight from "@lucide/svelte/icons/chevron-right";
+import Ellipsis from "@lucide/svelte/icons/ellipsis";
 import { DropdownMenu, IconButton } from "@trakkin/svelte";
 
 type Crumb = { label: string; name: string; select: () => void };

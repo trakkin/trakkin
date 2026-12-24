@@ -1,5 +1,5 @@
 <script lang="ts">
-import { RotateCcw } from "@lucide/svelte";
+import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
 import { IconButton, Notice, Switch, TextInput } from "@trakkin/svelte";
 import type { Snippet } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";

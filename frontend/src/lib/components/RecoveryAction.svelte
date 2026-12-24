@@ -1,7 +1,7 @@
 <script lang="ts">
 import { goto } from "$app/navigation";
 import { resolve } from "$app/paths";
-import { History } from "@lucide/svelte";
+import History from "@lucide/svelte/icons/history";
 import { Button, Checkbox, Notice, Select } from "@trakkin/svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { recover, type Protection, type RecoveryTarget } from "#/lib/api/generated/client.ts";

@@ -1,5 +1,7 @@
 <script lang="ts">
-import { CalendarClock, Layers, Workflow } from "@lucide/svelte";
+import CalendarClock from "@lucide/svelte/icons/calendar-clock";
+import Layers from "@lucide/svelte/icons/layers";
+import Workflow from "@lucide/svelte/icons/workflow";
 import { Button, Checkbox, Notice, SectionHeading, TextInput } from "@trakkin/svelte";
 import { tick, untrack } from "svelte";
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";

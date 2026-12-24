@@ -1,5 +1,5 @@
 <script lang="ts">
-import { ArrowRight } from "@lucide/svelte";
+import ArrowRight from "@lucide/svelte/icons/arrow-right";
 
 type Props = { changes: { key: string; label: string; before: string; after: string; cleared: boolean }[] };
 let { changes }: Props = $props();

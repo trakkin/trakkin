@@ -1,7 +1,9 @@
 <script lang="ts">
 import { resolve } from "$app/paths";
 import { page } from "$app/state";
-import { ArrowLeft, CircleAlert, FileQuestion } from "@lucide/svelte";
+import ArrowLeft from "@lucide/svelte/icons/arrow-left";
+import CircleAlert from "@lucide/svelte/icons/circle-alert";
+import FileQuestion from "@lucide/svelte/icons/file-question";
 import { Button, EmptyState } from "@trakkin/svelte";
 </script>
 

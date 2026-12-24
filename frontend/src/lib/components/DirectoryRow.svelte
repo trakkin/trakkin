@@ -1,5 +1,6 @@
 <script lang="ts">
-import { ChevronDown, type IconProps } from "@lucide/svelte";
+import type { IconProps } from "@lucide/svelte";
+import ChevronDown from "@lucide/svelte/icons/chevron-down";
 import { Chip, IconButton, MediaArtwork, Spinner, type ArtworkImage, type ChipTone } from "@trakkin/svelte";
 import type { Component, Snippet } from "svelte";
 

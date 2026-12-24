@@ -1,6 +1,9 @@
 <script lang="ts">
 import { resolve } from "$app/paths";
-import { BookOpen, ChevronLeft, ChevronRight, GitMerge } from "@lucide/svelte";
+import BookOpen from "@lucide/svelte/icons/book-open";
+import ChevronLeft from "@lucide/svelte/icons/chevron-left";
+import ChevronRight from "@lucide/svelte/icons/chevron-right";
+import GitMerge from "@lucide/svelte/icons/git-merge";
 import { Button, Chip, Dialog, IconButton, LoadingState, MediaArtwork, Notice } from "@trakkin/svelte";
 import { catalogHref } from "#/lib/api/catalog.ts";
 import { getErrorMessage } from "#/lib/api/client.ts";

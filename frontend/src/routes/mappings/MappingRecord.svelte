@@ -1,5 +1,11 @@
 <script lang="ts">
-import { Ban, ChevronRight, Library, Pencil, RotateCcw, Trash, Undo2 } from "@lucide/svelte";
+import Ban from "@lucide/svelte/icons/ban";
+import ChevronRight from "@lucide/svelte/icons/chevron-right";
+import Library from "@lucide/svelte/icons/library";
+import Pencil from "@lucide/svelte/icons/pencil";
+import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
+import Trash from "@lucide/svelte/icons/trash";
+import Undo2 from "@lucide/svelte/icons/undo-2";
 import { MappingOperator } from "@trakkin/mapping-editor";
 import { Chip, IconButton, MetadataGrid } from "@trakkin/svelte";
 import type { MappingResult, MappingSourceResponse as MappingSource } from "#/lib/api/generated/client.ts";

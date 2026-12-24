@@ -1,5 +1,8 @@
 <script lang="ts">
-import { Activity, CalendarDays, ChevronDown, SearchX } from "@lucide/svelte";
+import Activity from "@lucide/svelte/icons/activity";
+import CalendarDays from "@lucide/svelte/icons/calendar-days";
+import ChevronDown from "@lucide/svelte/icons/chevron-down";
+import SearchX from "@lucide/svelte/icons/search-x";
 import {
   Button,
   type DateRange,

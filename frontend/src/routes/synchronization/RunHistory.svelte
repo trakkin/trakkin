@@ -1,5 +1,7 @@
 <script lang="ts">
-import { CalendarDays, ChevronRight, History } from "@lucide/svelte";
+import CalendarDays from "@lucide/svelte/icons/calendar-days";
+import ChevronRight from "@lucide/svelte/icons/chevron-right";
+import History from "@lucide/svelte/icons/history";
 import { Chip, EmptyState, NoResults, SectionHeading, Select } from "@trakkin/svelte";
 import { runs, type Policy, type Run, type RunStatus } from "#/lib/api/generated/client.ts";
 import { PagedResults } from "#/lib/api/paged-results.svelte.ts";

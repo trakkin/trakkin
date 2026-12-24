@@ -1,5 +1,6 @@
 <script lang="ts">
-import { Download, PackageOpen } from "@lucide/svelte";
+import Download from "@lucide/svelte/icons/download";
+import PackageOpen from "@lucide/svelte/icons/package-open";
 import { Button, Dialog, LoadingState, Notice, UnavailableState } from "@trakkin/svelte";
 import { publishedId } from "#/lib/presentation/providers.ts";
 import type { providerReleaseWorkflow } from "#/routes/integrations/providers/provider-release-workflow.svelte.ts";

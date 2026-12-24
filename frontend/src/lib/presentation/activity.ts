@@ -1,13 +1,11 @@
-import {
-  ArrowDownLeft,
-  ArrowUpRight,
-  Check,
-  CircleAlert,
-  GitMerge,
-  ClockArrowDown,
-  ScanLine,
-  ShieldCheck,
-} from "@lucide/svelte";
+import ArrowDownLeft from "@lucide/svelte/icons/arrow-down-left";
+import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
+import Check from "@lucide/svelte/icons/check";
+import CircleAlert from "@lucide/svelte/icons/circle-alert";
+import ClockArrowDown from "@lucide/svelte/icons/clock-arrow-down";
+import GitMerge from "@lucide/svelte/icons/git-merge";
+import ScanLine from "@lucide/svelte/icons/scan-line";
+import ShieldCheck from "@lucide/svelte/icons/shield-check";
 import type { Activity } from "#/lib/api/generated/client.ts";
 
 type ActivityGroup = { key: string; title: string; date: string; events: Activity[] };

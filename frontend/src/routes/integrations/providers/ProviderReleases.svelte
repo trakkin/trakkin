@@ -1,5 +1,8 @@
 <script lang="ts">
-import { Download, History, RotateCcw, Tags } from "@lucide/svelte";
+import Download from "@lucide/svelte/icons/download";
+import History from "@lucide/svelte/icons/history";
+import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
+import Tags from "@lucide/svelte/icons/tags";
 import { AlertDialog, Button, Chip, LoadingState, MetadataGrid, Notice, SectionHeading } from "@trakkin/svelte";
 import { getAbortSignal, onDestroy, untrack } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";

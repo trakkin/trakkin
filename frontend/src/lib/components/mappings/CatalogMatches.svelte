@@ -1,5 +1,6 @@
 <script lang="ts">
-import { ArrowUpRight, Library } from "@lucide/svelte";
+import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
+import Library from "@lucide/svelte/icons/library";
 import { MediaArtwork } from "@trakkin/svelte";
 import { getAbortSignal } from "svelte";
 import { catalogHref, getCatalogItem } from "#/lib/api/catalog.ts";

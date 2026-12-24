@@ -1,5 +1,9 @@
 <script lang="ts">
-import { ArrowUpRight, Check, GitMerge, Link2, ListOrdered } from "@lucide/svelte";
+import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
+import Check from "@lucide/svelte/icons/check";
+import GitMerge from "@lucide/svelte/icons/git-merge";
+import Link2 from "@lucide/svelte/icons/link-2";
+import ListOrdered from "@lucide/svelte/icons/list-ordered";
 import { MappingOperator } from "@trakkin/mapping-editor";
 import { Button, LoadingState, Notice, SectionHeading } from "@trakkin/svelte";
 import { getItemIdentifiers } from "#/lib/api/catalog.ts";

@@ -2,7 +2,13 @@
 import { goto } from "$app/navigation";
 import { resolve } from "$app/paths";
 import { page } from "$app/state";
-import { PackageOpen, PackagePlus, Plug, Plus, ShieldCheck, Trash, X } from "@lucide/svelte";
+import PackageOpen from "@lucide/svelte/icons/package-open";
+import PackagePlus from "@lucide/svelte/icons/package-plus";
+import Plug from "@lucide/svelte/icons/plug";
+import Plus from "@lucide/svelte/icons/plus";
+import ShieldCheck from "@lucide/svelte/icons/shield-check";
+import Trash from "@lucide/svelte/icons/trash";
+import X from "@lucide/svelte/icons/x";
 import {
   AlertDialog,
   Button,

@@ -1,5 +1,5 @@
 <script lang="ts">
-import { History } from "@lucide/svelte";
+import History from "@lucide/svelte/icons/history";
 import { Button, Checkbox, Chip, Dialog, LoadingState, Notice, Tabs, TextInput } from "@trakkin/svelte";
 import { getAbortSignal } from "svelte";
 import { SvelteMap } from "svelte/reactivity";

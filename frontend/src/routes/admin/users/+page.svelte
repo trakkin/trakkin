@@ -1,5 +1,7 @@
 <script lang="ts">
-import { Ellipsis, KeyRound, UserPlus } from "@lucide/svelte";
+import Ellipsis from "@lucide/svelte/icons/ellipsis";
+import KeyRound from "@lucide/svelte/icons/key-round";
+import UserPlus from "@lucide/svelte/icons/user-plus";
 import {
   AlertDialog,
   Button,

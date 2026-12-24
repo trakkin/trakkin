@@ -1,5 +1,7 @@
 <script lang="ts">
-import { Clock, LockKeyhole, ShieldCheck } from "@lucide/svelte";
+import Clock from "@lucide/svelte/icons/clock";
+import LockKeyhole from "@lucide/svelte/icons/lock-keyhole";
+import ShieldCheck from "@lucide/svelte/icons/shield-check";
 import { LoadingState, Notice, Switch, UnavailableState } from "@trakkin/svelte";
 import { onMount } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";

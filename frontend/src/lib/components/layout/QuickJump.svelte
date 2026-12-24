@@ -1,24 +1,22 @@
 <script lang="ts">
 import { goto } from "$app/navigation";
 import { resolve } from "$app/paths";
-import {
-  ArrowDownUp,
-  ArrowRight,
-  Cable,
-  CirclePlus,
-  CornerDownLeft,
-  File,
-  Folder,
-  GitBranch,
-  History,
-  ListChecks,
-  Package,
-  Search,
-  SearchX,
-  Server,
-  ShieldCheck,
-  X,
-} from "@lucide/svelte";
+import ArrowDownUp from "@lucide/svelte/icons/arrow-down-up";
+import ArrowRight from "@lucide/svelte/icons/arrow-right";
+import Cable from "@lucide/svelte/icons/cable";
+import CirclePlus from "@lucide/svelte/icons/circle-plus";
+import CornerDownLeft from "@lucide/svelte/icons/corner-down-left";
+import File from "@lucide/svelte/icons/file";
+import Folder from "@lucide/svelte/icons/folder";
+import GitBranch from "@lucide/svelte/icons/git-branch";
+import History from "@lucide/svelte/icons/history";
+import ListChecks from "@lucide/svelte/icons/list-checks";
+import Package from "@lucide/svelte/icons/package";
+import Search from "@lucide/svelte/icons/search";
+import SearchX from "@lucide/svelte/icons/search-x";
+import Server from "@lucide/svelte/icons/server";
+import ShieldCheck from "@lucide/svelte/icons/shield-check";
+import X from "@lucide/svelte/icons/x";
 import { Dialog, EmptyState, IconButton, Spinner, type NavigationItem } from "@trakkin/svelte";
 import { Command } from "bits-ui";
 import { tick } from "svelte";

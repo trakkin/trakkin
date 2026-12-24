@@ -1,5 +1,5 @@
 <script lang="ts">
-import { CircleHelp } from "@lucide/svelte";
+import CircleHelp from "@lucide/svelte/icons/circle-help";
 import { CopyButton, IconButton } from "@trakkin/svelte";
 import { Popover } from "bits-ui";
 import type { Snippet } from "svelte";

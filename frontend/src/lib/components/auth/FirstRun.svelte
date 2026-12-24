@@ -1,6 +1,8 @@
 <script lang="ts">
 import { page } from "$app/state";
-import { ArrowRight, KeyRound, LockOpen } from "@lucide/svelte";
+import ArrowRight from "@lucide/svelte/icons/arrow-right";
+import KeyRound from "@lucide/svelte/icons/key-round";
+import LockOpen from "@lucide/svelte/icons/lock-open";
 import { AlertDialog, Button, Field, Notice, TextInput } from "@trakkin/svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import {

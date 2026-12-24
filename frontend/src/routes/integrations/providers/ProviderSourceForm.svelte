@@ -1,5 +1,5 @@
 <script lang="ts">
-import { ShieldCheck } from "@lucide/svelte";
+import ShieldCheck from "@lucide/svelte/icons/shield-check";
 import { Button, Checkbox, Field, TextInput } from "@trakkin/svelte";
 import type { ProviderPublisher, TrustProviderSourceRequest } from "#/lib/api/generated/client.ts";
 import SourceChecks from "#/routes/integrations/providers/SourceChecks.svelte";

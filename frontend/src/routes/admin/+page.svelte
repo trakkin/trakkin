@@ -1,6 +1,9 @@
 <script lang="ts">
 import { resolve } from "$app/paths";
-import { Activity, ClipboardList, Database, HeartPulse } from "@lucide/svelte";
+import Activity from "@lucide/svelte/icons/activity";
+import ClipboardList from "@lucide/svelte/icons/clipboard-list";
+import Database from "@lucide/svelte/icons/database";
+import HeartPulse from "@lucide/svelte/icons/heart-pulse";
 import { Button, Chip, LoadingState, Notice, UnavailableState } from "@trakkin/svelte";
 import { onMount } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";

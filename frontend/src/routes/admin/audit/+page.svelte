@@ -1,6 +1,7 @@
 <script lang="ts">
 import { resolve } from "$app/paths";
-import { ClipboardList, ScrollText } from "@lucide/svelte";
+import ClipboardList from "@lucide/svelte/icons/clipboard-list";
+import ScrollText from "@lucide/svelte/icons/scroll-text";
 import {
   Button,
   Chip,

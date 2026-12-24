@@ -1,5 +1,7 @@
 <script lang="ts">
-import { BookOpen, Ellipsis, GitMerge } from "@lucide/svelte";
+import BookOpen from "@lucide/svelte/icons/book-open";
+import Ellipsis from "@lucide/svelte/icons/ellipsis";
+import GitMerge from "@lucide/svelte/icons/git-merge";
 import { DropdownMenu, IconButton } from "@trakkin/svelte";
 
 type Props = { itemUrl?: string; mappingUrl?: string; title: string };

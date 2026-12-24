@@ -1,6 +1,13 @@
 <script lang="ts">
 import { resolve } from "$app/paths";
-import { ArrowRight, Clock3, Eye, GitMerge, Pencil, Play, Plus, Trash } from "@lucide/svelte";
+import ArrowRight from "@lucide/svelte/icons/arrow-right";
+import Clock3 from "@lucide/svelte/icons/clock-3";
+import Eye from "@lucide/svelte/icons/eye";
+import GitMerge from "@lucide/svelte/icons/git-merge";
+import Pencil from "@lucide/svelte/icons/pencil";
+import Play from "@lucide/svelte/icons/play";
+import Plus from "@lucide/svelte/icons/plus";
+import Trash from "@lucide/svelte/icons/trash";
 import { Button, Chip, EmptyState, IconButton, LoadingState, Panel, SectionHeading } from "@trakkin/svelte";
 import type { Policy } from "#/lib/api/generated/client.ts";
 import type { SourceDirectory } from "#/lib/api/source-directory.ts";

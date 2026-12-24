@@ -1,7 +1,9 @@
 <script lang="ts">
 import { goto } from "$app/navigation";
 import { page } from "$app/state";
-import { Database, GitCompareArrows, Hash } from "@lucide/svelte";
+import Database from "@lucide/svelte/icons/database";
+import GitCompareArrows from "@lucide/svelte/icons/git-compare-arrows";
+import Hash from "@lucide/svelte/icons/hash";
 import { FilterSearch, FilterSwitch, PageToolbar, type FilterEditor } from "@trakkin/svelte";
 import type { Snippet } from "svelte";
 import type { MappingSourceResponse } from "#/lib/api/generated/client.ts";

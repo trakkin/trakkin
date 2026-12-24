@@ -1,5 +1,11 @@
 <script lang="ts">
-import { CircleCheck, ExternalLink, KeyRound, Pencil, Save, Server, Trash } from "@lucide/svelte";
+import CircleCheck from "@lucide/svelte/icons/circle-check";
+import ExternalLink from "@lucide/svelte/icons/external-link";
+import KeyRound from "@lucide/svelte/icons/key-round";
+import Pencil from "@lucide/svelte/icons/pencil";
+import Save from "@lucide/svelte/icons/save";
+import Server from "@lucide/svelte/icons/server";
+import Trash from "@lucide/svelte/icons/trash";
 import {
   Button,
   CopyButton,

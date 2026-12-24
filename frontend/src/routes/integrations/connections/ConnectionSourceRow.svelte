@@ -1,5 +1,6 @@
 <script lang="ts">
-import { ListOrdered, ScanLine } from "@lucide/svelte";
+import ListOrdered from "@lucide/svelte/icons/list-ordered";
+import ScanLine from "@lucide/svelte/icons/scan-line";
 import { Button, Checkbox, Notice } from "@trakkin/svelte";
 import { onDestroy } from "svelte";
 import { waitForScan, requireCompletedScan } from "#/lib/api/catalog.ts";

@@ -1,6 +1,9 @@
 <script lang="ts">
 import { resolve } from "$app/paths";
-import { ListChecks, Lock, Pencil, Unlock } from "@lucide/svelte";
+import ListChecks from "@lucide/svelte/icons/list-checks";
+import Lock from "@lucide/svelte/icons/lock";
+import Pencil from "@lucide/svelte/icons/pencil";
+import Unlock from "@lucide/svelte/icons/unlock";
 import { Button, IconButton, Notice, Panel, SectionHeading, Select, Textarea, TextInput } from "@trakkin/svelte";
 import { getAbortSignal } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";

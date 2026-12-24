@@ -1,5 +1,11 @@
 <script lang="ts">
-import { CalendarDays, ClockArrowDown, NotebookPen, ListChecks, Play, Repeat2, Star } from "@lucide/svelte";
+import CalendarDays from "@lucide/svelte/icons/calendar-days";
+import ClockArrowDown from "@lucide/svelte/icons/clock-arrow-down";
+import ListChecks from "@lucide/svelte/icons/list-checks";
+import NotebookPen from "@lucide/svelte/icons/notebook-pen";
+import Play from "@lucide/svelte/icons/play";
+import Repeat2 from "@lucide/svelte/icons/repeat-2";
+import Star from "@lucide/svelte/icons/star";
 import { Checkbox, Chip, Panel, Select } from "@trakkin/svelte";
 import type { ProgressCounting, Resolver, Rules, Selected, Selection } from "#/lib/api/generated/client.ts";
 import { type DataSafeguards, type DataSupport, resolvers, selections, strategies } from "#/lib/presentation/policy.ts";

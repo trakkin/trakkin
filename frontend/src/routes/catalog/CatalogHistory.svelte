@@ -1,6 +1,7 @@
 <script lang="ts">
 import { resolve } from "$app/paths";
-import { ArrowUpRight, History } from "@lucide/svelte";
+import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
+import History from "@lucide/svelte/icons/history";
 import { Button, LoadingState, Notice, SectionHeading } from "@trakkin/svelte";
 import { itemEvents, type CatalogEvent, type Item } from "#/lib/api/generated/client.ts";
 import { PagedResults } from "#/lib/api/paged-results.svelte.ts";

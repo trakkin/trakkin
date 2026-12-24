@@ -1,7 +1,7 @@
 <script lang="ts">
 import { goto } from "$app/navigation";
 import { page } from "$app/state";
-import { ArrowLeft } from "@lucide/svelte";
+import ArrowLeft from "@lucide/svelte/icons/arrow-left";
 import { AlertDialog, Button, Notice, PageFrame, Tabs, UnavailableState } from "@trakkin/svelte";
 import { onDestroy, untrack } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
