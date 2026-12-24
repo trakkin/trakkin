@@ -6,7 +6,7 @@ import { apiContentDir, developmentVersion } from "../lib/site.ts";
 
 function exportSchema(root: string) {
   const schema = join(root, "target/openapi/trakkin.openapi.json");
-  execFileSync("cargo", ["run", "--quiet", "--locked", "--bin", "export_openapi", "--", schema], {
+  execFileSync("cargo", ["run", "--quiet", "--locked", "--example", "export_openapi", "--", schema], {
     cwd: join(root, "backend"),
     stdio: "inherit",
   });

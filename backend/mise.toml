@@ -19,16 +19,20 @@ run = "cargo clean"
 
 [tasks.dev]
 description = "Restart the backend when Rust inputs change"
+# Cargo only shares the library between this and the tests if an example is built as well.
 run = '''
 watchexec --restart --stop-signal SIGTERM \
   --watch . --watch ../crates \
   --exts rs,toml,lock,sql,proto,json \
-  --shell=none -- cargo run --locked --features embedded-database --bin trakkin
+  --shell=bash -- '
+    cargo build --locked --all-features --bin trakkin --example export_openapi &&
+      exec "$CARGO_TARGET_DIR/debug/trakkin"
+  '
 '''
 
 [tasks."export:api"]
 description = "Export the OpenAPI document and synchronization policy"
-run = "cargo run --locked --quiet --bin export_openapi -- ../target/openapi/trakkin.openapi.json"
+run = "cargo run --locked --quiet --all-features --example export_openapi -- ../target/openapi/trakkin.openapi.json"
 
 [tasks.fix]
 run = ["cargo clippy --fix --locked --all-targets --all-features --allow-dirty", { task = ":fix:sql" }]
