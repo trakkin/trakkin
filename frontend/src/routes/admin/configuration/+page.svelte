@@ -1,4 +1,5 @@
 <script lang="ts">
+import Archive from "@lucide/svelte/icons/archive";
 import Database from "@lucide/svelte/icons/database";
 import Download from "@lucide/svelte/icons/download";
 import Network from "@lucide/svelte/icons/network";
@@ -15,7 +16,6 @@ import {
 import AdminFrame from "#/routes/admin/AdminFrame.svelte";
 import AdminSection from "#/routes/admin/AdminSection.svelte";
 import Authentication from "#/routes/admin/configuration/Authentication.svelte";
-import Backups from "#/routes/admin/configuration/Backups.svelte";
 import NetworkSetting from "#/routes/admin/configuration/NetworkSetting.svelte";
 import OptionsForm from "#/routes/admin/configuration/OptionsForm.svelte";
 import SettingGrid from "#/routes/admin/configuration/SettingGrid.svelte";
@@ -127,11 +127,25 @@ onMount(() => void load());
             </SettingRow>
           </SettingGrid>
         </AdminSection>
-        <Backups
-          {settings}
-          {busy}
-          onsave={saveOptions}
-        />
+        <AdminSection
+          title="Catalog recovery"
+          icon={Archive}
+          id="catalog-recovery"
+        >
+          <OptionsForm
+            options={settings.options}
+            {busy}
+            onsave={saveOptions}
+            fields={[
+              {
+                key: "RECOVERY_RETENTION_DAYS",
+                label: "History to keep in days",
+                description:
+                  "Keep recoverable entry versions and library checkpoints for at least this many days. The default is 30.",
+              },
+            ]}
+          />
+        </AdminSection>
         <AdminSection
           title="Updates"
           icon={Download}

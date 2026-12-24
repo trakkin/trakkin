@@ -8,7 +8,7 @@ use std::{
 use super::configuration::{bind_address, data_directory};
 use crate::services::instance::DEFAULT_BIND;
 
-pub(crate) const LISTENER: &str = ".http-address";
+const LISTENER: &str = ".http-address";
 
 pub(super) fn publish(directory: &Path, address: SocketAddr) -> io::Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(directory)?;

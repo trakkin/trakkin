@@ -1,5 +1,5 @@
-pub mod backup;
 pub mod diagnostics;
+pub mod dump;
 mod entrypoint;
 pub mod host;
 pub mod key_rotation;

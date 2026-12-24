@@ -1,6 +1,6 @@
 #[cfg(feature = "embedded-database")]
 use std::{
-    fs::{self, OpenOptions},
+    fs::{self, OpenOptions, TryLockError},
     io::{Read, Write},
 };
 use std::{path::Path, time::Duration};
@@ -11,17 +11,20 @@ use postgresql_archive::{VersionReq, configuration::theseus};
 use postgresql_embedded::{PostgreSQL, Settings};
 use sqlx::{PgPool, migrate::Migrator, postgres::PgPoolOptions};
 use thiserror::Error;
+#[cfg(feature = "embedded-database")]
+use tokio::process::Command;
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
 #[cfg(feature = "embedded-database")]
-const DATABASE_NAME: &str = "trakkin";
+pub(crate) const DATABASE_NAME: &str = "trakkin";
 #[cfg(feature = "embedded-database")]
 const DATABASE_USER: &str = "trakkin";
 #[cfg(feature = "embedded-database")]
 const POSTGRESQL_BOOTSTRAP_USER: &str = "postgres";
 #[cfg(feature = "embedded-database")]
 const POSTGRESQL_ARCHIVE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/postgresql.tar.gz"));
+#[cfg(feature = "embedded-database")]
 const POSTGRESQL_VERSION: &str = env!("TRAKKIN_APP_POSTGRESQL_VERSION");
 #[cfg(feature = "embedded-database")]
 const ENGINE_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -29,8 +32,13 @@ const ENGINE_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct DatabaseRuntime {
     pool: PgPool,
     #[cfg(feature = "embedded-database")]
-    embedded: Option<Box<PostgreSQL>>,
-    _storage_lock: Option<std::fs::File>,
+    engine: Option<Engine>,
+}
+
+#[cfg(feature = "embedded-database")]
+pub(crate) struct Engine {
+    postgresql: Box<PostgreSQL>,
+    storage_lock: fs::File,
 }
 
 #[derive(Debug, Error)]
@@ -54,14 +62,10 @@ pub enum DatabaseError {
     Random(#[from] getrandom::Error),
 }
 
-pub(crate) fn postgres_runtime(directory: &Path) -> std::path::PathBuf {
-    directory.join("postgres/runtime").join(POSTGRESQL_VERSION)
-}
-
-impl DatabaseRuntime {
-    #[cfg(feature = "embedded-database")]
-    pub async fn start(data_directory: &Path) -> Result<Self, DatabaseError> {
-        let storage_lock = super::lock_directory(data_directory)?;
+#[cfg(feature = "embedded-database")]
+impl Engine {
+    pub(crate) async fn start(data_directory: &Path) -> Result<Self, DatabaseError> {
+        let storage_lock = lock_directory(data_directory)?;
         tracing::debug!(database.mode = "embedded", "starting database");
         let root = data_directory.join("postgres");
         fs::create_dir_all(&root).inspect_err(|_| {
@@ -79,7 +83,7 @@ impl DatabaseRuntime {
             );
         })?;
         let runtimes = root.join("runtime");
-        let runtime_directory = postgres_runtime(data_directory);
+        let runtime_directory = engine_directory(data_directory);
         let data_directory = root.join("data");
         let password_file = root.join("password");
         let pgpass_file = root.join(".pgpass");
@@ -154,11 +158,58 @@ impl DatabaseRuntime {
             );
         })?;
 
+        Ok(Self {
+            postgresql: Box::new(postgresql),
+            storage_lock,
+        })
+    }
+
+    pub(crate) fn command(data_directory: &Path, program: &str) -> std::io::Result<Command> {
+        let root = data_directory.join("postgres");
+        let server = fs::read_to_string(root.join("data/postmaster.pid"))?;
+        let port = server
+            .lines()
+            .nth(3)
+            .ok_or_else(|| std::io::Error::other("PostgreSQL is still starting"))?;
+        let mut command = Command::new(engine_directory(data_directory).join("bin").join(program));
+        command
+            .env("PGHOST", "127.0.0.1")
+            .env("PGPORT", port)
+            .env("PGUSER", POSTGRESQL_BOOTSTRAP_USER)
+            .env("PGPASSWORD", fs::read_to_string(root.join("password"))?)
+            .kill_on_drop(true);
+        Ok(command)
+    }
+
+    pub(crate) async fn connect(&self, database_name: &str) -> Result<PgPool, DatabaseError> {
+        let mut settings = self.postgresql.settings().clone();
+        settings.username = POSTGRESQL_BOOTSTRAP_USER.to_owned();
+        Ok(PgPool::connect(&settings.url(database_name)).await?)
+    }
+
+    pub(crate) async fn stop(self) -> Result<(), DatabaseError> {
+        self.postgresql.stop().await.inspect_err(|_| {
+            tracing::error!(
+                database.mode = "embedded",
+                database.stage = "stop_engine",
+                "database shutdown failed"
+            );
+        })?;
+        self.storage_lock.unlock()?;
+        Ok(())
+    }
+}
+
+impl DatabaseRuntime {
+    #[cfg(feature = "embedded-database")]
+    pub async fn start(data_directory: &Path) -> Result<Self, DatabaseError> {
+        let engine = Engine::start(data_directory).await?;
+        let postgresql = &engine.postgresql;
         let pool_result = async {
             if !postgresql.database_exists(DATABASE_NAME).await? {
                 postgresql.create_database(DATABASE_NAME).await?;
             }
-            let bootstrap_pool = connect_as_bootstrap(&postgresql, DATABASE_NAME).await?;
+            let bootstrap_pool = engine.connect(DATABASE_NAME).await?;
             provision_role(&bootstrap_pool, &postgresql.settings().password).await?;
             initialize_schema(&bootstrap_pool)
                 .await
@@ -186,8 +237,7 @@ impl DatabaseRuntime {
                 tracing::info!(database.mode = "embedded", "database ready");
                 Ok(Self {
                     pool,
-                    _storage_lock: Some(storage_lock),
-                    embedded: Some(Box::new(postgresql)),
+                    engine: Some(engine),
                 })
             }
             Err(error) => {
@@ -196,7 +246,7 @@ impl DatabaseRuntime {
                     database.stage = "provision",
                     "database startup failed"
                 );
-                let _ = postgresql.stop().await;
+                let _ = engine.stop().await;
                 Err(error)
             }
         }
@@ -232,14 +282,19 @@ impl DatabaseRuntime {
         tracing::info!(database.mode = "external", "database ready");
         Ok(Self {
             pool,
-            _storage_lock: None,
             #[cfg(feature = "embedded-database")]
-            embedded: None,
+            engine: None,
         })
     }
 
+    #[cfg(feature = "embedded-database")]
     pub(crate) fn is_managed(&self) -> bool {
-        self._storage_lock.is_some()
+        self.engine.is_some()
+    }
+
+    #[cfg(not(feature = "embedded-database"))]
+    pub(crate) fn is_managed(&self) -> bool {
+        false
     }
 
     pub fn pool(&self) -> PgPool {
@@ -247,35 +302,29 @@ impl DatabaseRuntime {
     }
 
     pub async fn shutdown(self) -> Result<(), DatabaseError> {
-        #[cfg(feature = "embedded-database")]
-        let database_mode = if self.embedded.is_some() {
+        let database_mode = if self.is_managed() {
             "embedded"
         } else {
             "external"
         };
-        #[cfg(not(feature = "embedded-database"))]
-        let database_mode = "external";
-
         self.pool.close().await;
         #[cfg(feature = "embedded-database")]
-        if let Some(postgresql) = self.embedded {
-            postgresql.stop().await.inspect_err(|_| {
-                tracing::error!(
-                    database.mode = database_mode,
-                    database.stage = "stop_engine",
-                    "database shutdown failed"
-                );
-            })?;
-        }
-        if let Some(storage_lock) = self._storage_lock {
-            storage_lock.unlock()?;
+        if let Some(engine) = self.engine {
+            engine.stop().await?;
         }
         tracing::info!(database.mode = database_mode, "database stopped");
         Ok(())
     }
 }
 
-async fn initialize_schema(pool: &PgPool) -> Result<(), DatabaseError> {
+#[cfg(feature = "embedded-database")]
+fn engine_directory(data_directory: &Path) -> std::path::PathBuf {
+    data_directory
+        .join("postgres/runtime")
+        .join(POSTGRESQL_VERSION)
+}
+
+pub(crate) async fn initialize_schema(pool: &PgPool) -> Result<(), DatabaseError> {
     MIGRATOR.run(pool).await?;
     Ok(())
 }
@@ -340,13 +389,25 @@ async fn grant_application_access(pool: &PgPool) -> Result<(), DatabaseError> {
 }
 
 #[cfg(feature = "embedded-database")]
-async fn connect_as_bootstrap(
-    postgresql: &PostgreSQL,
-    database_name: &str,
-) -> Result<PgPool, DatabaseError> {
-    let mut settings = postgresql.settings().clone();
-    settings.username = POSTGRESQL_BOOTSTRAP_USER.to_owned();
-    Ok(PgPool::connect(&settings.url(database_name)).await?)
+fn lock_directory(directory: &Path) -> std::io::Result<fs::File> {
+    fs::create_dir_all(directory)?;
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options
+            .mode(0o600)
+            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32);
+    }
+    let lock = options.open(directory.join(".lock"))?;
+    lock.try_lock().map_err(|error| match error {
+        TryLockError::WouldBlock => {
+            std::io::Error::new(std::io::ErrorKind::WouldBlock, "data directory is in use")
+        }
+        TryLockError::Error(error) => error,
+    })?;
+    Ok(lock)
 }
 
 #[cfg(feature = "embedded-database")]
@@ -384,7 +445,7 @@ async fn wait_for_engine_executable(
 ) -> Result<(), std::io::Error> {
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
-        let mut probe = tokio::process::Command::new(executable);
+        let mut probe = Command::new(executable);
         probe
             .arg("--version")
             .stdin(std::process::Stdio::null())
@@ -420,7 +481,9 @@ mod tests {
 
     use tempfile::tempdir;
 
-    use crate::storage::database::{DATABASE_NAME, DatabaseRuntime, POSTGRESQL_BOOTSTRAP_USER};
+    use crate::storage::database::{
+        DATABASE_NAME, DatabaseRuntime, POSTGRESQL_BOOTSTRAP_USER, lock_directory,
+    };
 
     #[cfg(unix)]
     #[tokio::test]
@@ -428,14 +491,15 @@ mod tests {
         let directory = tempdir().unwrap();
         let database = DatabaseRuntime::start(directory.path()).await.unwrap();
         let retained = database
-            ._storage_lock
+            .engine
             .as_ref()
             .unwrap()
+            .storage_lock
             .try_clone()
             .unwrap();
-        assert!(crate::storage::lock_directory(directory.path()).is_err());
+        assert!(lock_directory(directory.path()).is_err());
         database.shutdown().await.unwrap();
-        let reacquired = crate::storage::lock_directory(directory.path()).unwrap();
+        let reacquired = lock_directory(directory.path()).unwrap();
         drop(reacquired);
         drop(retained);
     }
@@ -491,14 +555,14 @@ mod tests {
         let embedded = DatabaseRuntime::start(&data_directory)
             .await
             .expect("embedded database starts");
-        let mut settings = embedded
-            .embedded
+        let engine = embedded
+            .engine
             .as_ref()
-            .expect("start creates an embedded database")
-            .settings()
-            .clone();
+            .expect("start creates an embedded database");
+        let mut settings = engine.postgresql.settings().clone();
         settings.username = POSTGRESQL_BOOTSTRAP_USER.to_owned();
-        let bootstrap = sqlx::PgPool::connect(&settings.url(DATABASE_NAME))
+        let bootstrap = engine
+            .connect(DATABASE_NAME)
             .await
             .expect("bootstrap database connects");
         let bootstrap_helper_absent: bool = sqlx::query_scalar(

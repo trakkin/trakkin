@@ -5,23 +5,17 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 
 use super::{DEFAULT_BIND, InstanceService, Network, Release, VERSION};
-use crate::runtime::backup::LAST_BACKUP;
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-#[schema(
-    description = "Server health, storage in bytes and the last local backup time in Unix seconds."
-)]
+#[schema(description = "Server health and storage in bytes. Times are in Unix seconds.")]
 pub(crate) struct Overview {
     version: &'static str,
     uptime_seconds: i64,
     embedded: bool,
-    backups_available: bool,
     database_bytes: Option<i64>,
     available_bytes: Option<u64>,
     total_bytes: Option<u64>,
-    last_backup: Option<i64>,
-    next_backup: Option<i64>,
     latest_release: Option<Release>,
     release_checked_at: Option<i64>,
     release_check_failed: bool,
@@ -40,19 +34,10 @@ struct Maintenance {
     release_version: Option<String>,
     release_checked_at: Option<OffsetDateTime>,
     release_check_failed: bool,
-    last_backup: Option<OffsetDateTime>,
 }
 
 impl InstanceService {
     pub(crate) async fn overview(&self, directory: &Path) -> Overview {
-        let last_backup = if self.embedded {
-            tokio::fs::read_to_string(directory.join(LAST_BACKUP))
-                .await
-                .ok()
-                .and_then(|value| value.parse().ok())
-        } else {
-            None
-        };
         #[cfg(unix)]
         let storage = {
             let directory = directory.to_path_buf();
@@ -83,12 +68,7 @@ impl InstanceService {
     ) AS attention,
     release_version,
     release_checked_at,
-    release_check_failed,
-    (
-        SELECT max(finished_at)
-        FROM instance_backups
-        WHERE size_bytes IS NOT NULL AND removed_at IS NULL
-    ) AS last_backup
+    release_check_failed
 FROM instance_settings WHERE singleton",
         )
         .fetch_one(&self.pool);
@@ -106,22 +86,15 @@ FROM instance_settings WHERE singleton",
                         .bind_address
                         .unwrap_or_else(|| DEFAULT_BIND.to_string())
                         != self.bind_address.to_string()));
-        let now = OffsetDateTime::now_utc();
-        let next_backup = if self.backups_available {
-            self.preferences.borrow().backup.next_run(now)
-        } else {
-            None
-        };
         Overview {
             version: VERSION,
-            uptime_seconds: (now - self.started_at).whole_seconds().max(0),
+            uptime_seconds: (OffsetDateTime::now_utc() - self.started_at)
+                .whole_seconds()
+                .max(0),
             embedded: self.embedded,
-            backups_available: self.backups_available,
             database_bytes: status.database_bytes,
             available_bytes: storage.map(|(available, _)| available),
             total_bytes: storage.map(|(_, total)| total),
-            last_backup: last_backup.max(status.last_backup.map(|v| v.unix_timestamp())),
-            next_backup: next_backup.map(OffsetDateTime::unix_timestamp),
             latest_release: status
                 .release_version
                 .as_deref()

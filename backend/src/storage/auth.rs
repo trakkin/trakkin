@@ -96,6 +96,24 @@ pub(crate) async fn rotate_oidc(
     Ok(())
 }
 
+pub(crate) async fn remove_unreadable_oidc(
+    tx: &mut PgConnection,
+    master_key: &ConnectionMasterKey,
+) -> Result<bool, super::connections::ConnectionPersistenceError> {
+    let unreadable = sqlx::query_as::<_, (Uuid, Vec<u8>, Vec<u8>)>(
+        "SELECT id, nonce, ciphertext FROM login_oidc",
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    .is_some_and(|(id, nonce, ciphertext)| {
+        decrypt_secret(master_key, id, OIDC_KEY, &nonce, &ciphertext).is_err()
+    });
+    if unreadable {
+        sqlx::query("DELETE FROM login_oidc").execute(tx).await?;
+    }
+    Ok(unreadable)
+}
+
 fn invalid(message: &str) -> ApplicationError {
     ApplicationError::new(ApplicationErrorCode::InvalidRequest, message)
 }

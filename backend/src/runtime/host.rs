@@ -1,11 +1,6 @@
 pub use super::workers::WorkerFailure;
 
-use std::{
-    net::SocketAddr,
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::Duration,
-};
+use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use thiserror::Error;
 use time::OffsetDateTime;
@@ -27,7 +22,7 @@ use crate::{
         },
         images::ImageService,
         instance::InstanceService,
-        providers::{PostgresProviderRegistry, ProbedProviderRegistry, RESTORE_REFRESH_REQUIRED},
+        providers::{PostgresProviderRegistry, ProbedProviderRegistry},
     },
     storage::{
         auth::AuthStore,
@@ -75,8 +70,6 @@ pub enum HostError {
     Discovery(#[from] DiscoveryError),
     #[error("could not allocate a recovery job ID: {0}")]
     Random(#[from] getrandom::Error),
-    #[error("a managed restore marker cannot be applied to an external database")]
-    RestoreTarget,
     #[error("instance settings could not be loaded: {0}")]
     Instance(#[source] ApplicationError),
     #[error("authentication setup failed: {0}")]
@@ -92,74 +85,9 @@ pub enum HostError {
 }
 
 impl Host {
-    pub async fn prepare_restore(&self, data_directory: &Path) -> Result<(), HostError> {
-        let marker = data_directory.join(crate::runtime::backup::RESTORE_MARKER);
-        if !self.database.is_managed() && marker.try_exists().map_err(DatabaseError::from)? {
-            return Err(HostError::RestoreTarget);
-        }
-        let pool = self.database.pool();
-        let mut transaction = pool.begin().await.map_err(DatabaseError::from)?;
-        sqlx::query(
-            "UPDATE provider_sources SET restore_quarantined = TRUE, last_error = $1
-    ",
-        )
-        .bind(RESTORE_REFRESH_REQUIRED)
-        .execute(&mut *transaction)
-        .await
-        .map_err(DatabaseError::from)?;
-        sqlx::raw_sql(
-            r#"
-DELETE FROM login_sessions;
-DELETE FROM instance_backups;
-UPDATE instance_settings SET options = options - 'TRAKKIN_APP_BACKUP_ENABLED' WHERE singleton;
-UPDATE connections SET status = 'unavailable'
-WHERE status IN ('ready', 'pending');
-UPDATE connection_discoveries
-SET status = 'cancelled', finished_at = current_timestamp
-WHERE NOT terminal;
-UPDATE catalog_scans
-SET status = 'failed', finished_at = current_timestamp,
-    error = 'Restore interrupted the scan. Reconnect and scan again.'
-WHERE status IN ('running', 'queued');
-UPDATE catalog_source_updates SET restore_pending = TRUE;
-UPDATE sync_policies
-SET enabled = FALSE, revision = revision + 1,
-    next_run_at = NULL, pending_at = NULL, pending_trigger = NULL
-WHERE enabled;
-DELETE FROM sync_deliveries;
-UPDATE sync_writes
-SET delivery_lease = NULL, status = 'uncertain',
-    error = 'Sent before backup. Check the destination before resuming.'
-WHERE status IN ('dispatching', 'reading_back');
-UPDATE sync_writes
-SET delivery_lease = NULL, status = 'blocked',
-    error = 'This plan predates the restore. Reconnect and preview again.'
-WHERE status IN ('queued', 'review');
-UPDATE sync_runs
-SET status = 'failed', planning_lease = NULL, planning_until = NULL
-WHERE status IN ('queued', 'planning', 'previewed', 'awaiting_review', 'applying');
-"#,
-        )
-        .execute(&mut *transaction)
-        .await
-        .map_err(DatabaseError::from)?;
-        transaction.commit().await.map_err(DatabaseError::from)?;
-        if !self.database.is_managed() {
-            return Ok(());
-        }
-        match std::fs::remove_file(marker) {
-            Ok(()) => std::fs::File::open(data_directory)
-                .and_then(|directory| directory.sync_all())
-                .map_err(DatabaseError::from)?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(DatabaseError::from(error).into()),
-        }
-        Ok(())
-    }
-
     #[cfg(feature = "embedded-database")]
     pub async fn start(
-        data_directory: &Path,
+        data_directory: &std::path::Path,
         started_at: OffsetDateTime,
     ) -> Result<Self, HostError> {
         let database = DatabaseRuntime::start(data_directory).await?;
@@ -180,18 +108,10 @@ WHERE status IN ('queued', 'planning', 'previewed', 'awaiting_review', 'applying
 
     pub async fn instance(
         &self,
-        data_directory: &Path,
         public_url: PublicUrl,
         bind_address: Option<SocketAddr>,
         auth: &AuthConfig,
     ) -> Result<InstanceService, HostError> {
-        if data_directory
-            .join(crate::runtime::backup::RESTORE_MARKER)
-            .try_exists()
-            .map_err(DatabaseError::from)?
-        {
-            self.prepare_restore(data_directory).await?;
-        }
         InstanceService::start(
             self.database.pool(),
             public_url,
@@ -241,20 +161,9 @@ WHERE status IN ('queued', 'planning', 'previewed', 'awaiting_review', 'applying
         provider_runtime_directory: PathBuf,
         connection_master_key: ConnectionMasterKey,
         auth: AuthConfig,
-        mut instance: InstanceService,
+        instance: InstanceService,
     ) -> Result<HostRuntime, HostError> {
         let pool = self.database.pool();
-        instance.backups_available &= data_directory.join("master.key").is_file();
-        if instance.backups_available {
-            sqlx::query(
-                "UPDATE instance_backups SET
-    finished_at = current_timestamp, error = 'Interrupted by shutdown'
-WHERE finished_at IS NULL",
-            )
-            .execute(&pool)
-            .await
-            .map_err(DatabaseError::from)?;
-        }
         let auth = AuthService::start(
             AuthStore::new(
                 pool.clone(),
@@ -287,7 +196,7 @@ WHERE finished_at IS NULL",
         let launcher = AdapterProcessLauncher::new(provider_registry.clone());
         self.queue_connection_recovery(&connection_repository)
             .await?;
-        let provider_management = ProbedProviderRegistry::new(provider_registry.clone())
+        let provider_management = ProbedProviderRegistry::new(provider_registry)
             .with_connections(connection_repository.clone());
         let images = PostgresImageRepository::new(pool.clone());
         let providers = Arc::new(provider_management.clone());
@@ -369,17 +278,6 @@ WHERE finished_at IS NULL",
             let shutdown = shutdown_receiver.clone();
             async move { instance.check_releases(shutdown).await }
         });
-        if application.instance.backups_available {
-            workers.spawn(
-                "backups",
-                super::backup::run(
-                    application.instance.clone(),
-                    data_directory,
-                    provider_registry,
-                    shutdown_receiver.clone(),
-                ),
-            );
-        }
         workers.spawn(
             "mapping updates",
             mapping_updates.run(shutdown_receiver.clone()),
@@ -732,7 +630,7 @@ WHERE connection_id = $1
         }
         let auth = AuthConfig::default();
         let instance = host
-            .instance(directory.path(), PublicUrl::default(), None, &auth)
+            .instance(PublicUrl::default(), None, &auth)
             .await
             .unwrap();
         let runtime = timeout(
@@ -793,7 +691,7 @@ WHERE connection_id = $1
         host.discovery = super::ConnectionDiscoveryStore::new(failing_discovery_pool);
         let auth = AuthConfig::default();
         let instance = host
-            .instance(directory.path(), PublicUrl::default(), None, &auth)
+            .instance(PublicUrl::default(), None, &auth)
             .await
             .unwrap();
         let runtime = host
@@ -812,49 +710,5 @@ WHERE connection_id = $1
             Err(HostError::Discovery(_))
         ));
         assert!(pool.is_closed());
-    }
-
-    #[tokio::test]
-    async fn restore_quarantines_trusted_sources_and_consumes_the_marker() {
-        let directory = crate::testing::prepared_directory().await;
-        let host =
-            crate::runtime::host::Host::start(directory.path(), time::OffsetDateTime::now_utc())
-                .await
-                .unwrap();
-        let pool = host.database.pool();
-        let provider_source = uuid::Uuid::new_v4();
-        sqlx::query(
-            "INSERT INTO provider_sources (id, repository_url, trusted_at)
-VALUES ($1, 'https://registry.example/providers', CURRENT_TIMESTAMP)
-",
-        )
-        .bind(provider_source)
-        .execute(&pool)
-        .await
-        .unwrap();
-        std::fs::write(
-            directory
-                .path()
-                .join(crate::runtime::backup::RESTORE_MARKER),
-            [],
-        )
-        .unwrap();
-        host.prepare_restore(directory.path()).await.unwrap();
-        let provider_quarantined: bool = sqlx::query_scalar(
-            "SELECT restore_quarantined FROM provider_sources WHERE id = $1
-    ",
-        )
-        .bind(provider_source)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert!(provider_quarantined);
-        assert!(
-            !directory
-                .path()
-                .join(crate::runtime::backup::RESTORE_MARKER)
-                .exists()
-        );
-        host.shutdown().await.unwrap();
     }
 }

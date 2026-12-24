@@ -35,7 +35,7 @@ export const administration = [
     href: resolve("admin/configuration"),
     icon: SlidersHorizontal,
     label: "Configuration",
-    keywords: "settings network server bind url authentication sign-in oidc sessions database backups updates",
+    keywords: "settings network server bind url authentication sign-in oidc sessions database recovery updates",
   },
   { href: resolve("admin/users"), icon: Users, label: "Users", keywords: "create account password sessions" },
   { href: resolve("admin/audit"), icon: ClipboardList, label: "Audit", keywords: "history events changes" },

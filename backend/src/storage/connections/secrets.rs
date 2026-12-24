@@ -85,6 +85,50 @@ RETURNING secret_id
     Ok(())
 }
 
+pub(crate) async fn remove_unreadable_secrets(
+    transaction: &mut Transaction<'_, Postgres>,
+    master_key: &ConnectionMasterKey,
+) -> Result<Vec<String>, ConnectionPersistenceError> {
+    let secrets = sqlx::query_as::<_, (Uuid, Uuid, String, Vec<u8>, Vec<u8>)>(
+        "SELECT
+    bindings.connection_id, bindings.secret_id, bindings.setting_key,
+    secrets.nonce, secrets.ciphertext
+FROM connection_secret_bindings AS bindings
+INNER JOIN encrypted_secrets AS secrets ON secrets.id = bindings.secret_id
+",
+    )
+    .fetch_all(&mut **transaction)
+    .await?;
+    let (connection_ids, secret_ids): (Vec<_>, Vec<_>) = secrets
+        .into_iter()
+        .filter(|(connection_id, _, setting_key, nonce, ciphertext)| {
+            decrypt_secret(master_key, *connection_id, setting_key, nonce, ciphertext).is_err()
+        })
+        .map(|(connection_id, secret_id, ..)| (connection_id, secret_id))
+        .unzip();
+    sqlx::query(
+        "DELETE FROM connection_secret_bindings WHERE secret_id = ANY($1)
+",
+    )
+    .bind(&secret_ids)
+    .execute(&mut **transaction)
+    .await?;
+    sqlx::query(
+        "DELETE FROM encrypted_secrets WHERE id = ANY($1)
+",
+    )
+    .bind(&secret_ids)
+    .execute(&mut **transaction)
+    .await?;
+    Ok(sqlx::query_scalar(
+        "SELECT display_name FROM connections WHERE id = ANY($1) ORDER BY display_name
+",
+    )
+    .bind(&connection_ids)
+    .fetch_all(&mut **transaction)
+    .await?)
+}
+
 pub(super) async fn apply_secret_patches(
     transaction: &mut Transaction<'_, Postgres>,
     master_key: &ConnectionMasterKey,

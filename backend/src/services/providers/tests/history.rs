@@ -1,5 +1,6 @@
 use std::{
     collections::BTreeMap,
+    fs::File,
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering},
@@ -19,11 +20,12 @@ use crate::{
     adapters::provider_oci::{
         Attestations, ProviderArtifactFuture, ProviderInspectionFuture, ProviderReleasesFuture,
     },
+    runtime::dump,
     services::providers::{
         publisher::tests::{public_key, signed_bundle},
         *,
     },
-    storage::database::DatabaseRuntime,
+    storage::{connections::ConnectionMasterKey, database::DatabaseRuntime},
 };
 
 const REPOSITORY: &str = "registry.example/providers";
@@ -481,4 +483,39 @@ async fn refreshing_a_source_replaces_unusable_copies_of_the_installed_release()
     assert_eq!(h.refresh().await.platform, h.registry.platform);
     h.registry.resolve(&h.provider_id).await.unwrap();
     h.database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn refreshing_a_source_after_a_restore_downloads_the_installed_release() {
+    let h = Harness::start().await;
+    let digest = h.publish("1.0.0");
+    h.install("1.0.0", &digest).await;
+    let installed = h.registry.resolve(&h.provider_id).await.unwrap();
+    let output = tempfile::tempdir().unwrap();
+    let file = output.path().join("trakkin.dump");
+    dump::create(h._directory.path(), File::create(&file).unwrap())
+        .await
+        .unwrap();
+    h.database.shutdown().await.unwrap();
+
+    let restored = output.path().join("restored");
+    let master_key = ConnectionMasterKey::new([7; 32]);
+    dump::restore(&restored, File::open(&file).unwrap(), &master_key)
+        .await
+        .unwrap();
+    let (database, mut registry) = fixtures::registry(&restored).await;
+    registry.artifact_source = h.releases;
+    registry.reconcile().await.unwrap();
+    assert!(registry.resolve(&h.provider_id).await.is_err());
+    let refresh = RefreshProviderSource {
+        source_id: h.source_id,
+        checked_at: OffsetDateTime::now_utc(),
+    };
+    ProbedProviderRegistry::new(registry.clone())
+        .refresh(refresh, true)
+        .await
+        .unwrap();
+    let resolved = registry.resolve(&h.provider_id).await.unwrap();
+    assert_eq!(resolved.artifact_id, installed.artifact_id);
+    database.shutdown().await.unwrap();
 }

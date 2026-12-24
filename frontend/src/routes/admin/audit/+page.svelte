@@ -25,7 +25,7 @@ import AdminFrame from "#/routes/admin/AdminFrame.svelte";
 
 const resources = [
   { value: "all", label: "All areas" },
-  ...["Authentication", "Backups", "Configuration", "Mappings", "Providers", "Users"].map((value) => ({
+  ...["Authentication", "Configuration", "Mappings", "Providers", "Users"].map((value) => ({
     value,
     label: value,
   })),

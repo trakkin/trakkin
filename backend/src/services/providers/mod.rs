@@ -42,8 +42,7 @@ use artifacts::artifact_matches;
 use sources::{SourceRow, provider_source_restore_required, provider_source_revoked};
 use support::*;
 
-pub(crate) const RESTORE_REFRESH_REQUIRED: &str =
-    "Refresh this provider source after restoring a backup.";
+pub(crate) const RESTORE_REFRESH_REQUIRED: &str = "Refresh this provider source after a restore.";
 const PROVIDER_EXECUTABLE: &str = "provider";
 
 #[derive(Clone)]

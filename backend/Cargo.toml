@@ -25,7 +25,6 @@ path = "tests/adapters/process_conformance.rs"
 harness = false
 
 [dependencies]
-age = { version = "0.13.0", default-features = false }
 argon2 = "0.6.0"
 axum = "0.8.9"
 chacha20poly1305 = "0.11.0"
@@ -67,7 +66,6 @@ sqlx = { version = "0.9.1", default-features = false, features = [
   "time",
   "uuid",
 ] }
-tar = { version = "0.4.47", default-features = false }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 time = { version = "0.3.55", default-features = false, features = ["formatting", "macros", "parsing", "serde", "std"] }
@@ -131,9 +129,6 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
-
-[profile.dev.package.age]
-opt-level = 3
 
 [profile.dev.package.argon2]
 opt-level = 3

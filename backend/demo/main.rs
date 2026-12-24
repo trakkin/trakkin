@@ -201,7 +201,7 @@ async fn main() -> Result<()> {
     let host =
         Host::from_database(isolated::start(&data).await?, OffsetDateTime::now_utc()).await?;
     let instance = host
-        .instance(&data, PublicUrl::default(), Some(address), &auth)
+        .instance(PublicUrl::default(), Some(address), &auth)
         .await?;
     let root_path = instance.root_path();
     let host = host

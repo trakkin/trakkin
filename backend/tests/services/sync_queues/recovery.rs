@@ -1,9 +1,11 @@
+use std::fs::File;
+
 use time::OffsetDateTime;
 use trakkin::{
     models::{mappings::SaveMapping, providers::ProviderLaunchResolver},
-    runtime::{backup, host::Host},
+    runtime::dump,
     services::providers::PostgresProviderRegistry,
-    storage::{mappings::MappingUpdates, sync::LockMode},
+    storage::{connections::ConnectionMasterKey, mappings::MappingUpdates, sync::LockMode},
 };
 
 use super::*;
@@ -21,7 +23,6 @@ async fn managed_restore_fences_old_plans_and_preserves_dispatched_attempts() {
         .unwrap();
     let output = tempfile::tempdir().unwrap();
     let root = harness._directory.path();
-    std::fs::write(root.join("master.key"), [7; 32]).unwrap();
     let retained = launch::seed_provider(
         &harness.database.pool(),
         output.path(),
@@ -99,9 +100,11 @@ async fn managed_restore_fences_old_plans_and_preserves_dispatched_attempts() {
         )
         .await
         .unwrap();
+    let file = output.path().join("trakkin.dump");
+    dump::create(root, File::create(&file).unwrap())
+        .await
+        .unwrap();
     harness.database.shutdown().await.unwrap();
-    let archive = output.path().join("private.tar");
-    backup::create(root, &archive).unwrap();
     harness
         .gateway
         .progress
@@ -113,13 +116,15 @@ async fn managed_restore_fences_old_plans_and_preserves_dispatched_attempts() {
         .await;
     assert_ne!(original, next);
     let restored = output.path().join("restore");
-    backup::restore(&archive, &restored).unwrap();
-    let db = DatabaseRuntime::start(&restored).await.unwrap();
-    let pool = db.pool();
-    let host = Host::from_database(db, OffsetDateTime::now_utc())
-        .await
-        .unwrap();
-    host.prepare_restore(&restored).await.unwrap();
+    dump::restore(
+        &restored,
+        File::open(&file).unwrap(),
+        &ConnectionMasterKey::new([7; 32]),
+    )
+    .await
+    .unwrap();
+    let database = DatabaseRuntime::start(&restored).await.unwrap();
+    let pool = database.pool();
     let registry = PostgresProviderRegistry::new(
         pool.clone(),
         restored.join("providers"),
@@ -224,5 +229,5 @@ async fn managed_restore_fences_old_plans_and_preserves_dispatched_attempts() {
     assert!(harness.gateway.received_batches.lock().unwrap().is_empty());
     sync::scan(&service.catalog, [SOURCE, DESTINATION]).await;
     enable().await.unwrap();
-    host.shutdown().await.unwrap();
+    database.shutdown().await.unwrap();
 }

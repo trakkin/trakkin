@@ -532,56 +532,28 @@ async fn reconciliation_preserves_selected_releases_and_blocks_missing_or_invali
     assert!(error.is_none());
     let history = installation_history(&database.pool()).await;
     assert_eq!(history.len(), 5);
-    database.shutdown().await.expect("database shuts down");
-    std::fs::write(directory.path().join("master.key"), [7; 32]).unwrap();
-    tokio::fs::remove_dir_all(artifact_directory(&persistent_root, missing_artifact_id))
-        .await
-        .unwrap();
-    let output = tempdir().unwrap();
-    let archive = output.path().join("backup.tar");
-    trakkin::runtime::backup::create(directory.path(), &archive).unwrap();
-    let restored = output.path().join("restored");
-    trakkin::runtime::backup::restore(&archive, &restored).unwrap();
-    let database = DatabaseRuntime::start(&restored).await.unwrap();
+    let restored = tempdir().unwrap();
+    let restored_root = restored.path().join("providers");
     let registry = PostgresProviderRegistry::new(
         database.pool(),
-        restored.join("providers"),
-        restored.join("runtime"),
+        restored_root.clone(),
+        restored.path().join("runtime"),
     );
     registry.reconcile().await.unwrap();
     assert_eq!(installation_history(&database.pool()).await, history);
-    let valid = registry
-        .resolve_provider(&qualified(valid_source_id, "dev.trakkin.valid"))
-        .await
-        .unwrap();
-    assert_eq!(valid.artifact_id, valid_artifact_id);
-    assert!(valid.executable.starts_with(&restored));
-    assert!(
-        artifact_directory(&restored.join("providers"), previous_artifact_id)
-            .join("provider")
-            .is_file()
-    );
-    assert!(
-        registry
-            .resolve_provider(&qualified(missing_source_id, "dev.trakkin.missing"))
-            .await
-            .is_err()
-    );
+    let valid = qualified(valid_source_id, "dev.trakkin.valid");
+    assert!(registry.resolve_provider(&valid).await.is_err());
     write_executable(
-        &artifact_directory(&restored.join("providers"), missing_artifact_id).join("provider"),
-        b"missing-provider",
+        &artifact_directory(&restored_root, valid_artifact_id).join("provider"),
+        b"valid-provider",
     )
     .await;
     registry.reconcile().await.unwrap();
     assert_eq!(
-        registry
-            .resolve_provider(&qualified(missing_source_id, "dev.trakkin.missing"))
-            .await
-            .unwrap()
-            .artifact_id,
-        missing_artifact_id
+        registry.resolve_provider(&valid).await.unwrap().artifact_id,
+        valid_artifact_id
     );
-    database.shutdown().await.unwrap();
+    database.shutdown().await.expect("database shuts down");
 }
 
 #[tokio::test]

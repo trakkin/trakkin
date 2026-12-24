@@ -225,7 +225,6 @@ async fn administrators_manage_users_sessions_and_policy_without_exposing_creden
     let audit = format!("{api}/admin/audit");
     let overview = json_response(admin(client.get(format!("{api}/admin/overview")))).await;
     assert_eq!(overview["embedded"], true);
-    assert_eq!(overview["backupsAvailable"], true);
     assert!(overview["databaseBytes"].as_i64().unwrap() > 0);
     assert_eq!(overview["runningWorkers"], overview["workers"]);
     let sources = format!("{api}/provider-sources");
@@ -313,7 +312,7 @@ async fn administrators_manage_users_sessions_and_policy_without_exposing_creden
         .await,
         403
     );
-    for path in ["users", "admin/audit", "admin/overview", "admin/backups"] {
+    for path in ["users", "admin/audit", "admin/overview"] {
         assert_eq!(
             status_code(
                 client

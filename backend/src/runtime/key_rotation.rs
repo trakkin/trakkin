@@ -340,31 +340,6 @@ mod tests {
             b"private-fixture-token"
         );
         database.shutdown().await.unwrap();
-        let backup = tempfile::tempdir().unwrap();
-        let archive = backup.path().join("rotated.tar");
-        crate::runtime::backup::create(directory.path(), &archive).unwrap();
-        let restored = backup.path().join("restored");
-        crate::runtime::backup::restore(&archive, &restored).unwrap();
-        assert_eq!(
-            crate::runtime::key_rotation::read_key(&restored.join("master.key")).unwrap(),
-            next
-        );
-        let database = crate::storage::database::DatabaseRuntime::start(&restored)
-            .await
-            .unwrap();
-        let current = encrypted(&database.pool(), identity).await;
-        assert_eq!(
-            decrypt_secret(
-                &ConnectionMasterKey::new(next),
-                connection,
-                "token",
-                &current.0,
-                &current.1
-            )
-            .unwrap(),
-            b"private-fixture-token"
-        );
-        database.shutdown().await.unwrap();
     }
 
     #[tokio::test]

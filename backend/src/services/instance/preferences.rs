@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, env, path::Path};
+use std::{collections::BTreeMap, env};
 
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool, types::Json};
@@ -8,10 +8,7 @@ use utoipa::ToSchema;
 
 use super::{InstanceService, invalid, managed, unavailable};
 use crate::{
-    error::ApplicationError,
-    models::{auth::OWNER_ID, schedule::Schedule},
-    services::auth::AuthService,
-    storage::audit,
+    error::ApplicationError, models::auth::OWNER_ID, services::auth::AuthService, storage::audit,
 };
 
 const DEFAULTS: &[(&str, &str)] = &[
@@ -22,12 +19,6 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("UPDATE_CHECKS_ENABLED", "true"),
     ("UPDATE_CHECK_INTERVAL", "24h"),
     ("RECOVERY_RETENTION_DAYS", "30"),
-    ("BACKUP_ENABLED", "false"),
-    ("BACKUP_SCHEDULE", "0 3 * * *"),
-    ("BACKUP_DESTINATION", ""),
-    ("BACKUP_RETENTION_COUNT", "7"),
-    ("BACKUP_RETENTION_DAYS", "30"),
-    ("BACKUP_RECIPIENT", ""),
 ];
 
 type Values = BTreeMap<String, String>;
@@ -63,16 +54,6 @@ pub(crate) struct SettingChange {
     value: Option<String>,
 }
 
-#[derive(Clone, PartialEq)]
-pub(crate) struct BackupOptions {
-    pub enabled: bool,
-    pub schedule: Schedule,
-    pub destination: String,
-    pub retain_count: u32,
-    pub retain_days: u32,
-    pub recipient: String,
-}
-
 #[derive(Clone)]
 pub(crate) struct Preferences {
     pub password_enabled: bool,
@@ -81,7 +62,6 @@ pub(crate) struct Preferences {
     pub idle: Option<i64>,
     pub update_interval: Option<i64>,
     pub recovery_days: i32,
-    pub backup: BackupOptions,
     pub settings: Vec<Setting>,
 }
 
@@ -99,15 +79,6 @@ fn seconds(value: &str) -> Option<i64> {
     let value = number.parse::<i64>().ok()?.checked_mul(multiplier)?;
     (value > 0 && value <= 253402300799 - OffsetDateTime::now_utc().unix_timestamp())
         .then_some(value)
-}
-
-impl BackupOptions {
-    pub(crate) fn next_run(&self, now: OffsetDateTime) -> Option<OffsetDateTime> {
-        if !self.enabled {
-            return None;
-        }
-        self.schedule.next(now).ok().flatten()
-    }
 }
 
 impl Preferences {
@@ -164,48 +135,17 @@ impl Preferences {
         if interval < 60 {
             return Err(invalid("Update checks must be at least a minute apart"));
         }
-        let count = |key: &str| {
-            values[key]
-                .parse::<u32>()
-                .map_err(|_| invalid(&format!("TRAKKIN_APP_{key} expects a non-negative integer")))
-        };
-        let backup = BackupOptions {
-            enabled: boolean("BACKUP_ENABLED")?,
-            schedule: Schedule::Cron {
-                expression: values["BACKUP_SCHEDULE"].clone(),
-            },
-            destination: values["BACKUP_DESTINATION"].clone(),
-            retain_count: count("BACKUP_RETENTION_COUNT")?,
-            retain_days: count("BACKUP_RETENTION_DAYS")?,
-            recipient: values["BACKUP_RECIPIENT"].clone(),
-        };
-        backup
-            .schedule
-            .next(OffsetDateTime::now_utc())
-            .map_err(|_| invalid("Use a five-field UTC cron schedule"))?;
-        if (!backup.destination.is_empty() || backup.enabled)
-            && !Path::new(&backup.destination).is_absolute()
-        {
-            return Err(invalid(
-                "Use an absolute backup directory outside the data directory",
-            ));
-        }
-        if !backup.recipient.is_empty() && backup.recipient.parse::<age::pq::Recipient>().is_err() {
-            return Err(invalid(
-                "Enter an age public recipient starting with age1pq1",
-            ));
-        }
         Ok(Self {
             password_enabled: boolean("PASSWORD_ENABLED")?,
             allow_registration: boolean("OIDC_ALLOW_REGISTRATION")?,
             lifetime: timeout("SESSION_LIFETIME")?,
             idle: timeout("IDLE_TIMEOUT")?,
             update_interval: boolean("UPDATE_CHECKS_ENABLED")?.then_some(interval),
-            recovery_days: i32::try_from(count("RECOVERY_RETENTION_DAYS")?)
+            recovery_days: values["RECOVERY_RETENTION_DAYS"]
+                .parse()
                 .ok()
                 .filter(|d| *d > 0)
                 .ok_or_else(|| invalid("Recovery retention must be a positive number of days"))?,
-            backup,
             settings,
         })
     }
@@ -218,7 +158,6 @@ impl InstanceService {
         actor: &str,
         auth: &AuthService,
         changes: Vec<SettingChange>,
-        directory: &Path,
     ) -> Result<Preferences, ApplicationError> {
         let Json(mut saved): Json<Values> =
             sqlx::query_scalar("SELECT options FROM instance_settings WHERE singleton")
@@ -236,9 +175,6 @@ impl InstanceService {
                 .ok_or_else(|| invalid("Unknown configuration field"))?;
             if setting.source == SettingSource::Environment {
                 return Err(managed(name));
-            }
-            if name.starts_with("TRAKKIN_APP_BACKUP_") && !self.backups_available {
-                return Err(invalid("This instance requires externally managed backups"));
             }
             auth_changed |= matches!(
                 name.as_str(),
@@ -267,12 +203,6 @@ impl InstanceService {
             return Err(invalid(
                 "Sign in with OpenID Connect before turning off password sign-in.",
             ));
-        }
-        if (!before.backup.enabled && after.backup.enabled
-            || before.backup.destination != after.backup.destination)
-            && !after.backup.destination.is_empty()
-        {
-            crate::runtime::backup::destination(directory, &after.backup.destination).await?;
         }
         for (old, new) in before.settings.iter().zip(&after.settings) {
             if old.value != new.value || old.source != new.source {

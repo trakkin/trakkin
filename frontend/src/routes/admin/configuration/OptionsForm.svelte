@@ -15,8 +15,6 @@ type Field = {
   description: string;
   toggle?: boolean;
   disabledReason?: string;
-  placeholder?: string;
-  warning?: (value: string) => string | undefined;
 };
 
 type Props = {
@@ -25,10 +23,9 @@ type Props = {
   fields: Field[];
   busy: boolean;
   onsave: (changes: SettingChange[]) => Promise<void>;
-  dirty?: boolean;
 };
 
-let { children, options, fields, busy, onsave, dirty = $bindable(false) }: Props = $props();
+let { children, options, fields, busy, onsave }: Props = $props();
 let drafts = $state<Record<string, string>>({});
 let saved = $state(false);
 let saving = $state(false);
@@ -46,9 +43,6 @@ const changes = $derived(
     .filter((row) => row.initial !== row.draft)
     .map(({ variable, draft }) => ({ variable, value: draft.trim() || null })),
 );
-$effect(() => {
-  dirty = changes.length > 0;
-});
 
 function edit(variable: string, value: string) {
   drafts[variable] = value;
@@ -89,7 +83,6 @@ async function save(event: SubmitEvent) {
         variable={row.variable}
         {managed}
         disabledReason={row.disabledReason}
-        warning={row.warning?.(effective)}
         description={row.description}
       >
         <div class="flex min-h-(--control-height) items-center gap-2">
@@ -104,7 +97,7 @@ async function save(event: SubmitEvent) {
             <TextInput
               aria-label={row.label}
               value={row.draft}
-              placeholder={row.defaultValue || row.placeholder}
+              placeholder={row.defaultValue}
               {disabled}
               autocomplete="off"
               spellcheck={false}

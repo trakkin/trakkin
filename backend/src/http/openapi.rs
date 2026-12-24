@@ -80,8 +80,6 @@ use crate::{
         instance::instance_settings,
         instance::server_overview,
         instance::latest_release,
-        instance::list_backups,
-        instance::start_backup,
         instance::audit_history,
         instance::update_instance_settings,
         operations::get_operations,

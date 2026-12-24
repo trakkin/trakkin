@@ -14,10 +14,7 @@ use trakkin_web::PublicUrl;
 
 use crate::{
     models::auth::OidcSettings,
-    runtime::{
-        backup::RESTORE_MARKER,
-        key_rotation::{PENDING_KEY, read_key},
-    },
+    runtime::key_rotation::{PENDING_KEY, read_key},
     services::auth::{AuthConfig, AuthPolicy, InitialAdmin},
     storage::connections::ConnectionMasterKey,
 };
@@ -25,7 +22,6 @@ use crate::{
 pub(super) struct Configuration {
     pub(super) auth: AuthConfig,
     pub(super) public_url: PublicUrl,
-    pub(super) restore: bool,
     pub(super) bind_address: Option<SocketAddr>,
     pub(super) data_directory: PathBuf,
     pub(super) database_url: Option<String>,
@@ -40,9 +36,7 @@ pub(super) enum RuntimeDirectory {
 
 #[derive(Debug, Error)]
 pub(super) enum ConfigurationError {
-    #[error(
-        "usage: trakkin [healthcheck | restore | rotate-master-key | backup DESTINATION | restore-backup ARCHIVE NEW_DATA_DIRECTORY]"
-    )]
+    #[error("usage: trakkin [healthcheck | dump | restore [FILE] | rotate-master-key]")]
     Usage,
     #[error("TRAKKIN_APP_PUBLIC_URL must be an HTTP or HTTPS URL with an optional path prefix")]
     PublicUrl,
@@ -62,6 +56,14 @@ pub(super) enum ConfigurationError {
         "this operation requires managed PostgreSQL without database/master-key overrides; unset TRAKKIN_APP_DATABASE_URL and TRAKKIN_APP_MASTER_KEY"
     )]
     ManagedInstanceRequired,
+    #[error(
+        "this command works on Trakkin's own database. With TRAKKIN_APP_DATABASE_URL, use pg_dump and pg_restore, then run trakkin restore without a file"
+    )]
+    ExternalDatabase,
+    #[error(
+        "send the dump to a file, for example: trakkin dump > trakkin.dump. With Docker Compose, use exec -T"
+    )]
+    TerminalOutput,
     #[error("master-key rotation is pending; run rotate-master-key before starting Trakkin")]
     PendingKeyRotation,
     #[error("TRAKKIN_APP_BIND is not a valid socket address: {0}")]
@@ -168,7 +170,7 @@ fn authentication() -> Result<AuthConfig, ConfigurationError> {
 }
 
 impl Configuration {
-    pub(super) fn load(restore: bool) -> Result<Self, ConfigurationError> {
+    pub(super) fn load() -> Result<Self, ConfigurationError> {
         let auth = authentication()?;
         let public_url = optional_setting("TRAKKIN_APP_PUBLIC_URL")?
             .map(|value| PublicUrl::parse(&value).ok_or(ConfigurationError::PublicUrl))
@@ -181,11 +183,6 @@ impl Configuration {
         }
         let database_url = optional_setting("TRAKKIN_APP_DATABASE_URL")?;
         let master_key = optional_setting("TRAKKIN_APP_MASTER_KEY")?;
-        if (database_url.is_some() || master_key.is_some())
-            && data_directory.join(RESTORE_MARKER).try_exists()?
-        {
-            return Err(ConfigurationError::ManagedInstanceRequired);
-        }
         let provider_runtime_directory = match env::var_os("TRAKKIN_APP_PROVIDER_RUNTIME_DIR") {
             Some(path) if path.is_empty() => {
                 return Err(ConfigurationError::InvalidSetting(
@@ -202,7 +199,6 @@ impl Configuration {
         Ok(Self {
             auth,
             public_url,
-            restore,
             bind_address,
             data_directory,
             database_url,

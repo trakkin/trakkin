@@ -10,8 +10,8 @@ use tokio::{net::TcpListener, sync::oneshot, time::timeout};
 use tracing::{debug, error, info, warn};
 
 use super::{
-    backup::BackupError,
     diagnostics,
+    dump::DumpError,
     host::{Host, HostError},
     key_rotation::KeyRotationError,
 };
@@ -19,7 +19,6 @@ use crate::http;
 #[cfg(not(feature = "embedded-database"))]
 use crate::storage::database::DatabaseError;
 use configuration::{Configuration, ConfigurationError};
-pub(super) use healthcheck::LISTENER;
 use offline::Command;
 
 const HTTP_SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(5);
@@ -31,7 +30,9 @@ enum MainError {
     #[error(transparent)]
     KeyRotation(#[from] KeyRotationError),
     #[error(transparent)]
-    Backup(#[from] BackupError),
+    Dump(DumpError),
+    #[error(transparent)]
+    Restore(DumpError),
     #[error(transparent)]
     Configuration(#[from] ConfigurationError),
     #[error(transparent)]
@@ -58,8 +59,8 @@ pub async fn run_from_environment() -> ExitCode {
     }
 }
 
-async fn run(restore: bool) -> Result<(), MainError> {
-    let configuration = Configuration::load(restore)?;
+async fn run() -> Result<(), MainError> {
+    let configuration = Configuration::load()?;
     let logging_directory = configuration.data_directory.clone();
     let _logging = tokio::task::spawn_blocking(move || diagnostics::initialize(&logging_directory))
         .await
@@ -97,20 +98,9 @@ async fn run_configured(configuration: Configuration) -> Result<(), MainError> {
         Some(database_url) => Host::connect(database_url, started_at).await?,
         None => start_embedded_host(&configuration.data_directory, started_at).await?,
     };
-    if configuration.restore {
-        let restore = host.prepare_restore(&configuration.data_directory).await;
-        let shutdown = host.shutdown().await;
-        restore?;
-        shutdown?;
-        info!(
-            "Restore complete. Restart Trakkin and refresh your provider sources before reconnecting."
-        );
-        return Ok(());
-    }
     let (listener, instance) = match async {
         let mut instance = host
             .instance(
-                &configuration.data_directory,
                 configuration.public_url,
                 configuration.bind_address,
                 &configuration.auth,
@@ -219,7 +209,7 @@ async fn start_embedded_host(
     Err(DatabaseError::EmbeddedDatabaseDisabled.into())
 }
 
-async fn shutdown_signal() {
+pub(super) async fn shutdown_signal() {
     #[cfg(unix)]
     {
         let terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate());
@@ -246,7 +236,8 @@ impl MainError {
         match self {
             Self::Healthcheck(_) => "healthcheck",
             Self::KeyRotation(_) => "key_rotation",
-            Self::Backup(_) => "backup",
+            Self::Dump(_) => "dump",
+            Self::Restore(_) => "restore",
             Self::Configuration(_) => "configuration",
             Self::Host(_) => "host_runtime",
             Self::Logging(_) => "logging",

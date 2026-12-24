@@ -82,7 +82,6 @@ export const configuration: InstanceSettings = {
   publicUrlRequired: false,
   authManaged: false,
   embedded: true,
-  backupsAvailable: true,
   options: Object.entries({
     PASSWORD_ENABLED: "true",
     OIDC_ALLOW_REGISTRATION: "true",
@@ -91,12 +90,6 @@ export const configuration: InstanceSettings = {
     UPDATE_CHECKS_ENABLED: "true",
     UPDATE_CHECK_INTERVAL: "24h",
     RECOVERY_RETENTION_DAYS: "30",
-    BACKUP_ENABLED: "false",
-    BACKUP_SCHEDULE: "0 3 * * *",
-    BACKUP_DESTINATION: "",
-    BACKUP_RETENTION_COUNT: "7",
-    BACKUP_RETENTION_DAYS: "30",
-    BACKUP_RECIPIENT: "",
   }).map(([key, value]) => ({ variable: `TRAKKIN_APP_${key}`, value, defaultValue: value, source: "default" })),
 };
 
@@ -115,7 +108,7 @@ export async function fallback(route: Route) {
   if (url.pathname === "/api/v1/settings/instance") return json(route, configuration);
   if (url.pathname === "/api/v1/settings/sign-in")
     return json(route, { ownerLinked: false, hasPassword: true, managed: false, hasSecret: false });
-  if (url.pathname === "/api/v1/admin/backups" || url.pathname === "/api/v1/admin/audit") return json(route, []);
+  if (url.pathname === "/api/v1/admin/audit") return json(route, []);
   if (url.pathname === "/api/v1/auth/session")
     return json(route, {
       user: administrator,

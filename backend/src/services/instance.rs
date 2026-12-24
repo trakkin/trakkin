@@ -10,7 +10,7 @@ use std::{
 
 use sqlx::PgPool;
 use time::OffsetDateTime;
-use tokio::sync::{Mutex, Notify, watch};
+use tokio::sync::{Mutex, watch};
 use trakkin_web::PublicUrl;
 
 use crate::{
@@ -30,10 +30,8 @@ pub(crate) const DEFAULT_BIND: SocketAddr =
 
 #[derive(Clone)]
 pub struct InstanceService {
-    pub(crate) pool: PgPool,
+    pool: PgPool,
     pub(crate) preferences: watch::Sender<Preferences>,
-    pub(crate) backups_available: bool,
-    pub(crate) backup_requested: Arc<Notify>,
     changes: Arc<Mutex<()>>,
     release_check: Arc<Mutex<()>>,
     pub(crate) workers: Vec<tokio::task::AbortHandle>,
@@ -87,9 +85,7 @@ impl InstanceService {
         Ok(Self {
             preferences: Preferences::load(&pool).await?,
             changes: Arc::default(),
-            backup_requested: Arc::default(),
             release_check: Arc::default(),
-            backups_available: embedded && std::env::var_os("TRAKKIN_APP_MASTER_KEY").is_none(),
             pool,
             workers: Vec::new(),
             public_url,

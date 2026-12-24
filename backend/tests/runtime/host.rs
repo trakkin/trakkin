@@ -1,4 +1,4 @@
-use std::{process::Stdio, time::Duration};
+use std::{fs::File, process::Stdio, time::Duration};
 
 use reqwest::{RequestBuilder, Response, StatusCode};
 use serde_json::{Value, json};
@@ -104,7 +104,8 @@ async fn invalid_invocations_never_initialize_storage() {
     let address = available_address();
     for args in [
         ["unknown", ""],
-        ["restore", "extra"],
+        ["dump", "extra"],
+        ["restore", "missing.dump"],
         ["healthcheck", "extra"],
     ] {
         let status = timeout(
@@ -124,6 +125,17 @@ async fn invalid_invocations_never_initialize_storage() {
             .unwrap();
         assert!(!status.success());
     }
+    for args in [&["dump"][..], &["restore", "trakkin.dump"]] {
+        let external = host_command(directory.path(), &address)
+            .args(args)
+            .env("TRAKKIN_APP_DATABASE_URL", "postgresql://127.0.0.1:1/other")
+            .stderr(Stdio::piped())
+            .output()
+            .await
+            .unwrap();
+        assert!(!external.status.success());
+        assert!(String::from_utf8_lossy(&external.stderr).contains("use pg_dump and pg_restore"));
+    }
     let status = host_command(directory.path(), &address)
         .env("TRAKKIN_APP_AUTH_ENABLED", "off")
         .status()
@@ -133,35 +145,8 @@ async fn invalid_invocations_never_initialize_storage() {
     assert_eq!(directory.path().read_dir().unwrap().count(), 0);
 }
 
-#[tokio::test]
-async fn automatic_quarantine_rejects_database_and_key_overrides() {
-    let directory = tempdir().unwrap();
-    let marker = directory
-        .path()
-        .join(trakkin::runtime::backup::RESTORE_MARKER);
-    std::fs::write(&marker, "restore required").unwrap();
-    for (name, value) in [
-        (
-            "TRAKKIN_APP_DATABASE_URL",
-            "postgresql://127.0.0.1:1/other".to_owned(),
-        ),
-        ("TRAKKIN_APP_MASTER_KEY", "aa".repeat(32)),
-    ] {
-        let result = host_command(directory.path(), &available_address())
-            .env(name, value)
-            .stderr(Stdio::piped())
-            .output()
-            .await
-            .unwrap();
-        assert!(!result.status.success());
-        assert!(String::from_utf8_lossy(&result.stderr).contains("managed PostgreSQL"));
-        assert!(marker.exists());
-        assert_eq!(directory.path().read_dir().unwrap().count(), 1);
-    }
-}
-
 #[tokio::test(flavor = "multi_thread")]
-async fn offline_key_rotation_fences_startup_backup_and_live_instances() {
+async fn offline_key_rotation_fences_startup_and_live_instances() {
     let directory = prepared_directory().await;
     let address = available_address();
     let host = host_command(directory.path(), &address).spawn().unwrap();
@@ -200,18 +185,6 @@ async fn offline_key_rotation_fences_startup_backup_and_live_instances() {
         .unwrap();
     assert!(!startup.status.success());
     assert!(String::from_utf8_lossy(&startup.stderr).contains("rotation is pending"));
-    let archive_directory = tempdir().unwrap();
-    let archive = archive_directory.path().join("blocked.tar");
-    let backup = host_command(directory.path(), &address)
-        .arg("backup")
-        .arg(&archive)
-        .stderr(Stdio::piped())
-        .output()
-        .await
-        .unwrap();
-    assert!(!backup.status.success());
-    assert!(String::from_utf8_lossy(&backup.stderr).contains("pending master-key rotation"));
-    assert!(!archive.exists());
     for variable in ["TRAKKIN_APP_DATABASE_URL", "TRAKKIN_APP_MASTER_KEY"] {
         let unsupported = host_command(directory.path(), &address)
             .arg("rotate-master-key")
@@ -630,7 +603,7 @@ async fn restore_command_preserves_private_overlays_without_serving() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn offline_backup_restores_instance_data_at_a_new_location() {
+async fn dump_of_a_running_instance_restores_in_a_new_or_existing_directory() {
     let directory = prepared_directory().await;
     let output = tempdir().unwrap();
     let address = available_address();
@@ -658,7 +631,7 @@ async fn offline_backup_restores_instance_data_at_a_new_location() {
         &original,
         "POST",
         "/api/v1/provider-sources",
-        Some(json!({"repositoryUrl": "http://127.0.0.1:9/backup-fixture", "publisher": publisher})),
+        Some(json!({"repositoryUrl": "http://127.0.0.1:9/dump-fixture", "publisher": publisher})),
     )
     .await;
     assert_eq!(listed.0, 201);
@@ -686,42 +659,49 @@ async fn offline_backup_restores_instance_data_at_a_new_location() {
     .await;
     assert_eq!(revoked.0, 200);
     assert!(revoked.1["revokedAt"].is_string());
-    let archive = output.path().join("private-backup.tar");
-    assert!(
-        !host_command(directory.path(), &address)
-            .arg("backup")
-            .arg(&archive)
-            .status()
-            .await
-            .unwrap()
-            .success()
-    );
-    assert!(!archive.exists());
+    let file = output.path().join("trakkin.dump");
+    let dump = host_command(directory.path(), &address)
+        .arg("dump")
+        .output()
+        .await
+        .unwrap();
+    assert!(dump.status.success());
+    assert_eq!(String::from_utf8_lossy(&dump.stderr), "");
+    std::fs::write(&file, dump.stdout).unwrap();
+    let state = request(&original, "GET", "/api/v1/mappings/state", None).await;
+    let later = request(
+        &original,
+        "POST",
+        "/api/v1/mappings",
+        Some(json!({
+            "expectedFingerprint": state.1["fingerprint"],
+            "record": "example.identities://title/tt0133093 <=> example.registry://movie/604"
+        })),
+    )
+    .await;
+    assert_eq!(later.0, 200);
+    let running = host_command(directory.path(), &address)
+        .arg("restore")
+        .arg(&file)
+        .stderr(Stdio::piped())
+        .output()
+        .await
+        .unwrap();
+    assert!(!running.status.success());
+    assert!(String::from_utf8_lossy(&running.stderr).contains("Stop it first"));
     stop_host(child).await;
-    assert!(
-        host_command(directory.path(), &address)
-            .arg("backup")
-            .arg(&archive)
-            .status()
-            .await
-            .unwrap()
-            .success()
-    );
     let restored_directory = output.path().join("restored");
+    let restore = host_command(&restored_directory, &address)
+        .args(["restore", "-"])
+        .stdin(File::open(&file).unwrap())
+        .stderr(Stdio::piped())
+        .output()
+        .await
+        .unwrap();
     assert!(
-        host_command(directory.path(), &address)
-            .arg("restore-backup")
-            .arg(&archive)
-            .arg(&restored_directory)
-            .status()
-            .await
-            .unwrap()
-            .success()
-    );
-    assert!(
-        restored_directory
-            .join(trakkin::runtime::backup::RESTORE_MARKER)
-            .exists()
+        restore.status.success(),
+        "{}",
+        String::from_utf8_lossy(&restore.stderr)
     );
     let restored_address = available_address();
     let child = host_command(&restored_directory, &restored_address)
@@ -749,7 +729,7 @@ async fn offline_backup_restores_instance_data_at_a_new_location() {
     assert_eq!(retained["revokedAt"], revoked.1["revokedAt"]);
     assert_eq!(
         retained["lastError"],
-        "Refresh this provider source after restoring a backup."
+        "Refresh this provider source after a restore."
     );
     let refreshed = request(
         &restored_address,
@@ -772,17 +752,24 @@ async fn offline_backup_restores_instance_data_at_a_new_location() {
     .await;
     assert_eq!(trusted_again.0, 200);
     assert!(trusted_again.1["revokedAt"].is_null());
-    assert!(
-        !restored_directory
-            .join(trakkin::runtime::backup::RESTORE_MARKER)
-            .exists()
-    );
     stop_host(child).await;
-    let child = host_command(directory.path(), &address).spawn().unwrap();
-    wait_until_listening(&address).await;
+    assert!(
+        host_command(directory.path(), &address)
+            .arg("restore")
+            .arg(&file)
+            .status()
+            .await
+            .unwrap()
+            .success()
+    );
+    let replaced_address = available_address();
+    let child = host_command(directory.path(), &replaced_address)
+        .spawn()
+        .unwrap();
+    wait_until_listening(&replaced_address).await;
     assert_eq!(
-        request(&original, "GET", "/api/v1/mappings", None).await.0,
-        200
+        request(&replaced_address, "GET", "/api/v1/mappings", None).await,
+        mappings
     );
     stop_host(child).await;
 }
@@ -1184,86 +1171,4 @@ async fn request(
         })
     };
     (status, body)
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn encrypted_online_backups_verify_restore_and_prune_only_our_archives() {
-    use age::secrecy::ExposeSecret;
-
-    let directory = prepared_directory().await;
-    let output = tempdir().unwrap();
-    let address = available_address();
-    let key = age::pq::Identity::generate();
-    let keyfile = output.path().join("identity");
-    std::fs::write(&keyfile, key.to_string().expose_secret()).unwrap();
-    let host = host_command(directory.path(), &address)
-        .env("TRAKKIN_APP_BACKUP_DESTINATION", output.path())
-        .env("TRAKKIN_APP_BACKUP_RECIPIENT", key.to_public().to_string())
-        .env("TRAKKIN_APP_BACKUP_RETENTION_COUNT", "1")
-        .spawn()
-        .unwrap();
-    wait_until_listening(&address).await;
-    let path = "/api/v1/admin/backups";
-    let overview = "/api/v1/admin/overview";
-    let settings = "/api/v1/settings/instance";
-    let schedule = json!({"options":[
-        {"variable":"TRAKKIN_APP_BACKUP_SCHEDULE","value":"0 0 1 1 *"},
-        {"variable":"TRAKKIN_APP_BACKUP_ENABLED","value":"true"}
-    ]});
-    assert_eq!(
-        request(&address, "PUT", settings, Some(schedule)).await.0,
-        200
-    );
-    assert!(request(&address, "GET", overview, None).await.1["nextBackup"].is_number());
-    let mut archives = Vec::new();
-    for _ in 0..2 {
-        assert_eq!(request(&address, "POST", path, None).await.0, 202);
-        let latest = tokio::time::timeout(std::time::Duration::from_secs(90), async {
-            loop {
-                let (_, runs) = request(&address, "GET", path, None).await;
-                if runs[0]["finishedAt"].is_number() {
-                    break runs[0].clone();
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-            }
-        })
-        .await
-        .unwrap();
-        assert!(latest["error"].is_null(), "{latest}");
-        assert_eq!(latest["encrypted"], true);
-        let archive = output.path().join(format!(
-            "trakkin-{}.tar.age",
-            latest["id"].as_str().unwrap()
-        ));
-        assert_eq!(
-            std::fs::metadata(&archive).unwrap().len(),
-            latest["sizeBytes"].as_u64().unwrap()
-        );
-        archives.push(archive);
-    }
-    assert!(!archives[0].exists());
-    assert!(keyfile.exists());
-    let restored = output.path().join("restored");
-    let result = host_command(directory.path(), &address)
-        .arg("restore-backup")
-        .arg(&archives[1])
-        .arg(&restored)
-        .env("TRAKKIN_APP_BACKUP_IDENTITY", &keyfile)
-        .stderr(std::process::Stdio::piped())
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    stop_host(host).await;
-    let next = available_address();
-    let host = host_command(&restored, &next).spawn().unwrap();
-    wait_until_listening(&next).await;
-    assert_eq!(request(&next, "GET", "/api/v1/users", None).await.0, 200);
-    assert_eq!(request(&next, "GET", path, None).await.1, json!([]));
-    assert!(request(&next, "GET", overview, None).await.1["nextBackup"].is_null());
-    stop_host(host).await;
 }
