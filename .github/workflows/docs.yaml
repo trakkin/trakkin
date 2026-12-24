@@ -27,6 +27,7 @@ jobs:
   build:
     name: Check and build docs
     runs-on: ubuntu-26.04
+    timeout-minutes: 60
     env:
       MISE_AUTO_INSTALL: "0"
     steps:
@@ -66,6 +67,7 @@ jobs:
     if: github.event_name != 'pull_request' && vars.DOCS_DEPLOY_PAGES == 'true'
     needs: build
     runs-on: ubuntu-26.04
+    timeout-minutes: 60
     permissions:
       pages: write
       id-token: write
