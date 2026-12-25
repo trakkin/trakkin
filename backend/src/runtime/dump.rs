@@ -276,13 +276,12 @@ mod tests {
 
     use super::*;
     use crate::{
-        models::auth::OWNER_ID,
         runtime::key_rotation,
         storage::{
             connections::{decrypt_secret, encrypt_secret},
             database::DatabaseRuntime,
         },
-        testing::prepared_directory,
+        testing::{add_credential, prepared_directory},
     };
 
     const KEY: [u8; 32] = [7; 32];
@@ -306,51 +305,15 @@ mod tests {
     }
 
     async fn add_credentials(pool: &PgPool) -> (Uuid, Uuid) {
-        let connection = Uuid::new_v4();
-        let secret = Uuid::new_v4();
         let provider = Uuid::new_v4();
-        let master_key = ConnectionMasterKey::new(KEY);
-        sqlx::query(
-            "INSERT INTO connections (
-    id, user_id, provider_id, display_name, status, created_at, updated_at
-) VALUES (
-    $1, $2, 'fixture', 'Fixture', 'ready',
-    CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
-)
-",
+        let credential = add_credential(pool, KEY, b"private").await;
+        let (nonce, ciphertext) = encrypt_secret(
+            &ConnectionMasterKey::new(KEY),
+            provider,
+            "trakkin:oidc",
+            b"{}",
         )
-        .bind(connection)
-        .bind(OWNER_ID)
-        .execute(pool)
-        .await
         .unwrap();
-        let (nonce, ciphertext) =
-            encrypt_secret(&master_key, connection, "token", b"private").unwrap();
-        sqlx::query(
-            "INSERT INTO encrypted_secrets (
-    id, nonce, ciphertext, encryption_version, created_at, updated_at
-) VALUES ($1, $2, $3, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-",
-        )
-        .bind(secret)
-        .bind(nonce)
-        .bind(ciphertext)
-        .execute(pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO connection_secret_bindings (
-    connection_id, setting_key, secret_id, updated_at
-) VALUES ($1, 'token', $2, CURRENT_TIMESTAMP)
-",
-        )
-        .bind(connection)
-        .bind(secret)
-        .execute(pool)
-        .await
-        .unwrap();
-        let (nonce, ciphertext) =
-            encrypt_secret(&master_key, provider, "trakkin:oidc", b"{}").unwrap();
         sqlx::query(
             "INSERT INTO login_oidc (id, nonce, ciphertext) VALUES ($1, $2, $3)
 ",
@@ -361,7 +324,7 @@ mod tests {
         .execute(pool)
         .await
         .unwrap();
-        (connection, secret)
+        credential
     }
 
     async fn secret(directory: &Path, secret: Uuid) -> Option<(Vec<u8>, Vec<u8>)> {

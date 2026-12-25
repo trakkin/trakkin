@@ -176,57 +176,10 @@ pub(super) fn read_key(path: &Path) -> io::Result<[u8; 32]> {
 
 #[cfg(all(test, feature = "embedded-database", unix))]
 mod tests {
-    use crate::storage::connections::{ConnectionMasterKey, decrypt_secret, encrypt_secret};
-
-    async fn credential(pool: &sqlx::PgPool, key: [u8; 32]) -> (uuid::Uuid, uuid::Uuid) {
-        let connection = uuid::Uuid::new_v4();
-        let identity = uuid::Uuid::new_v4();
-        sqlx::query(
-            "INSERT INTO connections (
-    id, user_id, provider_id, display_name, status, created_at, updated_at
-) VALUES (
-    $1, $2, 'fixture', 'Rotation fixture', 'ready',
-    CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
-)
-",
-        )
-        .bind(connection)
-        .bind(crate::models::auth::OWNER_ID)
-        .execute(pool)
-        .await
-        .unwrap();
-        let (nonce, ciphertext) = encrypt_secret(
-            &ConnectionMasterKey::new(key),
-            connection,
-            "token",
-            b"private-fixture-token",
-        )
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO encrypted_secrets (
-    id, nonce, ciphertext, encryption_version, created_at, updated_at
-) VALUES ($1, $2, $3, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-",
-        )
-        .bind(identity)
-        .bind(nonce)
-        .bind(ciphertext)
-        .execute(pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO connection_secret_bindings (
-    connection_id, setting_key, secret_id, updated_at
-) VALUES ($1, 'token', $2, CURRENT_TIMESTAMP)
-",
-        )
-        .bind(connection)
-        .bind(identity)
-        .execute(pool)
-        .await
-        .unwrap();
-        (identity, connection)
-    }
+    use crate::{
+        storage::connections::{ConnectionMasterKey, decrypt_secret},
+        testing::add_credential,
+    };
 
     async fn encrypted(pool: &sqlx::PgPool, identity: uuid::Uuid) -> (Vec<u8>, Vec<u8>) {
         sqlx::query_as("SELECT nonce, ciphertext FROM encrypted_secrets WHERE id = $1\n")
@@ -247,7 +200,7 @@ mod tests {
         let pool = database.pool();
         let old = [7; 32];
         std::fs::write(directory.path().join("master.key"), old).unwrap();
-        let (identity, connection) = credential(&pool, old).await;
+        let (connection, identity) = add_credential(&pool, old, b"private-fixture-token").await;
         let error = crate::runtime::key_rotation::rotate_store_with_publication(
             directory.path(),
             &pool,
@@ -351,8 +304,8 @@ mod tests {
         let pool = database.pool();
         let old = [9; 32];
         std::fs::write(directory.path().join("master.key"), old).unwrap();
-        let (first, _) = credential(&pool, old).await;
-        let (second, _) = credential(&pool, old).await;
+        let (_, first) = add_credential(&pool, old, b"private-fixture-token").await;
+        let (_, second) = add_credential(&pool, old, b"private-fixture-token").await;
         let original = encrypted(&pool, first).await;
         let repair = encrypted(&pool, second).await;
         sqlx::query("UPDATE encrypted_secrets SET ciphertext = $2 WHERE id = $1\n")
