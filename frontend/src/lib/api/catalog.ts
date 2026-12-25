@@ -5,11 +5,6 @@ import { utf8Hex } from "#/lib/api/scalars.ts";
 
 export type { Entry as CatalogEntry, Page as CatalogPage } from "#/lib/api/generated/client.ts";
 
-export const itemReferences = (item: Api.Item) =>
-  [...item.addresses, ...item.alternates].flatMap((address) =>
-    address.kind === "reference" ? [address.reference] : [],
-  );
-
 export const itemFilter = (key: string) =>
   JSON.stringify({ match: "all", filters: [{ field: "key", op: "eq", values: [key] }] });
 

@@ -3,8 +3,8 @@ import Library from "@lucide/svelte/icons/library";
 import { MappingOperator } from "@trakkin/mapping-editor";
 import { Chip, MediaArtwork } from "@trakkin/svelte";
 import type { MappingResult } from "#/lib/api/generated/client.ts";
-import { artworkImages } from "#/lib/presentation/artwork.ts";
 import { mappingSides, type MappingSide } from "#/lib/presentation/mappings.ts";
+import MappingStatus from "#/routes/mappings/MappingStatus.svelte";
 
 type Props = { claim: MappingResult; source: string; selected: boolean; onselect: () => void };
 
@@ -14,12 +14,12 @@ const [left, right] = $derived(mappingSides(claim));
 </script>
 
 {#snippet side([shown, ...others]: MappingSide[], position: string)}
-  {const { item, reference, title, coverage } = $derived(shown)}
+  {const { reference, title, images, coverage } = $derived(shown)}
   <span class={["flex min-w-0 items-center gap-3", position, claim.rejected && "opacity-60"]}>
     <MediaArtwork
       frame="thumbnail"
       class="w-7 shrink-0 @max-xl:hidden"
-      images={item?.direct ? artworkImages(item.artwork, "portrait") : []}
+      {images}
     >
       {#snippet placeholder()}
         <Library
@@ -70,13 +70,9 @@ const [left, right] = $derived(mappingSides(claim));
     >
       {source}
     </span>
-    <Chip
-      size="inline"
+    <MappingStatus
       class="justify-self-start"
-      tone={claim.rejected ? "neutral" : "success"}
-      status
-    >
-      {claim.rejected ? "Excluded" : "Valid"}
-    </Chip>
+      rejected={claim.rejected}
+    />
   </button>
 </li>

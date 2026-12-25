@@ -6,7 +6,7 @@ import GitMerge from "@lucide/svelte/icons/git-merge";
 import Link2 from "@lucide/svelte/icons/link-2";
 import ListOrdered from "@lucide/svelte/icons/list-ordered";
 import Plus from "@lucide/svelte/icons/plus";
-import { MappingOperator } from "@trakkin/mapping-editor";
+import { MappingOperator, relationLabel } from "@trakkin/mapping-editor";
 import { Button, LoadingState, Notice, SectionHeading } from "@trakkin/svelte";
 import { getItemIdentifiers } from "#/lib/api/catalog.ts";
 import { getErrorMessage } from "#/lib/api/client.ts";
@@ -16,7 +16,6 @@ import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
 import IdentifierPrecedence from "#/lib/components/catalog/IdentifierPrecedence.svelte";
 import CatalogMatches from "#/lib/components/mappings/CatalogMatches.svelte";
 import MappingReferences from "#/lib/components/mappings/MappingReferences.svelte";
-import { relationLabel } from "#/lib/presentation/mappings.ts";
 import { currentUser } from "#/lib/state/session.ts";
 
 type Request = { endpoint: string; cursor?: string };

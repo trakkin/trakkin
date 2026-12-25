@@ -459,15 +459,7 @@ async function removeMapping(): Promise<void> {
     }
   }
 >
-  <AlertDialog.Content>
-    {#snippet header()}
-      <AlertDialog.Title class="text-heading font-semibold">Mapping unavailable</AlertDialog.Title>
-    {/snippet}
-    <AlertDialog.Description class="text-label text-text-secondary">{editorUnavailable}</AlertDialog.Description>
-    {#snippet footer()}
-      <AlertDialog.Cancel>Close</AlertDialog.Cancel>
-    {/snippet}
-  </AlertDialog.Content>
+  <AlertDialog.Message title="Mapping unavailable">{editorUnavailable}</AlertDialog.Message>
 </AlertDialog.Root>
 
 <AlertDialog.Root bind:open={removeOpen}>

@@ -19,6 +19,7 @@ import {
   PageToolbar,
   Pagination,
   Tabs,
+  Trail,
   UnavailableState,
 } from "@trakkin/svelte";
 import { onMount, untrack } from "svelte";
@@ -35,7 +36,6 @@ import CatalogListing from "#/routes/catalog/CatalogListing.svelte";
 import CatalogRecovery from "#/routes/catalog/CatalogRecovery.svelte";
 import CatalogScanButton from "#/routes/catalog/CatalogScanButton.svelte";
 import CatalogSearch from "#/routes/catalog/CatalogSearch.svelte";
-import CatalogTrail from "#/routes/catalog/CatalogTrail.svelte";
 import { connectionRows, entryName, entryRow, sourceRows, type CatalogRow } from "#/routes/catalog/listing.ts";
 import { catalogUrl, readCatalogLocation, type CatalogLocation } from "#/routes/catalog/location.ts";
 import { catalogLayout } from "#/routes/catalog/page-layout.ts";
@@ -64,12 +64,10 @@ const sources = $derived(sourceRows(libraries));
 const library = $derived(libraries.find((entry) => entry.source.id === sourceId));
 const source = $derived(library?.source);
 const crumbs = $derived([
-  { label: "Connections", name: "Connections", select: showConnections },
-  ...(connection ? [{ label: connection.name, name: `Sources in ${connection.label}`, select: showSources }] : []),
-  ...(source
-    ? [{ label: source.displayName, name: `Catalog for ${source.displayName}`, select: () => setDepth(0) }]
-    : []),
-  ...location.path.map(({ title }, index) => ({ label: title, name: title, select: () => setDepth(index + 1) })),
+  { label: "Connections", onclick: showConnections },
+  ...(connection ? [{ label: connection.name, onclick: showSources }] : []),
+  ...(source ? [{ label: source.displayName, onclick: () => setDepth(0) }] : []),
+  ...location.path.map(({ title }, index) => ({ label: title, onclick: () => setDepth(index + 1) })),
 ]);
 
 let query = $state("");
@@ -368,9 +366,10 @@ function changeView(value: string) {
       class="flex min-h-8 min-w-0 items-center gap-2"
     >
       {#if connection}
-        <CatalogTrail
+        <Trail
+          label="Catalog hierarchy"
+          class="min-w-0"
           {crumbs}
-          onback={() => crumbs.at(-2)?.select()}
         />
       {:else}
         <h2 class="control-group flex-1 text-label font-semibold">

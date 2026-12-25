@@ -1,7 +1,15 @@
-import { coverage, relations } from "@trakkin/mapping-editor";
+import { coverage } from "@trakkin/mapping-editor";
+import type { ArtworkImage } from "@trakkin/svelte";
 import type { MappingCatalogItem, MappingResult } from "#/lib/api/generated/client.ts";
+import { artworkImages } from "#/lib/presentation/artwork.ts";
 
-export type MappingSide = { reference: string; title: string; coverage: string; item?: MappingCatalogItem };
+export type MappingSide = {
+  reference: string;
+  title: string;
+  images: ArtworkImage[];
+  coverage: string;
+  item?: MappingCatalogItem;
+};
 
 export function mappingSides({ form, catalogItems }: MappingResult) {
   return [form.left, form.right].map(({ selections }) => {
@@ -11,6 +19,7 @@ export function mappingSides({ form, catalogItems }: MappingResult) {
       return {
         reference,
         title: (item?.direct && item.title) || reference,
+        images: item?.direct ? artworkImages(item.artwork, "portrait") : [],
         coverage: selections
           .filter((selection) => selection.reference === reference)
           .map(coverage)
@@ -19,8 +28,4 @@ export function mappingSides({ form, catalogItems }: MappingResult) {
       };
     });
   });
-}
-
-export function relationLabel(operator: string) {
-  return relations.find(({ value }) => value === operator)?.label ?? operator;
 }

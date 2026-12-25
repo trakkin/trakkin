@@ -114,7 +114,7 @@ test("catalog list navigation preserves the selected row and keyboard focus on t
   await row.press("Escape");
   await expect(row).toHaveAttribute("aria-pressed", "false");
   await expect(row).toBeFocused();
-  const back = page.getByRole("button", { name: "Back one catalog level" });
+  const back = page.getByRole("button", { name: "Back one level" });
   await back.click();
   await expect(library).toBeFocused();
   await back.click();

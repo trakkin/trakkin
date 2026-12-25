@@ -8,15 +8,15 @@ import Pencil from "@lucide/svelte/icons/pencil";
 import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
 import Trash from "@lucide/svelte/icons/trash";
 import Undo2 from "@lucide/svelte/icons/undo-2";
-import { MappingOperator } from "@trakkin/mapping-editor";
-import { Button, Chip, CopyButton, Inspector, MediaArtwork, Panel, SectionHeading } from "@trakkin/svelte";
+import { MappingOperator, relationLabel } from "@trakkin/mapping-editor";
+import { Button, CopyButton, Inspector, MediaArtwork, Panel, SectionHeading } from "@trakkin/svelte";
 import { getAbortSignal } from "svelte";
 import { catalogHref, getCatalogItem } from "#/lib/api/catalog.ts";
 import type { MappingResult } from "#/lib/api/generated/client.ts";
 import CatalogMetadata from "#/lib/components/catalog/CatalogMetadata.svelte";
-import { artworkImages } from "#/lib/presentation/artwork.ts";
-import { mappingSides, relationLabel, type MappingSide } from "#/lib/presentation/mappings.ts";
+import { mappingSides, type MappingSide } from "#/lib/presentation/mappings.ts";
 import { currentUser } from "#/lib/state/session.ts";
+import MappingStatus from "#/routes/mappings/MappingStatus.svelte";
 
 type Props = {
   claim: MappingResult;
@@ -33,12 +33,12 @@ let { claim, sourceName, busy, onclose, onedit, ondecision, onremove }: Props = 
 const upstream = $derived(claim.sources.some((source) => source !== "local"));
 </script>
 
-{#snippet entry({ item, reference, title, coverage }: MappingSide)}
+{#snippet entry({ reference, title, images, coverage, item }: MappingSide)}
   <div class="flex gap-3 p-3">
     <MediaArtwork
       frame="thumbnail"
       class="w-12 shrink-0 self-start"
-      images={item?.direct ? artworkImages(item.artwork, "portrait") : []}
+      {images}
     >
       {#snippet placeholder()}
         <Library
@@ -122,13 +122,7 @@ const upstream = $derived(claim.sources.some((source) => source !== "local"));
         inline
       />
       <strong class="grow text-label font-semibold">{relationLabel(claim.form.operator)}</strong>
-      <Chip
-        size="inline"
-        tone={claim.rejected ? "neutral" : "success"}
-        status
-      >
-        {claim.rejected ? "Excluded" : "Valid"}
-      </Chip>
+      <MappingStatus rejected={claim.rejected} />
     </div>
     <div class="divide-y divide-border-subtle">
       {#each mappingSides(claim) as side}
