@@ -722,7 +722,6 @@ async fn transfer(case: Case, provider: ListProvider) {
     );
     let visible = mappings.query(query(user_id)).await.unwrap();
     let record = &visible.items[0];
-    assert!(record.in_catalog);
     assert!(!record.catalog_items.is_empty());
     assert!(
         record.catalog_items.iter().all(|item| {
@@ -760,7 +759,6 @@ async fn transfer(case: Case, provider: ListProvider) {
         })
         .await
         .unwrap();
-    assert!(!outside.items[0].in_catalog);
     assert!(outside.items[0].catalog_items.is_empty());
     let request = PreviewRequest {
         sources: vec![source],

@@ -35,7 +35,6 @@ struct ResultRow {
     rejected: bool,
     canonical_statement: String,
     canonical_record: String,
-    operator: String,
     metadata: Vec<String>,
     sources: Vec<String>,
     #[sqlx(json)]
@@ -58,19 +57,15 @@ impl TryFrom<ResultRow> for MappingResult {
     type Error = ApplicationError;
 
     fn try_from(row: ResultRow) -> Result<Self, Self::Error> {
-        let (left, right) = records::sides(&row.canonical_statement)?;
         Ok(Self {
             claim_id: row.claim_id,
+            form: records::form(&row.canonical_statement)?,
             canonical_statement: row.canonical_statement,
             canonical_record: row.canonical_record,
-            left,
-            operator: row.operator,
-            right,
             metadata: row.metadata,
             rejected: row.rejected,
             sources: row.sources,
-            selected_source: Some(row.source_id),
-            in_catalog: !row.catalog_items.is_empty(),
+            selected_source: row.source_id,
             catalog_items: row.catalog_items,
         })
     }
@@ -293,7 +288,6 @@ async fn load_records(
             claim.claim_id, claim.source_id, claim.rejected,
             origin.canonical_statement,
             origin.canonical_record,
-            origin.operator,
             origin.metadata,
             ARRAY(
                 SELECT other.source_id FROM mapping_origins other

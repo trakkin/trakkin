@@ -42,14 +42,11 @@ pub struct MappingResult {
     pub claim_id: String,
     pub canonical_statement: String,
     pub canonical_record: String,
-    pub left: String,
-    pub operator: String,
-    pub right: String,
+    pub form: StatementForm,
     pub metadata: Vec<String>,
     pub rejected: bool,
     pub sources: Vec<String>,
-    pub selected_source: Option<String>,
-    pub in_catalog: bool,
+    pub selected_source: String,
     pub catalog_items: Vec<MappingCatalogItem>,
 }
 

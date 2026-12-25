@@ -15,8 +15,8 @@
   "dependencies": {
     "@fontsource-variable/geist": "5.3.1",
     "@fontsource-variable/geist-mono": "5.3.1",
-    "@trakkin/brand": "github:trakkin/trakkin-design#48b05dd5c721725682106e397d451ef372daec64&path:/packages/brand",
-    "@trakkin/tokens": "github:trakkin/trakkin-design#48b05dd5c721725682106e397d451ef372daec64&path:/packages/tokens",
+    "@trakkin/brand": "github:trakkin/trakkin-design#9be3b678f0391901bbb57b9131e70a17ac3004ad&path:/packages/brand",
+    "@trakkin/tokens": "github:trakkin/trakkin-design#9be3b678f0391901bbb57b9131e70a17ac3004ad&path:/packages/tokens",
     "fumadocs-core": "17.0.3",
     "fumadocs-mdx": "16.1.6",
     "fumadocs-openapi": "13.0.0",

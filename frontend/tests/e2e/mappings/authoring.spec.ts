@@ -3,7 +3,7 @@ import { checked, claim, corrected, fingerprint, original, state } from "#tests/
 import { connection, fallback, json, localMappingSource, mockApi, source, sourceId } from "#tests/support/api.ts";
 import { blockLocalStorage, expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
 import { noArtwork } from "#tests/support/catalog.ts";
-import { pickEntry } from "#tests/support/mappings.ts";
+import { inspectMapping, pickEntry } from "#tests/support/mappings.ts";
 
 test("mapping editor uploads multi-mapping documents, checks them as they change and reports save failures", async ({
   page,
@@ -267,7 +267,8 @@ test("the editor opens from a link and closes with Back when storage is blocked"
   await page.goBack();
   await expect(creating).toHaveCount(0);
   await expect(page).toHaveURL(/\/mappings$/);
-  await page.getByRole("button", { name: "Edit mapping", exact: true }).click();
+  const mapping = await inspectMapping(page, "movie/603");
+  await mapping.getByRole("button", { name: "Edit mapping", exact: true }).click();
   const editing = page.getByRole("dialog", { name: "Edit mapping" });
   await expect(editing.getByText("example.registry://movie/603", { exact: true })).toBeVisible();
   await expect(page).toHaveURL(/\/mappings\?edit=original$/);
@@ -312,16 +313,20 @@ for (const action of ["delete", "revert"] as const) {
       return fallback(route);
     });
     await page.goto("/mappings");
-    const actionName = action === "delete" ? "Delete mapping" : "Revert to upstream";
-    await expect(page.getByRole("button", { name: actionName, exact: true })).toBeVisible();
+    await expect(page.getByRole("list", { name: "Mapping claims" })).toBeVisible();
     await page.getByRole("button", { name: "Refresh mappings", exact: true }).click();
     await expect.poll(() => reads).toBe(2);
-    await page.getByRole("button", { name: actionName, exact: true }).click();
+    const mapping = await inspectMapping(page, "movie/603");
+    const actionName = action === "delete" ? "Delete" : "Revert to upstream";
+    await mapping.getByRole("button", { name: actionName, exact: true }).click();
     reload.resolve();
     await expect(
       page.getByRole("button", { name: "Refresh mappings", exact: true, includeHidden: true }),
     ).toBeEnabled();
-    await page.getByRole("button", { name: action === "delete" ? "Delete" : "Revert", exact: true }).click();
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: action === "delete" ? "Delete" : "Revert", exact: true })
+      .click();
     await expect.poll(() => writes.length).toBe(1);
     expect(writes).toEqual([fingerprint]);
   });
@@ -343,10 +348,12 @@ test("a local decision can be explicitly reverted to its upstream record", async
     return fallback(route);
   });
   await page.goto("/mappings");
-  await page.getByRole("button", { name: "Revert to upstream", exact: true }).click();
+  const mapping = await inspectMapping(page, "movie/603");
+  await mapping.getByRole("button", { name: "Revert to upstream", exact: true }).click();
   await page.getByRole("button", { name: "Revert", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Revert to upstream", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Delete mapping", exact: true })).toHaveCount(0);
+  await expect(mapping.getByRole("button", { name: "Revert to upstream", exact: true })).toHaveCount(0);
+  await expect(mapping.getByRole("button", { name: "Exclude", exact: true })).toBeVisible();
+  await expect(mapping.getByRole("button", { name: "Delete", exact: true })).toHaveCount(0);
 });
 
 test("an empty store supports creation, editing and local deletion", async ({ page }) => {
@@ -385,7 +392,8 @@ test("an empty store supports creation, editing and local deletion", async ({ pa
   await creating.getByRole("button", { name: "Save mapping", exact: true }).click();
   await expect(creating).toHaveCount(0);
   await expect(page).toHaveURL(/\/mappings$/);
-  await page.getByRole("button", { name: "Edit mapping" }).click();
+  const mapping = await inspectMapping(page, "movie/603");
+  await mapping.getByRole("button", { name: "Edit mapping" }).click();
   const editing = page.getByRole("dialog", { name: "Edit mapping", exact: true });
   await expect(editing.getByText("example.registry://movie/603", { exact: true })).toBeVisible();
   await pickEntry(editing.getByRole("button", { name: "Change entry" }).last(), "example.registry://movie/604");
@@ -395,9 +403,9 @@ test("an empty store supports creation, editing and local deletion", async ({ pa
     { expectedFingerprint: fingerprint, record: `${original}\n` },
     { expectedFingerprint: "saved-1", record: `${corrected}\n`, replaces: "local" },
   ]);
-  await expect(page.getByRole("list", { name: "Mapping claims" })).toContainText("movie/604");
-  await page.getByRole("button", { name: "Delete mapping" }).click();
-  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(mapping).toContainText("example.registry://movie/604");
+  await mapping.getByRole("button", { name: "Delete", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete", exact: true }).click();
   await expect(page.getByText("No mappings found", { exact: true })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });
@@ -425,14 +433,15 @@ test("editing an upstream claim adds an independent higher-priority statement an
         record: `${corrected}\n`,
         replaces: "original",
       });
-      items = [{ ...items[0], selectedSource: null }, claim("corrected", corrected, ["local"])];
+      items = [items[0], claim("corrected", corrected, ["local"])];
       revision = "replaced";
       return json(route, state(items, revision));
     }
     return fallback(route);
   });
   await page.goto("/mappings");
-  await page.getByRole("button", { name: "Replace mapping" }).click();
+  const upstream = await inspectMapping(page, "movie/603");
+  await upstream.getByRole("button", { name: "Replace mapping" }).click();
   const editor = page.getByRole("dialog", { name: "Edit mapping", exact: true });
   await expect(editor.getByText("example.registry://movie/603", { exact: true })).toBeVisible();
   await editor.getByRole("tab", { name: "DSL" }).click();
@@ -440,15 +449,15 @@ test("editing an upstream claim adds an independent higher-priority statement an
   await expect(dsl).toHaveValue(`${original}\n`);
   await dsl.fill(corrected);
   await editor.getByRole("button", { name: "Save mapping", exact: true }).click();
-  await expect(page.getByRole("list", { name: "Mapping claims" }).getByRole("listitem")).toHaveCount(2);
-  await page
-    .getByRole("listitem")
-    .filter({ hasText: corrected })
-    .getByRole("button", { name: "Delete mapping", exact: true })
-    .click();
-  await page.getByRole("button", { name: "Delete", exact: true }).click();
-  await expect(page.getByRole("list", { name: "Mapping claims" }).getByRole("listitem")).toHaveCount(1);
-  await expect(page.getByRole("list", { name: "Mapping claims" })).not.toContainText("Shadowed");
+  await expect(editor).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  const rows = page.getByRole("list", { name: "Mapping claims" }).getByRole("listitem");
+  await expect(rows).toHaveCount(2);
+  const local = await inspectMapping(page, "movie/604");
+  await local.getByRole("button", { name: "Delete", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("movie/603");
 });
 
 test("a stale write preserves the record and refreshes its revision before retrying", async ({ page }) => {

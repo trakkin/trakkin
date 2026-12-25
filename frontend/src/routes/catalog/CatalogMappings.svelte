@@ -15,6 +15,7 @@ import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
 import IdentifierPrecedence from "#/lib/components/catalog/IdentifierPrecedence.svelte";
 import CatalogMatches from "#/lib/components/mappings/CatalogMatches.svelte";
 import MappingReferences from "#/lib/components/mappings/MappingReferences.svelte";
+import { relationLabel } from "#/lib/presentation/mappings.ts";
 import { currentUser } from "#/lib/state/session.ts";
 
 type Request = { endpoint: string; cursor?: string };
@@ -71,13 +72,6 @@ async function fetchBatch(pending: Request[], expectedFingerprint: string | unde
     items: pages.flatMap((page) => page.items),
     nextCursor: remaining.length ? { fingerprint, pending: remaining } : undefined,
   };
-}
-
-function operatorLabel(operator: string) {
-  if (operator === "<=>") return "Equivalent content";
-  if (operator === "!<=>") return "Not equivalent";
-  if (operator === "!=>") return "Does not imply";
-  return "One-way implication";
 }
 </script>
 
@@ -191,9 +185,9 @@ function operatorLabel(operator: string) {
           <div class="flex items-center justify-between gap-2">
             <span class="inline-flex items-center gap-1.5 text-meta text-text-muted">
               <MappingOperator
-                value={mapping.operator}
+                value={mapping.form.operator}
                 inline
-              />{operatorLabel(mapping.operator)}
+              />{relationLabel(mapping.form.operator)}
             </span>
             {#if mapping.rejected}
               <span class="text-meta text-warning">Excluded</span>
@@ -208,7 +202,7 @@ function operatorLabel(operator: string) {
           <p class="mt-2 whitespace-pre-wrap break-all font-mono text-meta leading-5 text-text-secondary">
             {mapping.canonicalStatement}
           </p>
-          {#if mapping.catalogItems?.length}
+          {#if mapping.catalogItems.length}
             <div class="mt-2 empty:hidden">
               <CatalogMatches
                 items={mapping.catalogItems.filter(

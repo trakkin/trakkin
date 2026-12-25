@@ -28,19 +28,14 @@ pub(crate) struct MappingResult {
     pub canonical_statement: String,
     #[doc = "Full mapping text, including annotations."]
     pub canonical_record: String,
-    #[doc = "Left side of the canonical statement."]
-    pub left: String,
-    pub operator: String,
-    #[doc = "Right side of the canonical statement."]
-    pub right: String,
+    #[doc = "The canonical statement as a form."]
+    pub form: StatementForm,
     pub metadata: Vec<String>,
     pub rejected: bool,
     #[doc = "IDs of sources that contain the claim."]
     pub sources: Vec<String>,
     #[doc = "Source that supplied the returned record."]
-    pub selected_source: Option<String>,
-    #[doc = "Whether an endpoint is present in your workspace's catalog."]
-    pub in_catalog: bool,
+    pub selected_source: String,
     #[doc = "One tracked item per matching reference, up to four references. Direct identifiers take precedence over positions in a sequence."]
     pub catalog_items: Vec<MappingCatalogItem>,
 }
@@ -380,14 +375,11 @@ impl MappingResult {
             claim_id: source.claim_id,
             canonical_statement: source.canonical_statement,
             canonical_record: source.canonical_record,
-            left: source.left,
-            operator: source.operator,
-            right: source.right,
+            form: source.form,
             metadata: source.metadata,
             rejected: source.rejected,
             sources: source.sources,
             selected_source: source.selected_source,
-            in_catalog: source.in_catalog,
             catalog_items: source
                 .catalog_items
                 .into_iter()

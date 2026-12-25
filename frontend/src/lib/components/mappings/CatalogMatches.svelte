@@ -2,14 +2,13 @@
 import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
 import Library from "@lucide/svelte/icons/library";
 import { MediaArtwork } from "@trakkin/svelte";
-import { getAbortSignal } from "svelte";
-import { catalogHref, getCatalogItem } from "#/lib/api/catalog.ts";
+import { catalogHref } from "#/lib/api/catalog.ts";
 import type { MappingCatalogItem } from "#/lib/api/generated/client.ts";
-import CatalogMetadata from "#/lib/components/catalog/CatalogMetadata.svelte";
 import { artworkImages } from "#/lib/presentation/artwork.ts";
 
-type Props = { items: MappingCatalogItem[]; mode?: "summary" | "links" | "details" };
-let { items, mode = "links" }: Props = $props();
+type Props = { items: MappingCatalogItem[] };
+
+let { items }: Props = $props();
 </script>
 
 {#snippet artwork(item: MappingCatalogItem)}
@@ -17,7 +16,7 @@ let { items, mode = "links" }: Props = $props();
   {#if images.length}
     <MediaArtwork
       frame="thumbnail"
-      class={["shrink-0", mode === "summary" ? "size-4 sm:h-6" : "w-7"]}
+      class="w-7 shrink-0"
       {images}
     />
   {:else}
@@ -29,20 +28,7 @@ let { items, mode = "links" }: Props = $props();
   {/if}
 {/snippet}
 
-{#if mode === "summary" && items.length}
-  {const item = $derived(items[0])}
-  <span class="flex min-w-0 items-center gap-2 sm:max-w-[45%]">
-    <span class="sr-only">In catalog</span>
-    {@render artwork(item)}
-    <span
-      class="truncate text-label leading-4 font-medium"
-      title={item.title}
-    >
-      {item.title || item.itemKey}
-    </span>
-    {#if items.length > 1}<span class="shrink-0 text-meta text-text-muted">+{items.length - 1}</span>{/if}
-  </span>
-{:else if items.length}
+{#if items.length}
   <section
     aria-label="In catalog"
     class="@container grid gap-2"
@@ -80,15 +66,6 @@ let { items, mode = "links" }: Props = $props();
               class="ml-auto shrink-0 text-text-muted group-hover:text-accent"
             />
           </a>
-          {#if mode === "details"}
-            <div class="border-t border-border-subtle px-2 py-1.5 empty:hidden">
-              {#await getCatalogItem(item.sourceId, item.itemKey, getAbortSignal()) then entry}
-                <CatalogMetadata metadata={entry.metadata} />
-              {:catch}
-                <p class="text-meta text-text-muted">Could not load item metadata.</p>
-              {/await}
-            </div>
-          {/if}
         </div>
       {/each}
     </div>

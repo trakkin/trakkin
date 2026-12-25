@@ -43,8 +43,9 @@ import {
 } from "#/lib/state/mapping-editor.ts";
 import { currentUser } from "#/lib/state/session.ts";
 import MappingEditor from "#/routes/mappings/MappingEditor.svelte";
+import MappingInspector from "#/routes/mappings/MappingInspector.svelte";
 import MappingNavigation from "#/routes/mappings/MappingNavigation.svelte";
-import MappingRecord from "#/routes/mappings/MappingRecord.svelte";
+import MappingRow from "#/routes/mappings/MappingRow.svelte";
 import MappingSearch from "#/routes/mappings/MappingSearch.svelte";
 
 const pageLimit = 50;
@@ -55,6 +56,8 @@ let errorMessage = $state("");
 const filters = $derived(mappingFilters(routePage.url.searchParams));
 let pages = $state<MappingPage[]>([]);
 let pageIndex = $state(0);
+let selected = $state.raw<MappingResult>();
+let list = $state<HTMLElement>();
 let queryLoading = $state(false);
 let queryError = $state("");
 let busy = $state(false);
@@ -139,18 +142,26 @@ async function loadPage(params: QueryMappingsParams): Promise<void> {
     } else {
       pages = [page];
     }
+    selected = page.items.find(({ claimId }) => claimId === selected?.claimId);
   } catch (error) {
-    if (!signal.aborted) handleQueryError(error);
+    if (signal.aborted) return;
+    if (!params.cursor) selected = undefined;
+    handleQueryError(error);
   } finally {
     if (!signal.aborted) queryLoading = false;
   }
+}
+
+function showPage(index: number): void {
+  pageIndex = index;
+  selected = undefined;
 }
 
 async function nextPage(): Promise<void> {
   const page = currentPage;
   if (!page?.nextCursor || queryLoading) return;
   if (pages[pageIndex + 1]) {
-    pageIndex += 1;
+    showPage(pageIndex + 1);
     return;
   }
   await loadPage({ ...query, expectedFingerprint: page.fingerprint, cursor: page.nextCursor });
@@ -162,6 +173,16 @@ function handleQueryError(error: unknown): void {
   } else {
     queryError = message(error);
   }
+}
+
+function sourceName(id: string): string {
+  if (id === "local") return "Local changes";
+  return mappingSources.find((source) => source.id === id)?.displayName ?? id;
+}
+
+function closeDetails(): void {
+  list?.querySelector<HTMLElement>("[aria-pressed=true]")?.focus();
+  selected = undefined;
 }
 
 function message(error: unknown): string {
@@ -342,33 +363,26 @@ async function removeMapping(): Promise<void> {
         {/snippet}
       </EmptyState>
     {:else}
-      <div
-        class="min-h-0 flex-1 overflow-y-auto"
-        style:--mapping-actions-width={$currentUser?.admin ? "6rem" : "0px"}
-      >
+      <div class="@container min-h-0 flex-1 overflow-y-auto">
         <div
           aria-hidden="true"
-          class="page-gutter sticky top-0 z-1 hidden border-b border-border-subtle bg-surface-raised py-2 text-meta font-medium text-text-muted sm:block"
+          class="page-gutter mapping-row sticky top-0 z-1 border-b border-border-subtle bg-surface-raised py-2 text-meta font-medium text-text-muted"
         >
-          <div class="mapping-claim-grid">
-            <span class="pl-5">Mapping</span>
-            <span class="hidden xl:block">Source</span>
-            <span>Status</span>
-          </div>
-          {#if $currentUser?.admin}<span class="absolute top-2 right-(--page-gutter)">Actions</span>{/if}
+          <span>Mapping</span>
+          <span class="@max-4xl:hidden">Source</span>
+          <span>Status</span>
         </div>
         <ul
+          bind:this={list}
           aria-label="Mapping claims"
           class="divide-y divide-border-subtle"
         >
           {#each currentPage.items as claim (claim.claimId)}
-            <MappingRecord
+            <MappingRow
               {claim}
-              sources={mappingSources}
-              {busy}
-              onedit={() => openMappingEditor({ edit: claim.claimId })}
-              ondecision={() => void changeDecision(claim)}
-              onremove={(action) => confirmRemove(claim, action)}
+              source={sourceName(claim.selectedSource)}
+              selected={claim.claimId === selected?.claimId}
+              onselect={() => (selected = claim)}
             />
           {/each}
         </ul>
@@ -400,12 +414,25 @@ async function removeMapping(): Promise<void> {
         {pageIndex}
         loading={queryLoading}
         hasNext={!!currentPage?.nextCursor}
-        onprevious={() => pageIndex--}
+        onprevious={() => showPage(pageIndex - 1)}
         onnext={nextPage}
       />
     </footer>
   {/if}
 </PageFrame>
+
+{#if selected}
+  {const claim = $derived(selected)}
+  <MappingInspector
+    {claim}
+    {sourceName}
+    {busy}
+    onclose={closeDetails}
+    onedit={() => openMappingEditor({ edit: claim.claimId })}
+    ondecision={() => void changeDecision(claim)}
+    onremove={(action) => confirmRemove(claim, action)}
+  />
+{/if}
 
 {#if editorDraft}
   <MappingEditor

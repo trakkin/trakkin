@@ -1,5 +1,5 @@
 import { chromium, expect } from "@playwright/test";
-import { pickEntry } from "./support/mappings";
+import { inspectMapping, pickEntry } from "./support/mappings";
 
 const root = new URL(process.argv[2]);
 if (root.protocol !== "http:" || root.hostname !== "127.0.0.1" || !root.port || !root.pathname.endsWith("/"))
@@ -113,7 +113,8 @@ try {
   await editor.getByRole("button", { name: "Save mapping", exact: true }).click();
   await expect(editor).toHaveCount(0);
   await page.reload();
-  await page.getByRole("button", { name: "Edit mapping" }).click();
+  const mapping = await inspectMapping(page, "example.right://movie/456");
+  await mapping.getByRole("button", { name: "Edit mapping" }).click();
   await expect(editor.getByText("example.right://movie/456", { exact: true })).toBeVisible();
   await page.goto("admin/audit");
   await expect(page.getByText("Saved mapping")).toBeVisible();

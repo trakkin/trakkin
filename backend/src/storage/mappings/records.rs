@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use serde::Serialize;
 use trakkin_mappings_corpus::Evaluated;
 use trakkin_mappings_language::{
-    Diagnostic, Digest, EvaluationBudget, Expression, Limits, Meaning, Polarity, Record,
+    Diagnostic, Digest, EvaluationBudget, Limits, Meaning, Polarity, Record, StatementForm,
     parse_record, parse_with_limits,
 };
 
@@ -118,14 +118,10 @@ pub(super) fn evaluate_stored(text: &str) -> Result<(Record, Meaning), Applicati
     Ok((record, meaning))
 }
 
-pub(super) fn sides(canonical_statement: &str) -> Result<(String, String), ApplicationError> {
+pub(super) fn form(canonical_statement: &str) -> Result<StatementForm, ApplicationError> {
     let record =
         parse_record(canonical_statement, SUBMISSION_LIMITS).map_err(|_| invalid_stored())?;
-    let side = |expression: &Expression| canonical_statement[expression.span.clone()].to_owned();
-    Ok((
-        side(&record.statement().left),
-        side(&record.statement().right),
-    ))
+    Ok(StatementForm::from(record.statement()))
 }
 
 pub(super) fn line_message(text: &str, error: &Diagnostic) -> String {

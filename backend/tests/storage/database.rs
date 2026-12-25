@@ -436,9 +436,10 @@ async fn persistent_mapping_queries_keep_literal_search_and_cursor_scope() {
     request.endpoint = Some("a://three".into());
     let page = store.query(request).await.unwrap();
     assert_eq!(page.items.len(), 1);
-    assert_eq!(page.items[0].left, "a://three");
-    assert_eq!(page.items[0].right, "b://three");
-    assert!(!page.items[0].in_catalog);
+    let form = &page.items[0].form;
+    assert_eq!(form.left.selections[0].reference, "a://three");
+    assert_eq!(form.right.selections[0].reference, "b://three");
+    assert!(page.items[0].catalog_items.is_empty());
     let mut request = mapping_query();
     request.catalog_only = true;
     assert!(store.query(request).await.unwrap().items.is_empty());
@@ -494,7 +495,6 @@ async fn catalog_examples_prefer_direct_identifiers_and_follow_user_visibility()
     };
     catalog.record(&destination, &movie).await.unwrap();
     let result = store.query(mapping_query()).await.unwrap().items.remove(0);
-    assert!(result.in_catalog);
     assert_eq!(result.catalog_items.len(), 1);
     let item = &result.catalog_items[0];
     assert!(item.direct);
@@ -544,7 +544,6 @@ async fn catalog_examples_prefer_direct_identifiers_and_follow_user_visibility()
         .unwrap();
     assert!(store.query(filtered).await.unwrap().items.is_empty());
     let hidden = store.query(mapping_query()).await.unwrap().items.remove(0);
-    assert!(!hidden.in_catalog);
     assert!(hidden.catalog_items.is_empty());
 }
 

@@ -62,7 +62,7 @@ async fn third_party_axes_accept_a_local_veto_and_independent_removal() {
     let page = store.query(mapping_query()).await.unwrap();
     let claim = &page.items[0];
     assert!(claim.canonical_statement.contains("pick(pick=1..3)"));
-    assert_eq!(claim.selected_source.as_ref(), Some(&source.id));
+    assert_eq!(claim.selected_source, source.id);
     let veto = store
         .decide(DecideMapping {
             expected_fingerprint: page.fingerprint,
@@ -194,7 +194,7 @@ fixture.a://item/3 !<=> fixture.b://item/3",
     let state = store.state().await.unwrap();
     assert_eq!((state.records, state.rejected), (4, 1));
     let page = store.query(secondary.clone()).await.unwrap();
-    assert_eq!(page.items[0].selected_source.as_ref(), Some(&source));
+    assert_eq!(page.items[0].selected_source, source);
 
     repository
         .commit(
@@ -348,7 +348,7 @@ async fn large_corpus_remains_searchable_and_editable_after_reopening() {
     let first = store.query(mapping_query()).await.unwrap();
     let first_page = started.elapsed().as_secs_f64() * 1000.0;
     assert_eq!(first.items.len(), 50);
-    assert!(first.items.iter().all(|row| !row.in_catalog));
+    assert!(first.items.iter().all(|row| row.catalog_items.is_empty()));
     let middle = count / 2;
     let mut search = mapping_query();
     search.search = Some(reference("right", middle));
@@ -419,10 +419,7 @@ async fn large_corpus_remains_searchable_and_editable_after_reopening() {
         .unwrap();
     assert_eq!(notes.items.len(), 1);
     assert_eq!(notes.items[0].claim_id, expected);
-    assert_eq!(
-        notes.items[0].selected_source.as_deref(),
-        Some(LOCAL_SOURCE)
-    );
+    assert_eq!(notes.items[0].selected_source, LOCAL_SOURCE);
     let long = format!("scale.long://id/{}", "x".repeat(4000));
     store
         .save(SaveMapping {

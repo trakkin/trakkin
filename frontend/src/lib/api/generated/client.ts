@@ -1171,13 +1171,10 @@ export interface MappingResult {
   canonicalStatement: string;
   catalogItems: MappingCatalogItem[];
   claimId: string;
-  inCatalog: boolean;
-  left: string;
+  form: StatementForm;
   metadata: string[];
-  operator: string;
   rejected: boolean;
-  right: string;
-  selectedSource?: string | null;
+  selectedSource: string;
   sources: string[];
 }
 

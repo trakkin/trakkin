@@ -1,5 +1,6 @@
 import type {
   CheckMappingRequest,
+  ExpressionForm,
   MappingCheck,
   MappingEntry,
   MappingResult,
@@ -16,19 +17,16 @@ export const claim = (
   sources = ["community"],
   metadata: string[] = [],
 ): MappingResult => {
-  const [left, right] = statement.split(" <=> ");
+  const [left, right = ""] = statement.split(" <=> ");
   return {
     claimId: id,
     canonicalStatement: statement,
     canonicalRecord: `${[...metadata, statement].join("\n")}\n`,
-    left,
-    operator: "<=>",
-    right,
+    form: { operator: "<=>", left: expression(left), right: expression(right) },
     metadata,
     rejected: false,
     sources,
-    selectedSource: sources[0] ?? null,
-    inCatalog: false,
+    selectedSource: sources[0],
     catalogItems: [],
   };
 };
@@ -48,6 +46,11 @@ const selection = (reference: string): SelectionForm => ({
   end: "",
   weight: "",
 });
+
+const expression = (text: string): ExpressionForm => {
+  const references = text.replace(/^\[|\]$/g, "").split(",");
+  return { mode: references.length > 1 ? "ordered" : "single", selections: references.map(selection) };
+};
 
 function value(item: PredicateForm) {
   if (item.kind === "exact") return scalar(item.value);
@@ -74,8 +77,8 @@ export function checked({ text, form }: CheckMappingRequest, entries: Record<str
     form: right
       ? {
           operator: "<=>",
-          left: { mode: "single", selections: [selection(left)] },
-          right: { mode: "single", selections: [selection(right)] },
+          left: expression(left),
+          right: expression(right),
         }
       : null,
     entries,

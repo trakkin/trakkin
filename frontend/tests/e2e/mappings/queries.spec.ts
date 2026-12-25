@@ -1,26 +1,28 @@
-import type { MappingResult } from "#/lib/api/generated/client.ts";
+import type { MappingCatalogItem, MappingResult } from "#/lib/api/generated/client.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
 import { checked, claim, corrected, fingerprint, original, state } from "#tests/e2e/mappings/fixtures.ts";
 import { fallback, json, localMappingSource, mockApi } from "#tests/support/api.ts";
 import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
 import { catalogEntry, noArtwork } from "#tests/support/catalog.ts";
+import { inspectMapping } from "#tests/support/mappings.ts";
+
+const example: MappingCatalogItem = {
+  reference: "example.registry://movie/603",
+  direct: true,
+  connectionId: "cinema",
+  sourceId: "films",
+  connectionName: "Home",
+  sourceName: "Films",
+  itemKey: "movie/42",
+  title: "The Matrix",
+  artwork: { ...noArtwork, portrait: "/api/v1/sources/films/items/6d/artwork/portrait" },
+};
 
 test("mapping hints combine source, relationship and exact reference filters with catalog context", async ({
   page,
 }) => {
   const requests: URL[] = [];
-  const example = {
-    reference: "example.registry://movie/603",
-    direct: true,
-    connectionId: "cinema",
-    sourceId: "films",
-    connectionName: "Home",
-    sourceName: "Films",
-    itemKey: "movie/42",
-    title: "The Matrix",
-    artwork: { ...noArtwork, portrait: "/api/v1/sources/films/items/6d/artwork/portrait" },
-  };
-  const item: MappingResult = { ...claim("known", original, ["local"]), inCatalog: true, catalogItems: [example] };
+  const item: MappingResult = { ...claim("known", original, ["local"]), catalogItems: [example] };
   const items = [item, claim("unmatched", corrected, ["local"])];
   const details = catalogEntry(example.title, example.itemKey).item;
   details.metadata = {
@@ -50,23 +52,25 @@ test("mapping hints combine source, relationship and exact reference filters wit
     return fallback(route);
   });
   await page.goto("/mappings");
-  const row = page.getByRole("listitem").filter({ hasText: original });
-  await expect(row.locator("summary")).toContainText("The Matrix");
+  const row = page.getByRole("button", { name: "The Matrix" });
+  await expect(row).toContainText("example.identities://title/tt0133093");
+  await expect(row).not.toContainText("Films");
   expect(inspections).toBe(0);
-  await expect(row.locator("summary")).not.toContainText("Films");
-  await row.locator("summary").click();
-  const link = row.getByRole("link", { name: /The Matrix/ });
-  await expect(link).toContainText("Home \u00b7 Films");
-  const match = row.getByRole("region", { name: "In catalog" });
-  await expect(match).toContainText("Genres: Action, Sci-Fi");
-  await expect(match).toContainText("edition: 0");
-  await expect(match).toContainText("Dubbed: false");
+  const mapping = await inspectMapping(page, "The Matrix");
+  const link = mapping.getByRole("link", { name: "Films \u00b7 Home" });
+  await expect(mapping).toContainText("Genres: Action, Sci-Fi");
+  await expect(mapping).toContainText("edition: 0");
+  await expect(mapping).toContainText("Dubbed: false");
+  await expect(mapping).toContainText("Not in your catalog");
   expect(inspections).toBe(1);
   await expectNoHorizontalOverflow(page);
   const url = new URL((await link.getAttribute("href"))!, page.url());
   expect(url.pathname).toBe("/catalog");
   expect(url.searchParams.get("entry")).toBe("movie/42");
   expect(url.searchParams.get("source")).toBe("films");
+  await page.keyboard.press("Escape");
+  await expect(mapping).toHaveCount(0);
+  await expect(row).toBeFocused();
   const search = page.getByRole("search", { name: "Mappings search" });
   for (const [field, value] of [
     ["Source", "Local changes"],
@@ -101,8 +105,8 @@ test("mapping hints combine source, relationship and exact reference filters wit
 });
 
 test("mapping records show authored validity and selected origins without runtime outcomes", async ({ page }) => {
-  const effective = { ...claim("effective", original), selectedSource: "community" };
-  const shadowed = { ...claim("shadowed", corrected, ["local"]), selectedSource: "local" };
+  const effective = claim("effective", original);
+  const shadowed = claim("shadowed", corrected, ["local", "community"]);
   const partial = claim("partial", "[a://1,a://2] <=> [b://1,b://2]", ["local"]);
   const items = [effective, shadowed, partial];
   await mockApi(page, async (route) => {
@@ -123,10 +127,10 @@ test("mapping records show authored validity and selected origins without runtim
   const rows = page.getByRole("list", { name: "Mapping claims" }).getByRole("listitem");
   await expect(rows.nth(1).getByText("Valid", { exact: true })).toBeVisible();
   await expect(rows.nth(2).getByText("Valid", { exact: true })).toBeVisible();
-  await rows.nth(1).locator("summary").click();
-  await expect(rows.nth(1).getByText("Selected source", { exact: true })).toBeVisible();
-
-  await expect(page.getByRole("region", { name: "Local overrides" })).toHaveCount(0);
+  await expect(rows.nth(2)).toContainText("a://1 +1");
+  const mapping = await inspectMapping(page, "example.registry://movie/604");
+  await expect(mapping.getByRole("listitem").filter({ hasText: "In use" })).toContainText("Local changes");
+  await expect(mapping.getByRole("listitem").filter({ hasText: "Community mappings" })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });
 
@@ -154,10 +158,11 @@ test("mapping views navigate to paginated local changes and preserve other filte
   await expect(
     page.getByRole("navigation", { name: "Mapping views" }).getByRole("link", { name: "Records", exact: true }),
   ).toHaveAttribute("aria-current", "page");
-  await expect(page.getByText(corrected, { exact: true })).toBeVisible();
+  const list = page.getByRole("list", { name: "Mapping claims" });
+  await expect(list).toContainText("movie/604");
   expect(requests.at(-1)?.searchParams.get("source")).toBe("local");
   await page.getByRole("button", { name: "Next page", exact: true }).click();
-  await expect(page.getByText(second.canonicalStatement, { exact: true })).toBeVisible();
+  await expect(list).toContainText("a://1");
   expect(requests.at(-1)?.searchParams.get("source")).toBe("local");
   expect(requests.at(-1)?.searchParams.get("cursor")).toBe("next");
   await page.goto("/mappings?source=local&endpoint=a%3A%2F%2F1");
@@ -200,11 +205,10 @@ test("claims remain searchable and paginated with visible decisions", async ({ p
   const list = page.getByRole("list", { name: "Mapping claims" });
   await expect(list).toContainText("movie/603");
   await expect(page.getByRole("button", { name: "New mapping", exact: true })).toBeEnabled();
-  await expect(page.getByRole("button", { name: "Delete mapping" })).toHaveCount(0);
-  await expect(list.getByText("Claim ID", { exact: true })).not.toBeVisible();
-  await list.locator("summary").click();
-  await expect(list.getByText("Claim ID", { exact: true })).toBeVisible();
-  await expect(page.getByText("#@note Reviewed", { exact: true })).toBeVisible();
+  const mapping = await inspectMapping(page, "movie/603");
+  await expect(mapping).toContainText("#@note Reviewed");
+  await expect(mapping.getByRole("button", { name: "Delete", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Next page" }).click();
   await expect(list).toContainText("movie/604");
   expect(queries.at(-1)?.searchParams.get("expectedFingerprint")).toBe(fingerprint);
@@ -216,21 +220,23 @@ test("claims remain searchable and paginated with visible decisions", async ({ p
 });
 
 test("mapping rows distinguish decisions and keep technical details out of the main scan", async ({ page }) => {
+  const episodes = claim("episodes", "example.tracker://show/1 <=> example.alternate://show/1", ["mirror"]);
+  episodes.form.left.selections[0].target = "episode";
+  episodes.form.left.selections[0].predicates = [
+    { name: "season", kind: "exact", value: "1" },
+    { name: "episode", kind: "range", lower: "1", upper: "26" },
+  ];
   const items: MappingResult[] = [
+    claim("verified", original, ["local", "mirror"], ["#@note Verified against both catalogs"]),
+    episodes,
     {
-      ...claim("a".repeat(64), original, ["local", "mirror"], ["#@note Verified against both catalogs"]),
-    },
-    claim("b".repeat(64), corrected, ["mirror"]),
-    claim(
-      "c".repeat(64),
-      "example.tracker://anime/1 :: episode=1..26 <=> example.alternate://anime/1 :: episode=1..26",
-      ["mirror"],
-      ["#@note Episode boundaries need review"],
-    ),
-    {
-      ...claim("d".repeat(64), "example.identities://title/tt0234215 <=> example.registry://movie/604", ["local"]),
+      ...claim(
+        "excluded",
+        "example.identities://title/tt0234215 <=> example.registry://movie/604",
+        ["local"],
+        ["#@note Different editions; keep separate"],
+      ),
       rejected: true,
-      metadata: ["#@note Different editions; keep separate"],
     },
   ];
   await mockApi(page, async (route) => {
@@ -258,22 +264,22 @@ test("mapping rows distinguish decisions and keep technical details out of the m
   });
   await page.goto("/mappings");
   const rows = page.getByRole("list", { name: "Mapping claims" }).getByRole("listitem");
-  await expect(rows).toHaveCount(4);
-  await expect(rows.nth(0)).toContainText("Verified against both catalogs");
-  await expect(rows.nth(1)).toContainText("Valid");
-  await expect(rows.nth(2)).toContainText("Episode boundaries need review");
-  await expect(rows.nth(3)).toContainText("Excluded");
-  await expect(rows.nth(0).getByText("a".repeat(64), { exact: true })).not.toBeVisible();
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText("Valid");
+  await expect(rows.nth(0)).not.toContainText("Verified against both catalogs");
+  await expect(rows.nth(1)).toContainText("Season 1 \u00b7 Episode 1\u201326");
+  await expect(rows.nth(1)).toContainText("The entry itself");
+  await expect(rows.nth(2)).toContainText("Excluded");
   await expectNoHorizontalOverflow(page);
-  await rows.nth(0).locator("summary").click();
-  await expect(rows.nth(0).getByText("a".repeat(64), { exact: true })).toBeVisible();
+  const mapping = await inspectMapping(page, "example.registry://movie/604");
+  await expect(mapping).toContainText("Different editions; keep separate");
+  await expect(mapping.getByRole("button", { name: "Restore", exact: true })).toBeVisible();
   await expectNoHorizontalOverflow(page);
-  await rows.nth(0).locator("summary").click();
-  const remove = rows.nth(3).getByRole("button", { name: "Delete mapping", exact: true });
+  const remove = mapping.getByRole("button", { name: "Delete", exact: true });
   await remove.click();
   const confirmation = page.getByRole("alertdialog", { name: "Delete mapping?" });
   await expect(confirmation).toBeVisible();
-  await expect(confirmation).toHaveAccessibleDescription(items[3].canonicalStatement);
+  await expect(confirmation).toHaveAccessibleDescription(items[2].canonicalStatement);
   await expect(confirmation).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(confirmation.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
@@ -300,10 +306,10 @@ test("record changes discard stale queries and reload status", async ({ page }) 
   expect(statusReads).toBe(2);
 });
 
-test("the corpus includes off-catalog hierarchies and catalog membership is an optional filter", async ({ page }) => {
+test("the list includes mappings outside the catalog and can leave them out", async ({ page }) => {
   const items = [
-    { ...claim("in-catalog", "a://collected :: part=1..12 <=> b://collected :: part=1..12"), inCatalog: true },
-    claim("off-catalog", "a://uncollected :: part=1..24 <=> b://uncollected :: part=1..24"),
+    { ...claim("in-catalog", original), catalogItems: [example] },
+    claim("off-catalog", "a://uncollected <=> b://uncollected"),
   ];
   const filters: boolean[] = [];
   await mockApi(page, async (route) => {
@@ -315,7 +321,7 @@ test("the corpus includes off-catalog hierarchies and catalog membership is an o
       filters.push(filtered);
       return json(route, {
         fingerprint,
-        items: filtered ? items.filter((item) => item.inCatalog) : items,
+        items: filtered ? items.filter((item) => item.catalogItems.length) : items,
         nextCursor: null,
       });
     }
@@ -324,14 +330,12 @@ test("the corpus includes off-catalog hierarchies and catalog membership is an o
   await page.goto("/mappings");
   const rows = page.getByRole("list", { name: "Mapping claims" }).getByRole("listitem");
   await expect(rows).toHaveCount(2);
-  await expect(rows.nth(0)).toContainText("In catalog");
-  await expect(rows.nth(1)).toContainText("Valid");
-  await expect(rows.nth(1)).not.toContainText("In catalog");
   const filter = page.getByRole("switch", { name: "In catalog", exact: true });
   await expect(filter).not.toBeChecked();
   await filter.click();
   await expect(filter).toBeChecked();
   await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("The Matrix");
   await expect(page).toHaveURL(/catalog=true/);
   await filter.click();
   await expect(rows).toHaveCount(2);
@@ -339,7 +343,7 @@ test("the corpus includes off-catalog hierarchies and catalog membership is an o
   await expectNoHorizontalOverflow(page);
 });
 
-test("catalog refresh reloads indicators and preserves drafts at the same corpus revision", async ({ page }) => {
+test("catalog refresh reloads matches and preserves drafts at the same corpus revision", async ({ page }) => {
   const item = claim("item", original, ["local"]);
   let inCatalog = false;
   const reload = Promise.withResolvers<void>();
@@ -353,21 +357,27 @@ test("catalog refresh reloads indicators and preserves drafts at the same corpus
     if (url.pathname === "/api/v1/mappings/check") return json(route, checked(request.postDataJSON()));
     if (url.pathname === "/api/v1/mappings/sources") return json(route, { fingerprint, sources: [localMappingSource] });
     if (url.pathname === "/api/v1/mappings")
-      return json(route, { fingerprint, items: [{ ...item, inCatalog }], nextCursor: null });
+      return json(route, {
+        fingerprint,
+        items: [{ ...item, catalogItems: inCatalog ? [example] : [] }],
+        nextCursor: null,
+      });
+    if (url.pathname === `/api/v1/sources/${example.sourceId}/items/${utf8Hex(example.itemKey)}`)
+      return json(route, catalogEntry(example.title, example.itemKey).item);
     return fallback(route);
   });
   await page.goto("/mappings");
-  const row = page.getByRole("list", { name: "Mapping claims" }).getByRole("listitem");
-  await expect(row).not.toContainText("In catalog");
+  await expect(page.getByRole("list", { name: "Mapping claims" })).not.toContainText("The Matrix");
   inCatalog = true;
   await page.getByRole("button", { name: "Refresh mappings", exact: true }).click();
-  await page.getByRole("button", { name: "Edit mapping", exact: true }).click();
+  const mapping = await inspectMapping(page, "movie/603");
+  await mapping.getByRole("button", { name: "Edit mapping", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Edit mapping", exact: true });
   await dialog.getByRole("tab", { name: "DSL" }).click();
   const editor = dialog.getByRole("textbox", { name: "Mapping DSL", exact: true });
   await editor.fill(corrected);
   reload.resolve();
-  await expect(page.getByRole("list", { name: "Mapping claims", includeHidden: true })).toContainText("In catalog");
+  await expect(page.getByRole("list", { name: "Mapping claims", includeHidden: true })).toContainText("The Matrix");
   await expect(editor).toHaveValue(corrected);
 });
 
@@ -388,7 +398,7 @@ test("search cancels the pending continuation for the previous mapping query", a
   });
   await page.goto("/mappings");
   const claims = page.getByRole("list", { name: "Mapping claims" });
-  await expect(claims).toContainText(original);
+  await expect(claims).toContainText("movie/603");
   try {
     const pending = page.waitForRequest((request) => continuation(request.url()));
     await page.getByRole("button", { name: "Next page", exact: true }).click();
@@ -396,8 +406,8 @@ test("search cancels the pending continuation for the previous mapping query", a
     const aborted = page.waitForEvent("requestfailed", (failed) => failed === request);
     await page.getByRole("combobox", { name: "Search mappings" }).fill("revised");
     await aborted;
-    await expect(claims).toContainText(corrected);
-    await expect(claims).not.toContainText(original);
+    await expect(claims).toContainText("movie/604");
+    await expect(claims).not.toContainText("movie/603");
   } finally {
     releasePage.resolve();
   }
@@ -406,8 +416,8 @@ test("search cancels the pending continuation for the previous mapping query", a
 test("a catalog-filter cursor conflict restarts its query even when the corpus revision is unchanged", async ({
   page,
 }) => {
-  const first = { ...claim("first", original), inCatalog: true };
-  const fresh = { ...claim("fresh", corrected), inCatalog: true };
+  const first = claim("first", original);
+  const fresh = claim("fresh", corrected);
   let changed = false;
   await mockApi(page, async (route) => {
     const url = new URL(route.request().url());
@@ -428,8 +438,8 @@ test("a catalog-filter cursor conflict restarts its query even when the corpus r
     return fallback(route);
   });
   await page.goto("/mappings?catalog=true");
-  await expect(page.getByRole("list", { name: "Mapping claims" })).toContainText(original);
+  await expect(page.getByRole("list", { name: "Mapping claims" })).toContainText("movie/603");
   await page.getByRole("button", { name: "Next page", exact: true }).click();
-  await expect(page.getByRole("list", { name: "Mapping claims" })).toContainText(corrected);
+  await expect(page.getByRole("list", { name: "Mapping claims" })).toContainText("movie/604");
   await expect(page.getByRole("button", { name: "Next page", exact: true })).toBeDisabled();
 });
