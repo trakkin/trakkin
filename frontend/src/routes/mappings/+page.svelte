@@ -34,7 +34,7 @@ import {
   saveMapping,
 } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
-import { mappingDraft, mappingFilters } from "#/lib/api/mappings.ts";
+import { mappingDraft, mappingDraftFrom, mappingFilters } from "#/lib/api/mappings.ts";
 import {
   closeMappingEditor,
   mappingEditorQuery,
@@ -184,7 +184,7 @@ async function prepareEditor(query: MappingEditorQuery, signal: AbortSignal): Pr
   editorFingerprint = mappingState?.fingerprint ?? "";
   try {
     const claim = query.edit ? await findClaim(query.edit, signal) : undefined;
-    const draft = claim ? await mappingDraft(claim.canonicalRecord, signal) : { text: "", form: null, entries: {} };
+    const draft = await openingDraft(claim, signal);
     if (signal.aborted) return;
     editing = claim;
     editorDraft = draft;
@@ -192,6 +192,12 @@ async function prepareEditor(query: MappingEditorQuery, signal: AbortSignal): Pr
   } catch (error) {
     if (!signal.aborted) editorUnavailable = getErrorMessage(error, "This mapping is unavailable");
   }
+}
+
+async function openingDraft(claim: MappingResult | undefined, signal: AbortSignal): Promise<MappingDraft> {
+  if (claim) return mappingDraft(claim.canonicalRecord, signal);
+  if (filters.endpoint) return mappingDraftFrom(filters.endpoint, signal);
+  return { text: "", form: null, entries: {} };
 }
 
 async function findClaim(claimId: string, signal: AbortSignal): Promise<MappingResult> {

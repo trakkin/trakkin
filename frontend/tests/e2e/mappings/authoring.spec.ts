@@ -184,6 +184,37 @@ test("guided editing picks catalog entries, narrows them to positions and checks
   await expectNoHorizontalOverflow(page);
 });
 
+test("a new mapping starts with the entry that the list is filtered to", async ({ page }) => {
+  const reference = "example.registry://movie/603";
+  const movie: MappingEntry = {
+    reference,
+    title: "The Matrix",
+    detail: "Movies \u00b7 Fixture",
+    artwork: noArtwork,
+    link: null,
+    parts: [],
+    identifiers: [],
+  };
+  await mockApi(page, async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/v1/mappings/state") return json(route, state([]));
+    if (path === "/api/v1/mappings/check") {
+      return json(route, checked(request.postDataJSON(), { [reference]: movie }));
+    }
+    return fallback(route);
+  });
+  await page.goto(`/mappings?${new URLSearchParams({ endpoint: reference, create: "1" })}`);
+  const editor = page.getByRole("dialog", { name: "New mapping" });
+  await expect(editor.getByRole("region", { name: "Left side" })).toContainText("The Matrix");
+  await expect(editor.getByRole("button", { name: "Save mapping", exact: true })).toBeDisabled();
+  await pickEntry(editor.getByRole("button", { name: "Choose an entry" }), "example.tracker://film/603");
+  await editor.getByRole("tab", { name: "DSL" }).click();
+  await expect(editor.getByRole("textbox", { name: "Mapping DSL" })).toHaveValue(
+    `${reference} <=> example.tracker://film/603\n`,
+  );
+});
+
 test("oversized mapping imports fail locally without saving", async ({ page }) => {
   let mutations = 0;
   await mockApi(page, async (route) => {

@@ -4,6 +4,7 @@ import Check from "@lucide/svelte/icons/check";
 import GitMerge from "@lucide/svelte/icons/git-merge";
 import Link2 from "@lucide/svelte/icons/link-2";
 import ListOrdered from "@lucide/svelte/icons/list-ordered";
+import Plus from "@lucide/svelte/icons/plus";
 import { MappingOperator } from "@trakkin/mapping-editor";
 import { Button, LoadingState, Notice, SectionHeading } from "@trakkin/svelte";
 import { getItemIdentifiers } from "#/lib/api/catalog.ts";
@@ -14,6 +15,7 @@ import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
 import IdentifierPrecedence from "#/lib/components/catalog/IdentifierPrecedence.svelte";
 import CatalogMatches from "#/lib/components/mappings/CatalogMatches.svelte";
 import MappingReferences from "#/lib/components/mappings/MappingReferences.svelte";
+import { currentUser } from "#/lib/state/session.ts";
 
 type Request = { endpoint: string; cursor?: string };
 type Cursor = { fingerprint: string; pending: Request[] };
@@ -150,6 +152,16 @@ function operatorLabel(operator: string) {
     >
       Mapping rules
     </SectionHeading>
+    {#if $currentUser?.admin && endpoints.length}
+      <Button
+        size="xs"
+        variant="ghost"
+        icon={Plus}
+        href={mappingHref(endpoints[0], true)}
+      >
+        New mapping
+      </Button>
+    {/if}
     <a
       href={mappingHref(endpoints[0])}
       class="inline-flex items-center gap-1 text-meta text-text-muted hover:text-text-primary"

@@ -38,8 +38,9 @@ export async function mappingLibraries(signal: AbortSignal): Promise<MappingEdit
   };
 }
 
-export function mappingHref(reference?: string) {
-  return reference ? resolve(`mappings?${new URLSearchParams({ endpoint: reference })}`) : resolve("mappings");
+export function mappingHref(reference?: string, create = false) {
+  const query = new URLSearchParams({ ...(reference && { endpoint: reference }), ...(create && { create: "1" }) });
+  return resolve(query.size ? `mappings?${query}` : "mappings");
 }
 
 export function mappingFilters(params: ReadonlyURLSearchParams): MappingFilters {
@@ -56,6 +57,16 @@ export function mappingFilters(params: ReadonlyURLSearchParams): MappingFilters 
 export async function mappingDraft(text: string, signal: AbortSignal): Promise<MappingDraft> {
   const { form, entries } = await mappingEditorSource.check({ text, form: null }, signal);
   return { text, form, entries };
+}
+
+export async function mappingDraftFrom(reference: string, signal: AbortSignal): Promise<MappingDraft> {
+  const side = (entry: string) => ({
+    mode: "single" as const,
+    selections: [{ reference: entry, target: "", predicates: [], start: "", end: "", weight: "" }],
+  });
+  const form = { operator: "<=>" as const, left: side(reference), right: side(reference) };
+  const { entries } = await mappingEditorSource.check({ text: "", form }, signal);
+  return { text: "", form: { ...form, right: side("") }, entries };
 }
 
 function editorEntry({ artwork, ...entry }: MappingEntry) {

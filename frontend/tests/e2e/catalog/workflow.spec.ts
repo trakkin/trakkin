@@ -166,6 +166,10 @@ test("mapping pages load on demand, deduplicate claims, and reject mixed revisio
   await panel.getByRole("button", { name: "Retry mappings" }).click();
   await expect(panel.getByRole("button", { name: "More mappings" })).toBeVisible();
   expect(requests).toHaveLength(5);
+  await expect(panel.getByRole("link", { name: "New mapping" })).toHaveAttribute(
+    "href",
+    "/mappings?endpoint=dev.trakkin.fixture%3A%2F%2Fmovie%2F1&create=1",
+  );
 });
 
 test("match order saves the library's preferred and ignored namespaces", async ({ page }) => {
