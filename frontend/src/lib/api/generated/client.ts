@@ -1855,6 +1855,7 @@ export type QueryMappingsParams = {
 
 export type MappingEntriesParams = {
   search: string;
+  sourceId?: string;
 };
 
 export type MappingPositionsParams = {

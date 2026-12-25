@@ -101,6 +101,7 @@ pub struct MappingDiagnostic {
 pub struct SearchMappingEntries {
     pub user_id: uuid::Uuid,
     pub query: String,
+    pub source_id: Option<uuid::Uuid>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

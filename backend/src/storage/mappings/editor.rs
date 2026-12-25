@@ -117,6 +117,7 @@ impl MappingStore {
             LEFT JOIN catalog_source_updates u ON u.source_id = i.source_id
             WHERE
                 i.tracked AND i.removed_at IS NULL
+                AND ($5::UUID IS NULL OR i.source_id = $5)
                 AND (
                     i.parent_key IS NULL
                     AND (i.title ILIKE '%' || $3 || '%' OR i.address_roots @> ARRAY[$2])
@@ -137,6 +138,7 @@ impl MappingStore {
         .bind(query)
         .bind(escape_like(query))
         .bind(SEARCH_CANDIDATES)
+        .bind(command.source_id)
         .fetch_all(&mut *transaction)
         .await
         .map_err(database_error)?;

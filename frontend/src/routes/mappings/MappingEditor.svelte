@@ -1,11 +1,11 @@
 <script lang="ts">
 import { resolve } from "$app/paths";
 import Upload from "@lucide/svelte/icons/upload";
-import { MappingEditor, type MappingDraft } from "@trakkin/mapping-editor";
+import { MappingEditor, type MappingDraft, type MappingEditorSource } from "@trakkin/mapping-editor";
 import { Button } from "@trakkin/svelte";
 import { untrack } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import { mappingEditorSource } from "#/lib/api/mappings.ts";
+import { mappingEditorSource, mappingLibraries } from "#/lib/api/mappings.ts";
 
 type Props = {
   open: boolean;
@@ -16,10 +16,12 @@ type Props = {
 
 let { open = $bindable(false), draft, editing, onsave }: Props = $props();
 
+let libraries = $state.raw<MappingEditorSource["sources"]>();
 let uploaded = $state<MappingDraft>();
 let pending = $state<"upload" | "save">();
 let failure = $state("");
 let fileInput = $state<HTMLInputElement>();
+const source = $derived({ ...mappingEditorSource, sources: libraries });
 
 $effect(() => {
   if (!open) return;
@@ -28,6 +30,13 @@ $effect(() => {
     pending = undefined;
     failure = "";
   });
+  const controller = new AbortController();
+  void mappingLibraries(controller.signal)
+    .then((loaded) => {
+      if (!controller.signal.aborted) libraries = loaded;
+    })
+    .catch(() => {});
+  return () => controller.abort();
 });
 
 async function upload() {
@@ -69,7 +78,7 @@ async function save(record: string) {
   bind:open
   title={editing ? "Edit mapping" : "New mapping"}
   base={resolve("/")}
-  source={mappingEditorSource}
+  {source}
   draft={uploaded ?? draft}
   multiple={!editing}
   busy={pending === "save"}

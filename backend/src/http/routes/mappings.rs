@@ -200,6 +200,7 @@ pub(super) async fn mapping_entries(
         .search_entries(SearchMappingEntries {
             user_id: user.id,
             query: parameters.search,
+            source_id: parameters.source_id,
         })
         .await?;
     Ok(Json(

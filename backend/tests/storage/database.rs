@@ -586,12 +586,14 @@ async fn mapping_editor_reads_entries_and_positions_from_the_users_catalog() {
         catalog.record(&source, &item).await.unwrap();
     }
 
-    let search = |user_id, query: &str| {
+    let search_library = |user_id, query: &str, source_id| {
         store.search_entries(SearchMappingEntries {
             user_id,
             query: query.into(),
+            source_id,
         })
     };
+    let search = |user_id, query: &str| search_library(user_id, query, None);
     let entries = search(OWNER_ID, "expanse").await.unwrap();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].reference, reference);
@@ -612,6 +614,12 @@ async fn mapping_editor_reads_entries_and_positions_from_the_users_catalog() {
         ]
     );
     assert_eq!(search(OWNER_ID, reference).await.unwrap().len(), 1);
+    for (library, found) in [(catalog::DESTINATION, 1), (catalog::SOURCE, 0)] {
+        let entries = search_library(OWNER_ID, "expanse", Some(library))
+            .await
+            .unwrap();
+        assert_eq!(entries.len(), found);
+    }
     let book = Item {
         key: "book".into(),
         title: "Leviathan Wakes".into(),

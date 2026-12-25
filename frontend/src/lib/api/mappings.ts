@@ -9,12 +9,14 @@ import {
   type MappingEntry,
   type QueryMappingsParams,
 } from "#/lib/api/generated/client.ts";
+import { loadSourceDirectory } from "#/lib/api/source-directory.ts";
 import { artworkImages } from "#/lib/presentation/artwork.ts";
 
 export type MappingFilters = Pick<QueryMappingsParams, "catalogOnly" | "endpoint" | "operator" | "search" | "source">;
 
 export const mappingEditorSource: MappingEditorSource = {
-  search: async (search, signal) => (await request(mappingEntries({ search }, { signal }))).map(editorEntry),
+  search: async (search, signal, sourceId) =>
+    (await request(mappingEntries({ search, sourceId }, { signal }))).map(editorEntry),
   positions: (reference, target, cursor, signal) =>
     request(mappingPositions({ reference, target, cursor: cursor ?? undefined }, { signal })),
   check: async (input, signal) => {
@@ -23,6 +25,18 @@ export const mappingEditorSource: MappingEditorSource = {
     return { ...checked, entries: Object.fromEntries(entries) };
   },
 };
+
+export async function mappingLibraries(signal: AbortSignal): Promise<MappingEditorSource["sources"]> {
+  const { sources } = await loadSourceDirectory(signal);
+  return {
+    label: "Library",
+    all: "All libraries",
+    items: sources.map(({ connection, source }) => ({
+      value: source.id,
+      label: `${source.displayName} \u00b7 ${connection.displayName}`,
+    })),
+  };
+}
 
 export function mappingHref(reference?: string) {
   return reference ? resolve(`mappings?${new URLSearchParams({ endpoint: reference })}`) : resolve("mappings");

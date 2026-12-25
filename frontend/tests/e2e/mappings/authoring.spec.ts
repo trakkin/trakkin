@@ -1,6 +1,6 @@
 import type { CheckMappingRequest, MappingEntry, MappingResult } from "#/lib/api/generated/client.ts";
 import { checked, claim, corrected, fingerprint, original, state } from "#tests/e2e/mappings/fixtures.ts";
-import { fallback, json, localMappingSource, mockApi } from "#tests/support/api.ts";
+import { connection, fallback, json, localMappingSource, mockApi, source, sourceId } from "#tests/support/api.ts";
 import { blockLocalStorage, expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
 import { noArtwork } from "#tests/support/catalog.ts";
 import { pickEntry } from "#tests/support/mappings.ts";
@@ -123,11 +123,17 @@ test("guided editing picks catalog entries, narrows them to positions and checks
     ],
     identifiers: [],
   };
+  const searches: unknown[] = [];
   await mockApi(page, async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.pathname === "/api/v1/mappings/state") return json(route, state([]));
+    if (url.pathname === "/api/v1/connections") {
+      const other = { ...source, id: "other", displayName: "Other Catalog" };
+      return json(route, [{ ...connection, sources: [source, other] }]);
+    }
     if (url.pathname === "/api/v1/mappings/entries") {
+      searches.push(Object.fromEntries(url.searchParams));
       return json(route, url.searchParams.get("search") === "expanse" ? [show] : []);
     }
     if (url.pathname === "/api/v1/mappings/positions") {
@@ -157,8 +163,11 @@ test("guided editing picks catalog entries, narrows them to positions and checks
   const choose = editor.getByRole("button", { name: "Choose an entry" }).first();
   await choose.click();
   const picker = page.getByRole("dialog", { name: "Choose an entry" });
+  await picker.getByRole("combobox", { name: "Library" }).click();
+  await page.getByRole("option", { name: "Fixture Catalog \u00b7 Fixture account" }).click();
   await picker.getByRole("combobox", { name: "Search catalog" }).fill("expanse");
   await picker.getByRole("option", { name: "The Expanse" }).click();
+  expect(searches).toEqual([{ search: "expanse", sourceId }]);
   await expect(editor.getByText("Shows · Fixture", { exact: true })).toBeVisible();
   await editor.getByRole("combobox", { name: "Part", exact: true }).click();
   await page.getByRole("option", { name: /^Episode/ }).click();

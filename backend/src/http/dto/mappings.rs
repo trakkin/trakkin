@@ -247,11 +247,13 @@ pub struct MappingQueryParameters {
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct MappingEntriesParameters {
     #[doc = "Case-insensitive text to find in item titles, or an exact reference."]
     pub search: String,
+    #[doc = "Only include items from this library."]
+    pub source_id: Option<uuid::Uuid>,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
