@@ -2,6 +2,7 @@
 import Library from "@lucide/svelte/icons/library";
 import { MappingOperator } from "@trakkin/mapping-editor";
 import { Chip, MediaArtwork } from "@trakkin/svelte";
+import { joined } from "@trakkin/svelte/format";
 import type { MappingResult } from "#/lib/api/generated/client.ts";
 import { mappingSides, type MappingSide } from "#/lib/presentation/mappings.ts";
 import MappingStatus from "#/routes/mappings/MappingStatus.svelte";
@@ -14,7 +15,8 @@ const [left, right] = $derived(mappingSides(claim));
 </script>
 
 {#snippet side([shown, ...others]: MappingSide[], position: string)}
-  {const { reference, title, images, coverage } = $derived(shown)}
+  {const { reference, title, images, coverage, item } = $derived(shown)}
+  {const detail = $derived(joined(item?.direct && item.connectionName, coverage))}
   <span class={["flex min-w-0 items-center gap-3", position, claim.rejected && "opacity-60"]}>
     <MediaArtwork
       frame="thumbnail"
@@ -39,10 +41,10 @@ const [left, right] = $derived(mappingSides(claim));
         {#if others.length}<Chip size="xs">+{others.length}</Chip>{/if}
       </span>
       <span
-        class="block min-w-0 truncate text-meta text-text-muted tabular-nums @max-xl:shrink-0"
-        title={coverage}
+        class="block min-w-0 truncate text-meta text-text-muted tabular-nums @max-xl:max-w-1/2 @max-xl:shrink-0"
+        title={detail}
       >
-        {coverage}
+        {detail}
       </span>
     </span>
   </span>

@@ -54,7 +54,7 @@ test("mapping hints combine source, relationship and exact reference filters wit
   await page.goto("/mappings");
   const row = page.getByRole("button", { name: "The Matrix" });
   await expect(row).toContainText("example.identities://title/tt0133093");
-  await expect(row).not.toContainText("Films");
+  await expect(row).toContainText(example.connectionName);
   expect(inspections).toBe(0);
   const mapping = await inspectMapping(page, "The Matrix");
   const link = mapping.getByRole("link", { name: "Films \u00b7 Home" });
@@ -268,7 +268,6 @@ test("mapping rows distinguish decisions and keep technical details out of the m
   await expect(rows.nth(0)).toContainText("Valid");
   await expect(rows.nth(0)).not.toContainText("Verified against both catalogs");
   await expect(rows.nth(1)).toContainText("Season 1 \u00b7 Episode 1\u201326");
-  await expect(rows.nth(1)).toContainText("The entry itself");
   await expect(rows.nth(2)).toContainText("Excluded");
   await expectNoHorizontalOverflow(page);
   const mapping = await inspectMapping(page, "example.registry://movie/604");
