@@ -65,7 +65,7 @@ struct Position {
 impl MappingStore {
     pub async fn check(&self, command: CheckMapping) -> Result<MappingCheck, ApplicationError> {
         let mut checked = check(&command.text, command.form.as_ref());
-        let Some(form) = &checked.form else {
+        let Some(form) = checked.form.as_ref().or(command.form.as_ref()) else {
             return Ok(checked);
         };
         let references = form.references().collect::<Vec<_>>();

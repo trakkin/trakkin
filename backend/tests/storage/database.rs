@@ -695,6 +695,18 @@ async fn mapping_editor_reads_entries_and_positions_from_the_users_catalog() {
         checked.entries.keys().collect::<Vec<_>>(),
         [&reference.to_owned()]
     );
+    let mut unfinished = StatementForm::from(record.statement());
+    unfinished.right.selections[0].reference.clear();
+    let checked = store
+        .check(CheckMapping {
+            user_id: OWNER_ID,
+            text: String::new(),
+            form: Some(unfinished),
+        })
+        .await
+        .unwrap();
+    assert!(checked.record.is_none());
+    assert!(checked.entries.contains_key(reference));
     database.shutdown().await.unwrap();
 }
 

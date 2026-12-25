@@ -63,9 +63,9 @@ export async function mappingDraftFrom(reference: string, signal: AbortSignal): 
     mode: "single" as const,
     selections: [{ reference: entry, target: "", predicates: [], start: "", end: "", weight: "" }],
   });
-  const form = { operator: "<=>" as const, left: side(reference), right: side(reference) };
+  const form = { operator: "<=>" as const, left: side(reference), right: side("") };
   const { entries } = await mappingEditorSource.check({ text: "", form }, signal);
-  return { text: "", form: { ...form, right: side("") }, entries };
+  return { text: "", form, entries };
 }
 
 function editorEntry({ artwork, ...entry }: MappingEntry) {
