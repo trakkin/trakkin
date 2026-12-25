@@ -18,7 +18,7 @@ const identifiers = $derived(
   {#each identifiers as identifier, index}
     <li>
       <a
-        href={mappingHref(identifier.root)}
+        href={mappingHref({ endpoint: identifier.root })}
         title={`Find mappings for ${identifier.root}`}
         class="group flex min-w-0 items-center gap-2 py-2 text-meta text-text-secondary hover:text-accent"
       >

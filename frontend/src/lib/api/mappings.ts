@@ -38,15 +38,16 @@ export async function mappingLibraries(signal: AbortSignal): Promise<MappingEdit
   };
 }
 
-export function mappingHref(reference?: string, create = false) {
-  const query = new URLSearchParams({ ...(reference && { endpoint: reference }), ...(create && { create: "1" }) });
-  return resolve(query.size ? `mappings?${query}` : "mappings");
+/** Links to every mapping that matches, in the catalog or not. */
+export function mappingHref(filters: { endpoint?: string; source?: string }, create = false) {
+  const query = new URLSearchParams({ ...filters, catalog: "false", ...(create && { create: "1" }) });
+  return resolve(`mappings?${query}`);
 }
 
 export function mappingFilters(params: ReadonlyURLSearchParams): MappingFilters {
   const operator = params.get("operator");
   return {
-    catalogOnly: params.get("catalog") === "true" || undefined,
+    catalogOnly: params.get("catalog") !== "false" || undefined,
     endpoint: params.get("endpoint") || undefined,
     operator: operator === "equivalence" || operator === "implication" ? operator : undefined,
     search: params.get("q")?.trim() || undefined,

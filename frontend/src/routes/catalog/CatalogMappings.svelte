@@ -1,4 +1,5 @@
 <script lang="ts">
+import { resolve } from "$app/paths";
 import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
 import Check from "@lucide/svelte/icons/check";
 import GitMerge from "@lucide/svelte/icons/git-merge";
@@ -151,13 +152,13 @@ async function fetchBatch(pending: Request[], expectedFingerprint: string | unde
         size="xs"
         variant="ghost"
         icon={Plus}
-        href={mappingHref(endpoints[0], true)}
+        href={mappingHref({ endpoint: endpoints[0] }, true)}
       >
         New mapping
       </Button>
     {/if}
     <a
-      href={mappingHref(endpoints[0])}
+      href={endpoints.length ? mappingHref({ endpoint: endpoints[0] }) : resolve("mappings")}
       class="inline-flex items-center gap-1 text-meta text-text-muted hover:text-text-primary"
     >
       Manage<ArrowUpRight size={12} />

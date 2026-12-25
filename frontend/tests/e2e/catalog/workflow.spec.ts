@@ -168,7 +168,7 @@ test("mapping pages load on demand, deduplicate claims, and reject mixed revisio
   expect(requests).toHaveLength(5);
   await expect(panel.getByRole("link", { name: "New mapping" })).toHaveAttribute(
     "href",
-    "/mappings?endpoint=dev.trakkin.fixture%3A%2F%2Fmovie%2F1&create=1",
+    "/mappings?endpoint=dev.trakkin.fixture%3A%2F%2Fmovie%2F1&catalog=false&create=1",
   );
 });
 

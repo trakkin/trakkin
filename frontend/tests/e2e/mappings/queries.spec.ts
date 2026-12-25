@@ -154,7 +154,7 @@ test("mapping views navigate to paginated local changes and preserve other filte
   await page.goto("/mappings/sources");
   await page.getByRole("button", { name: "Actions for Local", exact: true }).click();
   await page.getByRole("menuitem", { name: "View local changes", exact: true }).click();
-  await expect(page).toHaveURL(/\/mappings\?source=local$/);
+  await expect(page).toHaveURL(/\/mappings\?source=local&catalog=false$/);
   await expect(
     page.getByRole("navigation", { name: "Mapping views" }).getByRole("link", { name: "Records", exact: true }),
   ).toHaveAttribute("aria-current", "page");
@@ -306,7 +306,7 @@ test("record changes discard stale queries and reload status", async ({ page }) 
   expect(statusReads).toBe(2);
 });
 
-test("the list includes mappings outside the catalog and can leave them out", async ({ page }) => {
+test("the list starts with mappings for the catalog and can include every other mapping", async ({ page }) => {
   const items = [
     { ...claim("in-catalog", original), catalogItems: [example] },
     claim("off-catalog", "a://uncollected <=> b://uncollected"),
@@ -329,18 +329,35 @@ test("the list includes mappings outside the catalog and can leave them out", as
   });
   await page.goto("/mappings");
   const rows = page.getByRole("list", { name: "Mapping claims" }).getByRole("listitem");
-  await expect(rows).toHaveCount(2);
-  const filter = page.getByRole("switch", { name: "In catalog", exact: true });
-  await expect(filter).not.toBeChecked();
-  await filter.click();
-  await expect(filter).toBeChecked();
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText("The Matrix");
-  await expect(page).toHaveURL(/catalog=true/);
+  const filter = page.getByRole("switch", { name: "In catalog", exact: true });
+  await expect(filter).toBeChecked();
   await filter.click();
+  await expect(filter).not.toBeChecked();
   await expect(rows).toHaveCount(2);
-  expect(filters).toEqual([false, true, false]);
+  await expect(page).toHaveURL(/\/mappings\?catalog=false$/);
+  await filter.click();
+  await expect(rows).toHaveCount(1);
+  await expect(page).toHaveURL(/\/mappings$/);
+  expect(filters).toEqual([true, false, true]);
   await expectNoHorizontalOverflow(page);
+});
+
+test("a search with nothing in the catalog can widen to every mapping", async ({ page }) => {
+  const item = claim("off-catalog", original);
+  await mockApi(page, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/v1/mappings/state") return json(route, state([item]));
+    if (url.pathname === "/api/v1/mappings")
+      return json(route, { fingerprint, items: url.searchParams.has("catalogOnly") ? [] : [item], nextCursor: null });
+    return fallback(route);
+  });
+  await page.goto("/mappings?q=Matrix");
+  await expect(page.getByRole("status")).toContainText("No mappings in your catalog");
+  await page.getByRole("button", { name: "Show all mappings" }).click();
+  await expect(page).toHaveURL(/\/mappings\?q=Matrix&catalog=false$/);
+  await expect(page.getByRole("list", { name: "Mapping claims" })).toContainText("movie/603");
 });
 
 test("catalog refresh reloads matches and preserves drafts at the same corpus revision", async ({ page }) => {
@@ -437,7 +454,7 @@ test("a catalog-filter cursor conflict restarts its query even when the corpus r
     }
     return fallback(route);
   });
-  await page.goto("/mappings?catalog=true");
+  await page.goto("/mappings");
   await expect(page.getByRole("list", { name: "Mapping claims" })).toContainText("movie/603");
   await page.getByRole("button", { name: "Next page", exact: true }).click();
   await expect(page.getByRole("list", { name: "Mapping claims" })).toContainText("movie/604");

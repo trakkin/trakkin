@@ -106,7 +106,9 @@ $effect(() => {
             library && item.itemKey ? catalogHref(library.connection.id, library.source.id, item.itemKey) : undefined,
           )}
           {const mappingUrl = $derived(
-            finding.kind === "no_destination_match" && item.reference ? mappingHref(item.reference) : undefined,
+            finding.kind === "no_destination_match" && item.reference
+              ? mappingHref({ endpoint: item.reference })
+              : undefined,
           )}
           {const title = $derived(item.title || item.detail || item.reference || item.itemKey || "Untitled finding")}
           <li class="space-y-2 py-2.5">

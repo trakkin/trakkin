@@ -113,6 +113,7 @@ try {
   await editor.getByRole("button", { name: "Save mapping", exact: true }).click();
   await expect(editor).toHaveCount(0);
   await page.reload();
+  await page.getByRole("button", { name: "Show all mappings" }).click();
   const mapping = await inspectMapping(page, "example.right://movie/456");
   await mapping.getByRole("button", { name: "Edit mapping" }).click();
   await expect(editor.getByText("example.right://movie/456", { exact: true })).toBeVisible();

@@ -1,6 +1,5 @@
 <script lang="ts">
 import { goto } from "$app/navigation";
-import { resolve } from "$app/paths";
 import ArrowRight from "@lucide/svelte/icons/arrow-right";
 import Database from "@lucide/svelte/icons/database";
 import Download from "@lucide/svelte/icons/download";
@@ -15,6 +14,7 @@ import { DropdownMenu, IconButton, MetadataGrid, Notice, Switch } from "@trakkin
 import { dragHandle } from "svelte-dnd-action";
 import { fromAction } from "svelte/attachments";
 import type { MappingSourceResponse as MappingSource } from "#/lib/api/generated/client.ts";
+import { mappingHref } from "#/lib/api/mappings.ts";
 import DirectoryRow from "#/lib/components/DirectoryRow.svelte";
 import { formatInterval, formatTimestamp } from "#/lib/presentation/format.ts";
 import { sourceStatus } from "#/routes/mappings/sources/source-status.ts";
@@ -38,7 +38,7 @@ const health = $derived(sourceStatus(source));
 const disabled = $derived(busy || sorting);
 const local = $derived(source.kind === "local");
 const records = $derived(BigInt(source.cachedRecords));
-const href = $derived(resolve(`mappings?source=${encodeURIComponent(source.id)}`));
+const href = $derived(mappingHref({ source: source.id }));
 
 const fields = $derived.by(() => {
   const rows: [string, string, boolean?][] = local

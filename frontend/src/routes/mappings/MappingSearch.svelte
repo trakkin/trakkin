@@ -87,8 +87,8 @@ function update(conditions = applied, catalog = filters.catalogOnly, replace = f
   const url = new URL(page.url.href);
   for (const field of fields) url.searchParams.delete(field.name);
   for (const { field, values } of conditions) url.searchParams.set(field.name, values[0]);
-  if (catalog) url.searchParams.set("catalog", "true");
-  else url.searchParams.delete("catalog");
+  if (catalog) url.searchParams.delete("catalog");
+  else url.searchParams.set("catalog", "false");
   if (text.trim()) url.searchParams.set("q", text);
   else url.searchParams.delete("q");
   if (url.search !== page.url.search) void goto(url, { reset: false, replace });

@@ -183,7 +183,10 @@ test("source filters preserve priority and prevent partial reorders", async ({ p
   await expect(rows).toHaveCount(1);
   await expect(rows.getByTitle("Priority 2")).toBeVisible();
   await expect(rows.getByRole("button", { name: /Reorder/ })).toHaveCount(0);
-  await expect(rows.getByRole("link", { name: "Community" })).toHaveAttribute("href", "/mappings?source=mirror");
+  await expect(rows.getByRole("link", { name: "Community" })).toHaveAttribute(
+    "href",
+    "/mappings?source=mirror&catalog=false",
+  );
   await page.getByRole("button", { name: "Clear filters to reorder" }).click();
   await expect(search).toHaveValue("");
   await expect(rows.getByRole("heading")).toHaveText(["Local", "Community", "Archive"]);

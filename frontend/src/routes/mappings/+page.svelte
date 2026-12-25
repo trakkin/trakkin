@@ -34,7 +34,7 @@ import {
   saveMapping,
 } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
-import { mappingDraft, mappingDraftFrom, mappingFilters } from "#/lib/api/mappings.ts";
+import { mappingDraft, mappingDraftFrom, mappingFilters, mappingHref } from "#/lib/api/mappings.ts";
 import {
   closeMappingEditor,
   mappingEditorQuery,
@@ -69,7 +69,6 @@ let editorFingerprint = "";
 const editorQuery = $derived(mappingEditorQuery());
 const editorKey = $derived(JSON.stringify(editorQuery));
 const editorReady = $derived(!!$currentUser?.admin && !!mappingState);
-const filtered = $derived(Object.values(filters).some(Boolean));
 let removeOpen = $state(false);
 let removeError = $state("");
 let removeTarget = $state<MappingResult>();
@@ -337,11 +336,13 @@ async function removeMapping(): Promise<void> {
         message={queryError}
         retry={loadState}
       />
-    {:else if !currentPage?.items.length && filtered}
+    {:else if !currentPage?.items.length && mappingState.records !== "0"}
       <NoResults
         fill
-        title="No mappings found"
-        onclear={() => void goto(resolve("mappings"))}
+        title={filters.catalogOnly ? "No mappings in your catalog" : "No mappings found"}
+        clearLabel={filters.catalogOnly ? "Show all mappings" : undefined}
+        onclear={() =>
+          void goto(mappingHref(filters.catalogOnly ? Object.fromEntries(routePage.url.searchParams) : {}))}
       />
     {:else if !currentPage?.items.length}
       <EmptyState

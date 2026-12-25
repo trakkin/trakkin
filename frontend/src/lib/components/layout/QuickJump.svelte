@@ -22,6 +22,7 @@ import { Command } from "bits-ui";
 import { tick } from "svelte";
 import { catalogHref } from "#/lib/api/catalog.ts";
 import { getCatalog } from "#/lib/api/generated/client.ts";
+import { mappingHref } from "#/lib/api/mappings.ts";
 import { loadSourceDirectory, type SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
 import { accessIssue, administration, navigation } from "#/lib/components/layout/navigation.ts";
 import { session } from "#/lib/state/session.ts";
@@ -60,7 +61,7 @@ const views: Destination[] = [
   { label: "Providers", href: resolve("integrations/providers"), icon: Package, keywords: "install releases" },
   { label: "Provider sources", href: resolve("integrations/sources"), icon: ShieldCheck },
   { label: "Mapping sources", href: resolve("mappings/sources"), icon: GitBranch },
-  { label: "Local mappings", href: resolve("mappings?source=local"), icon: Folder },
+  { label: "Local mappings", href: mappingHref({ source: "local" }), icon: Folder },
   { label: "Run history", href: resolve("synchronization?tab=runs"), icon: History, keywords: "synchronization" },
   { label: "Findings", href: resolve("synchronization?tab=findings"), icon: ListChecks, keywords: "synchronization" },
 ];
