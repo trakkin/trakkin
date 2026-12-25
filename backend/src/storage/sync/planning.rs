@@ -116,7 +116,9 @@ FOR UPDATE
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(Error::Changed)?;
-        let run = enqueue(&mut tx, user_id, &policy, RunTrigger::Manual, preview).await?;
+        let run = enqueue(&mut tx, user_id, &policy, RunTrigger::Manual, preview)
+            .await?
+            .ok_or(Error::ActiveRun)?;
         tx.commit().await?;
         self.run(user_id, run).await
     }
@@ -186,7 +188,13 @@ LIMIT 1
             due.scheduled_at
         };
         policy.draft.review |= due.pending_review;
-        enqueue(&mut tx, due.user_id, &policy, trigger, false).await?;
+        // SKIP LOCKED can see a newly unlocked policy while the subqueries still see the old snapshot.
+        if enqueue(&mut tx, due.user_id, &policy, trigger, false)
+            .await?
+            .is_none()
+        {
+            return Ok(false);
+        }
         sqlx::query(
             r#"
 UPDATE sync_policies
@@ -464,14 +472,17 @@ async fn enqueue(
     policy: &Policy,
     trigger: RunTrigger,
     preview: bool,
-) -> Result<Uuid, Error> {
+) -> Result<Option<Uuid>, Error> {
     let id = crate::random_uuid()?;
-    sqlx::query(
+    let inserted = sqlx::query(
         r#"
 INSERT INTO sync_runs (
     id, user_id, policy_id, policy_revision, name, rules,
     status, plan_mode, trigger
 ) VALUES ($1, $2, $3, $4, $5, $6, 'queued', $7, $8)
+ON CONFLICT (policy_id)
+WHERE status IN ('queued', 'planning', 'applying', 'awaiting_review')
+DO NOTHING
 "#,
     )
     .bind(id)
@@ -484,10 +495,13 @@ INSERT INTO sync_runs (
     .bind(trigger)
     .execute(&mut *tx)
     .await?;
+    if inserted.rows_affected() == 0 {
+        return Ok(None);
+    }
     if !preview {
         super::work::capture(tx, policy.id, id).await?;
     }
-    Ok(id)
+    Ok(Some(id))
 }
 
 pub(super) fn review_impact(write: &ProposedWrite) -> Vec<&'static str> {

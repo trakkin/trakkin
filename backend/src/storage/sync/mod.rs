@@ -43,6 +43,8 @@ pub enum Error {
     Invalid(String),
     #[error(transparent)]
     Schedule(#[from] ScheduleError),
+    #[error("this policy already has an active run")]
+    ActiveRun,
     #[error("the policy or run changed")]
     Changed,
 }
@@ -183,18 +185,10 @@ impl From<Error> for ApplicationError {
                 "invalid_cron",
                 error.to_string(),
             ),
-            Error::Changed => Self::new(
+            Error::Changed | Error::ActiveRun => Self::new(
                 ApplicationErrorCode::SynchronizationChanged,
                 error.to_string(),
             ),
-            Error::Database(sqlx::Error::Database(error))
-                if error.constraint() == Some("sync_one_active_run") =>
-            {
-                Self::new(
-                    ApplicationErrorCode::SynchronizationChanged,
-                    "this policy already has an active run",
-                )
-            }
             Error::Database(error) => {
                 tracing::error!(%error, "sync storage failed");
                 Self::internal("sync storage failed")
