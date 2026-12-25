@@ -12,7 +12,7 @@ import {
   sourceId,
   timestamp,
 } from "#tests/support/api.ts";
-import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
+import { expect, expectNoHorizontalOverflow, inspector, test } from "#tests/support/app.ts";
 import { catalogEntry, catalogPage, noArtwork, rootCatalog } from "#tests/support/catalog.ts";
 
 const portrait = `/api/v1/sources/${sourceId}/items/${utf8Hex("show")}/artwork/portrait`;
@@ -240,7 +240,7 @@ test("opens the exact nested catalog item instead of its artwork parent", async 
   await page.goto("/activity");
   await page.getByRole("button", { name: `View activity: ${event.title}` }).click();
   await page.getByRole("link", { name: "Open item in catalog" }).click();
-  const details = page.getByRole("region", { name: "Catalog details for Nested item" });
+  const details = inspector(page, "Nested item");
   await expect(details.getByRole("heading", { name: "Nested item" })).toBeInViewport();
   await expect(page.getByRole("button", { name: "Inspect Nested item" })).toHaveAttribute("aria-pressed", "true");
 });

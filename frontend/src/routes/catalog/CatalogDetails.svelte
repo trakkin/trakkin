@@ -1,8 +1,16 @@
 <script lang="ts">
 import FolderOpen from "@lucide/svelte/icons/folder-open";
 import ScanLine from "@lucide/svelte/icons/scan-line";
-import X from "@lucide/svelte/icons/x";
-import { Button, IconButton, LoadingState, MediaArtwork, Notice, Tabs, type ArtworkImage } from "@trakkin/svelte";
+import {
+  Button,
+  IconButton,
+  Inspector,
+  LoadingState,
+  MediaArtwork,
+  Notice,
+  Tabs,
+  type ArtworkImage,
+} from "@trakkin/svelte";
 import { SvelteSet } from "svelte/reactivity";
 import { type CatalogEntry, getCatalogItem } from "#/lib/api/catalog.ts";
 import { getErrorMessage } from "#/lib/api/client.ts";
@@ -55,12 +63,25 @@ async function refresh() {
 }
 </script>
 
-<section
-  aria-label={`Catalog details for ${title}`}
-  class="@container min-h-full min-w-0"
+{#snippet actions()}
+  <IconButton
+    label="Scan source"
+    title="Scan catalog and state"
+    loading={scanning}
+    icon={ScanLine}
+    onclick={onscan}
+    size="sm"
+  />
+{/snippet}
+
+<Inspector
+  {title}
+  {onclose}
+  {actions}
+  flush
 >
   {#if images.length}
-    <div class="hidden h-32 overflow-hidden border-b border-border-subtle lg:block">
+    <div class="h-32 overflow-hidden border-b border-border-subtle">
       <MediaArtwork
         alt={`Artwork for ${title}`}
         class="h-full w-full"
@@ -70,30 +91,8 @@ async function refresh() {
       />
     </div>
   {/if}
-  <header class="flex items-start justify-between gap-3 px-5 pt-5 pb-4">
-    <div class="min-w-0">
-      <h2 class="wrap-anywhere text-heading leading-6 font-semibold">{title}</h2>
-      <p class="mt-1 truncate text-meta text-text-muted">{sourceName}</p>
-    </div>
-    <div class="control-group shrink-0">
-      <IconButton
-        label="Scan source"
-        title="Scan catalog and state"
-        loading={scanning}
-        icon={ScanLine}
-        onclick={onscan}
-        size="sm"
-      />
-      <IconButton
-        label="Close catalog details"
-        onclick={onclose}
-        size="sm"
-        icon={X}
-      />
-    </div>
-  </header>
   {#if entry.hasChildren}
-    <div class="px-5 pb-3">
+    <div class="px-(--dialog-padding) pt-3">
       <Button
         size="sm"
         variant="ghost"
@@ -108,7 +107,7 @@ async function refresh() {
     value="overview"
     onValueChange={(tab) => visited.add(tab)}
   >
-    <div class="sticky top-0 z-10 border-b border-border-subtle bg-surface-overlay px-5">
+    <div class="sticky top-0 z-10 border-b border-border-subtle bg-surface-panel px-(--dialog-padding)">
       <Tabs.List
         aria-label="Catalog detail sections"
         class="w-full justify-between"
@@ -118,7 +117,7 @@ async function refresh() {
         <Tabs.Trigger value="mappings">Mappings</Tabs.Trigger>
       </Tabs.List>
     </div>
-    <div class="px-5 pb-6">
+    <div class="px-(--dialog-padding) pb-6">
       {#if error}
         <Notice
           tone="warning"
@@ -139,6 +138,10 @@ async function refresh() {
           <CatalogMetadata metadata={item.metadata} />
         </div>
         <dl class="grid gap-3 pt-3 text-label">
+          <div>
+            <dt class="text-meta text-text-muted">Library</dt>
+            <dd class="mt-1 text-text-secondary">{sourceName}</dd>
+          </div>
           <div>
             <dt class="text-meta text-text-muted">Library status</dt>
             <dd class="mt-1 text-text-secondary">{item.state?.tracked === false ? "Outside library" : "In library"}</dd>
@@ -184,4 +187,4 @@ async function refresh() {
       </Tabs.Content>
     </div>
   </Tabs.Root>
-</section>
+</Inspector>

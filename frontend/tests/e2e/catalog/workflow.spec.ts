@@ -10,7 +10,7 @@ import {
   source,
   sourceId,
 } from "#tests/support/api.ts";
-import { expect, test } from "#tests/support/app.ts";
+import { expect, inspector, test } from "#tests/support/app.ts";
 import { catalogEntry, catalogPage, rootCatalog } from "#tests/support/catalog.ts";
 
 const picture = {
@@ -150,7 +150,7 @@ test("mapping pages load on demand, deduplicate claims, and reject mixed revisio
   });
   await page.goto(`/catalog?connection=${connectionId}&source=${sourceId}`);
   await page.getByRole("button", { name: "Inspect Northstar" }).click();
-  const panel = page.getByRole("region", { name: "Catalog details for Northstar" });
+  const panel = inspector(page, "Northstar");
   await expect(panel.getByText("movie/1")).toBeVisible();
   expect(requests).toHaveLength(0);
   await panel.getByRole("tab", { name: "Mappings" }).click();
@@ -196,7 +196,7 @@ test("match order saves the library's preferred and ignored namespaces", async (
   });
   await page.goto(`/catalog?connection=${connectionId}&source=${sourceId}`);
   await page.getByRole("button", { name: "Inspect Northstar" }).click();
-  const panel = page.getByRole("region", { name: "Catalog details for Northstar" });
+  const panel = inspector(page, "Northstar");
   await panel.getByRole("tab", { name: "Mappings" }).click();
   await panel.getByRole("button", { name: "Match order" }).click();
   const dialog = page.getByRole("dialog", { name: "Match order" });
@@ -268,6 +268,7 @@ test("browses sparse hierarchy, inspects an item, and refreshes through scans", 
   await history.getByRole("button", { name: "Load earlier activity" }).click();
   await expect(history.getByText("2026-04-04")).toBeVisible();
   expect(episodePages).toBe(1);
+  await page.getByRole("button", { name: "Close details" }).click();
   await page.getByRole("button", { name: "Scan Fixture Catalog", exact: true }).click();
   await expect.poll(() => [scans, episodePages]).toEqual([1, 2]);
   await expect(page.getByText("Scanned", { exact: true })).toBeVisible();

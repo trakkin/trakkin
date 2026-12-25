@@ -1,5 +1,5 @@
 import { connection, connectionId, fallback, json, mockApi, source, sourceId } from "#tests/support/api.ts";
-import { expect, test, type Page } from "#tests/support/app.ts";
+import { expect, inspector, test, type Page } from "#tests/support/app.ts";
 import { catalogEntry } from "#tests/support/catalog.ts";
 
 const path = `/api/v1/sources/${sourceId}/items`;
@@ -139,7 +139,7 @@ test("resizing and inspecting on later pages preserves the item and contiguous c
   const title = `Title ${2 * first.count - 1}`;
   const selected = entries.getByRole("button", { name: `Inspect ${title}`, exact: true });
   await selected.click();
-  const detail = page.getByRole("region", { name: `Catalog details for ${title}` });
+  const detail = inspector(page, title);
   await expect(detail).toBeVisible();
   await expect.poll(() => requests.at(-1)!.limit).toBeLessThan(first.count);
   const split = await checkPage();
@@ -150,7 +150,7 @@ test("resizing and inspecting on later pages preserves the item and contiguous c
   await expect(entries.getByRole("listitem").first()).toContainText(`Title ${start + split.count}`);
   await previous.click();
   await expect(selected).toHaveAttribute("aria-pressed", "true");
-  await detail.getByRole("button", { name: "Close catalog details" }).click();
+  await detail.getByRole("button", { name: "Close details" }).click();
   await expect(entries.getByRole("listitem")).toHaveCount(first.count);
   await expect(pages).toContainText("Page 2");
   await previous.click();

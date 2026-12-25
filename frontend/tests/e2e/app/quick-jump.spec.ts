@@ -1,6 +1,6 @@
 import { utf8Hex } from "#/lib/api/scalars.ts";
 import { connection, fallback, json, mockApi, source, sourceId } from "#tests/support/api.ts";
-import { expect, test } from "#tests/support/app.ts";
+import { expect, inspector, test } from "#tests/support/app.ts";
 import { catalogEntry, catalogPage } from "#tests/support/catalog.ts";
 
 test("quick jump opens editors from the sidebar and keyboard, and returns focus on escape", async ({ page }) => {
@@ -52,7 +52,7 @@ test("quick jump searches the active workspace and opens a specific item", async
   await page.getByRole("button", { name: "Quick jump" }).click();
   await page.getByRole("dialog").getByRole("combobox").fill("north");
   await page.getByRole("option", { name: /Northstar/ }).click();
-  await expect(page.getByRole("region", { name: "Catalog details for Northstar" })).toBeVisible();
+  await expect(inspector(page, "Northstar")).toBeVisible();
 });
 
 test("onboarding lets you preview any step without changing actual progress", async ({ page }) => {

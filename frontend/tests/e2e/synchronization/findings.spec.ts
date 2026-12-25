@@ -1,7 +1,7 @@
 import type { Finding, FindingItem, Policy, Run } from "#/lib/api/generated/client.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
 import { connection, fallback, json, mockApi, runId, source, sourceId, timestamp } from "#tests/support/api.ts";
-import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
+import { expect, expectNoHorizontalOverflow, inspector, test } from "#tests/support/app.ts";
 import { catalogEntry, catalogPage } from "#tests/support/catalog.ts";
 
 const destination = "22222222-3333-4444-5555-666666666666";
@@ -153,7 +153,7 @@ test("loads grouped findings on demand and saves an explicit item mapping", asyn
   await actions.press("ArrowDown");
   await expect(openItem).toBeFocused();
   await openItem.press("Enter");
-  await expect(page.getByRole("region", { name: "Catalog details for First light" })).toBeVisible();
+  await expect(inspector(page, "First light")).toBeVisible();
 });
 
 test("run history pages and cancels requests for an abandoned filter", async ({ page }) => {

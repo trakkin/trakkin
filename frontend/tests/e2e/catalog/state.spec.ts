@@ -10,7 +10,7 @@ import {
   source,
   sourceId,
 } from "#tests/support/api.ts";
-import { expect, test } from "#tests/support/app.ts";
+import { expect, inspector, test } from "#tests/support/app.ts";
 import { catalogEntry, catalogPage } from "#tests/support/catalog.ts";
 
 test("state stays readable during a lock failure and a pending review keeps its run link", async ({ page }) => {
@@ -53,7 +53,7 @@ test("state stays readable during a lock failure and a pending review keeps its 
   });
   await page.goto(`/catalog?connection=${connectionId}&source=${sourceId}`);
   await page.getByRole("button", { name: "Inspect Northstar" }).click();
-  const panel = page.getByRole("region", { name: "Catalog details for Northstar" });
+  const panel = inspector(page, "Northstar");
   await panel.getByRole("tab", { name: "State & history" }).click();
   const edit = panel.getByRole("button", { name: "Edit Rating" });
   await expect(panel.getByRole("alert")).toContainText("Locks unavailable");

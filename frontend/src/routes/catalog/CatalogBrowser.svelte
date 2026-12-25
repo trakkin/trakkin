@@ -88,7 +88,6 @@ let invalidSearch = $state(false);
 let view = $state<CatalogViewMode>("grid");
 let viewport = $state<HTMLElement>();
 let toolbar = $state<HTMLDivElement>();
-let inspector = $state<HTMLElement>();
 let inspectionTrigger: HTMLButtonElement | undefined;
 const pageRequest = latestRequest();
 const layout = $derived(
@@ -277,12 +276,6 @@ async function closeDetails() {
   else results?.querySelector<HTMLButtonElement>("button[aria-pressed]")?.focus();
 }
 
-function escapeDetails(event: KeyboardEvent) {
-  if (event.defaultPrevented || event.key !== "Escape" || !focusedEntry) return;
-  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
-  if (event.target === inspectionTrigger || inspector?.contains(event.target as Node)) void closeDetails();
-}
-
 function drillInto(entry: CatalogEntry) {
   if (!entry.hasChildren) return;
   const path = descendants ? entry.ancestors : location.path;
@@ -303,8 +296,6 @@ function changeView(value: string) {
   catalogViewPreference.write(value);
 }
 </script>
-
-<svelte:window onkeydown={escapeDetails} />
 
 {#snippet viewPicker()}
   <Tabs.Root
@@ -415,144 +406,130 @@ function changeView(value: string) {
       {errorMessage}
     </Notice>
   {/if}
-  <div
-    class={[
-      "grid min-h-0 flex-1 grid-cols-1",
-      focusedEntry
-        ? "grid-rows-[minmax(min(20rem,60%),1fr)_minmax(0,1.3fr)] lg:grid-cols-[minmax(0,1fr)_min(46%,30rem)] lg:grid-rows-1"
-        : "grid-rows-1",
-    ]}
+  <section
+    bind:this={viewport}
+    class="page-gutter @container flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto py-4 sm:py-5"
   >
-    <section
-      bind:this={viewport}
-      class="page-gutter @container flex min-h-0 min-w-0 flex-col overflow-y-auto py-4 sm:py-5"
-    >
-      {#if source}
-        <div
-          role="region"
-          aria-label="Catalog filters"
-          class="mb-4 flex min-w-0 shrink-0 flex-wrap items-center gap-2"
-        >
-          {#key source.id}
-            <CatalogSearch
-              {source}
-              text={query}
-              filter={appliedFilter}
-              onfilter={(filter) => void navigate({ filter, search: query, entry: "" })}
-              oninput={(text) => (query = text)}
-              onsubmit={() => void submitSearch(query)}
-            />
-          {/key}
-          <FilterSwitch
-            label="Flatten"
-            checked={descendants}
-            onCheckedChange={(checked) => void navigate({ descendants: checked, entry: "" })}
-          />
-          <div class="ml-auto flex">{@render viewPicker()}</div>
-        </div>
-      {/if}
-      {#if !source}
-        <CatalogListing
-          {rows}
-          {view}
-          selected={location.entry}
-          onopen={openRow}
-          onbrowse={drillInto}
-        />
-      {:else if source.availability !== "available"}
-        <EmptyState
-          icon={Layers}
-          role="alert"
-          title="Library unavailable"
-          description="Check whether this library is still listed in Connections."
-        >
-          {#snippet actions()}<Button
-              href={resolve("integrations/connections")}
-              size="sm"
-            >
-              Manage connections
-            </Button>{/snippet}
-        </EmptyState>
-      {:else}
-        <div
-          bind:this={results}
-          bind:contentRect={space}
-          class="-m-1 min-h-0 min-w-0 flex-1 overflow-y-auto p-1"
-        >
-          {#if loading || !layout}
-            <LoadingState label="Loading catalog&hellip;" />
-          {:else if !currentPage && errorMessage}
-            <UnavailableState
-              title={invalidSearch ? "Check your search and filters" : "Catalog unavailable"}
-              message={errorMessage}
-              retryLabel={invalidSearch ? "Clear search" : "Retry"}
-              retry={invalidSearch ? clearSearch : () => void loadPage(0)}
-            />
-          {:else if !rows.length && (options.search || options.filter)}
-            <NoResults
-              title="No matching entries"
-              clearLabel="Clear search"
-              onclear={clearSearch}
-            />
-          {:else if !rows.length}
-            <EmptyState
-              description="Scan this library to load entries."
-              icon={Layers}
-              title="No catalog entries"
-            >
-              {#snippet actions()}<Button
-                  size="sm"
-                  loading={scan.busy}
-                  onclick={scan.start}
-                  icon={ScanLine}
-                >
-                  Scan library
-                </Button>{/snippet}
-            </EmptyState>
-          {:else}
-            <CatalogListing
-              {rows}
-              {view}
-              {layout}
-              selected={location.entry}
-              onopen={openRow}
-              onbrowse={drillInto}
-            />
-          {/if}
-        </div>
-        <div class="mt-4 h-(--control-height-sm) shrink-0">
-          {#if currentPage && (currentPage.start || currentPage.nextCursor)}
-            {const { start, limit, nextCursor } = $derived(currentPage)}
-            <Pagination
-              label="Catalog pages"
-              pageIndex={Math.floor(start / limit)}
-              hasNext={!!nextCursor}
-              loading={paging}
-              onprevious={() => loadPage(Math.max(0, start - limit), true)}
-              onnext={() => loadPage(start + limit, true)}
-            />
-          {/if}
-        </div>
-      {/if}
-    </section>
-    {#if focusedEntry && source}
-      <aside
-        bind:this={inspector}
-        class="m-2 min-h-0 min-w-0 overflow-y-auto rounded-overlay border border-border-strong bg-surface-overlay shadow-xl sm:m-3 lg:ml-0"
+    {#if source}
+      <div
+        role="region"
+        aria-label="Catalog filters"
+        class="mb-4 flex min-w-0 shrink-0 flex-wrap items-center gap-2"
       >
-        {#key `${sourceId}:${location.entry}`}
-          <CatalogDetails
-            entry={focusedEntry}
-            {sourceId}
-            sourceName={source.displayName}
-            images={artworkImages(focusedEntry.item.artwork, "landscape")}
-            onclose={closeDetails}
-            onbrowse={() => drillInto(focusedEntry)}
-            onscan={scan.start}
-            scanning={scan.busy}
+        {#key source.id}
+          <CatalogSearch
+            {source}
+            text={query}
+            filter={appliedFilter}
+            onfilter={(filter) => void navigate({ filter, search: query, entry: "" })}
+            oninput={(text) => (query = text)}
+            onsubmit={() => void submitSearch(query)}
           />
         {/key}
-      </aside>
+        <FilterSwitch
+          label="Flatten"
+          checked={descendants}
+          onCheckedChange={(checked) => void navigate({ descendants: checked, entry: "" })}
+        />
+        <div class="ml-auto flex">{@render viewPicker()}</div>
+      </div>
     {/if}
-  </div>
+    {#if !source}
+      <CatalogListing
+        {rows}
+        {view}
+        selected={location.entry}
+        onopen={openRow}
+        onbrowse={drillInto}
+      />
+    {:else if source.availability !== "available"}
+      <EmptyState
+        icon={Layers}
+        role="alert"
+        title="Library unavailable"
+        description="Check whether this library is still listed in Connections."
+      >
+        {#snippet actions()}<Button
+            href={resolve("integrations/connections")}
+            size="sm"
+          >
+            Manage connections
+          </Button>{/snippet}
+      </EmptyState>
+    {:else}
+      <div
+        bind:this={results}
+        bind:contentRect={space}
+        class="-m-1 min-h-0 min-w-0 flex-1 overflow-y-auto p-1"
+      >
+        {#if loading || !layout}
+          <LoadingState label="Loading catalog&hellip;" />
+        {:else if !currentPage && errorMessage}
+          <UnavailableState
+            title={invalidSearch ? "Check your search and filters" : "Catalog unavailable"}
+            message={errorMessage}
+            retryLabel={invalidSearch ? "Clear search" : "Retry"}
+            retry={invalidSearch ? clearSearch : () => void loadPage(0)}
+          />
+        {:else if !rows.length && (options.search || options.filter)}
+          <NoResults
+            title="No matching entries"
+            clearLabel="Clear search"
+            onclear={clearSearch}
+          />
+        {:else if !rows.length}
+          <EmptyState
+            description="Scan this library to load entries."
+            icon={Layers}
+            title="No catalog entries"
+          >
+            {#snippet actions()}<Button
+                size="sm"
+                loading={scan.busy}
+                onclick={scan.start}
+                icon={ScanLine}
+              >
+                Scan library
+              </Button>{/snippet}
+          </EmptyState>
+        {:else}
+          <CatalogListing
+            {rows}
+            {view}
+            {layout}
+            selected={location.entry}
+            onopen={openRow}
+            onbrowse={drillInto}
+          />
+        {/if}
+      </div>
+      <div class="mt-4 h-(--control-height-sm) shrink-0">
+        {#if currentPage && (currentPage.start || currentPage.nextCursor)}
+          {const { start, limit, nextCursor } = $derived(currentPage)}
+          <Pagination
+            label="Catalog pages"
+            pageIndex={Math.floor(start / limit)}
+            hasNext={!!nextCursor}
+            loading={paging}
+            onprevious={() => loadPage(Math.max(0, start - limit), true)}
+            onnext={() => loadPage(start + limit, true)}
+          />
+        {/if}
+      </div>
+    {/if}
+  </section>
+  {#if focusedEntry && source}
+    {#key `${sourceId}:${location.entry}`}
+      <CatalogDetails
+        entry={focusedEntry}
+        {sourceId}
+        sourceName={source.displayName}
+        images={artworkImages(focusedEntry.item.artwork, "landscape")}
+        onclose={closeDetails}
+        onbrowse={() => drillInto(focusedEntry)}
+        onscan={scan.start}
+        scanning={scan.busy}
+      />
+    {/key}
+  {/if}
 {/if}
