@@ -1,4 +1,4 @@
 {
   "title": "Mappings",
-  "pages": ["authoring", "hosting-a-repository", "language", "repository-format", "cli", "diagnostics"]
+  "pages": ["index", "authoring", "hosting-a-repository", "language", "repository-format", "diagnostics"]
 }

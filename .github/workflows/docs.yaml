@@ -36,11 +36,24 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.sha || github.event.repository.default_branch }}
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: trakkin/trakkin-providers
+          path: .cache/docs/trakkin-providers
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: trakkin/trakkin-mappings
+          ref: ${{ vars.DOCS_MAPPINGS_REF || 'main' }}
+          path: .cache/docs/trakkin-mappings
+          sparse-checkout: docs
+          persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           cache: true
           install: true
-          install_args: core:node core:rust aqua:pnpm/pnpm npm:oxfmt npm:oxlint npm:oxlint-tsgolint
+          install_args: core:node core:rust aqua:oras-project/oras aqua:pnpm/pnpm npm:oxfmt npm:oxlint npm:oxlint-tsgolint
           version: "2026.12.14"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -55,6 +68,8 @@ jobs:
       - run: mise run //docs:check
       - run: mise run //docs:test
       - env:
+          DOCS_WORKSPACE: ${{ github.workspace }}/.cache/docs
+          DOCS_PUBLISHED: ${{ github.event_name != 'pull_request' }}
           NEXT_PUBLIC_BASE_PATH: ${{ vars.DOCS_BASE_PATH }}
         run: mise run //docs:build
       - if: github.event_name != 'pull_request'

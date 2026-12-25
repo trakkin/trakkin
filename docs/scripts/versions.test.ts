@@ -30,7 +30,7 @@ test("exports release revisions in descending version order without touching dev
   }
 
   prepareVersions(docs);
-  assert.deepEqual(JSON.parse(read("meta.json")).pages, ["main", "2.0.0", "2.0.0-rc.1", "v1.0.0"]);
+  assert.deepEqual(JSON.parse(read("meta.json")).pages, ["main", "2.0.0", "2.0.0-rc.1", "v1.0.0", "..."]);
   assert.equal(read("v1.0.0/index.mdx"), "v1.0.0");
   assert.deepEqual(JSON.parse(read("2.0.0/meta.json")), { title: "2.0.0", root: "version", pages: ["index"] });
   assert.equal(readFileSync(join(content, "index.mdx"), "utf8"), "unrelated");

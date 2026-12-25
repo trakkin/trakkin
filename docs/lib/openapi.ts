@@ -41,7 +41,7 @@ export const overview: StaticSource<{ pageData: OverviewData; metaData: MetaData
     type: "page",
     path: `${version}/${apiContentDir}/index.mdx`,
     data: {
-      title: "Overview",
+      title: "API Overview",
       description: bundled.info?.description || undefined,
       full: false,
       structuredData: { headings: [], contents: [] },

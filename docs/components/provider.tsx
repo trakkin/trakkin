@@ -15,7 +15,7 @@ import {
 import { RootProvider } from "fumadocs-ui/provider/next";
 import { useParams } from "next/navigation";
 import type { ReactNode } from "react";
-import { basePath } from "@/lib/site";
+import { appVersion, basePath, guideSections } from "@/lib/site";
 
 export function Provider({ children }: { children: ReactNode }) {
   return (
@@ -29,7 +29,7 @@ function StaticSearch(props: SharedProps) {
   const { slug } = useParams<{ slug?: string[] }>();
   const search = useStaticSearch({
     from: `${basePath}/search.json`,
-    tag: slug?.[0],
+    search: { where: { tags: { containsAny: [appVersion(slug?.[0]), ...guideSections] } } },
   });
 
   return (

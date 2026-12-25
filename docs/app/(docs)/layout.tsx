@@ -1,8 +1,8 @@
 import mark from "@trakkin/brand/main/mark.svg";
-import { DocsLayout } from "fumadocs-ui/layouts/docs";
 import { getLayoutTabs } from "fumadocs-ui/layouts/shared";
 import Image from "next/image";
 import { parse } from "semver";
+import { GuideLayout } from "@/components/guide-layout";
 import { SidebarPanel } from "@/components/sidebar-panel";
 import { VersionSelector } from "@/components/version-selector";
 import { docsHome, repository, siteName } from "@/lib/site";
@@ -28,14 +28,14 @@ export default function Layout({ children }: LayoutProps<"/">) {
   );
 
   return (
-    <DocsLayout
+    <GuideLayout
       tree={tree}
-      tabs={guides}
+      guides={guides}
       nav={{ title, url: docsHome, children: versionSelector }}
       githubUrl={repository}
     >
       <SidebarPanel>{versionSelector}</SidebarPanel>
       {children}
-    </DocsLayout>
+    </GuideLayout>
   );
 }

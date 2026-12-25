@@ -1,12 +1,15 @@
+import { readFileSync } from "node:fs";
 import { getPageTreePeers } from "fumadocs-core/page-tree";
 import { llms, loader } from "fumadocs-core/source";
 import { lucideIconsPlugin } from "fumadocs-core/source/plugins/lucide-icons";
 import { defineDocs } from "fumadocs-mdx/macro";
 import { api, operationText, overview } from "./openapi";
-import { basePath, developmentVersion, markdownPath } from "./site";
+import { basePath, developmentVersion, type GuideOrigin, markdownPath, pageSource } from "./site";
 
 const current = defineDocs({ dir: "content/docs" });
 const releases = defineDocs({ dir: ".releases" });
+const guides = defineDocs({ dir: ".sources/content" });
+const origins: Record<string, GuideOrigin> = JSON.parse(readFileSync(".sources/origins.json", "utf8"));
 
 export const source = loader({
   baseUrl: "/",
@@ -14,10 +17,15 @@ export const source = loader({
   source: {
     current: current.toFumadocsSource({ baseDir: developmentVersion }),
     releases: releases.toFumadocsSource(),
+    guides: guides.toFumadocsSource(),
     api,
     overview,
   },
 });
+
+export function getPageSource(path: string) {
+  return pageSource(path, origins);
+}
 
 export function apiGroups(url: string) {
   return getPageTreePeers(source.getPageTree(), url).map((node) => ({

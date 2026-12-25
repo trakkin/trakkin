@@ -5,7 +5,7 @@ import { notFound } from "next/navigation";
 import { OpenAPIPage } from "@/components/api-page";
 import { PageActions } from "@/components/page-actions";
 import { basePath, tagline } from "@/lib/site";
-import { apiGroups, source } from "@/lib/source";
+import { apiGroups, getPageSource, source } from "@/lib/source";
 
 type Props = PageProps<"/[...slug]">;
 
@@ -18,20 +18,25 @@ export function generateStaticParams() {
 }
 
 export async function generateMetadata(props: Props) {
-  const { data, slugs } = await getPage(props);
-  return { title: `${data.title} \u00b7 ${slugs[0]}`, description: data.description ?? tagline };
+  const { data, slugs, type } = await getPage(props);
+  const title = type === "guides" ? data.title : `${data.title} \u00b7 ${slugs[0]}`;
+  return { title, description: data.description ?? tagline };
 }
 
 export default async function Page(props: Props) {
   const page = await getPage(props);
-  const mdx = page.type === "current" || page.type === "releases" ? await page.data.load() : undefined;
+  const mdx = "load" in page.data ? await page.data.load() : undefined;
+  const origin = mdx && getPageSource(page.path);
   const toc = page.type === "api" ? page.data.toc : mdx?.toc;
 
   return (
     <DocsPage toc={toc} full={page.data.full}>
-      <DocsTitle>{page.data.title}</DocsTitle>
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <DocsTitle>{page.data.title}</DocsTitle>
+        {origin?.version && <span className="font-mono text-sm text-fd-muted-foreground">v{origin.version}</span>}
+      </div>
       <DocsDescription className="mb-0">{page.data.description}</DocsDescription>
-      <PageActions url={page.url} path={mdx && page.path} />
+      <PageActions url={page.url} githubUrl={origin?.githubUrl} />
       <DocsBody>
         {page.type === "overview" && (
           <Cards>

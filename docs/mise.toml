@@ -11,7 +11,7 @@ run = [{ task = ":check:format" }, "pnpm exec next typegen", "oxlint .", "pnpm e
 run = "oxfmt --check ."
 
 [tasks.clean]
-run = "rm -rf .next .releases .cache/openapi out public/openapi next-env.d.ts tsconfig.tsbuildinfo"
+run = "rm -rf .next .releases .sources .cache/openapi out public/openapi next-env.d.ts tsconfig.tsbuildinfo"
 
 [tasks.dev]
 run = "pnpm dev"

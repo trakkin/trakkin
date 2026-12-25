@@ -1,5 +1,4 @@
 {
   "title": "Getting Started",
-  "defaultOpen": true,
-  "pages": ["../index", "installation", "configuration", "core-concepts", "first-synchronization"]
+  "pages": ["installation", "configuration", "core-concepts", "first-synchronization"]
 }
