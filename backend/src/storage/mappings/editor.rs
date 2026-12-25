@@ -24,7 +24,7 @@ use crate::{
 
 const SEARCH_RESULTS: usize = 20;
 const SEARCH_CANDIDATES: i64 = 60;
-const POSITIONS_PAGE: usize = 50;
+const POSITIONS_PAGE: usize = 1000;
 const POSITIONS_SCANNED: i64 = 10_000;
 
 #[derive(FromRow)]
@@ -736,7 +736,8 @@ mod tests {
 
     #[test]
     fn positions_are_sorted_deduplicated_and_paged() {
-        let mut items = (1..=60)
+        let last = POSITIONS_PAGE + 10;
+        let mut items = (1..=last)
             .rev()
             .map(|episode| {
                 item(
@@ -763,12 +764,12 @@ mod tests {
         assert_eq!(first.rows[1].detail, "Episode 2");
         assert_eq!(first.rows[1].context["season"], "1");
         assert_eq!(first.rows[1].coordinates["episode"], "2");
-        assert_eq!(first.next.as_deref(), Some("50"));
+        assert_eq!(first.next, Some(POSITIONS_PAGE.to_string()));
         assert!(!first.complete);
-        let last = positions("tv.example://show/1", "episode", &items, 50);
-        assert_eq!(last.rows.len(), 10);
-        assert_eq!(last.rows[9].label, "season 1 \u{00b7} episode 60");
-        assert!(last.next.is_none());
+        let rest = positions("tv.example://show/1", "episode", &items, POSITIONS_PAGE);
+        assert_eq!(rest.rows.len(), 10);
+        assert_eq!(rest.rows[9].coordinates["episode"], last.to_string());
+        assert!(rest.next.is_none());
     }
 
     #[test]
