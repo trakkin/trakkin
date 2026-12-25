@@ -155,16 +155,17 @@ test("guided editing picks catalog entries, narrows them to positions and checks
     await expect(editor.getByRole("button", { name: "Collapse" })).toBeVisible();
   }
   const choose = editor.getByRole("button", { name: "Choose an entry" }).first();
-  await pickEntry(choose, "expanse", /The Expanse/);
+  await choose.click();
+  const picker = page.getByRole("dialog", { name: "Choose an entry" });
+  await picker.getByRole("combobox", { name: "Search catalog" }).fill("expanse");
+  await picker.getByRole("option", { name: "The Expanse" }).click();
   await expect(editor.getByText("Shows · Fixture", { exact: true })).toBeVisible();
-  await editor.getByRole("button", { name: "All of it" }).click();
   await editor.getByRole("combobox", { name: "Part", exact: true }).click();
   await page.getByRole("option", { name: /^Episode/ }).click();
-  const first = editor.getByRole("button", { name: "season 1 · episode 1", exact: true });
-  await first.click();
-  await editor.getByRole("button", { name: "season 1 · episode 2", exact: true }).click({ modifiers: ["Shift"] });
-  await expect(first).toHaveAttribute("aria-pressed", "true");
-  await expect(editor.getByRole("button", { name: "season 1, episode 1–2" })).toBeVisible();
+  const season = editor.getByRole("group", { name: "Season 1" });
+  await season.getByRole("button", { name: /^season 1 . episode 1/ }).click();
+  await season.getByRole("button", { name: /^season 1 . episode 2/ }).click({ modifiers: ["Shift"] });
+  await expect(season.getByRole("checkbox", { name: "Season 1" })).toBeChecked();
   await pickEntry(choose, "example.registry://show/9");
   await editor.getByRole("tab", { name: "DSL" }).click();
   await expect(editor.getByRole("textbox", { name: "Mapping DSL" })).toHaveValue(
