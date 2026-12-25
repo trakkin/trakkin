@@ -17,6 +17,7 @@ import {
   Tabs,
   TextInput,
 } from "@trakkin/svelte";
+import { countLabel } from "@trakkin/svelte/format";
 import { onDestroy, untrack } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import {
@@ -40,7 +41,6 @@ import { latestRequest } from "#/lib/api/latest-request.ts";
 import DirectoryRow from "#/lib/components/DirectoryRow.svelte";
 import { iconImages } from "#/lib/presentation/artwork.ts";
 import { connectionStatuses, connectionSummary } from "#/lib/presentation/connections.ts";
-import { countLabel } from "#/lib/presentation/format.ts";
 import { sessionRequest } from "#/lib/state/session.ts";
 import { authenticationSession } from "#/routes/integrations/connections/authentication.svelte.ts";
 import ConnectionSources from "#/routes/integrations/connections/ConnectionSources.svelte";

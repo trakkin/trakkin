@@ -2,10 +2,10 @@
 import ArrowDown from "@lucide/svelte/icons/arrow-down";
 import ArrowUp from "@lucide/svelte/icons/arrow-up";
 import { Button, Dialog, IconButton, LoadingState, Notice, Switch } from "@trakkin/svelte";
+import { countLabel } from "@trakkin/svelte/format";
 import { onDestroy, onMount } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { identifierSettings, setIdentifierSettings } from "#/lib/api/generated/client.ts";
-import { countLabel } from "#/lib/presentation/format.ts";
 
 type Props = { sourceId: string; sourceName: string; onclose: () => void; onsave?: () => void };
 

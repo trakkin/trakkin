@@ -4,6 +4,7 @@ import History from "@lucide/svelte/icons/history";
 import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
 import Tags from "@lucide/svelte/icons/tags";
 import { AlertDialog, Button, Chip, LoadingState, MetadataGrid, Notice, SectionHeading } from "@trakkin/svelte";
+import { formatTimestamp } from "@trakkin/svelte/format";
 import { getAbortSignal, onDestroy, untrack } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import {
@@ -13,7 +14,6 @@ import {
   type ProviderResponse,
   type ProviderSourceResponse,
 } from "#/lib/api/generated/client.ts";
-import { formatTimestamp } from "#/lib/presentation/format.ts";
 import { providerReleaseWorkflow } from "#/routes/integrations/providers/provider-release-workflow.svelte.ts";
 import ProviderReleaseReview from "#/routes/integrations/providers/ProviderReleaseReview.svelte";
 import ReleaseDigest from "#/routes/integrations/providers/ReleaseDigest.svelte";

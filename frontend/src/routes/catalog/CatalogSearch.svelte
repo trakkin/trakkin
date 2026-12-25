@@ -4,11 +4,11 @@ import CircleCheck from "@lucide/svelte/icons/circle-check";
 import Hash from "@lucide/svelte/icons/hash";
 import Tags from "@lucide/svelte/icons/tags";
 import { FilterSearch, type FilterEditor } from "@trakkin/svelte";
+import { sentenceLabel } from "@trakkin/svelte/format";
 import { getAbortSignal } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import type { ConnectionSource } from "#/lib/api/connections.ts";
 import { catalogFilters, type CatalogFilter } from "#/lib/api/generated/client.ts";
-import { sentenceLabel } from "#/lib/presentation/format.ts";
 import { editInput, filterLabel, placeholder, suggestions } from "#/routes/catalog/filter-editor.ts";
 import { decodeFilters, encodeFilters } from "#/routes/catalog/filters.ts";
 

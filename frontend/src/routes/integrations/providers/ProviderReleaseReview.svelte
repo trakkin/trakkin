@@ -4,13 +4,14 @@ import Plug from "@lucide/svelte/icons/plug";
 import ShieldAlert from "@lucide/svelte/icons/shield-alert";
 import ShieldCheck from "@lucide/svelte/icons/shield-check";
 import { Chip, Disclosure, MediaArtwork, MetadataGrid, Notice } from "@trakkin/svelte";
+import { formatTimestamp } from "@trakkin/svelte/format";
 import type {
   ProviderReleaseInspectionResponse as ProviderReleaseInspection,
   ProviderResponse,
   ProviderSourceResponse,
 } from "#/lib/api/generated/client.ts";
 import { iconImages } from "#/lib/presentation/artwork.ts";
-import { formatBytes, formatTimestamp } from "#/lib/presentation/format.ts";
+import { formatBytes } from "#/lib/presentation/format.ts";
 import { publishedId, providerName, sourceLabel } from "#/lib/presentation/providers.ts";
 import ReleaseDigest from "#/routes/integrations/providers/ReleaseDigest.svelte";
 

@@ -1,9 +1,10 @@
 <script lang="ts">
 import { Disclosure } from "@trakkin/svelte";
+import { sentenceLabel } from "@trakkin/svelte/format";
 import type { WriteDetail } from "#/lib/api/generated/client.ts";
 import type { SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
 import MappingReferences from "#/lib/components/mappings/MappingReferences.svelte";
-import { formatInstant, sentenceLabel } from "#/lib/presentation/format.ts";
+import { formatInstant } from "#/lib/presentation/format.ts";
 import { fieldLabel, valueLabel } from "#/lib/presentation/synchronization.ts";
 
 type Props = { write: WriteDetail; libraries: Map<string, SourceDirectoryEntry> };

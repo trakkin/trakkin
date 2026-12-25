@@ -17,10 +17,11 @@ import {
   Table,
   UnavailableState,
 } from "@trakkin/svelte";
+import { formatTimestamp } from "@trakkin/svelte/format";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { auditHistory, type AuditEvent } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
-import { formatInstant, formatTimestamp } from "#/lib/presentation/format.ts";
+import { formatInstant } from "#/lib/presentation/format.ts";
 import AdminFrame from "#/routes/admin/AdminFrame.svelte";
 
 const resources = [

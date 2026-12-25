@@ -10,6 +10,7 @@ import Trash from "@lucide/svelte/icons/trash";
 import Undo2 from "@lucide/svelte/icons/undo-2";
 import { MappingOperator, relationLabel } from "@trakkin/mapping-editor";
 import { Button, CopyButton, Inspector, MediaArtwork, Panel, SectionHeading } from "@trakkin/svelte";
+import { joined } from "@trakkin/svelte/format";
 import { getAbortSignal } from "svelte";
 import { catalogHref, getCatalogItem } from "#/lib/api/catalog.ts";
 import type { MappingResult } from "#/lib/api/generated/client.ts";
@@ -57,7 +58,7 @@ const upstream = $derived(claim.sources.some((source) => source !== "local"));
           href={catalogHref(item.connectionId, item.sourceId, item.itemKey)}
         >
           <span class="truncate">
-            {[!item.direct && item.title, item.sourceName, item.connectionName].filter(Boolean).join(" \u00b7 ")}
+            {joined(!item.direct && item.title, item.sourceName, item.connectionName)}
           </span>
           <ArrowUpRight
             size={12}

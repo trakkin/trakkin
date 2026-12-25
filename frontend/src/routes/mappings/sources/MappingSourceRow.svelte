@@ -11,12 +11,13 @@ import Pencil from "@lucide/svelte/icons/pencil";
 import RefreshCw from "@lucide/svelte/icons/refresh-cw";
 import Trash from "@lucide/svelte/icons/trash";
 import { DropdownMenu, IconButton, MetadataGrid, Notice, Switch } from "@trakkin/svelte";
+import { formatTimestamp } from "@trakkin/svelte/format";
 import { dragHandle } from "svelte-dnd-action";
 import { fromAction } from "svelte/attachments";
 import type { MappingSourceResponse as MappingSource } from "#/lib/api/generated/client.ts";
 import { mappingHref } from "#/lib/api/mappings.ts";
 import DirectoryRow from "#/lib/components/DirectoryRow.svelte";
-import { formatInterval, formatTimestamp } from "#/lib/presentation/format.ts";
+import { formatInterval } from "#/lib/presentation/format.ts";
 import { sourceStatus } from "#/routes/mappings/sources/source-status.ts";
 
 type Props = {

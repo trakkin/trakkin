@@ -14,11 +14,11 @@ import {
   Select,
   UnavailableState,
 } from "@trakkin/svelte";
+import { countLabel } from "@trakkin/svelte/format";
 import { listActivity, type Activity as ActivityEvent, type TimelineFilter } from "#/lib/api/generated/client.ts";
 import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
 import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
 import { activityFilters, activityGroups } from "#/lib/presentation/activity.ts";
-import { countLabel } from "#/lib/presentation/format.ts";
 import { dateBounds } from "#/lib/utils/date-range.ts";
 import ActivityDetails from "#/routes/activity/ActivityDetails.svelte";
 import ActivityRow from "#/routes/activity/ActivityRow.svelte";

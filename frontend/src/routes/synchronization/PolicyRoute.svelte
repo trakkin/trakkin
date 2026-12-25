@@ -5,6 +5,7 @@ import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
 import GripVertical from "@lucide/svelte/icons/grip-vertical";
 import Library from "@lucide/svelte/icons/library";
 import { Button, Checkbox, EmptyState, Panel } from "@trakkin/svelte";
+import { joined } from "@trakkin/svelte/format";
 import { dragHandle, SHADOW_ITEM_MARKER_PROPERTY_NAME } from "svelte-dnd-action";
 import { fromAction } from "svelte/attachments";
 import type { SourceDirectory, SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
@@ -51,9 +52,7 @@ let entries = $derived(
 );
 const title = (entry?: SourceDirectoryEntry) => (entry ? entry.source.displayName : "Unavailable library");
 const context = (entry?: SourceDirectoryEntry) =>
-  entry
-    ? [entry.connection.displayName, entry.providerName].filter(Boolean).join(" \u00b7 ")
-    : "This library is no longer listed in Connections.";
+  entry ? joined(entry.connection.displayName, entry.providerName) : "This library is no longer listed in Connections.";
 </script>
 
 {#snippet header(label: string, reading: boolean)}

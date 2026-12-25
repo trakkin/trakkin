@@ -1,9 +1,10 @@
 <script lang="ts">
 import CalendarClock from "@lucide/svelte/icons/calendar-clock";
 import { Chip, Dialog, LoadingState } from "@trakkin/svelte";
+import { sentenceLabel } from "@trakkin/svelte/format";
 import type { Policy, RunDetail } from "#/lib/api/generated/client.ts";
 import type { SourceDirectory } from "#/lib/api/source-directory.ts";
-import { formatInstant, sentenceLabel } from "#/lib/presentation/format.ts";
+import { formatInstant } from "#/lib/presentation/format.ts";
 import { runTone, triggerLabel } from "#/lib/presentation/synchronization.ts";
 import RunDetails from "#/routes/synchronization/RunDetails.svelte";
 

@@ -4,11 +4,12 @@ import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
 import Check from "@lucide/svelte/icons/check";
 import Library from "@lucide/svelte/icons/library";
 import { Button, Chip, type ChipTone } from "@trakkin/svelte";
+import { sentenceLabel } from "@trakkin/svelte/format";
 import { catalogHref } from "#/lib/api/catalog.ts";
 import type { AttemptAction, ReviewDecision, WriteDetail, WriteStatus } from "#/lib/api/generated/client.ts";
 import type { SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
 import ValueChanges from "#/lib/components/ValueChanges.svelte";
-import { formatInstant, sentenceLabel } from "#/lib/presentation/format.ts";
+import { formatInstant } from "#/lib/presentation/format.ts";
 import { fieldLabel, valueLabel, writeChanges } from "#/lib/presentation/synchronization.ts";
 import WriteEvidence from "#/routes/synchronization/WriteEvidence.svelte";
 

@@ -1,10 +1,10 @@
 <script lang="ts">
 import ChevronRight from "@lucide/svelte/icons/chevron-right";
 import { Chip, MediaArtwork } from "@trakkin/svelte";
+import { sentenceLabel } from "@trakkin/svelte/format";
 import type { Activity } from "#/lib/api/generated/client.ts";
 import { activityIconStyle, activityKindLabel, activityStyle } from "#/lib/presentation/activity.ts";
 import { artworkImages } from "#/lib/presentation/artwork.ts";
-import { sentenceLabel } from "#/lib/presentation/format.ts";
 import ActivityConnection from "#/routes/activity/ActivityConnection.svelte";
 
 type Props = {

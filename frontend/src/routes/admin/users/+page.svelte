@@ -18,10 +18,10 @@ import {
   Table,
   UnavailableState,
 } from "@trakkin/svelte";
+import { formatTimestamp } from "@trakkin/svelte/format";
 import { onMount } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { deleteUser, listUsers, revokeSessions, setUserAccess, type Account } from "#/lib/api/generated/client.ts";
-import { formatTimestamp } from "#/lib/presentation/format.ts";
 import AdminFrame from "#/routes/admin/AdminFrame.svelte";
 import AccountEditor from "#/routes/admin/users/AccountEditor.svelte";
 

@@ -3,8 +3,8 @@ import Box from "@lucide/svelte/icons/box";
 import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
 import Wrench from "@lucide/svelte/icons/wrench";
 import { Button } from "@trakkin/svelte";
+import { formatTimestamp } from "@trakkin/svelte/format";
 import { latestRelease, type Overview } from "#/lib/api/generated/client.ts";
-import { formatTimestamp } from "#/lib/presentation/format.ts";
 import AdminSection from "#/routes/admin/AdminSection.svelte";
 
 type Props = {

@@ -3,12 +3,12 @@ import Library from "@lucide/svelte/icons/library";
 import RefreshCw from "@lucide/svelte/icons/refresh-cw";
 import Save from "@lucide/svelte/icons/save";
 import { AlertDialog, Button, Checkbox, EmptyState, LoadingState, Notice } from "@trakkin/svelte";
+import { countLabel } from "@trakkin/svelte/format";
 import { onDestroy } from "svelte";
 import { waitForScan, requireCompletedScan } from "#/lib/api/catalog.ts";
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
 import type { ConnectionSource } from "#/lib/api/connections.ts";
 import { startScan, selectConnectionSources } from "#/lib/api/generated/client.ts";
-import { countLabel } from "#/lib/presentation/format.ts";
 import ConnectionSourceRow from "#/routes/integrations/connections/ConnectionSourceRow.svelte";
 
 type Props = {

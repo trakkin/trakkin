@@ -3,10 +3,10 @@ import CalendarDays from "@lucide/svelte/icons/calendar-days";
 import ChevronRight from "@lucide/svelte/icons/chevron-right";
 import History from "@lucide/svelte/icons/history";
 import { Chip, EmptyState, NoResults, SectionHeading, Select } from "@trakkin/svelte";
+import { countLabel, sentenceLabel } from "@trakkin/svelte/format";
 import { runs, type Policy, type Run, type RunStatus } from "#/lib/api/generated/client.ts";
 import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
 import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
-import { countLabel, sentenceLabel } from "#/lib/presentation/format.ts";
 import { runTone, triggerLabel } from "#/lib/presentation/synchronization.ts";
 
 type Props = { policies: Policy[]; revision: number; onopen: (id: string) => void };

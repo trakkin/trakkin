@@ -3,10 +3,11 @@ import { resolve } from "$app/paths";
 import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
 import History from "@lucide/svelte/icons/history";
 import { Button, LoadingState, Notice, SectionHeading } from "@trakkin/svelte";
+import { sentenceLabel } from "@trakkin/svelte/format";
 import { itemEvents, type CatalogEvent, type Item } from "#/lib/api/generated/client.ts";
 import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
-import { formatInstant, sentenceLabel } from "#/lib/presentation/format.ts";
+import { formatInstant } from "#/lib/presentation/format.ts";
 
 type Props = { sourceId: string; item: Item };
 

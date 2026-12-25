@@ -1,3 +1,4 @@
+import { joined } from "@trakkin/svelte/format";
 import type {
   Field,
   FieldProfile,
@@ -251,7 +252,7 @@ export function listOptions(
     }
     return Array.from(lists, ([key, list]) => {
       const semantic = list.semantic === list.label.toLowerCase() ? undefined : list.semantic;
-      const label = [names.get(id) ?? id, list.label, semantic].filter(Boolean).join(" \u00b7 ");
+      const label = joined(names.get(id) ?? id, list.label, semantic);
       return { ...list, id, key, value: JSON.stringify([id, key]), label };
     });
   });

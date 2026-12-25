@@ -4,10 +4,11 @@ import Link2 from "@lucide/svelte/icons/link-2";
 import RefreshCw from "@lucide/svelte/icons/refresh-cw";
 import ScanLine from "@lucide/svelte/icons/scan-line";
 import { Chip, SectionHeading } from "@trakkin/svelte";
+import { sentenceLabel } from "@trakkin/svelte/format";
 import type { Activity, ActivityEvidence } from "#/lib/api/generated/client.ts";
 import MappingReferences from "#/lib/components/mappings/MappingReferences.svelte";
 import ValueChanges from "#/lib/components/ValueChanges.svelte";
-import { formatInstant, sentenceLabel } from "#/lib/presentation/format.ts";
+import { formatInstant } from "#/lib/presentation/format.ts";
 import { changeLabels, findingLabels, writeChanges } from "#/lib/presentation/synchronization.ts";
 
 type Props = { event: Activity; evidence: ActivityEvidence };

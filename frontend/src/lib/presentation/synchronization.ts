@@ -1,3 +1,4 @@
+import { countLabel, sentenceLabel } from "@trakkin/svelte/format";
 import type {
   Field,
   FindingKind,
@@ -8,7 +9,7 @@ import type {
   RunStatus,
   RunTrigger,
 } from "#/lib/api/generated/client.ts";
-import { countLabel, formatInstant, sentenceLabel } from "#/lib/presentation/format.ts";
+import { formatInstant } from "#/lib/presentation/format.ts";
 import { formatProgress } from "#/lib/presentation/progress.ts";
 
 export function runTone(status: RunStatus) {

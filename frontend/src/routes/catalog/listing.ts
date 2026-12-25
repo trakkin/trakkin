@@ -1,4 +1,5 @@
 import type { ArtworkImage } from "@trakkin/svelte";
+import { joined } from "@trakkin/svelte/format";
 import type { CatalogEntry } from "#/lib/api/catalog.ts";
 import type { SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
 import { iconImages } from "#/lib/presentation/artwork.ts";
@@ -40,10 +41,7 @@ export function connectionRows(sources: SourceDirectoryEntry[]): CatalogRow[] {
       name,
       details,
       typeLabel: "Connection",
-      label:
-        names.get(name.trim().toLowerCase()) === 1
-          ? name
-          : `${name} (${[details, id].filter(Boolean).join(" \u00b7 ")})`,
+      label: names.get(name.trim().toLowerCase()) === 1 ? name : `${name} (${joined(details, id)})`,
       images: iconImages(icon, providerIcon),
     };
   });
