@@ -85,7 +85,6 @@ pub enum HostError {
 }
 
 impl Host {
-    #[cfg(feature = "embedded-database")]
     pub async fn start(
         data_directory: &std::path::Path,
         started_at: OffsetDateTime,

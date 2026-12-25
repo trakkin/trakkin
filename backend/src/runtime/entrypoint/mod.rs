@@ -2,7 +2,7 @@ mod configuration;
 mod healthcheck;
 mod offline;
 
-use std::{env, future::IntoFuture, io, path::Path, pin::pin, process::ExitCode, time::Duration};
+use std::{env, future::IntoFuture, io, pin::pin, process::ExitCode, time::Duration};
 
 use thiserror::Error;
 use time::OffsetDateTime;
@@ -16,8 +16,6 @@ use super::{
     key_rotation::KeyRotationError,
 };
 use crate::http;
-#[cfg(not(feature = "embedded-database"))]
-use crate::storage::database::DatabaseError;
 use configuration::{Configuration, ConfigurationError};
 use offline::Command;
 
@@ -96,7 +94,7 @@ async fn run_configured(configuration: Configuration) -> Result<(), MainError> {
     let started_at = OffsetDateTime::now_utc();
     let host = match configuration.database_url.as_deref() {
         Some(database_url) => Host::connect(database_url, started_at).await?,
-        None => start_embedded_host(&configuration.data_directory, started_at).await?,
+        None => Host::start(&configuration.data_directory, started_at).await?,
     };
     let (listener, instance) = match async {
         let mut instance = host
@@ -191,22 +189,6 @@ async fn run_configured(configuration: Configuration) -> Result<(), MainError> {
     server?;
     shutdown?;
     Ok(())
-}
-
-#[cfg(feature = "embedded-database")]
-async fn start_embedded_host(
-    data_directory: &Path,
-    started_at: OffsetDateTime,
-) -> Result<Host, HostError> {
-    Host::start(data_directory, started_at).await
-}
-
-#[cfg(not(feature = "embedded-database"))]
-async fn start_embedded_host(
-    _data_directory: &Path,
-    _started_at: OffsetDateTime,
-) -> Result<Host, HostError> {
-    Err(DatabaseError::EmbeddedDatabaseDisabled.into())
 }
 
 pub(super) async fn shutdown_signal() {
