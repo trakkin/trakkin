@@ -5,17 +5,12 @@ import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
 import GripVertical from "@lucide/svelte/icons/grip-vertical";
 import Library from "@lucide/svelte/icons/library";
 import { Button, Checkbox, EmptyState, Panel } from "@trakkin/svelte";
-import { tick } from "svelte";
-import {
-  dragHandle,
-  dragHandleZone,
-  SHADOW_ITEM_MARKER_PROPERTY_NAME,
-  SOURCES,
-  TRIGGERS,
-  type DndEvent,
-} from "svelte-dnd-action";
+import { dragHandle, SHADOW_ITEM_MARKER_PROPERTY_NAME } from "svelte-dnd-action";
 import { fromAction } from "svelte/attachments";
 import type { SourceDirectory, SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
+import PriorityList from "#/lib/components/PriorityList.svelte";
+
+type PriorityItem = { id: string; sourceId: string; [SHADOW_ITEM_MARKER_PROPERTY_NAME]?: boolean };
 
 type Props = {
   directory: SourceDirectory;
@@ -45,12 +40,10 @@ let {
   onreorder,
 }: Props = $props();
 
-type PriorityItem = { id: string; sourceId: string; [SHADOW_ITEM_MARKER_PROPERTY_NAME]?: boolean };
 const zone = $props.id();
 const keyboardHelp = `${zone}-reorder-help`;
-let staged = $state<PriorityItem[]>();
-let drag = $state<{ original: string[]; cancelled: boolean }>();
-let priority: PriorityItem[] = $derived(staged ?? sourceOrder.map((id) => ({ id, sourceId: id })));
+let dragging = $state(false);
+const priority: PriorityItem[] = $derived(sourceOrder.map((id) => ({ id, sourceId: id })));
 const reorderable = $derived(sourceOrder.length > 1);
 let available = $derived(new Map(directory.sources.map((entry) => [entry.source.id, entry])));
 let entries = $derived(
@@ -61,43 +54,6 @@ const context = (entry?: SourceDirectoryEntry) =>
   entry
     ? [entry.connection.displayName, entry.providerName].filter(Boolean).join(" \u00b7 ")
     : "This library is no longer listed in Connections.";
-
-function consider(event: CustomEvent<DndEvent<PriorityItem>>) {
-  const { items, info } = event.detail;
-  if (info.trigger === TRIGGERS.DRAG_STARTED) drag = { original: [...sourceOrder], cancelled: false };
-  staged = items;
-  if (info.source === SOURCES.KEYBOARD && info.trigger === TRIGGERS.DRAG_STOPPED) void finish(items, info.id);
-}
-
-function finalize(event: CustomEvent<DndEvent<PriorityItem>>) {
-  const { items, info } = event.detail;
-  staged = items;
-  if (info.source === SOURCES.POINTER) {
-    if (drag && info.trigger === TRIGGERS.DROPPED_OUTSIDE_OF_ANY) drag.cancelled = true;
-    void finish(items, info.id);
-  }
-}
-
-async function finish(items: PriorityItem[], id: string) {
-  const session = drag;
-  staged = undefined;
-  drag = undefined;
-  if (!session) return;
-  const order = items.map(({ sourceId }) => sourceId);
-  if (
-    !session.cancelled &&
-    order.length === sourceOrder.length &&
-    new Set(order).size === sourceOrder.length &&
-    sourceOrder.every((source, index) => source === session.original[index] && order.includes(source)) &&
-    order.some((source, index) => source !== sourceOrder[index])
-  ) {
-    onreorder(order);
-  }
-  await tick();
-  document.getElementById(handleId(id))?.focus({ preventScroll: true });
-}
-
-const handleId = (id: string) => `priority-${zone}-${id}`;
 </script>
 
 {#snippet header(label: string, reading: boolean)}
@@ -149,7 +105,7 @@ const handleId = (id: string) => `priority-${zone}-${id}`;
     <Checkbox
       title={conflict ?? `${role === "sources" ? "Read from" : "Write to"} ${title(entry)}`}
       checked={selected}
-      disabled={!!drag || opposite || (!selected && !available.has(id))}
+      disabled={dragging || opposite || (!selected && !available.has(id))}
       aria-describedby={conflict ? conflictId : undefined}
       onCheckedChange={() => ontoggle(role, id)}
     />
@@ -195,26 +151,15 @@ const handleId = (id: string) => `priority-${zone}-${id}`;
     >
       {@render header("Read from", true)}
       {#if priority.length}
-        <ul
-          aria-label="Source order"
+        <PriorityList
+          label="Source order"
           class="divide-y divide-border-subtle px-3"
-          {@attach fromAction(dragHandleZone, () => ({
-            items: priority,
-            type: zone,
-            dragDisabled: !reorderable,
-            dropFromOthersDisabled: true,
-            dropTargetStyle: {},
-            flipDurationMs: 0,
-            dropAnimationDisabled: true,
-            delayTouchStart: true,
-          }))}
-          onconsider={consider}
-          onfinalize={finalize}
-          onkeydowncapture={(event) => {
-            if (drag && event.key === "Escape") drag.cancelled = true;
-          }}
+          items={priority}
+          disabled={!reorderable}
+          bind:dragging
+          onreorder={(order) => onreorder(order.map(({ sourceId }) => sourceId))}
         >
-          {#each priority as item (item.id)}
+          {#snippet children(item, _, handleId)}
             {const label = $derived(title(entries.get(item.sourceId)))}
             <li
               aria-label={label}
@@ -232,7 +177,7 @@ const handleId = (id: string) => `priority-${zone}-${id}`;
                   {@attach fromAction(dragHandle)}
                   role="button"
                   tabindex={0}
-                  id={handleId(item.id)}
+                  id={handleId}
                   aria-label={`Reorder ${label}`}
                   aria-describedby={keyboardHelp}
                   title={`Reorder ${label}`}
@@ -245,8 +190,8 @@ const handleId = (id: string) => `priority-${zone}-${id}`;
                 </span>
               {/if}
             </li>
-          {/each}
-        </ul>
+          {/snippet}
+        </PriorityList>
       {:else}
         <p class="px-4 py-4 text-meta text-text-muted">No source libraries available</p>
       {/if}
@@ -288,7 +233,7 @@ const handleId = (id: string) => `priority-${zone}-${id}`;
           <Checkbox
             title={createTitle}
             checked={createEntries}
-            disabled={!canCreate || !!drag}
+            disabled={!canCreate || dragging}
             onCheckedChange={(checked) => (createEntries = checked)}
           />
           Create missing entries

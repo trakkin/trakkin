@@ -273,8 +273,10 @@ test("source precedence persists reordering and treats editable mappings as an o
   expect(orders).toBe(1);
   await page.getByRole("switch", { name: "Use mappings from Local", exact: true }).click();
   await expect(page.getByRole("switch", { name: "Use mappings from Local", exact: true })).not.toBeChecked();
+  const handle = page.getByRole("button", { name: "Reorder Personal mappings", exact: true });
+  await expect(handle).toBeEnabled();
   stale = true;
-  await page.getByRole("button", { name: "Reorder Personal mappings", exact: true }).focus();
+  await handle.focus();
   await page.keyboard.press("Enter");
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("Enter");
@@ -604,7 +606,10 @@ test("an older refresh cannot undo a source change while it is being saved", asy
   reload.resolve();
   await expect(enabled).not.toBeChecked();
   await expect(enabled).toBeDisabled();
+  const handle = page.getByRole("button", { name: "Reorder My mirror" });
+  await expect(handle).toBeDisabled();
   write.resolve();
+  await expect(handle).toBeEnabled();
   await expect(enabled).toBeEnabled();
   await expect(enabled).not.toBeChecked();
 });

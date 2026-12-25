@@ -23,6 +23,7 @@ type Props = {
   source: MappingSource;
   busy: boolean;
   sorting: boolean;
+  handleId: string;
   priority?: number;
   reorderable: boolean;
   onToggle: (checked: boolean) => void;
@@ -32,7 +33,8 @@ type Props = {
   onExport: () => void;
 };
 
-let { source, busy, sorting, priority, reorderable, onToggle, onRefresh, onEdit, onRemove, onExport }: Props = $props();
+let { source, busy, sorting, handleId, priority, reorderable, onToggle, onRefresh, onEdit, onRemove, onExport }: Props =
+  $props();
 
 const health = $derived(sourceStatus(source));
 const disabled = $derived(busy || sorting);
@@ -74,7 +76,7 @@ const fields = $derived.by(() => {
         aria-disabled={busy}
         aria-label={`Reorder ${source.displayName}`}
         aria-describedby="mapping-priority-help"
-        id={`source-drag-${source.id}`}
+        id={handleId}
         title={`Reorder ${source.displayName} (priority ${priority})`}
         class="-ml-1 flex h-8 min-w-9 shrink-0 touch-none items-center justify-center gap-0.5 rounded-control px-1 text-meta tabular-nums text-text-muted hover:bg-white/5 hover:text-text-primary focus-visible:text-accent aria-disabled:opacity-50"
       >

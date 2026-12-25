@@ -14,9 +14,7 @@ import {
   Select,
   UnavailableState,
 } from "@trakkin/svelte";
-import { onDestroy, onMount, tick } from "svelte";
-import { dragHandleZone, SOURCES, TRIGGERS, type DndEvent } from "svelte-dnd-action";
-import { fromAction } from "svelte/attachments";
+import { onDestroy, onMount } from "svelte";
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
 import {
   createMappingSource,
@@ -31,6 +29,7 @@ import {
   updateMappingSource,
 } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
+import PriorityList from "#/lib/components/PriorityList.svelte";
 import { onCreateAction } from "#/lib/utils/create-action.svelte.ts";
 import MappingNavigation from "#/routes/mappings/MappingNavigation.svelte";
 import MappingSourceEditor from "#/routes/mappings/sources/MappingSourceEditor.svelte";
@@ -61,11 +60,10 @@ const visibleSources = $derived(
       )
     : sources,
 );
+const priorities = $derived(new Map(sources.map(({ id }, index) => [id, index + 1])));
 const reorderable = $derived(!filtered && sources.length > 1);
-const priorities = $derived(new Map(sources.map((source, index) => [source.id, index + 1])));
 let busy = $state(false);
-let dragSession = $state<{ sources: MappingSource[]; fingerprint: string; cancelled: boolean }>();
-let dragging = $derived(dragSession !== undefined);
+let dragging = $state(false);
 let errorMessage = $state("");
 let loadError = $state("");
 let editorOpen = $state(false);
@@ -81,7 +79,7 @@ const loads = latestRequest();
 const lifecycle = new AbortController();
 
 onCreateAction(
-  () => !!fingerprint && !busy,
+  () => !!fingerprint && !busy && !dragging,
   () => edit(),
 );
 
@@ -127,9 +125,13 @@ async function load(silent = false): Promise<string | undefined> {
   }
 }
 
-function beginMutation(): void {
+function cancelLoad() {
   loads.cancel();
   loading = undefined;
+}
+
+function beginMutation(): void {
+  cancelLoad();
   busy = true;
   errorMessage = "";
 }
@@ -149,7 +151,7 @@ function restoreFocus(event: Event): void {
 }
 
 function edit(source?: MappingSource): void {
-  if (!fingerprint || busy) return;
+  if (!fingerprint || busy || dragging) return;
   rememberFocus();
   if (source) returnFocus = document.getElementById(`source-actions-${source.id}`) ?? returnFocus;
   editing = source;
@@ -221,56 +223,26 @@ async function exportLocal(): Promise<void> {
   }
 }
 
-function considerOrder(event: CustomEvent<DndEvent<MappingSource>>): void {
-  const { items, info } = event.detail;
-  if (info.trigger === TRIGGERS.DRAG_STARTED) {
-    dragSession = { sources, fingerprint, cancelled: false };
-    loads.cancel();
-    loading = undefined;
-  }
-  sources = items;
-  if (info.trigger === TRIGGERS.DRAG_STOPPED) void finishOrder(items, info.id);
-}
-
-function finalizeOrder(event: CustomEvent<DndEvent<MappingSource>>): void {
-  const { items, info } = event.detail;
-  sources = items;
-  if (info.source === SOURCES.POINTER) {
-    if (info.trigger === TRIGGERS.DROPPED_OUTSIDE_OF_ANY && dragSession) dragSession.cancelled = true;
-    void finishOrder(items, info.id);
-  }
-}
-
-async function finishOrder(items: MappingSource[], id: string): Promise<void> {
-  const session = dragSession;
-  dragSession = undefined;
-  if (!session) return;
-  const previous = session.sources;
-  const ordered = items.map((source) => source.id);
-  const unchanged = previous.every((source, index) => source.id === ordered[index]);
-  if (session.cancelled || unchanged || ordered.length !== previous.length) {
+async function reorder(order: MappingSource[]) {
+  const previous = sources;
+  beginMutation();
+  sources = order;
+  try {
+    await orderMappingSources(
+      { sourceIds: order.map(({ id }) => id), expectedFingerprint: fingerprint },
+      { signal: lifecycle.signal },
+    );
+    await load();
+  } catch (error) {
     sources = previous;
-  } else {
-    beginMutation();
-    try {
-      await orderMappingSources(
-        { sourceIds: ordered, expectedFingerprint: session.fingerprint },
-        { signal: lifecycle.signal },
-      );
-      await load();
-    } catch (error) {
-      sources = previous;
-      await reportFailure(error);
-    } finally {
-      busy = false;
-    }
+    await reportFailure(error);
+  } finally {
+    busy = false;
   }
-  await tick();
-  document.getElementById(`source-drag-${id}`)?.focus();
 }
 
 function confirmRemove(source: MappingSource): void {
-  if (!fingerprint || busy) return;
+  if (!fingerprint || busy || dragging) return;
   rememberFocus();
   returnFocus = document.getElementById(`source-actions-${source.id}`) ?? returnFocus;
   removeTarget = source;
@@ -367,11 +339,8 @@ async function remove(): Promise<void> {
               </button>
             {:else}
               <span id="mapping-priority-help">
-                Drag to reorder<span class="hidden sm:inline"> &middot; Higher sources take precedence</span><span
-                  class="sr-only"
-                >
-                  . Press Enter, use the arrow keys, then Enter to save or Escape to cancel.
-                </span>
+                Drag to reorder. <span class="hidden sm:inline">Sources at the top take priority.</span>
+                <span class="sr-only"> Press Enter, use the arrow keys, then Enter to save or Escape to cancel. </span>
               </span>
             {/if}
             <span class="ml-auto tabular-nums">
@@ -380,31 +349,22 @@ async function remove(): Promise<void> {
           </div>
         {/if}
         {#if visibleSources.length}
-          <ul
-            aria-label="Mapping sources"
+          <PriorityList
+            label="Mapping sources"
             class="divide-y divide-border-subtle"
-            {@attach fromAction(dragHandleZone, () => ({
-              items: visibleSources,
-              type: "mapping-sources",
-              dragDisabled: busy || editorOpen || removeOpen || !reorderable,
-              dropFromOthersDisabled: true,
-              dropTargetStyle: {},
-              flipDurationMs: 0,
-              dropAnimationDisabled: true,
-              delayTouchStart: true,
-            }))}
-            onconsider={considerOrder}
-            onfinalize={finalizeOrder}
-            onkeydowncapture={(event) => {
-              if (dragSession && event.key === "Escape") dragSession.cancelled = true;
-            }}
+            items={visibleSources}
+            disabled={busy || editorOpen || removeOpen || !reorderable}
+            bind:dragging
+            onstart={cancelLoad}
+            onreorder={reorder}
           >
-            {#each visibleSources as source (source.id)}
+            {#snippet children(source, index, handleId)}
               <MappingSourceRow
                 {source}
                 {busy}
                 {reorderable}
-                priority={sources.length > 1 ? priorities.get(source.id) : undefined}
+                {handleId}
+                priority={sources.length > 1 ? (filtered ? priorities.get(source.id) : index + 1) : undefined}
                 sorting={dragging}
                 onToggle={(checked) => void toggle(source, checked)}
                 onRefresh={() => void refresh(source)}
@@ -412,8 +372,8 @@ async function remove(): Promise<void> {
                 onRemove={() => confirmRemove(source)}
                 onExport={() => void exportLocal()}
               />
-            {/each}
-          </ul>
+            {/snippet}
+          </PriorityList>
         {:else if filtered}
           <NoResults
             title="No matching sources"
