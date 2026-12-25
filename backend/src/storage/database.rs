@@ -52,6 +52,8 @@ pub enum DatabaseError {
     #[cfg(not(feature = "embedded-database"))]
     #[error("TRAKKIN_APP_DATABASE_URL is required unless the embedded-database feature is enabled")]
     EmbeddedDatabaseDisabled,
+    #[error("data directory is in use")]
+    InUse,
     #[error("database I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error("database migration failed: {0}")]
@@ -389,7 +391,7 @@ async fn grant_application_access(pool: &PgPool) -> Result<(), DatabaseError> {
 }
 
 #[cfg(feature = "embedded-database")]
-fn lock_directory(directory: &Path) -> std::io::Result<fs::File> {
+fn lock_directory(directory: &Path) -> Result<fs::File, DatabaseError> {
     fs::create_dir_all(directory)?;
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
@@ -402,10 +404,8 @@ fn lock_directory(directory: &Path) -> std::io::Result<fs::File> {
     }
     let lock = options.open(directory.join(".lock"))?;
     lock.try_lock().map_err(|error| match error {
-        TryLockError::WouldBlock => {
-            std::io::Error::new(std::io::ErrorKind::WouldBlock, "data directory is in use")
-        }
-        TryLockError::Error(error) => error,
+        TryLockError::WouldBlock => DatabaseError::InUse,
+        TryLockError::Error(error) => error.into(),
     })?;
     Ok(lock)
 }

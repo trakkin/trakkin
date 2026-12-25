@@ -46,7 +46,7 @@ pub async fn create(directory: &Path, output: impl Into<Stdio>) -> Result<(), Du
     }
     let engine = match Engine::start(directory).await {
         Ok(engine) => Some(engine),
-        Err(DatabaseError::Io(error)) if error.kind() == std::io::ErrorKind::WouldBlock => None,
+        Err(DatabaseError::InUse) => None,
         Err(error) => return Err(error.into()),
     };
     let mut command = Engine::command(directory, "pg_dump")?;
@@ -70,7 +70,7 @@ pub async fn restore(
     let engine = Engine::start(directory)
         .await
         .map_err(|error| match error {
-            DatabaseError::Io(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+            DatabaseError::InUse => {
                 DumpError::Invalid("Trakkin is using this data directory. Stop it first")
             }
             error => error.into(),
