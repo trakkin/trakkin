@@ -3,25 +3,26 @@ import { resolve } from "$app/paths";
 import Upload from "@lucide/svelte/icons/upload";
 import { MappingEditor, type MappingDraft, type MappingEditorSource } from "@trakkin/mapping-editor";
 import { Button } from "@trakkin/svelte";
-import { untrack } from "svelte";
+import { getAbortSignal, untrack } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { mappingEditorSource, mappingLibraries } from "#/lib/api/mappings.ts";
+import { loadSourceDirectory } from "#/lib/api/source-directory.ts";
 
 type Props = {
   open: boolean;
   draft: MappingDraft;
-  editing: boolean;
+  editing?: boolean;
+  source?: MappingEditorSource;
   onsave: (record: string) => Promise<void>;
 };
 
-let { open = $bindable(false), draft, editing, onsave }: Props = $props();
+let { open = $bindable(false), draft, editing = false, source, onsave }: Props = $props();
 
-let libraries = $state.raw<MappingEditorSource["sources"]>();
+let allLibraries = $state.raw<MappingEditorSource>(mappingEditorSource);
 let uploaded = $state<MappingDraft>();
 let pending = $state<"upload" | "save">();
 let failure = $state("");
 let fileInput = $state<HTMLInputElement>();
-const source = $derived({ ...mappingEditorSource, sources: libraries });
 
 $effect(() => {
   if (!open) return;
@@ -30,13 +31,17 @@ $effect(() => {
     pending = undefined;
     failure = "";
   });
-  const controller = new AbortController();
-  void mappingLibraries(controller.signal)
-    .then((loaded) => {
-      if (!controller.signal.aborted) libraries = loaded;
+});
+
+$effect(() => {
+  if (!open || source) return;
+  const signal = getAbortSignal();
+  void loadSourceDirectory(signal)
+    .then(({ sources }) => {
+      if (signal.aborted) return;
+      allLibraries = { ...mappingEditorSource, sources: { ...mappingLibraries(sources), all: "All libraries" } };
     })
     .catch(() => {});
-  return () => controller.abort();
 });
 
 async function upload() {
@@ -78,7 +83,7 @@ async function save(record: string) {
   bind:open
   title={editing ? "Edit mapping" : "New mapping"}
   base={resolve("/")}
-  {source}
+  source={source ?? allLibraries}
   draft={uploaded ?? draft}
   multiple={!editing}
   busy={pending === "save"}

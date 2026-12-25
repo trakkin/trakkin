@@ -15,11 +15,11 @@ importers:
         specifier: 5.3.1
         version: 5.3.1
       '@trakkin/brand':
-        specifier: github:trakkin/trakkin-design#9be3b678f0391901bbb57b9131e70a17ac3004ad&path:/packages/brand
-        version: https://codeload.github.com/trakkin/trakkin-design/tar.gz/9be3b678f0391901bbb57b9131e70a17ac3004ad#path:/packages/brand
+        specifier: github:trakkin/trakkin-design#790cd23e1304ec9ca97f21537d757572ee8c1492&path:/packages/brand
+        version: https://codeload.github.com/trakkin/trakkin-design/tar.gz/790cd23e1304ec9ca97f21537d757572ee8c1492#path:/packages/brand
       '@trakkin/tokens':
-        specifier: github:trakkin/trakkin-design#9be3b678f0391901bbb57b9131e70a17ac3004ad&path:/packages/tokens
-        version: https://codeload.github.com/trakkin/trakkin-design/tar.gz/9be3b678f0391901bbb57b9131e70a17ac3004ad#path:/packages/tokens
+        specifier: github:trakkin/trakkin-design#790cd23e1304ec9ca97f21537d757572ee8c1492&path:/packages/tokens
+        version: https://codeload.github.com/trakkin/trakkin-design/tar.gz/790cd23e1304ec9ca97f21537d757572ee8c1492#path:/packages/tokens
       fumadocs-core:
         specifier: 17.0.3
         version: 17.0.3(@fumari/oxc-wasm@0.1.0)(@mdx-js/mdx@3.1.1)(@types/estree-jsx@1.0.5)(@types/hast@3.0.5)(@types/mdast@4.0.4)(@types/react@19.3.4)(lucide-react@1.94.0(@types/react@19.3.4)(react@19.3.1))(next@16.5.3(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
@@ -622,12 +622,12 @@ packages:
   '@tailwindcss/postcss@4.3.5':
     resolution: {integrity: sha512-FAV37Tlx9wBiT/hkfgVD0Q6CWsP2oUX3lf28nrfjW8+ksILjnpuFulUqWDfNR4/ZiEHHDRBX8DUTzD1Rys687A==}
 
-  '@trakkin/brand@https://codeload.github.com/trakkin/trakkin-design/tar.gz/9be3b678f0391901bbb57b9131e70a17ac3004ad#path:/packages/brand':
-    resolution: {gitHosted: true, integrity: sha512-adart4zmNSKJYGprdYyfrjx/d2T5EN2Vl/DlEghwT9qeGl4JfVi7xZafXl1D+OmdyQwFwG1BKTf5AnIRdApPvQ==, path: /packages/brand, tarball: https://codeload.github.com/trakkin/trakkin-design/tar.gz/9be3b678f0391901bbb57b9131e70a17ac3004ad}
+  '@trakkin/brand@https://codeload.github.com/trakkin/trakkin-design/tar.gz/790cd23e1304ec9ca97f21537d757572ee8c1492#path:/packages/brand':
+    resolution: {gitHosted: true, integrity: sha512-5SiNTKEi6WrWxYiVrDbWlW3Ei+33N8mcWcPWPxvGVHgUb4eTXzJcrSsWcDhEUc0PLTNP6iTnuTyGjDpPcMC2IA==, path: /packages/brand, tarball: https://codeload.github.com/trakkin/trakkin-design/tar.gz/790cd23e1304ec9ca97f21537d757572ee8c1492}
     version: 0.0.0
 
-  '@trakkin/tokens@https://codeload.github.com/trakkin/trakkin-design/tar.gz/9be3b678f0391901bbb57b9131e70a17ac3004ad#path:/packages/tokens':
-    resolution: {gitHosted: true, integrity: sha512-adart4zmNSKJYGprdYyfrjx/d2T5EN2Vl/DlEghwT9qeGl4JfVi7xZafXl1D+OmdyQwFwG1BKTf5AnIRdApPvQ==, path: /packages/tokens, tarball: https://codeload.github.com/trakkin/trakkin-design/tar.gz/9be3b678f0391901bbb57b9131e70a17ac3004ad}
+  '@trakkin/tokens@https://codeload.github.com/trakkin/trakkin-design/tar.gz/790cd23e1304ec9ca97f21537d757572ee8c1492#path:/packages/tokens':
+    resolution: {gitHosted: true, integrity: sha512-5SiNTKEi6WrWxYiVrDbWlW3Ei+33N8mcWcPWPxvGVHgUb4eTXzJcrSsWcDhEUc0PLTNP6iTnuTyGjDpPcMC2IA==, path: /packages/tokens, tarball: https://codeload.github.com/trakkin/trakkin-design/tar.gz/790cd23e1304ec9ca97f21537d757572ee8c1492}
     version: 0.0.0
 
   '@types/debug@4.1.13':
@@ -2130,9 +2130,9 @@ snapshots:
       postcss: 8.5.35
       tailwindcss: 4.3.5
 
-  '@trakkin/brand@https://codeload.github.com/trakkin/trakkin-design/tar.gz/9be3b678f0391901bbb57b9131e70a17ac3004ad#path:/packages/brand': {}
+  '@trakkin/brand@https://codeload.github.com/trakkin/trakkin-design/tar.gz/790cd23e1304ec9ca97f21537d757572ee8c1492#path:/packages/brand': {}
 
-  '@trakkin/tokens@https://codeload.github.com/trakkin/trakkin-design/tar.gz/9be3b678f0391901bbb57b9131e70a17ac3004ad#path:/packages/tokens': {}
+  '@trakkin/tokens@https://codeload.github.com/trakkin/trakkin-design/tar.gz/790cd23e1304ec9ca97f21537d757572ee8c1492#path:/packages/tokens': {}
 
   '@types/debug@4.1.13':
     dependencies:

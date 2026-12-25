@@ -1,8 +1,9 @@
-import type { Finding, FindingItem, Policy, Run } from "#/lib/api/generated/client.ts";
+import type { Finding, FindingItem, MappingEntry, Policy, Run } from "#/lib/api/generated/client.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
+import { checked } from "#tests/e2e/mappings/fixtures.ts";
 import { connection, fallback, json, mockApi, runId, source, sourceId, timestamp } from "#tests/support/api.ts";
 import { expect, expectNoHorizontalOverflow, inspector, test } from "#tests/support/app.ts";
-import { catalogEntry, catalogPage } from "#tests/support/catalog.ts";
+import { catalogEntry, catalogPage, noArtwork } from "#tests/support/catalog.ts";
 
 const destination = "22222222-3333-4444-5555-666666666666";
 const policy: Policy = {
@@ -46,10 +47,20 @@ const first = {
 
 test("loads grouped findings on demand and saves an explicit item mapping", async ({ page }) => {
   const reads: (string | null)[] = [];
-  let searches = 0;
+  const searches: unknown[] = [];
   let saved = 0;
   const sourceItem = catalogEntry(first.title, first.itemKey);
   sourceItem.item.addresses = [];
+  sourceItem.ancestors = [{ key: "show", title: "Lighthouse" }];
+  const show: MappingEntry = {
+    reference: "example.tracker://show/42",
+    title: "Lighthouse",
+    detail: "Destination library",
+    artwork: noArtwork,
+    link: null,
+    parts: [],
+    identifiers: [],
+  };
   await mockApi(page, async (route) => {
     const { pathname, searchParams } = new URL(route.request().url());
     if (pathname === "/api/v1/connections")
@@ -59,6 +70,7 @@ test("loads grouped findings on demand and saves an explicit item mapping", asyn
           sources: [
             { ...source, displayName: "Source library" },
             { ...source, id: destination, displayName: "Destination library" },
+            { ...source, id: "other", displayName: "Another library" },
           ],
         },
       ]);
@@ -78,22 +90,16 @@ test("loads grouped findings on demand and saves an explicit item mapping", asyn
     }
     if (pathname === `/api/v1/sources/${sourceId}/items`) return json(route, catalogPage([sourceItem]));
     if (pathname === `/api/v1/sources/${sourceId}/items/${utf8Hex(first.itemKey)}`) return json(route, sourceItem.item);
-    if (pathname === `/api/v1/sources/${destination}/items`) {
-      expect(searchParams.get("search")).toBe("First light");
-      searches++;
-      return json(
-        route,
-        catalogPage([
-          catalogEntry("First light in destination", "episode/42"),
-          catalogEntry("First light collection", "collection/42", true),
-        ]),
-      );
+    if (pathname === "/api/v1/mappings/entries") {
+      searches.push(Object.fromEntries(searchParams));
+      return json(route, [show]);
     }
+    if (pathname === "/api/v1/mappings/check") return json(route, checked(route.request().postDataJSON()));
     if (pathname === "/api/v1/mappings/state") return json(route, { fingerprint: "reviewed" });
     if (pathname === "/api/v1/mappings" && route.request().method() === "POST") {
       expect(route.request().postDataJSON()).toEqual({
         expectedFingerprint: "reviewed",
-        record: "example.library://episode/start <=> dev.trakkin.fixture://episode/42",
+        record: "example.library://episode/start <=> example.tracker://show/42\n",
       });
       saved++;
       return json(route, { fingerprint: "updated" });
@@ -126,15 +132,21 @@ test("loads grouped findings on demand and saves an explicit item mapping", asyn
   await expect(latest.getByText("2 of 2,051", { exact: true })).toBeVisible();
   expect(reads).toEqual([null, "1"]);
   await latest.getByRole("button", { name: "Map item" }).click();
-  const mapping = latest.getByRole("region", { name: "Create item mapping" });
-  expect(searches).toBe(0);
-  await mapping.getByRole("button", { name: "Search", exact: true }).click();
-  await mapping.getByRole("combobox", { name: "Matching destination item" }).click();
-  await expect(page.getByRole("option", { name: /First light collection/ })).toBeVisible();
-  await page.getByRole("option", { name: /First light in destination/ }).click();
+  const editor = page.getByRole("dialog", { name: "New mapping" });
+  await expect(editor.getByRole("region", { name: "Left side" })).toContainText(first.reference);
+  await editor.getByRole("button", { name: "Choose an entry" }).click();
+  const picker = page.getByRole("dialog", { name: "Choose an entry" });
+  await expect(picker.getByRole("combobox", { name: "Search catalog" })).toHaveValue("Lighthouse");
+  await expect(picker.getByRole("combobox", { name: "Library" })).toHaveCount(0);
+  await picker.getByRole("option", { name: "Lighthouse" }).click();
+  expect(searches).toEqual([{ search: "Lighthouse", sourceId: destination }]);
   expect(saved).toBe(0);
-  await mapping.getByRole("button", { name: "Save mapping" }).click();
-  await expect(mapping.getByRole("status")).toHaveText("Mapping saved. Preview the policy again to check the match.");
+  await editor.getByRole("button", { name: "Save mapping" }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(detailsList.getByRole("status")).toHaveText(
+    "Mapping saved. Preview the policy again to check the match.",
+  );
+  await expect(latest.getByRole("button", { name: "Map item" })).toBeFocused();
   expect(saved).toBe(1);
   await latest.getByRole("button", { name: "Open run" }).click();
   const drawer = page.getByRole("dialog", { name: run.name });

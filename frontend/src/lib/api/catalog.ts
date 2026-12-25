@@ -10,12 +10,15 @@ export const itemReferences = (item: Api.Item) =>
     address.kind === "reference" ? [address.reference] : [],
   );
 
+export const itemFilter = (key: string) =>
+  JSON.stringify({ match: "all", filters: [{ field: "key", op: "eq", values: [key] }] });
+
 export function catalogHref(connectionId: string, sourceId?: string, itemKey?: string | null) {
   const params = new URLSearchParams({ connection: connectionId });
   if (sourceId) params.set("source", sourceId);
   if (itemKey) {
     params.set("scope", "descendants");
-    params.set("filter", JSON.stringify({ match: "all", filters: [{ field: "key", op: "eq", values: [itemKey] }] }));
+    params.set("filter", itemFilter(itemKey));
     params.set("entry", itemKey);
   }
   return resolve(`catalog?${params}`);

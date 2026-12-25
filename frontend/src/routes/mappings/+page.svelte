@@ -35,6 +35,7 @@ import {
 } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import { mappingDraft, mappingDraftFrom, mappingFilters, mappingHref } from "#/lib/api/mappings.ts";
+import MappingEditor from "#/lib/components/mappings/MappingEditor.svelte";
 import {
   closeMappingEditor,
   mappingEditorQuery,
@@ -42,7 +43,6 @@ import {
   type MappingEditorQuery,
 } from "#/lib/state/mapping-editor.ts";
 import { currentUser } from "#/lib/state/session.ts";
-import MappingEditor from "#/routes/mappings/MappingEditor.svelte";
 import MappingInspector from "#/routes/mappings/MappingInspector.svelte";
 import MappingNavigation from "#/routes/mappings/MappingNavigation.svelte";
 import MappingRow from "#/routes/mappings/MappingRow.svelte";

@@ -9,7 +9,7 @@ import {
   type MappingEntry,
   type QueryMappingsParams,
 } from "#/lib/api/generated/client.ts";
-import { loadSourceDirectory } from "#/lib/api/source-directory.ts";
+import type { SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
 import { artworkImages } from "#/lib/presentation/artwork.ts";
 
 export type MappingFilters = Pick<QueryMappingsParams, "catalogOnly" | "endpoint" | "operator" | "search" | "source">;
@@ -26,12 +26,10 @@ export const mappingEditorSource: MappingEditorSource = {
   },
 };
 
-export async function mappingLibraries(signal: AbortSignal): Promise<MappingEditorSource["sources"]> {
-  const { sources } = await loadSourceDirectory(signal);
+export function mappingLibraries(libraries: SourceDirectoryEntry[]) {
   return {
     label: "Library",
-    all: "All libraries",
-    items: sources.map(({ connection, source }) => ({
+    items: libraries.map(({ connection, source }) => ({
       value: source.id,
       label: `${source.displayName} \u00b7 ${connection.displayName}`,
     })),

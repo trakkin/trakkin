@@ -1,6 +1,7 @@
 <script lang="ts">
 import { resolve } from "$app/paths";
 import { Button } from "@trakkin/svelte";
+import { SvelteSet } from "svelte/reactivity";
 import { catalogHref } from "#/lib/api/catalog.ts";
 import { findingItems, type Finding, type FindingItem, type Policy } from "#/lib/api/generated/client.ts";
 import { mappingHref } from "#/lib/api/mappings.ts";
@@ -22,8 +23,15 @@ type Props = {
 
 let { id, finding, directory, policy, onedit }: Props = $props();
 const results = new PagedResults<FindingItem, number>("Could not load affected items.");
-let mapping = $state<number>();
+let mapping = $state.raw<FindingItem>();
+const mapped = new SvelteSet<number>();
 const library = $derived(directory.sources.find(({ source }) => source.id === finding.sourceId));
+const destinations = $derived(
+  directory.sources.filter(
+    ({ source }) =>
+      source.id !== finding.sourceId && (!policy || policy.draft.request.destinations.includes(source.id)),
+  ),
+);
 const editPolicy = new Set<Finding["kind"]>([
   "progress_gap",
   "safeguard",
@@ -84,6 +92,13 @@ $effect(() => {
     </Button>
   {/if}
 
+  <FindingMapping
+    bind:item={mapping}
+    sourceId={finding.sourceId}
+    {destinations}
+    onsave={({ position }) => mapped.add(position)}
+  />
+
   {#if results.items.length}
     <div>
       <div class="flex items-baseline justify-between gap-2 border-b border-border-subtle pb-2">
@@ -116,12 +131,11 @@ $effect(() => {
               <p class="wrap-anywhere text-label font-medium">{title}</p>
               {#if itemUrl || mappingUrl}
                 <div class="col-start-2 flex items-center gap-1">
-                  {#if $currentUser?.admin && mappingUrl && item.reference && isSimpleReference(item.reference)}
+                  {#if $currentUser?.admin && destinations.length && mappingUrl && item.reference && isSimpleReference(item.reference)}
                     <Button
                       size="sm"
                       variant="secondary"
-                      aria-expanded={mapping === item.position}
-                      onclick={() => (mapping = mapping === item.position ? undefined : item.position)}
+                      onclick={() => (mapping = item)}
                     >
                       Map item
                     </Button>
@@ -139,15 +153,13 @@ $effect(() => {
                 <p class="col-span-full wrap-anywhere font-mono text-meta text-text-muted">{item.reference}</p>
               {/if}
             </div>
-            {#if mapping === item.position && item.reference}
-              <FindingMapping
-                reference={item.reference}
-                sourceId={finding.sourceId}
-                title={item.title}
-                {directory}
-                destinations={policy?.draft.request.destinations}
-                onclose={() => (mapping = undefined)}
-              />
+            {#if mapped.has(item.position)}
+              <p
+                role="status"
+                class="text-label text-success"
+              >
+                Mapping saved. Preview the policy again to check the match.
+              </p>
             {/if}
           </li>
         {/each}
