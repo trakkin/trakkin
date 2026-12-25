@@ -3,7 +3,6 @@ mod operator;
 mod predicate;
 
 pub use field::CatalogFilter;
-pub(super) use predicate::contains_pattern;
 
 use std::collections::BTreeSet;
 

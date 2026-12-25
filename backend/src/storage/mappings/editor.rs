@@ -7,16 +7,19 @@ use trakkin_mappings_language::{
 use uuid::Uuid;
 
 use super::{
-    ApplicationError, MappingStore, database_error, escape_like, invalid_request,
+    ApplicationError, MappingStore, database_error, invalid_request,
     records::{self, SUBMISSION_LIMITS},
 };
-use crate::models::{
-    catalog::{ContentAddress, IdentifierPrecedence, Item, Profile},
-    mappings::{
-        CheckMapping, ListMappingPositions, MappingCheck, MappingDiagnostic, MappingEntry,
-        MappingField, MappingFieldRole, MappingIdentifier, MappingLibrary, MappingPart,
-        MappingPosition, MappingPositions, SearchMappingEntries,
+use crate::{
+    models::{
+        catalog::{ContentAddress, IdentifierPrecedence, Item, Profile},
+        mappings::{
+            CheckMapping, ListMappingPositions, MappingCheck, MappingDiagnostic, MappingEntry,
+            MappingField, MappingFieldRole, MappingIdentifier, MappingLibrary, MappingPart,
+            MappingPosition, MappingPositions, SearchMappingEntries,
+        },
     },
+    storage::escape_like,
 };
 
 const SEARCH_RESULTS: usize = 20;

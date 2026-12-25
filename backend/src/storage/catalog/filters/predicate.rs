@@ -4,6 +4,7 @@ use super::{
     Operator,
     field::{FilterType, Target},
 };
+use crate::storage::{contains_pattern, escape_like};
 
 pub(super) struct Predicate {
     pub target: Target,
@@ -102,7 +103,6 @@ impl Predicate {
     ) {
         let (symbol, close) = match operator {
             Operator::Is => (" = ", ""),
-            Operator::IsNot => (" <> ", ""),
             Operator::Contains | Operator::Matches => (" LIKE ", ""),
             Operator::MoreThan => (" > ", ""),
             Operator::AtLeast => (" >= ", ""),
@@ -110,9 +110,10 @@ impl Predicate {
             Operator::AtMost => (" <= ", ""),
             Operator::Between => (" BETWEEN ", ""),
             Operator::OneOf => (" IN (", ")"),
-            Operator::NoneOf => (" NOT IN (", ")"),
             Operator::Present => (" IS NOT NULL", ""),
-            Operator::Missing => (" IS NULL", ""),
+            Operator::IsNot | Operator::NoneOf | Operator::Missing => {
+                unreachable!("a condition compares with the opposite of a negative operator")
+            }
         };
         sql.push(operand.column).push(symbol);
         if operator == Operator::Present {
@@ -139,22 +140,6 @@ impl Predicate {
     }
 }
 
-fn push_literal(pattern: &mut String, ch: char) {
-    if matches!(ch, '%' | '_' | '\\') {
-        pattern.push('\\');
-    }
-    pattern.push(ch);
-}
-
-pub(in crate::storage::catalog) fn contains_pattern(input: &str) -> String {
-    let mut pattern = String::from("%");
-    for ch in input.chars() {
-        push_literal(&mut pattern, ch);
-    }
-    pattern.push('%');
-    pattern
-}
-
 fn wildcard_pattern(input: &str) -> String {
     let mut pattern = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
@@ -164,9 +149,9 @@ fn wildcard_pattern(input: &str) -> String {
             '?' => pattern.push('_'),
             '\\' => {
                 let escaped = chars.next_if(|next| matches!(next, '*' | '?' | '\\'));
-                push_literal(&mut pattern, escaped.unwrap_or('\\'));
+                pattern.push_str(&escape_like(&escaped.unwrap_or(ch).to_string()));
             }
-            _ => push_literal(&mut pattern, ch),
+            _ => pattern.push_str(&escape_like(&ch.to_string())),
         }
     }
     pattern

@@ -237,10 +237,3 @@ fn database_error(error: sqlx::Error) -> ApplicationError {
 fn invalid_request(message: &str) -> ApplicationError {
     ApplicationError::new(ApplicationErrorCode::InvalidRequest, message)
 }
-
-fn escape_like(value: &str) -> String {
-    value
-        .replace('\\', "\\\\")
-        .replace('%', "\\%")
-        .replace('_', "\\_")
-}

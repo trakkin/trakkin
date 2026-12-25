@@ -1,11 +1,8 @@
 use sqlx::{FromRow, PgConnection, Postgres, QueryBuilder};
 use uuid::Uuid;
 
-use super::{
-    Browse, Error,
-    filters::{Filters, contains_pattern},
-};
-use crate::models::catalog::Item;
+use super::{Browse, Error, filters::Filters};
+use crate::{models::catalog::Item, storage::contains_pattern};
 
 const MAX_TITLE_BYTES: usize = 2048;
 

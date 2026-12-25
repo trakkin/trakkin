@@ -2,8 +2,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection, Postgres, QueryBuilder};
 
 use super::{
-    MAXIMUM_BATCH, database_error, escape_like, invalid_request, json_error, projection, records,
-    sha256,
+    MAXIMUM_BATCH, database_error, invalid_request, json_error, projection, records, sha256,
 };
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
@@ -11,6 +10,7 @@ use crate::{
         MappingCatalogItem, MappingOperator, MappingPage, MappingResult, MappingStateSnapshot,
         QueryMappings,
     },
+    storage::contains_pattern,
 };
 
 #[derive(Deserialize, Serialize)]
@@ -216,7 +216,7 @@ WHERE claim.claim_id > ",
     }
     if let Some(search) = query.search.filter(|value| !value.is_empty()) {
         sql.push(" AND origin.canonical_record ILIKE ")
-            .push_bind(format!("%{}%", escape_like(&search)));
+            .push_bind(contains_pattern(&search));
     }
     if let Some(id) = query.claim_id {
         sql.push(" AND claim.claim_id = ").push_bind(id);
