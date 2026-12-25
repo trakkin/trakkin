@@ -229,9 +229,8 @@ test("opens the exact nested catalog item instead of its artwork parent", async 
     if (pathname === `/api/v1/activity/${event.id}`) return json(route, { ...detail, event });
     if (pathname === "/api/v1/connections") return json(route, [{ ...connection, sources: [source] }]);
     if (pathname === itemsPath) {
-      const exactItem =
-        searchParams.get("descendants") === "true" &&
-        new URLSearchParams(searchParams.get("filter") ?? "").get("key") === item.item.key;
+      const filter = JSON.parse(searchParams.get("filter") ?? "null");
+      const exactItem = searchParams.get("descendants") === "true" && filter?.filters[0].values[0] === item.item.key;
       return json(route, exactItem ? catalogPage([item]) : rootCatalog());
     }
     if (pathname === `${itemsPath}/${utf8Hex(item.item.key)}`) return json(route, item.item);

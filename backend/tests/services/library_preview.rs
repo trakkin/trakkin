@@ -6,6 +6,7 @@ use std::{
     },
 };
 
+use serde_json::json;
 use trakkin::{
     adapters::provider::library::{
         Error, Gateway, ItemPage, ItemResult, Lookup, SourceTarget, Write, WriteOutcome,
@@ -35,7 +36,10 @@ use trakkin::{
 };
 use uuid::Uuid;
 
-use crate::support::{catalog, sync};
+use crate::support::{
+    catalog::{self, Chip, filter_query},
+    sync,
+};
 
 const FIRST: Uuid = catalog::SOURCE;
 const SECOND: Uuid = Uuid::from_u128(23);
@@ -230,14 +234,17 @@ async fn browsing_siblings_preserves_source_scoped_ancestors_across_pages() {
         parent: Some("2".into()),
         descendants: true,
         search: None,
-        filter: Some("parentKey=2&completed=true".into()),
+        filter: Some(filter_query(
+            "all",
+            &[("parentKey", "eq", &["2"]), ("completed", "eq", &["true"])],
+        )),
         limit: Some(100),
         cursor,
     };
     let first = store.browse(OWNER_ID, FIRST, query(None)).await.unwrap();
     assert_eq!(first.entries.len(), 100);
     let mut changed = query(first.next_cursor.clone());
-    changed.filter = Some("parentKey=2".into());
+    changed.filter = Some(filter_query("all", &[("parentKey", "eq", &["2"])]));
     assert!(matches!(
         store.browse(OWNER_ID, FIRST, changed).await,
         Err(trakkin::storage::catalog::Error::Invalid(_))
@@ -323,46 +330,65 @@ async fn catalog_filters_combine_typed_values_and_groups() {
     assert!(
         !filters
             .iter()
-            .any(|field| matches!(field.name, "kind" | "year" | "capabilityProfile"))
+            .any(|field| matches!(field.name.as_str(), "kind" | "year" | "capabilityProfile"))
     );
     let year = filters
         .iter()
-        .find(|field| field.selector.as_deref() == Some("integer:year"))
+        .find(|field| field.name == "integer:year")
         .unwrap();
     assert_eq!(year.label, "Release year");
-    assert!(year.operators.iter().any(|op| op.name == "range"));
-    assert!(!year.operators.iter().any(|op| op.name == "contains"));
-    assert!(
-        filters
-            .iter()
-            .any(|field| field.selector.as_deref() == Some("text:year"))
+    let operators: Vec<_> = year.operators.iter().map(|op| json!(op.name)).collect();
+    assert_eq!(
+        operators,
+        ["eq", "ne", "ge", "le", "bt", "il", "ni", "nl", "nn"]
     );
+    assert!(filters.iter().any(|field| field.name == "text:year"));
     assert!(
         !store
             .filters(OWNER_ID, TRACKER)
             .await
             .unwrap()
             .iter()
-            .any(|field| field.selector.is_some())
+            .any(|field| field.name.contains(':'))
     );
     assert!(store.filters(Uuid::new_v4(), FIRST).await.is_err());
-    for filter in [
-        "key=1&parentKey-op=nl",
-        "rating-op=nn",
-        "started=1970-01-01",
-        "attribute=integer%3Ayear&attribute=2023&attribute-op=equals",
-        "attribute=text%3Amedia.format&attribute=mov&attribute-op=contains",
-        "attribute=boolean:original&attribute=false&attribute-op=exact",
-        "attribute=decimal:price&attribute=1.0000000000000000001&attribute-op=equals",
-        "attribute=text:year&attribute-op=missing",
-        "f0.attribute=integer:year&f0.attribute-op=present&f1.completed=false&gexpr=f0%7Cf1",
-        "rating=8.7&rating-op=gt&attribute=integer:year&attribute=2020&attribute=2025&attribute-op=range",
-        "f0.attribute=integer:year&f0.attribute=2020&f0.attribute-op=minimum&f1.attribute=text:media.format&f1.attribute=Movie&f1.attribute-op=exact",
-        "rating=7&rating=8.75&rating-op=il",
-        "started=1990-01-01&started=2001-01-01&started-op=ni",
-        "attribute=integer:year&attribute=2018&attribute=2023&attribute-op=numbers",
-        "attribute=decimal:price&attribute=1&attribute=2.50&attribute-op=notNumbers",
-    ] {
+    let cases: &[(&str, &[Chip])] = &[
+        ("all", &[("key", "eq", &["1"]), ("parentKey", "nl", &[])]),
+        ("all", &[("rating", "nn", &[])]),
+        ("all", &[("rating", "il", &["7", "8.75"])]),
+        ("all", &[("started", "eq", &["1970-01-01"])]),
+        ("all", &[("started", "ni", &["1990-01-01", "2001-01-01"])]),
+        ("all", &[("integer:year", "eq", &["2023"])]),
+        ("all", &[("integer:year", "il", &["2018", "2023"])]),
+        ("all", &[("text:media.format", "ct", &["mov"])]),
+        ("all", &[("boolean:original", "eq", &["false"])]),
+        (
+            "all",
+            &[("decimal:price", "eq", &["1.0000000000000000001"])],
+        ),
+        ("all", &[("decimal:price", "ni", &["1", "2.50"])]),
+        ("all", &[("text:year", "nl", &[])]),
+        (
+            "any",
+            &[("integer:year", "nn", &[]), ("completed", "eq", &["false"])],
+        ),
+        (
+            "all",
+            &[
+                ("rating", "gt", &["8.7"]),
+                ("integer:year", "bt", &["2020", "2025"]),
+            ],
+        ),
+        (
+            "all",
+            &[
+                ("integer:year", "ge", &["2020"]),
+                ("text:media.format", "eq", &["Movie"]),
+            ],
+        ),
+    ];
+    for (mode, chips) in cases {
+        let filter = filter_query(mode, chips);
         let page = store
             .browse(
                 OWNER_ID,
@@ -371,7 +397,7 @@ async fn catalog_filters_combine_typed_values_and_groups() {
                     parent: None,
                     descendants: false,
                     search: None,
-                    filter: Some(filter.into()),
+                    filter: Some(filter.clone()),
                     limit: None,
                     cursor: None,
                 },
@@ -387,7 +413,8 @@ async fn catalog_filters_combine_typed_values_and_groups() {
     assert_eq!(
         remaining
             .iter()
-            .filter_map(|f| f.selector.as_deref())
+            .filter(|field| field.name.contains(':'))
+            .map(|field| field.name.as_str())
             .collect::<Vec<_>>(),
         ["text:year"]
     );
@@ -430,59 +457,44 @@ async fn catalog_patterns_and_lists_match_values_not_joined_strings() {
         }
         store.record(&target, &item).await.unwrap();
     }
-    for (filter, expected) in [
-        ("title=100%25_?t??&title-op=ol", "13"),
-        (r"title=*\?&title-op=ol", "1"),
-        (r"title=*\*&title-op=ol", "3"),
-        ("title=*&title-op=ct", "3"),
-        ("key=1&key=3&key-op=il", "13"),
-        ("key=??&key-op=ol", ""),
-        ("reference=film.example&reference-op=refIs", ""),
-        ("reference=film.example://abc/1&reference-op=refIs", "1"),
-        ("reference=other.example://A&reference-op=refIsNot", "2"),
-        ("reference=abc/&reference-op=refContains", "12"),
-        ("reference=other.example://*&reference-op=refMatches", "1"),
-        ("reference=*/2&reference-op=refMatches", "2"),
-        ("reference=film.example://*/?&reference-op=refMatches", "12"),
-        ("reference=*1*other*&reference-op=refMatches", ""),
+    let cases: &[(Chip, &str)] = &[
+        (("title", "ol", &["100%_?t??"]), "13"),
+        (("title", "ol", &[r"*\?"]), "1"),
+        (("title", "ol", &[r"*\*"]), "3"),
+        (("title", "ct", &["*"]), "3"),
+        (("title", "ne", &["1000-\u{c9}TO!"]), "13"),
+        (("key", "il", &["1", "3"]), "13"),
+        (("key", "ol", &["??"]), ""),
+        (("reference", "eq", &["film.example"]), ""),
+        (("reference", "eq", &["film.example://abc/1"]), "1"),
+        (("reference", "eq", &["other.example://a"]), ""),
+        (("reference", "ne", &["other.example://A"]), "2"),
+        (("reference", "ct", &["abc/"]), "12"),
+        (("reference", "ol", &["other.example://*"]), "1"),
+        (("reference", "ol", &["*/2"]), "2"),
+        (("reference", "ol", &["film.example://*/?"]), "12"),
+        (("reference", "ol", &["*1*other*"]), ""),
         (
-            "reference-op=refIn&reference=other.example://A&reference=film.example://abc/2",
+            (
+                "reference",
+                "il",
+                &["other.example://A", "film.example://abc/2"],
+            ),
             "12",
         ),
-        (
-            "reference=other.example://A&reference=missing&reference-op=refNotIn",
-            "2",
-        ),
-        ("reference-op=nl", "3"),
-        (
-            "attribute=text:genres&attribute=drama&attribute-op=notExact",
-            "2",
-        ),
-        (
-            "attribute=text:genres&attribute=sci*&attribute-op=matches",
-            "1",
-        ),
-        (
-            "attribute=text:genres&attribute=*tion&attribute-op=matches",
-            "1",
-        ),
-        (
-            "attribute=text:genres&attribute=sci*?ion&attribute-op=matches",
-            "1",
-        ),
-        (
-            "attribute=text:genres&attribute=action&attribute=DRAMA&attribute-op=oneOf",
-            "1",
-        ),
-        (
-            "attribute=text:genres&attribute=action&attribute=DRAMA&attribute-op=notOneOf",
-            "2",
-        ),
-        (
-            "f0.attribute=text:genres&f0.attribute=comedy&f0.attribute-op=oneOf&f1.reference=*/1&f1.reference-op=refMatches&gexpr=f0%7Cf1",
-            "12",
-        ),
-    ] {
+        (("reference", "ni", &["other.example://A", "missing"]), "2"),
+        (("reference", "nl", &[]), "3"),
+        (("reference", "nn", &[]), "12"),
+        (("text:genres", "ne", &["drama"]), "2"),
+        (("text:genres", "ol", &["sci*"]), "1"),
+        (("text:genres", "ol", &["*tion"]), "1"),
+        (("text:genres", "ol", &["sci*?ion"]), "1"),
+        (("text:genres", "il", &["action", "DRAMA"]), "1"),
+        (("text:genres", "ni", &["action", "DRAMA"]), "2"),
+        (("text:genres", "nl", &[]), "3"),
+    ];
+    for (chip, expected) in cases {
+        let filter = filter_query("all", &[*chip]);
         let page = store
             .browse(
                 OWNER_ID,
@@ -491,7 +503,7 @@ async fn catalog_patterns_and_lists_match_values_not_joined_strings() {
                     parent: None,
                     descendants: true,
                     search: None,
-                    filter: Some(filter.into()),
+                    filter: Some(filter.clone()),
                     limit: None,
                     cursor: None,
                 },
@@ -503,7 +515,7 @@ async fn catalog_patterns_and_lists_match_values_not_joined_strings() {
                 .into_iter()
                 .map(|entry| entry.item.key)
                 .collect::<String>(),
-            expected,
+            *expected,
             "{filter}"
         );
     }
@@ -520,49 +532,50 @@ async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_o
     let catalog = &service.catalog;
     let store = &catalog.store;
     sync::scan(catalog, [FIRST, SECOND, TRACKER]).await;
-    for (source, text, filter, expected) in [
-        (FIRST, "sheet", "completed=true", 6),
-        (FIRST, "sheet", "completed=false", 0),
-        (FIRST, "Sheet %", "", 0),
-        (FIRST, "", "a.key=1&b.key=2&c.key=42&gexpr=a%7Cb%7Cc", 2),
-        (FIRST, "Sheet 1", "a.key=1&b.key=2&gexpr=a%7Cb", 1),
-        (FIRST, "", "rating-op=nl&completed=true", 6),
+    let cases: &[(Uuid, &str, &[Chip], usize)] = &[
+        (FIRST, "Sheet %", &[], 0),
+        (FIRST, "sheet", &[("completed", "eq", &["true"])], 6),
+        (FIRST, "sheet", &[("completed", "eq", &["false"])], 0),
+        (FIRST, "", &[("key", "il", &["1", "2", "42"])], 2),
+        (FIRST, "Sheet 1", &[("key", "il", &["1", "2"])], 1),
         (
-            TRACKER,
+            FIRST,
             "",
-            "attribute=progress:position&attribute=0&attribute-op=equals",
-            1,
-        ),
-        (
-            TRACKER,
-            "",
-            &format!("reference={COUNTER}&reference-op=refIs"),
-            1,
+            &[("rating", "nl", &[]), ("completed", "eq", &["true"])],
+            6,
         ),
         (
             FIRST,
             "",
-            "title=sheet*&title-op=ol&title-ic=true&hasChildren=false",
+            &[
+                ("title", "ol", &["sheet*"]),
+                ("hasChildren", "eq", &["false"]),
+            ],
             6,
         ),
-        (TRACKER, "", "key=42", 1),
-    ] {
+        (FIRST, "", &[("hasChildren", "ne", &["false"])], 0),
+        (TRACKER, "", &[("progress:position", "eq", &["0"])], 1),
+        (TRACKER, "", &[("reference", "eq", &[COUNTER])], 1),
+        (TRACKER, "", &[("key", "eq", &["42"])], 1),
+    ];
+    for (source, text, chips, expected) in cases {
+        let filter = (!chips.is_empty()).then(|| filter_query("all", chips));
         let page = store
             .browse(
                 user_id,
-                source,
+                *source,
                 Browse {
                     parent: None,
                     descendants: true,
-                    search: Some(text.into()),
-                    filter: Some(filter.into()),
+                    search: Some((*text).into()),
+                    filter,
                     limit: None,
                     cursor: None,
                 },
             )
             .await
             .unwrap();
-        assert_eq!(page.entries.len(), expected, "{text} {filter}");
+        assert_eq!(page.entries.len(), *expected, "{text} {chips:?}");
     }
     gateway.partial.store(true, Ordering::SeqCst);
     catalog.store.queue(user_id, FIRST).await.unwrap();

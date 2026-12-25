@@ -26,7 +26,6 @@
     "@fontsource-variable/geist-mono": "5.3.1",
     "@internationalized/date": "3.12.4",
     "@lucide/svelte": "1.94.0",
-    "@sift-query/client": "github:wsafight/sift-query#1e618965ea51162e38a837d245fda56a00a7763d&path:/clients",
     "@trakkin/brand": "github:trakkin/trakkin-design#9be3b678f0391901bbb57b9131e70a17ac3004ad&path:/packages/brand",
     "@trakkin/mapping-editor": "github:trakkin/trakkin-design#9be3b678f0391901bbb57b9131e70a17ac3004ad&path:/packages/mapping-editor",
     "@trakkin/svelte": "github:trakkin/trakkin-design#9be3b678f0391901bbb57b9131e70a17ac3004ad&path:/packages/svelte",

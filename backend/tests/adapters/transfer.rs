@@ -53,6 +53,7 @@ use wiremock::{
 };
 
 use crate::support::{
+    catalog::filter_query,
     database::prepared_directory,
     launch,
     mappings::{self, add_git_source, mapping_query, mapping_source},
@@ -468,7 +469,7 @@ async fn assert_catalog_type(
     let fields = store.filters(OWNER_ID, source).await.unwrap();
     let field = fields
         .iter()
-        .find(|field| field.selector.as_deref() == Some("text:type"))
+        .find(|field| field.name == "text:type")
         .expect("provider type is discoverable as text metadata");
     let page = store
         .browse(
@@ -478,9 +479,7 @@ async fn assert_catalog_type(
                 parent: None,
                 descendants: true,
                 search: None,
-                filter: Some(format!(
-                    "attribute=text:type&attribute={media_type}&attribute-op=exact"
-                )),
+                filter: Some(filter_query("all", &[("text:type", "eq", &[media_type])])),
                 cursor: None,
                 limit: None,
             },

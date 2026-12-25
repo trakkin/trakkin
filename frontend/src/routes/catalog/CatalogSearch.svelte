@@ -10,7 +10,7 @@ import type { ConnectionSource } from "#/lib/api/connections.ts";
 import { catalogFilters, type CatalogFilter } from "#/lib/api/generated/client.ts";
 import { sentenceLabel } from "#/lib/presentation/format.ts";
 import { editInput, filterLabel, placeholder, suggestions } from "#/routes/catalog/filter-editor.ts";
-import { decodeFilters, encodeFilters, fieldId } from "#/routes/catalog/filters.ts";
+import { decodeFilters, encodeFilters } from "#/routes/catalog/filters.ts";
 
 type Props = {
   source: ConnectionSource;
@@ -53,7 +53,6 @@ const editor: FilterEditor<CatalogFilter> = {
   filterLabel,
   editInput,
   placeholder,
-  fieldId,
   icon: (group) => icons[group],
   groupLabel: sentenceLabel,
   inputMode: ({ valueType }) =>

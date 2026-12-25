@@ -133,28 +133,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "async-stream"
-version = "0.3.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b5a71a6f37880a80d1d7f19efd781e4b5de42c88f0722cc13bcb6cc2cfe8476"
-dependencies = [
- "async-stream-impl",
- "futures-core",
- "pin-project-lite",
-]
-
-[[package]]
-name = "async-stream-impl"
-version = "0.3.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7c24de15d275a1ecfd47a380fb4d5ec9bfe0933f309ed5e705b775596a3574d"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "async-trait"
 version = "0.1.92"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2097,7 +2075,6 @@ version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b06e69070b7e12262b0cd90832f0a7396f142a2b330181255562decf9f0c6215"
 dependencies = [
- "cc",
  "pkg-config",
  "vcpkg",
 ]
@@ -3892,132 +3869,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
-name = "sift-query"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5ae3c9e01beda45b693ead9a86086210d15d1a43097607458476c33a6a85a88f"
-dependencies = [
- "sift-query-core",
- "sift-query-derive",
- "sift-query-mysql",
- "sift-query-sqlite",
- "sift-query-sqlx",
- "sift-query-sqlx-common",
-]
-
-[[package]]
-name = "sift-query-algorithm"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d3542e3fe9f61e96089b26804960e1ad5239b59cf4d6c6d34d41b4667121b9f"
-
-[[package]]
-name = "sift-query-core"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6e050059b2007c94d4e97ef8f825ae2d11b2dcc8436dfae5d1e8b2d938e9699"
-dependencies = [
- "base64 0.22.1",
- "hmac 0.12.1",
- "indexmap 2.15.0",
- "ipnet",
- "rust_decimal",
- "serde_json",
- "sha2 0.10.9",
- "sift-query-algorithm",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
-name = "sift-query-derive"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5386c8004a19a520bca5b5e3f1ec382116c2f81a11d3236c94c22b1b911cfd40"
-dependencies = [
- "proc-macro2",
- "quote",
- "sift-query-algorithm",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "sift-query-mysql"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0b8142a05b74be09dcc5dcbdb4d00d81aafcc2eff1f8aaa809c72d72052a5b8"
-dependencies = [
- "async-stream",
- "futures-core",
- "futures-util",
- "indexmap 2.15.0",
- "rust_decimal",
- "sift-query-core",
- "sift-query-sqlx-common",
- "sqlx",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "sift-query-sqlite"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c18d1f641aebb14df2fae15fb977eb5b773793ce6358ee99ea8dbb2e0874f8e6"
-dependencies = [
- "async-stream",
- "futures-core",
- "futures-util",
- "indexmap 2.15.0",
- "sift-query-core",
- "sift-query-sqlx-common",
- "sqlx",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "sift-query-sqlx"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a3e07b953f9d58dbaddbe00601368cadb83745205b657e19cd51f8f1fd355d08"
-dependencies = [
- "async-stream",
- "futures-core",
- "futures-util",
- "indexmap 2.15.0",
- "ipnet",
- "rust_decimal",
- "serde_json",
- "sift-query-algorithm",
- "sift-query-core",
- "sift-query-sqlx-common",
- "sqlx",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "sift-query-sqlx-common"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f96be7c41004714fb9f458352920c0735648ef4d2830f481f6aac329bcaf7edc"
-dependencies = [
- "async-stream",
- "futures-core",
- "futures-util",
- "indexmap 2.15.0",
- "sift-query-algorithm",
- "sift-query-core",
- "sqlx",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
-]
-
-[[package]]
 name = "signal-hook-registry"
 version = "1.4.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4312,11 +4163,9 @@ dependencies = [
  "hashbrown 0.16.1",
  "hashlink",
  "indexmap 2.15.0",
- "ipnet",
  "log",
  "memchr",
  "percent-encoding",
- "rust_decimal",
  "rustls",
  "serde",
  "serde_json",
@@ -4389,7 +4238,6 @@ dependencies = [
  "generic-array",
  "log",
  "percent-encoding",
- "rust_decimal",
  "serde",
  "sha1",
  "sha2 0.11.3",
@@ -4419,13 +4267,11 @@ dependencies = [
  "hex",
  "hkdf",
  "hmac 0.13.0",
- "ipnet",
  "itoa",
  "log",
  "md-5",
  "memchr",
  "rand 0.10.5",
- "rust_decimal",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -5083,7 +4929,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
- "sift-query",
  "sigstore-verify",
  "sqlx",
  "tar",

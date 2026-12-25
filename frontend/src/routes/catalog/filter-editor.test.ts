@@ -3,14 +3,13 @@ import { test } from "node:test";
 import type { CatalogFilter, FilterOperator } from "#/lib/api/generated/client.ts";
 import { editInput, filterLabel, suggestions, type Step } from "#/routes/catalog/filter-editor.ts";
 
-const between: FilterOperator = { name: "range", label: "between", arity: "pair" };
+const between: FilterOperator = { name: "bt", label: "between", arity: "pair" };
 const price: CatalogFilter = {
-  name: "attribute",
-  selector: "decimal:store.price",
+  name: "decimal:store.price",
   label: "Price",
   group: "metadata",
   valueType: "decimal",
-  operators: [between, { name: "missing", label: "is missing", arity: "none" }],
+  operators: [between, { name: "nl", label: "is missing", arity: "none" }],
   options: [],
 };
 
@@ -60,8 +59,8 @@ test("list values accept option labels but submit only the declared values", () 
 });
 
 test("editing text lists preserves commas and backslashes without interpreting wildcard characters", () => {
-  const field: CatalogFilter = { ...price, label: "Genres", selector: "text:genres", valueType: "text" };
-  const step: Step = { kind: "value", field, operator: { name: "oneOf", label: "is one of", arity: "list" } };
+  const field: CatalogFilter = { ...price, name: "text:genres", label: "Genres", valueType: "text" };
+  const step: Step = { kind: "value", field, operator: { name: "il", label: "is one of", arity: "list" } };
   const condition = choose(step, String.raw`Drama, Comedy\, musical, C:\\, Science * Fiction?`);
   assert.ok("values" in condition);
   assert.deepEqual(condition.values, ["Drama", "Comedy, musical", "C:\\", "Science * Fiction?"]);

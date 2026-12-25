@@ -1,5 +1,4 @@
 import { resolve } from "$app/paths";
-import { QueryBuilder } from "@sift-query/client";
 import * as Api from "#/lib/api/generated/client.ts";
 import { pollTask } from "#/lib/api/polling.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
@@ -16,7 +15,7 @@ export function catalogHref(connectionId: string, sourceId?: string, itemKey?: s
   if (sourceId) params.set("source", sourceId);
   if (itemKey) {
     params.set("scope", "descendants");
-    params.set("filter", new QueryBuilder().where("key", itemKey).toQueryString());
+    params.set("filter", JSON.stringify({ match: "all", filters: [{ field: "key", op: "eq", values: [itemKey] }] }));
     params.set("entry", itemKey);
   }
   return resolve(`catalog?${params}`);

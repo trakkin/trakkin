@@ -55,7 +55,6 @@ semver = { version = "1.0.28", features = ["serde"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 sha2 = "0.11.3"
-sift-query = { version = "0.4.0", default-features = false, features = ["decimal", "postgres-types", "uuid"] }
 sigstore-verify = "0.18.0"
 sqlx = { version = "0.9.1", default-features = false, features = [
   "json",

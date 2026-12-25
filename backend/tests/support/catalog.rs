@@ -1,3 +1,4 @@
+use serde_json::json;
 use sqlx::PgPool;
 use tempfile::TempDir;
 use trakkin::storage::database::DatabaseRuntime;
@@ -8,6 +9,16 @@ use super::database::prepared_directory;
 pub const PROVIDER: &str = "00000000-0000-0000-0000-0000000000ff/fixture";
 pub const SOURCE: Uuid = Uuid::from_u128(3);
 pub const DESTINATION: Uuid = Uuid::from_u128(13);
+
+pub type Chip<'a> = (&'a str, &'a str, &'a [&'a str]);
+
+pub fn filter_query(mode: &str, chips: &[Chip]) -> String {
+    let filters: Vec<_> = chips
+        .iter()
+        .map(|(field, op, values)| json!({ "field": field, "op": op, "values": values }))
+        .collect();
+    json!({ "match": mode, "filters": filters }).to_string()
+}
 
 pub async fn seeded_database() -> (TempDir, DatabaseRuntime) {
     let directory = prepared_directory().await;

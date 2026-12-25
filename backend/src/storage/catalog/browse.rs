@@ -5,10 +5,11 @@ use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgConnection, types::Json};
 use uuid::Uuid;
 
-use super::{CatalogStore, Error, filters::MAX_PAGE_SIZE, search};
+use super::{CatalogStore, Error, search};
 use crate::models::catalog::Item;
 
 const MAX_ANCESTORS: usize = 32;
+const MAX_PAGE_SIZE: u32 = 100;
 
 #[derive(Deserialize, utoipa::IntoParams)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -21,7 +22,7 @@ pub struct Browse {
     pub descendants: bool,
     #[doc = "Case-insensitive substring of the item title."]
     pub search: Option<String>,
-    #[doc = "A SiftQuery filter string. Encode it as one query parameter, for example `filter=title%3DDune`."]
+    #[doc = "Filters as JSON, for example `{\"match\":\"all\",\"filters\":[{\"field\":\"title\",\"op\":\"ct\",\"values\":[\"Dune\"]}]}`. List the library's filters for its fields and operators."]
     pub filter: Option<String>,
     #[doc = "Maximum items per page. Defaults to 60."]
     #[param(minimum = 1, maximum = 100)]

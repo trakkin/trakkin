@@ -584,11 +584,29 @@ export const FilterArity = {
   list: "list",
 } as const;
 
+export type FilterOperatorName = (typeof FilterOperatorName)[keyof typeof FilterOperatorName];
+
+export const FilterOperatorName = {
+  eq: "eq",
+  ne: "ne",
+  ct: "ct",
+  ol: "ol",
+  il: "il",
+  ni: "ni",
+  gt: "gt",
+  ge: "ge",
+  lt: "lt",
+  le: "le",
+  bt: "bt",
+  nn: "nn",
+  nl: "nl",
+} as const;
+
 export interface FilterOperator {
   arity: FilterArity;
   hint?: string | null;
   label: string;
-  name: string;
+  name: FilterOperatorName;
 }
 
 export interface FilterOption {
@@ -614,7 +632,6 @@ export interface CatalogFilter {
   name: string;
   operators: FilterOperator[];
   options: FilterOption[];
-  selector?: string | null;
   valueType: FilterType;
 }
 

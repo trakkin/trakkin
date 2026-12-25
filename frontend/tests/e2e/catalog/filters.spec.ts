@@ -27,9 +27,9 @@ const fields: CatalogFilter[] = [
     valueType: "text",
     options: [],
     operators: [
-      { name: "refIs", label: "is", arity: "one" },
-      { name: "refMatches", label: "matches", arity: "one", hint: "* matches any text, ? matches one character." },
-      { name: "refIn", label: "is one of", arity: "list" },
+      { name: "eq", label: "is", arity: "one" },
+      { name: "ol", label: "matches", arity: "one", hint: "* matches any text, ? matches one character." },
+      { name: "il", label: "is one of", arity: "list" },
     ],
   },
   {
@@ -53,33 +53,30 @@ const fields: CatalogFilter[] = [
   },
   {
     group: "metadata",
-    name: "attribute",
-    selector: "integer:year",
+    name: "integer:year",
     label: "Release year",
     valueType: "integer",
     options: [],
-    operators: [{ name: "range", label: "between", arity: "pair" }],
+    operators: [{ name: "bt", label: "between", arity: "pair" }],
   },
   {
     group: "metadata",
-    name: "attribute",
-    selector: "text:original.format",
+    name: "text:original.format",
     label: "Edition format",
     valueType: "text",
     options: [],
     operators: [
-      { name: "exact", label: "is", arity: "one" },
-      { name: "notOneOf", label: "is not one of", arity: "list" },
+      { name: "eq", label: "is", arity: "one" },
+      { name: "ni", label: "is not one of", arity: "list" },
     ],
   },
   {
     group: "tracking",
-    name: "attribute",
-    selector: "progress:chapter",
+    name: "progress:chapter",
     label: "Progress (chapter)",
     valueType: "integer",
     options: [],
-    operators: [{ name: "minimum", label: "at least", arity: "one" }],
+    operators: [{ name: "ge", label: "at least", arity: "one" }],
   },
 ];
 
@@ -104,7 +101,7 @@ async function catalog(page: Page, search = "") {
     await input.fill(value);
     await input.press("Enter");
   };
-  const filter = () => new URLSearchParams(requests.at(-1)?.get("filter") ?? "");
+  const filter = () => JSON.parse(requests.at(-1)?.get("filter") ?? "null");
   return { input, hints, add, enter, requests, filter };
 }
 
@@ -128,7 +125,7 @@ test("keyboard hints drill into groups without submitting a title", async ({ pag
   await input.press("Enter");
   await input.press("ArrowUp");
   await input.press("Enter");
-  await expect.poll(() => filter().get("rating-op")).toBe("nn");
+  await expect.poll(filter).toEqual({ match: "all", filters: [{ field: "rating", op: "nn", values: [] }] });
   expect(requests.every((request) => !request.has("search"))).toBe(true);
   await page.getByRole("button", { name: "Remove Rating is present" }).click();
   await expect.poll(() => requests.at(-1)?.has("filter")).toBe(false);
@@ -156,19 +153,19 @@ test("typed filters compose with title search and round-trip through the URL", a
   await enter("1990");
   await enter("2000");
   await add("Tracking", "Completed", "is", "No");
-  await expect.poll(() => filter().get("f2.completed")).toBe("false");
+  const filters = [
+    { field: "key", op: "ol", values: ["A+B & 100%_*"] },
+    { field: "integer:year", op: "bt", values: ["1990", "2000"] },
+    { field: "completed", op: "eq", values: ["false"] },
+  ];
+  await expect.poll(filter).toEqual({ match: "all", filters });
   expect(requests.at(-1)?.has("cursor")).toBe(false);
   expect(requests.at(-1)?.get("search")).toBe("Sun");
-  expect(filter().get("f0.key")).toBe("A+B & 100%_*");
-  expect(filter().get("f0.key-op")).toBe("ol");
-  expect(filter().getAll("f1.attribute")).toEqual(["integer:year", "1990", "2000"]);
-  expect(filter().get("f1.attribute-op")).toBe("range");
   await expect(bar).toHaveJSProperty("clientHeight", height);
   await expect(input).toBeInViewport({ ratio: 1 });
   await page.getByLabel("Combine filters").click();
   await page.getByRole("option", { name: "Match any" }).click();
-  await expect.poll(() => filter().get("gexpr")).toBe("f0|f1|f2");
-  expect(filter().getAll("f1.attribute")).toEqual(["integer:year", "1990", "2000"]);
+  await expect.poll(filter).toEqual({ match: "any", filters });
   await page.reload();
   await expect(bar.getByRole("button", { name: "Edit Release year between 1990 and 2000" })).toBeVisible();
   await expect(bar.getByRole("button", { name: "Edit Completed is No" })).toBeVisible();
@@ -189,9 +186,13 @@ test("editing a filter replaces it without dropping other fields", async ({ page
   await page.getByRole("button", { name: "Edit Progress (chapter) at least 3" }).click();
   await expect(input).toHaveValue("3");
   await enter("4");
-  await expect.poll(() => filter().getAll("f1.attribute")).toEqual(["progress:chapter", "4"]);
-  expect(filter().getAll("f0.attribute")).toEqual(["text:original.format", "Collector's edition"]);
-  expect(filter().get("f0.attribute-op")).toBe("exact");
+  await expect.poll(filter).toEqual({
+    match: "all",
+    filters: [
+      { field: "text:original.format", op: "eq", values: ["Collector's edition"] },
+      { field: "progress:chapter", op: "ge", values: ["4"] },
+    ],
+  });
 });
 
 test("reference patterns and metadata exclusion lists stay editable across reloads", async ({ page }) => {
@@ -200,13 +201,13 @@ test("reference patterns and metadata exclusion lists stay editable across reloa
   await expect(page.getByText("* matches any text, ? matches one character.", { exact: true })).toBeVisible();
   const pattern = "net.myanimelist://anime/*?";
   await enter(pattern);
-  await expect.poll(() => filter().get("reference")).toBe(pattern);
-  expect(filter().get("reference-op")).toBe("refMatches");
+  const reference = { field: "reference", op: "ol", values: [pattern] };
+  await expect.poll(filter).toEqual({ match: "all", filters: [reference] });
   await add("Metadata", "Edition format", "is not one of");
   const formats = String.raw`Movie, TV\, Short`;
   await enter(formats);
-  await expect.poll(() => filter().getAll("f1.attribute")).toEqual(["text:original.format", "Movie", "TV, Short"]);
-  expect(filter().get("f1.attribute-op")).toBe("notOneOf");
+  const format = { field: "text:original.format", op: "ni", values: ["Movie", "TV, Short"] };
+  await expect.poll(filter).toEqual({ match: "all", filters: [reference, format] });
   await page.reload();
   await page.getByRole("button", { name: 'Edit Edition format is not one of Movie, "TV, Short"' }).click();
   await expect(input).toHaveValue(formats);
@@ -216,6 +217,6 @@ test("reference patterns and metadata exclusion lists stay editable across reloa
   await input.press("Escape");
   await add("Identifiers", "Reference", "is one of");
   await enter("co.anilist://media/1, co.anilist://media/2");
-  await expect.poll(() => filter().getAll("f0.reference")).toEqual(["co.anilist://media/1", "co.anilist://media/2"]);
-  expect(filter().get("f0.reference-op")).toBe("refIn");
+  const references = { field: "reference", op: "il", values: ["co.anilist://media/1", "co.anilist://media/2"] };
+  await expect.poll(filter).toEqual({ match: "all", filters: [references, format] });
 });
