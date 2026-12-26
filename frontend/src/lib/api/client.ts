@@ -50,10 +50,7 @@ function isErrorBody(value: unknown): value is ErrorResponse {
 
 async function request(path: string, options: RequestInit = {}) {
   const session = sessionRequest();
-  const headers = new Headers();
-  const supplied = options.headers;
-  const pairs = supplied instanceof Headers || Array.isArray(supplied) ? supplied : Object.entries(supplied ?? {});
-  for (const [name, value] of pairs) headers.set(name, value);
+  const headers = new Headers(options.headers);
   if (session.user) {
     headers.set("x-trakkin-user", session.user.id);
     if (typeof document !== "undefined" && !consumeActivity()) headers.set("x-trakkin-background", "true");
