@@ -1,9 +1,9 @@
 <script lang="ts">
-import { goto } from "$app/navigation";
 import { page } from "$app/state";
 import Search from "@lucide/svelte/icons/search";
 import icon from "@trakkin/brand/main/icon.svg";
 import { IconButton, WorkspaceShell } from "@trakkin/svelte";
+import { joined } from "@trakkin/svelte/format";
 import type { Snippet } from "svelte";
 import AccountControls from "#/lib/components/layout/AccountControls.svelte";
 import { accessIssue, navigation as pages } from "#/lib/components/layout/navigation.ts";
@@ -34,9 +34,6 @@ function shortcutPressed(event: KeyboardEvent) {
 
 const navigation = $derived(pages.filter(({ href }) => !accessIssue(href, $session)));
 const denied = $derived(accessIssue(page.url.pathname, $session));
-const current = $derived(
-  navigation.find(({ href }) => page.url.pathname === href || page.url.pathname.startsWith(href + "/"))?.href,
-);
 </script>
 
 <svelte:window
@@ -50,10 +47,9 @@ const current = $derived(
 
 <WorkspaceShell
   brand={{ icon, name: "Trakkin" }}
-  formatTitle={(title) => `Trakkin \u00b7 ${title}`}
+  formatTitle={(title) => joined("Trakkin", title)}
   {navigation}
-  {current}
-  onnavigate={(href) => void goto(href)}
+  pathname={page.url.pathname}
 >
   {#snippet sidebarActions()}
     <NotificationCenter />
