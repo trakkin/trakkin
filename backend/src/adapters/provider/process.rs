@@ -482,19 +482,12 @@ async fn force_stop(child: &mut Child, deadline: Duration) -> Result<(), Adapter
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        io::{self, Write},
-        path::PathBuf,
-        sync::{Arc, Mutex},
-    };
+    use std::{path::PathBuf, sync::Arc};
 
     use tonic::transport::Channel;
-    use tracing_subscriber::fmt::MakeWriter;
 
     use super::{super::transport::instrument_channel, *};
-
-    #[derive(Clone, Default)]
-    struct CapturedOutput(Arc<Mutex<Vec<u8>>>);
+    use crate::testing::capture_logs;
 
     #[tokio::test]
     async fn dropping_stderr_forwarder_aborts_its_task() {
@@ -536,11 +529,7 @@ mod tests {
         use tonic::codegen::Bytes;
         use tracing::instrument::WithSubscriber;
 
-        let output = CapturedOutput::default();
-        let subscriber = tracing_subscriber::fmt()
-            .json()
-            .with_writer(output.clone())
-            .finish();
+        let (dispatch, output) = capture_logs("info");
         let router = Router::new().route(
             "/trakkin.control.v1.ControlService/Health",
             post(|| async {
@@ -574,7 +563,7 @@ mod tests {
                     if status.code() == tonic::Code::Unavailable && status.message() == "upstream unavailable"
             ));
         }
-        .with_subscriber(crate::testing::capture(subscriber))
+        .with_subscriber(dispatch)
         .await;
         let records = output.records();
         let failure = records
@@ -677,42 +666,6 @@ mod tests {
         server.abort();
     }
 
-    impl CapturedOutput {
-        fn records(&self) -> Vec<serde_json::Value> {
-            let output = self.0.lock().expect("captured output lock is available");
-            String::from_utf8(output.clone())
-                .expect("captured tracing output is UTF-8")
-                .lines()
-                .map(|line| serde_json::from_str(line).expect("captured tracing record is JSON"))
-                .collect()
-        }
-    }
-
-    struct CapturedWriter(CapturedOutput);
-
-    impl Write for CapturedWriter {
-        fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-            self.0
-                .0
-                .lock()
-                .expect("captured output lock is available")
-                .extend_from_slice(buffer);
-            Ok(buffer.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    impl<'writer> MakeWriter<'writer> for CapturedOutput {
-        type Writer = CapturedWriter;
-
-        fn make_writer(&'writer self) -> Self::Writer {
-            CapturedWriter(self.clone())
-        }
-    }
-
     #[tokio::test]
     async fn typed_control_calls_preserve_deadlines() {
         use axum::{Router, routing::post};
@@ -773,14 +726,8 @@ mod tests {
 
     #[tokio::test]
     async fn provider_stderr_preserves_structured_and_text_errors_and_bounds_lines() {
-        let output = CapturedOutput::default();
-        let subscriber = tracing_subscriber::fmt()
-            .json()
-            .with_ansi(false)
-            .with_max_level(tracing::Level::DEBUG)
-            .with_writer(output.clone())
-            .finish();
-        let _subscriber = tracing::dispatcher::set_default(&crate::testing::capture(subscriber));
+        let (dispatch, output) = capture_logs("debug");
+        let _subscriber = tracing::dispatcher::set_default(&dispatch);
         let (mut writer, reader) = tokio::io::duplex(64);
         let forwarder = forward_provider_stderr(
             reader,

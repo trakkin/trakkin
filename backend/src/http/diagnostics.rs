@@ -109,30 +109,17 @@ pub(super) async fn correlate(mut request: Request, next: Next) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        fs,
-        sync::{Arc, Mutex},
-    };
+    use std::sync::{Arc, Mutex};
 
     use tower::ServiceExt;
     use tracing::{Instrument, instrument::WithSubscriber};
-    use tracing_subscriber::{fmt, layer::SubscriberExt};
 
     use super::*;
-    use crate::runtime::diagnostics::{log_filter, request_id};
+    use crate::{runtime::diagnostics::request_id, testing::capture_logs};
 
     #[tokio::test]
     async fn error_only_logs_keep_request_identity_and_route_context() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("errors.jsonl");
-        let file = fs::File::create(&path).unwrap();
-        let subscriber = tracing_subscriber::registry()
-            .with(log_filter("error").unwrap())
-            .with(
-                fmt::layer()
-                    .json()
-                    .with_writer(move || file.try_clone().unwrap()),
-            );
+        let (dispatch, logs) = capture_logs("error");
         let router = axum::Router::new()
             .route(
                 "/api/v1/connections/{connection_id}",
@@ -151,15 +138,11 @@ mod tests {
                     .body(axum::body::Body::empty())
                     .unwrap(),
             )
-            .with_subscriber(crate::testing::capture(subscriber))
+            .with_subscriber(dispatch)
             .await
             .unwrap();
         let request_id = response.headers()["x-request-id"].to_str().unwrap();
-        let logs = fs::read_to_string(path).unwrap();
-        let records: Vec<serde_json::Value> = logs
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
+        let records = logs.records();
         assert_eq!(records.len(), 1);
         for record in records {
             assert_eq!(record["level"], "ERROR");
@@ -173,21 +156,12 @@ mod tests {
                 "/api/v1/connections/{connection_id}"
             );
         }
-        assert!(!logs.contains("private-account"));
+        assert!(!logs.text().contains("private-account"));
     }
 
     #[tokio::test]
     async fn user_actions_are_correlated_without_dumping_request_values() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("requests.jsonl");
-        let file = fs::File::create(&path).unwrap();
-        let subscriber = fmt()
-            .json()
-            .with_max_level(tracing::Level::DEBUG)
-            .with_ansi(false)
-            .with_writer(move || file.try_clone().unwrap())
-            .finish();
-        let dispatch = crate::testing::capture(subscriber);
+        let (dispatch, logs) = capture_logs("debug");
         let captured = Arc::new(Mutex::new(None));
         let handler_context = captured.clone();
         let router = axum::Router::new()
@@ -238,11 +212,7 @@ mod tests {
         .await;
         assert_eq!(downstream, Some(expected));
         assert_eq!(request_id(), None);
-        let logs = fs::read_to_string(path).unwrap();
-        let events: Vec<serde_json::Value> = logs
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
+        let events = logs.records();
         let started = events
             .iter()
             .find(|event| event["fields"]["event.name"] == "http.request.started")
@@ -260,6 +230,7 @@ mod tests {
             .find(|event| event["fields"]["message"] == "Background task completed")
             .unwrap();
         assert_eq!(background["span"]["request.id"], expected.to_string());
+        let logs = logs.text();
         for private in [
             "private-account",
             "private-query",

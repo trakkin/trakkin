@@ -121,28 +121,19 @@ pub async fn with_request_id<F: std::future::Future>(
 mod tests {
     use std::io::Write;
 
-    use tracing_subscriber::Layer;
-
     use super::*;
+    use crate::testing::capture_logs;
 
     #[test]
     fn normal_logs_keep_lifecycle_events_and_verbose_logs_still_exclude_dependency_noise() {
         for (level, verbose) in [("info", false), ("debug", true)] {
-            let directory = tempfile::tempdir().unwrap();
-            let path = directory.path().join("events.jsonl");
-            let file = fs::File::create(&path).unwrap();
-            let subscriber = tracing_subscriber::registry().with(
-                fmt::layer()
-                    .json()
-                    .with_writer(move || file.try_clone().unwrap())
-                    .with_filter(log_filter(level).unwrap()),
-            );
-            tracing::subscriber::with_default(subscriber, || {
+            let (dispatch, logs) = capture_logs(level);
+            tracing::dispatcher::with_default(&dispatch, || {
                 tracing::info!(target: "trakkin::worker", "Task completed");
                 tracing::debug!(target: "trakkin::worker", "Technical detail");
                 tracing::debug!(target: "sqlx::query", "private-query-values");
             });
-            let logs = fs::read_to_string(path).unwrap();
+            let logs = logs.text();
             assert!(logs.contains("Task completed"));
             assert_eq!(logs.contains("Technical detail"), verbose);
             assert!(!logs.contains("private-query-values"));

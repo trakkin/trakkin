@@ -1,8 +1,12 @@
-use std::sync::LazyLock;
+use std::{
+    io,
+    sync::{Arc, LazyLock, Mutex},
+};
 
 #[cfg(feature = "embedded-database")]
 use sqlx::PgPool;
-use tracing::{Dispatch, Subscriber, subscriber::NoSubscriber};
+use tracing::{Dispatch, subscriber::NoSubscriber};
+use tracing_subscriber::{fmt, layer::SubscriberExt};
 #[cfg(feature = "embedded-database")]
 use uuid::Uuid;
 
@@ -19,7 +23,58 @@ mod database;
 #[cfg(feature = "embedded-database")]
 pub(crate) use database::prepared_directory;
 
-/// Adds a connection with one encrypted `token`, and returns the IDs of both.
+#[derive(Clone, Default)]
+pub(crate) struct CapturedLogs(Arc<Mutex<Vec<u8>>>);
+
+// Keep multiple dispatchers alive so call sites cannot cache one subscriber's filter.
+static INERT: LazyLock<[Dispatch; 2]> = LazyLock::new(|| {
+    [
+        Dispatch::new(NoSubscriber::new()),
+        Dispatch::new(NoSubscriber::new()),
+    ]
+});
+
+impl io::Write for CapturedLogs {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl CapturedLogs {
+    pub(crate) fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+
+    pub(crate) fn records(&self) -> Vec<serde_json::Value> {
+        self.text()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+}
+
+pub(crate) fn capture_logs(level: &str) -> (Dispatch, CapturedLogs) {
+    LazyLock::force(&INERT);
+    let logs = CapturedLogs::default();
+    let writer = logs.clone();
+    let subscriber = tracing_subscriber::registry()
+        .with(crate::runtime::diagnostics::log_filter(level).unwrap())
+        .with(
+            fmt::layer()
+                .json()
+                .with_ansi(false)
+                .with_writer(move || writer.clone()),
+        );
+    let dispatch = Dispatch::new(subscriber);
+    tracing::callsite::rebuild_interest_cache();
+    (dispatch, logs)
+}
+
 #[cfg(feature = "embedded-database")]
 pub(crate) async fn add_credential(pool: &PgPool, key: [u8; 32], token: &[u8]) -> (Uuid, Uuid) {
     let connection = Uuid::new_v4();
@@ -66,56 +121,17 @@ pub(crate) async fn add_credential(pool: &PgPool, key: [u8; 32], token: &[u8]) -
     (connection, secret)
 }
 
-static INERT: LazyLock<[Dispatch; 2]> = LazyLock::new(|| {
-    [
-        Dispatch::new(NoSubscriber::new()),
-        Dispatch::new(NoSubscriber::new()),
-    ]
-});
-
-pub(crate) fn capture(subscriber: impl Subscriber + Send + Sync + 'static) -> Dispatch {
-    LazyLock::force(&INERT);
-    let dispatch = Dispatch::new(subscriber);
-    tracing::callsite::rebuild_interest_cache();
-    dispatch
-}
-
 #[cfg(test)]
 mod tests {
-    use std::{
-        io,
-        sync::{Arc, Mutex},
-    };
-
     use super::*;
-
-    #[derive(Clone, Default)]
-    struct Shared(Arc<Mutex<Vec<u8>>>);
-
-    impl io::Write for Shared {
-        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
 
     #[test]
     fn a_call_site_first_reached_without_a_subscriber_still_reaches_a_capture() {
-        let output = Shared::default();
-        let writer = output.clone();
-        let dispatch = capture(
-            tracing_subscriber::fmt()
-                .with_writer(move || writer.clone())
-                .finish(),
-        );
+        let (dispatch, logs) = capture_logs("info");
         let reach = || tracing::warn!(event.name = "testing.reached", "Reached");
         std::thread::spawn(reach).join().unwrap();
         tracing::dispatcher::with_default(&dispatch, reach);
-        let logged = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+        let logged = logs.text();
         assert!(logged.contains("testing.reached"), "{logged:?}");
     }
 }
