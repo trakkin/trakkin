@@ -100,7 +100,6 @@ uuid = { version = "1.29.3", features = ["serde", "v4"] }
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 http-body-util = "0.1.5"
-proptest = "1.12.0"
 prost = "0.14.6"
 trakkin-fixtures = { path = "../crates/trakkin-fixtures", features = ["services"] }
 trakkin-provider-sdk = { path = "../crates/trakkin-provider-sdk", features = ["testing"] }

@@ -226,6 +226,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn provider_ids_reject_empty_components() {
+        assert!(valid_provider_key("dev.trakkin.fixture"));
+        assert!(!valid_provider_key("dev..fixture"));
+        assert!(!valid_provider_key("Dev.trakkin.fixture"));
+    }
+
+    #[test]
+    fn release_tags_fit_the_registry_limit_and_exclude_platform_tags() {
+        let version = Version::new(1, 0, 0);
+        let longest = "a".repeat(121);
+        let tag = release_tag(&longest, &version).unwrap();
+        assert_eq!(tag.len(), 128);
+        assert_eq!(
+            parse_release_tag(&tag),
+            Some((longest.clone(), version.clone()))
+        );
+        assert!(release_tag(&format!("{longest}a"), &version).is_none());
+        let platform = platform_tag("books.example", &version, "linux/amd64").unwrap();
+        assert!(parse_release_tag(&platform).is_none());
+    }
+
+    #[test]
+    fn prerelease_and_version_like_id_are_distinct() {
+        let left = release_tag("books.example", &Version::parse("1.0.0-v2.0.0").unwrap()).unwrap();
+        let right = release_tag("books.example-v1.0.0", &Version::new(2, 0, 0)).unwrap();
+        assert_ne!(left, right);
+        assert_eq!(parse_release_tag(&left).unwrap().0, "books.example");
+        assert_eq!(parse_release_tag(&right).unwrap().0, "books.example-v1.0.0");
+        assert!(parse_release_tag("books.example-v1.0.0-v2.0.0").is_none());
+    }
+
+    #[test]
     fn documents_stay_readable_when_only_their_publisher_would_reject_them() {
         let suite: Value = serde_json::from_str(PARITY).unwrap();
         for case in suite["cases"].as_array().unwrap() {

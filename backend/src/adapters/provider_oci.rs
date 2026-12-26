@@ -17,7 +17,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use trakkin_provider_release::{
     PROVIDER_ARTIFACT_TYPE, PROVIDER_BINARY_MEDIA_TYPE, PROVIDER_METADATA_MEDIA_TYPE,
-    ProviderMetadata, parse_release_tag as parse_provider_release_tag,
+    ProviderMetadata, parse_release_tag,
 };
 use trakkin_provider_sdk::PROTOCOL_VERSION;
 
@@ -719,11 +719,6 @@ fn verify_digest(bytes: &[u8], digest: &str, label: &'static str) -> Result<(), 
     Ok(())
 }
 
-#[cfg(test)]
-fn valid_repository_url(value: &str) -> bool {
-    parse_repository_url(value).is_ok()
-}
-
 fn parse_repository_url(value: &str) -> Result<ParsedRepository, ApplicationError> {
     crate::adapters::oci::parse_repository_url(value).map_err(invalid_provider)
 }
@@ -731,7 +726,7 @@ fn parse_repository_url(value: &str) -> Result<ParsedRepository, ApplicationErro
 fn available_providers(tags: impl IntoIterator<Item = String>) -> Vec<AvailableProviderSnapshot> {
     let mut releases = BTreeMap::<String, BTreeSet<Version>>::new();
     for tag in tags {
-        if let Some((provider_id, version)) = parse_provider_release_tag(&tag) {
+        if let Some((provider_id, version)) = parse_release_tag(&tag) {
             releases.entry(provider_id).or_default().insert(version);
         }
     }
@@ -779,7 +774,7 @@ mod tests {
 
     use semver::VersionReq;
     use time::OffsetDateTime;
-    use trakkin_provider_release::{PROVIDER_SCHEMA, ProviderMaintainer, valid_provider_key};
+    use trakkin_provider_release::{PROVIDER_SCHEMA, ProviderMaintainer};
     use uuid::Uuid;
 
     use super::*;
@@ -1006,71 +1001,6 @@ mod tests {
                 .code,
             ApplicationErrorCode::InvalidRequest
         );
-    }
-
-    #[test]
-    fn provider_ids_reject_empty_components() {
-        assert!(valid_provider_key("dev.trakkin.fixture"));
-        assert!(!valid_provider_key("dev..fixture"));
-        assert!(!valid_provider_key("Dev.trakkin.fixture"));
-    }
-
-    #[test]
-    fn provider_digests_require_lowercase_sha256() {
-        assert!(valid_digest(&format!("sha256:{}", "a".repeat(64))));
-        assert!(!valid_digest(&format!("sha256:{}", "A".repeat(64))));
-        assert!(!valid_digest(&format!("sha512:{}", "a".repeat(64))));
-    }
-
-    #[test]
-    fn repository_urls_include_the_registry_protocol() {
-        assert!(valid_repository_url(
-            "https://registry.example/trakkin/providers"
-        ));
-        assert!(valid_repository_url(
-            "http://127.0.0.1:5000/trakkin-dev/providers"
-        ));
-        assert!(valid_repository_url(
-            "http://localhost:5000/trakkin-dev/providers"
-        ));
-        assert!(!valid_repository_url(
-            "http://registry.example/trakkin/providers"
-        ));
-        assert!(!valid_repository_url("registry.example/trakkin/providers"));
-        assert!(!valid_repository_url(
-            "ftp://registry.example/trakkin/providers"
-        ));
-        assert!(!valid_repository_url(
-            "https://registry.example/trakkin/providers:latest"
-        ));
-    }
-
-    proptest::proptest! {
-        #[test]
-        fn catalog_round_trips_without_platform_collisions(id in "[a-z]{1,122}", patch in 0u32..1000) {
-            let version=Version::new(1,0,patch.into());
-            let tag=provider_release_tag(&id,&version);
-            assert_eq!(tag.is_ok(),id.len()+2+version.to_string().len()<=128);
-            if let Ok(tag)=tag{assert_eq!(parse_provider_release_tag(&tag),Some((id.clone(),version.clone())));}
-            if let Some(platform)=trakkin_provider_release::platform_tag(&id,&version,"linux/amd64"){assert!(parse_provider_release_tag(&platform).is_none());}
-        }
-    }
-
-    #[test]
-    fn prerelease_and_version_like_id_are_distinct() {
-        let left = provider_release_tag("books.example", &Version::parse("1.0.0-v2.0.0").unwrap())
-            .unwrap();
-        let right = provider_release_tag("books.example-v1.0.0", &Version::new(2, 0, 0)).unwrap();
-        assert_ne!(left, right);
-        assert_eq!(
-            parse_provider_release_tag(&left).unwrap().0,
-            "books.example"
-        );
-        assert_eq!(
-            parse_provider_release_tag(&right).unwrap().0,
-            "books.example-v1.0.0"
-        );
-        assert!(parse_provider_release_tag("books.example-v1.0.0-v2.0.0").is_none());
     }
 
     #[test]

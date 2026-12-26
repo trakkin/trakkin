@@ -569,8 +569,18 @@ mod tests {
     }
 
     #[test]
-    fn repository_locations_reject_credentials_traversal_and_nonlocal_plaintext() {
+    fn digests_require_lowercase_sha256() {
+        assert!(valid_digest(&format!("sha256:{}", "a".repeat(64))));
+        assert!(!valid_digest(&format!("sha256:{}", "A".repeat(64))));
+        assert!(!valid_digest(&format!("sha512:{}", "a".repeat(64))));
+    }
+
+    #[test]
+    fn repository_locations_require_a_registry_and_an_untagged_path() {
         for location in [
+            "registry.example/team/data",
+            "ftp://registry.example/team/data",
+            "https://registry.example/team/data:latest",
             "http://registry.example/team/data",
             "https://user:password@registry.example/team/data",
             "https://registry.example/team/%2e%2e/data",
@@ -580,5 +590,6 @@ mod tests {
         }
         assert!(parse_repository_url("https://registry.example/team/data").is_ok());
         assert!(parse_repository_url("http://127.0.0.1:5000/team/data").is_ok());
+        assert!(parse_repository_url("http://localhost:5000/team/data").is_ok());
     }
 }
