@@ -1,0 +1,200 @@
+use super::*;
+
+#[tokio::test]
+async fn complete_scan_does_not_replace_observations_made_after_it_started() {
+    let harness = Harness::scanned().await;
+    let store = &harness.service.catalog.store;
+    let target = store.target(DESTINATION).await.unwrap();
+    let queued = store.queue(OWNER_ID, DESTINATION).await.unwrap();
+    assert_eq!(store.claim().await.unwrap().unwrap().id, queued.id);
+    store.record(&target, &item("10", 9)).await.unwrap();
+    store.record(&target, &item("99", 3)).await.unwrap();
+    store.retire(&target, "20").await.unwrap();
+    store
+        .put_page(
+            &target,
+            queued.id,
+            &[item("10", 0), item("20", 0)],
+            &["99".into()],
+            Some(ScanStatus::Complete),
+        )
+        .await
+        .unwrap();
+    let current = store.items(OWNER_ID, &[DESTINATION]).await.unwrap();
+    let keys = current
+        .iter()
+        .map(|(_, item)| item.key.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(keys, ["10", "30", "40", "99"]);
+    assert_eq!(
+        current[0].1.state.as_ref().unwrap().value(&progress()),
+        Some(&Some(ItemValue::Count(9)))
+    );
+}
+
+#[tokio::test]
+async fn unchanged_scans_refresh_only_sightings_and_reject_replayed_pages() {
+    let harness = Harness::scanned().await;
+    let store = &harness.service.catalog.store;
+    let target = store.target(DESTINATION).await.unwrap();
+    let pool = harness.database.pool();
+    let sighting = async || {
+        sqlx::query_as::<_, (i64, Option<Uuid>, time::OffsetDateTime)>(
+            r#"
+SELECT item.valid_from, seen.scan_id, seen.observed_at
+FROM catalog_items item
+JOIN catalog_sightings seen USING (source_id, item_key)
+WHERE
+    source_id = $1 AND item_key = '10'
+"#,
+        )
+        .bind(DESTINATION)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let (valid_from, previous_scan, observed_at) = sighting().await;
+    store.queue(OWNER_ID, DESTINATION).await.unwrap();
+    let scan = store.claim().await.unwrap().unwrap();
+    let item = store
+        .items(OWNER_ID, &[DESTINATION])
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|(_, item)| item.key == "10")
+        .unwrap()
+        .1;
+    let page = std::slice::from_ref(&item);
+    store
+        .put_page(&target, scan.id, page, &[], None)
+        .await
+        .unwrap();
+    let current = sighting().await;
+    assert_eq!(current.0, valid_from);
+    assert_ne!(current.1, previous_scan);
+    assert_eq!(current.1, Some(scan.id));
+    assert!(current.2 > observed_at);
+    assert!(
+        store
+            .put_page(&target, scan.id, page, &[], Some(ScanStatus::Complete))
+            .await
+            .is_err()
+    );
+    assert_eq!(sighting().await, current);
+    store
+        .put_page(
+            &target,
+            scan.id,
+            &[],
+            &["10".into()],
+            Some(ScanStatus::Complete),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.items(OWNER_ID, &[DESTINATION]).await.unwrap().len(),
+        4
+    );
+    harness.database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn duplicate_scan_keys_rollback_the_whole_page() {
+    let harness = Harness::scanned().await;
+    let store = &harness.service.catalog.store;
+    let target = store.target(DESTINATION).await.unwrap();
+    let before = store.items(OWNER_ID, &[DESTINATION]).await.unwrap();
+    store.queue(OWNER_ID, DESTINATION).await.unwrap();
+    let scan = store.claim().await.unwrap().unwrap();
+    assert!(
+        store
+            .put_page(
+                &target,
+                scan.id,
+                &[item("10", 8), item("20", 3), item("10", 4)],
+                &[],
+                Some(ScanStatus::Complete)
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(before, store.items(OWNER_ID, &[DESTINATION]).await.unwrap());
+    let status = store.latest(OWNER_ID, DESTINATION).await.unwrap().unwrap();
+    assert_eq!(status.item_count, 0);
+    assert!(status.last_complete_at.is_some());
+}
+
+#[tokio::test]
+async fn a_scan_waits_out_a_rate_limit_but_not_an_unreasonable_one() {
+    let harness = Harness::start().await;
+    let store = &harness.service.catalog.store;
+    for (delay, status) in [
+        (Duration::from_millis(10), ScanStatus::Complete),
+        (Duration::from_secs(3600), ScanStatus::Failed),
+    ] {
+        *harness.gateway.rate_limit.lock().unwrap() = Some(delay);
+        harness.scan().await;
+        let scan = store.latest(OWNER_ID, SOURCE).await.unwrap().unwrap();
+        assert_eq!(scan.status, status);
+    }
+}
+
+#[tokio::test]
+async fn omitted_confirmation_is_not_absence() {
+    let harness = Harness::scanned().await;
+    *harness.gateway.scan_gap.lock().unwrap() = true;
+    *harness.gateway.omit.lock().unwrap() = true;
+    harness.scan().await;
+    let scan = harness
+        .service
+        .catalog
+        .store
+        .latest(OWNER_ID, DESTINATION)
+        .await
+        .unwrap()
+        .unwrap();
+    let report = serde_json::to_value(scan).unwrap();
+    assert_eq!(report["confirmationsPending"], true, "{report}");
+    assert_eq!(
+        harness
+            .service
+            .catalog
+            .store
+            .items(OWNER_ID, &[DESTINATION])
+            .await
+            .unwrap()
+            .len(),
+        4
+    );
+}
+
+#[tokio::test]
+async fn a_finished_scan_retires_only_confirmed_absences() {
+    let harness = Harness::scanned().await;
+    *harness.gateway.scan_gap.lock().unwrap() = true;
+    harness
+        .gateway
+        .progress
+        .lock()
+        .unwrap()
+        .insert("40".into(), 3);
+    let catalog = &harness.service.catalog;
+    catalog.store.queue(OWNER_ID, DESTINATION).await.unwrap();
+    assert!(catalog.scan_next().await.unwrap());
+    let items = catalog.store.items(OWNER_ID, &[DESTINATION]).await.unwrap();
+    assert_eq!(
+        items
+            .iter()
+            .map(|(_, item)| item.key.as_str())
+            .collect::<Vec<_>>(),
+        ["10", "30", "40"]
+    );
+    assert_eq!(
+        items[2].1.state.as_ref().unwrap().value(&progress()),
+        Some(&Some(ItemValue::Count(3)))
+    );
+    assert_eq!(
+        *harness.gateway.reads.lock().unwrap(),
+        [vec!["20", "30", "40"]]
+    );
+}
