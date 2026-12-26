@@ -3,6 +3,7 @@
 mod adapters {
     #[cfg(unix)]
     mod providers;
+    #[cfg(unix)]
     mod transfer;
 }
 
