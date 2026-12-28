@@ -1,9 +1,12 @@
+mod graph;
+
+pub(super) use graph::Graph;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use num_rational::BigRational;
 use trakkin_mappings_language::{
-    Alignment, Domain, Fragment, Interval, Meaning, Polarity, Relation, compare_upper_bounds,
-    exact_coordinate, parse_selection,
+    Domain, Interval, compare_upper_bounds, exact_coordinate, parse_selection,
 };
 use uuid::Uuid;
 
@@ -28,7 +31,10 @@ pub(super) struct Measurement {
 }
 
 #[derive(Default)]
-pub(super) struct Coverage(BTreeMap<Domain, Vec<Span>>, usize);
+pub(super) struct Coverage {
+    spans: BTreeMap<Domain, Vec<Span>>,
+    work: usize,
+}
 
 #[derive(Default)]
 pub(super) struct Issues {
@@ -40,16 +46,6 @@ pub(super) struct Issues {
 pub(super) struct Incomplete;
 
 pub(super) type UnitKey = (Domain, BigRational);
-
-#[derive(Default)]
-pub(super) struct Graph {
-    traversal: std::sync::atomic::AtomicUsize,
-    fragments: Vec<Fragment>,
-    collectives: Vec<(Vec<Interval>, Vec<Interval>)>,
-    negative_fragments: Vec<Fragment>,
-    unit_equivalences: BTreeMap<(Domain, BigRational), Vec<Interval>>,
-    range_equivalences: BTreeMap<Domain, Vec<(Interval, Interval)>>,
-}
 
 impl Span {
     fn clip(&self, lower: &BigRational, upper: Option<&BigRational>) -> Option<Self> {
@@ -67,60 +63,6 @@ impl Span {
     }
 }
 
-impl Issues {
-    pub(super) fn propagate(&mut self, graph: &Graph) -> Result<(), Incomplete> {
-        if self.conflicts.is_empty() && self.fallback.is_empty() {
-            return Ok(());
-        }
-        let mut paths = BTreeMap::<&Domain, BTreeSet<&Domain>>::new();
-        let mut work = 0usize;
-        for fragment in &graph.fragments {
-            paths
-                .entry(&fragment.origin.domain)
-                .or_default()
-                .insert(&fragment.target.domain);
-        }
-        for (origins, targets) in &graph.collectives {
-            work = work.saturating_add(origins.len().saturating_mul(targets.len()));
-            if work > MAX_WORK {
-                return Err(Incomplete);
-            }
-            for origin in origins {
-                paths
-                    .entry(&origin.domain)
-                    .or_default()
-                    .extend(targets.iter().map(|target| &target.domain));
-            }
-        }
-        for affected in [&mut self.conflicts, &mut self.fallback] {
-            let mut pending = affected.iter().cloned().collect::<Vec<_>>();
-            while let Some(domain) = pending.pop() {
-                for &target in paths.get(&domain).into_iter().flatten() {
-                    if affected.insert(target.clone()) {
-                        pending.push(target.clone());
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-    pub(super) fn check(&self, item: &Item) -> (bool, bool) {
-        if self.conflicts.is_empty() && self.fallback.is_empty() {
-            return (false, false);
-        }
-        let mut conflict = false;
-        let mut fallback = false;
-        for unit in item_units(item)
-            .into_iter()
-            .chain(item.counters().filter_map(|counter| counter.interval(1)))
-        {
-            conflict |= self.conflicts.contains(&unit.domain);
-            fallback |= self.fallback.contains(&unit.domain);
-        }
-        (conflict, fallback)
-    }
-}
-
 impl From<Incomplete> for crate::error::ApplicationError {
     fn from(_: Incomplete) -> Self {
         Self::internal(
@@ -129,234 +71,18 @@ impl From<Incomplete> for crate::error::ApplicationError {
     }
 }
 
-impl Graph {
-    pub(super) fn mapping(&mut self, meaning: &Meaning) {
-        if meaning.operator.polarity != Polarity::Assert {
-            return;
-        }
-        let reversible = meaning.operator.relation == Relation::Eq;
-        match &meaning.alignment {
-            Alignment::Positional(fragments) => {
-                let exact = meaning.exact();
-                for fragment in fragments {
-                    if exact {
-                        self.equivalence(fragment);
-                    }
-                    if reversible {
-                        self.fragments.push(fragment.reversed());
-                    }
-                    self.fragments.push(fragment.clone());
-                }
-            }
-            Alignment::Collective => {
-                self.collectives
-                    .push((meaning.left.clone(), meaning.right.clone()));
-                if reversible {
-                    self.collectives
-                        .push((meaning.right.clone(), meaning.left.clone()));
-                }
-            }
-        }
-    }
-
-    fn equivalence(&mut self, fragment: &Fragment) {
-        let Fragment { origin, target, .. } = fragment;
-        if origin == target {
-            return;
-        }
-        if origin.is_whole_position() {
-            self.unit_equivalences
-                .entry((origin.domain.clone(), origin.lower.clone()))
-                .or_default()
-                .push(target.clone());
-            self.unit_equivalences
-                .entry((target.domain.clone(), target.lower.clone()))
-                .or_default()
-                .push(origin.clone());
-            self.negative_fragments
-                .extend([fragment.clone(), fragment.reversed()]);
-        } else {
-            self.negative_fragments
-                .extend([fragment.clone(), fragment.reversed()]);
-            for (from, to) in [(origin, target), (target, origin)] {
-                self.range_equivalences
-                    .entry(from.domain.clone())
-                    .or_default()
-                    .push((from.clone(), to.clone()));
-            }
-        }
-    }
-
-    pub(super) fn check_item(&mut self, item: &Item) {
-        let units = item_units(item);
-        if let Some(first) = units.first() {
-            for alias in &units[1..] {
-                self.equivalence(&Fragment {
-                    origin: first.clone(),
-                    target: alias.clone(),
-                    slope: BigRational::from_integer(1.into()),
-                });
-            }
-        }
-    }
-
-    pub(super) fn equivalent_units(&self, units: Vec<Interval>) -> BTreeSet<UnitKey> {
-        self.positions(units)
-    }
-
-    pub(super) fn identity_component(&self, unit: Interval) -> (BTreeSet<UnitKey>, bool) {
-        let units = self.positions(vec![unit]);
-        let mut scopes = BTreeSet::new();
-        let conflicting = units
-            .iter()
-            .filter_map(|(domain, _)| position_scope(domain))
-            .any(|scope| !scopes.insert(scope));
-        (units, conflicting)
-    }
-
-    #[cfg(test)]
-    pub(super) fn different_positions(&self, left: Interval, right: Interval) -> bool {
-        let left = self.positions(vec![left]);
-        let right = self.positions(vec![right]);
-        left.iter().any(|unit| {
-            position_scope(&unit.0).is_some_and(|scope| {
-                right
-                    .iter()
-                    .any(|other| position_scope(&other.0).as_ref() == Some(&scope))
-            }) && !right.contains(unit)
-        })
-    }
-
-    fn positions(&self, mut pending: Vec<Interval>) -> BTreeSet<(Domain, BigRational)> {
-        let mut seen = BTreeSet::new();
-        let mut coordinates = BTreeSet::new();
-        while let Some(interval) = pending.pop() {
-            let node = (interval.domain.clone(), interval.lower.clone());
-            if seen.insert(node.clone()) {
-                if position_scope(&node.0).is_some_and(|scope| !coordinates.insert(scope)) {
-                    continue;
-                }
-                let cost = 1
-                    + self.unit_equivalences.get(&node).map_or(0, Vec::len)
-                    + self.range_equivalences.get(&node.0).map_or(0, Vec::len);
-                if self
-                    .traversal
-                    .fetch_add(cost, std::sync::atomic::Ordering::Relaxed)
-                    .saturating_add(cost)
-                    > MAX_WORK
-                {
-                    return BTreeSet::new();
-                }
-                pending.extend(
-                    self.unit_equivalences
-                        .get(&node)
-                        .into_iter()
-                        .flatten()
-                        .cloned(),
-                );
-                pending.extend(
-                    self.range_equivalences
-                        .get(&node.0)
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|(origin, target)| {
-                            if !origin.contains(&interval) {
-                                return None;
-                            }
-                            let lower = &target.lower + (&interval.lower - &origin.lower);
-                            lower.is_integer().then(|| Interval {
-                                domain: target.domain.clone(),
-                                upper: interval
-                                    .upper
-                                    .as_ref()
-                                    .map(|end| &lower + (end - &interval.lower)),
-                                lower,
-                            })
-                        }),
-                );
-            }
-        }
-        seen
-    }
-
-    pub(super) fn checked(&self) -> Result<(), Incomplete> {
-        if self.traversal.load(std::sync::atomic::Ordering::Relaxed) > MAX_WORK {
-            Err(Incomplete)
-        } else {
-            Ok(())
-        }
-    }
-
-    pub(super) fn propagate(
-        &self,
-        coverage: &mut Coverage,
-        negative: bool,
-        collective: bool,
-    ) -> Result<(), Incomplete> {
-        self.checked()?;
-        for iteration in 1..=128 {
-            let mut changed = false;
-            let fragments = if negative {
-                &self.negative_fragments
-            } else {
-                &self.fragments
-            };
-            for fragment in fragments {
-                coverage.spend(1 + coverage.0.get(&fragment.origin.domain).map_or(0, Vec::len))?;
-                for span in coverage.intersections(&fragment.origin) {
-                    let lower = fragment.map(&span.lower);
-                    let upper = span.upper.as_ref().map(|end| fragment.map(end));
-                    changed |=
-                        coverage.add(&fragment.target.domain, lower, upper, span.contributors)?;
-                }
-            }
-            for (origins, targets) in self.collectives.iter().filter(|_| collective && !negative) {
-                coverage.spend(
-                    1 + origins
-                        .iter()
-                        .map(|i| coverage.0.get(&i.domain).map_or(0, Vec::len))
-                        .sum::<usize>(),
-                )?;
-                let contributors = origins
-                    .iter()
-                    .map(|origin| coverage.full(origin))
-                    .collect::<Option<Vec<_>>>();
-                if let Some(contributors) = contributors {
-                    let contributors: BTreeSet<_> = contributors.into_iter().flatten().collect();
-                    for target in targets {
-                        changed |= coverage.add(
-                            &target.domain,
-                            target.lower.clone(),
-                            target.upper.clone(),
-                            contributors.clone(),
-                        )?;
-                    }
-                }
-            }
-            if !changed {
-                tracing::trace!(
-                    iteration,
-                    negative,
-                    collective,
-                    work = coverage.1,
-                    spans = coverage.0.values().map(Vec::len).sum::<usize>(),
-                    "coverage settled"
-                );
-                return Ok(());
-            }
-        }
-        Err(Incomplete)
-    }
-}
-
 impl Coverage {
+    fn span_count(&self, domain: &Domain) -> usize {
+        self.spans.get(domain).map_or(0, Vec::len)
+    }
+
     pub(super) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.spans.is_empty()
     }
 
     fn spend(&mut self, cost: usize) -> Result<(), Incomplete> {
-        self.1 = self.1.saturating_add(cost);
-        if self.1 > MAX_WORK {
+        self.work = self.work.saturating_add(cost);
+        if self.work > MAX_WORK {
             Err(Incomplete)
         } else {
             Ok(())
@@ -454,19 +180,19 @@ impl Coverage {
         let mut positive = Self::default();
         let mut negative = Self::default();
         for domain in self
-            .0
+            .spans
             .keys()
-            .chain(uncovered.0.keys())
+            .chain(uncovered.spans.keys())
             .collect::<BTreeSet<_>>()
         {
-            let covered = self.0.get(domain).map_or(&[][..], Vec::as_slice);
-            let uncovered = uncovered.0.get(domain).map_or(&[][..], Vec::as_slice);
+            let covered = self.spans.get(domain).map_or(&[][..], Vec::as_slice);
+            let uncovered = uncovered.spans.get(domain).map_or(&[][..], Vec::as_slice);
             if resolver == Resolver::Union && (covered.is_empty() || uncovered.is_empty()) {
                 if !covered.is_empty() {
-                    positive.0.insert(domain.clone(), covered.to_vec());
+                    positive.spans.insert(domain.clone(), covered.to_vec());
                 }
                 if !uncovered.is_empty() {
-                    negative.0.insert(domain.clone(), uncovered.to_vec());
+                    negative.spans.insert(domain.clone(), uncovered.to_vec());
                 }
                 continue;
             }
@@ -566,9 +292,9 @@ impl Coverage {
                 };
                 if let Some((covered, contributors)) = choice {
                     let index = if covered {
-                        &mut positive.0
+                        &mut positive.spans
                     } else {
-                        &mut negative.0
+                        &mut negative.spans
                     };
                     let contributors = contributors.into_iter().collect();
                     index.entry(domain.clone()).or_default().push(Span {
@@ -587,7 +313,7 @@ impl Coverage {
         tracked: &'a BTreeSet<UnitKey>,
         counters: &'a BTreeSet<Domain>,
     ) -> impl Iterator<Item = &'a str> {
-        self.0.iter().filter_map(move |(domain, spans)| {
+        self.spans.iter().filter_map(move |(domain, spans)| {
             if counters.contains(domain) {
                 return None;
             }
@@ -614,7 +340,7 @@ impl Coverage {
                     .filter_map(|counter| counter.interval(u32::MAX)),
             )
             .flat_map(|interval| {
-                self.0
+                self.spans
                     .get(&interval.domain)
                     .into_iter()
                     .flatten()
@@ -642,7 +368,7 @@ impl Coverage {
         let interval = counter.interval(extent)?;
         let observed_end = known.map(|extent| counter.boundary(extent.count));
         let mut spans = self
-            .0
+            .spans
             .get(&interval.domain)?
             .iter()
             .filter_map(|span| {
@@ -713,7 +439,7 @@ impl Coverage {
     pub(super) fn denied(&self, item: &Item) -> Option<BTreeSet<Contributor>> {
         item_units(item)
             .into_iter()
-            .chain(completion_units(item))
+            .chain(completion_counters(item))
             .find_map(|interval| self.full(&interval))
     }
 
@@ -730,7 +456,7 @@ impl Coverage {
         upper: Option<BigRational>,
         contributors: BTreeSet<Contributor>,
     ) -> Result<bool, Incomplete> {
-        self.spend(1 + self.0.get(domain).map_or(0, Vec::len) + contributors.len())?;
+        self.spend(1 + self.span_count(domain) + contributors.len())?;
         if !before_end(&lower, upper.as_ref())
             || contributors.len() > MAX_CONTRIBUTORS
             || lower.numer().bits().max(lower.denom().bits()) > 512
@@ -740,7 +466,7 @@ impl Coverage {
         {
             return Err(Incomplete);
         }
-        let spans = self.0.entry(domain.clone()).or_default();
+        let spans = self.spans.entry(domain.clone()).or_default();
         if spans.iter().any(|span| {
             span.lower <= lower
                 && compare_upper_bounds(span.upper.as_ref(), upper.as_ref()).is_ge()
@@ -762,7 +488,7 @@ impl Coverage {
     }
 
     fn intersections(&self, interval: &Interval) -> Vec<Span> {
-        self.0
+        self.spans
             .get(&interval.domain)
             .into_iter()
             .flatten()
@@ -790,51 +516,8 @@ impl Coverage {
     }
 }
 
-#[test]
-fn oversized_endpoints_and_dense_overlaps_never_look_redundant() {
-    let mut coverage = Coverage::default();
-    let interval = whole("a://1").unwrap();
-    let oversized = BigRational::from_integer("9".repeat(160).parse().unwrap());
-    assert!(
-        coverage
-            .add(&interval.domain, oversized, None, BTreeSet::new())
-            .is_err()
-    );
-    for index in 0..1_000 {
-        let lower = BigRational::from_integer(index.into());
-        let upper = BigRational::from_integer((index + 1000).into());
-        assert!(
-            coverage
-                .add(&interval.domain, lower, Some(upper), BTreeSet::new())
-                .unwrap()
-        );
-    }
-    coverage.1 = MAX_WORK;
-    assert!(
-        coverage
-            .add(&interval.domain, interval.lower, None, BTreeSet::new())
-            .is_err()
-    );
-}
-
 fn before_end(point: &BigRational, end: Option<&BigRational>) -> bool {
     end.is_none_or(|end| point < end)
-}
-
-fn position_scope(domain: &Domain) -> Option<Domain> {
-    match domain {
-        Domain::Axis { .. } => Some(domain.clone()),
-        Domain::Point { root, target, at } if at.contains_key(target) => {
-            let mut at = at.clone();
-            at.remove(target);
-            Some(Domain::Point {
-                root: root.clone(),
-                target: target.clone(),
-                at,
-            })
-        }
-        _ => None,
-    }
 }
 
 pub(super) fn address_unit(address: &ContentAddress) -> Option<Interval> {
@@ -919,5 +602,38 @@ impl ProgressCounter {
             lower: BigRational::from_integer(1.into()),
             upper: Some(self.boundary(ticks)),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oversized_endpoints_and_dense_overlaps_never_look_redundant() {
+        let mut coverage = Coverage::default();
+        let interval = whole("a://1").unwrap();
+        let oversized = BigRational::from_integer("9".repeat(160).parse().unwrap());
+        assert!(
+            coverage
+                .add(&interval.domain, oversized, None, BTreeSet::new())
+                .is_err()
+        );
+        for index in 0..1_000 {
+            let lower = BigRational::from_integer(index.into());
+            let upper = BigRational::from_integer((index + 1000).into());
+            assert!(
+                coverage
+                    .add(&interval.domain, lower, Some(upper), BTreeSet::new())
+                    .unwrap()
+            );
+        }
+        let mut coverage = Coverage::default();
+        coverage.spend(MAX_WORK).unwrap();
+        assert!(
+            coverage
+                .add(&interval.domain, interval.lower, None, BTreeSet::new())
+                .is_err()
+        );
     }
 }

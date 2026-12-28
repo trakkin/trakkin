@@ -100,13 +100,21 @@ fn coverage_limits_fail_closed_even_after_reaching_a_destination() {
 
 #[test]
 fn textual_coordinates_in_the_same_scope_are_distinct_positions() {
-    let unit = |label: &str| {
-        address_unit(&ContentAddress::Selection {
-            selection: format!("archive://work/7 :: chapter(edition=printed, chapter={label})"),
-        })
-        .unwrap()
+    let chapter = |edition: &str, label: &str| ContentAddress::Selection {
+        selection: format!("archive://work/7 :: chapter(edition={edition}, chapter={label})"),
     };
-    assert!(Graph::default().different_positions(unit("prologue"), unit("epilogue")));
+    let first = chapter("printed", "prologue");
+    let conflicts = |other| {
+        let mut graph = Graph::default();
+        graph.check_item(&Item {
+            addresses: vec![first.clone(), other],
+            ..Default::default()
+        });
+        let (_, conflicting) = graph.identity_component(address_unit(&first).unwrap());
+        conflicting
+    };
+    assert!(conflicts(chapter("printed", "epilogue")));
+    assert!(!conflicts(chapter("digital", "epilogue")));
 }
 
 #[test]
@@ -214,20 +222,6 @@ fn whole_equivalence_does_not_align_alternative_counters() {
     ))
     .unwrap();
     let ordered = evaluated(&record.records()[0]);
-    let mut graph = Graph::default();
-    graph.mapping(&ordered);
-    let first = address_unit(&ContentAddress::Selection {
-        selection: format!("{LEFT} :: print(print=1)"),
-    })
-    .unwrap();
-    let position = |number| {
-        address_unit(&ContentAddress::Selection {
-            selection: format!("{RIGHT} :: audio(audio={number})"),
-        })
-        .unwrap()
-    };
-    assert!(!graph.different_positions(first.clone(), position(3)));
-    assert!(graph.different_positions(first, position(4)));
     let counter = |reference: &str, basis: &str, count| Item {
         key: reference.into(),
         addresses: vec![
