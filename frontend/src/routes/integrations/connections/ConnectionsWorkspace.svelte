@@ -43,7 +43,7 @@ const visibleEntries = $derived(
   entries.filter(
     ({ displayName, providerId, providerName, status, sources }) =>
       (statusFilter === "all" || status === statusFilter) &&
-      `${displayName} ${providerId} ${providerName ?? ""} ${sources.map((source) => source.accountDisplayName).join(" ")}`
+      `${displayName} ${providerId} ${providerName ?? ""} ${sources.flatMap((source) => [source.accountDisplayName, source.displayName]).join(" ")}`
         .toLocaleLowerCase()
         .includes(needle),
   ),

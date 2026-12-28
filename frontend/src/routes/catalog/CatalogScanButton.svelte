@@ -2,6 +2,7 @@
 import ChevronDown from "@lucide/svelte/icons/chevron-down";
 import ScanLine from "@lucide/svelte/icons/scan-line";
 import { Button } from "@trakkin/svelte";
+import { countLabel } from "@trakkin/svelte/format";
 import { Popover } from "bits-ui";
 import type { Scan } from "#/lib/api/generated/client.ts";
 import { formatInstant } from "#/lib/presentation/format.ts";
@@ -29,6 +30,7 @@ const status = $derived(
 const messages = $derived(
   [
     scan?.error,
+    scan?.itemCount ? `${countLabel(scan.itemCount, "item")} scanned.` : undefined,
     scan?.retryAt ? `Trakkin will scan again at ${formatInstant(scan.retryAt)}.` : undefined,
     scan?.status === "partial" ? "Partial scan. Trakkin kept items the provider didn't confirm as removed." : undefined,
     scan?.lastCompleteAt ? `Last complete scan: ${formatInstant(scan.lastCompleteAt)}` : undefined,
@@ -63,7 +65,7 @@ const messages = $derived(
           <Popover.Trigger
             aria-label="Scan details"
             title="Scan details"
-            class="control-group control-size cursor-pointer rounded-control px-1.5 text-meta text-text-secondary hover:bg-white/5"
+            class="control-group control-size cursor-pointer rounded-control text-meta text-text-secondary hover:bg-white/5 sm:px-1.5"
             data-size="sm"
           >
             {@render progress()}<ChevronDown

@@ -1,14 +1,13 @@
 <script lang="ts">
 import { resolve } from "$app/paths";
 import BookOpen from "@lucide/svelte/icons/book-open";
-import ChevronLeft from "@lucide/svelte/icons/chevron-left";
-import ChevronRight from "@lucide/svelte/icons/chevron-right";
 import GitMerge from "@lucide/svelte/icons/git-merge";
-import { Button, Chip, Dialog, IconButton, LoadingState, MediaArtwork, Notice } from "@trakkin/svelte";
+import { Button, Chip, Dialog, LoadingState, MediaArtwork, Notice } from "@trakkin/svelte";
 import { sentenceLabel } from "@trakkin/svelte/format";
 import { catalogHref } from "#/lib/api/catalog.ts";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { getActivity, type Activity, type ActivityDetail } from "#/lib/api/generated/client.ts";
+import DetailNavigation from "#/lib/components/DetailNavigation.svelte";
 import { activityIconStyle, activityKindLabel, activityStyle } from "#/lib/presentation/activity.ts";
 import { artworkImages } from "#/lib/presentation/artwork.ts";
 import { formatInstant } from "#/lib/presentation/format.ts";
@@ -42,18 +41,6 @@ function close() {
   onclose();
 }
 
-function move(offset: number) {
-  const next = position + offset;
-  if (next >= 0 && next < total) onselect(next);
-}
-
-function navigate(key: KeyboardEvent) {
-  if (!event || key.altKey || key.metaKey || key.ctrlKey || key.shiftKey || key.defaultPrevented) return;
-  if (key.key !== "ArrowLeft" && key.key !== "ArrowRight") return;
-  key.preventDefault();
-  move(key.key === "ArrowLeft" ? -1 : 1);
-}
-
 $effect(() => {
   const selected = id;
   void revision;
@@ -76,8 +63,6 @@ $effect(() => {
   return () => request.abort();
 });
 </script>
-
-<svelte:window onkeydown={navigate} />
 
 <Dialog.Root
   open={!!event}
@@ -104,38 +89,12 @@ $effect(() => {
         onclose={close}
       >
         {#snippet actions()}
-          {#if total > 1}
-            <div class="control-group border-r border-border-subtle pr-1.5 text-meta text-text-muted">
-              <IconButton
-                label="Previous activity"
-                title="Previous activity (&larr;)"
-                size="xs"
-                variant="ghost"
-                icon={ChevronLeft}
-                aria-disabled={position <= 0}
-                aria-keyshortcuts="ArrowLeft"
-                class="aria-disabled:cursor-default aria-disabled:opacity-45"
-                onclick={() => move(-1)}
-              />
-              <span
-                class="tabular-nums"
-                aria-live="polite"
-              >
-                {position + 1} / {total}
-              </span>
-              <IconButton
-                label="Next activity"
-                title="Next activity (&rarr;)"
-                size="xs"
-                variant="ghost"
-                icon={ChevronRight}
-                aria-disabled={position + 1 >= total}
-                aria-keyshortcuts="ArrowRight"
-                class="aria-disabled:cursor-default aria-disabled:opacity-45"
-                onclick={() => move(1)}
-              />
-            </div>
-          {/if}
+          <DetailNavigation
+            label="activity"
+            {position}
+            {total}
+            {onselect}
+          />
         {/snippet}
       </Dialog.Header>
       <Dialog.Description class="sr-only">{activityKindLabel(shown.kind)}: {shown.title}</Dialog.Description>

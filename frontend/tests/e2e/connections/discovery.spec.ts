@@ -413,3 +413,21 @@ for (const callbacks of [false, true]) {
     }
   });
 }
+
+test("find a connection by library name and open its saved catalog", async ({ page }) => {
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/connections")
+      return json(route, [{ ...connection, sources: [{ ...source, displayName: "Weekend films" }] }]);
+    if (path.endsWith("/inspection")) return json(route, configurationInspection("v1"));
+    return fallback(route);
+  });
+  await page.goto("/integrations/connections");
+  await page.getByLabel("Search connections").fill("weekend");
+  await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
+  await expect(page.getByRole("link", { name: "Open Weekend films in catalog" })).toHaveAttribute(
+    "href",
+    `/catalog?connection=${connectionId}&source=${sourceId}`,
+  );
+  await expectNoHorizontalOverflow(page);
+});

@@ -74,7 +74,7 @@ test("catalog page size fits complete rows and tracks the layout and viewport", 
   await expect.poll(() => requests.at(-1)!.limit).toBeGreaterThan(phone.count);
   const list = await checkPage();
   expect(list.columns).toBe(1);
-  await page.getByRole("switch", { name: "Flatten" }).click();
+  await page.getByRole("switch", { name: "Show all levels" }).click();
   await expect.poll(() => requests.at(-1)!.limit).toBeLessThan(list.count);
   await checkPage();
 });

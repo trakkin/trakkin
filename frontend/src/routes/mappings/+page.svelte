@@ -17,7 +17,7 @@ import {
   Pagination,
   UnavailableState,
 } from "@trakkin/svelte";
-import { onDestroy, onMount, untrack } from "svelte";
+import { onDestroy, onMount, tick, untrack } from "svelte";
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
 import {
   decideMapping,
@@ -35,6 +35,7 @@ import {
 } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import { mappingDraft, mappingDraftFrom, mappingFilters, mappingHref } from "#/lib/api/mappings.ts";
+import DetailNavigation from "#/lib/components/DetailNavigation.svelte";
 import MappingEditor from "#/lib/components/mappings/MappingEditor.svelte";
 import {
   closeMappingEditor,
@@ -181,9 +182,17 @@ function sourceName(id: string): string {
   return mappingSources.find((source) => source.id === id)?.displayName ?? id;
 }
 
-function closeDetails(): void {
-  list?.querySelector<HTMLElement>("[aria-pressed=true]")?.focus();
+async function selectMapping(index: number) {
+  selected = currentPage?.items[index];
+  await tick();
+  list?.querySelector<HTMLElement>("[aria-pressed=true]")?.scrollIntoView({ block: "nearest" });
+}
+
+async function closeDetails() {
+  const trigger = list?.querySelector<HTMLElement>("[aria-pressed=true]");
   selected = undefined;
+  await tick();
+  trigger?.focus();
 }
 
 function message(error: unknown): string {
@@ -441,7 +450,17 @@ async function removeMapping(): Promise<void> {
     onedit={() => openMappingEditor({ edit: claim.claimId })}
     ondecision={() => void changeDecision(claim)}
     onremove={(action) => confirmRemove(claim, action)}
-  />
+  >
+    {#snippet navigation()}
+      <DetailNavigation
+        label="mapping"
+        position={currentPage?.items.findIndex((item) => item.claimId === claim.claimId) ?? -1}
+        total={currentPage?.items.length ?? 0}
+        disabled={busy || queryLoading || removeOpen || editorOpen}
+        onselect={selectMapping}
+      />
+    {/snippet}
+  </MappingInspector>
 {/if}
 
 {#if editorDraft}

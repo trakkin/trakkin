@@ -1,10 +1,11 @@
 <script lang="ts">
+import Library from "@lucide/svelte/icons/library";
 import ListOrdered from "@lucide/svelte/icons/list-ordered";
 import ScanLine from "@lucide/svelte/icons/scan-line";
 import { Button, Checkbox, Notice } from "@trakkin/svelte";
 import { sentenceLabel } from "@trakkin/svelte/format";
 import { onDestroy } from "svelte";
-import { waitForScan, requireCompletedScan } from "#/lib/api/catalog.ts";
+import { catalogHref, waitForScan, requireCompletedScan } from "#/lib/api/catalog.ts";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import type { ConnectionSource } from "#/lib/api/connections.ts";
 import { startScan } from "#/lib/api/generated/client.ts";
@@ -13,12 +14,13 @@ import { sourceSummary } from "#/lib/presentation/connections.ts";
 
 type Props = {
   source: ConnectionSource;
+  connectionId: string;
   selected: boolean;
   disabled: boolean;
   onselect: (included: boolean) => void;
 };
 
-let { source, selected, disabled, onselect }: Props = $props();
+let { source, connectionId, selected, disabled, onselect }: Props = $props();
 let scanning = $state(false);
 let ordering = $state(false);
 let error = $state("");
@@ -41,7 +43,7 @@ async function scan() {
 }
 </script>
 
-<div class="page-gutter interactive-row grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 py-2.5">
+<div class="page-gutter interactive-row grid items-center gap-2 py-2.5 @2xl:grid-cols-[minmax(0,1fr)_auto]">
   <label class="flex min-w-0 cursor-pointer items-center gap-2.5">
     <Checkbox
       checked={selected}
@@ -56,25 +58,38 @@ async function scan() {
       </span>
     </span>
   </label>
-  <Button
-    icon={ListOrdered}
-    disabled={disabled || !source.included}
-    onclick={() => (ordering = true)}
-    size="sm"
-    variant="ghost"
-  >
-    Match order
-  </Button>
-  <Button
-    loading={scanning}
-    icon={ScanLine}
-    disabled={disabled || !source.included || source.availability !== "available"}
-    onclick={scan}
-    size="sm"
-    variant="ghost"
-  >
-    Scan
-  </Button>
+  <div class="control-group flex-wrap @max-2xl:pl-6">
+    {#if source.included && source.availability === "available"}
+      <Button
+        size="sm"
+        variant="ghost"
+        icon={Library}
+        href={catalogHref(connectionId, source.id)}
+        aria-label={`Open ${source.displayName} in catalog`}
+      >
+        Catalog
+      </Button>
+    {/if}
+    <Button
+      icon={ListOrdered}
+      disabled={disabled || !source.included}
+      onclick={() => (ordering = true)}
+      size="sm"
+      variant="ghost"
+    >
+      Match order
+    </Button>
+    <Button
+      loading={scanning}
+      icon={ScanLine}
+      disabled={disabled || !source.included || source.availability !== "available"}
+      onclick={scan}
+      size="sm"
+      variant="ghost"
+    >
+      Scan
+    </Button>
+  </div>
   {#if error}
     <Notice class="col-span-full">{error}</Notice>
   {/if}

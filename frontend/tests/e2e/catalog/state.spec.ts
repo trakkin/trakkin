@@ -57,7 +57,7 @@ test("state stays readable during a lock failure and a pending review keeps its 
   await panel.getByRole("tab", { name: "State & history" }).click();
   const edit = panel.getByRole("button", { name: "Edit Rating" });
   await expect(panel.getByRole("alert")).toContainText("Locks unavailable");
-  await expect(panel.getByText("7.5")).toBeVisible();
+  await expect(panel.getByRole("region", { name: "Current state" }).getByText("7.5", { exact: true })).toBeVisible();
   await expect(edit).toHaveCount(0);
   await panel.getByRole("button", { name: "Retry" }).click();
   await edit.click();
@@ -68,5 +68,5 @@ test("state stays readable during a lock failure and a pending review keeps its 
     "href",
     `/synchronization?run=${runId}`,
   );
-  await expect(panel.getByText("7.5")).toBeVisible();
+  await expect(panel.getByRole("region", { name: "Current state" }).getByText("7.5", { exact: true })).toBeVisible();
 });

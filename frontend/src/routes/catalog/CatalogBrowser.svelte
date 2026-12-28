@@ -13,6 +13,8 @@ import {
   Chip,
   EmptyState,
   FilterSwitch,
+  IconButton,
+  Inspector,
   LoadingState,
   NoResults,
   Notice,
@@ -25,10 +27,10 @@ import {
 import { onMount, untrack } from "svelte";
 import type { CatalogEntry } from "#/lib/api/catalog.ts";
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
-import { getCatalog } from "#/lib/api/generated/client.ts";
+import { getCatalog, type Item } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import type { SourceDirectory } from "#/lib/api/source-directory.ts";
-import { artworkImages } from "#/lib/presentation/artwork.ts";
+import DetailNavigation from "#/lib/components/DetailNavigation.svelte";
 import { CatalogPages, type CatalogWindow } from "#/routes/catalog/catalog-pages.ts";
 import { catalogScan } from "#/routes/catalog/catalog-scan.svelte.ts";
 import CatalogDetails from "#/routes/catalog/CatalogDetails.svelte";
@@ -269,6 +271,20 @@ $effect(() => {
   }
 });
 
+function updateItem(item: Item) {
+  if (!currentPage || item.key !== location.entry) return;
+  const update = (entry: CatalogEntry) => (entry.item.key === item.key ? { ...entry, item } : entry);
+  currentPage = { ...currentPage, entries: entries.map(update) };
+  if (inspected) inspected = update(inspected);
+}
+
+function selectEntry(index: number) {
+  const entry = entries[index];
+  if (!entry) return;
+  inspected = entry;
+  void navigate({ entry: entry.item.key }, true);
+}
+
 async function closeDetails() {
   await navigate({ entry: "" }, true);
   inspected = undefined;
@@ -365,7 +381,7 @@ function changeView(value: string) {
   <PageToolbar label="Catalog navigation">
     <div
       bind:this={toolbar}
-      class="flex min-h-8 min-w-0 items-center gap-2"
+      class="flex min-h-8 min-w-0 items-center gap-1 sm:gap-2"
     >
       {#if connection}
         <Trail
@@ -428,7 +444,7 @@ function changeView(value: string) {
           />
         {/key}
         <FilterSwitch
-          label="Flatten"
+          label="Show all levels"
           checked={descendants}
           onCheckedChange={(checked) => void navigate({ descendants: checked, entry: "" })}
         />
@@ -478,6 +494,8 @@ function changeView(value: string) {
             clearLabel="Clear search"
             onclear={clearSearch}
           />
+        {:else if !rows.length && scan.busy}
+          <LoadingState label={scan.active?.status === "queued" ? "Scan queued" : "Scanning library&hellip;"} />
         {:else if !rows.length}
           <EmptyState
             description="Scan this library to load entries."
@@ -486,7 +504,6 @@ function changeView(value: string) {
           >
             {#snippet actions()}<Button
                 size="sm"
-                loading={scan.busy}
                 onclick={scan.start}
                 icon={ScanLine}
               >
@@ -520,17 +537,37 @@ function changeView(value: string) {
     {/if}
   </section>
   {#if focusedEntry && source}
-    {#key `${sourceId}:${location.entry}`}
-      <CatalogDetails
-        entry={focusedEntry}
-        {sourceId}
-        sourceName={source.displayName}
-        images={artworkImages(focusedEntry.item.artwork, "landscape")}
-        onclose={closeDetails}
-        onbrowse={() => drillInto(focusedEntry)}
-        onscan={scan.start}
-        scanning={scan.busy}
-      />
-    {/key}
+    <Inspector
+      title={entryName(focusedEntry)}
+      onclose={closeDetails}
+      flush
+    >
+      {#snippet actions()}
+        <DetailNavigation
+          label="catalog item"
+          position={selectedIndex}
+          total={entries.length}
+          disabled={paging}
+          onselect={selectEntry}
+        />
+        <IconButton
+          label="Scan source"
+          title="Scan catalog and state"
+          loading={scan.busy}
+          icon={ScanLine}
+          onclick={scan.start}
+          size="sm"
+        />
+      {/snippet}
+      {#key `${sourceId}:${location.entry}`}
+        <CatalogDetails
+          entry={focusedEntry}
+          {sourceId}
+          sourceName={source.displayName}
+          onchanged={updateItem}
+          onbrowse={() => drillInto(focusedEntry)}
+        />
+      {/key}
+    </Inspector>
   {/if}
 {/if}

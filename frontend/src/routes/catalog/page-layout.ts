@@ -31,14 +31,15 @@ export function catalogLayout(
   const posterRatio = 3 / 2;
   const maxRows = Math.round(Math.sqrt((maxCatalogLimit * (height + gap)) / ((width + gap) * posterRatio)));
   const idealRows = (height + gap) / (targetWidth * posterRatio + caption + gap);
-  const rows = Math.max(1, Math.min(Math.round(idealRows), maxRows, maxCatalogLimit));
+  const minRows = height >= 2 * (8 * rem + caption) + gap ? 2 : 1;
+  const rows = Math.max(minRows, Math.min(Math.round(idealRows), maxRows, maxCatalogLimit));
   const rowHeight = Math.max(5 * rem + caption, Math.floor((height + gap) / rows - gap));
   const posterWidth = (rowHeight - caption) / posterRatio;
   const minWidth = (wide ? 7.5 : 6) * rem;
   const columns = Math.max(
     1,
     Math.min(
-      Math.round((width + gap) / (posterWidth + gap)),
+      Math.max(2, Math.round((width + gap) / (posterWidth + gap))),
       Math.floor((width + gap) / (minWidth + gap)),
       Math.floor(maxCatalogLimit / rows),
     ),

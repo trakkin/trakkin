@@ -11,7 +11,7 @@ import Undo2 from "@lucide/svelte/icons/undo-2";
 import { MappingOperator, relationLabel } from "@trakkin/mapping-editor";
 import { Button, CopyButton, Inspector, MediaArtwork, Panel, SectionHeading } from "@trakkin/svelte";
 import { joined } from "@trakkin/svelte/format";
-import { getAbortSignal } from "svelte";
+import { getAbortSignal, type Snippet } from "svelte";
 import { catalogHref, getCatalogItem } from "#/lib/api/catalog.ts";
 import type { MappingResult } from "#/lib/api/generated/client.ts";
 import CatalogMetadata from "#/lib/components/catalog/CatalogMetadata.svelte";
@@ -21,6 +21,7 @@ import MappingStatus from "#/routes/mappings/MappingStatus.svelte";
 
 type Props = {
   claim: MappingResult;
+  navigation: Snippet;
   sourceName: (id: string) => string;
   busy: boolean;
   onclose: () => void;
@@ -29,7 +30,7 @@ type Props = {
   onremove: (action: "delete" | "revert") => void;
 };
 
-let { claim, sourceName, busy, onclose, onedit, ondecision, onremove }: Props = $props();
+let { claim, navigation, sourceName, busy, onclose, onedit, ondecision, onremove }: Props = $props();
 
 const upstream = $derived(claim.sources.some((source) => source !== "local"));
 </script>
@@ -113,56 +114,59 @@ const upstream = $derived(claim.sources.some((source) => source !== "local"));
 
 <Inspector
   title="Mapping"
+  actions={navigation}
   {onclose}
   footer={$currentUser?.admin ? actions : undefined}
 >
-  <Panel class="overflow-hidden">
-    <div class="flex items-center gap-2 border-b border-border-subtle bg-white/2 px-3 py-2">
-      <MappingOperator
-        value={claim.form.operator}
-        inline
-      />
-      <strong class="grow text-label font-semibold">{relationLabel(claim.form.operator)}</strong>
-      <MappingStatus rejected={claim.rejected} />
-    </div>
-    <div class="divide-y divide-border-subtle">
-      {#each mappingSides(claim) as side}
-        <div>
-          {#each side as part (part.reference)}{@render entry(part)}{/each}
-        </div>
-      {/each}
-    </div>
-  </Panel>
-  <section class="space-y-1">
-    <SectionHeading
-      level={3}
-      icon={GitBranch}
-    >
-      Sources
-    </SectionHeading>
-    <ul class="divide-y divide-border-subtle text-label">
-      {#each claim.sources as id (id)}
-        <li class="flex items-center justify-between gap-3 py-2">
-          <span class="min-w-0 truncate">{sourceName(id)}</span>
-          {#if id === claim.selectedSource}<span class="shrink-0 text-meta text-success">In use</span>{/if}
-        </li>
-      {/each}
-    </ul>
-  </section>
-  <section class="space-y-2">
-    <div class="control-group">
+  {#key claim.claimId}
+    <Panel class="overflow-hidden">
+      <div class="flex items-center gap-2 border-b border-border-subtle bg-white/2 px-3 py-2">
+        <MappingOperator
+          value={claim.form.operator}
+          inline
+        />
+        <strong class="grow text-label font-semibold">{relationLabel(claim.form.operator)}</strong>
+        <MappingStatus rejected={claim.rejected} />
+      </div>
+      <div class="divide-y divide-border-subtle">
+        {#each mappingSides(claim) as side}
+          <div>
+            {#each side as part (part.reference)}{@render entry(part)}{/each}
+          </div>
+        {/each}
+      </div>
+    </Panel>
+    <section class="space-y-1">
       <SectionHeading
-        class="grow"
         level={3}
-        icon={FileCode}
+        icon={GitBranch}
       >
-        Mapping record
+        Sources
       </SectionHeading>
-      <CopyButton
-        value={claim.canonicalRecord}
-        label="Copy record"
-      />
-    </div>
-    <pre class="code-block text-meta">{claim.canonicalRecord.trim()}</pre>
-  </section>
+      <ul class="divide-y divide-border-subtle text-label">
+        {#each claim.sources as id (id)}
+          <li class="flex items-center justify-between gap-3 py-2">
+            <span class="min-w-0 truncate">{sourceName(id)}</span>
+            {#if id === claim.selectedSource}<span class="shrink-0 text-meta text-success">In use</span>{/if}
+          </li>
+        {/each}
+      </ul>
+    </section>
+    <section class="space-y-2">
+      <div class="control-group">
+        <SectionHeading
+          class="grow"
+          level={3}
+          icon={FileCode}
+        >
+          Mapping record
+        </SectionHeading>
+        <CopyButton
+          value={claim.canonicalRecord}
+          label="Copy record"
+        />
+      </div>
+      <pre class="code-block text-meta">{claim.canonicalRecord.trim()}</pre>
+    </section>
+  {/key}
 </Inspector>

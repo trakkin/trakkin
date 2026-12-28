@@ -133,12 +133,12 @@ async function confirm() {
 </script>
 
 <section
-  class="border-t border-border-subtle"
+  class="@container border-t border-border-subtle"
   aria-label="Connection sources"
 >
   <header class="page-gutter flex flex-wrap items-center justify-between gap-2 py-3">
     <div>
-      <h3 class="text-label font-medium text-text-primary">Sources</h3>
+      <h3 class="text-label font-medium text-text-primary">Libraries</h3>
       <p class="mt-0.5 text-meta text-text-muted">{selectedIds.size} selected / {sources.length} discovered</p>
     </div>
     <div class="flex items-center gap-2">
@@ -195,6 +195,7 @@ async function confirm() {
       {#each sources as source (source.id)}
         <ConnectionSourceRow
           {source}
+          {connectionId}
           selected={selectedIds.has(source.id)}
           disabled={locked}
           onselect={(included) => select([source], included)}

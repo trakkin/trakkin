@@ -109,8 +109,9 @@ function close() {
   variant="secondary"
   icon={History}
   onclick={() => (open = true)}
+  aria-label={itemKey ? "Version history" : "Recovery"}
 >
-  {itemKey ? "Version history" : "Recovery"}
+  <span class={itemKey ? undefined : "hidden sm:inline"}>{itemKey ? "Version history" : "Recovery"}</span>
 </Button>
 <Dialog.Root
   {open}

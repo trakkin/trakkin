@@ -29,6 +29,15 @@ test("list capacity accounts for the header, borders and stacked ancestor labels
   assert.equal(catalogLayout(350, 522, 16, "list", true).limit, 7);
 });
 
+test("short phone grids use the available width and keep room for progress and ancestry", () => {
+  for (const flattened of [true, false]) {
+    const grid = catalogLayout(314, 308, 16, "grid", flattened);
+    assert.ok(grid.columns >= 2);
+    assert.ok(grid.limit >= 4);
+    assert.ok(grid.rowHeight >= 128 + (flattened ? 20 : 0));
+  }
+});
+
 test("a short viewport always requests at least one item", () => {
   for (const view of ["grid", "list"] as const) {
     assert.equal(catalogLayout(10, 8, 16, view, false).limit, 1);

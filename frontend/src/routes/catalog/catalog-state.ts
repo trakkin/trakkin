@@ -1,3 +1,4 @@
+import { joined, sentenceLabel } from "@trakkin/svelte/format";
 import {
   Status,
   type Field,
@@ -20,6 +21,38 @@ export type StateRow = {
   counter?: ProgressCounter;
   lock?: Lock;
 };
+
+export function trackingSummary(item: Item) {
+  const fields = item.state?.fields ?? [];
+  const status = fields.find(({ field }) => field.kind === "status")?.value;
+  const completed = fields.find(({ field }) => field.kind === "completed")?.value;
+  const rating = fields.find(({ field }) => field.kind === "rating")?.value;
+  const state =
+    status?.kind === "status"
+      ? status.value
+      : completed?.kind === "flag" && completed.value
+        ? Status.completed
+        : undefined;
+  const label = state ? sentenceLabel(state) : "";
+  const progress = fields.flatMap(({ field, value }) => {
+    if (field.kind !== "progress" || value?.kind !== "count") return [];
+    const counter = item.addresses.find((address) => address.kind === "counter" && address.field === field.axis);
+    const scale = counter?.kind === "counter" ? counter.ticksPerUnit : 1;
+    const axis = counter?.kind === "counter" ? counter.axis : field.axis;
+    const total = item.extents.find((extent) => extent.axis === field.axis && extent.complete)?.count;
+    const current = formatProgress(value.value, scale);
+    const text = total ? `${current} of ${formatProgress(total, scale)}` : current;
+    return [{ text: `${sentenceLabel(axis)} ${text}`, ratio: total ? Math.min(1, value.value / total) : undefined }];
+  });
+  const score = rating?.kind === "rating" ? rating.value : "";
+  return {
+    label,
+    completed: state === Status.completed,
+    score,
+    progress,
+    description: joined(label, ...progress.map(({ text }) => text), score && `Rating ${score}`),
+  };
+}
 
 export function stateRows(item: Item, profile: Profile | undefined, locks: Lock[]) {
   const rows = new Map<string, StateRow>();

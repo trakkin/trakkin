@@ -286,19 +286,19 @@ test("browses sparse hierarchy, inspects an item, and refreshes through scans", 
 
 test("the catalog follows a scan started elsewhere and its scheduled retry", async ({ page }) => {
   await page.clock.install();
-  let complete = false;
+  let status: "failed" | "running" | "complete" = "failed";
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/v1/connections") return json(route, [{ ...connection, sources: [source] }]);
     if (path.endsWith("/scans/latest"))
       return json(
         route,
-        complete
-          ? { ...refreshScan(), id: "retry" }
-          : { ...refreshScan("failed"), error: "Server offline", retryAt: Date.now() + 10_000 },
+        status === "failed"
+          ? { ...refreshScan("failed"), error: "Server offline", retryAt: Date.now() + 10_000 }
+          : { ...refreshScan(status), id: "retry" },
       );
     if (path === `/api/v1/sources/${sourceId}/items`)
-      return json(route, catalogPage(complete ? [catalogEntry("New arrival", "new")] : []));
+      return json(route, catalogPage(status === "complete" ? [catalogEntry("New arrival", "new")] : []));
     return fallback(route);
   });
   await page.goto(`/catalog?connection=${connectionId}&source=${sourceId}`);
@@ -306,8 +306,89 @@ test("the catalog follows a scan started elsewhere and its scheduled retry", asy
   await expect(page.getByText("Server offline")).toBeVisible();
   await expect(page.getByText(/Trakkin will scan again/)).toBeVisible();
   await page.keyboard.press("Escape");
-  complete = true;
+  status = "running";
+  await page.clock.fastForward(16_000);
+  await expect(page.getByText(/Scanning library/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Scan library" })).toBeHidden();
+  status = "complete";
   await page.clock.fastForward(16_000);
   await expect(page.getByRole("button", { name: "Inspect New arrival" })).toBeVisible();
-  await expect(page.getByText("Scanned", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Scan details" }).click();
+  await expect(page.getByText("1 item scanned.")).toBeVisible();
+});
+
+test("step through items without leaving the catalog or taking arrow keys from tabs", async ({ page }) => {
+  const entries = [catalogEntry("Sunrise", "first"), catalogEntry("Sunset", "second")];
+  const items = `/api/v1/sources/${sourceId}/items`;
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/connections") return json(route, [{ ...connection, sources: [source] }]);
+    if (path === items) return json(route, catalogPage(entries));
+    if (path.endsWith("/events")) return json(route, { events: [], nextCursor: null });
+    const entry = entries.find(({ item }) => path === `${items}/${utf8Hex(item.key)}`);
+    if (entry) return json(route, entry.item);
+    return fallback(route);
+  });
+  await page.goto(`/catalog?connection=${connectionId}&source=${sourceId}`);
+  await page.getByRole("button", { name: "Inspect Sunrise" }).click();
+  const first = inspector(page, "Sunrise");
+  await first.getByRole("tab", { name: "Overview" }).press("ArrowRight");
+  await expect(first.getByRole("tab", { name: "State & history" })).toBeFocused();
+  await first.getByRole("button", { name: "Next catalog item" }).click();
+  const second = inspector(page, "Sunset");
+  await expect(second.getByRole("button", { name: "Next catalog item" })).toHaveAttribute("aria-disabled", "true");
+  await expect(page).toHaveURL(/entry=second/);
+  await page.keyboard.press("ArrowLeft");
+  await expect(first).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await second.getByRole("button", { name: "Close details" }).click();
+  await expect(page.getByRole("button", { name: "Inspect Sunset" })).toBeFocused();
+});
+
+test("switching libraries clears the previous search and shows progress in both views", async ({ page }) => {
+  const completed = catalogEntry("Seasons", "seasons", true);
+  completed.item.state = {
+    tracked: true,
+    fields: [
+      { field: { kind: "completed" }, value: { kind: "flag", value: true } },
+      { field: { kind: "rating" }, value: { kind: "rating", value: "8.5" } },
+    ],
+  };
+  const entry = catalogEntry("Northstar", "north");
+  entry.item.extents = [{ axis: "episode", count: 12, complete: true }];
+  entry.item.state = {
+    tracked: true,
+    fields: [
+      { field: { kind: "progress", axis: "episode" }, value: { kind: "count", value: 4 } },
+      { field: { kind: "rating" }, value: { kind: "rating", value: "8.5" } },
+    ],
+  };
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/connections")
+      return json(route, [
+        { ...connection, sources: [source] },
+        {
+          ...connection,
+          id: "second",
+          displayName: "Home",
+          sources: [{ ...source, id: "shows", displayName: "Series" }],
+        },
+      ]);
+    if (path === `/api/v1/sources/${sourceId}/items`) return json(route, catalogPage([]));
+    if (path === "/api/v1/sources/shows/items") return json(route, catalogPage([entry, completed]));
+    return fallback(route);
+  });
+  await page.goto(`/catalog?connection=${connectionId}&source=${sourceId}&q=absent&scope=descendants`);
+  await page.getByRole("button", { name: "Switch library" }).click();
+  await page.getByRole("menuitem", { name: /Series.*Home/ }).click();
+  await expect(page).toHaveURL(/\/catalog\?connection=second&source=shows$/);
+  const item = page.getByRole("button", { name: "Inspect Northstar" });
+  await expect(item).toContainText("Episode 4 of 12");
+  const rating = page.getByRole("button", { name: "Inspect Seasons" }).getByText("8.5");
+  await expect(rating).toBeVisible();
+  expect(await rating.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await page.getByRole("tab", { name: "List view" }).click();
+  await expect(item).toContainText("Episode 4 of 12");
+  await expect(item).toHaveAccessibleDescription(/Rating 8.5/);
 });

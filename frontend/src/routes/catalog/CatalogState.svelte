@@ -142,20 +142,23 @@ async function release(row: StateRow) {
         </Button>{/snippet}
     </Notice>
   {/if}
+  {#if error}
+    <Notice
+      tone="warning"
+      class="mb-3"
+    >
+      {error}
+    </Notice>
+  {/if}
   {#if submitted}
-    <a
-      class="text-meta text-accent"
+    <Button
+      size="sm"
+      class="mb-3"
       href={resolve(`synchronization?run=${encodeURIComponent(submitted)}`)}
     >
       View submitted run
-    </a>
+    </Button>
   {/if}
-  {#if error}<p
-      role="alert"
-      class="mb-3 text-meta text-warning"
-    >
-      {error}
-    </p>{/if}
   <div class="space-y-2">
     {#each rows as row (row.id)}
       {const label = $derived(row.capability?.list?.label ?? fieldLabel(row.field))}

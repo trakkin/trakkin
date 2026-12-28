@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Lock, Profile } from "#/lib/api/generated/client.ts";
 import { valueLabel } from "#/lib/presentation/synchronization.ts";
-import { editText, editValue, stateRows, type StateRow } from "#/routes/catalog/catalog-state.ts";
+import { editText, editValue, stateRows, trackingSummary, type StateRow } from "#/routes/catalog/catalog-state.ts";
 import { catalogEntry } from "#tests/support/catalog.ts";
 
 test("state rows join observed values, capabilities and locks by field and axis", () => {
@@ -106,4 +106,32 @@ test("add-only lists cannot be cleared or removed", () => {
   assert.deepEqual(editValue(row, "true"), { kind: "flag", value: true });
   assert.throws(() => editValue(row, "false"), /available membership/);
   assert.throws(() => editValue(row, ""), /Enter a value/);
+});
+
+test("the catalog summary shows scaled counters, known totals and ratings without exposing notes", () => {
+  const { item } = catalogEntry("Northstar", "library/one");
+  item.addresses.push({ kind: "counter", field: "position", axis: "episode", ticksPerUnit: 2, reference: "local://1" });
+  item.extents = [
+    { axis: "position", complete: true, count: 12 },
+    { axis: "chapter", complete: false, count: 40 },
+  ];
+  item.state = {
+    tracked: true,
+    fields: [
+      { field: { kind: "progress", axis: "position" }, value: { kind: "count", value: 3 } },
+      { field: { kind: "progress", axis: "chapter" }, value: { kind: "count", value: 14 } },
+      { field: { kind: "rating" }, value: { kind: "rating", value: "8.5" } },
+      { field: { kind: "note" }, value: { kind: "text", value: "Private" } },
+    ],
+  };
+  const summary = trackingSummary(item);
+  assert.equal(summary.description, "Episode 1.5 of 6 \u00b7 Chapter 14 \u00b7 Rating 8.5");
+  assert.deepEqual(
+    summary.progress.map(({ ratio }) => ratio),
+    [0.25, undefined],
+  );
+  item.state.fields = [{ field: { kind: "completed" }, value: { kind: "flag", value: true } }];
+  assert.equal(trackingSummary(item).label, "Completed");
+  item.state = null;
+  assert.equal(trackingSummary(item).description, "");
 });

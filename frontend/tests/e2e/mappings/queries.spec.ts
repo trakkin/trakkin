@@ -459,3 +459,22 @@ test("a catalog-filter cursor conflict restarts its query even when the corpus r
   await expect(page.getByRole("list", { name: "Mapping claims" })).toContainText("movie/604");
   await expect(page.getByRole("button", { name: "Next page", exact: true })).toBeDisabled();
 });
+
+test("mapping navigation follows the inspected record and restores focus there", async ({ page }) => {
+  const items = [claim("original", original), claim("corrected", corrected)];
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/mappings/state") return json(route, state(items));
+    if (path === "/api/v1/mappings") return json(route, mappingPage(items));
+    return fallback(route);
+  });
+  await page.goto("/mappings");
+  const panel = await inspectMapping(page, "movie/603");
+  await panel.getByRole("button", { name: "Next mapping" }).click();
+  await expect(panel).toContainText(corrected);
+  await page.keyboard.press("ArrowLeft");
+  await expect(panel).toContainText(original);
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: /movie\/604/ })).toBeFocused();
+});
