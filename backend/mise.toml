@@ -30,6 +30,10 @@ watchexec --restart --stop-signal SIGTERM \
   '
 '''
 
+[tasks.dev.env]
+TRAKKIN_APP_INITIAL_ADMIN_PASSWORD = "{{ env.TRAKKIN_APP_INITIAL_ADMIN_PASSWORD | default(value='trakkin-dev') }}"
+TRAKKIN_APP_SESSION_LIFETIME = "{{ env.TRAKKIN_APP_SESSION_LIFETIME | default(value='never') }}"
+
 [tasks."export:api"]
 description = "Export the OpenAPI document and synchronization policy"
 run = "cargo run --locked --quiet --all-features --example export_openapi -- ../target/openapi/trakkin.openapi.json"

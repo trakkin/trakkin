@@ -15,7 +15,10 @@ function developmentBase(): "" | `/${string}` {
 
 export default defineConfig(({ command, mode }) => {
   const base = command === "build" && mode !== "preview" ? "/__TRAKKIN_BASE__" : developmentBase();
-  const proxy = target ? Object.fromEntries(routes.map((path) => [base + path, target])) : undefined;
+  // The backend compares the Origin header with the host, so the proxy has to keep the browser's host.
+  const proxy = target
+    ? Object.fromEntries(routes.map((path) => [base + path, { target, changeOrigin: false }]))
+    : undefined;
 
   return {
     plugins: [
