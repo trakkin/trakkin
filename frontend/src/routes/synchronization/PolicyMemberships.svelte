@@ -2,7 +2,7 @@
 import ArrowRight from "@lucide/svelte/icons/arrow-right";
 import ListPlus from "@lucide/svelte/icons/list-plus";
 import X from "@lucide/svelte/icons/x";
-import { Button, Checkbox, IconButton, Panel, Select } from "@trakkin/svelte";
+import { Button, Checkbox, IconButton, Notice, Panel, Select } from "@trakkin/svelte";
 import type { MembershipRoute } from "#/lib/api/generated/client.ts";
 import type { SourceDirectory } from "#/lib/api/source-directory.ts";
 import { listOptions, type ProfileResults } from "#/lib/presentation/policy.ts";
@@ -12,11 +12,12 @@ type Props = {
   profiles: ProfileResults;
   sources: string[];
   destinations: string[];
+  review: boolean;
   routes: MembershipRoute[];
   onroutes: (routes: MembershipRoute[]) => void;
 };
 
-let { directory, profiles, sources, destinations, routes, onroutes }: Props = $props();
+let { directory, profiles, sources, destinations, review, routes, onroutes }: Props = $props();
 
 const names = $derived(
   new Map(
@@ -76,27 +77,32 @@ function connect() {
           />
         </div>
         {#if !source || !target}
-          <p class="text-meta text-warning">Check that both lists are still available.</p>
+          {#if typeof profiles[route.source] === "object" && typeof profiles[route.destination] === "object"}
+            <Notice tone="warning">Check that both lists are still available.</Notice>
+          {/if}
         {:else if target.removable || route.mirror}
-          <label class="flex items-start gap-2 text-meta text-text-secondary">
+          <label class="flex items-start gap-2 text-label text-text-secondary">
             <Checkbox
               checked={route.mirror ?? false}
               onCheckedChange={(mirror) => onroutes(routes.map((r, i) => (i === index ? { ...r, mirror } : r)))}
             />
-            {#if target.removable}
-              Mirror this list. Review removals when the source confirms an item is off the list.
-            {:else}
-              <span class="text-warning">
-                Turn off mirroring. This list no longer supports removals for every item type.
-              </span>
-            {/if}
+            Mirror this list
           </label>
+          {#if target.removable}
+            <p class="text-meta text-text-muted">Review removals when the source confirms an item is off the list.</p>
+          {:else}
+            <Notice tone="warning">
+              Turn off mirroring. This list no longer supports removals for every item type.
+            </Notice>
+          {/if}
         {:else}
           <p class="text-meta text-text-muted">Additions only</p>
         {/if}
-        {#if target?.autoConsumed}<p class="text-meta text-warning">
+        {#if target?.autoConsumed && !review}
+          <Notice tone="warning">
             This list automatically removes items. Enable review to avoid adding them back unintentionally.
-          </p>{/if}
+          </Notice>
+        {/if}
       </div>
     {/each}
     {#if inputs.length && available.length}

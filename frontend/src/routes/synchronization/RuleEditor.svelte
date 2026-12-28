@@ -1,8 +1,10 @@
 <script lang="ts">
+import { beforeNavigate, goto } from "$app/navigation";
 import CalendarClock from "@lucide/svelte/icons/calendar-clock";
 import Layers from "@lucide/svelte/icons/layers";
+import Save from "@lucide/svelte/icons/save";
 import Workflow from "@lucide/svelte/icons/workflow";
-import { Button, Checkbox, Notice, SectionHeading, TextInput } from "@trakkin/svelte";
+import { AlertDialog, Button, Notice, SectionHeading, TextInput } from "@trakkin/svelte";
 import { tick, untrack } from "svelte";
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
 import { profile, type PolicyDraft, type Resolver, type Selected, type Selection } from "#/lib/api/generated/client.ts";
@@ -74,6 +76,7 @@ let profiles = $state<ProfileResults>({});
 let revision = $state(0);
 let error = $state("");
 let busy = $state(false);
+let discard = $state<() => void>();
 let attempted = $state(false);
 let rejectedCron = $state<{ expression: string; message: string }>();
 let form = $state<HTMLFormElement>();
@@ -136,6 +139,9 @@ const scheduleProblem = $derived.by(() => {
   return rejectedCron?.expression === expression ? rejectedCron.message : cronFieldCountError(expression);
 });
 
+const baseline = untrack(snapshot);
+const dirty = $derived(snapshot() !== baseline);
+
 $effect(() => {
   const ids = selectedIds;
   void revision;
@@ -152,6 +158,36 @@ $effect(() => {
       });
   }
   return () => request.abort();
+});
+
+function snapshot() {
+  const sources = sourceOrder.filter((id) => draft.request.sources.includes(id));
+  return JSON.stringify({ ...draft, request: { ...draft.request, sources, memberships, rules, selections: chosen } });
+}
+
+export function cancel() {
+  if (busy) return;
+  if (dirty) discard = oncancel;
+  else oncancel();
+}
+
+beforeNavigate((navigation) => {
+  if (navigation.willUnload) {
+    if (dirty || busy) navigation.cancel();
+    return;
+  }
+  if (busy) return navigation.cancel();
+  if (!dirty) {
+    if (navigation.to?.url.pathname === navigation.from?.url.pathname) oncancel();
+    return;
+  }
+  navigation.cancel();
+  discard = async () => {
+    oncancel();
+    await tick();
+    if (navigation.type === "popstate") history.go(navigation.delta);
+    else if (navigation.to) await goto(navigation.to.url);
+  };
 });
 
 function retry() {
@@ -227,7 +263,7 @@ async function save() {
 </script>
 
 <form
-  class="space-y-5"
+  class="flex h-full min-h-0 flex-col"
   bind:this={form}
   novalidate
   onsubmit={(event) => {
@@ -235,174 +271,201 @@ async function save() {
     void save();
   }}
 >
-  <div class="flex flex-wrap items-end gap-3">
-    <div class="w-full space-y-1.5 sm:max-w-md">
-      <label
-        for={`${id}-name`}
-        class="block text-label font-medium"
-      >
-        Policy name
-      </label>
-      <TextInput
-        id={`${id}-name`}
-        bind:value={draft.name}
-        maxlength={160}
-        required
-        aria-invalid={nameMissing}
-        aria-describedby={nameMissing ? `${id}-name-required` : undefined}
-      />
-      {#if nameMissing}<p
-          class="text-meta text-danger"
-          id={`${id}-name-required`}
+  <div class="page-gutter min-h-0 flex-1 space-y-5 overflow-y-auto py-4 sm:py-5">
+    <div class="flex flex-wrap items-end gap-3">
+      <div class="w-full space-y-1.5 sm:max-w-md">
+        <label
+          for={`${id}-name`}
+          class="block text-label font-medium"
         >
-          Enter a policy name.
-        </p>{/if}
+          Policy name
+        </label>
+        <TextInput
+          id={`${id}-name`}
+          bind:value={draft.name}
+          maxlength={160}
+          required
+          aria-invalid={nameMissing}
+          aria-describedby={nameMissing ? `${id}-name-required` : undefined}
+        />
+        {#if nameMissing}<p
+            class="text-meta text-danger"
+            id={`${id}-name-required`}
+          >
+            Enter a policy name.
+          </p>{/if}
+      </div>
     </div>
-  </div>
-  <section
-    aria-labelledby={`${id}-schedule-heading`}
-    class="min-w-0 space-y-2.5"
-  >
-    <SectionHeading
-      id={`${id}-schedule-heading`}
-      icon={CalendarClock}
+    <section
+      aria-labelledby={`${id}-schedule-heading`}
+      class="min-w-0 space-y-2.5"
     >
-      When to run
-    </SectionHeading>
-    <PolicySchedule
-      bind:schedule={draft.schedule}
-      bind:enabled={draft.enabled}
-      bind:review={draft.review}
-      problem={scheduleProblem}
-    />
-  </section>
-  <section
-    aria-labelledby={`${id}-route-heading`}
-    class="min-w-0 space-y-2.5"
-  >
-    <SectionHeading
-      id={`${id}-route-heading`}
-      icon={Workflow}
-    >
-      Route
-    </SectionHeading>
-    <PolicyRoute
-      {directory}
-      {sourceOrder}
-      {destinationOrder}
-      sources={draft.request.sources}
-      destinations={draft.request.destinations}
-      bind:createEntries={rules.createEntries}
-      {canCreate}
-      {sourceMissing}
-      {destinationMissing}
-      ontoggle={toggle}
-      onreorder={(order) => (reorderedSources = order)}
-    />
-    <label class="flex items-center gap-2 text-label">
-      <Checkbox
-        checked={rules.reviewRemovals}
-        onCheckedChange={(v) => (rules.reviewRemovals = v)}
-      />
-      Review confirmed removals
-    </label>
-    <p class="text-meta text-text-muted">
-      Off by default. With one source, a verified removal can be proposed for a matching library entry. Each removal
-      requires confirmation. Provider activity and history may be permanent.
-    </p>
-  </section>
-  <section
-    aria-labelledby={`${id}-data-heading`}
-    data-invalid={dataMissing}
-    aria-describedby={dataMissing ? `${id}-data-required` : undefined}
-    tabindex="-1"
-    class="min-w-0 space-y-2.5 rounded-control outline-offset-4 data-[invalid=true]:outline data-[invalid=true]:outline-danger/60"
-  >
-    <SectionHeading
-      id={`${id}-data-heading`}
-      icon={Layers}
-    >
-      Data
-    </SectionHeading>
-    {#if dataMissing}<p
-        class="text-meta text-danger"
-        id={`${id}-data-required`}
+      <SectionHeading
+        id={`${id}-schedule-heading`}
+        icon={CalendarClock}
       >
-        Select at least one available data type.
-      </p>{/if}
-    {#if routeReady}
-      {#each warnings as warning (warning.id)}
-        <div class="space-y-1 border-l-2 border-warning/40 pl-3 text-meta wrap-anywhere">
-          <p class="text-warning">
-            {warning.name} may also change: {warning.fields.join(", ")}. A lock on any of these fields can block the
-            change.
-          </p>
-          {#each warning.descriptions as description}
-            <p class="text-text-secondary">{warning.name} {description}</p>
-          {/each}
-        </div>
-      {/each}
-      <PolicyMemberships
+        When to run
+      </SectionHeading>
+      <PolicySchedule
+        bind:schedule={draft.schedule}
+        bind:enabled={draft.enabled}
+        bind:review={draft.review}
+        problem={scheduleProblem}
+      />
+    </section>
+    <section
+      aria-labelledby={`${id}-route-heading`}
+      class="min-w-0 space-y-2.5"
+    >
+      <SectionHeading
+        id={`${id}-route-heading`}
+        icon={Workflow}
+      >
+        Route
+      </SectionHeading>
+      <PolicyRoute
         {directory}
-        {profiles}
+        {sourceOrder}
+        {destinationOrder}
         sources={draft.request.sources}
         destinations={draft.request.destinations}
-        routes={memberships}
-        onroutes={(routes) => (draft.request.memberships = routes)}
+        bind:reviewRemovals={rules.reviewRemovals}
+        bind:createEntries={rules.createEntries}
+        {canCreate}
+        {sourceMissing}
+        {destinationMissing}
+        ontoggle={toggle}
+        onreorder={(order) => (reorderedSources = order)}
       />
-      <PolicyData
-        {chosen}
-        {support}
-        {countable}
-        {safeguards}
-        bind:rules
-        counting={draft.request.progressCounting ?? policy.progressCounting}
-        onselection={select}
-        onresolver={resolve}
-        oncounting={(mode) => (draft.request.progressCounting = mode)}
-      />
-    {:else}
-      <p class="text-label text-text-muted">Choose a source and a destination to see available data.</p>
-    {/if}
-  </section>
-  {#if unavailable}
-    <Notice tone="warning">
-      Trakkin couldn't check what some libraries support. Your selections haven't changed.
-      {#snippet actions()}<Button
-          size="sm"
-          variant="ghost"
-          onclick={retry}
+    </section>
+    <section
+      aria-labelledby={`${id}-data-heading`}
+      data-invalid={dataMissing}
+      aria-describedby={dataMissing ? `${id}-data-required` : undefined}
+      tabindex="-1"
+      class="min-w-0 space-y-2.5 rounded-control outline-offset-4 data-[invalid=true]:outline data-[invalid=true]:outline-danger/60"
+    >
+      <SectionHeading
+        id={`${id}-data-heading`}
+        icon={Layers}
+      >
+        Data
+      </SectionHeading>
+      {#if dataMissing}<p
+          class="text-meta text-danger"
+          id={`${id}-data-required`}
         >
-          Retry
-        </Button>{/snippet}
-    </Notice>
-  {/if}
-  {#if error}<Notice>{error}</Notice>{/if}
-  <footer class="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle py-3">
+          Select at least one available data type.
+        </p>{/if}
+      {#if routeReady}
+        <PolicyMemberships
+          {directory}
+          {profiles}
+          sources={draft.request.sources}
+          destinations={draft.request.destinations}
+          review={draft.review}
+          routes={memberships}
+          onroutes={(routes) => (draft.request.memberships = routes)}
+        />
+        <PolicyData
+          {chosen}
+          {support}
+          {countable}
+          {safeguards}
+          bind:rules
+          counting={draft.request.progressCounting ?? policy.progressCounting}
+          onselection={select}
+          onresolver={resolve}
+          oncounting={(mode) => (draft.request.progressCounting = mode)}
+        />
+        {#if warnings.length}
+          <Notice
+            tone="warning"
+            class="items-start [&>svg]:mt-0.5"
+          >
+            <p class="font-medium">Other data that may change</p>
+            <ul class="mt-1.5 space-y-2 text-meta text-text-secondary">
+              {#each warnings as warning (warning.id)}
+                <li class="space-y-0.5">
+                  <p>
+                    <strong class="font-medium text-text-primary">{warning.name}</strong> &middot; {warning.fields.join(
+                      ", ",
+                    )}
+                  </p>
+                  {#each warning.descriptions as description}
+                    <p>{warning.name} {description}</p>
+                  {/each}
+                </li>
+              {/each}
+            </ul>
+            <p class="mt-1.5 text-meta text-text-secondary">A lock on any of these fields can block the change.</p>
+          </Notice>
+        {/if}
+      {:else}
+        <p class="text-label text-text-muted">Choose a source and a destination to see available data.</p>
+      {/if}
+    </section>
+    {#if unavailable}
+      <Notice tone="warning">
+        Trakkin couldn't check what some libraries support. Your selections haven't changed.
+        {#snippet actions()}<Button
+            size="sm"
+            variant="ghost"
+            onclick={retry}
+          >
+            Retry
+          </Button>{/snippet}
+      </Notice>
+    {/if}
+  </div>
+  {#if error}<Notice banner>{error}</Notice>{/if}
+  <footer
+    class="page-gutter flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border-subtle bg-surface-panel py-3"
+  >
+    <span
+      role="status"
+      class="min-w-0 flex-1 text-meta text-text-muted"
+    >
+      {#if checking}Checking libraries&hellip;
+      {:else if dirty}Unsaved changes
+      {:else if !draft.enabled}On demand
+      {:else if draft.review}Review required
+      {:else}Automatic writes{/if}
+    </span>
     <Button
       type="button"
       size="sm"
       variant="ghost"
       disabled={busy}
-      onclick={oncancel}
+      onclick={cancel}
     >
       Cancel
     </Button>
-    <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-      {#if attempted && routeReady && checking}<span
-          role="status"
-          class="text-meta text-text-muted"
-        >
-          Checking libraries&hellip;
-        </span>{/if}
-      <Button
-        type="submit"
-        size="sm"
-        variant="primary"
-        disabled={busy}
-      >
-        {busy ? "Saving\u2026" : "Save policy"}
-      </Button>
-    </div>
+    <Button
+      type="submit"
+      size="sm"
+      variant="primary"
+      loading={busy}
+      icon={Save}
+      disabled={checking}
+    >
+      Save policy
+    </Button>
   </footer>
 </form>
+
+<AlertDialog.Root
+  open={!!discard}
+  onOpenChange={(open) => {
+    if (!open) discard = undefined;
+  }}
+>
+  <AlertDialog.Confirm
+    title="Discard policy changes?"
+    confirmLabel="Discard changes"
+    busy={false}
+    onconfirm={() => discard?.()}
+  >
+    Your edits to this policy haven't been saved.
+  </AlertDialog.Confirm>
+</AlertDialog.Root>

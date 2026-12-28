@@ -1,5 +1,5 @@
 <script lang="ts">
-import { Checkbox, Panel, TextInput } from "@trakkin/svelte";
+import { Button, Checkbox, Panel, TextInput } from "@trakkin/svelte";
 import type { Schedule } from "#/lib/api/generated/client.ts";
 import {
   cronFields,
@@ -19,6 +19,12 @@ type Props = {
 
 let { schedule = $bindable(), enabled = $bindable(), review = $bindable(), problem = "" }: Props = $props();
 
+const presets = [
+  { label: "Off", expression: "" },
+  { label: "Hourly", expression: "0 * * * *" },
+  { label: "Every 6 hours", expression: "0 */6 * * *" },
+  { label: "Daily", expression: "0 0 * * *" },
+];
 const id = $props.id();
 const expression = $derived(schedule.kind === "cron" ? schedule.expression : "");
 const parts = $derived(cronParts(expression));
@@ -47,7 +53,7 @@ function updateField(index: number, value: string) {
 
 <div class="flex flex-wrap gap-3">
   <Panel
-    class="min-w-0 flex-[1_1_20rem] divide-y divide-border-subtle pb-3"
+    class="min-w-0 flex-[1_1_20rem] divide-y divide-border-subtle"
     role="group"
     aria-label="Run options"
   >
@@ -60,17 +66,20 @@ function updateField(index: number, value: string) {
       <span>
         <span class="block text-label font-medium">Enable automatic runs</span>
         <span class="block text-meta text-text-muted">
-          Run when a source or mapping changes, or on the schedule below.
+          Run after saving, when a source or mapping changes, and on any timer you set.
         </span>
       </span>
     </label>
-    <label class="flex items-start gap-2.5 border-b border-border-subtle px-4 py-3.5">
+    <label class="flex items-start gap-2.5 px-4 py-3.5">
       <Checkbox
         class="mt-0.5"
-        title="Review changes before applying"
+        aria-label="Review changes before applying"
         bind:checked={review}
       />
-      <span class="text-label font-medium">Review changes before applying</span>
+      <span>
+        <span class="block text-label font-medium">Review changes before applying</span>
+        <span class="block text-meta text-text-muted">Wait for your approval before writing to a destination.</span>
+      </span>
     </label>
   </Panel>
   <Panel
@@ -78,17 +87,41 @@ function updateField(index: number, value: string) {
     role="group"
     aria-label="Cron timer"
   >
-    <div class="mx-auto max-w-xl text-center">
-      <div class="mb-3 min-h-11 space-y-1">
+    <div class="mx-auto max-w-xl">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <label
+          class="text-label font-medium"
+          for={`${id}-expression`}
+        >
+          Timer <span class="text-meta text-text-muted">(UTC)</span>
+        </label>
+        <div
+          class="flex flex-wrap gap-1"
+          role="group"
+          aria-label="Timer presets"
+        >
+          {#each presets as preset (preset.label)}
+            <Button
+              size="xs"
+              aria-pressed={expression.trim() === preset.expression}
+              variant={expression.trim() === preset.expression ? "primary" : "ghost"}
+              onclick={() => setExpression(preset.expression)}
+            >
+              {preset.label}
+            </Button>
+          {/each}
+        </div>
+      </div>
+      <div class="my-2 space-y-1">
         <p
           id={`${id}-summary`}
-          class="text-heading font-semibold text-text-primary"
+          class="text-meta text-text-secondary"
         >
           {expression ? (preview?.description ?? "Cron schedule") : "No timer"}
         </p>
         {#if nextRun}
           <p class="text-meta text-text-muted">
-            Next: <time
+            Next run <time
               class="font-mono"
               datetime={nextRun}
             >
@@ -99,15 +132,11 @@ function updateField(index: number, value: string) {
           <p class="text-meta text-text-muted">Automatic runs are off.</p>
         {/if}
       </div>
-      <label
-        class="sr-only"
-        for={`${id}-expression`}
-      >
-        Cron expression (UTC)
-      </label>
+
       <TextInput
         id={`${id}-expression`}
-        class="h-12 text-center font-mono text-xl tracking-wider"
+        aria-label="Cron expression (UTC)"
+        class="text-center font-mono tracking-wider"
         maxlength={256}
         placeholder="e.g. 0 9 * * *"
         spellcheck={false}

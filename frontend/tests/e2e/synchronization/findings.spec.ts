@@ -216,3 +216,23 @@ test("run history pages and cancels requests for an abandoned filter", async ({ 
   await expect(history.getByRole("button", { name: /Library merge/ })).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
 });
+
+test("editing a policy from a linked run keeps the editor open after the run closes", async ({ page }) => {
+  await mockApi(page, async (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === "/api/v1/sync/policies") return json(route, [policy]);
+    if (pathname === `/api/v1/sync/runs/${runId}`) return json(route, { run, writes: [] });
+    if (pathname === "/api/v1/sync/findings")
+      return json(route, { groups: [{ ...group, kind: "progress_gap" }], nextCursor: null });
+    if (pathname === `/api/v1/sync/findings/${group.id}/items`)
+      return json(route, { items: [first], nextCursor: null });
+    return fallback(route);
+  });
+  await page.goto(`/synchronization?run=${runId}`);
+  const dialog = page.getByRole("dialog", { name: run.name });
+  await dialog.getByRole("button", { name: /Progress gaps/ }).click();
+  await dialog.getByRole("button", { name: "Edit policy" }).click();
+  await expect(page).toHaveURL(/\/synchronization$/);
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("textbox", { name: "Policy name" })).toHaveValue(policy.draft.name);
+});

@@ -1,20 +1,24 @@
 <script lang="ts">
+import { goto } from "$app/navigation";
+import { page } from "$app/state";
 import CalendarDays from "@lucide/svelte/icons/calendar-days";
 import ChevronRight from "@lucide/svelte/icons/chevron-right";
 import History from "@lucide/svelte/icons/history";
-import { Chip, EmptyState, NoResults, SectionHeading, Select } from "@trakkin/svelte";
+import X from "@lucide/svelte/icons/x";
+import { Chip, EmptyState, IconButton, NoResults, SectionHeading, Select } from "@trakkin/svelte";
 import { countLabel, sentenceLabel } from "@trakkin/svelte/format";
 import { runs, RunStatus, type Policy, type Run } from "#/lib/api/generated/client.ts";
 import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
 import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
 import { runTone, triggerLabel } from "#/lib/presentation/synchronization.ts";
 
-type Props = { policies: Policy[]; revision: number; onopen: (id: string) => void };
+type Props = { policies: Policy[]; loading: boolean; revision: number; onopen: (id: string) => void };
 
-let { policies, revision, onopen }: Props = $props();
-let policy = $state("");
+let { policies, loading, revision, onopen }: Props = $props();
+const policy = $derived(page.url.searchParams.get("policy"));
 const selectedPolicy = $derived(policies.find(({ id }) => id === policy)?.id);
-let status = $state("");
+const status = $derived(Object.values(RunStatus).find((value) => value === page.url.searchParams.get("status")));
+const waiting = $derived(!!policy && !selectedPolicy && loading);
 const history = new PagedResults<Run, string>("Could not load runs.");
 const days = $derived.by(() => {
   const result = new Map<string, Run[]>();
@@ -27,10 +31,20 @@ const days = $derived.by(() => {
   return [...result];
 });
 
+function filter(policyId?: string, state?: string) {
+  const url = new URL(page.url.href);
+  if (policyId) url.searchParams.set("policy", policyId);
+  else url.searchParams.delete("policy");
+  if (state) url.searchParams.set("status", state);
+  else url.searchParams.delete("status");
+  void goto(url, { reset: false, replace: true });
+}
+
 $effect(() => {
+  if (waiting) return;
   void revision;
   const policyId = selectedPolicy;
-  const selectedStatus = (status || undefined) as RunStatus | undefined;
+  const selectedStatus = status;
   history.start(
     async (cursor, signal) => {
       const { runs: items, nextCursor } = await runs({ policyId, status: selectedStatus, cursor }, { signal });
@@ -50,7 +64,7 @@ $effect(() => {
         ariaLabel="Filter runs by policy"
         class="min-w-0 flex-1 sm:w-48 sm:flex-none"
         value={selectedPolicy ?? ""}
-        onValueChange={(value) => (policy = value)}
+        onValueChange={(value) => filter(value, status)}
         items={[
           { value: "", label: "All policies" },
           ...policies.map(({ id, draft }) => ({ value: id, label: draft.name })),
@@ -59,12 +73,21 @@ $effect(() => {
     <Select
       ariaLabel="Filter runs by status"
       class="min-w-0 flex-1 sm:w-40 sm:flex-none"
-      bind:value={status}
+      value={status ?? ""}
+      onValueChange={(value) => filter(selectedPolicy, value)}
       items={[
         { value: "", label: "All statuses" },
         ...Object.values(RunStatus).map((value) => ({ value, label: sentenceLabel(value) })),
       ]}
     />
+    {#if (selectedPolicy || status) && history.items.length}
+      <IconButton
+        label="Clear run filters"
+        icon={X}
+        variant="ghost"
+        onclick={() => filter()}
+      />
+    {/if}
   </div>
   {#each days as [day, entries] (day)}
     <section
@@ -117,14 +140,11 @@ $effect(() => {
       </div>
     </section>
   {:else}
-    {#if !history.loading && !history.error}
+    {#if !waiting && !history.loading && !history.error}
       {#if status || selectedPolicy}
         <NoResults
           title="No matching runs"
-          onclear={() => {
-            status = "";
-            policy = "";
-          }}
+          onclear={() => filter()}
         />
       {:else}
         <EmptyState

@@ -4,12 +4,13 @@ import ArrowDownLeft from "@lucide/svelte/icons/arrow-down-left";
 import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
 import GripVertical from "@lucide/svelte/icons/grip-vertical";
 import Library from "@lucide/svelte/icons/library";
-import { Button, Checkbox, EmptyState, Panel } from "@trakkin/svelte";
+import { Button, Checkbox, EmptyState, MediaArtwork, Panel } from "@trakkin/svelte";
 import { joined } from "@trakkin/svelte/format";
 import { dragHandle, SHADOW_ITEM_MARKER_PROPERTY_NAME } from "svelte-dnd-action";
 import { fromAction } from "svelte/attachments";
 import type { SourceDirectory, SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
 import PriorityList from "#/lib/components/PriorityList.svelte";
+import { iconImages } from "#/lib/presentation/artwork.ts";
 
 type PriorityItem = { id: string; sourceId: string; [SHADOW_ITEM_MARKER_PROPERTY_NAME]?: boolean };
 
@@ -19,6 +20,7 @@ type Props = {
   destinationOrder: string[];
   sources: string[];
   destinations: string[];
+  reviewRemovals: boolean;
   createEntries: boolean;
   canCreate: boolean;
   sourceMissing?: boolean;
@@ -33,6 +35,7 @@ let {
   destinationOrder,
   sources,
   destinations,
+  reviewRemovals = $bindable(),
   createEntries = $bindable(),
   canCreate,
   sourceMissing = false,
@@ -52,7 +55,9 @@ let entries = $derived(
 );
 const title = (entry?: SourceDirectoryEntry) => (entry ? entry.source.displayName : "Unavailable library");
 const context = (entry?: SourceDirectoryEntry) =>
-  entry ? joined(entry.connection.displayName, entry.providerName) : "This library is no longer listed in Connections.";
+  entry
+    ? joined(entry.connection.displayName, entry.providerName, entry.source.accountDisplayName)
+    : "This library is no longer listed in Connections.";
 </script>
 
 {#snippet header(label: string, reading: boolean)}
@@ -95,6 +100,9 @@ const context = (entry?: SourceDirectoryEntry) =>
 
 {#snippet library(role: "sources" | "destinations", id: string, selected: boolean, opposite: boolean)}
   {const entry = $derived(entries.get(id))}
+  {const images = $derived(
+    entry ? iconImages(entry.source.icon, entry.connection.icon, entry.connection.providerIcon) : [],
+  )}
   {const conflict = $derived(opposite ? `Selected in ${role === "sources" ? "Write to" : "Read from"}` : undefined)}
   {const conflictId = $derived(`${zone}-${role}-${id}-conflict`)}
   <label
@@ -108,8 +116,16 @@ const context = (entry?: SourceDirectoryEntry) =>
       aria-describedby={conflict ? conflictId : undefined}
       onCheckedChange={() => ontoggle(role, id)}
     />
+    {#if images.length}
+      <MediaArtwork
+        shape="square"
+        frame="thumbnail"
+        class="size-8 shrink-0"
+        {images}
+      />
+    {/if}
     <span class="min-w-0">
-      <span class="block wrap-anywhere text-label font-medium">{title(entry)}</span>
+      <span class={["block wrap-anywhere text-label font-medium", selected && "text-accent"]}>{title(entry)}</span>
       <span class="block wrap-anywhere text-meta text-text-muted">{context(entry)}</span>
     </span>
   </label>
@@ -152,7 +168,7 @@ const context = (entry?: SourceDirectoryEntry) =>
       {#if priority.length}
         <PriorityList
           label="Source order"
-          class="divide-y divide-border-subtle px-3"
+          class="divide-y divide-border-subtle"
           items={priority}
           disabled={!reorderable}
           bind:dragging
@@ -163,7 +179,7 @@ const context = (entry?: SourceDirectoryEntry) =>
             <li
               aria-label={label}
               data-is-dnd-shadow-item-hint={item[SHADOW_ITEM_MARKER_PROPERTY_NAME] || undefined}
-              class="flex min-w-0 items-center gap-2 px-1 py-2.5"
+              class={["flex min-w-0 items-center gap-2 px-4 py-2.5", sources.includes(item.sourceId) && "bg-accent/5"]}
             >
               {@render library(
                 "sources",
@@ -194,10 +210,28 @@ const context = (entry?: SourceDirectoryEntry) =>
       {:else}
         <p class="px-4 py-4 text-meta text-text-muted">No source libraries available</p>
       {/if}
-      <div
-        class="hidden border-t border-border-subtle sm:block"
-        aria-hidden="true"
-      ></div>
+      <label class="flex items-start gap-2.5 border-t border-border-subtle px-4 py-3">
+        <Checkbox
+          class="mt-0.5"
+          aria-label="Review confirmed removals"
+          aria-describedby={`${zone}-removals`}
+          bind:checked={reviewRemovals}
+          disabled={dragging || (sources.length !== 1 && !reviewRemovals)}
+        />
+        <span>
+          <span class="block text-label font-medium">Review confirmed removals</span>
+          <span
+            id={`${zone}-removals`}
+            class="block text-meta text-text-muted"
+          >
+            {#if sources.length === 1}
+              Confirm each removal before deleting a matching entry. Some providers keep activity and history.
+            {:else}
+              Select exactly one source to review removals.
+            {/if}
+          </span>
+        </span>
+      </label>
     </Panel>
     <Panel
       class="flex min-w-0 flex-col overflow-hidden data-[invalid=true]:border-danger/60 sm:row-span-3 sm:grid sm:grid-rows-subgrid"
@@ -211,31 +245,37 @@ const context = (entry?: SourceDirectoryEntry) =>
       {#if destinationOrder.length}
         <ul
           aria-label="Destination libraries"
-          class="divide-y divide-border-subtle px-3"
+          class="divide-y divide-border-subtle"
         >
           {#each destinationOrder as id (id)}
-            <li class="flex min-w-0 items-center gap-2 px-1 py-2.5">
+            <li class={["flex min-w-0 items-center gap-2 px-4 py-2.5", destinations.includes(id) && "bg-accent/5"]}>
               {@render library("destinations", id, destinations.includes(id), sources.includes(id))}
             </li>
           {/each}
         </ul>
-        {const createTitle = $derived(
-          canCreate ? "Create missing entries" : "Choose a destination that can add new entries for this data.",
-        )}
-        <label
-          class={[
-            "flex items-center gap-2.5 border-t border-border-subtle px-4 py-3 text-label",
-            !canCreate && "text-text-muted",
-          ]}
-          title={createTitle}
-        >
+
+        <label class="flex items-start gap-2.5 border-t border-border-subtle px-4 py-3">
           <Checkbox
-            title={createTitle}
+            class="mt-0.5"
+            aria-label="Create missing entries"
+            aria-describedby={`${zone}-create`}
             checked={createEntries}
             disabled={!canCreate || dragging}
             onCheckedChange={(checked) => (createEntries = checked)}
           />
-          Create missing entries
+          <span>
+            <span class="block text-label font-medium">Create missing entries</span>
+            <span
+              id={`${zone}-create`}
+              class="block text-meta text-text-muted"
+            >
+              {#if canCreate}
+                Add items the destination can identify, even if they aren't in its library yet.
+              {:else}
+                Choose a destination that can add new entries for this data.
+              {/if}
+            </span>
+          </span>
         </label>
       {:else}
         <p class="px-4 py-4 text-meta text-text-muted">No destination libraries available</p>

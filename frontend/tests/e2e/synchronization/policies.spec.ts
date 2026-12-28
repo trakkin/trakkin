@@ -218,9 +218,11 @@ test("configures a route first and limits data and resolvers to that route's cap
   await expect(deriveStatus).not.toBeChecked();
   await deriveStatus.click();
   await expect(deriveStatus).toBeChecked();
-  const effects = page.getByText(/may also change: List status, Start and finish dates, Times completed, History/);
+  const effects = page
+    .getByRole("alert")
+    .filter({ hasText: "List status, Start and finish dates, Times completed, History" });
   await expect(effects).toBeVisible();
-  const explanation = page.getByText(/may record plays when an entry is completed/);
+  const explanation = effects.getByText(/may record plays when an entry is completed/);
   await expect(explanation).toBeVisible();
   await deriveStatus.click();
   await expect(effects).toHaveCount(0);
@@ -267,11 +269,10 @@ test("configures a route first and limits data and resolvers to that route's cap
   await page.getByRole("option", { name: /Follow source order/ }).click();
   await page.setViewportSize({ ...page.viewportSize()!, height: 550 });
   await name.hover();
-  await expect(save).not.toBeInViewport();
-  await expect(async () => {
-    await page.mouse.wheel(0, 800);
-    await expect(save).toBeInViewport({ timeout: 350 });
-  }).toPass({ timeout: 5000 });
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await resolver.scrollIntoViewIfNeeded();
+  await expect(name).not.toBeInViewport();
+  await expect(save).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole("heading", { name: "Create policy", exact: true })).toBeInViewport();
   await save.click();
   await expect
@@ -442,7 +443,7 @@ test("a list-only policy mirrors removals only when explicitly selected", async 
                 field: { kind: "membership", list: writable ? "custom:Weekend" : "planned" },
                 writable,
                 clearable: false,
-                list: { label: writable ? "Weekend" : "Planned", removable: writable, autoConsumed: false },
+                list: { label: writable ? "Weekend" : "Planned", removable: writable, autoConsumed: writable },
               },
             ],
           },
@@ -473,6 +474,12 @@ test("a list-only policy mirrors removals only when explicitly selected", async 
   const mirror = lists.getByRole("checkbox", { name: /Mirror this list/ });
   await expect(mirror).not.toBeChecked();
   await mirror.check();
+  const review = page.getByRole("checkbox", { name: "Review changes before applying" });
+  await expect(lists.getByRole("alert")).toHaveCount(0);
+  await review.uncheck();
+  await expect(lists.getByRole("alert")).toBeVisible();
+  await review.check();
+  await expect(lists.getByRole("alert")).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
   await page.getByRole("button", { name: "Save policy" }).click();
   await expect
@@ -487,4 +494,69 @@ test("a list-only policy mirrors removals only when explicitly selected", async 
         },
       },
     });
+});
+
+test("a policy copy starts on demand and saves as a new policy with its own timer", async ({ page }) => {
+  let saved: unknown;
+  await mockApi(page, async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/v1/connections")
+      return json(route, [
+        { ...connection, sources: [source, { ...source, id: destination, displayName: trackingLibrary }] },
+      ]);
+    if (path === "/api/v1/sync/policies") {
+      if (request.method() === "GET") return json(route, [policy]);
+      saved = request.postDataJSON();
+      return json(route, policy);
+    }
+    if (path.endsWith("/profile"))
+      return json(route, {
+        capabilityProfiles: [{ fields: [{ field: { kind: "completed" }, writable: true }] }],
+        maximumWrites: 5,
+      });
+    return fallback(route);
+  });
+  await page.goto("/synchronization");
+  await page.getByRole("button", { name: "Duplicate policy" }).click();
+  await expect(page.getByRole("textbox", { name: "Policy name" })).toHaveValue(`Copy of ${policy.draft.name}`);
+  await expect(page.getByRole("checkbox", { name: "Enable automatic runs" })).not.toBeChecked();
+  const save = page.getByRole("button", { name: "Save policy" });
+  await expect(save).toBeInViewport({ ratio: 1 });
+  const presets = page.getByRole("group", { name: "Timer presets" });
+  const expression = page.getByRole("textbox", { name: "Cron expression (UTC)" });
+  await presets.getByRole("button", { name: "Hourly" }).click();
+  await expect(expression).toHaveValue("0 * * * *");
+  await presets.getByRole("button", { name: "Off" }).click();
+  await expect(expression).toHaveValue("");
+  await presets.getByRole("button", { name: "Daily" }).click();
+  await expect(expression).toHaveValue("0 0 * * *");
+  await save.click();
+  await expect
+    .poll(() => saved)
+    .toMatchObject({
+      enabled: false,
+      review: true,
+      schedule: { kind: "cron", expression: "0 0 * * *" },
+      request: { sources: [sourceId], destinations: [destination] },
+    });
+});
+
+test("unsaved policy changes survive a cancelled exit and follow the confirmed destination", async ({ page }) => {
+  await mockApi(page, fallback);
+  await page.goto("/synchronization");
+  const create = page.getByRole("button", { name: "Create policy" });
+  await create.click();
+  const back = page.getByRole("button", { name: "Back to policies" });
+  await back.click();
+  await create.click();
+  const name = page.getByRole("textbox", { name: "Policy name" });
+  await name.fill("New route");
+  await back.click();
+  const dialog = page.getByRole("alertdialog", { name: "Discard policy changes?" });
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(name).toHaveValue("New route");
+  await page.getByRole("link", { name: "Manage connections" }).click();
+  await dialog.getByRole("button", { name: "Discard changes" }).click();
+  await expect(page).toHaveURL(/\/integrations\/connections$/);
 });

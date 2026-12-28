@@ -79,7 +79,11 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
       <Panel
         role="group"
         aria-label={data.title}
-        class={["min-w-0 overflow-hidden", selected && enabled && "border-accent/35"]}
+        class={[
+          "min-w-0 overflow-hidden",
+          data.kind === "progress" && "xl:col-span-2",
+          selected && enabled && "border-accent/35",
+        ]}
       >
         <div class="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 p-3.5">
           <label class="col-span-full grid grid-cols-subgrid items-center">
@@ -96,13 +100,13 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
                 aria-hidden="true"
               />
             </span>
-            <span class="flex min-w-0 items-center gap-2.5">
+            <span class="flex min-w-0 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-2.5">
               <span class={["shrink-0 text-label font-semibold", !enabled && "text-text-muted"]}>
                 {data.title}
               </span>
               {#if description}<span
                   id={descriptionId}
-                  class="min-w-0 wrap-anywhere border-l border-border-subtle pl-2.5 text-meta leading-[var(--text-label--line-height)] text-text-muted"
+                  class="min-w-0 wrap-anywhere text-meta leading-[var(--text-label--line-height)] text-text-muted sm:border-l sm:border-border-subtle sm:pl-2.5"
                 >
                   {description}
                 </span>{/if}
@@ -144,7 +148,7 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
               <div class="px-3.5 py-3">
                 <fieldset class="min-w-0">
                   <legend class="mb-2 text-meta font-medium text-text-secondary">Count progress with gaps</legend>
-                  <div class="grid gap-1.5">
+                  <div class="grid gap-1.5 md:grid-cols-3">
                     {#each countingOptions as option (option.value)}
                       <label
                         class={[
@@ -163,7 +167,7 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
                           checked={counting === option.value}
                           onchange={() => oncounting(option.value)}
                         />
-                        <span class="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                        <span class="flex min-w-0 flex-wrap items-baseline gap-x-2 md:flex-col">
                           <span class="text-label font-medium">{option.label}</span>
                           <span class="text-meta leading-5 text-text-muted">{option.description}</span>
                         </span>

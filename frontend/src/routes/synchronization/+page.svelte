@@ -17,9 +17,12 @@ import RuleEditor from "#/routes/synchronization/RuleEditor.svelte";
 import RunDialog from "#/routes/synchronization/RunDialog.svelte";
 import RunHistory from "#/routes/synchronization/RunHistory.svelte";
 
+type Editor = { policy?: Api.Policy; draft?: Api.PolicyDraft };
+
 let directory = $state<SourceDirectory>({ sources: [], unavailable: [] });
 let policies = $state<Api.Policy[]>([]);
-let editor = $state<Api.Policy | "new">();
+let editor = $state<Editor>();
+let form = $state<{ cancel: () => void }>();
 let detail = $state<Api.RunDetail>();
 let loading = $state(true);
 let setupError = $state("");
@@ -37,7 +40,7 @@ const detailsRequest = latestRequest();
 
 onCreateAction(
   () => !loading && !setupError,
-  () => (editor = "new"),
+  () => (editor = {}),
 );
 
 function refresh() {
@@ -52,9 +55,14 @@ function changeSection(value: string) {
   void goto(url, { reset: false });
 }
 
-function edit(policy: Api.Policy) {
-  if (detail || loadingRun) closeRun();
-  editor = policy;
+async function edit(policy: Api.Policy) {
+  if (detail || loadingRun) await closeRun();
+  editor = { policy, draft: policy.draft };
+}
+
+function duplicate(policy: Api.Policy) {
+  const name = Array.from(`Copy of ${policy.draft.name}`).slice(0, 160).join("");
+  editor = { draft: { ...policy.draft, name, enabled: false } };
 }
 
 $effect(() => {
@@ -101,8 +109,8 @@ onDestroy(detailsRequest.cancel);
 async function save(draft: Api.PolicyDraft) {
   const current = editor;
   const { signal } = sessionRequest();
-  if (current && current !== "new")
-    await Api.updatePolicy(current.id, { policy: draft, revision: current.revision }, { signal });
+  if (current?.policy)
+    await Api.updatePolicy(current.policy.id, { policy: draft, revision: current.policy.revision }, { signal });
   else await Api.createPolicy(draft, { signal });
   if (!signal.aborted && editor === current) {
     editor = undefined;
@@ -168,20 +176,20 @@ async function open(id: string) {
   }
 }
 
-function closeRun() {
+async function closeRun() {
   detailsRequest.cancel();
   loadingRun = false;
   detail = undefined;
   if (page.url.searchParams.has("run")) {
     const url = new URL(page.url.href);
     url.searchParams.delete("run");
-    void goto(url, { replace: true, reset: false });
+    await goto(url, { replace: true, reset: false });
   }
 }
 </script>
 
 <PageFrame
-  title={editor ? (editor === "new" ? "Create policy" : "Edit policy") : "Synchronization"}
+  title={editor ? (editor.policy ? "Edit policy" : "Create policy") : "Synchronization"}
   documentTitle="Synchronization"
   refresh={editor ? undefined : { label: "Refresh synchronization", busy: loading, onclick: refresh }}
 >
@@ -190,69 +198,76 @@ function closeRun() {
         size="sm"
         variant="ghost"
         icon={ArrowLeft}
-        onclick={() => (editor = undefined)}
+        aria-label="Back to policies"
+        onclick={() => form?.cancel()}
       >
-        Back to policies
+        <span class="hidden sm:inline">Back to policies</span>
+        <span class="sm:hidden">Back</span>
       </Button>{/if}
   {/snippet}
   {#key editor}
-    <div class="page-gutter min-h-0 flex-1 space-y-5 overflow-y-auto py-4 sm:py-5">
-      {#if error}<Notice>{error}</Notice>{/if}
-      {#if setupError && !editor && !policies.length}
-        <UnavailableState
-          title="Synchronization unavailable"
-          message={setupError}
-          retry={refresh}
-        />
-      {:else if editor}
-        <RuleEditor
-          {directory}
-          initial={editor === "new" ? undefined : editor.draft}
-          onsave={save}
-          oncancel={() => (editor = undefined)}
-        />
-      {:else}
-        {#if setupError}<Notice>{setupError}</Notice>{/if}
-        <PolicyOverview
-          {policies}
-          {directory}
-          {loading}
-          {starting}
-          oncreate={() => (editor = "new")}
-          onstart={start}
-          onedit={edit}
-          onremove={confirmRemove}
-        />
+    {#if editor}
+      <RuleEditor
+        bind:this={form}
+        {directory}
+        initial={editor.draft}
+        onsave={save}
+        oncancel={() => (editor = undefined)}
+      />
+    {:else}
+      <div class="page-gutter min-h-0 flex-1 space-y-5 overflow-y-auto py-4 sm:py-5">
+        {#if error}<Notice>{error}</Notice>{/if}
+        {#if setupError && !policies.length}
+          <UnavailableState
+            title="Synchronization unavailable"
+            message={setupError}
+            retry={refresh}
+          />
+        {:else}
+          {#if setupError}<Notice>{setupError}</Notice>{/if}
+          <PolicyOverview
+            {policies}
+            {directory}
+            {loading}
+            {starting}
+            oncreate={() => (editor = {})}
+            onduplicate={duplicate}
+            onstart={start}
+            onedit={edit}
+            onremove={confirmRemove}
+          />
 
-        <Tabs.Root
-          value={section}
-          onValueChange={changeSection}
-        >
-          <div class="border-b border-border-subtle">
-            <Tabs.List aria-label="Synchronization history tabs">
-              <Tabs.Trigger value="runs">Run history</Tabs.Trigger>
-              <Tabs.Trigger value="findings">Findings</Tabs.Trigger>
-            </Tabs.List>
-          </div>
-          <Tabs.Content value="runs">
-            <RunHistory
-              {policies}
-              {revision}
-              onopen={(id) => void open(id)}
-            />
-          </Tabs.Content>
-          <Tabs.Content value="findings">
-            <FindingsPanel
-              {directory}
-              {policies}
-              {revision}
-              onopen={(id) => void open(id)}
-              onedit={edit}
-            />
-          </Tabs.Content>
-        </Tabs.Root>
-      {/if}
-    </div>
+          <Tabs.Root
+            value={section}
+            onValueChange={changeSection}
+          >
+            <div class="border-b border-border-subtle">
+              <Tabs.List aria-label="Synchronization history tabs">
+                <Tabs.Trigger value="runs">Run history</Tabs.Trigger>
+                <Tabs.Trigger value="findings">Findings</Tabs.Trigger>
+              </Tabs.List>
+            </div>
+            <Tabs.Content value="runs">
+              <RunHistory
+                {policies}
+                {loading}
+                {revision}
+                onopen={(id) => void open(id)}
+              />
+            </Tabs.Content>
+            <Tabs.Content value="findings">
+              <FindingsPanel
+                {directory}
+                {policies}
+                {revision}
+                onopen={(id) => void open(id)}
+                onedit={edit}
+              />
+            </Tabs.Content>
+          </Tabs.Root>
+        {/if}
+      </div>
+    {/if}
   {/key}
 </PageFrame>
 

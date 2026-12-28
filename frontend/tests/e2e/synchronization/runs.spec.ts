@@ -285,3 +285,48 @@ test("automatic runs appear and finish without a manual refresh", async ({ page 
   await page.clock.fastForward(3_000);
   await expect(history.getByRole("button", { name: /Evening sync.*Completed/ })).toBeVisible();
 });
+
+test("policy history stays filtered after reload and can be cleared without opening the policy list", async ({
+  page,
+}) => {
+  const requests: URLSearchParams[] = [];
+  await mockApi(page, async (route) => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    if (pathname === "/api/v1/sync/policies") return json(route, [policy]);
+    if (pathname === "/api/v1/sync/runs") {
+      requests.push(searchParams);
+      return json(route, {
+        runs: [
+          {
+            id: runId,
+            policyId: policy.id,
+            name: policy.draft.name,
+            trigger: "schedule",
+            status: "awaiting_review",
+            createdAt: 0,
+            writeCount: 3,
+            findingCount: 0,
+          },
+        ],
+        nextCursor: null,
+      });
+    }
+    return fallback(route);
+  });
+  await page.goto("/synchronization");
+  await page.getByRole("link", { name: `Run history for ${policy.draft.name}` }).click();
+  const toggle = page.getByRole("button", { name: /^Policies/ });
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect.poll(() => requests.at(-1)?.get("policyId")).toBe(policy.id);
+  const status = page.getByRole("combobox", { name: "Filter runs by status" });
+  await status.click();
+  await page.getByRole("option", { name: "Awaiting review" }).click();
+  await expect(page).toHaveURL(/status=awaiting_review/);
+  await page.reload();
+  await expect(status).toContainText("Awaiting review");
+  await expect(page.getByRole("combobox", { name: "Filter runs by policy" })).toContainText(policy.draft.name);
+  await page.getByRole("button", { name: "Clear run filters" }).click();
+  await expect.poll(() => requests.at(-1)?.toString()).toBe("");
+  await toggle.click();
+  await expect(page.getByRole("button", { name: "Edit policy" })).toBeVisible();
+});
