@@ -1,9 +1,9 @@
+import { refreshWhileVisible } from "@trakkin/svelte/polling";
 import { getAbortSignal, untrack } from "svelte";
 import { activeScan, requireCompletedScan, waitForScan } from "#/lib/api/catalog.ts";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { latestScan, startScan, type Scan } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
-import { refreshWhileVisible } from "#/lib/api/polling.ts";
 import { sessionRequest } from "#/lib/state/session.ts";
 
 export function catalogScan({
@@ -28,7 +28,7 @@ export function catalogScan({
     if (!source) return;
     const signal = AbortSignal.any([getAbortSignal(), sessionRequest().signal]);
     let initialized = false;
-    async function check() {
+    async function check(signal: AbortSignal) {
       if (busy || !source) return;
       const previous = scan;
       const latest = await latestScan(source, { signal });
@@ -46,7 +46,7 @@ export function catalogScan({
       initialized = true;
     }
     untrack(() => {
-      void check()
+      void check(signal)
         .catch((error: unknown) => {
           if (!signal.aborted) report(getErrorMessage(error, "Could not read scan status"));
         })

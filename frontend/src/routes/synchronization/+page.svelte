@@ -3,6 +3,7 @@ import { goto } from "$app/navigation";
 import { page } from "$app/state";
 import ArrowLeft from "@lucide/svelte/icons/arrow-left";
 import { AlertDialog, Button, Notice, PageFrame, Tabs, UnavailableState } from "@trakkin/svelte";
+import { refreshWhileVisible } from "@trakkin/svelte/polling";
 import { onDestroy, untrack } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import * as Api from "#/lib/api/generated/client.ts";
@@ -75,6 +76,19 @@ $effect(() => {
     .finally(() => {
       if (!signal.aborted) loading = false;
     });
+  refreshWhileVisible(
+    signal,
+    () => 30_000,
+    async (signal) => {
+      if (loading || editor || removal || starting) return;
+      const [sources, available] = await Promise.all([loadSourceDirectory(signal), Api.policies({ signal })]);
+      if (!signal.aborted && !editor) {
+        directory = sources;
+        policies = available;
+        setupError = "";
+      }
+    },
+  );
   return () => request.abort();
 });
 

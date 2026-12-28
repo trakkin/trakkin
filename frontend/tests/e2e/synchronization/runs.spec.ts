@@ -250,3 +250,38 @@ test("reviewing a later change keeps that page visible and refreshes the remaini
   await expect(dialog.getByText(/1 pending change/)).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Approve all changes" })).toBeEnabled();
 });
+
+test("automatic runs appear and finish without a manual refresh", async ({ page }) => {
+  await page.clock.install();
+  let status = "";
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/connections") return json(route, []);
+    if (path === "/api/v1/sync/runs")
+      return json(route, {
+        runs: status
+          ? [
+              {
+                name: "Evening sync",
+                createdAt: Date.now(),
+                id: runId,
+                status,
+                trigger: "schedule",
+                writeCount: 0,
+                findingCount: 0,
+              },
+            ]
+          : [],
+      });
+    return fallback(route);
+  });
+  await page.goto("/synchronization");
+  const history = page.getByRole("region", { name: "Run history" });
+  await expect(history.getByRole("heading", { name: "No runs yet" })).toBeVisible();
+  status = "planning";
+  await page.clock.fastForward(16_000);
+  await expect(history.getByRole("button", { name: /Evening sync.*Planning/ })).toBeVisible();
+  status = "completed";
+  await page.clock.fastForward(3_000);
+  await expect(history.getByRole("button", { name: /Evening sync.*Completed/ })).toBeVisible();
+});

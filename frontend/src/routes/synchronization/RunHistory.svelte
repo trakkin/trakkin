@@ -31,10 +31,13 @@ $effect(() => {
   void revision;
   const policyId = selectedPolicy;
   const selectedStatus = (status || undefined) as RunStatus | undefined;
-  history.start(async (cursor, signal) => {
-    const { runs: items, nextCursor } = await runs({ policyId, status: selectedStatus, cursor }, { signal });
-    return { items, nextCursor };
-  });
+  history.start(
+    async (cursor, signal) => {
+      const { runs: items, nextCursor } = await runs({ policyId, status: selectedStatus, cursor }, { signal });
+      return { items, nextCursor };
+    },
+    () => (history.items.some((run) => ["queued", "planning", "applying"].includes(run.status)) ? 2_000 : 15_000),
+  );
 });
 </script>
 

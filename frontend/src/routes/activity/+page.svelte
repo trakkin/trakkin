@@ -45,10 +45,13 @@ $effect(() => {
   void revision;
   selected = undefined;
   collapsed = [];
-  timeline.start(async (cursor, signal) => {
-    const { events, nextCursor } = await listActivity({ filter: current, cursor, ...bounds }, { signal });
-    return { items: events, nextCursor };
-  });
+  timeline.start(
+    async (cursor, signal) => {
+      const { events, nextCursor } = await listActivity({ filter: current, cursor, ...bounds }, { signal });
+      return { items: events, nextCursor };
+    },
+    bounds ? undefined : () => (selected ? undefined : 15_000),
+  );
 });
 </script>
 

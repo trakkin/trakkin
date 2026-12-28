@@ -32,10 +32,13 @@ const id = $props.id();
 $effect(() => {
   void revision;
   const id = runId;
-  results.start(async (cursor, signal) => {
-    const { groups: items, nextCursor } = await findings({ runId: id, cursor }, { signal });
-    return { items, nextCursor };
-  });
+  results.start(
+    async (cursor, signal) => {
+      const { groups: items, nextCursor } = await findings({ runId: id, cursor }, { signal });
+      return { items, nextCursor };
+    },
+    id ? undefined : () => (open ? undefined : 15_000),
+  );
 });
 </script>
 

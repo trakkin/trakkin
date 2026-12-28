@@ -1,3 +1,4 @@
+import { refreshWhileVisible } from "@trakkin/svelte/polling";
 import { getAbortSignal, untrack } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { sessionRequest } from "#/lib/state/session.ts";
@@ -17,17 +18,37 @@ export class PagedResults<T, Cursor> {
   error = $state("");
   #fetch?: FetchPage<T, Cursor>;
   #signal?: AbortSignal;
+  #pages = 0;
 
   constructor(private readonly message: string) {}
 
-  start(fetch: FetchPage<T, Cursor>) {
+  start(fetch: FetchPage<T, Cursor>, refresh?: () => number | undefined) {
     this.#fetch = fetch;
+    this.#pages = 0;
     this.#signal = AbortSignal.any([getAbortSignal(), sessionRequest().signal]);
     this.items = [];
     this.cursor = undefined;
     this.loading = false;
     this.error = "";
-    untrack(() => void this.load());
+    const signal = this.#signal;
+    untrack(() => {
+      void this.load();
+      if (!refresh) return;
+      const paused = () => this.loading || this.#pages > 1 || !refresh();
+      refreshWhileVisible(
+        signal,
+        () => refresh() ?? 15_000,
+        async (signal) => {
+          if (paused()) return;
+          const page = await fetch(undefined, signal);
+          if (signal.aborted || paused()) return;
+          this.items = page.items;
+          this.cursor = page.nextCursor ?? undefined;
+          this.error = "";
+          this.#pages = 1;
+        },
+      );
+    });
   }
 
   async load() {
@@ -38,6 +59,7 @@ export class PagedResults<T, Cursor> {
     try {
       const page = await this.#fetch(this.cursor, signal);
       if (signal.aborted) return;
+      this.#pages++;
       this.items = [...this.items, ...page.items];
       this.cursor = page.nextCursor ?? undefined;
     } catch (cause) {

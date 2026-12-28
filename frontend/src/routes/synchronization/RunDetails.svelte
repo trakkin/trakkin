@@ -4,11 +4,11 @@ import GitCompare from "@lucide/svelte/icons/git-compare";
 import ListFilter from "@lucide/svelte/icons/list-filter";
 import { Button, Chip, Dialog, Disclosure, EmptyState, LoadingState, Notice, Tabs } from "@trakkin/svelte";
 import { countLabel, sentenceLabel } from "@trakkin/svelte/format";
+import { refreshWhileVisible } from "@trakkin/svelte/polling";
 import { onDestroy } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import * as Api from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
-import { abortableDelay } from "#/lib/api/polling.ts";
 import type { SourceDirectory } from "#/lib/api/source-directory.ts";
 import RecoveryAction from "#/lib/components/RecoveryAction.svelte";
 import { strategies } from "#/lib/presentation/policy.ts";
@@ -27,6 +27,7 @@ type Props = {
 let { detail, directory, policies, onedit, onupdate }: Props = $props();
 let busy = $state(false);
 let error = $state("");
+let refreshError = $state("");
 const preparing = $derived(detail.run.status === "queued" || detail.run.status === "planning");
 const active = $derived(preparing || detail.run.status === "applying");
 const reviewable = $derived(
@@ -113,15 +114,19 @@ $effect(() => {
   const { id, status } = detail.run;
   const request = new AbortController();
   const signal = AbortSignal.any([request.signal, sessionRequest().signal]);
-  void (async () => {
-    try {
-      await abortableDelay(700, signal);
+  refreshWhileVisible(
+    signal,
+    () => 700,
+    async (signal) => {
       const current = await Api.run(id, { signal });
-      if (!signal.aborted) update(current, current.run.status !== status);
-    } catch (cause) {
-      if (!signal.aborted) error = getErrorMessage(cause, "Could not refresh the run.");
-    }
-  })();
+      if (signal.aborted) return;
+      refreshError = "";
+      update(current, current.run.status !== status);
+    },
+    () => {
+      refreshError = "Could not refresh this run. Trakkin will try again.";
+    },
+  );
   return () => request.abort();
 });
 
@@ -130,6 +135,7 @@ async function perform(action: (signal: AbortSignal) => Promise<Api.RunDetail>) 
   const signal = commands.start(sessionRequest().signal);
   busy = true;
   error = "";
+  refreshError = "";
   try {
     const updated = await action(signal);
     if (!signal.aborted) update(updated, true);
@@ -290,12 +296,12 @@ function review(decision: Api.ReviewDecision, write?: string) {
       </Tabs.Content>
     </div>
   </Tabs.Root>
-  {#if error}
+  {#if error || refreshError}
     <Notice
       banner
       tone="warning"
     >
-      {error}
+      {error || refreshError}
       {#snippet actions()}<Button
           size="sm"
           disabled={busy}

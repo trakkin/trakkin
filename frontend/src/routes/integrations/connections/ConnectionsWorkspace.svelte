@@ -4,6 +4,7 @@ import { page } from "$app/state";
 import Plus from "@lucide/svelte/icons/plus";
 import Server from "@lucide/svelte/icons/server";
 import { Button, EmptyState, LoadingState, NoResults, SearchToolbar, Select, UnavailableState } from "@trakkin/svelte";
+import { refreshWhileVisible } from "@trakkin/svelte/polling";
 import { onDestroy, onMount, tick } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import {
@@ -13,7 +14,6 @@ import {
   type DiscoveryFailure,
 } from "#/lib/api/connections.ts";
 import { listConnections, renameConnection } from "#/lib/api/generated/client.ts";
-import { refreshWhileVisible } from "#/lib/api/polling.ts";
 import NameDrawer from "#/lib/components/NameDrawer.svelte";
 import { connectionStatuses } from "#/lib/presentation/connections.ts";
 import ConnectionCreation from "#/routes/integrations/connections/ConnectionCreation.svelte";
@@ -61,12 +61,12 @@ onMount(() => {
   refreshWhileVisible(
     controller.signal,
     () => (entries.some((entry) => entry.status === "unavailable") ? 8_000 : 30_000),
-    async () => {
+    async (signal) => {
       if (loading || renaming || deleting || composerOpen) return;
       const snapshot = revision;
       const current = sequence;
-      const next = await listConnections({ signal: controller.signal });
-      if (controller.signal.aborted || snapshot !== revision || current !== sequence) return;
+      const next = await listConnections({ signal });
+      if (signal.aborted || snapshot !== revision || current !== sequence) return;
       const existing = new Map(entries.map((entry) => [entry.id, entry]));
       entries = next.map((entry) => {
         const previous = existing.get(entry.id);

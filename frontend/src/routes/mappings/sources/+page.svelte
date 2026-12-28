@@ -14,6 +14,7 @@ import {
   Select,
   UnavailableState,
 } from "@trakkin/svelte";
+import { refreshWhileVisible } from "@trakkin/svelte/polling";
 import { onDestroy, onMount } from "svelte";
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
 import {
@@ -72,7 +73,6 @@ let removeTarget = $state<MappingSource>();
 let removeFingerprint = $state("");
 let removeOpen = $state(false);
 let removeError = $state("");
-let pollTimer: ReturnType<typeof setInterval>;
 let exportUrl: string | undefined;
 let returnFocus: HTMLElement | undefined;
 const loads = latestRequest();
@@ -85,13 +85,15 @@ onCreateAction(
 
 onMount(() => {
   void load();
-  pollTimer = setInterval(() => {
-    if (!busy && !dragging && !loading && !editorOpen && !removeOpen && document.visibilityState === "visible")
-      void load(true);
-  }, 2000);
+  refreshWhileVisible(
+    lifecycle.signal,
+    () => 2_000,
+    async (signal) => {
+      if (!busy && !dragging && !editorOpen && !removeOpen) await load(true, signal);
+    },
+  );
 });
 onDestroy(() => {
-  clearInterval(pollTimer);
   lifecycle.abort();
   if (exportUrl) URL.revokeObjectURL(exportUrl);
 });
@@ -104,9 +106,10 @@ function clearFilters() {
 function message(error: unknown): string {
   return getErrorMessage(error, "Mapping sources are unavailable");
 }
-async function load(silent = false): Promise<string | undefined> {
+async function load(silent = false, poll?: AbortSignal): Promise<string | undefined> {
   if (silent && loading) return;
-  const signal = loads.start(lifecycle.signal);
+  const current = loads.start(lifecycle.signal);
+  const signal = poll ? AbortSignal.any([current, poll]) : current;
   loading = silent ? "poll" : "manual";
   if (!silent) {
     errorMessage = "";
@@ -121,7 +124,7 @@ async function load(silent = false): Promise<string | undefined> {
   } catch (error) {
     if (!signal.aborted) loadError = message(error);
   } finally {
-    if (!signal.aborted) loading = undefined;
+    if (!current.aborted) loading = undefined;
   }
 }
 
@@ -339,7 +342,7 @@ async function remove(): Promise<void> {
               </button>
             {:else}
               <span id="mapping-priority-help">
-                Drag to reorder. <span class="hidden sm:inline">Sources at the top take priority.</span>
+                Drag to reorder. <span class="hidden sm:inline">Highest priority first.</span>
                 <span class="sr-only"> Press Enter, use the arrow keys, then Enter to save or Escape to cancel. </span>
               </span>
             {/if}
