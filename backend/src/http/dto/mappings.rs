@@ -61,6 +61,10 @@ pub(crate) struct MappingCatalogItem {
 #[schema(description = "A page of claims from one mapping snapshot.")]
 pub(crate) struct MappingPage {
     pub fingerprint: String,
+    #[doc = "Claims matching all filters across every page."]
+    pub records: Unsigned64,
+    pub active: Unsigned64,
+    pub rejected: Unsigned64,
     pub items: Vec<MappingResult>,
     #[doc = "Pass this opaque value as `cursor` without changing the filters."]
     pub next_cursor: Option<String>,
@@ -417,6 +421,9 @@ impl MappingPage {
     ) -> Self {
         Self {
             fingerprint: source.fingerprint,
+            records: Unsigned64(source.records),
+            active: Unsigned64(source.records - source.rejected),
+            rejected: Unsigned64(source.rejected),
             items: source
                 .items
                 .into_iter()

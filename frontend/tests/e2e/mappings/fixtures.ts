@@ -3,6 +3,7 @@ import type {
   ExpressionForm,
   MappingCheck,
   MappingEntry,
+  MappingPage,
   MappingResult,
   PredicateForm,
   SelectionForm,
@@ -36,6 +37,10 @@ export const state = (items: MappingResult[], revision = fingerprint) => ({
   active: String(items.filter((item) => !item.rejected).length),
   rejected: String(items.filter((item) => item.rejected).length),
 });
+
+export function mappingPage(items: MappingResult[], revision = fingerprint): MappingPage {
+  return { ...state(items, revision), items, nextCursor: null };
+}
 
 const scalar = (value: string) => (/^[\w.:/%+-]+$/.test(value) ? value : JSON.stringify(value));
 const selection = (reference: string): SelectionForm => ({

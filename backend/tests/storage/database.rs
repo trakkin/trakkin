@@ -13,8 +13,9 @@ use trakkin::{
         catalog::{Artwork, ArtworkShape, ContentAddress, Item, MetadataField, Profile},
         mappings::{
             CheckMapping, DecideMapping, LOCAL_SOURCE, ListMappingPositions, MappingField,
-            MappingFieldRole, OrderMappingSources, QueryMappings, ResolveMappingUnits, SaveMapping,
-            SaveMappingSource, SearchMappingEntries, TargetMapping, TargetMappingSource,
+            MappingFieldRole, MappingOperator, OrderMappingSources, QueryMappings,
+            ResolveMappingUnits, SaveMapping, SaveMappingSource, SearchMappingEntries,
+            TargetMapping, TargetMappingSource,
         },
         value::ScalarValue,
     },
@@ -403,8 +404,8 @@ async fn persistent_mapping_queries_keep_literal_search_and_cursor_scope() {
         .unwrap();
     for record in [
         "# note CaseNeedle 100%_literal\na://one <=> b://one",
-        "# note 1000xliteral\na://two <=> b://two",
-        "a://three <=> b://three",
+        "# note 1000xliteral\na://two => b://two",
+        "# Different editions\na://three !<=> b://three",
     ] {
         store
             .save(SaveMapping {
@@ -415,13 +416,35 @@ async fn persistent_mapping_queries_keep_literal_search_and_cursor_scope() {
             .await
             .unwrap();
     }
+    let mapped = store
+        .mapped(&["a://one".into(), "a://missing".into()])
+        .await
+        .unwrap();
+    assert_eq!(mapped, ["a://one".to_owned()].into());
+    let all = store.query(mapping_query()).await.unwrap();
+    assert_eq!((all.records, all.rejected), (3, 1));
+    for (operator, counts) in [
+        (MappingOperator::Equivalence, (2, 1)),
+        (MappingOperator::Implication, (1, 0)),
+    ] {
+        let page = store
+            .query(QueryMappings {
+                operator: Some(operator),
+                ..mapping_query()
+            })
+            .await
+            .unwrap();
+        assert_eq!((page.records, page.rejected), counts);
+    }
     let mut request = mapping_query();
     request.source = Some("local".into());
     request.limit = 1;
     let first = store.query(request.clone()).await.unwrap();
     assert_eq!(first.items.len(), 1);
+    assert_eq!((first.records, first.rejected), (3, 1));
     request.cursor = first.next_cursor;
     let second = store.query(request.clone()).await.unwrap();
+    assert_eq!((second.records, second.rejected), (3, 1));
     assert_ne!(first.items[0].claim_id, second.items[0].claim_id);
     request.source = Some("other".into());
     assert!(store.query(request).await.is_err());
@@ -436,13 +459,16 @@ async fn persistent_mapping_queries_keep_literal_search_and_cursor_scope() {
     request.endpoint = Some("a://three".into());
     let page = store.query(request).await.unwrap();
     assert_eq!(page.items.len(), 1);
+    assert_eq!((page.records, page.rejected), (1, 1));
     let form = &page.items[0].form;
     assert_eq!(form.left.selections[0].reference, "a://three");
     assert_eq!(form.right.selections[0].reference, "b://three");
     assert!(page.items[0].catalog_items.is_empty());
     let mut request = mapping_query();
     request.catalog_only = true;
-    assert!(store.query(request).await.unwrap().items.is_empty());
+    let empty = store.query(request).await.unwrap();
+    assert!(empty.items.is_empty());
+    assert_eq!((empty.records, empty.rejected), (0, 0));
     database.shutdown().await.unwrap();
 }
 
@@ -494,7 +520,13 @@ async fn catalog_examples_prefer_direct_identifiers_and_follow_user_visibility()
         ..Default::default()
     };
     catalog.record(&destination, &movie).await.unwrap();
-    let result = store.query(mapping_query()).await.unwrap().items.remove(0);
+    let filtered = QueryMappings {
+        catalog_only: true,
+        ..mapping_query()
+    };
+    let mut page = store.query(filtered.clone()).await.unwrap();
+    assert_eq!((page.records, page.rejected), (1, 0));
+    let result = page.items.remove(0);
     assert_eq!(result.catalog_items.len(), 1);
     let item = &result.catalog_items[0];
     assert!(item.direct);
@@ -523,10 +555,6 @@ async fn catalog_examples_prefer_direct_identifiers_and_follow_user_visibility()
         .execute(&pool)
         .await
         .unwrap();
-    let filtered = QueryMappings {
-        catalog_only: true,
-        ..mapping_query()
-    };
     let sequence = store
         .query(filtered.clone())
         .await

@@ -45,11 +45,12 @@ pub(super) async fn discover(
             let ids = sqlx::query_scalar::<_, String>(
                 r#"
 SELECT DISTINCT e.claim_id
-FROM unnest($1::text[]) requested (reference)
-JOIN mapping_endpoints e
-    ON
-        e.reference_hash = mapping_reference_hash(requested.reference)
-        AND e.reference = requested.reference
+FROM (
+    SELECT reference, mapping_reference_hash(reference) AS reference_hash
+    FROM unnest($1::text[]) AS roots (reference)
+    ORDER BY reference_hash
+) AS requested
+JOIN mapping_endpoints e USING (reference_hash, reference)
 JOIN mapping_claims USING (source_id, claim_id)
 LIMIT 100001
 "#,

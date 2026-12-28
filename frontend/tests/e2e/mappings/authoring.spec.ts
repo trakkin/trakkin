@@ -1,5 +1,5 @@
 import type { CheckMappingRequest, MappingEntry, MappingResult } from "#/lib/api/generated/client.ts";
-import { checked, claim, corrected, fingerprint, original, state } from "#tests/e2e/mappings/fixtures.ts";
+import { checked, claim, corrected, fingerprint, mappingPage, original, state } from "#tests/e2e/mappings/fixtures.ts";
 import { connection, fallback, json, localMappingSource, mockApi, source, sourceId } from "#tests/support/api.ts";
 import { blockLocalStorage, expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
 import { noArtwork } from "#tests/support/catalog.ts";
@@ -35,7 +35,7 @@ test("mapping editor uploads multi-mapping documents, checks them as they change
       }
       return json(route, state([local]));
     }
-    if (path === "/api/v1/mappings") return json(route, { fingerprint, items: [local], nextCursor: null });
+    if (path === "/api/v1/mappings") return json(route, mappingPage([local]));
     return fallback(route);
   });
   await page.goto("/mappings");
@@ -226,7 +226,7 @@ test("oversized mapping imports fail locally without saving", async ({ page }) =
     }
     if (path === "/api/v1/mappings/state") return json(route, state([]));
     if (path === "/api/v1/mappings/sources") return json(route, { fingerprint, sources: [localMappingSource] });
-    if (path === "/api/v1/mappings") return json(route, { fingerprint, items: [], nextCursor: null });
+    if (path === "/api/v1/mappings") return json(route, mappingPage([]));
     return fallback(route);
   });
   await page.goto("/mappings");
@@ -255,7 +255,7 @@ test("the editor opens from a link and closes with Back when storage is blocked"
     if (url.pathname === "/api/v1/mappings") {
       const claimId = url.searchParams.get("claimId");
       const found = claimId ? items.filter((item) => item.claimId === claimId) : items;
-      return json(route, { fingerprint, items: found, nextCursor: null });
+      return json(route, mappingPage(found));
     }
     return fallback(route);
   });
@@ -304,7 +304,7 @@ for (const action of ["delete", "revert"] as const) {
         return json(route, state(items, reads === 1 ? fingerprint : "fresh"));
       }
       if (path === "/api/v1/mappings") {
-        return json(route, { fingerprint: reads === 1 ? fingerprint : "fresh", items, nextCursor: null });
+        return json(route, mappingPage(items, reads === 1 ? fingerprint : "fresh"));
       }
       if (path === `/api/v1/mappings/original${action === "revert" ? "/revert" : ""}`) {
         writes.push(request.postDataJSON().expectedFingerprint);
@@ -338,7 +338,7 @@ test("a local decision can be explicitly reverted to its upstream record", async
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/v1/mappings/state") return json(route, state(items, revision));
-    if (path === "/api/v1/mappings") return json(route, { fingerprint: revision, items, nextCursor: null });
+    if (path === "/api/v1/mappings") return json(route, mappingPage(items, revision));
     if (path === "/api/v1/mappings/original/revert") {
       expect(route.request().postDataJSON()).toEqual({ expectedFingerprint: fingerprint });
       items = [claim("original", original, ["mirror"])];
@@ -371,7 +371,7 @@ test("an empty store supports creation, editing and local deletion", async ({ pa
       return json(route, state(items, "deleted"));
     }
     if (path === "/api/v1/mappings") {
-      if (request.method() === "GET") return json(route, { fingerprint: revision, items, nextCursor: null });
+      if (request.method() === "GET") return json(route, mappingPage(items, revision));
       const body = request.postDataJSON();
       expect(body.expectedFingerprint).toBe(revision);
       writes.push(body);
@@ -427,7 +427,7 @@ test("editing an upstream claim adds an independent higher-priority statement an
       return json(route, state(items, revision));
     }
     if (path === "/api/v1/mappings") {
-      if (request.method() === "GET") return json(route, { fingerprint: revision, items, nextCursor: null });
+      if (request.method() === "GET") return json(route, mappingPage(items, revision));
       expect(request.postDataJSON()).toEqual({
         expectedFingerprint: fingerprint,
         record: `${corrected}\n`,
@@ -469,7 +469,7 @@ test("a stale write preserves the record and refreshes its revision before retry
     if (path === "/api/v1/mappings/state") return json(route, state([], ++statusReads === 1 ? fingerprint : "new"));
     if (path === "/api/v1/mappings/check") return json(route, checked(request.postDataJSON()));
     if (path === "/api/v1/mappings") {
-      if (request.method() === "GET") return json(route, { fingerprint: "new", items: [], nextCursor: null });
+      if (request.method() === "GET") return json(route, mappingPage([], "new"));
       writes += 1;
       if (writes === 2) {
         expect(request.postDataJSON().expectedFingerprint).toBe("new");

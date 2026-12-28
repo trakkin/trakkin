@@ -1,5 +1,5 @@
 import { utf8Hex } from "#/lib/api/scalars.ts";
-import { claim, fingerprint, original } from "#tests/e2e/mappings/fixtures.ts";
+import { claim, fingerprint, mappingPage, original } from "#tests/e2e/mappings/fixtures.ts";
 import {
   connection,
   connectionId,
@@ -138,11 +138,9 @@ test("mapping pages load on demand, deduplicate claims, and reject mixed revisio
       });
     if (pathname === "/api/v1/mappings" && searchParams.has("endpoint")) {
       requests.push(searchParams);
-      if (searchParams.has("cursor"))
-        return json(route, { fingerprint: "b".repeat(64), items: [claim("two", "New rule")] });
+      if (searchParams.has("cursor")) return json(route, mappingPage([claim("two", "New rule")], "b".repeat(64)));
       return json(route, {
-        fingerprint,
-        items: [claim("one", original)],
+        ...mappingPage([claim("one", original)]),
         nextCursor: searchParams.get("endpoint") === "other.example://42" ? "next" : null,
       });
     }

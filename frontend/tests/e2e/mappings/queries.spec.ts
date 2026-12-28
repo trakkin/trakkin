@@ -1,6 +1,6 @@
 import type { MappingCatalogItem, MappingResult } from "#/lib/api/generated/client.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
-import { checked, claim, corrected, fingerprint, original, state } from "#tests/e2e/mappings/fixtures.ts";
+import { checked, claim, corrected, fingerprint, mappingPage, original, state } from "#tests/e2e/mappings/fixtures.ts";
 import { fallback, json, localMappingSource, mockApi } from "#tests/support/api.ts";
 import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
 import { catalogEntry, noArtwork } from "#tests/support/catalog.ts";
@@ -43,7 +43,7 @@ test("mapping hints combine source, relationship and exact reference filters wit
     if (url.pathname === "/api/v1/mappings/sources") return json(route, { fingerprint, sources: [localMappingSource] });
     if (url.pathname === "/api/v1/mappings") {
       requests.push(url);
-      return json(route, { fingerprint, items });
+      return json(route, mappingPage(items));
     }
     if (url.pathname === `/api/v1/sources/${example.sourceId}/items/${utf8Hex(example.itemKey)}`) {
       inspections++;
@@ -112,7 +112,7 @@ test("mapping records show authored validity and selected origins without runtim
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/v1/mappings/state") return json(route, state(items));
-    if (path === "/api/v1/mappings") return json(route, { fingerprint, items, nextCursor: null });
+    if (path === "/api/v1/mappings") return json(route, mappingPage(items));
     if (path === "/api/v1/mappings/sources")
       return json(route, {
         fingerprint,
@@ -144,7 +144,7 @@ test("mapping views navigate to paginated local changes and preserve other filte
     if (url.pathname === "/api/v1/mappings") {
       requests.push(url);
       return json(route, {
-        fingerprint,
+        ...state([local, second]),
         items: [url.searchParams.has("cursor") ? second : local],
         nextCursor: url.searchParams.has("cursor") ? null : "next",
       });
@@ -163,6 +163,7 @@ test("mapping views navigate to paginated local changes and preserve other filte
   expect(requests.at(-1)?.searchParams.get("source")).toBe("local");
   await page.getByRole("button", { name: "Next page", exact: true }).click();
   await expect(list).toContainText("a://1");
+  await expect(page.getByLabel("Mapping records").getByRole("definition")).toHaveText(["2", "2", "0"]);
   expect(requests.at(-1)?.searchParams.get("source")).toBe("local");
   expect(requests.at(-1)?.searchParams.get("cursor")).toBe("next");
   await page.goto("/mappings?source=local&endpoint=a%3A%2F%2F1");
@@ -194,7 +195,7 @@ test("claims remain searchable and paginated with visible decisions", async ({ p
       queries.push(url);
       const second = url.searchParams.has("cursor");
       return json(route, {
-        fingerprint,
+        ...state([claim("first", original), claim("second", corrected)]),
         items: [claim(second ? "second" : "first", second ? corrected : original, ["community"], ["#@note Reviewed"])],
         nextCursor: second ? null : "next",
       });
@@ -242,7 +243,7 @@ test("mapping rows distinguish decisions and keep technical details out of the m
   await mockApi(page, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/v1/mappings/state") return json(route, state(items));
-    if (path === "/api/v1/mappings") return json(route, { fingerprint, items, nextCursor: null });
+    if (path === "/api/v1/mappings") return json(route, mappingPage(items));
     if (path === "/api/v1/mappings/sources") {
       return json(route, {
         fingerprint,
@@ -296,7 +297,7 @@ test("record changes discard stale queries and reload status", async ({ page }) 
     if (url.pathname === "/api/v1/mappings") {
       if (url.searchParams.get("expectedFingerprint") === fingerprint)
         return json(route, { code: "mappings_changed", message: "Mappings changed", fieldProblems: [] }, 409);
-      return json(route, { fingerprint: "new", items: [claim("new", corrected)], nextCursor: null });
+      return json(route, mappingPage([claim("new", corrected)], "new"));
     }
     return fallback(route);
   });
@@ -308,7 +309,7 @@ test("record changes discard stale queries and reload status", async ({ page }) 
 test("the list starts with mappings for the catalog and can include every other mapping", async ({ page }) => {
   const items = [
     { ...claim("in-catalog", original), catalogItems: [example] },
-    claim("off-catalog", "a://uncollected <=> b://uncollected"),
+    { ...claim("off-catalog", "a://uncollected <=> b://uncollected"), rejected: true },
   ];
   const filters: boolean[] = [];
   await mockApi(page, async (route) => {
@@ -318,11 +319,8 @@ test("the list starts with mappings for the catalog and can include every other 
     if (url.pathname === "/api/v1/mappings") {
       const filtered = url.searchParams.get("catalogOnly") === "true";
       filters.push(filtered);
-      return json(route, {
-        fingerprint,
-        items: filtered ? items.filter((item) => item.catalogItems.length) : items,
-        nextCursor: null,
-      });
+      const matches = filtered ? items.filter((item) => item.catalogItems.length) : items;
+      return json(route, mappingPage(matches));
     }
     return fallback(route);
   });
@@ -330,15 +328,19 @@ test("the list starts with mappings for the catalog and can include every other 
   const rows = page.getByRole("list", { name: "Mapping claims" }).getByRole("listitem");
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText("The Matrix");
+  const totals = page.getByLabel("Mapping records").getByRole("definition");
+  await expect(totals).toHaveText(["1", "1", "0"]);
   const filter = page.getByRole("switch", { name: "In catalog", exact: true });
   await expect(filter).toBeChecked();
   await filter.click();
   await expect(filter).not.toBeChecked();
   await expect(rows).toHaveCount(2);
+  await expect(totals).toHaveText(["2", "1", "1"]);
   await expect(page).toHaveURL(/\/mappings\?catalog=false$/);
   await filter.click();
   await expect(rows).toHaveCount(1);
   await expect(page).toHaveURL(/\/mappings$/);
+  await expect(totals).toHaveText(["1", "1", "0"]);
   expect(filters).toEqual([true, false, true]);
   await expectNoHorizontalOverflow(page);
 });
@@ -348,12 +350,15 @@ test("a search with nothing in the catalog can widen to every mapping", async ({
   await mockApi(page, async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/v1/mappings/state") return json(route, state([item]));
-    if (url.pathname === "/api/v1/mappings")
-      return json(route, { fingerprint, items: url.searchParams.has("catalogOnly") ? [] : [item], nextCursor: null });
+    if (url.pathname === "/api/v1/mappings") {
+      const items = url.searchParams.has("catalogOnly") ? [] : [item];
+      return json(route, mappingPage(items));
+    }
     return fallback(route);
   });
   await page.goto("/mappings?q=Matrix");
   await expect(page.getByRole("status")).toContainText("No mappings in your catalog");
+  await expect(page.getByLabel("Mapping records").getByRole("definition")).toHaveText(["0", "0", "0"]);
   await page.getByRole("button", { name: "Show all mappings" }).click();
   await expect(page).toHaveURL(/\/mappings\?q=Matrix&catalog=false$/);
   await expect(page.getByRole("list", { name: "Mapping claims" })).toContainText("movie/603");
@@ -373,11 +378,7 @@ test("catalog refresh reloads matches and preserves drafts at the same corpus re
     if (url.pathname === "/api/v1/mappings/check") return json(route, checked(request.postDataJSON()));
     if (url.pathname === "/api/v1/mappings/sources") return json(route, { fingerprint, sources: [localMappingSource] });
     if (url.pathname === "/api/v1/mappings")
-      return json(route, {
-        fingerprint,
-        items: [{ ...item, catalogItems: inCatalog ? [example] : [] }],
-        nextCursor: null,
-      });
+      return json(route, mappingPage([{ ...item, catalogItems: inCatalog ? [example] : [] }]));
     if (url.pathname === `/api/v1/sources/${example.sourceId}/items/${utf8Hex(example.itemKey)}`)
       return json(route, catalogEntry(example.title, example.itemKey).item);
     return fallback(route);
@@ -406,11 +407,10 @@ test("search cancels the pending continuation for the previous mapping query", a
     if (url.pathname !== "/api/v1/mappings") return fallback(route);
     if (continuation(route.request().url())) {
       await releasePage.promise;
-      return json(route, { fingerprint, items: [claim("old", original)], nextCursor: null });
+      return json(route, mappingPage([claim("old", original)]));
     }
-    if (url.searchParams.get("search") === "revised")
-      return json(route, { fingerprint, items: [claim("new", corrected)], nextCursor: null });
-    return json(route, { fingerprint, items: [claim("first", original)], nextCursor: "more" });
+    if (url.searchParams.get("search") === "revised") return json(route, mappingPage([claim("new", corrected)]));
+    return json(route, { ...mappingPage([claim("first", original)]), nextCursor: "more" });
   });
   await page.goto("/mappings");
   const claims = page.getByRole("list", { name: "Mapping claims" });
@@ -446,7 +446,7 @@ test("a catalog-filter cursor conflict restarts its query even when the corpus r
         return json(route, { code: "mappings_changed", message: "Catalog changed", fieldProblems: [] }, 409);
       }
       return json(route, {
-        fingerprint,
+        ...state(changed ? [fresh] : [first, fresh]),
         items: changed ? [fresh] : [first],
         nextCursor: changed ? null : "old-catalog-cursor",
       });

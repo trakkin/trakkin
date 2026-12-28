@@ -7,6 +7,7 @@ import type {
   ProviderResponse,
   Scan,
 } from "#/lib/api/generated/client.ts";
+import { mappingPage, state } from "#tests/e2e/mappings/fixtures.ts";
 
 const providerSourceId = "88888888-8888-4888-8888-888888888888";
 
@@ -119,8 +120,8 @@ export async function fallback(route: Route) {
       oidc: false,
     });
   if (url.pathname === "/api/v1/notifications" || url.pathname === "/api/v1/connections") return json(route, []);
-  if (url.pathname === "/api/v1/mappings")
-    return json(route, { fingerprint: "e".repeat(64), items: [], nextCursor: null });
+  if (url.pathname === "/api/v1/mappings/state") return json(route, state([]));
+  if (url.pathname === "/api/v1/mappings") return json(route, mappingPage([]));
   if (url.pathname === "/api/v1/mappings/entries") return json(route, []);
   if (/^\/api\/v1\/sources\/[^/]+\/items\/filters$/.test(url.pathname))
     return json(route, [

@@ -414,15 +414,15 @@ async fn mapped_in(
 ) -> Result<BTreeSet<String>, ApplicationError> {
     sqlx::query_scalar(
         r#"
-        SELECT reference
-        FROM unnest($1::TEXT[]) AS reference
+        SELECT requested.reference
+        FROM unnest($1::TEXT[]) AS requested (reference)
         WHERE EXISTS (
             SELECT 1
             FROM mapping_endpoints e
             JOIN mapping_claims USING (source_id, claim_id)
             WHERE
-                e.reference_hash = mapping_reference_hash(reference)
-                AND e.reference = reference
+                e.reference_hash = mapping_reference_hash(requested.reference)
+                AND e.reference = requested.reference
         )
         "#,
     )

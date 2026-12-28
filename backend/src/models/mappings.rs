@@ -68,6 +68,8 @@ pub struct MappingCatalogItem {
 #[serde(rename_all = "camelCase")]
 pub struct MappingPage {
     pub fingerprint: String,
+    pub records: u64,
+    pub rejected: u64,
     pub items: Vec<MappingResult>,
     pub next_cursor: Option<String>,
 }

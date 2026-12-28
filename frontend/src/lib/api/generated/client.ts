@@ -1183,6 +1183,8 @@ export const MappingOperator = {
   implication: "implication",
 } as const;
 
+export type Unsigned64 = string;
+
 export interface MappingResult {
   canonicalRecord: string;
   canonicalStatement: string;
@@ -1196,9 +1198,12 @@ export interface MappingResult {
 }
 
 export interface MappingPage {
+  active: Unsigned64;
   fingerprint: string;
   items: MappingResult[];
   nextCursor?: string | null;
+  records: Unsigned64;
+  rejected: Unsigned64;
 }
 
 export type MappingPositionContext = { [key: string]: string };
@@ -1224,8 +1229,6 @@ export const MappingSourceKind = {
   local: "local",
   git: "git",
 } as const;
-
-export type Unsigned64 = string;
 
 export interface MappingSourceResponse {
   branch?: string | null;

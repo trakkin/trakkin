@@ -26,6 +26,8 @@ struct Cursor {
 struct PageHeader {
     claim_id: String,
     estimated_bytes: i64,
+    records: i64,
+    rejected: i64,
 }
 
 #[derive(FromRow)]
@@ -113,6 +115,8 @@ pub(super) async fn page(
     };
     Ok(MappingPage {
         fingerprint: state.fingerprint,
+        records: headers.first().map_or(0, |row| row.records as u64),
+        rejected: headers.first().map_or(0, |row| row.rejected as u64),
         items: load_records(connection, user_id, ids).await?,
         next_cursor,
     })
@@ -193,28 +197,31 @@ fn operator_token(operator: Option<MappingOperator>) -> Option<&'static str> {
 }
 
 fn matching_claims(query: QueryMappings, after: String) -> QueryBuilder<Postgres> {
-    let mut sql = QueryBuilder::new(
-        "SELECT
-    claim.claim_id,
-    (
-        octet_length(origin.canonical_record)
-        + octet_length(origin.canonical_statement)
-        + octet_length(origin.metadata::text)
-        + 2048
-    )::bigint AS estimated_bytes
-FROM mapping_claims claim
-JOIN
-    mapping_origins origin
-    ON origin.source_id = claim.source_id AND origin.claim_id = claim.claim_id
-WHERE claim.claim_id > ",
-    );
-    sql.push_bind(after);
+    let search = query.search.filter(|value| !value.is_empty());
+    let needs_origin =
+        search.is_some() || query.canonical_statement.is_some() || query.operator.is_some();
+    let filtered = needs_origin
+        || query.source.is_some()
+        || query.claim_id.is_some()
+        || query.endpoint.is_some()
+        || query.catalog_only;
+    let mut sql = QueryBuilder::new("WITH matches AS ");
+    // Reuse expensive catalog and text matches. For broad filters, let PostgreSQL
+    // count in parallel and seek directly to the page instead of spooling every row.
+    if !query.catalog_only && search.is_none() {
+        sql.push("NOT MATERIALIZED ");
+    }
+    sql.push("(SELECT claim.claim_id, claim.source_id, claim.rejected FROM mapping_claims claim");
+    if needs_origin {
+        sql.push(" JOIN mapping_origins origin USING (source_id, claim_id)");
+    }
+    sql.push(" WHERE TRUE");
     if let Some(source) = query.source {
         sql.push(" AND EXISTS (SELECT 1 FROM mapping_origins member WHERE member.source_id = ")
             .push_bind(source)
             .push(" AND member.claim_id = claim.claim_id)");
     }
-    if let Some(search) = query.search.filter(|value| !value.is_empty()) {
+    if let Some(search) = search {
         sql.push(" AND origin.canonical_record ILIKE ")
             .push_bind(contains_pattern(&search));
     }
@@ -249,28 +256,52 @@ WHERE claim.claim_id > ",
         .push(")");
     }
     if query.catalog_only {
+        // Visit the endpoint indexes in key order and hash each distinct root only once.
         sql.push(
             " AND claim.claim_id IN (
             SELECT endpoint.claim_id FROM (
-                SELECT DISTINCT unnest(i.address_roots) AS reference
-                FROM catalog_items i
-                JOIN sources s ON s.id = i.source_id AND s.removed_at IS NULL
-                JOIN connections c ON c.id = s.connection_id
-                WHERE i.tracked AND i.removed_at IS NULL AND c.user_id = ",
+                SELECT reference, mapping_reference_hash(reference) AS reference_hash
+                FROM (
+                    SELECT DISTINCT unnest(i.address_roots) AS reference
+                    FROM catalog_items i
+                    JOIN sources s ON s.id = i.source_id AND s.removed_at IS NULL
+                    JOIN connections c ON c.id = s.connection_id
+                    WHERE i.tracked AND i.removed_at IS NULL AND c.user_id = ",
         )
         .push_bind(query.user_id)
         .push(
             "
+                ) roots ORDER BY reference_hash
             ) catalog
-            JOIN mapping_endpoints endpoint
-              ON endpoint.reference_hash = mapping_reference_hash(catalog.reference)
-             AND endpoint.reference = catalog.reference
+            JOIN mapping_endpoints endpoint USING (reference_hash, reference)
             JOIN mapping_sources source ON source.id = endpoint.source_id AND source.enabled
         )",
         );
     }
-    sql.push(" ORDER BY claim.claim_id LIMIT ")
-        .push_bind(i64::from(query.limit) + 1);
+    sql.push("), totals AS (");
+    if filtered {
+        sql.push(
+            "SELECT count(*) AS records, count(*) FILTER (WHERE rejected) AS rejected FROM matches",
+        );
+    } else {
+        sql.push("SELECT records, rejected FROM mapping_statistics WHERE singleton");
+    }
+    sql.push(
+        ") SELECT page.claim_id, totals.records, totals.rejected, (
+        octet_length(origin.canonical_record)
+        + octet_length(origin.canonical_statement)
+        + octet_length(origin.metadata::text)
+        + 2048
+    )::bigint AS estimated_bytes
+    FROM (SELECT * FROM matches WHERE claim_id > ",
+    )
+    .push_bind(after)
+    .push(" ORDER BY claim_id LIMIT ")
+    .push_bind(i64::from(query.limit) + 1)
+    .push(
+        ") page JOIN mapping_origins origin USING (source_id, claim_id)
+        CROSS JOIN totals ORDER BY page.claim_id",
+    );
     sql
 }
 

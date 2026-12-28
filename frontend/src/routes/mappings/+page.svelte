@@ -58,6 +58,7 @@ let pages = $state<MappingPage[]>([]);
 let pageIndex = $state(0);
 let selected = $state.raw<MappingResult>();
 let list = $state<HTMLElement>();
+let viewport = $state<HTMLDivElement>();
 let queryLoading = $state(false);
 let queryError = $state("");
 let busy = $state(false);
@@ -137,11 +138,11 @@ async function loadPage(params: QueryMappingsParams): Promise<void> {
     if (signal.aborted) return;
     if (params.cursor) {
       pages = [...pages, page];
-      pageIndex += 1;
+      showPage(pageIndex + 1);
     } else {
       pages = [page];
+      selected = page.items.find(({ claimId }) => claimId === selected?.claimId);
     }
-    selected = page.items.find(({ claimId }) => claimId === selected?.claimId);
   } catch (error) {
     if (signal.aborted) return;
     if (!params.cursor) selected = undefined;
@@ -153,6 +154,7 @@ async function loadPage(params: QueryMappingsParams): Promise<void> {
 
 function showPage(index: number): void {
   pageIndex = index;
+  if (viewport) viewport.scrollTop = 0;
   selected = undefined;
 }
 
@@ -364,7 +366,10 @@ async function removeMapping(): Promise<void> {
         {/snippet}
       </EmptyState>
     {:else}
-      <div class="@container min-h-0 flex-1 overflow-y-auto">
+      <div
+        bind:this={viewport}
+        class="@container min-h-0 flex-1 overflow-y-auto"
+      >
         <div
           aria-hidden="true"
           class="page-gutter mapping-row sticky top-0 z-1 border-b border-border-subtle bg-surface-raised py-2 text-meta font-medium text-text-muted"
@@ -394,20 +399,24 @@ async function removeMapping(): Promise<void> {
     >
       <dl
         aria-label="Mapping records"
+        aria-live="polite"
+        aria-busy={queryLoading}
         class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1"
       >
-        <div class="flex items-baseline gap-1.5 whitespace-nowrap">
-          <dt class="order-2">{mappingState.records === "1" ? "record" : "records"}</dt>
-          <dd class="tabular-nums text-text-secondary">{BigInt(mappingState.records).toLocaleString()}</dd>
-        </div>
-        <div class="flex items-baseline gap-1.5 whitespace-nowrap">
-          <dt class="order-2">included</dt>
-          <dd class="tabular-nums text-text-secondary">{BigInt(mappingState.active).toLocaleString()}</dd>
-        </div>
-        <div class="flex items-baseline gap-1.5 whitespace-nowrap">
-          <dt class="order-2">excluded</dt>
-          <dd class="tabular-nums text-text-secondary">{BigInt(mappingState.rejected).toLocaleString()}</dd>
-        </div>
+        {#if currentPage}
+          <div class="flex items-baseline gap-1.5 whitespace-nowrap">
+            <dt class="order-2">{currentPage.records === "1" ? "record" : "records"}</dt>
+            <dd class="tabular-nums text-text-secondary">{BigInt(currentPage.records).toLocaleString()}</dd>
+          </div>
+          <div class="flex items-baseline gap-1.5 whitespace-nowrap">
+            <dt class="order-2">included</dt>
+            <dd class="tabular-nums text-text-secondary">{BigInt(currentPage.active).toLocaleString()}</dd>
+          </div>
+          <div class="flex items-baseline gap-1.5 whitespace-nowrap">
+            <dt class="order-2">excluded</dt>
+            <dd class="tabular-nums text-text-secondary">{BigInt(currentPage.rejected).toLocaleString()}</dd>
+          </div>
+        {/if}
       </dl>
       <Pagination
         label="Mapping pagination"
