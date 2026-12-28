@@ -11,13 +11,25 @@ import Folder from "@lucide/svelte/icons/folder";
 import GitBranch from "@lucide/svelte/icons/git-branch";
 import History from "@lucide/svelte/icons/history";
 import ListChecks from "@lucide/svelte/icons/list-checks";
+import ListTodo from "@lucide/svelte/icons/list-todo";
 import Package from "@lucide/svelte/icons/package";
 import Search from "@lucide/svelte/icons/search";
 import SearchX from "@lucide/svelte/icons/search-x";
 import Server from "@lucide/svelte/icons/server";
 import ShieldCheck from "@lucide/svelte/icons/shield-check";
 import X from "@lucide/svelte/icons/x";
-import { Dialog, EmptyState, IconButton, Spinner, type NavigationItem } from "@trakkin/svelte";
+import {
+  Button,
+  Dialog,
+  EmptyState,
+  IconButton,
+  MediaArtwork,
+  Notice,
+  Spinner,
+  type ArtworkImage,
+  type NavigationItem,
+} from "@trakkin/svelte";
+import { joined } from "@trakkin/svelte/format";
 import { Command } from "bits-ui";
 import { tick } from "svelte";
 import { catalogHref } from "#/lib/api/catalog.ts";
@@ -25,11 +37,12 @@ import { getCatalog } from "#/lib/api/generated/client.ts";
 import { mappingHref } from "#/lib/api/mappings.ts";
 import { loadSourceDirectory, type SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
 import { accessIssue, administration, navigation } from "#/lib/components/layout/navigation.ts";
+import { artworkImages, iconImages } from "#/lib/presentation/artwork.ts";
 import { session } from "#/lib/state/session.ts";
 
 type Props = { open: boolean };
 
-type Destination = NavigationItem & { detail?: string; keywords?: string };
+type Destination = NavigationItem & { detail?: string; keywords?: string; images?: ArtworkImage[] };
 
 let { open = $bindable() }: Props = $props();
 
@@ -63,11 +76,19 @@ const views: Destination[] = [
   { label: "Mapping sources", href: resolve("mappings/sources"), icon: GitBranch },
   { label: "Local mappings", href: mappingHref({ source: "local" }), icon: Folder },
   { label: "Run history", href: resolve("synchronization?tab=runs"), icon: History, keywords: "synchronization" },
+  {
+    label: "Runs awaiting review",
+    href: resolve("synchronization?tab=runs&status=awaiting_review"),
+    icon: ListTodo,
+    keywords: "pending approval synchronization",
+  },
   { label: "Findings", href: resolve("synchronization?tab=findings"), icon: ListChecks, keywords: "synchronization" },
 ];
 let query = $state("");
 let sources = $state.raw<SourceDirectoryEntry[]>([]);
 let results = $state.raw<Destination[]>([]);
+let revision = $state(0);
+let loading = $state(false);
 let searching = $state(false);
 let directoryFailed = $state(false);
 let searchFailed = $state(false);
@@ -84,12 +105,14 @@ const libraries = $derived.by(() => {
         label: connection.displayName,
         detail: providerName,
         icon: Server,
+        images: iconImages(connection.icon, connection.providerIcon),
         href: catalogHref(connection.id),
       });
     }
     items.push({
       label: source.displayName,
-      detail: connection.displayName,
+      detail: joined(connection.displayName, source.accountDisplayName),
+      images: iconImages(source.icon),
       icon: Folder,
       href: catalogHref(connection.id, source.id),
     });
@@ -116,6 +139,12 @@ $effect(() => {
   if (!open) return;
   opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
   query = "";
+});
+
+$effect(() => {
+  if (!open) return;
+  void revision;
+  loading = true;
   sources = [];
   directoryFailed = false;
   const controller = new AbortController();
@@ -125,6 +154,9 @@ $effect(() => {
     })
     .catch(() => {
       if (!controller.signal.aborted) directoryFailed = true;
+    })
+    .finally(() => {
+      if (!controller.signal.aborted) loading = false;
     });
   return () => controller.abort();
 });
@@ -153,22 +185,22 @@ $effect(() => {
             return null;
           },
         );
-        for (const { item } of page?.entries ?? []) {
+        if (signal.aborted) return;
+        for (const { item, ancestors } of page?.entries ?? []) {
           const href = catalogHref(connection.id, source.id, item.key);
           hits.set(href, {
             label: item.title || item.key,
             icon: File,
-            detail: `${connection.displayName} \u00b7 ${source.displayName}`,
+            images: artworkImages(item.artwork, "square"),
+            detail: joined(ancestors.map(({ title }) => title).join(" / "), source.displayName, connection.displayName),
             href,
           });
         }
+        results = [...hits.values()].slice(0, 12);
       }
     }
     await Promise.all(Array.from({ length: 3 }, searchLibraries));
-    if (!signal.aborted) {
-      results = [...hits.values()].slice(0, 12);
-      searching = false;
-    }
+    if (!signal.aborted) searching = false;
   }, 300);
   return () => {
     clearTimeout(timer);
@@ -216,7 +248,7 @@ async function select(href: string) {
           class="min-w-0 flex-1 bg-transparent text-body outline-none! placeholder:text-text-muted"
           placeholder="Search this workspace&hellip;"
         />
-        {#if searching}<Spinner size={14} />{/if}
+        {#if loading || searching}<Spinner size={14} />{/if}
         <IconButton
           size="sm"
           label="Close quick jump"
@@ -240,15 +272,34 @@ async function select(href: string) {
                     onSelect={() => void select(item.href)}
                     class="group flex cursor-pointer items-center gap-2.5 rounded-control px-2.5 py-2 text-label text-text-secondary outline-none data-selected:bg-accent/8 data-selected:text-accent"
                   >
-                    <item.icon
-                      size={15}
-                      aria-hidden="true"
-                      class="shrink-0"
-                    />
-                    <span class="min-w-0 flex-1 truncate">{item.label}</span>
-                    {#if item.detail}<span class="max-w-2/5 truncate text-meta text-text-muted">
-                        {item.detail}
-                      </span>{/if}
+                    {#if item.images}
+                      <MediaArtwork
+                        images={item.images}
+                        shape="square"
+                        frame="thumbnail"
+                        class="size-8 shrink-0"
+                      >
+                        {#snippet placeholder()}
+                          <item.icon
+                            size={15}
+                            aria-hidden="true"
+                            class="text-text-muted"
+                          />
+                        {/snippet}
+                      </MediaArtwork>
+                    {:else}
+                      <item.icon
+                        size={15}
+                        aria-hidden="true"
+                        class="shrink-0"
+                      />
+                    {/if}
+                    <span class="min-w-0 flex-1">
+                      <span class="block truncate">{item.label}</span>
+                      {#if item.detail}
+                        <span class="block truncate text-meta text-text-muted">{item.detail}</span>
+                      {/if}
+                    </span>
                     <ArrowRight
                       size={14}
                       class="shrink-0 opacity-0 group-data-selected:opacity-100"
@@ -259,28 +310,40 @@ async function select(href: string) {
               </Command.GroupItems>
             </Command.Group>
           {:else}
-            {#if searching}<p
+            {#if loading || searching}<p
                 class="p-6 text-center text-label text-text-muted"
                 role="status"
               >
                 Searching libraries&hellip;
               </p>
-            {:else}<EmptyState
+            {:else if !directoryFailed && !searchFailed}<EmptyState
                 icon={SearchX}
                 title="No results"
                 description="Try a shorter search or check the spelling."
               />{/if}
           {/each}
-          {#if directoryFailed || searchFailed}
-            <p
-              role="status"
-              class="px-2 py-3 text-meta text-warning"
-            >
-              {directoryFailed ? "Libraries could not be loaded." : "Some libraries could not be searched."}
-            </p>
-          {/if}
         </Command.Viewport>
       </Command.List>
+      {#if directoryFailed || searchFailed}
+        <Notice
+          tone="warning"
+          class="mx-2 mb-2"
+        >
+          {directoryFailed ? "Libraries could not be loaded." : "Some libraries could not be searched."}
+          {#snippet actions()}
+            <Button
+              size="sm"
+              variant="ghost"
+              onclick={() => {
+                revision++;
+                input?.focus();
+              }}
+            >
+              Retry
+            </Button>
+          {/snippet}
+        </Notice>
+      {/if}
       <div
         aria-hidden="true"
         class="flex shrink-0 items-center gap-2 border-t border-border-subtle bg-white/2 px-4 py-2.5 text-meta text-text-muted"
