@@ -28,6 +28,10 @@ pub struct ConnectionDiscovery {
     #[serde(with = "time::serde::timestamp::milliseconds::option")]
     #[schema(value_type = Option<i64>)]
     pub finished_at: Option<OffsetDateTime>,
+    #[doc = "Next automatic connection attempt, in Unix milliseconds."]
+    #[serde(with = "time::serde::timestamp::milliseconds::option")]
+    #[schema(value_type = Option<i64>)]
+    pub retry_at: Option<OffsetDateTime>,
     #[serde(skip)]
     #[schema(ignore)]
     pub request_id: Option<Uuid>,
@@ -86,6 +90,8 @@ ON CONFLICT (connection_id) DO UPDATE
         status = 'queued',
         cancel_requested = FALSE,
         error = NULL,
+        retry_at = NULL,
+        retries = 0,
         created_at = excluded.created_at,
         started_at = NULL,
         finished_at = NULL,
@@ -142,10 +148,27 @@ RETURNING *
     pub async fn claim(&self) -> Result<Option<ConnectionDiscovery>, DiscoveryError> {
         Ok(sqlx::query_as(
             "UPDATE connection_discoveries discovery SET
-    status = 'running', started_at = current_timestamp
+    status = 'running', started_at = current_timestamp,
+    id = CASE WHEN retry_at IS NULL THEN id ELSE gen_random_uuid() END,
+    created_at = coalesce(retry_at, created_at),
+    retries = retries + (retry_at IS NOT NULL)::integer,
+    retry_at = NULL, finished_at = NULL, error = NULL
 FROM (
-    SELECT connection_id FROM connection_discoveries WHERE status = 'queued'
-    ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT 1
+    SELECT d.connection_id FROM connection_discoveries d
+    JOIN connections c ON c.id = d.connection_id
+    WHERE
+        d.status = 'queued' OR (
+            d.retry_at <= current_timestamp AND c.status = 'unavailable'
+            AND NOT EXISTS (
+                SELECT 1 FROM authentication_sessions a
+                WHERE
+                    a.connection_id = c.id
+                    AND a.status IN ('waiting', 'input_required')
+                    AND a.expires_at > current_timestamp
+            )
+        )
+    ORDER BY coalesce(d.retry_at, d.created_at), d.id
+    FOR UPDATE OF d SKIP LOCKED LIMIT 1
 ) next
 WHERE discovery.connection_id = next.connection_id RETURNING discovery.*
 ",
@@ -193,7 +216,7 @@ RETURNING *
     pub async fn finish(
         &self,
         id: Uuid,
-        error: Option<&str>,
+        error: Option<&ApplicationError>,
     ) -> Result<ConnectionDiscovery, DiscoveryError> {
         sqlx::query_as(
             "UPDATE connection_discoveries SET
@@ -205,15 +228,67 @@ RETURNING *
         ELSE 'failed'
     END,
     error = CASE WHEN cancel_requested THEN NULL ELSE $2 END,
+    retry_at
+    = CASE WHEN NOT cancel_requested THEN background_retry_at(retries, $3) END,
     finished_at = current_timestamp
 WHERE id = $1 AND NOT terminal RETURNING *
 ",
         )
         .bind(id)
-        .bind(error)
+        .bind(error.map(|error| &error.message))
+        .bind(error.and_then(ApplicationError::background_retry_seconds))
         .fetch_optional(&self.pool)
         .await?
         .ok_or(DiscoveryError::NotFound)
+    }
+
+    pub async fn provider_exited(&self, connection: Uuid) -> Result<bool, DiscoveryError> {
+        let mut tx = self.pool.begin().await?;
+        let changed = sqlx::query(
+            "UPDATE connections SET status = 'unavailable', updated_at = current_timestamp
+WHERE id = $1 AND status = 'ready'",
+        )
+        .bind(connection)
+        .execute(&mut *tx)
+        .await?;
+        if changed.rows_affected() == 0 {
+            return Ok(false);
+        }
+        let scheduled = sqlx::query(
+            "UPDATE connection_discoveries SET
+    id = gen_random_uuid(),
+    status = 'failed',
+    error = 'The provider stopped unexpectedly.',
+    retries
+    = CASE
+        WHEN
+            finished_at < current_timestamp - interval '5 minutes'
+            THEN 0
+        ELSE retries
+    END,
+    retry_at = background_retry_at(
+        CASE
+            WHEN
+                finished_at < current_timestamp - interval '5 minutes'
+                THEN 0
+            ELSE retries
+        END,
+        0
+    ),
+    created_at = current_timestamp,
+    started_at = NULL,
+    finished_at = current_timestamp,
+    request_id = NULL
+WHERE connection_id = $1 AND status = 'succeeded'",
+        )
+        .bind(connection)
+        .execute(&mut *tx)
+        .await?;
+        if scheduled.rows_affected() == 0 {
+            return Ok(false);
+        }
+        tx.commit().await?;
+        Ok(true)
     }
 
     pub async fn recover(&self) -> Result<(), DiscoveryError> {

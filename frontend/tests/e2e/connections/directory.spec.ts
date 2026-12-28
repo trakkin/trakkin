@@ -52,3 +52,41 @@ test("connection renaming keeps focus and recovers from errors", async ({ page }
   await page.keyboard.press("Escape");
   await expect(trigger).toBeFocused();
 });
+
+test("an unavailable connection shows its next attempt and recovers in place", async ({ page }) => {
+  await page.clock.install();
+  let online = false;
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/connections") {
+      const status = online
+        ? { status: "ready" }
+        : {
+            status: "unavailable",
+            retryAt: Date.now() + 8000,
+            discoveryError: "Server is offline.",
+          };
+      return json(route, [{ ...connection, ...status, sources: [] }]);
+    }
+    if (path.endsWith("/inspection"))
+      return json(route, {
+        fields: [],
+        settings: [],
+        configuredSecretKeys: [],
+        fieldProblems: [],
+        authenticationMethods: [],
+      });
+    return fallback(route);
+  });
+  await page.goto("/integrations/connections");
+  const row = page.getByRole("listitem", { name: connection.displayName });
+  await expect(row).toContainText("Retry scheduled");
+  await row.getByRole("button", { name: /Expand/ }).click();
+  await expect(row).toContainText("Server is offline.");
+  await expect(row.getByRole("button", { name: "Retry now" })).toBeVisible();
+  online = true;
+  await page.clock.fastForward(31_000);
+  await expect(row).toContainText("Connected");
+  await expect(row.getByRole("button", { name: "Retry now" })).toHaveCount(0);
+  await expect(row.getByRole("tab", { name: "Settings & account" })).toBeVisible();
+});

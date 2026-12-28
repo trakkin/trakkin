@@ -274,6 +274,20 @@ async fn discovery_preserves_source_choices_and_leaves_new_sources_unselected() 
         .select_connection_sources(CONNECTION_ID, vec![anime_id], false)
         .await
         .unwrap();
+    let pool = database.pool();
+    let scope = || {
+        sqlx::query_as::<_, (i64, uuid::Uuid)>(
+            "SELECT execution_revision, callback_key FROM connections WHERE id = $1",
+        )
+        .bind(CONNECTION_ID)
+        .fetch_one(&pool)
+    };
+    let initial_scope = scope().await.unwrap();
+    repository
+        .publish_connection_snapshot(snapshot.clone())
+        .await
+        .unwrap();
+    assert_eq!(scope().await.unwrap(), initial_scope);
     let mut movies = anime;
     movies.key.value = "movies".into();
     movies.display_name = "Movies".into();
@@ -326,6 +340,7 @@ async fn discovery_preserves_source_choices_and_leaves_new_sources_unselected() 
         .await
         .unwrap();
     assert_eq!(rediscovered.len(), 2);
+    assert_ne!(scope().await.unwrap().1, initial_scope.1);
     let connections = repository.directory(OWNER_ID).await.unwrap();
     assert!(connections[0].icon);
     assert!(!connections[0].provider_icon);

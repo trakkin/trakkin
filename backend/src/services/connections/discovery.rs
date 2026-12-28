@@ -3,7 +3,7 @@ use std::time::Duration;
 use time::OffsetDateTime;
 use tracing::Instrument;
 
-use super::{ConnectionCoordinator, OpenConnection, coordinator::discovery_failure_message};
+use super::{ConnectionCoordinator, OpenConnection, coordinator::discovery_failure};
 use crate::{
     adapters::contract::AdapterLauncher,
     storage::discovery::{ConnectionDiscoveryStore, DiscoveryError},
@@ -17,6 +17,7 @@ pub struct DiscoveryWorker<L: AdapterLauncher> {
 impl<L> DiscoveryWorker<L>
 where
     L: AdapterLauncher,
+    L::Error: crate::error::IntoApplicationError,
 {
     pub fn new(store: ConnectionDiscoveryStore, coordinator: ConnectionCoordinator<L>) -> Self {
         Self { store, coordinator }
@@ -42,7 +43,9 @@ where
                 }
             };
             let cancelled = match current {
-                Some(current) => current.id != job.id || current.status != "running" || current.cancel_requested,
+                Some(current) => {
+                    current.id != job.id || current.status != "running" || current.cancel_requested
+                }
                 None => return Ok(true),
             };
             if !cancelled {
@@ -50,9 +53,12 @@ where
                     loop {
                         tokio::time::sleep(Duration::from_millis(250)).await;
                         match self.store.get(job.connection_id).await {
-                            Ok(Some(current)) if current.id == job.id && current.status == "running" && !current.cancel_requested => {},
+                            Ok(Some(current))
+                                if current.id == job.id
+                                    && current.status == "running"
+                                    && !current.cancel_requested => {}
                             Ok(_) => break,
-                            Err(_) => {},
+                            Err(_) => {}
                         }
                     }
                 };
@@ -61,23 +67,28 @@ where
                         discovery_id: job.id,
                         opened_at: OffsetDateTime::now_utc(),
                     }) => {
-                        if let Err(failure) = result { error = Some(discovery_failure_message(failure)); }
+                        if let Err(failure) = result { error = Some(discovery_failure(failure)); }
                     },
                     () = cancellation => {},
                 }
             }
             let finished = loop {
-                match self.store.finish(job.id, error.as_deref()).await {
+                match self.store.finish(job.id, error.as_ref()).await {
                     Ok(finished) => break finished,
                     Err(DiscoveryError::NotFound) => return Ok(true),
                     Err(_) => tokio::time::sleep(Duration::from_millis(250)).await,
                 }
             };
             if finished.cancel_requested && !cancelled {
-                let _ = self.coordinator.stop(&transition, OffsetDateTime::now_utc()).await;
+                let _ = self
+                    .coordinator
+                    .stop(&transition, OffsetDateTime::now_utc())
+                    .await;
             }
             tracing::info!(status=%finished.status,"source discovery completed");
             Ok(true)
-        }).instrument(span).await
+        })
+        .instrument(span)
+        .await
     }
 }

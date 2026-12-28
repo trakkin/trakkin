@@ -306,6 +306,9 @@ pub struct ConnectionDirectoryResponse {
     #[doc = "Path to the provider's icon."]
     #[schema(required = true)]
     pub provider_icon: Option<String>,
+    pub discovery_error: Option<String>,
+    #[doc = "Next automatic connection attempt, in Unix milliseconds."]
+    pub retry_at: Option<i64>,
     pub sources: Vec<ConnectionSourceResponse>,
 }
 
@@ -568,6 +571,8 @@ impl ConnectionDirectoryResponse {
                 .icon
                 .then(|| connection_icon(connection.connection_id, public_url)),
             provider_name: entry.provider_name,
+            discovery_error: entry.discovery_error,
+            retry_at: entry.retry_at,
             provider_icon: entry
                 .provider_icon
                 .then(|| provider_icon(&connection.provider_id, public_url)),

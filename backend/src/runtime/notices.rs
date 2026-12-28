@@ -67,9 +67,12 @@ WHERE revoked_at IS NULL AND last_error IS NOT NULL
         });
     }
     for row in sqlx::query(
-        "SELECT id, user_id, display_name
-FROM connections
-WHERE status = 'unavailable'
+        "SELECT c.id, c.user_id, c.display_name
+FROM connections c
+LEFT JOIN connection_discoveries d ON d.connection_id = c.id
+WHERE
+    c.status = 'unavailable' AND d.retry_at IS NULL
+    AND coalesce(d.status, 'failed') NOT IN ('queued', 'running')
 ",
     )
     .fetch_all(pool)

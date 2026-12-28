@@ -276,6 +276,19 @@ WHERE
         Ok((borrow(&session.session), session.retirement.token().clone()))
     }
 
+    pub(crate) fn matching_sessions(
+        &self,
+        test: impl Fn(&mut S) -> bool,
+    ) -> Vec<(Uuid, CancellationToken)> {
+        self.state()
+            .ready
+            .iter_mut()
+            .filter_map(|(&id, ready)| {
+                test(&mut ready.session).then(|| (id, ready.retirement.token().clone()))
+            })
+            .collect()
+    }
+
     pub fn stop_dispatch(&self) {
         let _state = self.state();
         self.shutdown.cancel();

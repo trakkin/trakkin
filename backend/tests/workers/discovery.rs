@@ -1,4 +1,5 @@
 use trakkin::{
+    error::{ApplicationError, ApplicationErrorCode},
     models::auth::OWNER_ID,
     storage::{
         database::DatabaseRuntime,
@@ -68,7 +69,10 @@ async fn requests_coalesce_claims_are_exclusive_and_cancellation_is_scoped() {
     assert_eq!(cancelled.status, "cancelled");
     assert!(cancelled.terminal);
     let failed = store
-        .finish(second.id, Some("safe provider failure"))
+        .finish(
+            second.id,
+            Some(&ApplicationError::internal("safe provider failure")),
+        )
         .await
         .unwrap();
     assert_eq!(failed.status, "failed");
@@ -128,5 +132,90 @@ async fn discovery_preserves_request_provenance() {
         store.claim().await.unwrap().unwrap().request_id,
         Some(request)
     );
+    database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn transient_discovery_failures_back_off_across_restarts_and_allow_manual_retry() {
+    use crate::support::catalog;
+    let (_directory, database) = catalog::seeded_database().await;
+    let pool = database.pool();
+    let connection = catalog::connection_id(catalog::SOURCE);
+    sqlx::query("UPDATE connections SET status = 'unavailable' WHERE id = $1")
+        .bind(connection)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let store = ConnectionDiscoveryStore::new(pool.clone());
+    let first = store
+        .enqueue(OWNER_ID, connection, Uuid::new_v4(), None)
+        .await
+        .unwrap();
+    let failure = ApplicationError::new(ApplicationErrorCode::ProviderUnavailable, "Offline");
+    for (attempt, delay) in [60_i64, 120, 240].into_iter().enumerate() {
+        let job = store.claim().await.unwrap().unwrap();
+        assert_eq!(job.id == first.id, attempt == 0);
+        let failed = store.finish(job.id, Some(&failure)).await.unwrap();
+        assert!(failed.terminal);
+        store.recover().await.unwrap();
+        assert!(store.claim().await.unwrap().is_none());
+        let seconds: i64 = sqlx::query_scalar(
+            "SELECT extract(EPOCH FROM retry_at - finished_at)::bigint
+FROM connection_discoveries WHERE connection_id = $1",
+        )
+        .bind(connection)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(seconds, delay);
+        if attempt < 2 {
+            sqlx::query("UPDATE connection_discoveries SET retry_at = current_timestamp")
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    }
+    let manual = store
+        .enqueue(OWNER_ID, connection, Uuid::new_v4(), None)
+        .await
+        .unwrap();
+    assert_eq!(store.claim().await.unwrap().unwrap().id, manual.id);
+    store.cancel(OWNER_ID, connection, manual.id).await.unwrap();
+    store.finish(manual.id, Some(&failure)).await.unwrap();
+    let pending: bool = sqlx::query_scalar(
+        "SELECT retry_at IS NOT NULL FROM connection_discoveries WHERE connection_id = $1",
+    )
+    .bind(connection)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(!pending);
+    database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_exited_provider_reconnects_without_replacing_an_active_discovery() {
+    use crate::support::catalog;
+    let (_directory, database) = catalog::seeded_database().await;
+    let pool = database.pool();
+    let connection = catalog::connection_id(catalog::SOURCE);
+    let store = ConnectionDiscoveryStore::new(pool.clone());
+    let job = store
+        .enqueue(OWNER_ID, connection, Uuid::new_v4(), None)
+        .await
+        .unwrap();
+    assert!(!store.provider_exited(connection).await.unwrap());
+    assert_eq!(store.claim().await.unwrap().unwrap().id, job.id);
+    store.finish(job.id, None).await.unwrap();
+    assert!(store.provider_exited(connection).await.unwrap());
+    assert!(!store.provider_exited(connection).await.unwrap());
+    assert!(store.claim().await.unwrap().is_none());
+    sqlx::query("UPDATE connection_discoveries SET retry_at = current_timestamp")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let recovery = store.claim().await.unwrap().unwrap();
+    assert_eq!(recovery.connection_id, connection);
+    assert_ne!(recovery.id, job.id);
     database.shutdown().await.unwrap();
 }

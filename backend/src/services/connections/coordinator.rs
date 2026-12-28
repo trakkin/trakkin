@@ -47,13 +47,16 @@ pub(crate) enum ConnectionCoordinatorError<AdapterError> {
     Adapter(AdapterError),
 }
 
-pub(super) fn discovery_failure_message<AdapterError>(
+pub(super) fn discovery_failure<AdapterError: IntoApplicationError>(
     error: ConnectionCoordinatorError<AdapterError>,
-) -> String {
+) -> ApplicationError {
     match error {
         ConnectionCoordinatorError::Rejected(error)
-        | ConnectionCoordinatorError::AdapterNotReady(error) => error.message,
-        _ => "Sources could not be discovered. Check the connection and try again.".to_owned(),
+        | ConnectionCoordinatorError::AdapterNotReady(error) => error.into_application_error(),
+        ConnectionCoordinatorError::Adapter(error) => error.into_application_error(),
+        _ => ApplicationError::internal(
+            "Sources could not be discovered. Check the connection and try again.",
+        ),
     }
 }
 
@@ -839,10 +842,12 @@ mod tests {
             field_problems: Vec::new(),
         };
 
-        let failure =
-            discovery_failure_message(ConnectionCoordinatorError::<()>::Rejected(rejection));
+        let failure = discovery_failure(ConnectionCoordinatorError::<
+            crate::adapters::provider::AdapterProcessError,
+        >::Rejected(rejection));
 
-        assert_eq!(failure, "remote authentication failed");
+        assert_eq!(failure.message, "remote authentication failed");
+        assert_eq!(failure.background_retry_seconds(), None);
     }
 
     #[test]

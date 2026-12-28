@@ -190,6 +190,19 @@ impl ApplicationError {
         self.details.retry.as_ref()
     }
 
+    pub(crate) fn background_retry_seconds(&self) -> Option<i64> {
+        match self.retry() {
+            Some(advice) if advice.retryable => Some(
+                advice
+                    .after
+                    .as_ref()
+                    .map_or(0, |delay| delay.seconds + i64::from(delay.nanoseconds > 0)),
+            ),
+            None if self.code == ApplicationErrorCode::ProviderUnavailable => Some(0),
+            _ => None,
+        }
+    }
+
     pub fn take_provider_code(&mut self) -> Option<String> {
         self.details.provider_code.take()
     }

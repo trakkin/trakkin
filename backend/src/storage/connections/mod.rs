@@ -339,6 +339,7 @@ RETURNING
             )
             .await?;
         }
+        cancel_reconnect(&mut transaction, command.connection_id).await?;
         let summary = sqlx::query_as::<_, ConnectionSummaryRow>(
             "UPDATE connections
 SET
@@ -358,6 +359,24 @@ RETURNING
         transaction.commit().await?;
         Ok(summary)
     }
+}
+
+async fn cancel_reconnect(
+    tx: &mut sqlx::PgConnection,
+    connection: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"
+DELETE FROM connection_discoveries
+WHERE
+    connection_id = $1
+    AND (retry_at IS NOT NULL OR (retries > 0 AND NOT terminal))
+"#,
+    )
+    .bind(connection)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 fn validate_connection_input(command: &CreateConnection) -> Result<(), ConnectionPersistenceError> {

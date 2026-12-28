@@ -10,6 +10,7 @@ use crate::services::connections::PublishConnectionSnapshot;
 #[derive(FromRow)]
 struct ExistingProviderRow {
     id: Uuid,
+    active: bool,
     provider_key_namespace: String,
     provider_key_value: String,
 }
@@ -18,6 +19,9 @@ struct ExistingProviderRow {
 struct ExistingSourceRow {
     id: Uuid,
     account_id: Uuid,
+    availability: String,
+    kind_namespace: String,
+    kind_name: String,
     provider_key_namespace: String,
     provider_key_value: String,
 }
@@ -55,24 +59,9 @@ FOR SHARE
                 return Err(ConnectionPersistenceError::DiscoveryOwnershipLost);
             }
         }
-        sqlx::query(
-            "UPDATE connections
-SET
-    status = 'ready',
-    icon = $3,
-    execution_revision = execution_revision + 1,
-    updated_at = $1
-WHERE id = $2
-",
-        )
-        .bind(command.published_at)
-        .bind(command.connection_id)
-        .bind(&command.opened.icon)
-        .execute(&mut *transaction)
-        .await?;
-
         let existing_accounts = sqlx::query_as::<_, ExistingProviderRow>(
-            "SELECT id, provider_key_namespace, provider_key_value
+            "SELECT
+    id, provider_key_namespace, provider_key_value, removed_at IS NULL AS active
 FROM accounts
 WHERE connection_id = $1
 ",
@@ -80,14 +69,22 @@ WHERE connection_id = $1
         .bind(command.connection_id)
         .fetch_all(&mut *transaction)
         .await?;
-        let existing_account_ids = existing_provider_ids(existing_accounts);
+        // A session restart with the same scope must preserve callback URLs and history cursors.
+        let mut changed = false;
+        let mut existing_account_ids = existing_provider_ids(existing_accounts);
         let mut account_ids = HashMap::new();
         for account in command.opened.accounts {
             let account_key = account.key;
             let provider_key = native_key(&account_key);
-            let account_id = match existing_account_ids.get(&provider_key) {
-                Some(id) => *id,
-                None => crate::random_uuid()?,
+            let account_id = match existing_account_ids.remove(&provider_key) {
+                Some((id, active)) => {
+                    changed |= !active;
+                    id
+                }
+                None => {
+                    changed = true;
+                    crate::random_uuid()?
+                }
             };
             sqlx::query(
                 "INSERT INTO accounts (
@@ -119,8 +116,9 @@ DO UPDATE SET
             })?;
             account_ids.insert(provider_key, account_id);
         }
-        for (provider_key, account_id) in &existing_account_ids {
-            if !account_ids.contains_key(provider_key) {
+        for (account_id, active) in existing_account_ids.into_values() {
+            if active {
+                changed = true;
                 sqlx::query(
                     "UPDATE accounts
 SET removed_at = $1, last_seen_at = $1
@@ -135,7 +133,9 @@ WHERE id = $2
         }
 
         let existing_sources = sqlx::query_as::<_, ExistingSourceRow>(
-            "SELECT id, account_id, provider_key_namespace, provider_key_value
+            "SELECT
+    id, account_id, provider_key_namespace, provider_key_value,
+    availability, kind_namespace, kind_name
 FROM sources
 WHERE connection_id = $1
 ",
@@ -143,7 +143,7 @@ WHERE connection_id = $1
         .bind(command.connection_id)
         .fetch_all(&mut *transaction)
         .await?;
-        let existing_source_ids = existing_sources
+        let mut existing_source_ids = existing_sources
             .into_iter()
             .map(|row| {
                 (
@@ -152,11 +152,10 @@ WHERE connection_id = $1
                         row.provider_key_namespace,
                         row.provider_key_value,
                     ),
-                    row.id,
+                    (row.id, row.availability, row.kind_namespace, row.kind_name),
                 )
             })
             .collect::<HashMap<_, _>>();
-        let mut seen_source_keys = HashSet::new();
         for source in command.discovered.sources {
             let source_key = source.key;
             let source_kind = source.kind;
@@ -169,14 +168,22 @@ WHERE connection_id = $1
                 source_key.namespace.clone(),
                 source_key.value.clone(),
             );
-            let source_id = match existing_source_ids.get(&source_provider_key) {
-                Some(id) => *id,
-                None => crate::random_uuid()?,
-            };
             let (availability, removed_at) = match source.availability {
                 SourceAvailability::Available => ("available", None),
                 SourceAvailability::Unavailable => ("unavailable", None),
                 SourceAvailability::Removed => ("removed", Some(command.published_at)),
+            };
+            let source_id = match existing_source_ids.remove(&source_provider_key) {
+                Some((id, previous, namespace, name)) => {
+                    changed |= previous != availability
+                        || namespace != source_kind.namespace
+                        || name != source_kind.name;
+                    id
+                }
+                None => {
+                    changed = true;
+                    crate::random_uuid()?
+                }
             };
             sqlx::query(
                 "INSERT INTO sources (
@@ -213,10 +220,10 @@ DO UPDATE SET
             .bind(removed_at)
             .execute(&mut *transaction)
             .await?;
-            seen_source_keys.insert(source_provider_key);
         }
-        for (provider_key, source_id) in existing_source_ids {
-            if !seen_source_keys.contains(&provider_key) {
+        for (source_id, availability, _, _) in existing_source_ids.into_values() {
+            if availability != "removed" {
+                changed = true;
                 sqlx::query(
                     "UPDATE sources
 SET availability = 'removed', removed_at = $1, last_seen_at = $1
@@ -229,6 +236,23 @@ WHERE id = $2
                 .await?;
             }
         }
+
+        sqlx::query(
+            "UPDATE connections
+SET
+    status = 'ready',
+    icon = $3,
+    execution_revision = execution_revision + $4,
+    updated_at = $1
+WHERE id = $2
+",
+        )
+        .bind(command.published_at)
+        .bind(command.connection_id)
+        .bind(&command.opened.icon)
+        .bind(i64::from(changed))
+        .execute(&mut *transaction)
+        .await?;
 
         transaction.commit().await?;
         Ok(())
@@ -260,8 +284,15 @@ fn validate_snapshot(
     Ok(())
 }
 
-fn existing_provider_ids(rows: Vec<ExistingProviderRow>) -> HashMap<(String, String), Uuid> {
+fn existing_provider_ids(
+    rows: Vec<ExistingProviderRow>,
+) -> HashMap<(String, String), (Uuid, bool)> {
     rows.into_iter()
-        .map(|row| ((row.provider_key_namespace, row.provider_key_value), row.id))
+        .map(|row| {
+            (
+                (row.provider_key_namespace, row.provider_key_value),
+                (row.id, row.active),
+            )
+        })
         .collect()
 }

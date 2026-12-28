@@ -23,6 +23,8 @@ struct ConnectionDirectoryRow {
     #[sqlx(flatten)]
     connection: ConnectionSummaryRow,
     icon: bool,
+    discovery_error: Option<String>,
+    retry_at: Option<i64>,
     #[sqlx(json(nullable))]
     metadata: Option<ProviderDisplay>,
 }
@@ -60,8 +62,13 @@ impl PostgresConnectionRepository {
     c.updated_at,
     c.user_id,
     c.icon IS NOT NULL AND c.status = 'ready' AS icon,
+    d.error AS discovery_error,
+    (extract(EPOCH FROM d.retry_at) * 1000)::bigint AS retry_at,
     i.metadata
 FROM connections c
+LEFT JOIN
+    connection_discoveries d
+    ON d.connection_id = c.id AND c.status = 'unavailable'
 LEFT JOIN providers p ON p.provider_id = c.provider_id
 LEFT JOIN provider_installations i ON i.artifact_id = p.artifact_id
 WHERE c.user_id = $1
@@ -96,6 +103,8 @@ ORDER BY c.created_at, c.id
                         .remove(&connection.connection_id)
                         .unwrap_or_default(),
                     icon: row.icon,
+                    discovery_error: row.discovery_error,
+                    retry_at: row.retry_at,
                     provider_name,
                     provider_icon,
                     connection,

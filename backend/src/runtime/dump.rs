@@ -227,11 +227,11 @@ pub async fn secure(
         r#"
 DELETE FROM login_sessions;
 DELETE FROM credential_key_state;
-UPDATE connections SET status = 'unavailable'
-WHERE status IN ('ready', 'pending');
+UPDATE connections SET status = 'unavailable', callback_key = gen_random_uuid()
+WHERE status <> 'disabled';
 UPDATE connection_discoveries
-SET status = 'cancelled', finished_at = current_timestamp
-WHERE NOT terminal;
+SET status = 'cancelled', finished_at = current_timestamp, retry_at = NULL
+WHERE NOT terminal OR retry_at IS NOT NULL;
 UPDATE catalog_scans
 SET status = 'failed', finished_at = current_timestamp,
     error = 'Restore interrupted the scan. Reconnect and scan again.'

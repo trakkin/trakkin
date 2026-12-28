@@ -407,6 +407,7 @@ for (const callbacks of [false, true]) {
       await expect(section.getByRole("textbox", { name: "Provider callback URL" })).toHaveValue(
         new URL(callbackPath, page.url()).href,
       );
+      await expect(section.getByRole("button", { name: "Copy callback URL" })).toBeVisible();
       await expect(section.locator("summary")).toHaveCount(0);
       expect(endpointReads).toBeGreaterThan(0);
     } else {

@@ -14,6 +14,12 @@ export type ConnectionDiscovery = Api.ConnectionDiscovery;
 
 export type ReconfigureConnectionInput = Api.ReconfigureConnectionRequest;
 
+export class DiscoveryFailure extends Error {
+  constructor(readonly discovery: ConnectionDiscovery) {
+    super(discovery.error ?? "Sources could not be discovered.");
+  }
+}
+
 export async function waitForDiscovery(
   connectionId: string,
   started: ConnectionDiscovery,
@@ -28,13 +34,8 @@ export async function waitForDiscovery(
     },
     { signal, interval: 250, finished: (task) => task.terminal },
   );
-  if (discovery.status !== "succeeded") {
-    throw new Error(
-      discovery.status === "cancelled"
-        ? "Source discovery was cancelled."
-        : (discovery.error ?? "Sources could not be discovered."),
-    );
-  }
+  if (discovery.status === "cancelled") throw new Error("Source discovery was cancelled.");
+  if (discovery.status !== "succeeded") throw new DiscoveryFailure(discovery);
   return Api.listConnectionSources(connectionId, { signal });
 }
 

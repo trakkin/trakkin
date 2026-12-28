@@ -1,4 +1,5 @@
 import {
+  adapterField,
   deletionImpact,
   authenticationInspection,
   configuredAuthenticationInspection,
@@ -157,7 +158,7 @@ test("authenticates and discovers native scopes", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Scan", exact: true })).toBeEnabled();
   await expect(page.getByRole("alert")).toHaveCount(0);
   await page.getByRole("tab", { name: "Settings & account" }).click();
-  const retry = page.getByRole("button", { name: "Retry settings" });
+  const retry = page.getByRole("alert").getByRole("button", { name: "Retry settings" });
   await retry.click();
   await expect(retry).toBeHidden();
   await expect(page.getByText("Connected as Alex")).toBeVisible();
@@ -465,4 +466,61 @@ test("an unavailable authentication stops polling and can start a new session", 
   await expect(page.getByText("Authentication cancelled.")).toBeVisible();
   expect(starts).toBe(2);
   expect(continuations).toEqual([authenticationId, replacement]);
+});
+
+test("approval, profile selection and a secret prompt finish before discovery", async ({ page }) => {
+  const requests: unknown[] = [];
+  let discoveries = 0;
+  await mockApi(page, async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/v1/connections") return json(route, [{ ...connection, status: "pending", sources: [] }]);
+    if (path.endsWith("/inspection")) return json(route, { ...configuredAuthenticationInspection(), fields: [] });
+    if (path.endsWith("/authentications")) {
+      const step = waitingAuthentication();
+      step.prompt.verificationUrl = "https://example.org/authorize";
+      return json(route, step, 201);
+    }
+    if (path.endsWith("/continuation")) {
+      requests.push(request.postDataJSON().values);
+      if (requests.length === 3) return json(route, completedAuthentication());
+      const step = inputRequiredAuthentication();
+      const profile = {
+        ...adapterField("profile", "Profile"),
+        optionsOnly: true,
+        options: ["Owner", "Alex"].map((displayName) => ({ displayName, value: { kind: "text", value: displayName } })),
+      };
+      const field = requests.length === 1 ? profile : { ...adapterField("pin", "Profile PIN"), secret: true };
+      return json(route, { ...step, prompt: { ...step.prompt, fields: [field] } });
+    }
+    if (path.endsWith("/discovery") && request.method() === "POST") {
+      discoveries += 1;
+      return json(route, discovery("succeeded", true), 202);
+    }
+    if (path.endsWith("/sources")) return json(route, [{ ...source, accountDisplayName: "Alex" }]);
+    return fallback(route);
+  });
+  await page.goto("/integrations/connections");
+  await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await page.getByRole("combobox", { name: "Profile" }).click();
+  await page.getByRole("option", { name: "Alex" }).click();
+  const submit = page.getByRole("button", { name: "Continue", exact: true });
+  await submit.click();
+  const pin = page.getByLabel("Profile PIN");
+  await expect(pin).toHaveAttribute("type", "password");
+  await pin.fill("0123");
+  expect(discoveries).toBe(0);
+  await submit.click();
+  await expect(page.getByText("Connected as Alex")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Sign in again" }).click();
+  expect(discoveries).toBe(1);
+  expect(requests).toEqual([
+    [],
+    [{ key: "profile", value: { kind: "text", value: "Alex" } }],
+    [{ key: "pin", value: { kind: "text", value: "0123" } }],
+  ]);
+  await expect(page.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
+  await expectNoHorizontalOverflow(page);
 });

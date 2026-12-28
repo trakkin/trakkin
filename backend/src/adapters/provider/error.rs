@@ -90,6 +90,24 @@ impl IntoApplicationError for AdapterProcessError {
                     after: None,
                 },
             ),
+            Self::Transport(_)
+            | Self::MissingReadyMessage
+            | Self::UnexpectedExit(_)
+            | Self::ConnectionNotOpen => ApplicationError::new(
+                ApplicationErrorCode::ProviderUnavailable,
+                "The provider disconnected.",
+            ),
+            Self::Rpc(status)
+                if matches!(
+                    status.code(),
+                    tonic::Code::Unavailable | tonic::Code::DeadlineExceeded
+                ) =>
+            {
+                ApplicationError::new(
+                    ApplicationErrorCode::ProviderUnavailable,
+                    "The provider did not respond.",
+                )
+            }
             _ => ApplicationError::internal("connection adapter operation failed"),
         }
     }

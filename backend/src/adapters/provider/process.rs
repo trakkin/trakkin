@@ -167,6 +167,10 @@ impl ProviderProcess {
         })
     }
 
+    pub(super) fn exited(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(Some(_)))
+    }
+
     pub(super) fn take_session(&mut self) -> Session {
         self.session
             .take()

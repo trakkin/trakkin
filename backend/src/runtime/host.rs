@@ -250,15 +250,24 @@ impl Host {
                     .await;
             });
         }
-        workers.spawn("authentication expiry", {
+        workers.spawn("provider sessions", {
             let sessions = sessions.clone();
+            let discovery = self.discovery.clone();
             let shutdown = shutdown_receiver.clone();
             async move {
-                crate::workers::runner::run_worker("authentication expiry", shutdown, || async {
+                crate::workers::runner::run_worker("provider sessions", shutdown, || async {
                     sessions
                         .retire_expired_authentications(OffsetDateTime::now_utc())
                         .await;
-                    Ok::<_, std::convert::Infallible>(false)
+                    for (connection, retired) in sessions.matching_sessions(AdapterProcess::exited) {
+                        let Ok(transition) = sessions.transition(connection).await else { break };
+                        if !retired.is_cancelled() && transition.authentication().is_none()
+                            && discovery.provider_exited(connection).await? {
+                            drop(transition.take_ready());
+                            tracing::warn!(%connection, "Provider stopped unexpectedly; reconnect scheduled");
+                        }
+                    }
+                    Ok::<_, crate::storage::discovery::DiscoveryError>(false)
                 })
                 .await;
             }

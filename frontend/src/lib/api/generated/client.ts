@@ -778,9 +778,11 @@ export interface ConnectionSourceResponse {
 }
 
 export type ConnectionDirectoryResponse = ConnectionResponse & {
+  discoveryError?: string | null;
   icon: string | null;
   providerIcon: string | null;
   providerName?: string | null;
+  retryAt?: number | null;
   sources: ConnectionSourceResponse[];
 };
 
@@ -791,6 +793,7 @@ export interface ConnectionDiscovery {
   error?: string | null;
   finishedAt?: number | null;
   id: string;
+  retryAt?: number | null;
   startedAt?: number | null;
   status: string;
   terminal: boolean;

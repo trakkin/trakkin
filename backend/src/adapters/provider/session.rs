@@ -40,6 +40,10 @@ fn outcome<T>(
 }
 
 impl AdapterProcess {
+    pub(crate) fn exited(&mut self) -> bool {
+        self.process.exited()
+    }
+
     pub fn library_client(&self) -> ProviderLibraryClient {
         self.process.library_client()
     }

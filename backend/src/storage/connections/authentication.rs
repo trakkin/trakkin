@@ -37,6 +37,15 @@ impl PostgresConnectionRepository {
         )
         .await?;
         lock_active_connection(&mut transaction, command.connection_id).await?;
+        if status == "completed" {
+            sqlx::query(
+                "UPDATE connections SET execution_revision = execution_revision + 1 WHERE id = $1",
+            )
+            .bind(command.connection_id)
+            .execute(&mut *transaction)
+            .await?;
+        }
+        super::cancel_reconnect(&mut transaction, command.connection_id).await?;
         let result = sqlx::query(
             "INSERT INTO authentication_sessions (
     id, connection_id, provider_authentication_id, method, status,

@@ -103,6 +103,8 @@ pub struct ConnectionDirectoryEntry {
     pub icon: bool,
     pub provider_name: Option<String>,
     pub provider_icon: bool,
+    pub discovery_error: Option<String>,
+    pub retry_at: Option<i64>,
     pub sources: Vec<ConnectionSourceSummary>,
 }
 

@@ -26,6 +26,7 @@ import {
   type ConnectionDiscovery,
   type ConnectionInspection,
   type ConnectionSource,
+  DiscoveryFailure,
   waitForDiscovery,
 } from "#/lib/api/connections.ts";
 import {
@@ -41,6 +42,7 @@ import { latestRequest } from "#/lib/api/latest-request.ts";
 import DirectoryRow from "#/lib/components/DirectoryRow.svelte";
 import { iconImages } from "#/lib/presentation/artwork.ts";
 import { connectionStatuses, connectionSummary } from "#/lib/presentation/connections.ts";
+import { formatInstant } from "#/lib/presentation/format.ts";
 import { sessionRequest } from "#/lib/state/session.ts";
 import { authenticationSession } from "#/routes/integrations/connections/authentication.svelte.ts";
 import ConnectionSources from "#/routes/integrations/connections/ConnectionSources.svelte";
@@ -54,7 +56,7 @@ type Props = {
   providerName?: string;
   ontoggle: () => void;
   onaction: (action: "rename" | "delete", trigger: HTMLElement) => void;
-  onconfigured: (connection: Connection) => void;
+  onconfigured: (connection: Connection, failure?: DiscoveryFailure) => void;
   onsources: (sources: ConnectionSource[], discovered?: boolean) => void;
 };
 
@@ -248,7 +250,9 @@ async function discover(revision = configurationRevision, current?: ConnectionDi
     if (connectionSignal.aborted) return;
     onsources(next, true);
   } catch (cause) {
-    report(cause);
+    if (connectionSignal.aborted) return;
+    if (cause instanceof DiscoveryFailure) onconfigured({ ...connection, status: "unavailable" }, cause);
+    else report(cause);
     return;
   } finally {
     if (!connectionSignal.aborted) discovery = undefined;
@@ -266,7 +270,9 @@ function cancelDiscovery() {
   name={connection.displayName}
   icon={Server}
   images={iconImages(connection.icon, connection.providerIcon)}
-  status={connectionStatuses[connection.status]}
+  status={connection.retryAt && connection.status === "unavailable"
+    ? { label: "Retry scheduled", tone: "warning" }
+    : connectionStatuses[connection.status]}
   disclosure={{ expanded, controls: detailsId, toggle: ontoggle }}
 >
   {#snippet metadata()}
@@ -308,6 +314,29 @@ function cancelDiscovery() {
     hidden={!expanded}
     class="bg-surface-panel/50"
   >
+    {#if connection.status === "unavailable" && connection.discoveryError && !discovering}
+      <Notice
+        banner
+        tone="warning"
+      >
+        {connection.discoveryError}
+        {#if connection.retryAt}
+          Trakkin will try again at {formatInstant(connection.retryAt)}.
+        {/if}
+        {#snippet actions()}
+          {#if connection.retryAt}
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={saving || auth.busy}
+              onclick={() => discover()}
+            >
+              Retry now
+            </Button>
+          {/if}
+        {/snippet}
+      </Notice>
+    {/if}
     <Tabs.Root bind:value={section}>
       <div class="page-gutter border-t border-border-subtle">
         <Tabs.List aria-label={`${connection.displayName} sections`}>
@@ -322,18 +351,21 @@ function cancelDiscovery() {
         flush
       >
         {#if settingsError}
-          <div
-            class="page-gutter flex items-center justify-between gap-3 border-t border-border-subtle py-3"
-            role="status"
+          <Notice
+            banner
+            tone="warning"
           >
-            <p class="text-label text-warning">{settingsError}</p>
-            <Button
-              size="sm"
-              onclick={() => void refreshInspection()}
-            >
-              Retry settings
-            </Button>
-          </div>
+            {settingsError}
+            {#snippet actions()}
+              <Button
+                size="sm"
+                variant="ghost"
+                onclick={() => void refreshInspection()}
+              >
+                Retry settings
+              </Button>
+            {/snippet}
+          </Notice>
         {/if}
         {#if loading && !inspection}
           <LoadingState
@@ -341,7 +373,7 @@ function cancelDiscovery() {
             label="Loading setup&hellip;"
           />
         {/if}
-        {#if inspection}
+        {#if inspection?.fields.length}
           <section class="page-gutter border-t border-border-subtle py-3">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <h3 class="text-label font-medium text-text-primary">Configuration</h3>
@@ -368,33 +400,52 @@ function cancelDiscovery() {
                 savedSecrets={inspection.configuredSecretKeys}
               />
             </div>
-            {#if inspection.fields.length === 0}
-              <p class="mt-3 text-label text-text-muted">This provider has no configurable fields.</p>
-            {/if}
           </section>
-
+        {/if}
+        {#if inspection}
           {#if callbackUrl}<section
               aria-label="Provider callbacks"
               class="page-gutter border-t border-border-subtle py-3"
             >
               <h3 class="text-label font-medium text-text-primary">Provider callbacks</h3>
-              <TextInput
-                class="mt-3 font-mono text-meta"
-                aria-label="Provider callback URL"
-                readonly
-                value={callbackUrl}
-              />
+              <p class="mt-1 text-label text-text-muted">
+                Add this private URL to your provider's webhooks to receive library changes. Check the URL again if you
+                change accounts or select different libraries.
+              </p>
+              <div class="mt-3 flex items-center gap-2">
+                <TextInput
+                  class="min-w-0 flex-1 font-mono text-meta"
+                  aria-label="Provider callback URL"
+                  readonly
+                  value={callbackUrl}
+                />
+                <CopyButton
+                  iconOnly
+                  label="Copy callback URL"
+                  value={callbackUrl}
+                />
+              </div>
             </section>{/if}
           <section class="page-gutter border-t border-border-subtle py-3">
             <h3 class="text-label font-medium text-text-primary">Authentication</h3>
             {#if authentication?.status === "completed"}
-              <p class="mt-3 flex items-center gap-2 text-label text-text-secondary">
-                <CircleCheck
-                  aria-hidden="true"
-                  class="text-success"
-                  size={16}
-                />Connected as {accountName || "provider account"}
-              </p>
+              <div class="mt-3 flex flex-wrap items-center justify-between gap-3">
+                <p class="flex min-w-0 items-center gap-2 text-label text-text-secondary">
+                  <CircleCheck
+                    aria-hidden="true"
+                    class="shrink-0 text-success"
+                    size={16}
+                  /><span class="wrap-anywhere">Connected as {accountName || "provider account"}</span>
+                </p>
+                <Button
+                  disabled={auth.busy || saving || discovering}
+                  onclick={auth.reset}
+                  size="sm"
+                  variant="ghost"
+                >
+                  Sign in again
+                </Button>
+              </div>
             {:else if authentication && ["cancelled", "expired", "unsupported"].includes(authentication.status)}
               <div class="mt-3 flex flex-wrap items-center justify-between gap-3">
                 <p class="min-w-0 flex-[1_1_16rem] text-label text-text-muted">
@@ -424,7 +475,7 @@ function cancelDiscovery() {
                         rel="noreferrer"
                         target="_blank"
                       >
-                        Open provider
+                        Open {providerName || "provider"}
                       </Button>
                     {/if}
                     {#if authentication.prompt?.userCode}

@@ -161,6 +161,16 @@ ADD FOREIGN KEY (previous_artifact_id) REFERENCES provider_installations(
     artifact_id
 ) DEFERRABLE INITIALLY DEFERRED;
 
+CREATE FUNCTION background_retry_at(
+    attempt INTEGER, minimum_seconds BIGINT, initial_minutes INTEGER DEFAULT 1
+)
+RETURNS TIMESTAMPTZ LANGUAGE sql STABLE STRICT AS $$
+    SELECT current_timestamp + greatest(
+        INTERVAL '1 second' * minimum_seconds,
+        least(INTERVAL '1 hour', INTERVAL '1 minute' * initial_minutes * (1 << least(attempt, 6)))
+    )
+$$;
+
 CREATE FUNCTION rediscover_provider_connections() RETURNS TRIGGER
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -175,6 +185,7 @@ BEGIN
     WHERE connection.provider_id=NEW.provider_id AND connection.status='ready'
     ON CONFLICT (connection_id) DO UPDATE SET
         id=EXCLUDED.id,status='queued',cancel_requested=FALSE,error=NULL,
+        retry_at=NULL,retries=0,
         created_at=EXCLUDED.created_at,started_at=NULL,finished_at=NULL,request_id=NULL
     WHERE connection_discoveries.terminal;
     RETURN NEW;
@@ -398,6 +409,8 @@ CREATE TABLE connection_discoveries (
     ) STORED,
     cancel_requested BOOLEAN NOT NULL DEFAULT FALSE,
     error TEXT,
+    retry_at TIMESTAMPTZ CHECK (retry_at IS NULL OR status = 'failed'),
+    retries INTEGER NOT NULL DEFAULT 0,
     request_id UUID,
     created_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
     started_at TIMESTAMPTZ,
