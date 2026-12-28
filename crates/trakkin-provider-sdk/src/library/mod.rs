@@ -63,6 +63,21 @@ pub trait LibraryProvider: Send + Sync + 'static {
     }
 }
 
+impl ItemResult {
+    pub fn outcome(key: String, result: Result<Option<Item>>) -> Self {
+        use item_result::Outcome;
+        let outcome = match result {
+            Ok(Some(item)) => Outcome::Found(item),
+            Ok(None) => Outcome::Absent(()),
+            Err(error) => Outcome::Unavailable(error.into_wire()),
+        };
+        Self {
+            key,
+            outcome: Some(outcome),
+        }
+    }
+}
+
 impl Match {
     pub fn outcome(reference: String, result: Result<Vec<Item>>) -> Self {
         match result {
@@ -223,29 +238,6 @@ impl FieldValue {
             field: Some(Field::new(field)),
             value: None,
             clear: true,
-        }
-    }
-}
-
-impl ItemResult {
-    pub fn found(item: Item) -> Self {
-        Self {
-            key: item.key.clone(),
-            outcome: Some(item_result::Outcome::Found(item)),
-        }
-    }
-
-    pub fn absent(key: String) -> Self {
-        Self {
-            key,
-            outcome: Some(item_result::Outcome::Absent(())),
-        }
-    }
-
-    pub fn unavailable(key: String, failure: Failure) -> Self {
-        Self {
-            key,
-            outcome: Some(item_result::Outcome::Unavailable(failure.into_wire())),
         }
     }
 }

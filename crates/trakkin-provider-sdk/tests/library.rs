@@ -1,22 +1,24 @@
 use std::{convert::Infallible, time::Duration};
 
-use axum::{
-    body::Bytes,
-    http::{Request, Response},
-};
+use http::{Request, Response};
 use http_body_util::Full;
-use prost::Message;
+use prost::{Message, bytes::Bytes};
 use trakkin_provider_sdk::{LaunchToken, library::*};
 
-fn reply(
+fn client(
     message: impl Message,
-) -> impl tower::Service<Request<tonic::body::Body>, Response = Response<Full<Bytes>>, Error = Infallible>
-{
+) -> Client<
+    impl tower::Service<
+        Request<tonic::body::Body>,
+        Response = Response<Full<Bytes>>,
+        Error = Infallible,
+    >,
+> {
     let mut frame = vec![0];
     frame.extend((message.encoded_len() as u32).to_be_bytes());
     message.encode(&mut frame).unwrap();
     let bytes = Bytes::from(frame);
-    tower::service_fn(move |request: Request<tonic::body::Body>| {
+    let transport = tower::service_fn(move |request: Request<tonic::body::Body>| {
         assert_eq!(request.headers()["x-trakkin-launch-token"], "fixture");
         assert!(request.headers().contains_key("grpc-timeout"));
         let response = Response::builder()
@@ -25,7 +27,12 @@ fn reply(
             .body(Full::new(bytes.clone()))
             .unwrap();
         std::future::ready(Ok(response))
-    })
+    });
+    Client::new(
+        transport,
+        LaunchToken::new("fixture").unwrap(),
+        Duration::from_secs(1),
+    )
 }
 
 fn source() -> Key {
@@ -62,11 +69,7 @@ async fn receipt_checks_require_the_requested_native_occurrence_and_item() {
         let response = GetEventResponse {
             outcome: Some(get_event_response::Outcome::Result(event)),
         };
-        let mut client = Client::new(
-            reply(response),
-            LaunchToken::new("fixture").unwrap(),
-            Duration::from_secs(1),
-        );
+        let mut client = client(response);
         assert_eq!(
             client
                 .get_event(source(), "check", "item".into(), "activity".into())
@@ -78,10 +81,9 @@ async fn receipt_checks_require_the_requested_native_occurrence_and_item() {
 }
 
 #[tokio::test]
-async fn malicious_get_replies_cannot_become_absences() {
-    let absent = || ItemResult::absent("a".into());
-    let mut wrong = ItemResult::found(item("other"));
-    wrong.key = "b".into();
+async fn reads_require_one_result_for_each_requested_key() {
+    let a = ItemResult::outcome("a".into(), Ok(Some(item("a"))));
+    let b = ItemResult::outcome("b".into(), Ok(None));
     let mut bad = item("b");
     bad.state = Some(State {
         fields: vec![Observation::new(
@@ -90,51 +92,63 @@ async fn malicious_get_replies_cannot_become_absences() {
         )],
         ..Default::default()
     });
-    for items in [
-        vec![absent()],
-        vec![absent(), absent()],
-        vec![absent(), ItemResult::absent("z".into())],
-        vec![absent(), wrong],
-        vec![absent(), ItemResult::found(bad)],
+    for (items, valid) in [
+        (vec![a.clone(), b.clone()], true),
+        (vec![a.clone()], false),
+        (vec![a.clone(), a.clone()], false),
+        (
+            vec![a.clone(), ItemResult::outcome("z".into(), Ok(None))],
+            false,
+        ),
+        (
+            vec![
+                a.clone(),
+                ItemResult::outcome("b".into(), Ok(Some(item("other")))),
+            ],
+            false,
+        ),
+        (
+            vec![a, ItemResult::outcome("b".into(), Ok(Some(bad)))],
+            false,
+        ),
     ] {
-        let response = GetItemsResponse {
+        let mut client = client(GetItemsResponse {
             outcome: Some(get_items_response::Outcome::Result(Items { items })),
-        };
-        let mut client = Client::new(
-            reply(response),
-            LaunchToken::new("fixture").unwrap(),
-            Duration::from_secs(1),
-        );
-        assert!(matches!(
-            client
-                .get_items(source(), "probe", vec!["a".into(), "b".into()])
-                .await,
-            Err(ClientError::Provider(Failure {
-                kind: FailureKind::InvalidData,
-                ..
-            }))
-        ));
+        });
+        let result = client
+            .get_items(source(), "probe", vec!["a".into(), "b".into()])
+            .await;
+        if valid {
+            assert_eq!(result.unwrap().items[1], b);
+        } else {
+            assert!(matches!(
+                result,
+                Err(ClientError::Provider(Failure {
+                    kind: FailureKind::InvalidData,
+                    ..
+                }))
+            ));
+        }
     }
 }
 
 #[tokio::test]
 async fn partial_batch_keeps_only_unique_confirmations() {
+    let mut wrong = WriteResult::applied(item("other"));
+    wrong.item = "d".into();
     let response = WriteResponse {
         outcome: Some(write_response::Outcome::Result(Writes {
             results: vec![
-                WriteResult::applied(item("a")),
                 WriteResult::applied(item("b")),
+                WriteResult::applied(item("a")),
+                wrong,
                 WriteResult::applied(item("b")),
                 WriteResult::applied(item("unexpected")),
             ],
         })),
     };
-    let mut client = Client::new(
-        reply(response),
-        LaunchToken::new("fixture").unwrap(),
-        Duration::from_secs(1),
-    );
-    let writes = ["a", "b", "c"]
+    let mut client = client(response);
+    let writes = ["a", "b", "c", "d"]
         .into_iter()
         .map(|key| Write {
             operation: trakkin_provider_sdk::library::Operation::Update as i32,
@@ -152,9 +166,9 @@ async fn partial_batch_keeps_only_unique_confirmations() {
         .await
         .unwrap()
         .results;
-    assert_eq!(results.len(), 3);
+    assert_eq!(results.len(), 4);
     assert_eq!(results[0], WriteResult::applied(item("a")));
-    for (result, key) in results[1..].iter().zip(["b", "c"]) {
+    for (result, key) in results[1..].iter().zip(["b", "c", "d"]) {
         assert_eq!(result.item, key);
         assert!(matches!(
             result.outcome,

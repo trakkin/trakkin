@@ -21,7 +21,6 @@ mod services {
     mod activity;
     mod library_preview;
     mod sync_queues;
-    mod wire_replies;
 }
 
 mod storage {

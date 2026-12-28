@@ -275,9 +275,9 @@ impl LibraryProvider for Adapter {
             items: keys
                 .into_iter()
                 .zip(rows)
-                .map(|(key, entry)| match entry {
-                    Some(entry) => ItemResult::found(catalog::item(SERVICE, entry)),
-                    None => ItemResult::absent(key),
+                .map(|(key, entry)| {
+                    let item = entry.map(|entry| catalog::item(SERVICE, entry));
+                    ItemResult::outcome(key, Ok(item))
                 })
                 .collect(),
         })

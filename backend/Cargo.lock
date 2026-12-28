@@ -4877,7 +4877,6 @@ dependencies = [
  "openidconnect",
  "postgresql_archive",
  "postgresql_embedded",
- "prost",
  "reqwest",
  "rolling-file",
  "rust-embed",

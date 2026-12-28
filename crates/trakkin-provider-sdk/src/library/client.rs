@@ -27,19 +27,38 @@ pub struct Client<T = Channel> {
 }
 
 macro_rules! method {
-    ($method:ident, $request:ident, $response:ident => $output:ty $(, $field:ident: $ty:ty)*; $timeout:ident, $check:expr) => {
-        pub async fn $method(&mut self, source: Key, request_id: impl Into<String>, $($field: $ty),*) -> std::result::Result<$output, ClientError> {
+    (
+        $method:ident, $request:ident, $response:ident, $timeout:ident,
+        ($($field:ident: $ty:ty),*) -> $output:ty, $validate:expr
+    ) => {
+        pub async fn $method(
+            &mut self,
+            source: Key,
+            request_id: impl Into<String>,
+            $($field: $ty),*
+        ) -> std::result::Result<$output, ClientError> {
             use $response::Outcome;
+
             source.validate()?;
-            let check=$check;
-            let context = Context::with_timeout(request_id, self.$timeout)?;
-            let mut request = Request::new($request { context: Some(context.into_wire()), source: Some(source), $($field),* });
+            let validate = $validate;
+            let timeout = self.$timeout;
+            let context = Context::with_timeout(request_id, timeout)?;
+            let mut request = Request::new($request {
+                context: Some(context.into_wire()),
+                source: Some(source),
+                $($field),*
+            });
             self.token.apply(&mut request);
-            request.set_timeout(self.$timeout);
-            let response = tokio::time::timeout(self.$timeout, self.client.$method(request))
-                .await.map_err(|_| tonic::Status::deadline_exceeded("library deadline elapsed"))??.into_inner();
+            request.set_timeout(timeout);
+            let response = tokio::time::timeout(timeout, self.client.$method(request))
+                .await
+                .map_err(|_| tonic::Status::deadline_exceeded("library deadline elapsed"))??
+                .into_inner();
             match response.outcome {
-                Some(Outcome::Result(value)) => Ok(check(value)?),
+                Some(Outcome::Result(mut value)) => {
+                    validate(&mut value)?;
+                    Ok(value)
+                }
                 Some(Outcome::Failure(failure)) => Err(Failure::from_wire(failure)?.into()),
                 None => Err(tonic::Status::data_loss("missing library outcome").into()),
             }
@@ -73,37 +92,47 @@ where
         self
     }
 
-    method!(describe, DescribeRequest, describe_response => Profile; timeout, |profile| {validation::profile(&profile)?;Ok::<_, Failure>(profile)});
-    method!(list_items, ListItemsRequest, list_items_response => ItemPage, cursor: Option<String>, limit: u32; bulk, {
-        validation::page_request(cursor.as_deref(),limit)?;
-        let previous=cursor.clone();
-        move |page| {validation::item_page(&page,limit,previous.as_deref())?;Ok::<_, Failure>(page)}
-    });
-    method!(get_items, GetItemsRequest, get_items_response => Items, keys: Vec<String>; bulk, {
-        validation::keys(&keys)?;
-        let requested=keys.clone();
-        move |result| {validation::item_results(&requested,&result)?;Ok::<_,Failure>(result)}
-    });
-    method!(lookup, LookupRequest, lookup_response => Matches, references: Vec<String>; bulk, {
-        validation::references(&references)?;
-        let requested=references.clone();
-        move |result| {validation::matches(&requested,&result)?;Ok::<_,Failure>(result)}
-    });
-    method!(list_events, ListEventsRequest, list_events_response => EventPage, cursor: Option<String>, limit: u32, since: Option<crate::Timestamp>, replay_cursor: Option<String>; bulk, {
-        validation::page_request(cursor.as_deref(),limit)?;
-        validation::validate_cursor(replay_cursor.as_deref())?;
-        let previous=cursor.clone();
-        move |page:EventPage| {
-            validation::event_page(&page,previous.as_deref(),limit)?;
-            Ok::<_,Failure>(page)
+    method!(describe, DescribeRequest, describe_response, timeout,
+        () -> Profile, validation::profile
+    );
+
+    method!(list_items, ListItemsRequest, list_items_response, bulk,
+        (cursor: Option<String>, limit: u32) -> ItemPage, {
+            validation::page_request(cursor.as_deref(), limit)?;
+            let previous = cursor.clone();
+            move |page: &ItemPage| validation::item_page(page, limit, previous.as_deref())
         }
+    );
+
+    method!(get_items, GetItemsRequest, get_items_response, bulk, (keys: Vec<String>) -> Items, {
+        validation::keys(&keys)?;
+        let requested = keys.clone();
+        move |items: &Items| validation::item_results(&requested, items)
     });
 
-    method!(get_event, GetEventRequest, get_event_response => Event, item:String, native_id:String; bulk, {
-        validation::receipt_request(&item,&native_id)?;
-        let requested=(item.clone(),native_id.clone());
-        move |event| {validation::receipt(&requested.0,&requested.1,&event)?; Ok::<_,Failure>(event)}
+    method!(lookup, LookupRequest, lookup_response, bulk, (references: Vec<String>) -> Matches, {
+        validation::references(&references)?;
+        let requested = references.clone();
+        move |matches: &Matches| validation::matches(&requested, matches)
     });
+
+    method!(list_events, ListEventsRequest, list_events_response, bulk,
+        (cursor: Option<String>, limit: u32, since: Option<crate::Timestamp>, replay_cursor: Option<String>) -> EventPage, {
+            validation::page_request(cursor.as_deref(), limit)?;
+            validation::validate_cursor(replay_cursor.as_deref())?;
+            let previous = cursor.clone();
+            move |page: &EventPage| validation::event_page(page, previous.as_deref(), limit)
+        }
+    );
+
+    method!(get_event, GetEventRequest, get_event_response, bulk,
+        (item: String, native_id: String) -> Event, {
+            validation::receipt_request(&item, &native_id)?;
+            let requested_item = item.clone();
+            let requested_id = native_id.clone();
+            move |event: &Event| validation::receipt(&requested_item, &requested_id, event)
+        }
+    );
 
     pub async fn watch(
         &mut self,
@@ -149,8 +178,8 @@ where
         Ok(response)
     }
 
-    method!(write, WriteRequest, write_response => Writes, writes: Vec<Write>; mutation, {
-        let keys=validation::writes(&writes)?;
-        move |mut result| {validation::write_results(&keys,&mut result)?;Ok::<_,Failure>(result)}
+    method!(write, WriteRequest, write_response, mutation, (writes: Vec<Write>) -> Writes, {
+        let keys = validation::writes(&writes)?;
+        move |result: &mut Writes| validation::write_results(&keys, result)
     });
 }

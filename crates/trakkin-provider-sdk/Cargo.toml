@@ -44,6 +44,11 @@ tracing-subscriber = { version = "0.3.24", optional = true, features = ["json"] 
 trakkin-identifiers.workspace = true
 utoipa = { workspace = true, optional = true }
 
+[dev-dependencies]
+http = "1.6.0"
+http-body-util = "0.1.5"
+tower = { version = "0.5.3", features = ["util"] }
+
 [build-dependencies]
 protoc-bin-vendored = "3.3.0"
 tonic-prost-build = "0.14.11"
