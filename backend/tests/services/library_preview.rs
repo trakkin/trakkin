@@ -20,7 +20,6 @@ use trakkin::{
         mappings::SaveMapping,
         schedule::Schedule,
         sync::{AttemptAction, ReviewDecision},
-        value::ScalarValue,
     },
     services::{
         catalog::CatalogService,
@@ -34,6 +33,7 @@ use trakkin::{
         sync::{RunStatus, WriteStatus},
     },
 };
+use trakkin_provider_sdk::common::ScalarValue;
 use uuid::Uuid;
 
 use crate::support::{

@@ -1,10 +1,8 @@
 use serde::Serialize;
 use time::OffsetDateTime;
+use trakkin_provider_sdk::common::ScalarValue;
 
-use crate::models::{
-    catalog::{Field, Item, ItemValue, Status},
-    value::ScalarValue,
-};
+use crate::models::catalog::{Field, Item, ItemValue, Status};
 
 #[derive(Default, Serialize)]
 pub(super) struct Filters {

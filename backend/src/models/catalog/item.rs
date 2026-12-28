@@ -5,9 +5,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use trakkin_provider_sdk::common::ScalarValue;
 use uuid::Uuid;
-
-use crate::models::value::ScalarValue;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SourceTarget {

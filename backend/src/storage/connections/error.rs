@@ -33,8 +33,6 @@ pub enum ConnectionPersistenceError {
     DuplicateProviderKey(&'static str),
     #[error("source references an account absent from the open snapshot")]
     UnknownSourceAccount,
-    #[error("stored connection setting is invalid")]
-    InvalidSettingValue,
     #[error("authentication session is invalid")]
     InvalidAuthenticationSession,
     #[error("authentication session belongs to another connection")]
@@ -103,7 +101,6 @@ impl IntoApplicationError for ConnectionPersistenceError {
             Self::DuplicateProviderKey(_)
             | Self::DeletionNotFenced
             | Self::UnknownSourceAccount
-            | Self::InvalidSettingValue
             | Self::InvalidAuthenticationSession
             | Self::AuthenticationConnectionMismatch
             | Self::AuthenticationNotActive

@@ -15,18 +15,17 @@ use trakkin::{
         },
         provider::AdapterProcessLauncher,
     },
-    models::{
-        providers::{
-            ChangeProviderRelease, ChangeProviderUpdatePolicy, InspectProviderRelease,
-            InstallProvider, ProviderPublisher, ProviderRegistryApi, ProviderUpdatePolicy,
-            RefreshProviderSource, TrustProviderSource,
-        },
-        value::ScalarValue,
+    models::providers::{
+        ChangeProviderRelease, ChangeProviderUpdatePolicy, InspectProviderRelease, InstallProvider,
+        ProviderPublisher, ProviderRegistryApi, ProviderUpdatePolicy, RefreshProviderSource,
+        TrustProviderSource,
     },
     services::providers::{PostgresProviderRegistry, ProbedProviderRegistry},
     storage::database::DatabaseRuntime,
 };
-use trakkin_provider_sdk::{control::MAXIMUM_IMAGE_BYTES, library::item_result::Outcome};
+use trakkin_provider_sdk::{
+    common::ScalarValue, control::MAXIMUM_IMAGE_BYTES, library::item_result::Outcome,
+};
 use uuid::Uuid;
 
 use crate::support::database::prepared_directory;

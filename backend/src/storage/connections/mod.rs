@@ -1,5 +1,4 @@
 mod authentication;
-mod codec;
 mod credentials;
 mod deletion;
 mod error;
@@ -12,9 +11,9 @@ pub(crate) use secrets::{
     clear_connection_secrets, decrypt_secret, encrypt_secret, remove_unreadable_secrets,
 };
 
-use serde_json::Value;
-use sqlx::{FromRow, PgPool, Postgres, Transaction};
+use sqlx::{FromRow, PgConnection, PgPool, Postgres, Transaction, types::Json};
 use time::OffsetDateTime;
+use trakkin_provider_sdk::common::ScalarValue;
 use uuid::Uuid;
 
 use crate::{
@@ -24,7 +23,6 @@ use crate::{
         ReconfigureConnection, RenameConnection, StoredConnection, validate_named_values,
     },
 };
-use codec::{decode_value, encode_value};
 use secrets::{apply_secret_patches, set_secret};
 
 #[derive(Clone)]
@@ -42,12 +40,6 @@ struct StoredConnectionRow {
     secret_revision: i64,
     provider_id: String,
     status: String,
-}
-
-#[derive(FromRow)]
-struct SettingRow {
-    setting_key: String,
-    value: Value,
 }
 
 #[derive(FromRow)]
@@ -134,27 +126,13 @@ WHERE connections.user_id = excluded.user_id
         if changed == 0 {
             return Err(ConnectionPersistenceError::InvalidConnection);
         }
-        sqlx::query(
-            "DELETE FROM connection_settings WHERE connection_id = $1
-",
+        replace_settings(
+            &mut transaction,
+            command.connection_id,
+            command.settings,
+            command.created_at,
         )
-        .bind(command.connection_id)
-        .execute(&mut *transaction)
         .await?;
-        for setting in command.settings {
-            sqlx::query(
-                "INSERT INTO connection_settings (
-    connection_id, setting_key, value, updated_at
-) VALUES ($1, $2, $3, $4)
-",
-            )
-            .bind(command.connection_id)
-            .bind(setting.key)
-            .bind(encode_value(setting.value))
-            .bind(command.created_at)
-            .execute(&mut *transaction)
-            .await?;
-        }
         clear_connection_secrets(&mut transaction, command.connection_id).await?;
         for secret in command.secrets {
             set_secret(
@@ -190,7 +168,7 @@ FOR SHARE
             transaction.commit().await?;
             return Ok(None);
         };
-        let settings = sqlx::query_as::<_, SettingRow>(
+        let settings = sqlx::query_as::<_, (String, Json<ScalarValue>)>(
             "SELECT setting_key, value
 FROM connection_settings
 WHERE connection_id = $1
@@ -201,13 +179,8 @@ ORDER BY setting_key
         .fetch_all(&mut *transaction)
         .await?
         .into_iter()
-        .map(|row| {
-            Ok(AdapterSetting {
-                key: row.setting_key,
-                value: decode_value(row.value)?,
-            })
-        })
-        .collect::<Result<_, ConnectionPersistenceError>>()?;
+        .map(|(key, Json(value))| AdapterSetting { key, value })
+        .collect();
         let secrets = self.read_secrets(&mut transaction, connection_id).await?;
         let stored = StoredConnection {
             connection_id,
@@ -308,27 +281,13 @@ RETURNING
         command.validate()?;
         let mut transaction = self.pool.begin().await?;
         lock_active_connection(&mut transaction, command.connection_id).await?;
-        sqlx::query(
-            "DELETE FROM connection_settings WHERE connection_id = $1
-",
+        replace_settings(
+            &mut transaction,
+            command.connection_id,
+            command.settings,
+            command.reconfigured_at,
         )
-        .bind(command.connection_id)
-        .execute(&mut *transaction)
         .await?;
-        for setting in command.settings {
-            sqlx::query(
-                "INSERT INTO connection_settings (
-    connection_id, setting_key, value, updated_at
-) VALUES ($1, $2, $3, $4)
-",
-            )
-            .bind(command.connection_id)
-            .bind(setting.key)
-            .bind(encode_value(setting.value))
-            .bind(command.reconfigured_at)
-            .execute(&mut *transaction)
-            .await?;
-        }
         if !command.secret_patches.is_empty() {
             apply_secret_patches(
                 &mut transaction,
@@ -361,10 +320,32 @@ RETURNING
     }
 }
 
-async fn cancel_reconnect(
-    tx: &mut sqlx::PgConnection,
+async fn replace_settings(
+    tx: &mut PgConnection,
     connection: Uuid,
+    settings: Vec<AdapterSetting>,
+    updated_at: OffsetDateTime,
 ) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM connection_settings WHERE connection_id = $1")
+        .bind(connection)
+        .execute(&mut *tx)
+        .await?;
+    for setting in settings {
+        sqlx::query(
+            "INSERT INTO connection_settings (connection_id, setting_key, value, updated_at)
+VALUES ($1, $2, $3, $4)",
+        )
+        .bind(connection)
+        .bind(setting.key)
+        .bind(Json(setting.value))
+        .bind(updated_at)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
+}
+
+async fn cancel_reconnect(tx: &mut PgConnection, connection: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"
 DELETE FROM connection_discoveries

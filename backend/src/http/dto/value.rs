@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
+use trakkin_provider_sdk::common::ScalarValue;
 use utoipa::ToSchema;
 
 use super::scalars::{HexBytes, Signed64};
-use crate::models::value::ScalarValue;
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, ToSchema)]
 #[serde(

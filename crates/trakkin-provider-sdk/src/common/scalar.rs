@@ -56,8 +56,8 @@ mod tests {
                 serde_json::json!({"kind":"boolean","value":false}),
             ),
             (
-                ScalarValue::Integer(0),
-                serde_json::json!({"kind":"integer","value":0}),
+                ScalarValue::Integer(i64::MIN),
+                serde_json::json!({"kind":"integer","value":i64::MIN}),
             ),
             (
                 ScalarValue::Decimal("1.0000000000000000001".into()),

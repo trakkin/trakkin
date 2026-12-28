@@ -17,7 +17,6 @@ use trakkin::{
             ResolveMappingUnits, SaveMapping, SaveMappingSource, SearchMappingEntries,
             SetMappingSourceEnabled, TargetMapping, TargetMappingSource,
         },
-        value::ScalarValue,
     },
     storage::{
         catalog::CatalogStore,
@@ -27,6 +26,7 @@ use trakkin::{
 };
 use trakkin_fixtures::git::{GitServer, claim_id};
 use trakkin_mappings_language::{StatementForm, parse_record};
+use trakkin_provider_sdk::common::ScalarValue;
 use uuid::Uuid;
 
 use crate::support::{

@@ -4,16 +4,14 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use trakkin_provider_sdk::common::ScalarValue;
 use trakkin_web::PublicUrl;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::images::Artwork;
 use crate::{
-    models::{
-        catalog::{self, Field},
-        value::ScalarValue,
-    },
+    models::catalog::{self, Field},
     storage::catalog as browse,
 };
 

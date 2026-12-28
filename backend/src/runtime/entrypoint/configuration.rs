@@ -189,7 +189,7 @@ impl Configuration {
                     "TRAKKIN_APP_PROVIDER_RUNTIME_DIR",
                 ));
             }
-            Some(path) => RuntimeDirectory::Configured(absolute_path(path.into())?),
+            Some(path) => RuntimeDirectory::Configured(std::path::absolute(path)?),
             None => RuntimeDirectory::temporary()?,
         };
         let connection_master_key = match master_key {
@@ -213,10 +213,6 @@ pub(super) fn data_directory() -> Result<PathBuf, ConfigurationError> {
     if path.is_empty() {
         return Err(ConfigurationError::InvalidSetting("TRAKKIN_APP_DATA_DIR"));
     }
-    absolute_path(path.into())
-}
-
-pub(super) fn absolute_path(path: PathBuf) -> Result<PathBuf, ConfigurationError> {
     Ok(std::path::absolute(path)?)
 }
 

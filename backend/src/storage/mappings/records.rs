@@ -23,10 +23,6 @@ pub(super) fn endpoints(record: &Record) -> BTreeSet<String> {
         .collect()
 }
 
-pub(super) fn digest(record: &Record) -> [u8; 32] {
-    *record.assertion_id().as_bytes()
-}
-
 pub(super) fn decode(id: &str) -> Option<[u8; 32]> {
     let mut bytes = [0; 32];
     hex::decode_to_slice(id.strip_prefix("v1:")?, &mut bytes).ok()?;

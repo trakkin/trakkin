@@ -330,7 +330,7 @@ fn matching(
         records::parse(statement)
             .ok()
             .filter(|record| record.canonical_statement() == *statement)
-            .map(|record| records::digest(&record))
+            .map(|record| *record.assertion_id().as_bytes())
     });
     for digest in [claim, statement].into_iter().flatten() {
         let digest = digest.map(|id| id.to_vec());

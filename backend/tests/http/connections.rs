@@ -1,6 +1,6 @@
 use trakkin::{
     adapters::{provider::AdapterProcess, sessions::ProcessSessionRegistry},
-    models::{auth::OWNER_ID, value::ScalarValue},
+    models::auth::OWNER_ID,
     services::connections::SourceSelection,
     storage::{
         connections::{ConnectionMasterKey, PostgresConnectionRepository},
@@ -8,6 +8,7 @@ use trakkin::{
         discovery::ConnectionDiscoveryStore,
     },
 };
+use trakkin_provider_sdk::common::ScalarValue;
 
 use crate::support::{
     catalog,
