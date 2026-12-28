@@ -1,8 +1,8 @@
 <script lang="ts">
 import type { MappingDraft } from "@trakkin/mapping-editor";
 import { Notice } from "@trakkin/svelte";
+import { filterBy } from "@trakkin/svelte/filters";
 import { getAbortSignal } from "svelte";
-import { itemFilter } from "#/lib/api/catalog.ts";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { getCatalog, mappingState, saveMapping, type FindingItem } from "#/lib/api/generated/client.ts";
 import { mappingDraftFrom, mappingEditorSource, mappingLibraries } from "#/lib/api/mappings.ts";
@@ -49,7 +49,7 @@ async function searchTitle({ itemKey, title }: FindingItem, signal: AbortSignal)
   if (!sourceId || !itemKey) return title ?? "";
   const { entries } = await getCatalog(
     sourceId,
-    { descendants: true, filter: itemFilter(itemKey), limit: 1 },
+    { descendants: true, filter: filterBy("key", "eq", itemKey), limit: 1 },
     { signal },
   );
   return entries[0]?.ancestors[0]?.title ?? title ?? "";

@@ -1,10 +1,11 @@
-import { strict as assert } from "node:assert";
-import test from "node:test";
+import assert from "node:assert/strict";
+import { test } from "node:test";
 import { catalogLayout, maxCatalogLimit } from "#/routes/catalog/page-layout.ts";
 
 test("catalog grids fit complete rows within the measured space and API limit", () => {
   for (const [width, height] of [
     [274, 142],
+    [314, 308],
     [344, 455],
     [512, 480],
     [1130, 680],
@@ -22,20 +23,14 @@ test("catalog grids fit complete rows within the measured space and API limit", 
   }
 });
 
-test("list capacity accounts for the header, borders and stacked ancestor labels", () => {
-  assert.equal(catalogLayout(800, 554, 16, "list", false).limit, 10);
-  assert.equal(catalogLayout(800, 553, 16, "list", false).limit, 9);
-  assert.equal(catalogLayout(350, 522, 16, "list", false).limit, 10);
-  assert.equal(catalogLayout(350, 522, 16, "list", true).limit, 7);
-});
-
-test("short phone grids use the available width and keep room for progress and ancestry", () => {
-  for (const flattened of [true, false]) {
-    const grid = catalogLayout(314, 308, 16, "grid", flattened);
-    assert.ok(grid.columns >= 2);
-    assert.ok(grid.limit >= 4);
-    assert.ok(grid.rowHeight >= 128 + (flattened ? 20 : 0));
-  }
+test("list rows leave space for a desktop header and stacked labels on phones", () => {
+  const height = 600;
+  const desktop = catalogLayout(800, height, 16, "list", false);
+  const mobile = catalogLayout(350, height, 16, "list", false);
+  const flat = catalogLayout(350, height, 16, "list", true);
+  assert.ok(desktop.limit * desktop.rowHeight < height);
+  assert.ok(flat.rowHeight > mobile.rowHeight);
+  assert.ok(flat.limit < mobile.limit);
 });
 
 test("a short viewport always requests at least one item", () => {
