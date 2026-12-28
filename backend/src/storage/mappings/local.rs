@@ -1,20 +1,14 @@
-use sqlx::{FromRow, PgConnection};
+use sqlx::PgConnection;
+use trakkin_mappings_corpus::ShardChange;
 
-use super::{
-    ApplicationError, MappingStore, database_error, invalid_request, origins,
-    records::{self, Entry},
-};
-use crate::models::mappings::{
-    DecideMapping, LOCAL_SOURCE, MappingStateSnapshot, SaveMapping, TargetMapping,
-};
+use super::{ApplicationError, MappingStore, database_error, install, invalid_request, records};
+use crate::models::mappings::{DecideMapping, MappingStateSnapshot, SaveMapping, TargetMapping};
 
-#[derive(FromRow)]
+#[derive(sqlx::FromRow)]
 struct Origin {
-    source_id: String,
     canonical_record: String,
     rejected: bool,
     blocked: bool,
-    displaced_record: Option<String>,
 }
 
 impl MappingStore {
@@ -29,23 +23,24 @@ impl MappingStore {
             ));
         }
         let mut budget = records::submission_budget();
-        let entries = records
-            .iter()
-            .map(|record| {
-                let meaning =
-                    trakkin_mappings_language::evaluate(record, &mut budget).map_err(|error| {
-                        invalid_request(&records::line_message(&command.record, &error))
-                    })?;
-                Ok(Entry::new(record, &meaning))
-            })
-            .collect::<Result<Vec<_>, ApplicationError>>()?;
+        let mut shards = Vec::with_capacity(records.len());
+        for record in records {
+            trakkin_mappings_language::evaluate(&record, &mut budget).map_err(|error| {
+                invalid_request(&records::line_message(&command.record, &error))
+            })?;
+            let digest = record.assertion_id();
+            shards.push(ShardChange {
+                path: records::claim_id(&digest),
+                records: vec![(digest, record)],
+            });
+        }
         let mut transaction = self
             .begin_write(Some(&command.expected_fingerprint))
             .await?;
         if let Some(previous) = command.replaces.as_deref()
-            && previous != entries[0].claim_id
+            && previous != shards[0].path
         {
-            if local_origin(&mut transaction, &entries[0].claim_id)
+            if local_origin(&mut transaction, &shards[0].path)
                 .await?
                 .is_some()
             {
@@ -55,11 +50,11 @@ impl MappingStore {
             }
             if local_origin(&mut transaction, previous).await?.is_some() {
                 delete_local(&mut transaction, previous).await?;
-            } else if !claim_exists(&mut transaction, previous).await? {
+            } else if self.selected(&mut transaction, previous).await?.is_none() {
                 return Err(invalid_request("The mapping being replaced does not exist"));
             }
         }
-        origins::upsert(&mut transaction, LOCAL_SOURCE, &entries).await?;
+        install::local(&mut transaction, shards).await?;
         mark_local_updated(&mut transaction).await?;
         self.commit_write(transaction).await
     }
@@ -71,37 +66,29 @@ impl MappingStore {
         let mut transaction = self
             .begin_write(Some(&command.expected_fingerprint))
             .await?;
-        let selected: Option<Origin> = sqlx::query_as(
-            "SELECT
-    origin.source_id,
-    origin.canonical_record,
-    origin.rejected,
-    origin.blocked,
-    origin.displaced_record
-FROM mapping_claims claim
-JOIN mapping_origins origin USING (source_id, claim_id)
-WHERE claim.claim_id = $1
-",
-        )
-        .bind(&command.claim_id)
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(database_error)?;
-        let origin = selected.ok_or_else(|| invalid_request("Mapping does not exist"))?;
-        let local = origin.source_id == LOCAL_SOURCE;
+        let origin = self
+            .selected(&mut transaction, &command.claim_id)
+            .await?
+            .ok_or_else(|| invalid_request("Mapping does not exist"))?;
         if command.rejected && !origin.rejected {
-            let displaced = if local {
-                Some(origin.canonical_record.clone())
-            } else {
-                local_origin(&mut transaction, &command.claim_id)
-                    .await?
-                    .map(|local| local.canonical_record)
+            let displaced = local_origin(&mut transaction, &command.claim_id).await?;
+            let (record, _) = records::evaluate_stored(&origin.canonical_record)?;
+            let shard = ShardChange {
+                path: command.claim_id.clone(),
+                records: vec![(record.assertion_id(), record)],
             };
-            let (record, meaning) = records::evaluate_stored(&origin.canonical_record)?;
-            let exclusion = Entry::exclusion(&record, &meaning, displaced);
-            origins::upsert(&mut transaction, LOCAL_SOURCE, &[exclusion]).await?;
+            install::local(&mut transaction, vec![shard]).await?;
+            sqlx::query(
+                "UPDATE mapping_shards SET blocked = true, displaced_record = $2
+                 WHERE source_id = 'local' AND path = $1",
+            )
+            .bind(&command.claim_id)
+            .bind(displaced)
+            .execute(&mut *transaction)
+            .await
+            .map_err(database_error)?;
         } else if !command.rejected && origin.blocked {
-            discard_local(&mut transaction, &command.claim_id, origin.displaced_record).await?;
+            discard_local(&mut transaction, &command.claim_id).await?;
         } else if command.rejected != origin.rejected {
             return Err(invalid_request(
                 "An authored negative assertion must be edited or removed",
@@ -132,10 +119,7 @@ WHERE claim.claim_id = $1
         let mut transaction = self
             .begin_write(Some(&command.expected_fingerprint))
             .await?;
-        let origin = local_origin(&mut transaction, &command.claim_id)
-            .await?
-            .ok_or_else(|| invalid_request("Mapping has no editable local record"))?;
-        discard_local(&mut transaction, &command.claim_id, origin.displaced_record).await?;
+        discard_local(&mut transaction, &command.claim_id).await?;
         mark_local_updated(&mut transaction).await?;
         self.commit_write(transaction).await
     }
@@ -143,10 +127,9 @@ WHERE claim.claim_id = $1
     pub async fn export_local(&self) -> Result<String, ApplicationError> {
         let mut transaction = self.begin_read().await?;
         let records: Vec<String> = sqlx::query_scalar(
-            "SELECT canonical_record
-FROM mapping_origins
+            "SELECT convert_from(content, 'UTF8') FROM mapping_shards
 WHERE source_id = 'local' AND NOT blocked
-ORDER BY claim_id
+ORDER BY path
 ",
         )
         .fetch_all(&mut *transaction)
@@ -155,17 +138,44 @@ ORDER BY claim_id
         transaction.commit().await.map_err(database_error)?;
         Ok(records.join("\n"))
     }
+
+    async fn selected(
+        &self,
+        connection: &mut PgConnection,
+        id: &str,
+    ) -> Result<Option<Origin>, ApplicationError> {
+        let Some(digest) = records::decode(id) else {
+            return Ok(None);
+        };
+        sqlx::query_as(
+            r#"
+SELECT
+    convert_from(substr(b.content, c.start_byte + 1, c.bytes), 'UTF8')
+        AS canonical_record,
+    c.rejected, c.blocked
+FROM mapping_candidates c
+JOIN mapping_shards b ON b.id = c.shard_id
+WHERE c.bucket = mapping_bucket($1) AND c.digest = $1 AND c.enabled
+ORDER BY c.blocked DESC, c.priority LIMIT 1
+"#,
+        )
+        .bind(digest.as_slice())
+        .fetch_optional(connection)
+        .await
+        .map_err(database_error)
+    }
 }
 
 async fn local_origin(
     connection: &mut PgConnection,
     id: &str,
-) -> Result<Option<Origin>, ApplicationError> {
-    sqlx::query_as(
-        "SELECT source_id, canonical_record, rejected, blocked, displaced_record
-FROM mapping_origins
-WHERE source_id = 'local' AND claim_id = $1
-",
+) -> Result<Option<String>, ApplicationError> {
+    sqlx::query_scalar(
+        r#"
+SELECT convert_from(content, 'UTF8') AS canonical_record
+FROM mapping_shards
+WHERE source_id = 'local' AND path = $1
+"#,
     )
     .bind(id)
     .fetch_optional(connection)
@@ -173,30 +183,36 @@ WHERE source_id = 'local' AND claim_id = $1
     .map_err(database_error)
 }
 
-async fn claim_exists(connection: &mut PgConnection, id: &str) -> Result<bool, ApplicationError> {
-    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mapping_claims WHERE claim_id = $1)")
-        .bind(id)
-        .fetch_one(connection)
-        .await
-        .map_err(database_error)
-}
-
-async fn discard_local(
-    connection: &mut PgConnection,
-    id: &str,
-    displaced: Option<String>,
-) -> Result<(), ApplicationError> {
-    match displaced {
-        Some(text) => {
-            let (record, meaning) = records::evaluate_stored(&text)?;
-            origins::upsert(connection, LOCAL_SOURCE, &[Entry::new(&record, &meaning)]).await
-        }
-        None => delete_local(connection, id).await,
+async fn discard_local(connection: &mut PgConnection, id: &str) -> Result<(), ApplicationError> {
+    let displaced: Option<String> = sqlx::query_scalar(
+        "SELECT displaced_record FROM mapping_shards
+         WHERE source_id = 'local' AND path = $1 AND displaced_record IS NOT NULL",
+    )
+    .bind(id)
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(database_error)?;
+    if let Some(text) = displaced {
+        let (record, _) = records::evaluate_stored(&text)?;
+        let shard = ShardChange {
+            path: id.to_owned(),
+            records: vec![(record.assertion_id(), record)],
+        };
+        install::local(connection, vec![shard]).await
+    } else {
+        delete_local(connection, id).await
     }
 }
 
 async fn delete_local(connection: &mut PgConnection, id: &str) -> Result<(), ApplicationError> {
-    if origins::remove(connection, LOCAL_SOURCE, &[id.to_owned()]).await? == 0 {
+    if sqlx::query("DELETE FROM mapping_shards WHERE source_id = 'local' AND path = $1")
+        .bind(id)
+        .execute(connection)
+        .await
+        .map_err(database_error)?
+        .rows_affected()
+        == 0
+    {
         return Err(invalid_request("Mapping has no editable local record"));
     }
     Ok(())
@@ -205,7 +221,10 @@ async fn delete_local(connection: &mut PgConnection, id: &str) -> Result<(), App
 async fn mark_local_updated(connection: &mut PgConnection) -> Result<(), ApplicationError> {
     sqlx::query(
         "UPDATE mapping_sources
-SET revision = gen_random_uuid()::text, last_updated_at = now()
+SET
+    revision = gen_random_uuid()::text, last_updated_at = now(),
+    cached_records
+    = (SELECT count(*) FROM mapping_shards WHERE source_id = 'local')
 WHERE id = 'local'
 ",
     )

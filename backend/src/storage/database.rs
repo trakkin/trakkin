@@ -137,6 +137,8 @@ impl Engine {
             timeout: Some(Duration::from_secs(30)),
             configuration: [
                 ("fsync", "on"),
+                ("max_wal_size", "128MB"),
+                ("wal_compression", "on"),
                 ("listen_addresses", "127.0.0.1"),
                 #[cfg(unix)]
                 ("unix_socket_directories", ""),

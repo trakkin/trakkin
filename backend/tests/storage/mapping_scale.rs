@@ -91,6 +91,23 @@ async fn third_party_axes_accept_a_local_veto_and_independent_removal() {
     database.shutdown().await.unwrap();
 }
 
+async fn postgres_bytes(pool: &sqlx::PgPool) -> u64 {
+    sqlx::query_scalar::<_, i64>("SELECT pg_database_size(current_database())")
+        .fetch_one(pool)
+        .await
+        .unwrap() as u64
+}
+
+fn wal_bytes(directory: &Path) -> u64 {
+    std::fs::read_dir(directory.join("postgres/data/pg_wal"))
+        .unwrap()
+        .flatten()
+        .filter_map(|entry| entry.metadata().ok())
+        .filter(|metadata| metadata.is_file())
+        .map(|metadata| metadata.len())
+        .sum()
+}
+
 fn reference(side: &str, index: usize) -> String {
     format!("scale.{side}://work/{index:07}")
 }
@@ -380,6 +397,13 @@ async fn large_corpus_remains_searchable_and_editable_after_reopening() {
     assert_eq!(result.units[0].claim_ids.len(), 1);
     assert_eq!(result.units[0].claim_ids[0], expected);
     assert!(result.diagnostics.is_empty());
+    let batch = (0..count.min(1000))
+        .map(|n| reference("left", n))
+        .collect::<Vec<_>>();
+    let started = Instant::now();
+    let resolved = store.resolve_content(&batch).await.unwrap();
+    let batch_ms = started.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(resolved.meanings.len(), batch.len());
     let started = Instant::now();
     let mut page = mapping_query();
     page.limit = 1000;
@@ -432,10 +456,7 @@ async fn large_corpus_remains_searchable_and_editable_after_reopening() {
     let mut long_query = mapping_query();
     long_query.endpoint = Some(long);
     assert_eq!(store.query(long_query).await.unwrap().items.len(), 1);
-    let database_bytes: i64 = sqlx::query_scalar("SELECT pg_database_size(current_database())")
-        .fetch_one(&database.pool())
-        .await
-        .unwrap();
+    let database_bytes = postgres_bytes(&database.pool()).await;
     let report = json!({
         "records": count,
         "authored_bytes": corpus_bytes,
@@ -450,6 +471,7 @@ async fn large_corpus_remains_searchable_and_editable_after_reopening() {
         "endpoint_ms": endpoint_ms,
         "empty_catalog_filter_ms": catalog_ms,
         "one_relation_resolution_ms": resolve_ms,
+        "batch_resolution_ms": batch_ms,
         "all_records_browse_seconds": browse,
         "pages": pages,
         "single_record_edit_ms": edit_ms,
@@ -461,6 +483,7 @@ async fn large_corpus_remains_searchable_and_editable_after_reopening() {
         "git_children_peak_rss_kib": git_peak_rss,
         "peak_rss_kib": peak_rss_kib(),
         "database_bytes": database_bytes,
+        "wal_bytes": wal_bytes(directory.path()),
     });
     println!("{}", serde_json::to_string_pretty(&report).unwrap());
     if let Ok(path) = std::env::var("TRAKKIN_APP_TEST_SCALE_REPORT") {
@@ -626,6 +649,10 @@ async fn real_corpus_cold_start() {
     let first_import = started.elapsed().as_secs_f64();
     let records = store.state().await.unwrap().records;
     let peak_after_first = peak_rss_kib();
+    let downloaded = server.service.response_bytes.load(Ordering::Relaxed);
+    let initial_database = postgres_bytes(&database.pool()).await;
+    let initial_wal = wal_bytes(directory.path());
+    println!("Imported {records} mappings in {first_import:.1}s, {initial_database} in PostgreSQL");
     drop(store);
 
     let published = tokio::task::spawn_blocking({
@@ -669,6 +696,12 @@ async fn real_corpus_cold_start() {
     );
     let report = json!({
         "records": records,
+        "database_bytes": initial_database,
+        "wal_bytes": initial_wal,
+        "updated_wal_bytes": wal_bytes(directory.path()),
+        "initial_git_bytes": downloaded,
+        "update_git_bytes": server.service.response_bytes.load(Ordering::Relaxed) - downloaded,
+        "updated_database_bytes": postgres_bytes(&database.pool()).await,
         "first_import_seconds": first_import,
         "restart_update_seconds": restart_update,
         "peak_rss_kib_after_first_import": peak_after_first,

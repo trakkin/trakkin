@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    collections::BTreeMap,
     fs,
     io::{BufRead, BufReader, Write},
     net::{TcpListener, TcpStream},
@@ -681,7 +681,7 @@ fn keys_from_a_newer_manifest_stop_maintainers_but_not_readers() {
     let commit = repo.commit();
     assert_eq!(
         read_changes(&repo.git, None, &commit),
-        (false, [id(A)].into(), BTreeSet::new())
+        (false, [(SHARD.into(), vec![A.into()])].into())
     );
     let error = Corpus::local(repo.git.clone(), "refs/heads/main", "example")
         .unwrap()
@@ -695,21 +695,18 @@ fn read_changes(
     git: &GitRepository,
     base: Option<&Commit>,
     target: &Commit,
-) -> (bool, BTreeSet<Digest>, BTreeSet<Digest>) {
+) -> (bool, BTreeMap<String, Vec<String>>) {
     let mut changes = Changes::between(git.clone(), base, target).unwrap();
-    let (mut changed, mut removed) = (BTreeSet::new(), BTreeSet::new());
+    let mut shards = BTreeMap::new();
     while let Some(batch) = changes.next_batch().unwrap() {
         for shard in batch {
-            changed.extend(
-                shard
-                    .changed
-                    .iter()
-                    .map(|evaluated| evaluated.assertion.record.assertion_id()),
+            shards.insert(
+                shard.path,
+                shard.records.into_iter().map(|(_, r)| r.format()).collect(),
             );
-            removed.extend(shard.removed);
         }
     }
-    (changes.base().is_some(), changed, removed)
+    (changes.base().is_some(), shards)
 }
 
 #[test]
@@ -720,33 +717,34 @@ fn changes_read_only_what_differs_and_otherwise_the_whole_revision() {
     let unrelated = repo.unrelated_commit();
     assert_eq!(
         read_changes(&repo.git, None, &first),
-        (false, [id(A)].into(), BTreeSet::new())
+        (false, [(SHARD.into(), vec![A.into()])].into())
     );
 
     repo.write(MOVED, B);
     let added = repo.commit();
     assert_eq!(
         read_changes(&repo.git, Some(&first), &added),
-        (true, [id(B)].into(), BTreeSet::new())
+        (true, [(MOVED.into(), vec![B.into()])].into())
     );
 
-    repo.write(MOVED, format!("# Reviewed\n{B}"));
+    let reviewed = format!("# Reviewed\n{B}");
+    repo.write(MOVED, &reviewed);
     let annotated = repo.commit();
     assert_eq!(
         read_changes(&repo.git, Some(&added), &annotated),
-        (true, [id(B)].into(), BTreeSet::new())
+        (true, [(MOVED.into(), vec![reviewed.clone()])].into())
     );
 
     fs::remove_file(repo.path(SHARD)).unwrap();
     let removed = repo.commit();
     assert_eq!(
         read_changes(&repo.git, Some(&annotated), &removed),
-        (true, BTreeSet::new(), [id(A)].into())
+        (true, [(SHARD.into(), vec![])].into())
     );
 
     repo.write("manifest.toml", format!("{MANIFEST}c = {{}}\n"));
     let manifest = repo.commit();
-    let whole = (false, [id(B)].into(), BTreeSet::new());
+    let whole = (false, [(MOVED.into(), vec![reviewed])].into());
     assert_eq!(read_changes(&repo.git, Some(&removed), &manifest), whole);
     assert_eq!(read_changes(&repo.git, Some(&unrelated), &manifest), whole);
     let missing: Commit = "0".repeat(40).parse().unwrap();

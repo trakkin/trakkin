@@ -3,7 +3,6 @@ mod git;
 mod install;
 mod local;
 mod neighborhood;
-mod origins;
 mod projection;
 mod query;
 mod records;
@@ -67,10 +66,7 @@ impl MappingStore {
         .await
         .map_err(database_error)?;
         if !current {
-            let mut transaction = store.begin_write(None).await?;
-            for source in load_configuration(&mut transaction).await? {
-                origins::rebuild(&mut transaction, &source.id).await?;
-            }
+            let transaction = store.begin_write(None).await?;
             store.commit_write(transaction).await?;
         }
         Ok(store)
@@ -149,35 +145,46 @@ impl MappingStore {
         &self,
         mut transaction: Transaction<'_, Postgres>,
     ) -> Result<MappingStateSnapshot, ApplicationError> {
-        projection::refresh(&mut transaction).await?;
         let configuration = load_configuration(&mut transaction).await?;
-        let meaning = projection::semantic_revision(&mut transaction).await?;
+        let fingerprint = configuration_fingerprint(&configuration)?;
         let policies = configuration
             .iter()
-            .map(|source| (&source.id, source.priority, source.enabled))
+            .map(|source| (source.id.clone(), source.priority, source.enabled))
             .collect::<Vec<_>>();
+        let (meaning, records, rejected) = projection::refresh(&mut transaction).await?;
         let revision = sha256(
             &serde_json::to_vec(&(FORMAT, EVALUATION_REVISION, policies, meaning))
                 .map_err(json_error)?,
         );
         sqlx::query(
-            r#"
-INSERT INTO mapping_evaluation (revision, evaluator) VALUES ($1, $2)
-ON CONFLICT (singleton) DO UPDATE SET
-    revision = excluded.revision, evaluator = excluded.evaluator
-WHERE mapping_evaluation.revision <> excluded.revision
-OR mapping_evaluation.evaluator <> excluded.evaluator
-"#,
+            "INSERT INTO mapping_evaluation (
+                 revision, evaluator, fingerprint, records, rejected
+             )
+             VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (singleton) DO UPDATE SET
+                 revision = excluded.revision, evaluator = excluded.evaluator,
+                 fingerprint = excluded.fingerprint,
+                 records = excluded.records,
+                 rejected = excluded.rejected",
         )
         .bind(&revision)
         .bind(EVALUATION_REVISION)
+        .bind(&fingerprint)
+        .bind(records)
+        .bind(rejected)
         .execute(&mut *transaction)
         .await
         .map_err(database_error)?;
-        let state = projection::snapshot(&mut transaction, &configuration).await?;
+        let state = projection::state(&mut transaction).await?;
         transaction.commit().await.map_err(database_error)?;
         Ok(state)
     }
+}
+
+fn configuration_fingerprint(sources: &[SourceConfiguration]) -> Result<String, ApplicationError> {
+    Ok(sha256(
+        &serde_json::to_vec(&(FORMAT, sources)).map_err(json_error)?,
+    ))
 }
 
 async fn lock_write(connection: &mut PgConnection) -> Result<(), ApplicationError> {

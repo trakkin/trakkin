@@ -1,10 +1,7 @@
 use std::collections::BTreeSet;
 
-use serde::Serialize;
-use trakkin_mappings_corpus::Evaluated;
 use trakkin_mappings_language::{
-    Diagnostic, Digest, EvaluationBudget, Limits, Meaning, Polarity, Record, StatementForm,
-    parse_record, parse_with_limits,
+    Diagnostic, Digest, EvaluationBudget, Limits, Meaning, Record, parse_record, parse_with_limits,
 };
 
 use super::{ApplicationError, MAXIMUM_BATCH, MAXIMUM_CONTENT_BYTES, invalid_request};
@@ -15,81 +12,25 @@ pub(super) const SUBMISSION_LIMITS: Limits = Limits {
     selections_per_record: 256,
 };
 
-#[derive(Clone, Debug, Serialize)]
-pub(super) struct Entry {
-    pub(super) claim_id: String,
-    record_revision: String,
-    canonical_statement: String,
-    canonical_record: String,
-    operator: String,
-    metadata: Vec<String>,
-    semantic_revision: String,
-    rejected: bool,
-    blocked: bool,
-    displaced_record: Option<String>,
-    endpoints: BTreeSet<String>,
+pub(super) fn parse(text: &str) -> Result<Record, ApplicationError> {
+    parse_record(text, SUBMISSION_LIMITS).map_err(|_| invalid_stored())
 }
 
-impl Entry {
-    pub(super) fn new(record: &Record, meaning: &Meaning) -> Self {
-        Self::with_fingerprint(record, meaning, &meaning.fingerprint())
-    }
-
-    pub(super) fn from_assertion(evaluated: &Evaluated) -> Self {
-        Self::with_fingerprint(
-            &evaluated.assertion.record,
-            &evaluated.meaning,
-            &evaluated.fingerprint,
-        )
-    }
-
-    fn with_fingerprint(record: &Record, meaning: &Meaning, fingerprint: &Digest) -> Self {
-        Self {
-            claim_id: claim_id(&record.assertion_id()),
-            record_revision: record.revision().to_string(),
-            canonical_statement: record.canonical_statement(),
-            canonical_record: record.format(),
-            operator: record.statement().operator.as_str().into(),
-            metadata: record.metadata().comments.clone(),
-            semantic_revision: fingerprint.to_string(),
-            rejected: record.statement().operator.polarity == Polarity::Reject,
-            blocked: false,
-            displaced_record: None,
-            endpoints: endpoints(record, meaning),
-        }
-    }
-
-    pub(super) fn exclusion(record: &Record, meaning: &Meaning, displaced: Option<String>) -> Self {
-        Self {
-            rejected: true,
-            blocked: true,
-            displaced_record: displaced,
-            ..Self::new(record, meaning)
-        }
-    }
-
-    pub(super) fn size_hint(&self) -> usize {
-        self.canonical_record.len()
-            + self.canonical_statement.len()
-            + self.displaced_record.as_ref().map_or(0, String::len)
-            + self.endpoints.iter().map(String::len).sum::<usize>()
-            + 512
-    }
-}
-
-pub(super) fn endpoints(record: &Record, meaning: &Meaning) -> BTreeSet<String> {
-    record
-        .statement()
-        .selections()
-        .map(|selection| selection.root.to_string())
-        .chain(
-            meaning
-                .left
-                .iter()
-                .chain(&meaning.right)
-                .map(|interval| interval.domain.root().to_string()),
-        )
+pub(super) fn endpoints(record: &Record) -> BTreeSet<String> {
+    trakkin_mappings_corpus::indexed_references(record)
+        .into_iter()
+        .map(ToString::to_string)
         .collect()
+}
+
+pub(super) fn digest(record: &Record) -> [u8; 32] {
+    *record.assertion_id().as_bytes()
+}
+
+pub(super) fn decode(id: &str) -> Option<[u8; 32]> {
+    let mut bytes = [0; 32];
+    hex::decode_to_slice(id.strip_prefix("v1:")?, &mut bytes).ok()?;
+    Some(bytes)
 }
 
 pub(super) fn claim_id(digest: &Digest) -> String {
@@ -112,16 +53,10 @@ pub(super) fn read_submission(text: &str) -> Result<Vec<Record>, ApplicationErro
 }
 
 pub(super) fn evaluate_stored(text: &str) -> Result<(Record, Meaning), ApplicationError> {
-    let record = parse_record(text, SUBMISSION_LIMITS).map_err(|_| invalid_stored())?;
+    let record = parse(text)?;
     let meaning = trakkin_mappings_language::evaluate(&record, &mut EvaluationBudget::default())
         .map_err(|_| invalid_stored())?;
     Ok((record, meaning))
-}
-
-pub(super) fn form(canonical_statement: &str) -> Result<StatementForm, ApplicationError> {
-    let record =
-        parse_record(canonical_statement, SUBMISSION_LIMITS).map_err(|_| invalid_stored())?;
-    Ok(StatementForm::from(record.statement()))
 }
 
 pub(super) fn line_message(text: &str, error: &Diagnostic) -> String {

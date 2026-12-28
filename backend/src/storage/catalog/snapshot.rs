@@ -315,13 +315,9 @@ WITH RECURSIVE connected (reference) AS (
             i.source_id = any($2) AND i.removed_at IS NULL
             AND i.address_roots @> ARRAY[root.reference]
         UNION ALL
-        SELECT other.reference
-        FROM mapping_endpoints e
-        JOIN mapping_claims USING (source_id, claim_id)
-        JOIN mapping_endpoints other USING (source_id, claim_id)
-        WHERE
-            e.reference_hash = mapping_reference_hash(root.reference)
-            AND e.reference = root.reference
+        SELECT unnest(c.roots) AS reference
+        FROM mapping_candidates c
+        WHERE c.enabled AND mapping_has_root(c.roots, root.reference)
     ) neighbor
 )
 

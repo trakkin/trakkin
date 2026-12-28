@@ -1,10 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use trakkin_mappings_language::Digest;
+use trakkin_mappings_language::{Digest, Record};
 
-use super::{
-    Evaluated, evaluate_assertion, manifest_bytes, ordered_shard_records, parallel, parse_shard,
-};
+use super::{evaluate_record, manifest_bytes, ordered_shard_records, parallel, parse_shard};
 use crate::{
     Commit, Error, GitRepository, Manifest, Result,
     git::Blob,
@@ -24,24 +22,12 @@ pub struct Changes {
 
 pub struct ShardChange {
     pub path: String,
-    pub changed: Vec<Evaluated>,
-    pub removed: Vec<Digest>,
+    pub records: Vec<(Digest, Record)>,
 }
 
 struct PendingShard {
     path: String,
-    before: Option<Blob>,
     after: Option<Blob>,
-}
-
-impl PendingShard {
-    fn size(&self) -> usize {
-        self.before
-            .iter()
-            .chain(&self.after)
-            .map(|blob| blob.size)
-            .sum()
-    }
 }
 
 impl Changes {
@@ -57,7 +43,7 @@ impl Changes {
         let (base, pending) = match incremental {
             Some((base, paths)) => (
                 Some(base.clone()),
-                changed_shards(&git, &manifest, base, target, &paths)?,
+                changed_shards(&git, &manifest, target, &paths)?,
             ),
             None => (None, all_shards(&git, &manifest, target)?),
         };
@@ -86,7 +72,7 @@ impl Changes {
         let mut batch = Vec::new();
         let mut bytes = 0;
         while let Some(shard) = self.pending.front() {
-            let size = shard.size();
+            let size = shard.after.as_ref().map_or(0, |blob| blob.size);
             if !batch.is_empty() && (batch.len() == BATCH_SHARDS || bytes + size > BATCH_BYTES) {
                 break;
             }
@@ -96,55 +82,36 @@ impl Changes {
         if batch.is_empty() {
             return Ok(None);
         }
-        let blobs: Vec<_> = batch
+        let blobs = batch
             .iter()
-            .flat_map(|shard| shard.before.iter().chain(&shard.after))
-            .collect();
+            .filter_map(|shard| shard.after.as_ref())
+            .collect::<Vec<_>>();
         let mut contents = self.git.read(&blobs)?.into_iter();
         let shards = batch
-            .iter()
+            .into_iter()
             .map(|shard| {
-                let before = shard.before.as_ref().and_then(|_| contents.next());
-                let after = shard.after.as_ref().and_then(|_| contents.next());
-                (shard.path.as_str(), before, after)
+                let bytes = shard.after.and_then(|_| contents.next());
+                (shard.path, bytes)
             })
             .collect::<Vec<_>>();
-        parallel(&shards, |(path, before, after)| {
-            compare(&self.manifest, path, before.as_deref(), after.as_deref())
+        parallel(&shards, |(path, bytes)| {
+            let mut records = Vec::new();
+            if let Some(bytes) = bytes {
+                let (_, document) = parse_shard(path, bytes)?;
+                for (digest, record) in ordered_shard_records(&self.manifest, path, document)? {
+                    evaluate_record(&self.manifest, path, &record)?;
+                    records.push((digest, record));
+                }
+            }
+            Ok(ShardChange {
+                path: path.clone(),
+                records,
+            })
         })
         .into_iter()
         .collect::<Result<_>>()
         .map(Some)
     }
-}
-
-fn compare(
-    manifest: &Manifest,
-    path: &str,
-    before: Option<&[u8]>,
-    after: Option<&[u8]>,
-) -> Result<ShardChange> {
-    let mut previous = BTreeMap::new();
-    if let Some(bytes) = before {
-        let (text, document) = parse_shard(path, bytes)?;
-        for record in document.into_records() {
-            previous.insert(record.assertion_id(), &text[record.span()]);
-        }
-    }
-    let mut changed = Vec::new();
-    if let Some(bytes) = after {
-        let (text, document) = parse_shard(path, bytes)?;
-        for (id, record) in ordered_shard_records(manifest, path, document)? {
-            if previous.remove(&id) != Some(&text[record.span()]) {
-                changed.push(evaluate_assertion(manifest, path, text, record)?);
-            }
-        }
-    }
-    Ok(ShardChange {
-        path: path.to_owned(),
-        changed,
-        removed: previous.into_keys().collect(),
-    })
 }
 
 fn all_shards(
@@ -164,7 +131,6 @@ fn all_shards(
         if check_entry(layout, &path, Some(&blob))? {
             pending.push_back(PendingShard {
                 path,
-                before: None,
                 after: Some(blob),
             });
         }
@@ -175,7 +141,6 @@ fn all_shards(
 fn changed_shards(
     git: &GitRepository,
     manifest: &Manifest,
-    base: &Commit,
     target: &Commit,
     paths: &[String],
 ) -> Result<VecDeque<PendingShard>> {
@@ -183,7 +148,6 @@ fn changed_shards(
     let mut pending = VecDeque::new();
     let mut directories = BTreeSet::new();
     for paths in paths.chunks(64) {
-        let mut before = blobs(git, base, paths)?;
         let mut after = blobs(git, target, paths)?;
         for path in paths {
             let after = after.remove(path);
@@ -195,7 +159,6 @@ fn changed_shards(
             }
             pending.push_back(PendingShard {
                 path: path.clone(),
-                before: before.remove(path),
                 after,
             });
         }

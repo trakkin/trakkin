@@ -1,5 +1,7 @@
+use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, PgConnection, Postgres, QueryBuilder};
+use sqlx::{PgConnection, Postgres, QueryBuilder};
+use trakkin_mappings_language::StatementForm;
 
 use super::{
     MAXIMUM_BATCH, database_error, invalid_request, json_error, projection, records, sha256,
@@ -10,7 +12,6 @@ use crate::{
         MappingCatalogItem, MappingOperator, MappingPage, MappingResult, MappingStateSnapshot,
         QueryMappings,
     },
-    storage::contains_pattern,
 };
 
 #[derive(Deserialize, Serialize)]
@@ -22,55 +23,14 @@ struct Cursor {
     catalog_revision: Option<String>,
 }
 
-#[derive(FromRow)]
-struct PageHeader {
-    claim_id: String,
-    estimated_bytes: i64,
-    records: i64,
-    rejected: i64,
-}
-
-#[derive(FromRow)]
-struct ResultRow {
-    claim_id: String,
+#[derive(sqlx::FromRow)]
+struct Row {
+    digest: Vec<u8>,
     source_id: String,
-    rejected: bool,
-    canonical_statement: String,
-    canonical_record: String,
-    metadata: Vec<String>,
     sources: Vec<String>,
-    #[sqlx(json)]
-    catalog_items: Vec<MappingCatalogItem>,
-}
-
-fn query_error(error: sqlx::Error) -> ApplicationError {
-    if error
-        .as_database_error()
-        .and_then(|error| error.code())
-        .is_some_and(|code| code == "57014")
-    {
-        invalid_request("Mapping query exceeded its work budget; narrow the search or filters")
-    } else {
-        database_error(error)
-    }
-}
-
-impl TryFrom<ResultRow> for MappingResult {
-    type Error = ApplicationError;
-
-    fn try_from(row: ResultRow) -> Result<Self, Self::Error> {
-        Ok(Self {
-            claim_id: row.claim_id,
-            form: records::form(&row.canonical_statement)?,
-            canonical_statement: row.canonical_statement,
-            canonical_record: row.canonical_record,
-            metadata: row.metadata,
-            rejected: row.rejected,
-            sources: row.sources,
-            selected_source: row.source_id,
-            catalog_items: row.catalog_items,
-        })
-    }
+    rejected: bool,
+    roots: Vec<String>,
+    canonical_record: String,
 }
 
 pub(super) async fn page(
@@ -85,41 +45,168 @@ pub(super) async fn page(
         ));
     }
     let user_id = query.user_id;
-    let limit = query.limit as usize;
     let mut cursor = resume(connection, &query, &state).await?;
-    sqlx::query("SET LOCAL statement_timeout = '5s'")
-        .execute(&mut *connection)
-        .await
-        .map_err(database_error)?;
-    let headers = matching_claims(query, std::mem::take(&mut cursor.after))
-        .build_query_as::<PageHeader>()
+    let roots: Vec<String> = if query.catalog_only {
+        sqlx::query_scalar(
+            "SELECT DISTINCT unnest(i.address_roots) FROM catalog_items i
+             JOIN sources s ON s.id = i.source_id AND s.removed_at IS NULL
+             JOIN connections c ON c.id = s.connection_id
+             WHERE i.tracked AND i.removed_at IS NULL AND c.user_id = $1",
+        )
+        .bind(user_id)
         .fetch_all(&mut *connection)
         .await
-        .map_err(query_error)?;
-    let mut ids = Vec::new();
-    let mut bytes = 0_i64;
-    for header in headers.iter().take(limit) {
-        bytes = bytes.saturating_add(header.estimated_bytes);
-        if !ids.is_empty() && bytes > 8 * 1024 * 1024 {
+        .map_err(database_error)?
+    } else {
+        Vec::new()
+    };
+    let search = query.search.as_deref().filter(|search| !search.is_empty());
+    let shards = if let Some(search) = search {
+        sqlx::query_scalar::<_, i32>(
+            r#"
+SELECT id FROM mapping_shards
+WHERE strpos(lower(convert_from(content, 'UTF8')), lower($1)) > 0
+"#,
+        )
+        .bind(search)
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(database_error)?
+    } else {
+        Vec::new()
+    };
+    let filtered = query.source.is_some()
+        || query.endpoint.is_some()
+        || query.catalog_only
+        || query.operator.is_some()
+        || query.claim_id.is_some()
+        || query.canonical_statement.is_some()
+        || search.is_some();
+    let (records, rejected) = if filtered {
+        let mut count = matching(&query, &roots, &shards, None);
+        count.push(") SELECT count(*), count(*) FILTER (WHERE rejected) FROM matched");
+        count
+            .build_query_as::<(i64, i64)>()
+            .fetch_one(&mut *connection)
+            .await
+            .map_err(database_error)?
+    } else {
+        (state.records as i64, state.rejected as i64)
+    };
+    let mut sql = matching(&query, &roots, &shards, records::decode(&cursor.after));
+    sql.push(" LIMIT ").push_bind(i64::from(query.limit) + 1);
+    sql.push(
+        r#")
+SELECT m.digest, m.source_id, m.rejected, m.roots,
+    convert_from(substr(b.content, m.start_byte + 1, m.bytes), 'UTF8') AS canonical_record,
+    ARRAY(
+        SELECT source_id FROM mapping_candidates other
+        WHERE other.bucket = m.bucket AND other.digest = m.digest ORDER BY source_id
+    ) AS sources
+FROM matched m JOIN mapping_shards b ON b.id = m.shard_id
+ORDER BY m.bucket, m.digest"#,
+    );
+    let mut rows = sql.build_query_as::<Row>().fetch(&mut *connection);
+    let mut page = MappingPage {
+        fingerprint: state.fingerprint,
+        records: records as u64,
+        rejected: rejected as u64,
+        items: Vec::new(),
+        next_cursor: None,
+    };
+    let mut references = Vec::new();
+    let mut bytes = 0;
+    while let Some(row) = rows.try_next().await.map_err(database_error)? {
+        let record = records::parse(&row.canonical_record)?;
+        let statement = record.canonical_statement();
+        let metadata = record.metadata().comments.clone();
+        bytes += row.canonical_record.len()
+            + statement.len()
+            + metadata.iter().map(String::len).sum::<usize>()
+            + 2048;
+        if page.items.len() == query.limit as usize
+            || (!page.items.is_empty() && bytes > 8 * 1024 * 1024)
+        {
+            cursor.after = page.items.last().expect("one record fits").claim_id.clone();
+            page.next_cursor = Some(hex::encode(
+                serde_json::to_vec(&cursor).map_err(json_error)?,
+            ));
             break;
         }
-        ids.push(header.claim_id.clone());
+        references.push(row.roots);
+        page.items.push(MappingResult {
+            claim_id: format!("v1:{}", hex::encode(row.digest)),
+            canonical_record: row.canonical_record,
+            form: StatementForm::from(record.statement()),
+            canonical_statement: statement,
+            metadata,
+            rejected: row.rejected,
+            sources: row.sources,
+            selected_source: row.source_id,
+            catalog_items: Vec::new(),
+        });
     }
-    let next_cursor = if ids.len() < headers.len() {
-        cursor.after = ids.last().expect("at least one claim fits").clone();
-        Some(hex::encode(
-            serde_json::to_vec(&cursor).map_err(json_error)?,
-        ))
-    } else {
-        None
-    };
-    Ok(MappingPage {
-        fingerprint: state.fingerprint,
-        records: headers.first().map_or(0, |row| row.records as u64),
-        rejected: headers.first().map_or(0, |row| row.rejected as u64),
-        items: load_records(connection, user_id, ids).await?,
-        next_cursor,
-    })
+    drop(rows);
+    let indices = references
+        .iter()
+        .enumerate()
+        .flat_map(|(i, roots)| std::iter::repeat_n(i as i32, roots.len()))
+        .collect::<Vec<_>>();
+    if !indices.is_empty() {
+        let matches: Vec<(i32, sqlx::types::Json<Vec<MappingCatalogItem>>)> = sqlx::query_as(
+            r#"
+        SELECT
+            idx,
+            JSONB_AGG(matches ORDER BY matches.direct DESC, matches.reference)
+                AS catalog_items
+        FROM (
+            SELECT
+                endpoint.idx, endpoint.reference, matched.*,
+                ROW_NUMBER()
+                    OVER (PARTITION BY endpoint.idx ORDER BY endpoint.reference)
+                    AS position
+            FROM UNNEST($1::integer[], $3::text[]) AS endpoint (idx, reference)
+            CROSS JOIN
+                LATERAL (
+                    SELECT
+                        i.source_id AS "sourceId",
+                        s.display_name AS "sourceName",
+                        s.connection_id AS "connectionId",
+                        c.display_name AS "connectionName",
+                        i.item_key AS "itemKey", i.title,
+                        endpoint.reference = ANY(i.item_references) AS direct,
+                        TO_JSONB(i.artwork) AS artwork
+                    FROM catalog_items i
+                    JOIN
+                        sources s
+                        ON s.id = i.source_id AND s.removed_at IS NULL
+                    JOIN
+                        connections c
+                        ON c.id = s.connection_id AND c.user_id = $2
+                    WHERE
+                        i.removed_at IS NULL AND i.tracked
+                        AND i.address_roots @> ARRAY[endpoint.reference]
+                    ORDER BY
+                        direct DESC,
+                        i.parent_key IS NOT NULL,
+                        i.source_id,
+                        i.item_key
+                    LIMIT 1
+                ) matched
+        ) matches WHERE position <= 4 GROUP BY idx
+        "#,
+        )
+        .bind(indices)
+        .bind(user_id)
+        .bind(references.into_iter().flatten().collect::<Vec<_>>())
+        .fetch_all(connection)
+        .await
+        .map_err(database_error)?;
+        for (idx, items) in matches {
+            page.items[idx as usize].catalog_items = items.0;
+        }
+    }
+    Ok(page)
 }
 
 async fn resume(
@@ -196,186 +283,89 @@ fn operator_token(operator: Option<MappingOperator>) -> Option<&'static str> {
     })
 }
 
-fn matching_claims(query: QueryMappings, after: String) -> QueryBuilder<Postgres> {
-    let search = query.search.filter(|value| !value.is_empty());
-    let needs_origin =
-        search.is_some() || query.canonical_statement.is_some() || query.operator.is_some();
-    let filtered = needs_origin
-        || query.source.is_some()
-        || query.claim_id.is_some()
-        || query.endpoint.is_some()
-        || query.catalog_only;
-    let mut sql = QueryBuilder::new("WITH matches AS ");
-    // Reuse expensive catalog and text matches. For broad filters, let PostgreSQL
-    // count in parallel and seek directly to the page instead of spooling every row.
-    if !query.catalog_only && search.is_none() {
-        sql.push("NOT MATERIALIZED ");
+fn matching(
+    query: &QueryMappings,
+    roots: &[String],
+    shards: &[i32],
+    after: Option<[u8; 32]>,
+) -> QueryBuilder<Postgres> {
+    let mut sql = QueryBuilder::new(
+        "WITH matched AS (SELECT DISTINCT ON (c.bucket, c.digest)
+         c.bucket, c.digest, c.source_id, c.rejected, c.roots, c.shard_id, c.start_byte, c.bytes
+         FROM mapping_candidates c",
+    );
+    if query.catalog_only {
+        sql.push(" JOIN unnest(").push_bind(roots).push(
+            "::text[]) AS refs(root)
+            ON mapping_has_root(c.roots, root)",
+        );
     }
-    sql.push("(SELECT claim.claim_id, claim.source_id, claim.rejected FROM mapping_claims claim");
-    if needs_origin {
-        sql.push(" JOIN mapping_origins origin USING (source_id, claim_id)");
-    }
-    sql.push(" WHERE TRUE");
-    if let Some(source) = query.source {
-        sql.push(" AND EXISTS (SELECT 1 FROM mapping_origins member WHERE member.source_id = ")
-            .push_bind(source)
-            .push(" AND member.claim_id = claim.claim_id)");
-    }
-    if let Some(search) = search {
-        sql.push(" AND origin.canonical_record ILIKE ")
-            .push_bind(contains_pattern(&search));
-    }
-    if let Some(id) = query.claim_id {
-        sql.push(" AND claim.claim_id = ").push_bind(id);
-    }
-    if let Some(statement) = query.canonical_statement {
-        sql.push(
-            " AND mapping_reference_hash(origin.canonical_statement) = mapping_reference_hash(",
-        )
-        .push_bind(statement.clone())
-        .push(") AND origin.canonical_statement = ")
-        .push_bind(statement);
-    }
-    if let Some(operator) = operator_token(query.operator) {
-        sql.push(" AND origin.operator IN (")
-            .push_bind(operator)
-            .push(", ")
-            .push_bind(format!("!{operator}"))
+    sql.push(" WHERE c.enabled");
+    if let Some(after) = after {
+        sql.push(" AND (c.bucket,c.digest) > (mapping_bucket(")
+            .push_bind(after.to_vec())
+            .push("),")
+            .push_bind(after.to_vec())
             .push(")");
     }
-    if let Some(reference) = query.endpoint {
+    if let Some(source) = &query.source {
         sql.push(
-            " AND claim.claim_id IN (
-            SELECT endpoint.claim_id FROM mapping_endpoints endpoint
-            JOIN mapping_sources source ON source.id = endpoint.source_id AND source.enabled
-            WHERE endpoint.reference_hash = mapping_reference_hash(",
+            " AND EXISTS (
+                SELECT 1 FROM mapping_candidates member
+                WHERE member.bucket = c.bucket AND member.digest = c.digest
+                    AND member.source_id = ",
         )
-        .push_bind(reference.clone())
-        .push(") AND endpoint.reference = ")
-        .push_bind(reference)
+        .push_bind(source)
         .push(")");
     }
-    if query.catalog_only {
-        // Visit the endpoint indexes in key order and hash each distinct root only once.
+    if let Some(token) = operator_token(query.operator) {
+        sql.push(" AND c.operator IN (")
+            .push_bind(token)
+            .push(",")
+            .push_bind(format!("!{token}"))
+            .push(")");
+    }
+    let claim = query.claim_id.as_ref().map(|id| records::decode(id));
+    let statement = query.canonical_statement.as_ref().map(|statement| {
+        records::parse(statement)
+            .ok()
+            .filter(|record| record.canonical_statement() == *statement)
+            .map(|record| records::digest(&record))
+    });
+    for digest in [claim, statement].into_iter().flatten() {
+        let digest = digest.map(|id| id.to_vec());
+        sql.push(" AND c.bucket = mapping_bucket(")
+            .push_bind(digest.clone())
+            .push(") AND c.digest = ")
+            .push_bind(digest);
+    }
+    if let Some(endpoint) = &query.endpoint {
+        sql.push(" AND mapping_has_root(c.roots, ")
+            .push_bind(endpoint)
+            .push(")");
+    }
+    if let Some(search) = query.search.as_ref().filter(|search| !search.is_empty()) {
+        sql.push(" AND c.shard_id = ANY(")
+            .push_bind(shards)
+            .push(")");
         sql.push(
-            " AND claim.claim_id IN (
-            SELECT endpoint.claim_id FROM (
-                SELECT reference, mapping_reference_hash(reference) AS reference_hash
-                FROM (
-                    SELECT DISTINCT unnest(i.address_roots) AS reference
-                    FROM catalog_items i
-                    JOIN sources s ON s.id = i.source_id AND s.removed_at IS NULL
-                    JOIN connections c ON c.id = s.connection_id
-                    WHERE i.tracked AND i.removed_at IS NULL AND c.user_id = ",
+            " AND EXISTS (
+                SELECT 1 FROM mapping_shards b
+                WHERE b.id = c.shard_id AND strpos(
+                    lower(convert_from(substr(b.content, c.start_byte + 1, c.bytes), 'UTF8')),
+                    lower(",
         )
-        .push_bind(query.user_id)
-        .push(
-            "
-                ) roots ORDER BY reference_hash
-            ) catalog
-            JOIN mapping_endpoints endpoint USING (reference_hash, reference)
-            JOIN mapping_sources source ON source.id = endpoint.source_id AND source.enabled
-        )",
-        );
-    }
-    sql.push("), totals AS (");
-    if filtered {
+        .push_bind(search)
+        .push(")) > 0)");
+        // A lower-priority source may have a matching note hidden by the selected record.
         sql.push(
-            "SELECT count(*) AS records, count(*) FILTER (WHERE rejected) AS rejected FROM matches",
+            " AND NOT EXISTS (
+                SELECT 1 FROM mapping_candidates other
+                WHERE other.bucket = c.bucket AND other.digest = c.digest AND other.enabled
+                    AND (NOT other.blocked, other.priority) < (NOT c.blocked, c.priority)
+             )",
         );
-    } else {
-        sql.push("SELECT records, rejected FROM mapping_statistics WHERE singleton");
     }
-    sql.push(
-        ") SELECT page.claim_id, totals.records, totals.rejected, (
-        octet_length(origin.canonical_record)
-        + octet_length(origin.canonical_statement)
-        + octet_length(origin.metadata::text)
-        + 2048
-    )::bigint AS estimated_bytes
-    FROM (SELECT * FROM matches WHERE claim_id > ",
-    )
-    .push_bind(after)
-    .push(" ORDER BY claim_id LIMIT ")
-    .push_bind(i64::from(query.limit) + 1)
-    .push(
-        ") page JOIN mapping_origins origin USING (source_id, claim_id)
-        CROSS JOIN totals ORDER BY page.claim_id",
-    );
+    sql.push(" ORDER BY c.bucket, c.digest, c.blocked DESC, c.priority");
     sql
-}
-
-async fn load_records(
-    connection: &mut PgConnection,
-    user_id: uuid::Uuid,
-    ids: Vec<String>,
-) -> Result<Vec<MappingResult>, ApplicationError> {
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let records = sqlx::query_as::<_, ResultRow>(
-        r#"
-        SELECT
-            claim.claim_id, claim.source_id, claim.rejected,
-            origin.canonical_statement,
-            origin.canonical_record,
-            origin.metadata,
-            ARRAY(
-                SELECT other.source_id FROM mapping_origins other
-                WHERE other.claim_id = claim.claim_id ORDER BY other.source_id
-            ) AS sources,
-            COALESCE((
-                SELECT
-                    JSONB_AGG(matches ORDER BY matches.direct DESC, matches.reference)
-                FROM (
-                    SELECT endpoint.reference, matched.*
-                    FROM (
-                        SELECT DISTINCT e.reference
-                        FROM mapping_endpoints e
-                        JOIN mapping_sources s ON s.id = e.source_id AND s.enabled
-                        WHERE e.claim_id = claim.claim_id
-                    ) endpoint
-                    CROSS JOIN
-                        LATERAL (
-                            SELECT
-                                i.source_id AS "sourceId",
-                                s.display_name AS "sourceName",
-                                s.connection_id AS "connectionId",
-                                c.display_name AS "connectionName",
-                                i.item_key AS "itemKey", i.title,
-                                endpoint.reference = ANY(i.item_references) AS direct,
-                                TO_JSONB(i.artwork) AS artwork
-                            FROM catalog_items i
-                            JOIN
-                                sources s
-                                ON s.id = i.source_id AND s.removed_at IS NULL
-                            JOIN
-                                connections c
-                                ON c.id = s.connection_id AND c.user_id = $2
-                            WHERE
-                                i.removed_at IS NULL AND i.tracked
-                                AND i.address_roots @> ARRAY[endpoint.reference]
-                            ORDER BY
-                                direct DESC,
-                                i.parent_key IS NOT NULL,
-                                i.source_id,
-                                i.item_key
-                            LIMIT 1
-                        ) matched
-                    ORDER BY endpoint.reference
-                    LIMIT 4
-                ) matches
-            ), '[]'::jsonb) AS catalog_items
-        FROM mapping_claims claim
-        JOIN mapping_origins origin USING (source_id, claim_id)
-        WHERE claim.claim_id = ANY($1)
-        ORDER BY claim.claim_id
-        "#,
-    )
-    .bind(ids)
-    .bind(user_id)
-    .fetch_all(connection)
-    .await
-    .map_err(query_error)?;
-    records.into_iter().map(MappingResult::try_from).collect()
 }

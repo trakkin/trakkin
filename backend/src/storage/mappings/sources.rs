@@ -215,7 +215,6 @@ WHERE id = $1 AND enabled
             .begin_write(Some(&command.expected_fingerprint))
             .await?;
         require_git(&mut transaction, &command.id).await?;
-        discard_records(&mut transaction, &command.id).await?;
         sqlx::query("DELETE FROM mapping_sources WHERE id = $1")
             .bind(&command.id)
             .execute(&mut *transaction)
@@ -228,7 +227,7 @@ WHERE id = $1 AND enabled
 }
 
 async fn discard_records(connection: &mut PgConnection, id: &str) -> Result<(), ApplicationError> {
-    sqlx::query("SELECT drop_mapping_partitions($1)")
+    sqlx::query("DELETE FROM mapping_shards WHERE source_id = $1")
         .bind(id)
         .execute(connection)
         .await
@@ -333,6 +332,7 @@ WHERE id = $1
     last_successful_check_at
     = CASE WHEN $8 THEN NULL ELSE last_successful_check_at END,
     revision = CASE WHEN $8 THEN NULL ELSE revision END,
+    cached_records = CASE WHEN $8 THEN 0 ELSE cached_records END,
     instance = CASE WHEN $8 THEN NULL ELSE instance END,
     check_started_at = CASE WHEN $7 THEN NULL ELSE check_started_at END,
     next_check_at = CASE

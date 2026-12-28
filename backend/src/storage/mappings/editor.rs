@@ -171,7 +171,7 @@ impl MappingStore {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect::<Vec<_>>();
-        let mapped = mapped_in(&mut transaction, &references).await?;
+        let mapped = self.mapped_in(&mut transaction, &references).await?;
         let samples = samples(&mut transaction, command.user_id, references).await?;
         transaction.commit().await.map_err(database_error)?;
         Ok(groups
@@ -213,12 +213,32 @@ impl MappingStore {
             .collect())
     }
 
+    async fn mapped_in(
+        &self,
+        connection: &mut PgConnection,
+        references: &[String],
+    ) -> Result<BTreeSet<String>, ApplicationError> {
+        let roots: Vec<String> = sqlx::query_scalar(
+            r#"
+SELECT DISTINCT root
+FROM unnest($1::text[]) AS refs (root)
+JOIN mapping_candidates c ON mapping_has_root(c.roots, root)
+WHERE c.enabled
+"#,
+        )
+        .bind(references)
+        .fetch_all(connection)
+        .await
+        .map_err(database_error)?;
+        Ok(roots.into_iter().collect())
+    }
+
     pub async fn mapped(
         &self,
         references: &[String],
     ) -> Result<BTreeSet<String>, ApplicationError> {
         let mut transaction = self.begin_read().await?;
-        let mapped = mapped_in(&mut transaction, references).await?;
+        let mapped = self.mapped_in(&mut transaction, references).await?;
         transaction.commit().await.map_err(database_error)?;
         Ok(mapped)
     }
@@ -406,31 +426,6 @@ async fn samples(
             .push(sample.document);
     }
     Ok(sampled)
-}
-
-async fn mapped_in(
-    connection: &mut PgConnection,
-    references: &[String],
-) -> Result<BTreeSet<String>, ApplicationError> {
-    sqlx::query_scalar(
-        r#"
-        SELECT requested.reference
-        FROM unnest($1::TEXT[]) AS requested (reference)
-        WHERE EXISTS (
-            SELECT 1
-            FROM mapping_endpoints e
-            JOIN mapping_claims USING (source_id, claim_id)
-            WHERE
-                e.reference_hash = mapping_reference_hash(requested.reference)
-                AND e.reference = requested.reference
-        )
-        "#,
-    )
-    .bind(references)
-    .fetch_all(connection)
-    .await
-    .map(|references| references.into_iter().collect())
-    .map_err(database_error)
 }
 
 fn identifiers(row: &CandidateRow) -> Vec<String> {

@@ -5,15 +5,10 @@ use std::{
 };
 
 use tokio::{sync::mpsc, task::JoinHandle};
-use trakkin_mappings_corpus::{
-    Changes, Commit, Error, GitRepository, GitTransport, RemoteBranch, ShardChange,
-};
+use trakkin_mappings_corpus::{Changes, Commit, Error, GitRepository, GitTransport, RemoteBranch};
 use uuid::Uuid;
 
-use super::{
-    ApplicationError, invalid_request,
-    records::{Entry, claim_id},
-};
+use super::{ApplicationError, install::Batch, invalid_request};
 
 const BUFFERED_BATCHES: usize = 2;
 
@@ -34,11 +29,6 @@ struct CacheLock {
     _file: fs::File,
 }
 
-pub(super) struct Batch {
-    pub(super) changed: Vec<Entry>,
-    pub(super) removed: Vec<String>,
-}
-
 impl Update {
     pub(super) async fn next(&mut self) -> Result<Option<Batch>, ApplicationError> {
         if let Some(batch) = self.batches.recv().await {
@@ -50,50 +40,6 @@ impl Update {
         let (read, cache) = reader.await.map_err(git_error)?;
         tokio::task::spawn_blocking(move || collect_garbage(&cache.path));
         read.map(|()| None)
-    }
-}
-
-impl From<Vec<ShardChange>> for Batch {
-    fn from(shards: Vec<ShardChange>) -> Self {
-        let threads = std::thread::available_parallelism()
-            .map_or(1, usize::from)
-            .min(shards.len())
-            .max(1);
-        let mut entries = std::thread::scope(|scope| {
-            let workers = (0..threads)
-                .map(|first| {
-                    let shards = &shards;
-                    scope.spawn(move || {
-                        (first..shards.len())
-                            .step_by(threads)
-                            .map(|index| {
-                                let entries = shards[index]
-                                    .changed
-                                    .iter()
-                                    .map(Entry::from_assertion)
-                                    .collect::<Vec<_>>();
-                                (index, entries)
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                })
-                .collect::<Vec<_>>();
-            workers
-                .into_iter()
-                .flat_map(|worker| worker.join().expect("mapping entry conversion panicked"))
-                .collect::<Vec<_>>()
-        });
-        entries.sort_unstable_by_key(|(index, _)| *index);
-        Self {
-            changed: entries
-                .into_iter()
-                .flat_map(|(_, entries)| entries)
-                .collect(),
-            removed: shards
-                .iter()
-                .flat_map(|shard| shard.removed.iter().map(claim_id))
-                .collect(),
-        }
     }
 }
 
@@ -215,7 +161,7 @@ fn changes(
 
 fn read(changes: &mut Changes, sender: mpsc::Sender<Batch>) -> Result<(), ApplicationError> {
     while let Some(shards) = changes.next_batch().map_err(git_error)? {
-        if sender.blocking_send(Batch::from(shards)).is_err() {
+        if sender.blocking_send(Batch::new(shards)).is_err() {
             break;
         }
     }

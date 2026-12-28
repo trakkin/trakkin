@@ -482,303 +482,110 @@ VALUES
 CREATE INDEX mapping_sources_due_idx
 ON mapping_sources (next_check_at) WHERE enabled AND kind = 'git';
 
-CREATE FUNCTION mapping_partition(parent TEXT, source TEXT) RETURNS TEXT
-LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
-SELECT parent || '_' || md5(source)
+CREATE TABLE mapping_shards (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    source_id TEXT NOT NULL REFERENCES mapping_sources(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    records INTEGER NOT NULL CHECK (records > 0),
+    content BYTEA NOT NULL,
+    blocked BOOLEAN NOT NULL DEFAULT FALSE,
+    displaced_record TEXT,
+    UNIQUE (source_id, path),
+    CHECK (NOT blocked OR source_id = 'local'),
+    CHECK (blocked OR displaced_record IS NULL)
+);
+
+CREATE FUNCTION mapping_bucket(digest BYTEA) RETURNS SMALLINT
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+    SELECT (get_byte(digest, 0) * 16 + (get_byte(digest, 1) >> 4))::SMALLINT
 $$;
 
-CREATE TABLE mapping_origins (
-    source_id TEXT NOT NULL REFERENCES mapping_sources(id) ON DELETE CASCADE,
-    claim_id TEXT NOT NULL,
-    record_revision TEXT NOT NULL,
-    canonical_statement TEXT NOT NULL,
-    canonical_record TEXT NOT NULL,
+-- Keep GIN keys small. Every lookup also checks the full reference.
+CREATE FUNCTION mapping_root_keys(roots TEXT[]) RETURNS INTEGER[]
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+    SELECT ARRAY(SELECT hashtext(root) & 131071 FROM unnest(roots) AS refs(root))
+$$;
+
+CREATE FUNCTION mapping_has_root(roots TEXT[], target TEXT) RETURNS BOOLEAN
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT mapping_root_keys(roots) @> mapping_root_keys(ARRAY[target])
+        AND target = ANY(roots)
+$$;
+
+CREATE TABLE mapping_entries (
+    shard_id INTEGER NOT NULL REFERENCES mapping_shards(id) ON DELETE CASCADE,
+    start_byte INTEGER NOT NULL,
+    bytes INTEGER NOT NULL,
+    bucket SMALLINT GENERATED ALWAYS AS (mapping_bucket(digest)) STORED,
+    digest BYTEA NOT NULL,
     operator TEXT NOT NULL,
-    metadata TEXT[] NOT NULL,
-    semantic_revision TEXT NOT NULL,
-    rejected BOOLEAN NOT NULL,
-    blocked BOOLEAN NOT NULL,
-    displaced_record TEXT,
-    PRIMARY KEY (source_id, claim_id),
-    CHECK (NOT blocked OR (rejected AND source_id = 'local')),
-    CHECK (blocked OR displaced_record IS NULL)
-) PARTITION BY LIST (source_id);
-
-CREATE INDEX mapping_origins_claim_idx ON mapping_origins (claim_id, source_id);
-
-CREATE INDEX mapping_origins_search_idx ON mapping_origins
-USING gin (canonical_record gin_trgm_ops);
-
-CREATE TABLE mapping_invalidations (
-    claim_id TEXT PRIMARY KEY
+    root_list TEXT NOT NULL
 );
+
+CREATE INDEX mapping_entries_bucket ON mapping_entries (bucket);
+CREATE INDEX mapping_entries_shard ON mapping_entries (shard_id);
+CREATE INDEX mapping_entries_roots ON mapping_entries USING gin (
+    mapping_root_keys(string_to_array(root_list, chr(10)))
+)
+WITH (fastupdate = off);
+
+CREATE VIEW mapping_candidates AS
+SELECT
+    e.*,
+    string_to_array(e.root_list, chr(10)) AS roots,
+    b.source_id,
+    b.blocked,
+    b.xmin::TEXT AS version,
+    b.blocked OR e.operator IN ('!<=>', '!=>') AS rejected,
+    s.priority, s.enabled
+FROM mapping_entries e
+JOIN mapping_shards b ON b.id = e.shard_id
+JOIN mapping_sources s ON s.id = b.source_id;
+
+CREATE TABLE mapping_buckets (
+    bucket SMALLINT PRIMARY KEY,
+    revision BYTEA NOT NULL,
+    records BIGINT NOT NULL,
+    rejected BIGINT NOT NULL
+);
+
+CREATE TABLE mapping_dirty (bucket SMALLINT PRIMARY KEY);
+
+CREATE FUNCTION invalidate_mapping_buckets() RETURNS TRIGGER
+LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO mapping_dirty SELECT DISTINCT bucket FROM changed ON CONFLICT DO NOTHING;
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER mapping_entries_removed AFTER DELETE ON mapping_entries
+REFERENCING OLD TABLE AS changed
+FOR EACH STATEMENT EXECUTE FUNCTION invalidate_mapping_buckets();
 
 CREATE FUNCTION invalidate_mapping_source() RETURNS TRIGGER
 LANGUAGE plpgsql AS $$
 BEGIN
-    INSERT INTO mapping_invalidations (claim_id)
-    SELECT claim_id FROM mapping_origins WHERE source_id = NEW.id
-    ON CONFLICT DO NOTHING;
-    RETURN NEW;
-END
+    INSERT INTO mapping_dirty
+    SELECT DISTINCT e.bucket FROM mapping_entries e JOIN mapping_shards b ON b.id = e.shard_id
+    WHERE b.source_id = OLD.id ON CONFLICT DO NOTHING;
+    RETURN NULL;
+END;
 $$;
 
-CREATE TRIGGER mapping_source_policy_changed
-AFTER UPDATE OF priority, enabled ON mapping_sources
+CREATE TRIGGER mapping_source_enabled AFTER UPDATE OF enabled ON mapping_sources
 FOR EACH ROW WHEN (
-    old.priority <> new.priority OR old.enabled <> new.enabled
-)
-EXECUTE FUNCTION invalidate_mapping_source();
+    old.enabled <> new.enabled
+) EXECUTE FUNCTION invalidate_mapping_source();
 
 CREATE TABLE mapping_evaluation (
     singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
     revision TEXT NOT NULL CHECK (revision ~ '^[0-9a-f]{64}$'),
-    evaluator INTEGER NOT NULL
+    evaluator INTEGER NOT NULL,
+    fingerprint TEXT NOT NULL,
+    records BIGINT NOT NULL CHECK (records >= 0),
+    rejected BIGINT NOT NULL CHECK (rejected BETWEEN 0 AND records)
 );
-
-CREATE FUNCTION mapping_reference_hash(reference TEXT) RETURNS BYTEA
-LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
-SELECT sha256(convert_to(reference, 'UTF8'))
-$$;
-
-CREATE TABLE mapping_endpoints (
-    source_id TEXT NOT NULL,
-    claim_id TEXT NOT NULL,
-    reference TEXT NOT NULL,
-    reference_hash BYTEA GENERATED ALWAYS AS (
-        mapping_reference_hash(reference)
-    ) STORED,
-    PRIMARY KEY (reference_hash, source_id, claim_id),
-    FOREIGN KEY (source_id, claim_id) REFERENCES mapping_origins(
-        source_id, claim_id
-    ) ON DELETE CASCADE
-) PARTITION BY LIST (source_id);
-
-DO $$
-DECLARE
-    parent TEXT;
-BEGIN
-    FOREACH parent IN ARRAY ARRAY['mapping_origins', 'mapping_endpoints'] LOOP
-        EXECUTE format(
-            'CREATE TABLE %I PARTITION OF %I FOR VALUES IN (%L)',
-            mapping_partition(parent, 'local'), parent, 'local'
-        );
-    END LOOP;
-END
-$$;
-
-CREATE FUNCTION stage_mapping_partitions(source TEXT) RETURNS TEXT[]
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
-DECLARE
-    parent TEXT;
-    staged TEXT [] := '{}';
-BEGIN
-    FOREACH parent IN ARRAY ARRAY['mapping_origins', 'mapping_endpoints'] LOOP
-        EXECUTE format(
-            'CREATE TABLE %I (LIKE %I INCLUDING DEFAULTS INCLUDING CONSTRAINTS
-             INCLUDING GENERATED, CHECK (source_id = %L))',
-            mapping_partition(parent, source), parent, source
-        );
-        EXECUTE format(
-            'GRANT SELECT, INSERT ON %I TO %I',
-            mapping_partition(parent, source), session_user
-        );
-        staged := staged || mapping_partition(parent, source);
-    END LOOP;
-    RETURN staged;
-END
-$$;
-
-CREATE FUNCTION attach_mapping_partitions(source TEXT) RETURNS VOID
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
-DECLARE
-    parent TEXT;
-    staged TEXT;
-    definition TEXT;
-    loaded BIGINT;
-BEGIN
-    PERFORM set_config('maintenance_work_mem', '256MB', true);
-    FOREACH parent IN ARRAY ARRAY['mapping_origins', 'mapping_endpoints'] LOOP
-        staged := mapping_partition(parent, source);
-        FOR definition IN
-            SELECT pg_get_constraintdef(oid) FROM pg_constraint
-            WHERE conrelid = parent::REGCLASS AND contype IN ('p', 'u')
-        LOOP
-            EXECUTE format('ALTER TABLE %I ADD %s', staged, definition);
-        END LOOP;
-        FOR definition IN
-            SELECT regexp_replace(
-                pg_get_indexdef(entry.indexrelid),
-                '^CREATE (UNIQUE )?INDEX \S+ ON ONLY \S+',
-                'CREATE \1INDEX ON ' || quote_ident(staged)
-            )
-            FROM pg_index AS entry
-            WHERE entry.indrelid = parent::REGCLASS AND NOT EXISTS (
-                SELECT 1 FROM pg_constraint
-                WHERE pg_constraint.conindid = entry.indexrelid
-            )
-        LOOP
-            EXECUTE definition;
-        END LOOP;
-        EXECUTE format('ANALYZE %I', staged);
-    END LOOP;
-    EXECUTE format(
-        'SELECT count(*) FROM %I', mapping_partition('mapping_origins', source)
-    ) INTO loaded;
-    UPDATE mapping_sources SET cached_records = cached_records + loaded
-    WHERE id = source;
-    EXECUTE format(
-        'INSERT INTO mapping_semantic_dirty (prefix)
-         SELECT DISTINCT substring(claim_id FROM 4 FOR 3) FROM %I
-         ON CONFLICT DO NOTHING',
-        mapping_partition('mapping_origins', source)
-    );
-    FOREACH parent IN ARRAY ARRAY['mapping_origins', 'mapping_endpoints'] LOOP
-        EXECUTE format(
-            'ALTER TABLE %I ATTACH PARTITION %I FOR VALUES IN (%L)',
-            parent, mapping_partition(parent, source), source
-        );
-    END LOOP;
-END
-$$;
-
-CREATE FUNCTION drop_mapping_partitions(source TEXT) RETURNS VOID
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
-DECLARE
-    parent TEXT;
-BEGIN
-    IF to_regclass(mapping_partition('mapping_origins', source)) IS NOT NULL THEN
-        INSERT INTO mapping_invalidations (claim_id)
-        SELECT claim_id FROM mapping_origins WHERE source_id = source
-        ON CONFLICT DO NOTHING;
-        UPDATE mapping_sources SET cached_records = 0 WHERE id = source;
-        EXECUTE format(
-            'INSERT INTO mapping_semantic_dirty (prefix)
-             SELECT DISTINCT substring(claim_id FROM 4 FOR 3) FROM %I
-             ON CONFLICT DO NOTHING',
-            mapping_partition('mapping_origins', source)
-        );
-    END IF;
-    FOREACH parent IN ARRAY ARRAY['mapping_endpoints', 'mapping_origins'] LOOP
-        IF to_regclass(mapping_partition(parent, source)) IS NOT NULL THEN
-            EXECUTE format(
-                'ALTER TABLE %I DETACH PARTITION %I',
-                parent, mapping_partition(parent, source)
-            );
-            EXECUTE format('DROP TABLE %I', mapping_partition(parent, source));
-        END IF;
-    END LOOP;
-END
-$$;
-
-CREATE TABLE mapping_claims (
-    claim_id TEXT PRIMARY KEY,
-    source_id TEXT NOT NULL,
-    rejected BOOLEAN NOT NULL
-);
-CREATE INDEX mapping_claims_source_idx ON mapping_claims (source_id, claim_id);
-CREATE TABLE mapping_statistics (
-    singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
-    records BIGINT NOT NULL DEFAULT 0 CHECK (records >= 0),
-    rejected BIGINT NOT NULL DEFAULT 0 CHECK (
-        rejected >= 0 AND rejected <= records
-    )
-);
-INSERT INTO mapping_statistics (singleton) VALUES (TRUE);
-
-CREATE FUNCTION count_mapping_claims()
-RETURNS TRIGGER LANGUAGE plpgsql AS $$
-DECLARE added BIGINT := 0; excluded_added BIGINT := 0;
-BEGIN
-    IF TG_OP IN ('INSERT', 'UPDATE') THEN
-        SELECT count(*), count(*) FILTER (WHERE rejected) INTO added, excluded_added FROM incoming;
-    END IF;
-    IF TG_OP IN ('DELETE', 'UPDATE') THEN
-        SELECT added - count(*), excluded_added - count(*) FILTER (WHERE rejected)
-        INTO added, excluded_added FROM outgoing;
-    END IF;
-    IF added <> 0 OR excluded_added <> 0 THEN
-        UPDATE mapping_statistics SET records = records + added, rejected = rejected + excluded_added WHERE singleton;
-    END IF;
-    RETURN NULL;
-END
-$$;
-CREATE TRIGGER mapping_claims_insert_count AFTER INSERT ON mapping_claims
-REFERENCING NEW TABLE AS incoming
-FOR EACH STATEMENT EXECUTE FUNCTION count_mapping_claims();
-CREATE TRIGGER mapping_claims_update_count AFTER UPDATE ON mapping_claims
-REFERENCING NEW TABLE AS incoming OLD TABLE AS outgoing
-FOR EACH STATEMENT EXECUTE FUNCTION count_mapping_claims();
-CREATE TRIGGER mapping_claims_delete_count AFTER DELETE ON mapping_claims
-REFERENCING OLD TABLE AS outgoing
-FOR EACH STATEMENT EXECUTE FUNCTION count_mapping_claims();
-
-CREATE FUNCTION count_mapping_origins()
-RETURNS TRIGGER LANGUAGE plpgsql AS $$
-BEGIN
-    IF TG_OP = 'INSERT' THEN
-        UPDATE mapping_sources source SET cached_records = source.cached_records + changed.amount
-        FROM (SELECT source_id, count(*) AS amount FROM incoming GROUP BY source_id) changed
-        WHERE source.id = changed.source_id;
-    ELSE
-        UPDATE mapping_sources source SET cached_records = source.cached_records - changed.amount
-        FROM (SELECT source_id, count(*) AS amount FROM outgoing GROUP BY source_id) changed
-        WHERE source.id = changed.source_id;
-    END IF;
-    RETURN NULL;
-END
-$$;
-CREATE TRIGGER mapping_origins_insert_count AFTER INSERT ON mapping_origins
-REFERENCING NEW TABLE AS incoming
-FOR EACH STATEMENT EXECUTE FUNCTION count_mapping_origins();
-CREATE TRIGGER mapping_origins_delete_count AFTER DELETE ON mapping_origins
-REFERENCING OLD TABLE AS outgoing
-FOR EACH STATEMENT EXECUTE FUNCTION count_mapping_origins();
-CREATE INDEX mapping_endpoints_claim_idx ON mapping_endpoints (
-    claim_id, source_id, reference_hash
-);
-CREATE INDEX mapping_origins_statement_idx ON mapping_origins (
-    mapping_reference_hash(canonical_statement)
-);
-CREATE INDEX mapping_origins_operator_idx ON mapping_origins (
-    operator, claim_id, source_id
-);
-
-CREATE TABLE mapping_semantic_buckets (
-    prefix TEXT PRIMARY KEY, revision TEXT NOT NULL
-);
-CREATE TABLE mapping_semantic_dirty (prefix TEXT PRIMARY KEY);
-CREATE FUNCTION mark_mapping_semantics()
-RETURNS TRIGGER LANGUAGE plpgsql AS $$
-BEGIN
-    IF TG_OP = 'UPDATE' THEN
-        INSERT INTO mapping_semantic_dirty(prefix)
-        SELECT DISTINCT substring(COALESCE(current.claim_id,previous.claim_id) from 4 for 3)
-        FROM incoming current FULL JOIN outgoing previous USING(source_id,claim_id)
-        WHERE (current.semantic_revision,current.rejected)
-            IS DISTINCT FROM (previous.semantic_revision,previous.rejected)
-        ON CONFLICT DO NOTHING;
-    ELSIF TG_OP = 'INSERT' THEN
-        INSERT INTO mapping_semantic_dirty(prefix)
-        SELECT DISTINCT substring(claim_id from 4 for 3) FROM incoming
-        ON CONFLICT DO NOTHING;
-    ELSE
-        INSERT INTO mapping_semantic_dirty(prefix)
-        SELECT DISTINCT substring(claim_id from 4 for 3) FROM outgoing
-        ON CONFLICT DO NOTHING;
-    END IF;
-    RETURN NULL;
-END
-$$;
-CREATE TRIGGER mapping_origin_meaning_insert AFTER INSERT ON mapping_origins
-REFERENCING NEW TABLE AS incoming
-FOR EACH STATEMENT EXECUTE FUNCTION mark_mapping_semantics();
-CREATE TRIGGER mapping_origin_meaning_update AFTER UPDATE ON mapping_origins
-REFERENCING NEW TABLE AS incoming OLD TABLE AS outgoing
-FOR EACH STATEMENT EXECUTE FUNCTION mark_mapping_semantics();
-CREATE TRIGGER mapping_origin_meaning_delete AFTER DELETE ON mapping_origins
-REFERENCING OLD TABLE AS outgoing
-FOR EACH STATEMENT EXECUTE FUNCTION mark_mapping_semantics();
 
 CREATE TABLE notifications (
     id TEXT PRIMARY KEY,

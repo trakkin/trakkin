@@ -15,7 +15,7 @@ use trakkin::{
             CheckMapping, DecideMapping, LOCAL_SOURCE, ListMappingPositions, MappingField,
             MappingFieldRole, MappingOperator, OrderMappingSources, QueryMappings,
             ResolveMappingUnits, SaveMapping, SaveMappingSource, SearchMappingEntries,
-            TargetMapping, TargetMappingSource,
+            SetMappingSourceEnabled, TargetMapping, TargetMappingSource,
         },
         value::ScalarValue,
     },
@@ -279,9 +279,10 @@ async fn mapping_readers_catch_up_other_instances_without_taking_the_writer_lock
     .execute(&mut *transaction)
     .await
     .unwrap();
+    let replica = directory.path().join("replica");
     let reader = tokio::time::timeout(
         Duration::from_secs(5),
-        MappingStore::open(database.pool(), &root),
+        MappingStore::open(database.pool(), &replica),
     )
     .await
     .unwrap()
@@ -320,18 +321,13 @@ async fn mapping_readers_catch_up_other_instances_without_taking_the_writer_lock
             .await
             .unwrap();
     }
-    let invalidations: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM mapping_invalidations
-",
-    )
-    .fetch_one(&database.pool())
-    .await
-    .unwrap();
-    assert_eq!(
-        invalidations, 0,
-        "persistent projections drain their dirty queue atomically"
+    let page = reader.query(mapping_query()).await.unwrap();
+    assert_eq!(page.fingerprint, latest.fingerprint);
+    assert!(
+        page.items[0]
+            .canonical_record
+            .contains("Updated local addition 7")
     );
-    assert_eq!(reader.state().await.unwrap(), latest);
     let deleted = writer
         .delete(TargetMapping {
             expected_fingerprint: latest.fingerprint,
@@ -340,7 +336,14 @@ async fn mapping_readers_catch_up_other_instances_without_taking_the_writer_lock
         .await
         .unwrap();
     assert_eq!(deleted.records, 0);
-    assert_eq!(reader.state().await.unwrap(), deleted);
+    assert!(
+        reader
+            .query(mapping_query())
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
     database.shutdown().await.unwrap();
 }
 
@@ -1036,6 +1039,82 @@ async fn lost_cache_can_fast_forward_but_rewritten_history_requires_an_explicit_
 }
 
 #[tokio::test]
+async fn overlapping_sources_follow_priority_and_keep_local_exclusions() {
+    let directory = prepared_directory().await;
+    let remote = tempdir().unwrap();
+    let server = GitServer::open(remote.path()).await;
+    server
+        .commit("# Remote\na://1 <=> b://1\n\na://2 <=> b://2")
+        .await;
+    let database = mappings::isolated_database(directory.path()).await;
+    let root = directory.path().join("mappings");
+    let store = Arc::new(MappingStore::open(database.pool(), &root).await.unwrap());
+    let source = add_git_source(&store, &server.remote).await;
+    MappingUpdates::new(store.clone())
+        .poll_due(time::OffsetDateTime::now_utc() + time::Duration::seconds(1))
+        .await
+        .unwrap();
+    let local = store
+        .save(SaveMapping {
+            expected_fingerprint: store.state().await.unwrap().fingerprint,
+            record: "# Local\na://1 <=> b://1".into(),
+            replaces: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(local.records, 2);
+    let lookup = || QueryMappings {
+        endpoint: Some("a://1".into()),
+        ..mapping_query()
+    };
+    assert_eq!(
+        store.query(lookup()).await.unwrap().items[0].metadata,
+        [" Local"]
+    );
+    let reordered = store
+        .order_sources(OrderMappingSources {
+            expected_fingerprint: local.fingerprint,
+            source_ids: vec![source.clone(), LOCAL_SOURCE.into()],
+        })
+        .await
+        .unwrap();
+    let row = store.query(lookup()).await.unwrap().items.remove(0);
+    assert_eq!(row.selected_source, source);
+    assert_eq!(row.metadata, [" Remote"]);
+    let blocked = store
+        .decide(DecideMapping {
+            expected_fingerprint: reordered.fingerprint,
+            claim_id: row.claim_id.clone(),
+            rejected: true,
+        })
+        .await
+        .unwrap();
+    assert_eq!((blocked.records, blocked.rejected), (2, 1));
+    let disabled = store
+        .set_source_enabled(SetMappingSourceEnabled {
+            expected_fingerprint: blocked.fingerprint,
+            id: source,
+            enabled: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!((disabled.records, disabled.rejected), (1, 1));
+    let restored = store
+        .revert(TargetMapping {
+            expected_fingerprint: disabled.fingerprint,
+            claim_id: row.claim_id,
+        })
+        .await
+        .unwrap();
+    assert_eq!((restored.records, restored.rejected), (1, 0));
+    assert_eq!(
+        store.query(lookup()).await.unwrap().items[0].metadata,
+        [" Local"]
+    );
+    database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn approved_denials_use_source_precedence_in_both_directions() {
     let directory = prepared_directory().await;
     let remote = tempdir().unwrap();
@@ -1150,12 +1229,14 @@ async fn imports_after_a_restart_match_a_fresh_catalog_with_local_overrides() {
             .unwrap();
     }
     overlay(&store).await;
+    let installed = store.query(mapping_query()).await.unwrap();
     drop(store);
 
     let updated = server
         .commit("a://1 <=> b://1\n\na://3 <=> b://3\n\n# Changed note\na://4 <=> b://4")
         .await;
     let restarted = Arc::new(MappingStore::open(database.pool(), &root).await.unwrap());
+    assert_eq!(restarted.query(mapping_query()).await.unwrap(), installed);
     MappingUpdates::new(restarted.clone())
         .poll_due(now + time::Duration::seconds(61))
         .await
@@ -1434,9 +1515,23 @@ async fn moving_a_mapping_between_shards_preserves_its_meaning() {
         .unwrap();
     assert_eq!(
         mapping_source(&store, &source).await.revision,
-        Some(relocated)
+        Some(relocated.clone())
     );
     assert_eq!(store.state().await.unwrap().evaluation_revision, revision);
+    assert_eq!(
+        store.query(mapping_query()).await.unwrap().items,
+        before.items
+    );
+    let mut duplicate = publish(format!("mappings/a+b/12/3{radix}.trk"));
+    duplicate.insert("mappings/a+b/45/6.trk".into(), record.into());
+    server.commit_files(duplicate).await;
+    updates
+        .poll_due(now + time::Duration::seconds(122))
+        .await
+        .unwrap();
+    let failed = mapping_source(&store, &source).await;
+    assert!(failed.last_error.is_some());
+    assert_eq!(failed.revision, Some(relocated));
     assert_eq!(
         store.query(mapping_query()).await.unwrap().items,
         before.items
@@ -1461,16 +1556,10 @@ async fn a_new_evaluator_rebuilds_stored_mappings_when_the_catalog_opens() {
         .unwrap();
     let expected = store.resolve_content(&["a://1".into()]).await.unwrap();
     drop(store);
-    sqlx::raw_sql(
-        r#"
-UPDATE mapping_evaluation SET evaluator = 0;
-UPDATE mapping_origins SET semantic_revision = 'obsolete';
-DELETE FROM mapping_endpoints;
-"#,
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
+    sqlx::query("UPDATE mapping_evaluation SET evaluator = 0, revision = repeat('0', 64)")
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let store = MappingStore::open(pool, &root).await.unwrap();
     let resolved = store.resolve_content(&["a://1".into()]).await.unwrap();
@@ -1506,12 +1595,12 @@ async fn invalid_stored_records_quarantine_only_their_component_even_after_a_cac
     );
     let broken = claim_id("a://1 <=> c://1");
     sqlx::query(
-        "UPDATE mapping_origins
-SET canonical_record = 'not a mapping'
-WHERE claim_id = $1
-",
+        r#"
+UPDATE mapping_shards SET content = convert_to('not a mapping', 'UTF8')
+WHERE source_id = 'local' AND path = $1
+"#,
     )
-    .bind(&broken)
+    .bind(broken)
     .execute(&database.pool())
     .await
     .unwrap();

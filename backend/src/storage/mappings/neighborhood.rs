@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
 
-use super::{ApplicationError, MAXIMUM_BATCH, database_error};
+use super::{ApplicationError, database_error};
 
 const MAX_CLAIMS: usize = 100_000;
 const MAX_REFERENCES: usize = 100_000;
@@ -14,7 +14,9 @@ pub(super) struct Claim {
     pub id: String,
     pub priority: i64,
     pub endpoints: BTreeSet<String>,
-    bytes: i64,
+    pub bytes: i32,
+    pub shard: i32,
+    pub start: i32,
     revision: String,
 }
 
@@ -31,81 +33,80 @@ impl Group {
     }
 }
 
+#[derive(sqlx::FromRow)]
+struct Neighbor {
+    digest: Vec<u8>,
+    priority: i64,
+    roots: Vec<String>,
+    bytes: i32,
+    shard_id: i32,
+    start_byte: i32,
+    version: String,
+    blocked: bool,
+}
+
 pub(super) async fn discover(
     connection: &mut PgConnection,
     roots: &[String],
 ) -> Result<Option<Vec<Group>>, ApplicationError> {
-    let mut pending = roots.iter().cloned().collect::<BTreeSet<_>>();
-    let mut seen = pending.clone();
-    let mut claims = BTreeMap::<String, Claim>::new();
-    let mut postings = 0usize;
+    let mut pending = roots.to_vec();
+    let mut seen = pending.iter().cloned().collect::<BTreeSet<_>>();
+    let mut claims = BTreeMap::new();
+    let mut postings = 0;
     while !pending.is_empty() {
-        let wave = std::mem::take(&mut pending).into_iter().collect::<Vec<_>>();
-        for batch in wave.chunks(MAXIMUM_BATCH) {
-            let ids = sqlx::query_scalar::<_, String>(
+        let wave = std::mem::take(&mut pending);
+        for batch in wave.chunks(super::MAXIMUM_BATCH) {
+            let rows = sqlx::query_as::<_, Neighbor>(
                 r#"
-SELECT DISTINCT e.claim_id
-FROM (
-    SELECT reference, mapping_reference_hash(reference) AS reference_hash
-    FROM unnest($1::text[]) AS roots (reference)
-    ORDER BY reference_hash
-) AS requested
-JOIN mapping_endpoints e USING (reference_hash, reference)
-JOIN mapping_claims USING (source_id, claim_id)
-LIMIT 100001
+SELECT DISTINCT ON (bucket, digest)
+    digest, priority, roots, bytes, shard_id, start_byte, version, blocked
+FROM unnest($1::text[]) AS refs (root)
+JOIN mapping_candidates c ON mapping_has_root(c.roots, root)
+WHERE c.enabled
+ORDER BY bucket, digest, blocked DESC, priority
+LIMIT $2
 "#,
             )
             .bind(batch)
+            .bind((MAX_CLAIMS + 1) as i64)
             .fetch_all(&mut *connection)
             .await
             .map_err(database_error)?;
-            let added = ids
-                .into_iter()
-                .filter(|id| !claims.contains_key(id))
-                .collect::<Vec<_>>();
-            if claims.len() + added.len() > MAX_CLAIMS {
+            if rows.len() > MAX_CLAIMS {
                 return Ok(None);
             }
-            for ids in added.chunks(MAXIMUM_BATCH) {
-                let rows = sqlx::query_as::<_, (String, i64, String, i64, String)>(
-                    r#"
-SELECT
-    c.claim_id, s.priority, o.xmin::text AS revision,
-    octet_length(o.canonical_record)::bigint AS bytes, e.reference
-FROM mapping_claims c
-JOIN mapping_origins o USING (source_id, claim_id)
-JOIN mapping_endpoints e USING (source_id, claim_id)
-JOIN mapping_sources s ON s.id = c.source_id
-WHERE c.claim_id = any($1) AND NOT o.blocked
-"#,
-                )
-                .bind(ids)
-                .fetch_all(&mut *connection)
-                .await
-                .map_err(database_error)?;
-                postings += rows.len();
-                if postings > MAX_POSTINGS {
+            for row in rows {
+                if row.blocked {
+                    continue;
+                }
+                let id = format!("v1:{}", hex::encode(row.digest));
+                if claims.contains_key(&id) {
+                    continue;
+                }
+                postings += row.roots.len();
+                if claims.len() >= MAX_CLAIMS || postings > MAX_POSTINGS {
                     return Ok(None);
                 }
-                for (id, priority, revision, bytes, root) in rows {
-                    if seen.insert(root.clone()) {
-                        pending.insert(root.clone());
+                for reference in &row.roots {
+                    if seen.insert(reference.clone()) {
+                        pending.push(reference.clone());
                     }
-                    claims
-                        .entry(id.clone())
-                        .or_insert_with(|| Claim {
-                            id,
-                            priority,
-                            revision,
-                            bytes,
-                            endpoints: BTreeSet::new(),
-                        })
-                        .endpoints
-                        .insert(root);
                 }
-            }
-            if seen.len() > MAX_REFERENCES {
-                return Ok(None);
+                if seen.len() > MAX_REFERENCES {
+                    return Ok(None);
+                }
+                claims.insert(
+                    id.clone(),
+                    Claim {
+                        id,
+                        priority: row.priority,
+                        bytes: row.bytes,
+                        shard: row.shard_id,
+                        start: row.start_byte,
+                        revision: row.version,
+                        endpoints: row.roots.into_iter().collect(),
+                    },
+                );
             }
         }
     }
@@ -149,7 +150,7 @@ fn partition(mut claims: BTreeMap<String, Claim>) -> Vec<Group> {
             }
         }
         groups.push(Group {
-            bytes: connected.iter().map(|c| c.bytes).sum(),
+            bytes: connected.iter().map(|c| c.bytes as i64).sum(),
             key: hash.finalize().into(),
             claims: connected,
             roots,

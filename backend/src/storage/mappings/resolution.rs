@@ -121,24 +121,33 @@ impl Component {
         groups: &[Group],
         cache: Option<&Checkpoints>,
     ) -> Result<(), ApplicationError> {
-        let ids = groups
+        let claims = groups
             .iter()
-            .flat_map(|g| g.claims.iter().map(|c| c.id.as_str()))
+            .flat_map(|group| &group.claims)
             .collect::<Vec<_>>();
         let mut documents = BTreeMap::new();
-        for batch in ids.chunks(MAXIMUM_BATCH) {
-            let rows = sqlx::query_as::<_, (String, String)>(
+        for batch in claims.chunks(MAXIMUM_BATCH) {
+            let bodies = sqlx::query_scalar::<_, Vec<u8>>(
                 r#"
-SELECT c.claim_id, o.canonical_record
-FROM mapping_claims c JOIN mapping_origins o USING (source_id, claim_id)
-WHERE c.claim_id = any($1) AND NOT o.blocked
+SELECT substr(b.content, e.start_byte + 1, e.bytes) AS body
+FROM
+    unnest($1::int[], $2::int[], $3::int[]) WITH ORDINALITY
+        AS e (shard_id, start_byte, bytes, position)
+JOIN mapping_shards b ON b.id = e.shard_id
+ORDER BY e.position
 "#,
             )
-            .bind(batch)
+            .bind(batch.iter().map(|c| c.shard).collect::<Vec<_>>())
+            .bind(batch.iter().map(|c| c.start).collect::<Vec<_>>())
+            .bind(batch.iter().map(|c| c.bytes).collect::<Vec<_>>())
             .fetch_all(&mut *connection)
             .await
             .map_err(database_error)?;
-            documents.extend(rows);
+            for (claim, body) in batch.iter().zip(bodies) {
+                if let Ok(text) = String::from_utf8(body) {
+                    documents.insert(claim.id.clone(), text);
+                }
+            }
         }
         for group in groups {
             let Some(resolved) = Self::resolve(group, &documents) else {
@@ -158,7 +167,7 @@ WHERE c.claim_id = any($1) AND NOT o.blocked
         for claim in &group.claims {
             let (record, meaning) = records::evaluate_stored(documents.get(&claim.id)?).ok()?;
             if records::claim_id(&record.assertion_id()) != claim.id
-                || records::endpoints(&record, &meaning) != claim.endpoints
+                || records::endpoints(&record) != claim.endpoints
             {
                 return None;
             }
