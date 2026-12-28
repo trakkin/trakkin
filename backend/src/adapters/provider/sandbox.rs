@@ -4,6 +4,7 @@ use tokio::process::Command;
 
 const READ: &str = "read-file";
 const RUN: &str = "read-file,execute";
+const CA_BUNDLE: &str = "/etc/ssl/certs/ca-certificates.crt";
 
 pub(super) fn command(executable: &Path) -> io::Result<Command> {
     let executable = std::path::absolute(executable)?;
@@ -28,6 +29,11 @@ pub(super) fn command(executable: &Path) -> io::Result<Command> {
     };
     allow(&mut command, RUN, Path::new(loader));
     allow(&mut command, READ, Path::new(libraries));
+    // Use the system bundle without asking providers to enumerate the certificate directory.
+    if Path::new(CA_BUNDLE).try_exists()? {
+        allow(&mut command, READ, Path::new(CA_BUNDLE));
+        command.env("SSL_CERT_FILE", CA_BUNDLE);
+    }
     for path in [
         "/dev/urandom",
         "/etc/hosts",
@@ -35,7 +41,6 @@ pub(super) fn command(executable: &Path) -> io::Result<Command> {
         "/etc/localtime",
         "/etc/nsswitch.conf",
         "/etc/resolv.conf",
-        "/etc/ssl/certs/ca-certificates.crt",
     ] {
         let path = Path::new(path);
         if path.try_exists()? {
@@ -74,6 +79,10 @@ mod tests {
                 "-c",
                 r#"
                 [[ -z $HOME ]] || exit 1
+                if [[ -f /etc/ssl/certs/ca-certificates.crt ]]; then
+                    [[ $SSL_CERT_FILE == /etc/ssl/certs/ca-certificates.crt ]] || exit 6
+                    read -r header < "$SSL_CERT_FILE" || exit 7
+                fi
                 if read -r key < master.key; then exit 2; fi
                 if echo changed > master.key; then exit 3; fi
                 if echo data > new-file; then exit 4; fi
