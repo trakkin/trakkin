@@ -216,6 +216,13 @@ test("browses sparse hierarchy, inspects an item, and refreshes through scans", 
     label: "Description",
     values: [{ kind: "text", value: "Episode two is missing." }],
   };
+  episode.item.metadata.url = {
+    label: "Source",
+    values: [
+      { kind: "text", value: "https://catalog.example/episode/3" },
+      { kind: "text", value: "javascript:alert(1)" },
+    ],
+  };
   episode.item.state = {
     tracked: true,
     fields: [{ field: { kind: "completed" }, value: { kind: "flag", value: true } }],
@@ -261,6 +268,11 @@ test("browses sparse hierarchy, inspects an item, and refreshes through scans", 
   await page.getByRole("button", { name: "Browse Northstar" }).click();
   await page.getByRole("button", { name: "Inspect Third episode" }).click();
   await expect(page.getByText("Episode two is missing.")).toBeVisible();
+  const link = page.getByRole("link", { name: "https://catalog.example/episode/3" });
+  await expect(link).toHaveAttribute("href", "https://catalog.example/episode/3");
+  await expect(link).toHaveAttribute("rel", "noreferrer");
+  await expect(page.getByText("javascript:alert(1)")).toBeVisible();
+  await expect(page.getByRole("link", { name: "javascript:alert(1)" })).toHaveCount(0);
   await page.getByRole("tab", { name: "State" }).click();
   await expect(page.getByRole("region", { name: "Current state" }).getByText("Yes")).toBeVisible();
   const history = page.getByRole("region", { name: "Activity history" });

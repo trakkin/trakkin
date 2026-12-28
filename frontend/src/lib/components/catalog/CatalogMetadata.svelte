@@ -12,7 +12,22 @@ const fields = $derived(Object.entries(metadata).sort(([, a], [, b]) => a.label.
       <div>
         <dt class="inline text-text-muted">{field.label || key}:</dt>
         <dd class="inline whitespace-pre-line text-text-secondary">
-          {field.values.map(({ value }) => String(value)).join(", ")}
+          {#each field.values as { value }, index (index)}
+            {const url = $derived(key === "url" && typeof value === "string" ? URL.parse(value) : null)}
+            {#if index}{", "}{/if}
+            {#if url?.protocol === "https:" && !url.username && !url.password}
+              <a
+                class="text-accent hover:underline"
+                href={url.href}
+                rel="noreferrer"
+                target="_blank"
+              >
+                {url.href}
+              </a>
+            {:else}
+              {value}
+            {/if}
+          {/each}
         </dd>
       </div>
     {/each}
