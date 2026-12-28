@@ -3,14 +3,14 @@ import BookOpen from "@lucide/svelte/icons/book-open";
 import CircleCheck from "@lucide/svelte/icons/circle-check";
 import Hash from "@lucide/svelte/icons/hash";
 import Tags from "@lucide/svelte/icons/tags";
-import { FilterSearch, type FilterEditor } from "@trakkin/svelte";
+import { FilterSearch } from "@trakkin/svelte";
+import { decodeFilters, encodeFilters, filterEditor } from "@trakkin/svelte/filters";
 import { sentenceLabel } from "@trakkin/svelte/format";
 import { getAbortSignal } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import type { ConnectionSource } from "#/lib/api/connections.ts";
 import { catalogFilters, type CatalogFilter } from "#/lib/api/generated/client.ts";
-import { editInput, filterLabel, placeholder, suggestions } from "#/routes/catalog/filter-editor.ts";
-import { decodeFilters, encodeFilters } from "#/routes/catalog/filters.ts";
+import { limits, parseValue } from "#/routes/catalog/filters.ts";
 
 type Props = {
   source: ConnectionSource;
@@ -28,7 +28,7 @@ let attempt = $state(0);
 let fields = $state.raw<CatalogFilter[]>();
 let loadError = $state("");
 const needed = $derived(requested || !!filter);
-const applied = $derived(decodeFilters(filter, fields ?? []));
+const applied = $derived(decodeFilters(filter, fields ?? [], limits));
 const match = $derived(applied?.match ?? "all");
 
 $effect(() => {
@@ -48,16 +48,11 @@ $effect(() => {
 });
 
 const icons = { catalog: BookOpen, identifiers: Hash, tracking: CircleCheck, metadata: Tags };
-const editor: FilterEditor<CatalogFilter> = {
-  suggestions,
-  filterLabel,
-  editInput,
-  placeholder,
+const editor = filterEditor<CatalogFilter>({
+  parseValue,
   icon: (group) => icons[group],
   groupLabel: sentenceLabel,
-  inputMode: ({ valueType }) =>
-    valueType === "integer" || valueType === "timestamp" ? "numeric" : valueType === "decimal" ? "decimal" : "text",
-};
+});
 </script>
 
 <FilterSearch
@@ -77,5 +72,5 @@ const editor: FilterEditor<CatalogFilter> = {
     requested = true;
     if (loadError) attempt++;
   }}
-  onfilter={(filters, mode) => onfilter(encodeFilters(filters, mode))}
+  onfilter={(filters, mode) => onfilter(encodeFilters(filters, mode, limits))}
 />

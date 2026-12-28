@@ -1,59 +1,30 @@
-import type { SearchFilter } from "@trakkin/svelte";
-import type { CatalogFilter } from "#/lib/api/generated/client.ts";
+import type { FilterType } from "#/lib/api/generated/client.ts";
+import { normalizeDecimal, parseCalendarDate, parseHexBytes, parseSigned64 } from "#/lib/api/scalars.ts";
 
-export type Filter = SearchFilter<CatalogFilter>;
-export type Match = "all" | "any";
-export type AppliedFilters = { filters: Filter[]; match: Match };
+export const limits = { bytes: 4096, fields: 32, values: 100 };
 
-const limits = { bytes: 4096, filters: 32, values: 100 };
-
-function withinLimits(query: string, filters: Pick<Filter, "values">[]) {
-  return (
-    filters.length <= limits.filters &&
-    filters.reduce((count, filter) => count + filter.values.length, 0) <= limits.values &&
-    new TextEncoder().encode(query).length <= limits.bytes
-  );
-}
-
-function accepts(operator: Filter["operator"], count: number) {
-  switch (operator.arity) {
-    case "none":
-      return count === 0;
-    case "one":
-      return count === 1;
-    case "pair":
-      return count === 2;
-    case "list":
-      return count > 0;
-  }
-}
-
-export function encodeFilters(filters: Filter[], match: Match): string {
-  if (!filters.length) return "";
-  const query = JSON.stringify({
-    match: filters.length > 1 ? match : "all",
-    filters: filters.map(({ field, operator, values }) => ({ field: field.name, op: operator.name, values })),
-  });
-  if (!withinLimits(query, filters)) throw new Error("Shorten your filters or remove some values.");
-  return query;
-}
-
-export function decodeFilters(query: string, fields: CatalogFilter[]): AppliedFilters | null {
-  if (!query) return { filters: [], match: "all" };
-  try {
-    const { match, filters: chips } = JSON.parse(query);
-    if (!["all", "any"].includes(match) || !chips.length || !withinLimits(query, chips)) return null;
-    const filters: Filter[] = [];
-    for (const { field: name, op, values } of chips) {
-      const field = fields.find((item) => item.name === name);
-      const operator = field?.operators.find((item) => item.name === op);
-      if (!field || !operator || filters.some((entry) => entry.field === field)) return null;
-      if (!Array.isArray(values) || !accepts(operator, values.length)) return null;
-      if (values.some((value) => typeof value !== "string" || !value.trim())) return null;
-      filters.push({ field, operator, values });
+export function parseValue(type: FilterType, input: string): string {
+  const value = input.trim();
+  switch (type) {
+    case "integer":
+    case "timestamp":
+      if (!parseSigned64(value)) throw new Error("Enter a whole number.");
+      return value;
+    case "decimal": {
+      const decimal = normalizeDecimal(value);
+      if (!decimal) throw new Error("Enter a decimal number.");
+      return decimal;
     }
-    return { filters, match };
-  } catch {
-    return null;
+    case "bytes": {
+      const hex = parseHexBytes(value);
+      if (!hex) throw new Error("Enter hexadecimal bytes.");
+      return hex;
+    }
+    case "date": {
+      if (!parseCalendarDate(value)) throw new Error("Enter a date as YYYY-MM-DD.");
+      return value;
+    }
+    default:
+      return input;
   }
 }
