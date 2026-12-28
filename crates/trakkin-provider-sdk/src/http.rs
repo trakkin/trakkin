@@ -5,6 +5,8 @@ use reqwest::{
     header::{CONTENT_TYPE, HeaderMap, RETRY_AFTER},
 };
 
+use crate::control::{IMAGE_CONTENT_TYPES, model::Image};
+
 pub async fn bounded_body<E: From<reqwest::Error>>(
     mut response: Response,
     limit: u64,
@@ -26,9 +28,30 @@ pub async fn bounded_body<E: From<reqwest::Error>>(
     Ok(bytes)
 }
 
-pub fn content_type(headers: &HeaderMap) -> Option<&str> {
-    let value = headers.get(CONTENT_TYPE)?.to_str().ok()?;
-    Some(value.split(';').next()?.trim())
+pub async fn bounded_image<E: From<reqwest::Error>>(
+    response: Response,
+    limit: u64,
+    too_large: E,
+    invalid: E,
+) -> Result<Image, E> {
+    let content_type = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| IMAGE_CONTENT_TYPES.contains(&value.as_str()));
+    let Some(content_type) = content_type else {
+        return Err(invalid);
+    };
+    let content = bounded_body(response, limit, too_large).await?;
+    if content.is_empty() {
+        return Err(invalid);
+    }
+    Ok(Image {
+        content,
+        content_type,
+    })
 }
 
 pub fn retry_after(headers: &HeaderMap, now: SystemTime) -> Option<Duration> {
@@ -60,6 +83,7 @@ mod tests {
     enum BodyError {
         Transport,
         TooLarge,
+        Invalid,
     }
 
     impl From<reqwest::Error> for BodyError {
@@ -68,36 +92,48 @@ mod tests {
         }
     }
 
+    async fn response(raw: &'static [u8]) -> Response {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0_u8; 4096];
+            assert!(stream.read(&mut request).await.unwrap() > 0);
+            stream.write_all(raw).await.unwrap();
+        });
+        let response = reqwest::get(format!("http://{address}")).await.unwrap();
+        server.await.unwrap();
+        response
+    }
+
     #[tokio::test]
     async fn response_limits_cover_declared_and_chunked_bodies() {
-        for chunked in [false, true] {
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let address = listener.local_addr().unwrap();
-            let server = tokio::spawn(async move {
-                let (mut stream, _) = listener.accept().await.unwrap();
-                let mut request = [0_u8; 4096];
-                let received = stream.read(&mut request).await.unwrap();
-                assert!(received > 0);
-                let response = if chunked {
-                    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n10\r\n0123456789abcdef\r\n10\r\n0123456789abcdef\r\n0\r\n\r\n"
-                } else {
-                    "HTTP/1.1 200 OK\r\nContent-Length: 32\r\n\r\n0123456789abcdef0123456789abcdef"
-                };
-                stream.write_all(response.as_bytes()).await.unwrap();
-            });
-            let response = reqwest::Client::new()
-                .get(format!("http://{address}"))
-                .send()
-                .await
-                .unwrap();
+        for raw in [
+            &b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n10\r\n0123456789abcdef\r\n10\r\n0123456789abcdef\r\n0\r\n\r\n"[..],
+            b"HTTP/1.1 200 OK\r\nContent-Length: 32\r\n\r\n0123456789abcdef0123456789abcdef",
+        ] {
             assert_eq!(
-                bounded_body(response, 16, BodyError::TooLarge)
-                    .await
-                    .unwrap_err(),
-                BodyError::TooLarge
+                bounded_body(response(raw).await, 16, BodyError::TooLarge).await,
+                Err(BodyError::TooLarge)
             );
-            server.await.unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn image_downloads_normalize_media_types_and_reject_error_pages() {
+        let image =
+            response(b"HTTP/1.1 200 OK\r\nContent-Type: Image/PNG; name=poster.png\r\n\r\nabc")
+                .await;
+        let image = bounded_image(image, 3, BodyError::TooLarge, BodyError::Invalid)
+            .await
+            .unwrap();
+        assert_eq!(image.content_type, "image/png");
+        assert_eq!(image.content, b"abc");
+        let page = response(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\nlogin").await;
+        assert!(matches!(
+            bounded_image(page, 3, BodyError::TooLarge, BodyError::Invalid).await,
+            Err(BodyError::Invalid)
+        ));
     }
 
     #[test]

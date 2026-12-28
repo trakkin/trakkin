@@ -2,13 +2,11 @@ use std::collections::HashSet;
 
 use semver::Version;
 
-use super::{common_wire, wire::*};
+use super::{IMAGE_CONTENT_TYPES, common_wire, wire::*};
 use crate::{
     PROTOCOL_VERSION,
     wire::trakkin::common::v1::{Key, Scalar, scalar},
 };
-
-const IMAGE_CONTENT_TYPES: [&str; 4] = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ValidationError {
