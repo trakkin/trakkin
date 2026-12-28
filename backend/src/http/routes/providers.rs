@@ -1,13 +1,15 @@
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{Path, State, rejection::JsonRejection},
     http::StatusCode,
+    response::IntoResponse,
     routing::{delete, get, post, put},
 };
 use serde::Deserialize;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use super::audit::{Audit, Target};
 use crate::{
     http::{
         dto::providers::{
@@ -57,7 +59,7 @@ pub(super) fn router() -> Router<HttpState> {
     Router::new().route("/api/v1/providers", get(list_providers))
 }
 
-pub(super) fn administration(audit: &super::audit::Audit) -> Router<HttpState> {
+pub(super) fn administration(audit: &Audit) -> Router<HttpState> {
     Router::new()
         .route(
             "/api/v1/provider-sources",
@@ -198,7 +200,7 @@ pub(super) async fn list_provider_sources(
 pub(super) async fn trust_provider_source(
     State(state): State<HttpState>,
     payload: Result<Json<TrustProviderSourceRequest>, JsonRejection>,
-) -> Result<(StatusCode, Json<ProviderSourceResponse>), HttpError> {
+) -> Result<impl IntoResponse, HttpError> {
     let Json(payload) =
         payload.map_err(|_| HttpError::invalid_request("request body is invalid"))?;
     let source = state
@@ -215,6 +217,7 @@ pub(super) async fn trust_provider_source(
         .await?;
     Ok((
         StatusCode::CREATED,
+        Extension(Target(source.id.to_string())),
         Json(ProviderSourceResponse::from_snapshot(source)?),
     ))
 }
@@ -438,7 +441,7 @@ pub(super) async fn list_providers(
 pub(super) async fn install_provider(
     State(state): State<HttpState>,
     payload: Result<Json<InstallProviderRequest>, JsonRejection>,
-) -> Result<(StatusCode, Json<ProviderResponse>), HttpError> {
+) -> Result<impl IntoResponse, HttpError> {
     let Json(payload) =
         payload.map_err(|_| HttpError::invalid_request("request body is invalid"))?;
     let provider = state
@@ -456,6 +459,11 @@ pub(super) async fn install_provider(
         .await?;
     Ok((
         StatusCode::CREATED,
+        Extension(Target(format!(
+            "{} {}",
+            provider.name.as_deref().unwrap_or(&provider.provider_id),
+            provider.version
+        ))),
         Json(ProviderResponse::from_snapshot(
             provider,
             state.public_url(),

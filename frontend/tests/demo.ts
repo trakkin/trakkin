@@ -205,6 +205,14 @@ async function check() {
     console.log("Verified an empty demo without external sources");
     return;
   }
+  const audit = await api.auditHistory({ resource: "Providers" });
+  for (const installed of await api.listProviders()) {
+    const name = installed.name ?? installed.providerId;
+    assert(
+      audit.some(({ target }) => target?.includes(name)),
+      `Missing installation history for ${name}`,
+    );
+  }
   const policy = (await api.policies()).find((p) => p.draft.name === policyName);
   assert(policy, "Missing demo policy");
   const { runs } = await api.runs({ policyId: policy.id, status: "awaiting_review" });

@@ -12,6 +12,9 @@ use axum::{
 use crate::{Application, http::state::HttpState, models::auth::User, storage::audit::Event};
 
 #[derive(Clone)]
+pub(super) struct Target(pub String);
+
+#[derive(Clone)]
 pub(super) struct Audit {
     application: Arc<Application>,
     resource: &'static str,
@@ -59,7 +62,6 @@ async fn record(
     ) {
         return next.run(request).await;
     }
-    let target = params.iter().next().map(|(_, id)| id);
     let response = next.run(request).await;
     let status = response.status();
     if audit.action.is_some() || !status.is_success() {
@@ -67,7 +69,11 @@ async fn record(
             actor: &user.name,
             resource: audit.resource,
             action: audit.action.unwrap_or("Change rejected"),
-            target,
+            target: response
+                .extensions()
+                .get::<Target>()
+                .map(|target| target.0.as_str())
+                .or_else(|| params.iter().next().map(|(_, id)| id)),
             status: status.as_u16(),
         };
         if let Err(error) = audit.application.instance.record(event).await {

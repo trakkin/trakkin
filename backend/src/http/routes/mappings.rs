@@ -9,6 +9,7 @@ use axum::{
     routing::{delete, get, post, put},
 };
 
+use super::audit::{Audit, Target};
 use crate::{
     error::ApplicationError,
     http::{
@@ -47,7 +48,7 @@ pub(super) fn router() -> Router<HttpState> {
         .route("/api/v1/mappings/sources", get(mapping_sources))
 }
 
-pub(super) fn administration(audit: &super::audit::Audit) -> Router<HttpState> {
+pub(super) fn administration(audit: &Audit) -> Router<HttpState> {
     Router::new()
         .route(
             "/api/v1/mappings",
@@ -490,15 +491,15 @@ fn source_command(id: Option<String>, body: SaveMappingSourceRequest) -> SaveMap
 pub(super) async fn create_mapping_source(
     State(state): State<HttpState>,
     body: JsonBody<SaveMappingSourceRequest>,
-) -> StateResult {
+) -> Result<impl IntoResponse, HttpError> {
     let Json(body) = body.map_err(invalid_body)?;
-    state_response(
-        state
-            .application
-            .mappings
-            .save_source(source_command(None, body))
-            .await,
-    )
+    let target = Target(body.display_name.clone());
+    let result = state
+        .application
+        .mappings
+        .save_source(source_command(None, body))
+        .await;
+    Ok((Extension(target), state_response(result)?))
 }
 
 #[utoipa::path(

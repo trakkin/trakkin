@@ -485,6 +485,10 @@ test("trusts a source and installs a provider before creating a connection", asy
   await expect(releaseReview.getByText("Trakkin", { exact: true }).first()).toBeVisible();
   await releaseReview.locator("#confirm-provider-install").click();
 
+  const installedCalendarRow = page.getByRole("listitem").filter({ hasText: "Calendar" });
+  await expect(installedCalendarRow.getByText("v2.1.0", { exact: true })).toBeVisible();
+  await expect(installedCalendarRow.getByText("Installed", { exact: true })).toBeVisible();
+  await expect(installedCalendarRow.getByRole("button", { name: "Releases for Calendar", exact: true })).toBeVisible();
   expect(installRequest).toEqual({
     sourceId: exampleSourceId,
     providerId: calendarId,
@@ -492,10 +496,6 @@ test("trusts a source and installs a provider before creating a connection", asy
     indexDigest: inspectedIndexDigest,
     updatePolicy: "automatic",
   });
-  const installedCalendarRow = page.getByRole("listitem").filter({ hasText: "Calendar" });
-  await expect(installedCalendarRow.getByText("v2.1.0", { exact: true })).toBeVisible();
-  await expect(installedCalendarRow.getByText("Installed", { exact: true })).toBeVisible();
-  await expect(installedCalendarRow.getByRole("button", { name: "Releases for Calendar", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Create connection", exact: true }).click();
   await expect(page).toHaveURL(
     new RegExp(`/integrations/connections\\?create=1&provider=${encodeURIComponent(calendarId)}`),
@@ -557,7 +557,7 @@ test("notifies and applies a manual update without creating another installation
   await page.getByRole("button", { name: "Review update for Fixture provider" }).click();
   await expect(page.getByText("Release digest", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Update provider", exact: true }).click();
-  expect(updateRequest).toEqual({ version: "1.1.0", indexDigest: inspectedIndexDigest });
+  await expect.poll(() => updateRequest).toEqual({ version: "1.1.0", indexDigest: inspectedIndexDigest });
   releaseUpdate();
 
   await expect(page.getByText("Update available", { exact: true })).toHaveCount(0);
@@ -608,7 +608,7 @@ test("offers an explicit replacement when the current SemVer tag has a new diges
   await expect(page.getByRole("button", { name: "Replace provider", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "Replace provider", exact: true }).click();
 
-  expect(updateRequest).toEqual({ version: "1.0.0", indexDigest: inspectedIndexDigest });
+  await expect.poll(() => updateRequest).toEqual({ version: "1.0.0", indexDigest: inspectedIndexDigest });
   await expect(page.getByRole("heading", { name: "Fixture provider", exact: true }).first()).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });
