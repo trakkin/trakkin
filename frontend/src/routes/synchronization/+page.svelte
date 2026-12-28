@@ -13,7 +13,7 @@ import { onCreateAction } from "#/lib/utils/create-action.svelte.ts";
 import FindingsPanel from "#/routes/synchronization/FindingsPanel.svelte";
 import PolicyOverview from "#/routes/synchronization/PolicyOverview.svelte";
 import RuleEditor from "#/routes/synchronization/RuleEditor.svelte";
-import RunDrawer from "#/routes/synchronization/RunDrawer.svelte";
+import RunDialog from "#/routes/synchronization/RunDialog.svelte";
 import RunHistory from "#/routes/synchronization/RunHistory.svelte";
 
 let directory = $state<SourceDirectory>({ sources: [], unavailable: [] });
@@ -263,7 +263,7 @@ function closeRun() {
   </AlertDialog.Confirm>
 </AlertDialog.Root>
 
-<RunDrawer
+<RunDialog
   {detail}
   loading={loadingRun}
   {directory}

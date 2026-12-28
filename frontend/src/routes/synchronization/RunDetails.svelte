@@ -45,7 +45,7 @@ const next = $derived(extra ? extra.nextCursor : detail.nextWriteCursor);
 const pages = latestRequest();
 const commands = latestRequest();
 const impact = $derived(detail.impact);
-const risks = $derived(
+const summary = $derived(
   impact
     ? [
         impact.entryRemovals && countLabel(impact.entryRemovals, "library entry removal"),
@@ -172,6 +172,7 @@ function review(decision: Api.ReviewDecision, write?: string) {
       bind:this={viewport}
     >
       <Tabs.Content
+        flush
         value="changes"
         class="pb-3"
       >
@@ -190,13 +191,16 @@ function review(decision: Api.ReviewDecision, write?: string) {
             History and external activity may remain.
           </p>
         {/if}
-        {#if detail.run.findingCount}
-          <button
-            class="block w-full cursor-pointer border-b border-warning/15 bg-warning/5 px-(--dialog-padding) py-2 text-left text-meta text-warning hover:underline"
-            onclick={() => changeSection("findings")}
-          >
-            Review {countLabel(detail.run.findingCount, "finding")}. Approving changes won't resolve findings.
-          </button>
+        {#if reviewable && detail.run.findingCount}
+          <p class="border-b border-border-subtle px-(--dialog-padding) py-2.5 text-meta text-text-secondary">
+            Approving changes won't resolve findings.
+            <button
+              class="cursor-pointer font-medium text-accent hover:underline"
+              onclick={() => changeSection("findings")}
+            >
+              Review {countLabel(detail.run.findingCount, "finding")}
+            </button>
+          </p>
         {/if}
         {#if detail.mappingRevision && detail.request}
           <Disclosure
@@ -272,6 +276,7 @@ function review(decision: Api.ReviewDecision, write?: string) {
         {/if}
       </Tabs.Content>
       <Tabs.Content
+        flush
         value="findings"
         class="p-(--dialog-padding)"
       >
@@ -306,17 +311,18 @@ function review(decision: Api.ReviewDecision, write?: string) {
         {#if reviewable && impact?.pending}
           <div class="mb-3 max-h-[24dvh] space-y-1.5 overflow-y-auto">
             <div class="space-y-1">
-              <p class="text-label font-medium">Across all pages: {countLabel(impact.pending, "pending change")}</p>
-              {#if risks}<p class="text-meta leading-relaxed text-warning">{risks}</p>{/if}
+              <p class="text-label font-medium">{countLabel(impact.pending, "pending change")} across all pages</p>
+              {#if summary}<p class="text-meta leading-relaxed text-text-secondary">{summary}</p>{/if}
             </div>
-            {#if impact.entryRemovals}<p class="text-meta text-warning">
-                Review each library entry removal separately before approving the remaining changes.
-              </p>{/if}
-            {#if impact.history}
-              <p class="text-meta text-warning">
-                Approving all changes also queues history updates. If the sync stops early, a play may show today's
-                date.
-              </p>
+            {#if impact.entryRemovals || impact.history}
+              <Notice tone="warning">
+                {#if impact.entryRemovals}
+                  <p>Review each library entry removal before approving the remaining changes.</p>
+                {/if}
+                {#if impact.history}
+                  <p>Approval includes history updates. If the sync stops early, a play may keep today's date.</p>
+                {/if}
+              </Notice>
             {/if}
           </div>
         {/if}

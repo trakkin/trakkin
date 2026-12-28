@@ -29,7 +29,11 @@ const run = $derived(detail?.run);
     if (!open) onclose();
   }}
 >
-  <Dialog.Drawer>
+  <Dialog.Content
+    size="wide"
+    expandable
+    class="not-data-dialog-sheet:h-[min(52rem,90dvh)]"
+  >
     <Dialog.Header
       title={run?.name ?? "Synchronization run"}
       closeLabel="Close run"
@@ -67,5 +71,5 @@ const run = $derived(detail?.run);
     {:else if loading}
       <LoadingState label="Loading run&hellip;" />
     {/if}
-  </Dialog.Drawer>
+  </Dialog.Content>
 </Dialog.Root>

@@ -3,7 +3,8 @@ import ArrowRight from "@lucide/svelte/icons/arrow-right";
 import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
 import Check from "@lucide/svelte/icons/check";
 import Library from "@lucide/svelte/icons/library";
-import { Button, Chip, type ChipTone } from "@trakkin/svelte";
+import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
+import { Button, Chip, Notice, type ChipTone } from "@trakkin/svelte";
 import { sentenceLabel } from "@trakkin/svelte/format";
 import { catalogHref } from "#/lib/api/catalog.ts";
 import type { AttemptAction, ReviewDecision, WriteDetail, WriteStatus } from "#/lib/api/generated/client.ts";
@@ -44,6 +45,7 @@ const changes = $derived(writeChanges(document));
 const history = $derived(!!document.events?.length);
 const warnings = $derived.by(() => {
   const items: string[] = [];
+  if (write.status !== "review") return items;
   if (removing)
     items.push(
       "Removing this entry may permanently erase notes, list memberships and provider history. Media files stay in place.",
@@ -59,11 +61,11 @@ const warnings = $derived.by(() => {
   if (document.fields.some(({ field, value }) => field.kind === "membership" && value?.kind === "flag" && !value.value))
     items.push("This change removes the item from a list.");
   if (changes.some((change) => change.cleared)) items.push("This change clears a value.");
-  if (history && write.status === "review")
+  if (history)
     items.push(
       "Adding a play may change progress or mark this item as watched. If the sync stops early, the play may keep today's date.",
     );
-  else if (!history && document.effects.includes("history"))
+  else if (document.effects.includes("history"))
     items.push("The provider may add a play to your history even if history sync is off.");
   if (
     document.origin === "policy" &&
@@ -140,11 +142,21 @@ const warnings = $derived.by(() => {
   {/each}
   {#if document.derivedStatus}<p class="text-meta text-text-muted">Status follows the new progress.</p>{/if}
   {#if warnings.length}
-    <div class="space-y-1 rounded-control border border-warning/15 bg-warning/5 px-2.5 py-2 text-meta text-warning">
-      {#each warnings as warning}<p>{warning}</p>{/each}
+    <div
+      role="note"
+      class="flex items-start gap-2 text-meta text-text-secondary"
+    >
+      <TriangleAlert
+        size={14}
+        class="mt-0.5 shrink-0 text-warning"
+        aria-hidden="true"
+      />
+      <div class="space-y-1">
+        {#each warnings as warning}<p>{warning}</p>{/each}
+      </div>
     </div>
   {/if}
-  {#if write.error}<p class="wrap-anywhere text-meta text-warning">{write.error}</p>{/if}
+  {#if write.error}<Notice tone={write.status === "failed" ? "danger" : "warning"}>{write.error}</Notice>{/if}
   {#if write.resolution}<p class="text-meta text-text-secondary">{write.resolution}</p>{/if}
   {#if write.status === "uncertain" && write.attempts > 0}
     <p class="text-meta text-text-secondary">

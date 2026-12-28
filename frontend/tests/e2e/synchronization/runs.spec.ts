@@ -21,7 +21,7 @@ test("refreshing synchronization reloads policies and runs", async ({ page }) =>
   await expect.poll(() => [policies, runs]).toEqual([2, 2]);
 });
 
-test("previews proposed progress and approves the run explicitly", async ({ page }) => {
+test("previews proposed progress and approves the run explicitly", async ({ page, isMobile }) => {
   const preview: RunDetail = {
     impact: {
       pending: 9,
@@ -134,7 +134,7 @@ test("previews proposed progress and approves the run explicitly", async ({ page
   await expect(details.getByText("Planning changes\u2026")).toBeVisible();
   await expect(details.getByText("Sparse show", { exact: true })).toBeVisible();
   expect(polls).toBeGreaterThanOrEqual(2);
-  const drawer = page.getByRole("dialog", { name: policy.draft.name });
+  const dialog = page.getByRole("dialog", { name: policy.draft.name });
   const changes = details.getByRole("list", { name: "Run changes" });
   await expect(changes.getByText("Episode progress", { exact: true })).toBeVisible();
   await expect(changes.getByText("Tracker", { exact: true })).toBeVisible();
@@ -142,7 +142,7 @@ test("previews proposed progress and approves the run explicitly", async ({ page
     "Before: 2/3 episode (2 ticks)",
     "After: 5/3 episode (5 ticks)",
   ]);
-  await expect(details.getByText(/Across all pages: 9 pending/)).toBeVisible();
+  await expect(details.getByText(/9 pending changes/)).toBeVisible();
   await expect(details.getByText(/2 new entries/)).toBeVisible();
   await expect(details.getByText(/1 rating change\b/)).toBeVisible();
   await expect(details.getByText(/3 other changes that may add a play/)).toBeVisible();
@@ -154,10 +154,20 @@ test("previews proposed progress and approves the run explicitly", async ({ page
   await expect(changes.getByText(/Position progress: 5\/3 episode \(10 ticks\)/)).toBeVisible();
   await expect(changes.getByText("example.tracker://media/42")).toBeVisible();
   await details.getByRole("button", { name: "Load more changes" }).click();
+  const expand = dialog.getByRole("button", { name: "Expand", exact: true });
+  if (isMobile) {
+    await expect(expand).toHaveCount(0);
+  } else {
+    await expand.click();
+    await expect(changes.getByRole("listitem").first().getByText("Destination key: 42")).toBeVisible();
+    await dialog.getByRole("button", { name: "Collapse", exact: true }).click();
+    await expect(expand).toBeVisible();
+  }
+  expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   const last = changes.getByRole("heading", { name: "Item 9" });
   await last.scrollIntoViewIfNeeded();
   await expect(last).toBeInViewport();
-  await expect(drawer.getByRole("heading", { name: policy.draft.name })).toBeInViewport();
+  await expect(dialog.getByRole("heading", { name: policy.draft.name })).toBeInViewport();
   await expect(details.getByRole("tab", { name: "Changes (9)" })).toBeInViewport();
   const approve = details.getByRole("button", { name: "Approve all changes", exact: true });
   await expect(approve).toBeInViewport();
@@ -237,6 +247,6 @@ test("reviewing a later change keeps that page visible and refreshes the remaini
   await later.getByRole("button", { name: "Skip", exact: true }).click();
   await expect(later).toContainText("Skipped");
   await expect(later.getByRole("button", { name: "Approve" })).toHaveCount(0);
-  await expect(dialog.getByText("Across all pages: 1 pending change")).toBeVisible();
+  await expect(dialog.getByText(/1 pending change/)).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Approve all changes" })).toBeEnabled();
 });

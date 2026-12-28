@@ -149,8 +149,8 @@ test("loads grouped findings on demand and saves an explicit item mapping", asyn
   await expect(latest.getByRole("button", { name: "Map item" })).toBeFocused();
   expect(saved).toBe(1);
   await latest.getByRole("button", { name: "Open run" }).click();
-  const drawer = page.getByRole("dialog", { name: run.name });
-  const runFindings = drawer.getByRole("region", { name: "Run findings" });
+  const dialog = page.getByRole("dialog", { name: run.name });
+  const runFindings = dialog.getByRole("region", { name: "Run findings" });
   await runFindings.getByRole("button", { name: /No destination match/ }).click();
   const details = runFindings.getByRole("list", { name: "Finding details" });
   await expect(details).toBeVisible();
@@ -160,7 +160,7 @@ test("loads grouped findings on demand and saves an explicit item mapping", asyn
   await expect(openItem).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
-  await expect(drawer).toBeVisible();
+  await expect(dialog).toBeVisible();
   await expectNoHorizontalOverflow(page);
   await actions.press("ArrowDown");
   await expect(openItem).toBeFocused();
@@ -175,7 +175,7 @@ test("run history pages and cancels requests for an abandoned filter", async ({ 
     ...run,
     id: "33333333-3333-4333-8333-333333333334",
     name: "Older run",
-    status: "failed",
+    status: "completed",
     createdAt: run.createdAt - 86_400_000,
   };
   await mockApi(page, async (route) => {
@@ -188,7 +188,7 @@ test("run history pages and cancels requests for an abandoned filter", async ({ 
         return json(route, { runs: [], nextCursor: null });
       }
       const cursor = searchParams.get("cursor");
-      if (searchParams.get("status") === "failed" || cursor === run.id)
+      if (searchParams.get("status") === "completed" || cursor === run.id)
         return json(route, { runs: [olderRun], nextCursor: null });
       return json(route, { runs: [run], nextCursor: run.id });
     }
@@ -207,7 +207,7 @@ test("run history pages and cancels requests for an abandoned filter", async ({ 
     const request = await pending;
     await statusFilter.click();
     const aborted = page.waitForEvent("requestfailed", (failed) => failed === request);
-    await page.getByRole("option", { name: "Failed", exact: true }).click();
+    await page.getByRole("option", { name: "Completed", exact: true }).click();
     await aborted;
   } finally {
     releasePending.resolve();

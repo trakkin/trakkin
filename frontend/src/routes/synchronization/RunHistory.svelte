@@ -4,7 +4,7 @@ import ChevronRight from "@lucide/svelte/icons/chevron-right";
 import History from "@lucide/svelte/icons/history";
 import { Chip, EmptyState, NoResults, SectionHeading, Select } from "@trakkin/svelte";
 import { countLabel, sentenceLabel } from "@trakkin/svelte/format";
-import { runs, type Policy, type Run, type RunStatus } from "#/lib/api/generated/client.ts";
+import { runs, RunStatus, type Policy, type Run } from "#/lib/api/generated/client.ts";
 import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
 import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
 import { runTone, triggerLabel } from "#/lib/presentation/synchronization.ts";
@@ -13,6 +13,7 @@ type Props = { policies: Policy[]; revision: number; onopen: (id: string) => voi
 
 let { policies, revision, onopen }: Props = $props();
 let policy = $state("");
+const selectedPolicy = $derived(policies.find(({ id }) => id === policy)?.id);
 let status = $state("");
 const history = new PagedResults<Run, string>("Could not load runs.");
 const days = $derived.by(() => {
@@ -28,7 +29,7 @@ const days = $derived.by(() => {
 
 $effect(() => {
   void revision;
-  const policyId = policy || undefined;
+  const policyId = selectedPolicy;
   const selectedStatus = (status || undefined) as RunStatus | undefined;
   history.start(async (cursor, signal) => {
     const { runs: items, nextCursor } = await runs({ policyId, status: selectedStatus, cursor }, { signal });
@@ -45,7 +46,8 @@ $effect(() => {
     {#if policies.length}<Select
         ariaLabel="Filter runs by policy"
         class="min-w-0 flex-1 sm:w-48 sm:flex-none"
-        bind:value={policy}
+        value={selectedPolicy ?? ""}
+        onValueChange={(value) => (policy = value)}
         items={[
           { value: "", label: "All policies" },
           ...policies.map(({ id, draft }) => ({ value: id, label: draft.name })),
@@ -57,8 +59,7 @@ $effect(() => {
       bind:value={status}
       items={[
         { value: "", label: "All statuses" },
-        { value: "awaiting_review", label: "Awaiting review" },
-        { value: "failed", label: "Failed" },
+        ...Object.values(RunStatus).map((value) => ({ value, label: sentenceLabel(value) })),
       ]}
     />
   </div>
@@ -114,7 +115,7 @@ $effect(() => {
     </section>
   {:else}
     {#if !history.loading && !history.error}
-      {#if status || policy}
+      {#if status || selectedPolicy}
         <NoResults
           title="No matching runs"
           onclear={() => {
