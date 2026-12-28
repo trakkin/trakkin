@@ -1,6 +1,6 @@
 use trakkin_mappings_language::parse;
 
-use super::fixtures::{A, B, evaluated};
+use super::fixtures::{A, B, evaluated, observed_item};
 use crate::{
     models::catalog::{ContentAddress, Extent, Field, FieldValue, Item, ItemValue as Value, State},
     services::sync::{
@@ -9,6 +9,18 @@ use crate::{
         plan, policy,
     },
 };
+
+fn completed_item(key: &str, address: ContentAddress) -> Item {
+    Item {
+        key: key.into(),
+        addresses: vec![address],
+        ..observed_item(vec![FieldValue {
+            field: Field::Completed,
+            value: Some(Value::Flag(true)),
+            changed_at: None,
+        }])
+    }
+}
 
 #[test]
 fn reversible_ranges_preserve_explicit_negative_evidence() {
@@ -73,21 +85,41 @@ fn reversible_ranges_preserve_explicit_negative_evidence() {
 }
 
 #[test]
-fn coverage_limits_fail_closed_even_after_reaching_a_destination() {
-    let item = Item {
-        key: "start".into(),
-        addresses: vec![ContentAddress::reference("a://0")],
-        state: Some(State {
-            tracked: true,
-            fields: vec![FieldValue {
-                field: Field::Completed,
-                value: Some(Value::Flag(true)),
-                changed_at: None,
-            }],
-            revision: None,
-        }),
+fn progress_on_a_long_series_reaches_the_end_of_a_mapping_chain() {
+    let mut graph = Graph::default();
+    let mut map = |text: &str| {
+        let document = parse(text).unwrap();
+        graph.mapping(&evaluated(&document.records()[0]));
+    };
+    map("a://1 :: step(step=1..500) <=> b://1 :: step(step=1..500)");
+    map("b://1 :: step(step=500) => {c://1}");
+    for index in (1..=24).rev() {
+        map(&format!("c://{index} => c://{}", index + 1));
+    }
+
+    let mut coverage = Coverage::default();
+    for position in 1..=500 {
+        let item = completed_item(
+            &position.to_string(),
+            ContentAddress::Selection {
+                selection: format!("a://1 :: step(step={position})"),
+            },
+        );
+        coverage.observe(&item, A, B, false).unwrap();
+    }
+    graph.propagate(&mut coverage, false, true).unwrap();
+    let target = Item {
+        addresses: vec![ContentAddress::reference("c://25")],
         ..Default::default()
     };
+    let contributors = coverage.complete(&target).unwrap();
+    assert_eq!(contributors.len(), 1);
+    assert_eq!(contributors.first().unwrap().item_key, "500");
+}
+
+#[test]
+fn coverage_limits_fail_closed_even_after_reaching_a_destination() {
+    let item = completed_item("start", ContentAddress::reference("a://0"));
     let mut graph = Graph::default();
     for index in (0..131).rev() {
         let doc = parse(&format!("a://{index} => a://{}", index + 1)).unwrap();
@@ -122,20 +154,7 @@ fn collective_open_coverage_uses_an_observed_extent_for_numeric_progress() {
     let document = parse("source://work/a => {catalog://show/2 :: episode(episode=1..)}").unwrap();
     let mut graph = Graph::default();
     graph.mapping(&evaluated(&document.records()[0]));
-    let completed = Item {
-        key: "whole".into(),
-        addresses: vec![ContentAddress::reference("source://work/a")],
-        state: Some(State {
-            tracked: true,
-            fields: vec![FieldValue {
-                field: Field::Completed,
-                value: Some(Value::Flag(true)),
-                changed_at: None,
-            }],
-            ..Default::default()
-        }),
-        ..Default::default()
-    };
+    let completed = completed_item("whole", ContentAddress::reference("source://work/a"));
     let mut coverage = Coverage::default();
     coverage.observe(&completed, A, B, false).unwrap();
     graph.propagate(&mut coverage, false, true).unwrap();

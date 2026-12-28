@@ -163,25 +163,41 @@ impl Graph {
         collective: bool,
     ) -> Result<(), Incomplete> {
         self.checked()?;
+        let fragments = if negative {
+            &self.negative_fragments
+        } else {
+            &self.fragments
+        };
+        let mut changed_at = BTreeMap::new();
         for iteration in 1..=128 {
             let mut changed = false;
-            let fragments = if negative {
-                &self.negative_fragments
-            } else {
-                &self.fragments
-            };
+            // An input may change earlier in this pass or after we visited it in the last one.
+            let dirty = |last: Option<&usize>| last.copied().unwrap_or(0) + 1 >= iteration;
             for fragment in fragments {
-                coverage.spend(1 + coverage.span_count(&fragment.origin.domain))?;
+                coverage.spend(1)?;
+                if !dirty(changed_at.get(&fragment.origin.domain)) {
+                    continue;
+                }
+                coverage.spend(coverage.span_count(&fragment.origin.domain))?;
                 for span in coverage.intersections(&fragment.origin) {
                     let lower = fragment.map(&span.lower);
                     let upper = span.upper.as_ref().map(|end| fragment.map(end));
-                    changed |=
-                        coverage.add(&fragment.target.domain, lower, upper, span.contributors)?;
+                    if coverage.add(&fragment.target.domain, lower, upper, span.contributors)? {
+                        changed_at.insert(&fragment.target.domain, iteration);
+                        changed = true;
+                    }
                 }
             }
             for (origins, targets) in self.collectives.iter().filter(|_| collective && !negative) {
+                coverage.spend(1 + origins.len())?;
+                if !origins
+                    .iter()
+                    .any(|origin| dirty(changed_at.get(&origin.domain)))
+                {
+                    continue;
+                }
                 coverage.spend(
-                    1 + origins
+                    origins
                         .iter()
                         .map(|i| coverage.span_count(&i.domain))
                         .sum::<usize>(),
@@ -193,12 +209,15 @@ impl Graph {
                 if let Some(contributors) = contributors {
                     let contributors: BTreeSet<_> = contributors.into_iter().flatten().collect();
                     for target in targets {
-                        changed |= coverage.add(
+                        if coverage.add(
                             &target.domain,
                             target.lower.clone(),
                             target.upper.clone(),
                             contributors.clone(),
-                        )?;
+                        )? {
+                            changed_at.insert(&target.domain, iteration);
+                            changed = true;
+                        }
                     }
                 }
             }
