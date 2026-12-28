@@ -82,9 +82,9 @@ fn settle(
 }
 
 impl Progress {
-    fn observe(&mut self, item: &Item, source: Uuid) -> Result<(), Incomplete> {
-        self.covered.observe(item, source, false)?;
-        self.uncovered.observe(item, source, true)
+    fn observe(&mut self, item: &Item, source: Uuid, destination: Uuid) -> Result<(), Incomplete> {
+        self.covered.observe(item, source, destination, false)?;
+        self.uncovered.observe(item, source, destination, true)
     }
 
     fn resolve(
@@ -116,6 +116,7 @@ impl<'a> Facts<'a> {
         request: &PreviewRequest,
         items: &'a [(Uuid, Item)],
         graph: &Graph,
+        destination: Uuid,
     ) -> Result<Self, Incomplete> {
         let mut observations = fields::Observations::default();
         let mut ordinary = Progress::default();
@@ -127,8 +128,8 @@ impl<'a> Facts<'a> {
             .iter()
             .find(|selected| selected.data == Selection::Progress);
         for (source, item) in items {
-            if request.sources.contains(source) {
-                observations.insert(graph, item, *source);
+            if request.sources.contains(source) && !item.blocked.contains(&destination) {
+                observations.insert(graph, item, *source, destination);
                 if progress.is_some() {
                     if passes::repeating(item) {
                         if item
@@ -137,13 +138,13 @@ impl<'a> Facts<'a> {
                             .and_then(|state| state.completed_passes())
                             .is_some()
                         {
-                            repeats.observe(item, *source)?;
+                            repeats.observe(item, *source, destination)?;
                         }
                         continue;
                     }
-                    ordinary.observe(item, *source)?;
-                    completed.observe_completion(item, *source, false)?;
-                    incomplete.observe_completion(item, *source, true)?;
+                    ordinary.observe(item, *source, destination)?;
+                    completed.observe_completion(item, *source, destination, false)?;
+                    incomplete.observe_completion(item, *source, destination, true)?;
                 }
             }
         }
@@ -323,7 +324,7 @@ pub(super) fn resolved_values(
     graph: &Graph,
     destination: Uuid,
 ) -> Result<BTreeMap<String, BTreeMap<Field, FieldValue>>, Incomplete> {
-    let facts = Facts::capture(request, items, graph)?;
+    let facts = Facts::capture(request, items, graph, destination)?;
     Ok(items
         .iter()
         .filter(|(id, _)| *id == destination)
@@ -608,7 +609,6 @@ pub(super) fn plan_with_graph(
     profiles: Option<&BTreeMap<Uuid, Profile>>,
     locks: &BTreeMap<(Uuid, String), Vec<Lock>>,
 ) -> Result<Preview, Incomplete> {
-    let facts = Facts::capture(request, items, graph)?;
     let anchored = items
         .iter()
         .filter(|(_, item)| !item.anchors.is_empty())
@@ -617,37 +617,37 @@ pub(super) fn plan_with_graph(
     let mut matched_sources = BTreeSet::new();
     let mut findings = Findings::default();
     let mut writes = Vec::new();
-    for (destination, item) in items
-        .iter()
-        .filter(|(id, _)| request.destinations.contains(id))
-    {
-        let profile = profiles.and_then(|profiles| profiles.get(destination));
-        if profiles.is_some() && (profile.is_none() || item.state.is_none()) {
-            continue;
+    for target in &request.destinations {
+        let facts = Facts::capture(request, items, graph, *target)?;
+        for (destination, item) in items.iter().filter(|(id, _)| id == target) {
+            let profile = profiles.and_then(|profiles| profiles.get(destination));
+            if profiles.is_some() && (profile.is_none() || item.state.is_none()) {
+                continue;
+            }
+            let decisions = facts.decide(
+                request,
+                *destination,
+                item,
+                &mut findings,
+                &mut matched_sources,
+            );
+            let authority = Authority {
+                request,
+                destination: *destination,
+                item,
+                anchored: &anchored,
+                profile,
+                locks: locks
+                    .get(&(*destination, item.key.clone()))
+                    .map_or(&[], Vec::as_slice),
+                create: item.state.as_ref().is_some_and(|state| !state.tracked),
+            };
+            writes.extend(authority.authorize(
+                decisions,
+                facts.completed.complete(item),
+                &mut findings,
+            ));
         }
-        let decisions = facts.decide(
-            request,
-            *destination,
-            item,
-            &mut findings,
-            &mut matched_sources,
-        );
-        let authority = Authority {
-            request,
-            destination: *destination,
-            item,
-            anchored: &anchored,
-            profile,
-            locks: locks
-                .get(&(*destination, item.key.clone()))
-                .map_or(&[], Vec::as_slice),
-            create: item.state.as_ref().is_some_and(|state| !state.tracked),
-        };
-        writes.extend(authority.authorize(
-            decisions,
-            facts.completed.complete(item),
-            &mut findings,
-        ));
     }
     if !request.memberships.is_empty()
         || request

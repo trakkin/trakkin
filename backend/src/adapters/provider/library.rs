@@ -598,6 +598,7 @@ fn item(value: wire::Item) -> Result<Item, Error> {
         state: value.state.map(state).transpose()?,
         rating_scale: None,
         anchors: Default::default(),
+        blocked: Default::default(),
         trusted: Default::default(),
         upstream: Default::default(),
     })

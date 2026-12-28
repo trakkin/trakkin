@@ -3,6 +3,7 @@ mod catalog_scale;
 mod checkpoints;
 mod delivery;
 mod episodes;
+mod fallback;
 mod recovery;
 mod review;
 mod scans;

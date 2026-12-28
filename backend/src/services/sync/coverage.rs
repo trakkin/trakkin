@@ -367,6 +367,7 @@ impl Coverage {
         &mut self,
         item: &Item,
         source: Uuid,
+        destination: Uuid,
         negative: bool,
     ) -> Result<(), Incomplete> {
         let Some(value) = item
@@ -385,9 +386,9 @@ impl Coverage {
         if value.value != Some(Value::Flag(!negative)) {
             return Ok(());
         }
-        let mut units = item_units(item);
+        let mut units = source_units(item, destination);
         if !negative {
-            units.extend(completion_units(item));
+            units.extend(completion_counters(item));
         }
         for interval in units {
             self.add(
@@ -404,6 +405,7 @@ impl Coverage {
         &mut self,
         item: &Item,
         source: Uuid,
+        destination: Uuid,
         negative: bool,
     ) -> Result<(), Incomplete> {
         let Some(state) = item.state.as_ref().filter(|state| state.tracked) else {
@@ -412,7 +414,7 @@ impl Coverage {
         for value in &state.fields {
             let intervals: Vec<_> = match (&value.field, &value.value) {
                 (Field::Completed, Some(Value::Flag(value))) if *value != negative => {
-                    item_units(item)
+                    source_units(item, destination)
                 }
                 (Field::Progress { axis: field }, Some(Value::Count(count)))
                     if *count > 0 || negative =>
@@ -580,17 +582,25 @@ impl Coverage {
         Ok((positive, negative))
     }
 
-    pub(super) fn references(&self) -> impl Iterator<Item = &str> {
-        self.0
-            .keys()
-            .filter(|domain| match domain {
-                Domain::Id(_) => true,
-                Domain::Axis {
-                    target, axis, at, ..
-                } => target == axis && at.is_empty(),
-                Domain::Point { .. } => false,
-            })
-            .map(|domain| domain.root().as_str())
+    pub(super) fn missing<'a>(
+        &'a self,
+        tracked: &'a BTreeSet<UnitKey>,
+        counters: &'a BTreeSet<Domain>,
+    ) -> impl Iterator<Item = &'a str> {
+        self.0.iter().filter_map(move |(domain, spans)| {
+            if counters.contains(domain) {
+                return None;
+            }
+            spans
+                .iter()
+                .any(|span| {
+                    !tracked.contains(&(domain.clone(), span.lower.clone()))
+                        || span.upper.as_ref().is_none_or(|end| {
+                            end > &(&span.lower + BigRational::from_integer(1.into()))
+                        })
+                })
+                .then(|| domain.root().as_str())
+        })
     }
 
     pub(super) fn contributors<'a>(
@@ -846,16 +856,31 @@ pub(super) fn item_units(item: &Item) -> Vec<Interval> {
         .collect()
 }
 
-fn completion_units(item: &Item) -> Vec<Interval> {
-    let counted = item
-        .counters()
+// A source can use a different identifier for each destination.
+pub(super) fn source_units(item: &Item, destination: Uuid) -> Vec<Interval> {
+    if item.blocked.contains(&destination) {
+        return Vec::new();
+    }
+    item.addresses
+        .iter()
+        .chain(item.anchors.get(&destination))
+        .filter_map(address_unit)
+        .collect()
+}
+
+fn completion_counters(item: &Item) -> Vec<Interval> {
+    item.counters()
         .filter_map(|counter| {
             let extent = item.extents.iter().find(|extent| {
                 extent.axis == counter.field && extent.complete && extent.count > 0
             })?;
             counter.interval(extent.count)
         })
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+fn completion_units(item: &Item) -> Vec<Interval> {
+    let counted = completion_counters(item);
     if counted.is_empty() {
         item_units(item)
     } else {

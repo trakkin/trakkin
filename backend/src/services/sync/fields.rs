@@ -1,12 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rust_decimal::Decimal;
-use trakkin_mappings_language::Domain;
 use uuid::Uuid;
 
 use super::{
     Contributor, Resolver, Selection,
-    coverage::{Graph, UnitKey, item_units},
+    coverage::{Graph, UnitKey, item_units, source_units},
 };
 use crate::models::catalog::{Field, FieldValue, Item, ItemValue};
 
@@ -27,19 +26,19 @@ pub(super) enum Resolution {
 }
 
 impl<'a> Observations<'a> {
-    pub fn insert(&mut self, graph: &Graph, item: &'a Item, source: Uuid) {
+    pub fn insert(&mut self, graph: &Graph, item: &'a Item, source: Uuid, destination: Uuid) {
         if item.state.as_ref().is_some_and(|state| state.tracked) {
-            for reference in graph.equivalent_units(item_units(item)) {
+            for reference in graph.equivalent_units(source_units(item, destination)) {
                 self.0.entry(reference).or_default().push((source, item));
             }
         }
     }
 
-    pub fn references(&self) -> impl Iterator<Item = &str> {
-        self.0.keys().filter_map(|(domain, _)| match domain {
-            Domain::Id(reference) => Some(reference.as_str()),
-            _ => None,
-        })
+    pub fn missing<'b>(&'b self, tracked: &'b BTreeSet<UnitKey>) -> impl Iterator<Item = &'b str> {
+        self.0
+            .keys()
+            .filter(|key| !tracked.contains(*key))
+            .map(|(domain, _)| domain.root().as_str())
     }
 
     pub fn matched(&self, item: &Item) -> Vec<(Uuid, &'a Item)> {

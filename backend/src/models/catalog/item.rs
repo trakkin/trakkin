@@ -53,6 +53,8 @@ pub struct Item {
     #[serde(skip)]
     pub anchors: BTreeMap<Uuid, ContentAddress>,
     #[serde(skip)]
+    pub blocked: BTreeSet<Uuid>,
+    #[serde(skip)]
     pub trusted: BTreeSet<String>,
     #[serde(skip)]
     pub upstream: BTreeMap<Field, crate::models::sync::Contributor>,

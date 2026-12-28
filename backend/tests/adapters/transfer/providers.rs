@@ -2,7 +2,7 @@ use std::{
     path::Path,
     sync::{
         Arc,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
 };
 
@@ -31,13 +31,14 @@ use trakkin_provider_sdk::control::model::{ConfigurationValue, ScalarValue};
 use uuid::Uuid;
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
-    matchers::{header, method, path, query_param},
+    matchers::{body_json, header, method, path, query_param},
 };
 
 use super::{Case, ListProvider};
 use crate::support::launch;
 
 pub(super) const PLEX: &str = "dev.trakkin.plex";
+pub(super) const SIMKL: &str = "dev.trakkin.simkl";
 
 #[derive(Clone)]
 struct ResolverFixture(ProviderLaunchTarget);
@@ -118,10 +119,13 @@ pub(super) async fn connect(
         } else {
             vec![]
         },
-        secrets: vec![AdapterSecret {
-            key: credential.into(),
-            value: b"fixture".to_vec(),
-        }],
+        secrets: std::iter::once(credential)
+            .chain((id == SIMKL).then_some("refresh_token"))
+            .map(|key| AdapterSecret {
+                key: key.into(),
+                value: b"fixture".to_vec(),
+            })
+            .collect(),
         created_at: OffsetDateTime::now_utc(),
     })
     .await
@@ -162,18 +166,33 @@ RETURNING id
 
 pub(super) async fn plex(server: &MockServer, case: Case) {
     let series = case.series();
-    let show = json!({
+    let mut show = json!({
         "ratingKey": "11", "librarySectionID": 1, "type": "show", "title": series.title,
         "year": series.year, "guid": "plex://show/one", "showOrdering": "tmdbAiring",
         "Guid": [{"id":"tmdb://290154"}]
     });
-    let mut first = json!({
+    if matches!(case, Case::PlexWatched | Case::SimklWatched) {
+        show.as_object_mut().unwrap().remove("showOrdering");
+        show["Guid"] = json!([{"id":"tvdb://88"}]);
+    }
+    let first = json!({
         "ratingKey": "21", "librarySectionID": 1, "type": "episode", "title": "First",
         "guid": "plex://episode/one", "parentRatingKey": "10", "grandparentRatingKey": "11",
-        "parentIndex": 1, "index": if case.gap() { 2 } else { 1 }, "viewCount": 1
+        "parentIndex": 1, "index": if case.gap() { 2 } else { 1 }
     });
-    if case == Case::Unknown {
-        first.as_object_mut().unwrap().remove("viewCount");
+    let played = Arc::new(AtomicBool::new(case != Case::SimklWatched));
+    if case == Case::SimklWatched {
+        let played = played.clone();
+        Mock::given(method("GET"))
+            .and(path("/:/scrobble"))
+            .and(query_param("key", "21"))
+            .respond_with(move |_: &wiremock::Request| {
+                played.store(true, Ordering::SeqCst);
+                ResponseTemplate::new(200)
+            })
+            .expect(1)
+            .mount(server)
+            .await;
     }
     for (route, body) in [
         (
@@ -184,8 +203,10 @@ pub(super) async fn plex(server: &MockServer, case: Case) {
             "/library/sections/all",
             json!({"Directory":[{"key":"1","title":"Shows","type":"show","agent":"tv.plex.agents.series"}]}),
         ),
-        ("/library/metadata/11", json!({"Metadata":[show]})),
-        ("/library/metadata/21", json!({"Metadata":[first]})),
+        (
+            "/library/sections/1/prefs",
+            json!({"Setting":[{"id":"showOrdering","value":"aired"}]}),
+        ),
     ] {
         Mock::given(method("GET"))
             .and(path(route))
@@ -194,15 +215,114 @@ pub(super) async fn plex(server: &MockServer, case: Case) {
             .await;
     }
     for (kind, items) in [("2", vec![show]), ("3", vec![]), ("4", vec![first])] {
+        let detail = items.first().map(|item| {
+            let key = item["ratingKey"].as_str().unwrap();
+            format!("/library/metadata/{key}")
+        });
+        let played = played.clone();
+        let metadata = move |request: &wiremock::Request| {
+            let mut rows = items.clone();
+            for row in &mut rows {
+                if request.url.path() == "/library/sections/1/all" {
+                    row.as_object_mut().unwrap().remove("librarySectionID");
+                }
+                if kind == "4" && case != Case::Unknown {
+                    row["viewCount"] = json!(usize::from(played.load(Ordering::SeqCst)));
+                }
+            }
+            ResponseTemplate::new(200).set_body_json(json!({
+                "MediaContainer":{"librarySectionID":1,"totalSize":rows.len(),"Metadata":rows}
+            }))
+        };
         Mock::given(method("GET"))
             .and(path("/library/sections/1/all"))
             .and(query_param("type", kind))
-            .respond_with(ResponseTemplate::new(200).set_body_json(
-                json!({"MediaContainer":{"totalSize":items.len(),"Metadata":items}}),
-            ))
+            .respond_with(metadata.clone())
+            .mount(server)
+            .await;
+        if let Some(route) = detail {
+            Mock::given(method("GET"))
+                .and(path(route))
+                .respond_with(metadata)
+                .mount(server)
+                .await;
+        }
+    }
+}
+
+pub(super) async fn simkl(server: &MockServer, case: Case) {
+    let played = Arc::new(AtomicBool::new(case == Case::SimklWatched));
+    let title = json!({
+        "type":"anime", "anime_type":"tv", "title":"Second release",
+        "ids":{"simkl":18, "tvdb":"88"}
+    });
+    for (route, body) in [
+        (
+            "/users/settings",
+            json!({"user":{"name":"Alex"},"account":{"id":20}}),
+        ),
+        ("/search/id", json!([{"type":"anime","ids":{"simkl":18}}])),
+        ("/anime/18", title.clone()),
+        (
+            "/anime/episodes/18",
+            json!([
+                {"episode":1,"aired":true,"tvdb":{"season":0,"episode":1}},
+                {"episode":2,"aired":true,"tvdb":{"season":1,"episode":1}}
+            ]),
+        ),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(route))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
             .mount(server)
             .await;
     }
+    Mock::given(method("GET"))
+        .and(path("/sync/activities"))
+        .respond_with({
+            let played = played.clone();
+            move |_: &wiremock::Request| {
+                let date = if played.load(Ordering::SeqCst) {
+                    "2026-06-02T00:00:00Z"
+                } else {
+                    "2026-06-01T00:00:00Z"
+                };
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"all":date,"anime":{"watching":date}}))
+            }
+        })
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/sync/all-items/anime"))
+        .respond_with({
+            let played = played.clone();
+            move |_: &wiremock::Request| {
+                let rows = if played.load(Ordering::SeqCst) {
+                    json!([{
+                        "show":title,"anime_type":"tv","status":"watching","user_rating":null,
+                        "watched_episodes_count":1,"seasons":[{"number":1,"episodes":[{"number":2}]}]
+                    }])
+                } else {
+                    json!([])
+                };
+                ResponseTemplate::new(200).set_body_json(json!({"anime":rows}))
+            }
+        })
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/sync/history"))
+        .and(body_json(
+            json!({"anime":[{"ids":{"simkl":18},"episodes":[{"number":2}]}]}),
+        ))
+        .respond_with(move |_: &wiremock::Request| {
+            played.store(true, Ordering::SeqCst);
+            ResponseTemplate::new(201).set_body_json(json!({"not_found":{}}))
+        })
+        .expect(u64::from(case == Case::PlexWatched))
+        .mount(server)
+        .await;
 }
 
 pub(super) async fn anilist(server: &MockServer, progress: Arc<AtomicU32>, case: Case) {

@@ -116,7 +116,7 @@ impl SyncService {
                 return Err(invalid("the policy changed before planning"));
             }
             let mut request = policy.draft.request;
-            let acquired = self.preview.acquire(run.user_id, &mut request).await?;
+            let mut acquired = self.preview.acquire(run.user_id, &mut request).await?;
             let locks = self.store.destination_locks(&request.destinations).await?;
             let previous = if locks.is_empty()
                 && acquired.unavailable.is_empty()
@@ -132,7 +132,7 @@ impl SyncService {
             };
             let mut preview = self
                 .preview
-                .capture(run.user_id, &request, previous.as_ref())
+                .acquire_items(run.user_id, &request, previous.as_ref(), &mut acquired)
                 .await?
                 .plan(&request, &locks, Some(acquired))?;
             if policy.draft.enabled && (request.rules.review_removals || !locks.is_empty()) {

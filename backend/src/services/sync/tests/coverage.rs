@@ -52,8 +52,8 @@ fn reversible_ranges_preserve_explicit_negative_evidence() {
             graph.mapping(&evaluated(&record.records()[0]));
             let mut yes = Coverage::default();
             let mut no = Coverage::default();
-            yes.observe_completion(&b, B, false).unwrap();
-            no.observe_completion(&a, A, true).unwrap();
+            yes.observe_completion(&b, B, A, false).unwrap();
+            no.observe_completion(&a, A, B, true).unwrap();
             graph.propagate(&mut yes, false, false).unwrap();
             graph.propagate(&mut no, true, false).unwrap();
             for resolver in [Resolver::Precedence, Resolver::Latest, Resolver::Union] {
@@ -94,7 +94,7 @@ fn coverage_limits_fail_closed_even_after_reaching_a_destination() {
         graph.mapping(&evaluated(&doc.records()[0]));
     }
     let mut coverage = Coverage::default();
-    coverage.observe(&item, A, false).unwrap();
+    coverage.observe(&item, A, B, false).unwrap();
     assert!(graph.propagate(&mut coverage, false, true).is_err());
 }
 
@@ -129,7 +129,7 @@ fn collective_open_coverage_uses_an_observed_extent_for_numeric_progress() {
         ..Default::default()
     };
     let mut coverage = Coverage::default();
-    coverage.observe(&completed, A, false).unwrap();
+    coverage.observe(&completed, A, B, false).unwrap();
     graph.propagate(&mut coverage, false, true).unwrap();
     let mut target = Item {
         addresses: vec![ContentAddress::counter(

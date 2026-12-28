@@ -32,7 +32,7 @@ use trakkin_provider_sdk::control::model::ScalarValue;
 use uuid::Uuid;
 use wiremock::MockServer;
 
-use self::providers::{PLEX, anilist, connect, myanimelist, plex};
+use self::providers::{PLEX, SIMKL, anilist, connect, myanimelist, plex, simkl};
 use crate::support::{
     catalog::filter_query,
     database::prepared_directory,
@@ -57,6 +57,8 @@ enum Case {
     Renumbered,
     Denied,
     Repeating,
+    PlexWatched,
+    SimklWatched,
 }
 
 async fn plan(service: &SyncService, request: &PreviewRequest, review: bool) -> RunDetail {
@@ -263,7 +265,7 @@ async fn assert_blocked(service: &SyncService, request: &PreviewRequest, case: C
             .summaries()
             .any(|finding| finding.kind == kind)
     };
-    if case == Case::Denied {
+    if matches!(case, Case::Denied | Case::Renumbered) {
         assert!(
             has(FindingKind::MappingDiagnostic),
             "{:?}",
@@ -425,6 +427,87 @@ async fn transfer(case: Case, provider: ListProvider) {
     );
     sessions.retire_all().await.unwrap();
     db.shutdown().await.unwrap();
+}
+
+async fn transfer_episode(case: Case) {
+    let dir = prepared_directory().await;
+    let db = mappings::isolated_database(dir.path()).await;
+    let pool = db.pool();
+    let sessions = ProcessSessionRegistry::for_scope(pool.clone());
+    let plex_server = MockServer::start().await;
+    let simkl_server = MockServer::start().await;
+    plex(&plex_server, case).await;
+    simkl(&simkl_server, case).await;
+    let plex = connect(
+        &pool,
+        dir.path(),
+        &sessions,
+        PLEX,
+        plex_server.uri(),
+        "token",
+    )
+    .await;
+    let simkl = connect(
+        &pool,
+        dir.path(),
+        &sessions,
+        SIMKL,
+        simkl_server.uri(),
+        "access_token",
+    )
+    .await;
+    let (source, destination, key) = if case == Case::PlexWatched {
+        (plex, simkl, "18:1:2")
+    } else {
+        (simkl, plex, "21")
+    };
+    let gateway = Arc::new(ProcessGateway::new(sessions.clone()));
+    let service = sync::open(&db, dir.path(), gateway).await;
+    sync::scan(&service.catalog, [source, destination]).await;
+    let request = PreviewRequest {
+        sources: vec![source],
+        destinations: vec![destination],
+        memberships: Vec::new(),
+        progress_counting: ProgressCounting::Contiguous,
+        rules: Rules {
+            create_entries: case == Case::PlexWatched,
+            ..Default::default()
+        },
+        selections: vec![Selected {
+            data: Selection::Progress,
+            resolver: Resolver::Union,
+        }],
+    };
+    let planned = plan(&service, &request, true).await;
+    assert_eq!(planned.writes.len(), 1, "{planned:?}");
+    let write = &planned.writes[0].document;
+    assert_eq!(write.item_key, key);
+    assert_eq!(write.fields[0].field, Field::Completed);
+    assert_eq!(write.fields[0].value, Some(ItemValue::Flag(true)));
+    approve(&service, &planned).await;
+    sync::scan(&service.catalog, [source, destination]).await;
+    assert!(
+        service
+            .preview_request(OWNER_ID, &request)
+            .await
+            .unwrap()
+            .writes
+            .is_empty()
+    );
+    sessions.retire_all().await.unwrap();
+    db.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires the cross-repository provider fixtures"]
+async fn plex_to_simkl_matches_an_episode_in_an_untracked_release() {
+    transfer_episode(Case::PlexWatched).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the cross-repository provider fixtures"]
+async fn simkl_to_plex_matches_an_episode_despite_different_numbering() {
+    transfer_episode(Case::SimklWatched).await;
 }
 
 #[tokio::test]

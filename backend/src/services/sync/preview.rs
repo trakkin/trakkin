@@ -108,7 +108,7 @@ impl PreviewService {
         request: &PreviewRequest,
         locks: &Locks,
     ) -> Result<Preview, ApplicationError> {
-        self.capture(user_id, request, None)
+        self.capture(user_id, request, None, None)
             .await?
             .plan(request, locks, None)
     }
@@ -118,13 +118,14 @@ impl PreviewService {
         user_id: Uuid,
         request: &PreviewRequest,
         previous: Option<&ContentEvidence>,
+        acquisition: Option<&Acquisition>,
     ) -> Result<Inputs, ApplicationError> {
         validate_request(request)?;
         self.capture_scope(
             user_id,
             request,
             &libraries(request),
-            selected(request, Selection::History),
+            acquisition,
             previous.map_or(Scope::All, Scope::Since),
         )
         .await
@@ -135,15 +136,21 @@ impl PreviewService {
         user_id: Uuid,
         request: &PreviewRequest,
         libraries: &[Uuid],
-        history: bool,
+        acquisition: Option<&Acquisition>,
         mut scope: Scope<'_>,
     ) -> Result<Inputs, ApplicationError> {
+        let history = selected(request, Selection::History) && !matches!(scope, Scope::Related(_));
         loop {
-            let snapshot = self
+            let mut snapshot = self
                 .catalog
                 .store
                 .capture(user_id, libraries, &request.sources, history, scope)
                 .await?;
+            if let Some(acquired) = acquisition {
+                snapshot.items.retain(|(id, item)| {
+                    !request.destinations.contains(id) || acquired.includes(*id, item)
+                });
+            }
             let mappings = self
                 .mappings
                 .resolve_content(&content::roots(&snapshot.items))
@@ -156,7 +163,7 @@ impl PreviewService {
                 scope = Scope::All;
                 continue;
             }
-            return Inputs::new(request, snapshot, mappings);
+            return Inputs::new(request, snapshot, mappings, acquisition);
         }
     }
 }
@@ -177,7 +184,7 @@ pub(crate) async fn replay(
     )
     .await?;
     let mappings = MappingStore::resolve_in(tx, &content::roots(&snapshot.items)).await?;
-    Inputs::new(request, snapshot, mappings)?.plan(request, &Locks::new(), None)
+    Inputs::new(request, snapshot, mappings, None)?.plan(request, &Locks::new(), None)
 }
 
 fn capture_candidates(
@@ -235,10 +242,14 @@ impl Inputs {
         request: &PreviewRequest,
         mut snapshot: Snapshot,
         mappings: ContentMappings,
+        acquisition: Option<&Acquisition>,
     ) -> Result<Self, ApplicationError> {
         let mapping_revision = mappings.revision.clone();
         interpret(request, &mut snapshot.items, &snapshot.profiles)?;
-        let matching = Matching::new(request, &snapshot.profiles, &snapshot.precedences);
+        let mut matching = Matching::new(request, &snapshot.profiles, &snapshot.precedences);
+        if request.rules.create_entries {
+            matching.lookups = acquisition.map(|a| &a.lookups);
+        }
         let (relations, findings) = content::apply(mappings, &mut snapshot.items, &matching)?;
         let graph = build_graph(&snapshot.items, relations.iter().map(Arc::as_ref));
         Ok(Self {
@@ -272,11 +283,6 @@ impl Inputs {
             self.snapshot
                 .profiles
                 .retain(|id, _| !acquisition.unavailable.contains(id));
-            self.snapshot.items.retain(|(id, item)| {
-                !request.destinations.contains(id)
-                    || item.state.as_ref().is_none_or(|state| state.tracked)
-                    || acquisition.refreshed.contains(&(*id, item.key.clone()))
-            });
         } else {
             for (id, refs) in self.required(request)? {
                 let cached = self
@@ -284,7 +290,7 @@ impl Inputs {
                     .items
                     .iter()
                     .filter(|(source, _)| *source == id)
-                    .flat_map(|(_, item)| item.references())
+                    .flat_map(|(_, item)| acquire::lookup_roots(item))
                     .collect::<BTreeSet<_>>();
                 for reference in refs.into_iter().filter(|r| !cached.contains(r.as_str())) {
                     self.findings.note(

@@ -13,8 +13,10 @@ use crate::{
         State,
     },
     services::sync::{
-        FindingKind, MembershipRoute, PreviewRequest, ProgressCounting, Rules,
+        FindingKind, MembershipRoute, PreviewRequest, ProgressCounting, Resolver, Rules, Selected,
+        Selection, acquire,
         content::{self, Matching},
+        coverage::Graph,
         plan, policy,
     },
     storage::mappings::ContentMappings,
@@ -459,4 +461,153 @@ fn rows_denials_and_conflicting_identifiers_override_counter_alternates() {
     assert!(progress.is_empty());
     assert!(items[0].1.trusted.is_empty());
     assert!(findings.contains(&FindingKind::IdentifierConflict));
+}
+
+#[test]
+fn lookup_resolves_a_played_position_without_treating_the_whole_series_as_played() {
+    let mut request = request(&[B]);
+    request.memberships.clear();
+    request.rules.create_entries = true;
+    request.selections = vec![Selected {
+        data: Selection::Progress,
+        resolver: Resolver::Union,
+    }];
+    let profiles = BTreeMap::from([
+        (A, profile("local.media", false)),
+        (B, profile("example.series", true)),
+    ]);
+    let episode = |root: &str| ContentAddress::Selection {
+        selection: format!("{root} :: episode(order=official, season=3, episode=13)"),
+    };
+    let state = |watched| State {
+        tracked: watched,
+        fields: vec![FieldValue {
+            field: Field::Completed,
+            value: Some(Value::Flag(watched)),
+            changed_at: None,
+        }],
+        revision: None,
+    };
+    let mut played = item("played", "local.media://1", &[]);
+    played.alternates.push(episode(SERIES));
+    played.state = Some(state(true));
+    let mut unwatched = item("unplayed", "local.media://2", &["example.series://2"]);
+    unwatched.state = Some(State {
+        tracked: true,
+        ..state(false)
+    });
+    let mut items = vec![(A, played), (A, unwatched)];
+    anchored(&request, &mut items, &profiles, &BTreeMap::new(), &[]);
+    let required = acquire::required(&request, &Graph::default(), &items, &profiles).unwrap();
+    assert_eq!(required, [(B, vec![SERIES.to_owned()])].into());
+    assert!(!acquire::lookup_roots(&items[0].1).any(|r| r == SERIES));
+    let mut result = item("part", ENTRY, &[]);
+    result.addresses.push(episode(SERIES));
+    result.state = Some(state(false));
+    assert!(acquire::lookup_roots(&result).any(|r| r == SERIES));
+    let mut whole = item("whole", SERIES, &[]);
+    whole.state = Some(state(false));
+    items.extend([(B, result), (B, whole)]);
+    anchored(&request, &mut items, &profiles, &BTreeMap::new(), &[]);
+    let preview = plan(&request, &items, []);
+    assert_eq!(preview.writes.len(), 1);
+    assert_eq!(preview.writes[0].item_key, "part");
+}
+
+#[test]
+fn cached_fallback_uses_the_first_exact_match_and_respects_ignored_identifiers() {
+    let request = request(&[B]);
+    let mut profiles = tracker();
+    profiles
+        .get_mut(&B)
+        .unwrap()
+        .lookup_namespaces
+        .insert("example.series".into());
+    profiles
+        .get_mut(&B)
+        .unwrap()
+        .identity_namespaces
+        .insert("example.series".into());
+    let mut items = [
+        (A, item("show", "local.media://item/1", &[SERIES, ENTRY])),
+        (B, item("entry", ENTRY, &[])),
+    ];
+    let findings = anchored(&request, &mut items, &profiles, &BTreeMap::new(), &[]);
+    assert_eq!(via(&items[0].1), [(B, ENTRY)]);
+    assert!(findings.is_empty());
+    let ignored = BTreeMap::from([(
+        A,
+        IdentifierPrecedence {
+            ignored: ["example.tracker".into()].into(),
+            ..Default::default()
+        },
+    )]);
+    anchored(&request, &mut items, &profiles, &ignored, &[]);
+    assert_eq!(via(&items[0].1), [(B, SERIES)]);
+}
+
+#[test]
+fn a_blocked_position_in_one_destination_cannot_use_another_destinations_fallback() {
+    let request = request(&[B, C]);
+    let profiles = BTreeMap::from([
+        (A, profile("local.media", false)),
+        (B, profile("example.tracker", true)),
+        (C, profile("example.list", true)),
+    ]);
+    let tracked = |item: Item, list, member| Item {
+        state: Some(State {
+            tracked: true,
+            fields: vec![membership(list, member)],
+            ..Default::default()
+        }),
+        ..item
+    };
+    let mut items = [
+        (
+            A,
+            tracked(
+                item("from", "local.media://1", &[ENTRY, LISTED]),
+                "planned",
+                true,
+            ),
+        ),
+        (B, tracked(item("a", ENTRY, &[]), "weekend", false)),
+        (B, tracked(item("b", ENTRY, &[]), "weekend", false)),
+        (B, tracked(item("fallback", LISTED, &[]), "weekend", false)),
+        (C, tracked(item("wanted", LISTED, &[]), "weekend", false)),
+    ];
+    let findings = anchored(&request, &mut items, &profiles, &BTreeMap::new(), &[]);
+    assert!(findings.contains(&FindingKind::IdentifierConflict));
+    assert_eq!(via(&items[0].1), [(C, LISTED)]);
+    let preview = plan(&request, &items, []);
+    assert_eq!(preview.writes.len(), 1);
+    assert_eq!(preview.writes[0].destination, C);
+    assert_eq!(preview.writes[0].item_key, "wanted");
+}
+
+#[test]
+fn a_denied_identifier_cannot_be_bypassed_by_a_cached_fallback() {
+    let request = request(&[B]);
+    let profiles = tracker();
+    let precedences = BTreeMap::new();
+    let matching = Matching::new(&request, &profiles, &precedences);
+    for (left, right) in [("local.media://item/1", ENTRY), (ENTRY, LISTED)] {
+        let mut items = [
+            (A, item("show", "local.media://item/1", &[ENTRY, LISTED])),
+            (B, item("fallback", LISTED, &[])),
+        ];
+        let mut context = mappings(&[]);
+        context.denials = vec![evaluated(
+            &parse(&format!("# Different releases\n{left} !<=> {right}"))
+                .unwrap()
+                .records()[0],
+        )];
+        let (_, findings) = content::apply(context, &mut items, &matching).unwrap();
+        assert!(items[0].1.anchors.is_empty());
+        assert!(
+            findings
+                .summaries()
+                .any(|g| g.kind == FindingKind::MappingDiagnostic)
+        );
+    }
 }

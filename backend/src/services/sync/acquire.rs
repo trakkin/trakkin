@@ -1,23 +1,76 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use trakkin_provider_sdk::library::{ClientError, FailureKind};
 use uuid::Uuid;
 
 use super::{
-    FindingKind, Findings, PreviewRequest, PreviewService,
-    coverage::{Coverage, Graph},
+    ContentEvidence, FindingKind, Findings, PreviewRequest, PreviewService, Selection,
+    coverage::{Coverage, Graph, address_unit, item_units},
     fields,
+    preview::Inputs,
 };
 use crate::{
+    adapters::provider::library::Error as GatewayError,
     error::ApplicationError,
-    models::catalog::{Item, Profile},
+    models::catalog::{Field, Item, ItemValue, Profile},
     services::catalog::CatalogService,
 };
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum LookupStatus {
+    Pending,
+    Complete,
+    Failed,
+}
+
+pub(super) type Lookups = BTreeMap<Uuid, BTreeMap<String, LookupStatus>>;
 
 #[derive(Default)]
 pub(super) struct Acquisition {
     pub unavailable: BTreeSet<Uuid>,
-    pub refreshed: BTreeSet<(Uuid, String)>,
+    pub lookups: Lookups,
+    refreshed: BTreeMap<(Uuid, String), Item>,
+    disputed: BTreeSet<(Uuid, String)>,
     pub findings: Findings,
+}
+
+fn has_fields(request: &PreviewRequest, source: Uuid, destination: Uuid, item: &Item) -> bool {
+    item.state.as_ref().is_some_and(|state| {
+        state.tracked
+            && state.fields.iter().any(|value| {
+                value.value.is_some()
+                    && request.selections.iter().any(|selected| {
+                        selected.data.can_create_entry()
+                            && fields::scalar_fields(selected.data).contains(&value.field)
+                    })
+                    || request.memberships.iter().any(|route| {
+                        route.destination == destination && route.includes(source, value)
+                    })
+            })
+    })
+}
+
+pub(super) fn eligible(
+    request: &PreviewRequest,
+    source: Uuid,
+    destination: Uuid,
+    item: &Item,
+) -> bool {
+    has_fields(request, source, destination, item)
+        || request
+            .selections
+            .iter()
+            .any(|s| s.data == Selection::Progress)
+            && item.state.as_ref().is_some_and(|state| {
+                state.tracked
+                    && state.fields.iter().any(|value| {
+                        matches!(
+                            (&value.field, &value.value),
+                            (Field::Completed, Some(ItemValue::Flag(true)))
+                                | (Field::Progress { .. }, Some(ItemValue::Count(1..)))
+                        )
+                    })
+            })
 }
 
 pub(super) fn required(
@@ -29,61 +82,49 @@ pub(super) fn required(
     if !request.rules.create_entries {
         return Ok(BTreeMap::new());
     }
-    let all_items = request
+    let progress = request
         .selections
         .iter()
-        .any(|selection| selection.data.can_create_entry());
-    let mut coverage = Coverage::default();
-    let mut observations = fields::Observations::default();
-    if all_items {
-        for (source, item) in items {
-            if request.sources.contains(source) {
-                coverage.observe(item, *source, false)?;
-                observations.insert(graph, item, *source);
-            }
-        }
-        graph.propagate(&mut coverage, false, true)?;
-    }
-    let reachable = coverage
-        .references()
-        .chain(observations.references())
-        .collect::<BTreeSet<_>>();
+        .any(|s| s.data == Selection::Progress);
     let mut required = BTreeMap::new();
     for &destination in &request.destinations {
         let Some(profile) = profiles.get(&destination) else {
             continue;
         };
-        let tracked = items
-            .iter()
-            .filter(|(id, item)| {
-                *id == destination && item.state.as_ref().is_none_or(|s| s.tracked)
-            })
-            .flat_map(|(_, item)| item.references())
-            .collect::<BTreeSet<_>>();
-        let mut additions = fields::Observations::default();
-        if !all_items {
-            for (source, item) in items {
-                let Some(state) = &item.state else { continue };
-                if request.memberships.iter().any(|route| {
-                    route.destination == destination
-                        && state
-                            .fields
-                            .iter()
-                            .any(|value| route.includes(*source, value))
-                }) {
-                    additions.insert(graph, item, *source);
-                }
+        let mut coverage = Coverage::default();
+        let mut observations = fields::Observations::default();
+        for (source, item) in items {
+            if !request.sources.contains(source) || item.blocked.contains(&destination) {
+                continue;
+            }
+            if progress {
+                coverage.observe(item, *source, destination, false)?;
+            }
+            if has_fields(request, *source, destination, item) {
+                observations.insert(graph, item, *source, destination);
             }
         }
-        let missing = reachable
-            .iter()
-            .copied()
-            .chain(additions.references())
+        graph.propagate(&mut coverage, false, true)?;
+        // A tracked parent alone says nothing about a particular position under it.
+        let mut tracked = BTreeSet::new();
+        let mut counters = BTreeSet::new();
+        for (id, item) in items {
+            if *id == destination && item.state.as_ref().is_none_or(|s| s.tracked) {
+                tracked.extend(
+                    item_units(item)
+                        .into_iter()
+                        .map(|unit| (unit.domain, unit.lower)),
+                );
+                counters.extend(item.counters().filter_map(|counter| counter.domain()));
+            }
+        }
+        let missing = coverage
+            .missing(&tracked, &counters)
+            .chain(observations.missing(&tracked))
             .filter(|reference| {
-                !tracked.contains(reference)
-                    && reference
-                        .split_once("://")
-                        .is_some_and(|(ns, _)| profile.acquires(ns))
+                reference
+                    .split_once("://")
+                    .is_some_and(|(ns, _)| profile.acquires(ns))
             })
             .collect::<BTreeSet<_>>();
         if !missing.is_empty() {
@@ -94,6 +135,15 @@ pub(super) fn required(
         }
     }
     Ok(required)
+}
+
+// A lookup can return exact positions under the requested reference. An alternate
+// identifier alone cannot establish that a result belongs to that reference.
+pub(super) fn lookup_roots(item: &Item) -> impl Iterator<Item = String> {
+    item.addresses
+        .iter()
+        .filter_map(address_unit)
+        .map(|unit| unit.domain.root().to_string())
 }
 
 impl PreviewService {
@@ -130,9 +180,32 @@ impl PreviewService {
         if request.destinations.is_empty() {
             return Err(crate::storage::catalog::Error::Unavailable.into());
         }
-        if request.rules.create_entries {
-            let input = self.capture(user_id, request, None).await?;
-            for (destination, refs) in input.required(request)? {
+        Ok(acquired)
+    }
+
+    pub(super) async fn acquire_items(
+        &self,
+        user_id: Uuid,
+        request: &PreviewRequest,
+        previous: Option<&ContentEvidence>,
+        acquired: &mut Acquisition,
+    ) -> Result<Inputs, ApplicationError> {
+        // Re-evaluate exact matches after each round. One lookup can satisfy many positions.
+        loop {
+            let input = self
+                .capture(user_id, request, previous, Some(acquired))
+                .await?;
+            let mut pending = input.required(request)?;
+            for (destination, refs) in &mut pending {
+                if let Some(attempted) = acquired.lookups.get(destination) {
+                    refs.retain(|reference| !attempted.contains_key(reference));
+                }
+            }
+            pending.retain(|_, refs| !refs.is_empty());
+            if pending.is_empty() {
+                return Ok(input);
+            }
+            for (destination, refs) in pending {
                 acquired
                     .lookup(
                         &self.catalog,
@@ -144,11 +217,16 @@ impl PreviewService {
                     .await?;
             }
         }
-        Ok(acquired)
     }
 }
 
 impl Acquisition {
+    pub fn includes(&self, destination: Uuid, item: &Item) -> bool {
+        let key = (destination, item.key.clone());
+        !self.disputed.contains(&key)
+            && (item.state.as_ref().is_none_or(|s| s.tracked) || self.refreshed.contains_key(&key))
+    }
+
     async fn lookup(
         &mut self,
         catalog: &CatalogService,
@@ -158,11 +236,23 @@ impl Acquisition {
         refs: Vec<String>,
     ) -> Result<(), ApplicationError> {
         let target = catalog.target(user_id, destination).await?;
+        let attempted = self.lookups.entry(destination).or_default();
         let mut refreshed = BTreeMap::new();
-        let mut disputed = BTreeSet::new();
         for batch in refs.chunks(4) {
+            // Only a complete response or explicit lack of support permits fallback.
+            for reference in batch {
+                attempted.insert(reference.clone(), LookupStatus::Failed);
+            }
             let results = match catalog.gateway.lookup(&target, batch.to_vec()).await {
                 Ok(results) => results,
+                Err(GatewayError::Call(ClientError::Provider(failure)))
+                    if failure.kind == FailureKind::Unsupported =>
+                {
+                    for reference in batch {
+                        attempted.insert(reference.clone(), LookupStatus::Complete);
+                    }
+                    continue;
+                }
                 Err(error) => {
                     self.findings.note(
                         FindingKind::LookupFailed,
@@ -173,41 +263,53 @@ impl Acquisition {
                 }
             };
             for result in results {
-                match result.outcome {
-                    Ok(observations) => {
-                        for mut item in observations {
-                            profile.apply_to(&mut item);
-                            if !batch.contains(&result.reference)
-                                || !item.references().any(|r| r == result.reference)
-                                || refreshed.get(&item.key).is_some_and(|old| old != &item)
-                            {
-                                disputed.insert(item.key.clone());
-                            }
-                            refreshed.insert(item.key.clone(), item);
-                        }
+                let reference = result.reference;
+                let observations = match result.outcome {
+                    Ok(items) => items,
+                    Err(failure) if failure.kind == FailureKind::Unsupported => Vec::new(),
+                    Err(failure) => {
+                        self.findings.note(
+                            FindingKind::LookupFailed,
+                            Some(destination),
+                            format!("{}: {} ({:?})", reference, failure.code, failure.retry),
+                        );
+                        continue;
                     }
-                    Err(failure) => self.findings.note(
-                        FindingKind::LookupFailed,
-                        Some(destination),
-                        format!(
-                            "{}: {} ({:?})",
-                            result.reference, failure.code, failure.retry
-                        ),
-                    ),
+                };
+                if !batch.contains(&reference) {
+                    return Err(ApplicationError::internal("Unexpected lookup reference"));
+                }
+                attempted.insert(reference.clone(), LookupStatus::Complete);
+                for mut item in observations {
+                    profile.apply_to(&mut item);
+                    let key = (destination, item.key.clone());
+                    let prior = refreshed.get(&key).or_else(|| self.refreshed.get(&key));
+                    if !lookup_roots(&item).any(|r| r == reference)
+                        || prior.is_some_and(|old| old != &item)
+                        || self.disputed.contains(&key)
+                    {
+                        attempted.insert(reference.clone(), LookupStatus::Failed);
+                        for root in prior.into_iter().flat_map(lookup_roots) {
+                            attempted.insert(root, LookupStatus::Failed);
+                        }
+                        if self.disputed.insert(key) {
+                            self.findings.note(
+                                FindingKind::LookupFailed,
+                                Some(destination),
+                                format!("Conflicting or unrelated snapshots of {}.", item.key),
+                            );
+                        }
+                    } else if prior.is_none() {
+                        refreshed.insert(key, item);
+                    }
                 }
             }
         }
-        for key in disputed {
-            refreshed.remove(&key);
-            self.findings.note(
-                FindingKind::LookupFailed,
-                Some(destination),
-                format!("Conflicting or unrelated snapshots of {key}."),
-            );
-        }
         for (key, item) in refreshed {
-            catalog.store.record(&target, &item).await?;
-            self.refreshed.insert((destination, key));
+            if !self.disputed.contains(&key) {
+                catalog.store.record(&target, &item).await?;
+                self.refreshed.insert(key, item);
+            }
         }
         Ok(())
     }

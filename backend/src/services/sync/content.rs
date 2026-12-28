@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use super::{
     FindingKind, Findings, PreviewRequest,
+    acquire::{self, LookupStatus, Lookups},
     coverage::{Graph, UnitKey, address_unit, item_units},
 };
 use crate::{
@@ -21,6 +22,8 @@ use crate::{
 };
 
 pub(super) struct Matching<'a> {
+    pub lookups: Option<&'a Lookups>,
+    request: &'a PreviewRequest,
     counterparts: BTreeMap<Uuid, BTreeSet<Uuid>>,
     profiles: &'a BTreeMap<Uuid, Profile>,
     precedences: &'a BTreeMap<Uuid, IdentifierPrecedence>,
@@ -40,7 +43,7 @@ struct Reach {
 
 impl<'a> Matching<'a> {
     pub(super) fn new(
-        request: &PreviewRequest,
+        request: &'a PreviewRequest,
         profiles: &'a BTreeMap<Uuid, Profile>,
         precedences: &'a BTreeMap<Uuid, IdentifierPrecedence>,
     ) -> Self {
@@ -60,10 +63,43 @@ impl<'a> Matching<'a> {
             counterparts.entry(destination).or_default().insert(source);
         }
         Self {
+            lookups: None,
+            request,
             counterparts,
             profiles,
             precedences,
         }
+    }
+
+    fn lookup(
+        &self,
+        source: Uuid,
+        item: &Item,
+        destination: Uuid,
+        keys: &BTreeSet<UnitKey>,
+    ) -> LookupStatus {
+        let Some(lookups) = self.lookups else {
+            return LookupStatus::Complete;
+        };
+        if !self.request.destinations.contains(&destination) {
+            return LookupStatus::Complete;
+        }
+        let mut status = LookupStatus::Complete;
+        for (domain, _) in keys {
+            let root = domain.root().as_str();
+            match lookups.get(&destination).and_then(|done| done.get(root)) {
+                Some(LookupStatus::Failed) => return LookupStatus::Failed,
+                None if root
+                    .split_once("://")
+                    .is_some_and(|(ns, _)| self.acquires(&destination, ns))
+                    && acquire::eligible(self.request, source, destination, item) =>
+                {
+                    status = LookupStatus::Pending
+                }
+                _ => {}
+            }
+        }
+        status
     }
 
     fn acquires(&self, library: &Uuid, namespace: &str) -> bool {
@@ -190,6 +226,7 @@ pub(super) fn apply(
         items,
         matching,
         &context.unavailable,
+        &context.denials,
         &mut findings,
     );
     for (source, item) in &mut *items {
@@ -264,6 +301,7 @@ fn anchor(
     items: &mut [(Uuid, Item)],
     matching: &Matching<'_>,
     unavailable: &BTreeSet<String>,
+    denials: &[Meaning],
     findings: &mut Findings,
 ) {
     let mut index = BTreeMap::<UnitKey, Vec<(Uuid, usize)>>::new();
@@ -305,10 +343,9 @@ fn anchor(
                         .any(|namespace| matching.acquires(counterpart, namespace))
             })
     };
-    let reached = |counterparts: &BTreeSet<Uuid>, units: Vec<Interval>| {
+    let reached = |counterparts: &BTreeSet<Uuid>, units: &BTreeSet<UnitKey>| {
         let mut entries = BTreeMap::<Uuid, BTreeSet<usize>>::new();
-        for &(other, position) in graph
-            .equivalent_units(units)
+        for &(other, position) in units
             .iter()
             .flat_map(|key| index.get(key).into_iter().flatten())
         {
@@ -323,28 +360,34 @@ fn anchor(
         let Some(counterparts) = matching.counterparts.get(library) else {
             continue;
         };
-        let mut own = reached(
-            counterparts,
-            item.addresses.iter().filter_map(address_unit).collect(),
-        );
-        let mut decided = counterparts
-            .iter()
-            .filter(|counterpart| {
-                item.addresses
-                    .iter()
-                    .filter_map(ContentAddress::root)
-                    .any(|root| connects(counterpart, &root))
-            })
-            .map(|counterpart| {
-                let entries = own.remove(counterpart).unwrap_or_default();
-                (*counterpart, (None, entries))
-            })
-            .collect::<BTreeMap<_, (Option<&ContentAddress>, _)>>();
+        let mut identifiers: Vec<_> = item.addresses.iter().filter_map(address_unit).collect();
+        let native = graph.equivalent_units(identifiers.clone());
+        let mut own = reached(counterparts, &native);
+        let mut decided = BTreeMap::new();
+        let mut blocked = BTreeSet::new();
+        for counterpart in counterparts {
+            let entries = own.remove(counterpart).unwrap_or_default();
+            let lookup = matching.lookup(*library, item, *counterpart, &native);
+            if lookup == LookupStatus::Failed {
+                blocked.insert(*counterpart);
+            } else if matching.request.destinations.contains(counterpart) && entries.len() > 1 {
+                blocked.insert(*counterpart);
+                findings.item(
+                    FindingKind::IdentifierConflict,
+                    *library,
+                    item,
+                    Some("Several destination entries match this item's identifiers.".into()),
+                );
+            } else if !entries.is_empty() || lookup == LookupStatus::Pending {
+                decided.insert(*counterpart, (None, entries));
+            }
+        }
         let ranked = matching.precedences.get(library).map_or_else(
             || item.alternates.iter().collect(),
             |precedence| precedence.rank(&item.alternates),
         );
         let mut anchors = BTreeMap::new();
+        let mut provisional = BTreeMap::new();
         let mut trusted = BTreeSet::new();
         for (candidate, unit) in ranked
             .into_iter()
@@ -352,11 +395,21 @@ fn anchor(
             .take_while(|(_, unit)| !unavailable.contains(unit.domain.root().as_str()))
         {
             let root = unit.domain.root().to_string();
-            let mut entries = reached(counterparts, vec![unit]);
+            // A missing higher-priority identifier can still rule out an alternate.
+            let denied = !denials.is_empty()
+                && identifiers
+                    .iter()
+                    .any(|other| rejected_alias(other, &unit, denials));
+            if !denials.is_empty() {
+                identifiers.push(unit.clone());
+            }
+            let keys = graph.equivalent_units(vec![unit]);
+            let mut entries = reached(counterparts, &keys);
             if let Some((_, (decider, _))) = decided.iter().find(|(counterpart, (_, matched))| {
-                entries
-                    .get(counterpart)
-                    .is_some_and(|lower| !lower.is_subset(matched))
+                !matched.is_empty()
+                    && entries
+                        .get(counterpart)
+                        .is_some_and(|lower| !lower.is_subset(matched))
             }) {
                 findings.item(
                     FindingKind::IdentifierConflict,
@@ -370,21 +423,75 @@ fn anchor(
                 );
                 continue;
             }
+            let mut accepted = false;
             for counterpart in counterparts {
-                if !decided.contains_key(counterpart) && connects(counterpart, &root) {
-                    let matched = entries.remove(counterpart).unwrap_or_default();
-                    decided.insert(*counterpart, (Some(candidate), matched));
-                    anchors.insert(*counterpart, candidate.clone());
+                if blocked.contains(counterpart) || !connects(counterpart, &root) {
+                    continue;
                 }
+                let matched = entries.remove(counterpart).unwrap_or_default();
+                if decided.contains_key(counterpart) {
+                    accepted |= !denied && !matched.is_empty();
+                    continue;
+                }
+                if denied {
+                    blocked.insert(*counterpart);
+                    findings.item(
+                        FindingKind::MappingDiagnostic,
+                        *library,
+                        item,
+                        Some(format!(
+                            "An active mapping rules out {} for this item.",
+                            candidate.location()
+                        )),
+                    );
+                    continue;
+                }
+                let lookup = matching.lookup(*library, item, *counterpart, &keys);
+                if lookup == LookupStatus::Failed {
+                    blocked.insert(*counterpart);
+                    continue;
+                }
+                if matching.request.destinations.contains(counterpart) && matched.len() > 1 {
+                    findings.item(
+                        FindingKind::IdentifierConflict,
+                        *library,
+                        item,
+                        Some(format!(
+                            "Several destination entries match {}.",
+                            candidate.location()
+                        )),
+                    );
+                    blocked.insert(*counterpart);
+                    continue;
+                }
+                if matched.is_empty() && lookup != LookupStatus::Pending {
+                    // An explicit range or counter mapping may connect without an exact catalog item.
+                    provisional.entry(*counterpart).or_insert(candidate);
+                    continue;
+                }
+                decided.insert(*counterpart, (Some(candidate), matched));
+                anchors.insert(*counterpart, candidate.clone());
+                accepted = true;
             }
-            trusted.insert(root);
+            if accepted {
+                trusted.insert(root);
+            }
         }
-        anchored.push((position, anchors, trusted));
+        for (counterpart, candidate) in provisional {
+            if !blocked.contains(&counterpart) && !decided.contains_key(&counterpart) {
+                if let Some(root) = candidate.root() {
+                    trusted.insert(root.into_owned());
+                }
+                anchors.insert(counterpart, candidate.clone());
+            }
+        }
+        anchored.push((position, anchors, trusted, blocked));
     }
-    for (position, anchors, trusted) in anchored {
+    for (position, anchors, trusted, blocked) in anchored {
         let item = &mut items[position].1;
         item.anchors = anchors;
         item.trusted = trusted;
+        item.blocked = blocked;
     }
 }
 

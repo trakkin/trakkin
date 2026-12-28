@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use super::{
     Contributor, FindingKind, Preview, PreviewRequest, ProposedWrite,
-    coverage::{Graph, UnitKey, item_units, whole},
+    coverage::{Graph, UnitKey, item_units, source_units, whole},
 };
 use crate::models::{
     catalog::{CatalogEvent, EventKind, Item, Moment, Profile},
@@ -94,35 +94,34 @@ pub(super) fn plan(
             continue;
         };
         let time = *time;
-        let units = definitions.get(&(source, native)).map_or_else(
-            || {
-                event
-                    .references
-                    .iter()
-                    .filter(|reference| profiles[&source].declares(reference))
-                    .filter_map(|reference| whole(reference))
-                    .collect()
-            },
-            |item| item_units(item),
-        );
-        let key = units
-            .iter()
-            .map(|unit| (unit.domain.clone(), unit.lower.clone()))
-            .collect::<BTreeSet<_>>();
-        let matched = translated.entry(key).or_insert_with(|| {
-            let mut by_destination = BTreeMap::<Uuid, BTreeMap<&str, &Item>>::new();
-            for unit in graph.equivalent_units(units) {
-                for &(destination, item) in targets.get(&unit).into_iter().flatten() {
-                    by_destination
-                        .entry(destination)
-                        .or_default()
-                        .insert(item.key.as_str(), item);
-                }
-            }
-            by_destination
-        });
         for &destination in &request.destinations {
-            let Some(items) = matched.get(&destination) else {
+            let units = definitions.get(&(source, native)).map_or_else(
+                || {
+                    event
+                        .references
+                        .iter()
+                        .filter(|reference| profiles[&source].declares(reference))
+                        .filter_map(|reference| whole(reference))
+                        .collect()
+                },
+                |item| source_units(item, destination),
+            );
+            let key = units
+                .iter()
+                .map(|unit| (unit.domain.clone(), unit.lower.clone()))
+                .collect::<BTreeSet<_>>();
+            let items = translated.entry((destination, key)).or_insert_with(|| {
+                let mut matches = BTreeMap::new();
+                for unit in graph.equivalent_units(units) {
+                    for &(library, item) in targets.get(&unit).into_iter().flatten() {
+                        if library == destination {
+                            matches.insert(item.key.as_str(), item);
+                        }
+                    }
+                }
+                matches
+            });
+            if items.is_empty() {
                 preview.findings.note(
                     FindingKind::NoDestinationMatch,
                     Some(destination),
