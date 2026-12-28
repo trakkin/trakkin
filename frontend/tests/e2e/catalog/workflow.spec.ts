@@ -283,3 +283,31 @@ test("browses sparse hierarchy, inspects an item, and refreshes through scans", 
   await expect.poll(() => [scans, episodePages]).toEqual([1, 2]);
   await expect(page.getByText("Scanned", { exact: true })).toBeVisible();
 });
+
+test("the catalog follows a scan started elsewhere and its scheduled retry", async ({ page }) => {
+  await page.clock.install();
+  let complete = false;
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/connections") return json(route, [{ ...connection, sources: [source] }]);
+    if (path.endsWith("/scans/latest"))
+      return json(
+        route,
+        complete
+          ? { ...refreshScan(), id: "retry" }
+          : { ...refreshScan("failed"), error: "Server offline", retryAt: Date.now() + 10_000 },
+      );
+    if (path === `/api/v1/sources/${sourceId}/items`)
+      return json(route, catalogPage(complete ? [catalogEntry("New arrival", "new")] : []));
+    return fallback(route);
+  });
+  await page.goto(`/catalog?connection=${connectionId}&source=${sourceId}`);
+  await page.getByRole("button", { name: "Scan details" }).click();
+  await expect(page.getByText("Server offline")).toBeVisible();
+  await expect(page.getByText(/Trakkin will scan again/)).toBeVisible();
+  await page.keyboard.press("Escape");
+  complete = true;
+  await page.clock.fastForward(16_000);
+  await expect(page.getByRole("button", { name: "Inspect New arrival" })).toBeVisible();
+  await expect(page.getByText("Scanned", { exact: true })).toBeVisible();
+});

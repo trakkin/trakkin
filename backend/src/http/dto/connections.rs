@@ -101,6 +101,9 @@ pub struct SelectConnectionSourcesRequest {
     #[serde(default)]
     #[doc = "Set only after the user accepts the effect on synchronization policies."]
     pub confirm_synchronization_impact: bool,
+    #[serde(default)]
+    #[doc = "Queue scans of all selected, available libraries as part of the save."]
+    pub scan: bool,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

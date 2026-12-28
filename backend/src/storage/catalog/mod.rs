@@ -52,6 +52,9 @@ pub struct Scan {
     pub item_count: i32,
     pub error: Option<String>,
     #[sqlx(default)]
+    #[doc = "Next automatic retry for this library, in Unix milliseconds."]
+    pub retry_at: Option<i64>,
+    #[sqlx(default)]
     #[doc = "Completion time of the last successful full scan, in Unix milliseconds."]
     pub last_complete_at: Option<i64>,
     #[sqlx(default)]
@@ -221,6 +224,13 @@ SELECT
         FROM catalog_scans WHERE source_id = $1 AND status = 'complete'
     ) AS last_complete_at,
     scan.confirmations_pending, scan.history_error,
+    CASE
+        WHEN
+            scan.finished_at IS NOT NULL
+            AND c.status = 'ready'
+            AND s.availability = 'available'
+            THEN (extract(EPOCH FROM scan.retry_at) * 1000)::bigint
+    END AS retry_at,
     (extract(EPOCH FROM checkpoint.completed_through) * 1000)::bigint
         AS history_through,
     checkpoint.cursor IS NOT NULL AS history_pending
@@ -267,26 +277,52 @@ ORDER BY s.id
     pub async fn schedule_scans(&self) -> Result<bool, Error> {
         let queued = sqlx::query(
             r#"
-INSERT INTO catalog_scans (
-    id,
-    source_id, status
-)
-SELECT gen_random_uuid() AS scan_id, s.id, 'queued' AS status
+INSERT INTO catalog_scans (id, source_id, status, retries)
+SELECT
+    gen_random_uuid() AS scan_id, s.id, 'queued' AS status,
+    CASE
+        WHEN last_scan.status = 'failed' THEN last_scan.retries + 1 ELSE 0
+    END AS retries
 FROM sources s
 JOIN connections c ON c.id = s.connection_id
+JOIN catalog_source_updates u ON u.source_id = s.id
+LEFT JOIN connection_discoveries d ON d.connection_id = c.id
+LEFT JOIN LATERAL (
+    SELECT status, finished_at, retry_at, retries
+    FROM catalog_scans
+    WHERE source_id = s.id
+    ORDER BY revision DESC LIMIT 1
+) last_scan ON TRUE
 WHERE
-    s.included
-    AND s.availability = 'available'
+    s.included AND s.removed_at IS NULL AND s.availability = 'available'
     AND c.status = 'ready'
-    AND NOT EXISTS
-    (
-        SELECT 1
-        FROM catalog_scans scan
-        WHERE
-            scan.source_id = s.id
-            AND scan.requested_at > current_timestamp - interval '1 day'
+    AND (d.terminal OR d.id IS NULL)
+    AND (
+        last_scan.status IS NULL
+        OR last_scan.finished_at IS NOT NULL AND coalesce(
+            last_scan.retry_at,
+            last_scan.finished_at + CASE
+                WHEN
+                    d.status = 'succeeded'
+                    AND d.retries > 0
+                    AND d.finished_at > last_scan.finished_at
+                    THEN interval '0 seconds'
+                WHEN
+                    last_scan.status = 'complete'
+                    AND u.profile ->> 'watch' = 'false'
+                    AND EXISTS (
+                        SELECT 1 FROM sync_policy_sources m
+                        JOIN sync_policies p ON p.id = m.policy_id
+                        WHERE
+                            m.source_id = s.id
+                            AND m.role = 'source'
+                            AND p.enabled
+                    ) THEN interval '1 hour'
+                ELSE interval '1 day'
+            END
+        ) <= current_timestamp
     )
-ORDER BY s.id
+ORDER BY last_scan.finished_at NULLS FIRST, s.id
 LIMIT 32 ON CONFLICT DO NOTHING
 "#,
         )
@@ -346,7 +382,16 @@ ORDER BY s.id
         sqlx::query(
             r#"
 INSERT INTO catalog_scans (id, source_id, status)
-VALUES (gen_random_uuid(), $1, 'queued') ON CONFLICT DO NOTHING
+SELECT gen_random_uuid() AS scan_id, $1 AS source_id, 'queued' AS status
+WHERE
+    NOT coalesce((
+        SELECT status = 'failed' AND retry_at > current_timestamp
+        FROM catalog_scans WHERE source_id = $1 ORDER BY revision DESC LIMIT 1
+    ), FALSE)
+ON CONFLICT (source_id) WHERE status IN ('queued', 'running')
+DO UPDATE
+    SET retry_at = current_timestamp
+    WHERE catalog_scans.status = 'running' AND catalog_scans.retry_at IS NULL
 "#,
         )
         .bind(target.id)
@@ -367,7 +412,12 @@ WITH NEXT AS (
     SELECT SCAN.ID
     FROM CATALOG_SCANS SCAN
     JOIN SOURCES S ON S.ID = SCAN.SOURCE_ID
-    WHERE SCAN.STATUS = 'queued' AND ($1::uuid IS NULL OR SCAN.ID = $1)
+    WHERE
+        SCAN.STATUS = 'queued' AND ($1::uuid IS NULL OR SCAN.ID = $1)
+        AND NOT EXISTS (
+            SELECT 1 FROM CONNECTION_DISCOVERIES D
+            WHERE D.CONNECTION_ID = S.CONNECTION_ID AND NOT D.TERMINAL
+        )
     ORDER BY SCAN.REVISION
     FOR NO KEY UPDATE OF S, SCAN SKIP LOCKED
     LIMIT 1
@@ -393,6 +443,7 @@ UPDATE catalog_scans
 SET
     status = 'failed',
     error = 'scan interrupted',
+    retry_at = CURRENT_TIMESTAMP,
     finished_at = CURRENT_TIMESTAMP
 WHERE status = 'running'
 "#,
@@ -420,12 +471,22 @@ WHERE id = $1 AND status = 'running'
         Ok(())
     }
 
-    pub(crate) async fn history_failure(&self, scan: Uuid, reason: &str) -> Result<(), Error> {
-        sqlx::query("UPDATE catalog_scans SET history_error = $2 WHERE id = $1")
-            .bind(scan)
-            .bind(reason)
-            .execute(&self.0)
-            .await?;
+    pub(crate) async fn history_retry(
+        &self,
+        scan: Uuid,
+        reason: Option<&str>,
+        delay: i64,
+    ) -> Result<(), Error> {
+        sqlx::query(
+            "UPDATE catalog_scans
+SET history_error = $2, retry_at = background_retry_at(retries, $3)
+WHERE id = $1",
+        )
+        .bind(scan)
+        .bind(reason)
+        .bind(delay)
+        .execute(&self.0)
+        .await?;
         Ok(())
     }
 
@@ -522,11 +583,18 @@ UPDATE catalog_scans
 SET
     confirmations_pending
     = CASE WHEN $3 = 'complete' THEN FALSE ELSE confirmations_pending END,
-    item_count = item_count + $2, status = COALESCE(
+    retry_at
+    = CASE
+        WHEN
+            $3 = 'partial'
+            THEN coalesce(retry_at, current_timestamp + interval '1 hour')
+        ELSE retry_at
+    END,
+    item_count = item_count + $2, status = coalesce(
         $3,
         status), finished_at = CASE
         WHEN $3 IS NULL THEN NULL
-        ELSE CURRENT_TIMESTAMP
+        ELSE current_timestamp
     END
 WHERE
     id = $1
@@ -654,12 +722,17 @@ WHERE
         Ok(())
     }
 
-    pub async fn fail(&self, scan: Uuid, message: &str) -> Result<(), Error> {
+    pub async fn fail(&self, scan: Uuid, error: &ApplicationError) -> Result<(), Error> {
         sqlx::query(
             r#"
 WITH failed AS (
     UPDATE catalog_scans
-    SET status = 'failed', error = $2, finished_at = CURRENT_TIMESTAMP
+    SET
+        status = 'failed', error = $2, finished_at = CURRENT_TIMESTAMP,
+        retry_at = CASE
+            WHEN $4 THEN CURRENT_TIMESTAMP
+            ELSE BACKGROUND_RETRY_AT(retries, $3)
+        END
     WHERE
         id = $1
         AND status = 'running'
@@ -684,7 +757,9 @@ JOIN connections c ON c.id = s.connection_id
 "#,
         )
         .bind(scan)
-        .bind(message)
+        .bind(&error.message)
+        .bind(error.background_retry_seconds())
+        .bind(error.code == ApplicationErrorCode::SourceNotFound)
         .execute(&self.0)
         .await?;
         Ok(())

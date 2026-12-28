@@ -552,13 +552,14 @@ test("saving preserves newer drafts, protects stored secrets, and restores scann
       rediscovered = true;
       return json(route, discovery("succeeded", true));
     }
-    if (url.pathname === `/api/v1/connections/${connectionId}/sources`)
+    if (url.pathname === `/api/v1/connections/${connectionId}/sources`) {
+      if (method === "PUT" && route.request().postDataJSON().scan) {
+        if (!ready) return apiError(route, 409, "task_resource_unavailable", "Connection is not ready");
+        scans += 1;
+      }
       return json(route, rediscovered ? [source] : []);
-    if (url.pathname === `/api/v1/sources/${sourceId}/scans` && method === "POST") {
-      if (!ready) return apiError(route, 409, "task_resource_unavailable", "Connection is not ready");
-      scans += 1;
-      return json(route, refreshScan());
     }
+    if (url.pathname === `/api/v1/sources/${sourceId}/scans/latest`) return json(route, refreshScan());
     return fallback(route);
   });
 

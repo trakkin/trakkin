@@ -145,6 +145,21 @@ WHERE
     )
     AND (NOT p.pending_review OR p.pending_at <= $1)
     AND NOT EXISTS (
+        SELECT 1 FROM sync_policy_sources m
+        JOIN sources s ON s.id = m.source_id
+        LEFT JOIN connection_discoveries d ON d.connection_id = s.connection_id
+        WHERE m.policy_id = p.id AND (
+            NOT d.terminal OR (
+                m.role = 'source' AND EXISTS (
+                    SELECT 1 FROM catalog_scans scan
+                    WHERE
+                        scan.source_id = m.source_id
+                        AND scan.status IN ('queued', 'running')
+                )
+            )
+        )
+    )
+    AND NOT EXISTS (
         SELECT 1
         FROM sync_policy_sources l
         JOIN sync_catalogs s ON s.id = l.source_id

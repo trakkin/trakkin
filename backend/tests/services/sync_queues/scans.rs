@@ -198,3 +198,127 @@ async fn a_finished_scan_retires_only_confirmed_absences() {
         [vec!["20", "30", "40"]]
     );
 }
+
+#[tokio::test]
+async fn retry_delays_survive_restart_and_success_restores_the_regular_schedule() {
+    let harness = Harness::scanned().await;
+    let pool = harness.database.pool();
+    let catalog = &harness.service.catalog;
+    let store = &catalog.store;
+    for (delay, expected) in [(5400, 5400_i64), (0, 120)] {
+        if delay > 0 {
+            store.queue(OWNER_ID, SOURCE).await.unwrap();
+        }
+        *harness.gateway.rate_limit.lock().unwrap() = Some(Duration::from_secs(delay));
+        assert!(catalog.scan_next().await.unwrap());
+        store.recover().await.unwrap();
+        assert!(!store.schedule_scans().await.unwrap());
+        let scan = store.latest(OWNER_ID, SOURCE).await.unwrap().unwrap();
+        assert!(scan.retry_at.is_some());
+        let wait: i64 = sqlx::query_scalar(
+            "SELECT extract(EPOCH FROM retry_at - finished_at)::bigint
+FROM catalog_scans WHERE id = $1",
+        )
+        .bind(scan.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(wait, expected);
+        sqlx::query("UPDATE catalog_scans SET retry_at = current_timestamp WHERE id = $1")
+            .bind(scan.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(store.schedule_scans().await.unwrap());
+        assert!(!store.schedule_scans().await.unwrap());
+    }
+    assert!(catalog.scan_next().await.unwrap());
+    let latest = store.latest(OWNER_ID, SOURCE).await.unwrap().unwrap();
+    assert_eq!(latest.status, ScanStatus::Complete);
+    assert!(latest.retry_at.is_none());
+    assert!(!store.schedule_scans().await.unwrap());
+}
+
+#[tokio::test]
+async fn interrupted_scans_restart_with_fresh_sightings_after_discovery() {
+    let harness = Harness::scanned().await;
+    let catalog = &harness.service.catalog;
+    let store = &catalog.store;
+    store.queue(OWNER_ID, SOURCE).await.unwrap();
+    let first = store.claim().await.unwrap().unwrap();
+    let target = store.target(SOURCE).await.unwrap();
+    store
+        .put_page(&target, first.id, &[item("10", 5)], &[], None)
+        .await
+        .unwrap();
+    store.recover().await.unwrap();
+    let discovery =
+        trakkin::storage::discovery::ConnectionDiscoveryStore::new(harness.database.pool());
+    let job = discovery
+        .enqueue(OWNER_ID, target.connection, Uuid::new_v4(), None)
+        .await
+        .unwrap();
+    assert!(!store.schedule_scans().await.unwrap());
+    discovery.finish(job.id, None).await.unwrap();
+    assert!(store.schedule_scans().await.unwrap());
+    assert!(catalog.scan_next().await.unwrap());
+    let latest = store.latest(OWNER_ID, SOURCE).await.unwrap().unwrap();
+    assert_ne!(latest.id, first.id);
+    assert_eq!(latest.status, ScanStatus::Complete);
+    assert_eq!(latest.item_count, 4);
+}
+
+#[tokio::test]
+async fn unconfirmed_notifications_during_a_scan_request_one_follow_up() {
+    let harness = Harness::scanned().await;
+    let catalog = &harness.service.catalog;
+    let store = &catalog.store;
+    let target = store.target(DESTINATION).await.unwrap();
+    let key = store
+        .callback_key(OWNER_ID, target.connection)
+        .await
+        .unwrap()
+        .unwrap();
+    *harness.gateway.scan_gap.lock().unwrap() = true;
+    let notify = async || {
+        catalog
+            .callback(
+                key,
+                trakkin::adapters::provider::library::Callback {
+                    media_type: vec![],
+                    body: vec![],
+                },
+            )
+            .await
+            .unwrap()
+    };
+    assert_eq!(notify().await, 204);
+    let first = store.claim().await.unwrap().unwrap();
+    assert_eq!(notify().await, 204);
+    assert_eq!(notify().await, 204);
+    assert!(!store.schedule_scans().await.unwrap());
+    store
+        .put_page(&target, first.id, &[], &[], Some(ScanStatus::Complete))
+        .await
+        .unwrap();
+    assert!(store.schedule_scans().await.unwrap());
+    *harness.gateway.scan_gap.lock().unwrap() = false;
+    assert!(catalog.scan_next().await.unwrap());
+    assert!(!store.schedule_scans().await.unwrap());
+    assert!(!catalog.scan_next().await.unwrap());
+}
+
+#[tokio::test]
+async fn enabled_policy_inputs_without_watches_refresh_between_daily_scans() {
+    let harness = Harness::scanned().await;
+    let store = &harness.service.catalog.store;
+    sqlx::query("UPDATE catalog_scans SET finished_at = current_timestamp - interval '2 hours'")
+        .execute(&harness.database.pool())
+        .await
+        .unwrap();
+    assert!(!store.schedule_scans().await.unwrap());
+    harness.save(policy(true)).await;
+    assert!(store.schedule_scans().await.unwrap());
+    assert_eq!(store.claim().await.unwrap().unwrap().source_id, SOURCE);
+    assert!(store.claim().await.unwrap().is_none());
+}

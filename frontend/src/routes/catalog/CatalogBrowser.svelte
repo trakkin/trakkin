@@ -149,14 +149,16 @@ $effect(() => {
     if (changed) {
       const refresh = activeBrowse?.library?.id === next.library?.id && activeBrowse?.filters === next.filters;
       activeBrowse = next;
-      anchor = 0;
-      inspected = undefined;
-      if (!refresh) currentPage = undefined;
+      if (!refresh) {
+        anchor = 0;
+        inspected = undefined;
+        currentPage = undefined;
+      }
       errorMessage = "";
     }
     if (!limit || next.library?.availability !== "available") return;
     if (changed || !currentPage) {
-      void loadPage(0);
+      void loadPage(Math.floor(anchor / limit) * limit);
       return pageRequest.cancel;
     }
     const start = Math.floor(anchor / limit) * limit;

@@ -44,14 +44,14 @@ impl CatalogService {
             return Ok(false);
         };
         if let Err(error) = self.scan(&scan).await {
-            self.store.fail(scan.id, &error.message).await?;
+            self.store.fail(scan.id, &error).await?;
         }
         Ok(true)
     }
 
     pub(crate) async fn scan(&self, scan: &Scan) -> Result<(), ApplicationError> {
         let target = self.store.target(scan.source_id).await?;
-        let profile = self.profile(&target).await.ok();
+        let profile = self.profile(&target).await?;
         let mut seen = BTreeSet::new();
         let mut cursor = None;
         let mut keys = BTreeSet::new();
@@ -77,10 +77,8 @@ impl CatalogService {
                 ));
             }
             let mut items = page.items;
-            if let Some(profile) = &profile {
-                for item in &mut items {
-                    profile.apply_to(item);
-                }
+            for item in &mut items {
+                profile.apply_to(item);
             }
             self.store
                 .put_page(
@@ -93,9 +91,7 @@ impl CatalogService {
                 .await?;
             if let Some(status) = status {
                 if status == ScanStatus::Complete {
-                    let confirmed = self
-                        .confirm_unseen(&target, scan.id, profile.as_ref())
-                        .await?;
+                    let confirmed = self.confirm_unseen(&target, scan.id, &profile).await?;
                     self.store
                         .put_page(
                             &target,
@@ -110,7 +106,7 @@ impl CatalogService {
                         )
                         .await?;
                 }
-                if let Err(error) = self.collect_history(&target).await {
+                if let Err(error) = self.collect_history(&target, &profile, scan.id).await {
                     let reason = match error.message.as_str() {
                         "history cursor did not advance" => {
                             "History cursor did not advance. Last completed checkpoint retained."
@@ -119,7 +115,13 @@ impl CatalogService {
                             "History refresh failed. The next scan will resume from the last saved page."
                         }
                     };
-                    self.store.history_failure(scan.id, reason).await?;
+                    let delay = error
+                        .background_retry_seconds()
+                        .unwrap_or_default()
+                        .max(900);
+                    self.store
+                        .history_retry(scan.id, Some(reason), delay)
+                        .await?;
                     tracing::debug!(source = %target.id, reason, "catalog history could not be refreshed");
                 }
                 return Ok(());
@@ -137,6 +139,12 @@ impl CatalogService {
         target: &SourceTarget,
         cursor: Option<String>,
     ) -> Result<ItemPage, ApplicationError> {
+        // Release the worker on early throttling. Later pages may be expensive to replay.
+        let limit = if cursor.is_none() {
+            Duration::from_secs(5)
+        } else {
+            MAXIMUM_WAIT
+        };
         let mut waits = 0;
         loop {
             let error = match self
@@ -149,7 +157,7 @@ impl CatalogService {
             };
             let Some(delay) = error
                 .retry_after()
-                .filter(|delay| waits < MAXIMUM_WAITS && *delay <= MAXIMUM_WAIT)
+                .filter(|delay| waits < MAXIMUM_WAITS && *delay <= limit)
             else {
                 return Err(provider_error(error));
             };
@@ -163,7 +171,7 @@ impl CatalogService {
         &self,
         target: &SourceTarget,
         scan: Uuid,
-        profile: Option<&Profile>,
+        profile: &Profile,
     ) -> Result<bool, ApplicationError> {
         let mut after = None;
         let mut complete = true;
@@ -191,9 +199,7 @@ impl CatalogService {
             for key in keys {
                 match outcomes.remove(&key) {
                     Some(ItemResult::Found(mut item)) if item.key == key => {
-                        if let Some(profile) = profile {
-                            profile.apply_to(&mut item);
-                        }
+                        profile.apply_to(&mut item);
                         found.push(*item);
                     }
                     Some(ItemResult::Absent) => absent.push(key),
@@ -207,8 +213,12 @@ impl CatalogService {
         Ok(false)
     }
 
-    async fn collect_history(&self, target: &SourceTarget) -> Result<(), ApplicationError> {
-        let profile = self.profile(target).await?;
+    async fn collect_history(
+        &self,
+        target: &SourceTarget,
+        profile: &Profile,
+        scan: Uuid,
+    ) -> Result<(), ApplicationError> {
         if !profile.list_events {
             return Ok(());
         }
@@ -247,6 +257,7 @@ impl CatalogService {
                 return Ok(());
             }
         }
+        self.store.history_retry(scan, None, 300).await?;
         Ok(())
     }
 
@@ -298,31 +309,49 @@ impl CatalogService {
         if signal.namespace != target.namespace || signal.key != target.key {
             return Ok(());
         }
-        if signal.rescan {
-            self.store.queue_signal(target).await?;
-        }
-        if !signal.items.is_empty() {
-            let profile = self.profile(target).await?;
-            let items = self
-                .gateway
-                .get_items(target, signal.items)
-                .await
-                .map_err(provider_error)?;
-            for (key, result) in items {
-                match result {
-                    ItemResult::Found(mut item) => {
-                        profile.apply_to(&mut item);
-                        self.store.record(target, &item).await?
-                    }
-                    ItemResult::Absent => self.store.retire(target, &key).await?,
-                    ItemResult::Unavailable(_) => (),
-                }
-            }
-        }
         if !signal.events.is_empty() {
             self.store.record_events(target, &signal.events).await?;
         }
+        let complete = if signal.items.is_empty() {
+            true
+        } else {
+            match self.refresh_items(target, signal.items).await {
+                Ok(complete) => complete,
+                Err(error) => {
+                    tracing::debug!(source = %target.id, %error, "item refresh deferred to a scan");
+                    false
+                }
+            }
+        };
+        if signal.rescan || !complete {
+            self.store.queue_signal(target).await?;
+        }
         Ok(())
+    }
+
+    async fn refresh_items(
+        &self,
+        target: &SourceTarget,
+        keys: Vec<String>,
+    ) -> Result<bool, ApplicationError> {
+        let profile = self.profile(target).await?;
+        let mut items = self
+            .gateway
+            .get_items(target, keys.clone())
+            .await
+            .map_err(provider_error)?;
+        let mut complete = true;
+        for key in keys {
+            match items.remove(&key) {
+                Some(ItemResult::Found(mut item)) if item.key == key => {
+                    profile.apply_to(&mut item);
+                    self.store.record(target, &item).await?;
+                }
+                Some(ItemResult::Absent) => self.store.retire(target, &key).await?,
+                _ => complete = false,
+            }
+        }
+        Ok(complete)
     }
 
     pub async fn target(

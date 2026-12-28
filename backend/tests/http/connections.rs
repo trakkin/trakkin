@@ -1,6 +1,7 @@
 use trakkin::{
     adapters::{provider::AdapterProcess, sessions::ProcessSessionRegistry},
     models::{auth::OWNER_ID, value::ScalarValue},
+    services::connections::SourceSelection,
     storage::{
         connections::{ConnectionMasterKey, PostgresConnectionRepository},
         database::DatabaseRuntime,
@@ -271,7 +272,13 @@ async fn discovery_preserves_source_choices_and_leaves_new_sources_unselected() 
     let anime_id = initial[0].source_id;
     assert!(!initial[0].icon);
     repository
-        .select_connection_sources(CONNECTION_ID, vec![anime_id], false)
+        .select_connection_sources(
+            CONNECTION_ID,
+            SourceSelection {
+                source_ids: vec![anime_id],
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     let pool = database.pool();
@@ -358,7 +365,7 @@ async fn discovery_preserves_source_choices_and_leaves_new_sources_unselected() 
             .any(|source| source.display_name == "Movies" && !source.included && !source.icon)
     );
     repository
-        .select_connection_sources(CONNECTION_ID, Vec::new(), false)
+        .select_connection_sources(CONNECTION_ID, SourceSelection::default())
         .await
         .unwrap();
     repository
@@ -379,9 +386,19 @@ async fn discovery_preserves_source_choices_and_leaves_new_sources_unselected() 
         .unwrap()
         .source_id;
     repository
-        .select_connection_sources(CONNECTION_ID, vec![movies_id], false)
+        .select_connection_sources(
+            CONNECTION_ID,
+            SourceSelection {
+                source_ids: vec![movies_id],
+                scan: true,
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
+    let scans = trakkin::storage::catalog::CatalogStore::new(pool.clone());
+    assert_eq!(scans.claim().await.unwrap().unwrap().source_id, movies_id);
+    assert!(scans.claim().await.unwrap().is_none());
     let mut without_movies = snapshot.clone();
     without_movies
         .discovered
@@ -392,7 +409,13 @@ async fn discovery_preserves_source_choices_and_leaves_new_sources_unselected() 
         .await
         .unwrap();
     repository
-        .select_connection_sources(CONNECTION_ID, vec![anime_id], false)
+        .select_connection_sources(
+            CONNECTION_ID,
+            SourceSelection {
+                source_ids: vec![anime_id],
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     repository

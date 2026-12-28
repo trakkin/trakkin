@@ -38,6 +38,7 @@ use crate::{
 };
 
 const DISCOVERY_WORKERS: usize = 2;
+const SCAN_WORKERS: usize = 2;
 const WORKER_SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(5);
 
 pub struct Host {
@@ -350,12 +351,16 @@ impl Host {
             })
             .await;
         });
-        workers.spawn("catalog scans", async move {
-            crate::workers::runner::run_worker("catalog scans", shutdown_receiver, || {
-                catalog.scan_next()
-            })
-            .await;
-        });
+        for _ in 0..SCAN_WORKERS {
+            let catalog = catalog.clone();
+            let shutdown = shutdown_receiver.clone();
+            workers.spawn("catalog scans", async move {
+                crate::workers::runner::run_worker("catalog scans", shutdown, || {
+                    catalog.scan_next()
+                })
+                .await;
+            });
+        }
         application.instance.workers = std::mem::take(&mut workers.handles);
         Ok(HostRuntime {
             application: Arc::new(application),

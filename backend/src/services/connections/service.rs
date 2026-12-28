@@ -3,7 +3,7 @@ use uuid::Uuid;
 use super::{
     BeginConnectionDeletion, ConnectionDeletionImpact, ConnectionDirectoryEntry,
     ConnectionSourceSummary, ConnectionSummary, CreateConnection, FinishConnectionDeletion,
-    ReconfigureConnection, RenameConnection,
+    ReconfigureConnection, RenameConnection, SourceSelection,
 };
 use crate::{
     adapters::{provider::AdapterProcess, sessions::ProcessSessionRegistry},
@@ -157,8 +157,7 @@ impl ConnectionService {
         &self,
         user_id: Uuid,
         connection_id: Uuid,
-        source_ids: Vec<Uuid>,
-        confirm_synchronization_impact: bool,
+        selection: SourceSelection,
     ) -> Result<Vec<ConnectionSourceSummary>, ApplicationError> {
         let _transition = self
             .sessions
@@ -170,7 +169,7 @@ impl ConnectionService {
             .await
             .map_err(IntoApplicationError::into_application_error)?;
         self.connections
-            .select_connection_sources(connection_id, source_ids, confirm_synchronization_impact)
+            .select_connection_sources(connection_id, selection)
             .await
             .map_err(IntoApplicationError::into_application_error)?;
         let sources = self

@@ -12,7 +12,8 @@ WITH requested AS (
     UPDATE sync_policy_sources
     SET
         requested = greatest(requested, verified + 1),
-        retry_at = current_timestamp + INTERVAL '5 minutes'
+        retry_at = background_retry_at(retries, 0, 5),
+        retries = retries + 1
     WHERE policy_id = $1 AND role = 'destination'
     RETURNING source_id, requested
 )
@@ -32,7 +33,7 @@ pub(super) async fn verify(tx: &mut PgConnection, run: Uuid) -> Result<(), sqlx:
     sqlx::query(
         r#"
 UPDATE sync_policy_sources d
-SET verified = greatest(d.verified, target.generation)
+SET verified = greatest(d.verified, target.generation), retries = 0
 FROM sync_run_destinations target
 JOIN sync_runs r ON r.id = target.run_id
 JOIN sync_policies p ON p.id = r.policy_id AND p.revision = r.policy_revision

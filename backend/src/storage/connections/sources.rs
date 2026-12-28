@@ -10,7 +10,7 @@ use super::{
 use crate::{
     adapters::contract::{AdapterSourceAvailability, AdapterTerm},
     models::providers::ProviderDisplay,
-    services::connections::{ConnectionDirectoryEntry, ConnectionSourceSummary},
+    services::connections::{ConnectionDirectoryEntry, ConnectionSourceSummary, SourceSelection},
 };
 
 enum SourceScope {
@@ -142,8 +142,7 @@ ORDER BY c.created_at, c.id
     pub async fn select_connection_sources(
         &self,
         connection_id: Uuid,
-        source_ids: Vec<Uuid>,
-        confirm_synchronization_impact: bool,
+        selection: SourceSelection,
     ) -> Result<(), ConnectionPersistenceError> {
         let mut transaction = self.pool.begin().await?;
         lock_active_connection(&mut transaction, connection_id).await?;
@@ -172,6 +171,7 @@ FOR UPDATE
         .await?
         .into_iter()
         .collect();
+        let source_ids = selection.source_ids;
         let selected: HashSet<_> = source_ids.iter().copied().collect();
         if selected.len() != source_ids.len() || !selected.is_subset(&available_ids) {
             return Err(ConnectionPersistenceError::InvalidSourceSelection);
@@ -184,8 +184,12 @@ WHERE connection_id = $1 AND included AND NOT (id = any($2))",
         .bind(&source_ids)
         .fetch_all(&mut *transaction)
         .await?;
-        super::deletion::suspend(&mut transaction, &removed, confirm_synchronization_impact)
-            .await?;
+        super::deletion::suspend(
+            &mut transaction,
+            &removed,
+            selection.confirm_synchronization_impact,
+        )
+        .await?;
         let changed = sqlx::query(
             "UPDATE sources SET included = (id = ANY($2))
 WHERE
@@ -204,6 +208,23 @@ WHERE
     updated_at = CLOCK_TIMESTAMP(), execution_revision = execution_revision + 1
 WHERE id = $1
 ",
+            )
+            .bind(connection_id)
+            .execute(&mut *transaction)
+            .await?;
+        }
+        if selection.scan {
+            sqlx::query(
+                "INSERT INTO catalog_scans (id, source_id, status)
+SELECT gen_random_uuid() AS scan_id, id, 'queued' AS status
+FROM sources
+WHERE
+    connection_id = $1
+    AND included
+    AND removed_at IS NULL
+    AND availability = 'available'
+ORDER BY id
+ON CONFLICT DO NOTHING",
             )
             .bind(connection_id)
             .execute(&mut *transaction)

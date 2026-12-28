@@ -230,6 +230,28 @@ WHERE policy_id = $1 AND source_id = $2",
     service.start(OWNER_ID, policy.id, false).await.unwrap();
     assert!(service.plan_next().await.unwrap());
     assert!(pending().await.unwrap());
+    sqlx::query("UPDATE sync_policy_sources SET retry_at = current_timestamp")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let catalog = &service.catalog.store;
+    catalog.queue(OWNER_ID, SOURCE).await.unwrap();
+    assert!(!service.store.queue_due().await.unwrap());
+    assert!(catalog.claim().await.unwrap().is_some());
+    assert!(!service.store.queue_due().await.unwrap());
+    catalog.recover().await.unwrap();
+    assert!(service.store.queue_due().await.unwrap());
+    assert!(service.plan_next().await.unwrap());
+    let backed_off: bool = sqlx::query_scalar(
+        "SELECT retry_at > current_timestamp + interval '9 minutes'
+FROM sync_policy_sources WHERE policy_id = $1 AND source_id = $2",
+    )
+    .bind(policy.id)
+    .bind(DESTINATION)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(backed_off);
     *harness.gateway.unavailable.lock().unwrap() = false;
     harness
         .gateway
@@ -279,15 +301,22 @@ async fn deselection_pauses_routes_and_keeps_possible_dispatches() {
         harness.database.pool(),
         ConnectionMasterKey::new([7; 32]),
     );
+    use trakkin::services::connections::SourceSelection;
     let connection = catalog::connection_id(DESTINATION);
     assert!(
-        repo.select_connection_sources(connection, vec![], false)
+        repo.select_connection_sources(connection, SourceSelection::default())
             .await
             .is_err()
     );
-    repo.select_connection_sources(connection, vec![], true)
-        .await
-        .unwrap();
+    repo.select_connection_sources(
+        connection,
+        SourceSelection {
+            confirm_synchronization_impact: true,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
     assert!(
         !service
             .store

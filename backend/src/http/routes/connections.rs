@@ -28,7 +28,7 @@ use crate::{
     services::connections::{
         BeginConnectionDeletion, CancelConnectionAuthentication, ContinueConnectionAuthentication,
         CreateConnection, InspectConnection, ReconfigureConnection, RenameConnection,
-        StartConnectionAuthentication,
+        SourceSelection, StartConnectionAuthentication,
     },
     storage::discovery::ConnectionDiscovery,
 };
@@ -358,8 +358,11 @@ pub(super) async fn select_connection_sources(
         .select_connection_sources(
             user.id,
             path.connection_id,
-            payload.source_ids,
-            payload.confirm_synchronization_impact,
+            SourceSelection {
+                source_ids: payload.source_ids,
+                confirm_synchronization_impact: payload.confirm_synchronization_impact,
+                scan: payload.scan,
+            },
         )
         .await?;
     Ok(Json(

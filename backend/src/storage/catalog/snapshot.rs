@@ -415,63 +415,6 @@ async fn restore_origins(
     Ok(())
 }
 
-#[cfg(all(test, feature = "embedded-database"))]
-#[tokio::test]
-async fn scoped_replay_follows_mapping_chains_aliases_and_denials() {
-    use crate::{
-        models::mappings::SaveMapping,
-        storage::{database::DatabaseRuntime, mappings::MappingStore},
-    };
-
-    let directory = crate::testing::prepared_directory().await;
-    let db = DatabaseRuntime::start(directory.path()).await.unwrap();
-    let pool = db.pool();
-    let mappings = MappingStore::open(pool.clone(), directory.path())
-        .await
-        .unwrap();
-    mappings
-        .save(SaveMapping {
-            expected_fingerprint: mappings.state().await.unwrap().fingerprint,
-            record: "a://1 <=> b://2\n\n# Different works\nc://3 !<=> d://4".into(),
-            replaces: None,
-        })
-        .await
-        .unwrap();
-    let mut tx = pool.begin().await.unwrap();
-    sqlx::raw_sql(
-        "CREATE TEMP TABLE catalog_items (source_id uuid, address_roots text[], removed_at timestamptz) ON COMMIT DROP",
-    ).execute(&mut *tx).await.unwrap();
-    let source = Uuid::new_v4();
-    sqlx::query(
-        r#"
-INSERT INTO catalog_items (source_id, address_roots, removed_at) VALUES
-($1, ARRAY['b://2', 'c://3'], NULL),
-($1, ARRAY['c://3', 'gone://5'], now()),
-($2, ARRAY['a://1', 'foreign://6'], NULL),
-($1, ARRAY['unrelated://7'], NULL)
-"#,
-    )
-    .bind(source)
-    .bind(Uuid::new_v4())
-    .execute(&mut *tx)
-    .await
-    .unwrap();
-    let mut roots = related_roots(&mut tx, &[source], &["a://1".into()])
-        .await
-        .unwrap()
-        .unwrap();
-    roots.sort();
-    assert_eq!(roots, ["a://1", "b://2", "c://3", "d://4"]);
-    assert!(
-        related_roots(&mut tx, &[source], &[])
-            .await
-            .unwrap()
-            .is_none()
-    );
-    tx.rollback().await.unwrap();
-    db.shutdown().await.unwrap();
-}
-
 async fn history_snapshot(
     tx: &mut PgConnection,
     sources: &[Uuid],
@@ -495,4 +438,64 @@ ORDER BY occurred_at, source_id, event_key
         .into_iter()
         .map(|(source, id, Json(event))| (source, CatalogEvent { id, event }))
         .collect())
+}
+
+#[cfg(all(test, feature = "embedded-database"))]
+mod tests {
+    use super::*;
+    use crate::{
+        models::mappings::SaveMapping,
+        storage::{database::DatabaseRuntime, mappings::MappingStore},
+    };
+
+    #[tokio::test]
+    async fn scoped_replay_follows_mapping_chains_aliases_and_denials() {
+        let directory = crate::testing::prepared_directory().await;
+        let db = DatabaseRuntime::start(directory.path()).await.unwrap();
+        let pool = db.pool();
+        let mappings = MappingStore::open(pool.clone(), directory.path())
+            .await
+            .unwrap();
+        mappings
+            .save(SaveMapping {
+                expected_fingerprint: mappings.state().await.unwrap().fingerprint,
+                record: "a://1 <=> b://2\n\n# Different works\nc://3 !<=> d://4".into(),
+                replaces: None,
+            })
+            .await
+            .unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::raw_sql(
+        "CREATE TEMP TABLE catalog_items (source_id uuid, address_roots text[], removed_at timestamptz) ON COMMIT DROP",
+    ).execute(&mut *tx).await.unwrap();
+        let source = Uuid::new_v4();
+        sqlx::query(
+            r#"
+INSERT INTO catalog_items (source_id, address_roots, removed_at) VALUES
+($1, ARRAY['b://2', 'c://3'], NULL),
+($1, ARRAY['c://3', 'gone://5'], now()),
+($2, ARRAY['a://1', 'foreign://6'], NULL),
+($1, ARRAY['unrelated://7'], NULL)
+"#,
+        )
+        .bind(source)
+        .bind(Uuid::new_v4())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        let mut roots = related_roots(&mut tx, &[source], &["a://1".into()])
+            .await
+            .unwrap()
+            .unwrap();
+        roots.sort();
+        assert_eq!(roots, ["a://1", "b://2", "c://3", "d://4"]);
+        assert!(
+            related_roots(&mut tx, &[source], &[])
+                .await
+                .unwrap()
+                .is_none()
+        );
+        tx.rollback().await.unwrap();
+        db.shutdown().await.unwrap();
+    }
 }

@@ -8,7 +8,8 @@ import { onDestroy } from "svelte";
 import { waitForScan, requireCompletedScan } from "#/lib/api/catalog.ts";
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
 import type { ConnectionSource } from "#/lib/api/connections.ts";
-import { startScan, selectConnectionSources } from "#/lib/api/generated/client.ts";
+import { latestScan, selectConnectionSources } from "#/lib/api/generated/client.ts";
+import { latestRequest } from "#/lib/api/latest-request.ts";
 import ConnectionSourceRow from "#/routes/integrations/connections/ConnectionSourceRow.svelte";
 
 type Props = {
@@ -33,6 +34,7 @@ let confirmationOpen = $state(false);
 let pending = $state<{ ids: string[]; scan: boolean; impact: string }>();
 let selectionTrigger: HTMLButtonElement | undefined;
 const controller = new AbortController();
+const scans = latestRequest();
 let dirty = $derived(sources.some((source) => source.included !== selectedIds.has(source.id)));
 let allSelected = $derived(sources.length > 0 && selectedIds.size === sources.length);
 let locked = $derived(busy || discovering);
@@ -45,6 +47,7 @@ function select(group: ConnectionSource[], included: boolean) {
     if (source.included === included) next.delete(source.id);
     else next.set(source.id, included);
   }
+  scans.cancel();
   edits = next;
   error = "";
   notice = "";
@@ -73,9 +76,10 @@ async function save(scan: boolean, trigger: HTMLButtonElement) {
 }
 
 async function persist(ids: string[], scan: boolean, confirmed: boolean) {
+  scans.cancel();
   const saved = await selectConnectionSources(
     connectionId,
-    { sourceIds: ids, confirmSynchronizationImpact: confirmed },
+    { sourceIds: ids, confirmSynchronizationImpact: confirmed, scan },
     { signal: controller.signal },
   );
   if (controller.signal.aborted) return;
@@ -87,19 +91,25 @@ async function persist(ids: string[], scan: boolean, confirmed: boolean) {
     return;
   }
   const selected = saved.filter((source) => source.included && source.availability === "available");
+  void followScans(selected, scans.start(controller.signal));
+}
+
+async function followScans(selected: ConnectionSource[], signal: AbortSignal) {
   const failures: string[] = [];
   for (const [index, source] of selected.entries()) {
-    if (controller.signal.aborted) return;
-    notice = `Scanning ${source.displayName} (${index + 1} of ${selected.length})...`;
+    if (signal.aborted) return;
+    notice = `Selection saved. Scanning in the background (${index} of ${selected.length} finished).`;
     try {
-      const result = await waitForScan(await startScan(source.id, { signal: controller.signal }), controller.signal);
+      const queued = await latestScan(source.id, { signal });
+      if (!queued) throw new Error("Could not find the queued scan.");
+      const result = await waitForScan(queued, signal);
       requireCompletedScan(result);
     } catch (cause) {
-      if (controller.signal.aborted) return;
+      if (signal.aborted) return;
       failures.push(`${source.displayName}: ${getErrorMessage(cause, "Scan did not complete")}`);
     }
   }
-  if (controller.signal.aborted) return;
+  if (signal.aborted) return;
   notice = failures.length
     ? "Library selection saved."
     : selected.length

@@ -270,7 +270,7 @@ impl SyncService {
                     Err(invalid("Library scan timed out. No changes were proposed."))
                 });
             if let Err(error) = result {
-                store.fail(scan.id, &error.message).await?;
+                store.fail(scan.id, &error).await?;
                 return Err(error);
             }
         }

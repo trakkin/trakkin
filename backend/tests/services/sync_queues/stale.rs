@@ -13,7 +13,13 @@ async fn queuing_repair_does_not_hide_a_failed_scan() {
     let saved = harness.save(policy(true)).await;
     let scan = store.queue(OWNER_ID, SOURCE).await.unwrap();
     store.claim().await.unwrap().unwrap();
-    store.fail(scan.id, "fixture interrupted").await.unwrap();
+    store
+        .fail(
+            scan.id,
+            &trakkin::error::ApplicationError::internal("fixture interrupted"),
+        )
+        .await
+        .unwrap();
     let repair = store.queue(OWNER_ID, SOURCE).await.unwrap();
     assert!(repair.last_complete_at.is_some());
     let attention = ActivityStore::new(harness.database.pool())

@@ -1721,12 +1721,14 @@ export interface Scan {
   id: string;
   itemCount: number;
   lastCompleteAt?: number | null;
+  retryAt?: number | null;
   sourceId: string;
   status: ScanStatus;
 }
 
 export interface SelectConnectionSourcesRequest {
   confirmSynchronizationImpact?: boolean;
+  scan?: boolean;
   sourceIds: string[];
 }
 

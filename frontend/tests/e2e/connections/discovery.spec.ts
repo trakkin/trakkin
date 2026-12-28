@@ -208,16 +208,13 @@ test("selects only chosen sources, scans them, and retains choices through redis
       if (method === "PUT") {
         if (failSave) return apiError(route, 503, "selection_failed", "Source selection could not be saved");
         const ids = route.request().postDataJSON().sourceIds as string[];
+        if (route.request().postDataJSON().scan) scanned.push(...ids);
         selections.push(ids);
         sources = sources.map((entry) => ({ ...entry, included: ids.includes(entry.id) }));
       }
       return json(route, sources);
     }
-    if (path.endsWith("/scans")) {
-      scanned.push(path.split("/")[4]);
-      expect(route.request().postData()).toBeNull();
-      return json(route, refreshScan(), 202);
-    }
+    if (path.endsWith("/scans/latest")) return json(route, refreshScan());
     if (path.endsWith("/discovery") && route.request().method() === "POST") {
       sources = [...sources, { ...source, id: televisionId, displayName: "Television", included: false }];
       return json(route, { ...discovery("succeeded", true), kind: "sourceDiscovery" }, 202);
@@ -319,7 +316,7 @@ test("save and scan reports the refresh failure reason for its source", async ({
     if (path === "/api/v1/connections") return json(route, [{ ...connection, sources: [source] }]);
     if (path.endsWith("/inspection")) return json(route, configurationInspection("v1"));
     if (path === `/api/v1/connections/${connectionId}/sources`) return json(route, [source]);
-    if (path === `/api/v1/sources/${sourceId}/scans`) {
+    if (path === `/api/v1/sources/${sourceId}/scans/latest`) {
       refreshes += 1;
       return json(route, { ...refreshScan("failed"), error: "Tracker rate limit requires waiting 60 seconds" }, 202);
     }

@@ -94,6 +94,23 @@ impl Fixture {
 
 #[tonic::async_trait]
 impl Gateway for Fixture {
+    async fn callback(
+        &self,
+        target: &SourceTarget,
+        _: trakkin::adapters::provider::library::Callback,
+    ) -> Result<(u16, Vec<trakkin::adapters::provider::library::ChangeSignal>), Error> {
+        Ok((
+            204,
+            vec![trakkin::adapters::provider::library::ChangeSignal {
+                namespace: target.namespace.clone(),
+                key: target.key.clone(),
+                items: vec!["30".into()],
+                events: vec![],
+                rescan: false,
+            }],
+        ))
+    }
+
     async fn list_items(
         &self,
         target: &SourceTarget,

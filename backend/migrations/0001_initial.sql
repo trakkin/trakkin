@@ -808,6 +808,8 @@ CREATE TABLE catalog_scans (
     item_count INTEGER NOT NULL DEFAULT 0,
     confirmations_pending BOOLEAN NOT NULL DEFAULT FALSE,
     history_error TEXT,
+    retry_at TIMESTAMPTZ,
+    retries INTEGER NOT NULL DEFAULT 0,
     requested_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
     started_at TIMESTAMPTZ,
     finished_at TIMESTAMPTZ,
@@ -816,6 +818,8 @@ CREATE TABLE catalog_scans (
 CREATE UNIQUE INDEX catalog_one_active_scan ON catalog_scans (source_id)
 WHERE status IN ('queued', 'running');
 CREATE INDEX catalog_scan_history ON catalog_scans (source_id, revision DESC);
+CREATE INDEX catalog_scan_queue ON catalog_scans (revision)
+WHERE status = 'queued';
 
 CREATE TYPE CATALOG_ATTRIBUTE AS (
     selector TEXT,
@@ -933,6 +937,7 @@ CREATE TABLE sync_policy_sources (
     input_revision BIGINT NOT NULL DEFAULT 0 CHECK (input_revision >= 0),
     requested BIGINT NOT NULL DEFAULT 0,
     verified BIGINT NOT NULL DEFAULT 0 CHECK (verified >= 0),
+    retries INTEGER NOT NULL DEFAULT 0,
     retry_at TIMESTAMPTZ,
     CHECK (verified <= requested),
     PRIMARY KEY (policy_id, source_id),
@@ -994,7 +999,7 @@ CREATE TABLE sync_run_destinations (
 CREATE FUNCTION request_sync_work() RETURNS TRIGGER
 LANGUAGE plpgsql AS $$
 BEGIN
-    UPDATE sync_policy_sources SET requested = requested + 1, retry_at = NEW.pending_at
+    UPDATE sync_policy_sources SET requested = requested + 1, retry_at = NEW.pending_at, retries = 0
     WHERE policy_id = NEW.id AND role = 'destination';
     RETURN NEW;
 END;

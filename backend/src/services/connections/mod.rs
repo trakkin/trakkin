@@ -98,6 +98,13 @@ pub struct ConnectionSourceSummary {
     pub availability: AdapterSourceAvailability,
 }
 
+#[derive(Default)]
+pub struct SourceSelection {
+    pub source_ids: Vec<Uuid>,
+    pub confirm_synchronization_impact: bool,
+    pub scan: bool,
+}
+
 pub struct ConnectionDirectoryEntry {
     pub connection: ConnectionSummary,
     pub icon: bool,

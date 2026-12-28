@@ -1,7 +1,9 @@
-import { requireCompletedScan, waitForScan } from "#/lib/api/catalog.ts";
+import { getAbortSignal, untrack } from "svelte";
+import { activeScan, requireCompletedScan, waitForScan } from "#/lib/api/catalog.ts";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { latestScan, startScan, type Scan } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
+import { refreshWhileVisible } from "#/lib/api/polling.ts";
 import { sessionRequest } from "#/lib/state/session.ts";
 
 export function catalogScan({
@@ -16,27 +18,48 @@ export function catalogScan({
   const request = latestRequest();
   let scan = $state<Scan>();
   let busy = $state(false);
-  const active = $derived(scan?.sourceId === sourceId() ? scan : undefined);
+  const id = $derived(sourceId());
+  const active = $derived(scan?.sourceId === id ? scan : undefined);
 
   $effect(() => {
-    const source = sourceId();
+    const source = id;
     busy = false;
     scan = undefined;
     if (!source) return;
-    const signal = request.start(sessionRequest().signal);
-    void latestScan(source, { signal })
-      .then((latest) => {
-        if (!signal.aborted && latest && latest.sourceId === source) scan = latest;
-      })
-      .catch((error: unknown) => {
-        if (!signal.aborted) report(getErrorMessage(error, "Could not read scan status"));
-      });
+    const signal = AbortSignal.any([getAbortSignal(), sessionRequest().signal]);
+    let initialized = false;
+    async function check() {
+      if (busy || !source) return;
+      const previous = scan;
+      const latest = await latestScan(source, { signal });
+      if (signal.aborted || busy || previous !== scan) return;
+      if (latest && latest.sourceId === source) {
+        scan = latest;
+        if (
+          initialized &&
+          (latest.id !== previous?.id || activeScan(previous)) &&
+          (latest.status === "complete" || latest.status === "partial")
+        ) {
+          await reload();
+        }
+      }
+      initialized = true;
+    }
+    untrack(() => {
+      void check()
+        .catch((error: unknown) => {
+          if (!signal.aborted) report(getErrorMessage(error, "Could not read scan status"));
+        })
+        .finally(() => {
+          if (!signal.aborted) refreshWhileVisible(signal, () => (activeScan(scan) ? 1_500 : 15_000), check);
+        });
+    });
     return request.cancel;
   });
 
   async function start() {
     const source = sourceId();
-    if (!source || busy) return;
+    if (!source || busy || activeScan(active)) return;
     const signal = request.start(sessionRequest().signal);
     busy = true;
     report("");
@@ -58,7 +81,7 @@ export function catalogScan({
       return active;
     },
     get busy() {
-      return busy;
+      return busy || activeScan(active);
     },
     start,
   };

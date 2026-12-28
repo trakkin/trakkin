@@ -23,10 +23,13 @@ const scanStates = {
 };
 
 let { name, scan, busy, disabled, onscan }: Props = $props();
-const status = $derived(scanStates[scan?.status ?? "queued"]);
+const status = $derived(
+  scan?.retryAt ? { label: "Retry scheduled", color: "text-warning" } : scanStates[scan?.status ?? "queued"],
+);
 const messages = $derived(
   [
     scan?.error,
+    scan?.retryAt ? `Trakkin will scan again at ${formatInstant(scan.retryAt)}.` : undefined,
     scan?.status === "partial" ? "Partial scan. Trakkin kept items the provider didn't confirm as removed." : undefined,
     scan?.lastCompleteAt ? `Last complete scan: ${formatInstant(scan.lastCompleteAt)}` : undefined,
     scan?.historyThrough ? `Most recent history event: ${formatInstant(scan.historyThrough)}` : undefined,
