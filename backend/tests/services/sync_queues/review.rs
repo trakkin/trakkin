@@ -215,13 +215,58 @@ async fn list_removals_and_note_replacements_survive_review_and_incomplete_scans
 }
 
 #[tokio::test]
+async fn review_prefers_destination_artwork_and_falls_back_to_the_contributing_library() {
+    let harness = Harness::scanned().await;
+    let catalog = &harness.service.catalog.store;
+    let source = catalog.target(SOURCE).await.unwrap();
+    let destination = catalog.target(DESTINATION).await.unwrap();
+    let mut series = item("100", 0);
+    series.artwork.portrait = Some("poster".into());
+    catalog.record(&source, &series).await.unwrap();
+    let mut episode = item("10", 5);
+    episode.parent = Some(series.key.clone());
+    catalog.record(&source, &episode).await.unwrap();
+
+    let policy = harness.save(policy(false)).await;
+    let run = harness.plan(&policy, true).await;
+    let reviewed = async || {
+        harness
+            .service
+            .store
+            .run(OWNER_ID, run)
+            .await
+            .unwrap()
+            .writes
+            .into_iter()
+            .find(|write| write.document.item_key == episode.key)
+            .unwrap()
+    };
+    let change = reviewed().await;
+    assert_eq!(change.artwork_source_id, SOURCE);
+    assert_eq!(change.artwork_item_key, series.key);
+    assert_eq!(change.artwork, series.artwork);
+
+    let mut local = item("10", 0);
+    local.artwork.portrait = Some("local".into());
+    catalog.record(&destination, &local).await.unwrap();
+    let change = reviewed().await;
+    assert_eq!(change.artwork_source_id, DESTINATION);
+    assert_eq!(change.artwork_item_key, local.key);
+    assert_eq!(change.artwork, local.artwork);
+}
+
+#[tokio::test]
 async fn review_groups_children_by_library_and_parent_across_pages() {
     let harness = Harness::scanned().await;
     let service = &harness.service;
     let catalog = &service.catalog.store;
     let target = catalog.target(DESTINATION).await.unwrap();
+    let mut series = item("300", 0);
+    series.artwork.portrait = Some("poster".into());
+    catalog.record(&target, &series).await.unwrap();
     for key in ["100", "200"] {
         let mut parent = item(key, 0);
+        parent.parent = Some(series.key.clone());
         parent.title = "Shared title".into();
         catalog.record(&target, &parent).await.unwrap();
     }
@@ -260,6 +305,8 @@ async fn review_groups_children_by_library_and_parent_across_pages() {
     assert_eq!(detail.writes[0].document.item_key, "40");
     assert_eq!(detail.groups.len(), 2);
     assert_eq!(detail.groups[0].pending, 29);
+    assert_eq!(detail.groups[0].artwork_item_key, series.key);
+    assert_eq!(detail.groups[0].artwork, series.artwork);
 
     let group = Some((DESTINATION, "100"));
     let first = store.run_writes(OWNER_ID, run, None, group).await.unwrap();

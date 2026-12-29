@@ -145,6 +145,7 @@ pub struct WriteGroup {
     pub destination: Uuid,
     pub parent: String,
     pub title: String,
+    pub artwork_item_key: String,
     #[sqlx(json)]
     pub artwork: crate::models::catalog::Artwork,
     pub count: i64,
@@ -156,6 +157,8 @@ pub struct WriteGroup {
 #[derive(Debug, Serialize, FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct WriteDetail {
+    pub artwork_source_id: Uuid,
+    pub artwork_item_key: String,
     #[sqlx(json)]
     pub artwork: crate::models::catalog::Artwork,
     pub id: Uuid,

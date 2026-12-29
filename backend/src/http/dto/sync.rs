@@ -683,7 +683,7 @@ impl RunDetail {
                     artwork: Artwork::from_item(
                         &group.artwork,
                         group.destination,
-                        &group.parent,
+                        &group.artwork_item_key,
                         url,
                     ),
                     destination: group.destination,
@@ -711,8 +711,8 @@ impl WriteDetail {
             id: source.id,
             artwork: Artwork::from_item(
                 &source.artwork,
-                source.document.destination,
-                &source.document.item_key,
+                source.artwork_source_id,
+                &source.artwork_item_key,
                 url,
             ),
             effect_receipts: source.effect_receipts.into_iter().map(Into::into).collect(),

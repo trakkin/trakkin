@@ -137,7 +137,8 @@ WHERE r.user_id = $1 AND r.id = $2
             r#"
 SELECT
     w.source_id AS destination, p.item_key AS parent, p.title,
-    to_jsonb(p.artwork) AS artwork,
+    coalesce(cover.item_key, p.item_key) AS artwork_item_key,
+    to_jsonb(coalesce(cover.artwork, p.artwork)) AS artwork,
     count(*) AS count,
     count(*) FILTER (WHERE w.status = 'review') AS pending,
     count(*) FILTER (
@@ -157,8 +158,13 @@ FROM sync_writes w
 JOIN sync_runs r ON r.id = w.run_id
 JOIN catalog_items c ON c.source_id = w.source_id AND c.item_key = w.item_key
 JOIN catalog_items p ON p.source_id = c.source_id AND p.item_key = c.parent_key
+LEFT JOIN catalog_items cover
+    ON
+        cover.source_id = p.source_id AND cover.item_key = p.parent_key
+        AND cover.removed_at IS NULL AND (cover.artwork).portrait IS NOT NULL
+        AND (p.artwork).portrait IS NULL
 WHERE r.user_id = $1 AND r.id = $2 AND r.trigger != 'edit'
-GROUP BY w.source_id, p.source_id, p.item_key
+GROUP BY w.source_id, p.source_id, p.item_key, cover.source_id, cover.item_key
 ORDER BY attention DESC, entries DESC, lower(p.title), w.source_id, p.item_key
 "#,
         )
@@ -241,11 +247,47 @@ page AS (
 
 SELECT
     w.id, w.document, w.status, w.error, w.attempts, w.outcome, w.resolution,
-    w.effect_receipts, coalesce(to_jsonb(c.artwork), '{}'::jsonb) AS artwork
+    w.effect_receipts,
+    coalesce(picture.source_id, w.source_id) AS artwork_source_id,
+    coalesce(picture.item_key, w.item_key) AS artwork_item_key,
+    coalesce(to_jsonb(picture.artwork), to_jsonb(c.artwork), '{}'::jsonb)
+        AS artwork
 FROM page
 JOIN sync_writes w ON w.id = page.id
 LEFT JOIN catalog_items c
-    ON c.source_id = w.source_id AND c.item_key = w.item_key
+    ON
+        c.source_id = w.source_id
+        AND c.item_key = w.item_key
+        AND c.removed_at IS NULL
+LEFT JOIN LATERAL (
+    SELECT image.source_id, image.item_key, image.artwork
+    FROM
+        jsonb_to_recordset(w.document -> 'contributors') AS input (
+            source uuid, "itemKey" text
+        )
+    JOIN
+        sources s
+        ON s.id = input.source AND s.included AND s.removed_at IS NULL
+    JOIN connections connection
+        ON
+            connection.id = s.connection_id
+            AND connection.user_id = $1
+            AND connection.status = 'ready'
+    JOIN catalog_items item
+        ON item.source_id = s.id AND item.item_key = input."itemKey"
+    JOIN catalog_items image
+        ON
+            image.source_id = item.source_id
+            AND image.item_key IN (item.item_key, item.parent_key)
+    WHERE
+        -- IS NULL also matches a composite with every shape missing.
+        $4 IS NULL AND c.artwork IS NULL
+        AND image.removed_at IS NULL AND NOT (image.artwork IS NULL)
+    ORDER BY
+        (image.artwork).portrait IS NOT NULL DESC,
+        image.item_key = item.item_key DESC, image.source_id, image.item_key
+    LIMIT 1
+) picture ON TRUE
 ORDER BY page.priority, page.position, page.title, page.id
 "#,
         )
