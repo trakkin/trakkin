@@ -73,6 +73,7 @@ message Profile {
   repeated WriteEffect write_effects = 8;
   MutationContract mutation = 9;
   repeated string identity_namespaces = 10;
+  bool first_watch_only = 11;
 }
 
 message DescribeRequest {

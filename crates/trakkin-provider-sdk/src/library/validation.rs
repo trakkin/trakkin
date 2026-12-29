@@ -168,9 +168,8 @@ pub(super) fn writes(writes: &[Write]) -> Result<Vec<String>> {
             || write.operation_id.len() > 128
             || !operations.insert(&write.operation_id)
             || match write.operation() {
-                Operation::Update | Operation::Create => {
-                    write.fields.is_empty() || write.event.is_some()
-                }
+                Operation::Update => write.fields.is_empty() || write.event.is_some(),
+                Operation::Create => write.fields.is_empty() != write.event.is_some(),
                 Operation::AppendEvent => !write.fields.is_empty() || write.event.is_none(),
                 Operation::Remove => {
                     !write.fields.is_empty()
