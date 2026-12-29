@@ -43,7 +43,7 @@ pub struct Write {
 pub enum WriteOutcome {
     History {
         native_id: String,
-        uncertainty: Option<String>,
+        result: Result<Box<Item>, String>,
     },
     Applied(Box<Item>),
     Unchanged(Box<Item>),
@@ -318,6 +318,7 @@ impl Gateway for ProcessGateway {
                 }),
             list_events: profile.list_events,
             write_events: profile.write_events && !unsupported.contains(&Selection::History),
+            first_watch_only: profile.first_watch_only,
             watch: profile.watch,
             callbacks: profile.callbacks,
             write_effects,
@@ -491,13 +492,13 @@ impl Gateway for ProcessGateway {
                     {
                         WriteOutcome::History {
                             native_id: result.native_event_id.unwrap(),
-                            uncertainty: None,
+                            result: Ok(Box::new(item(value)?)),
                         }
                     }
                     Some(Outcome::Uncertain(error)) if result.native_event_id.is_some() => {
                         WriteOutcome::History {
                             native_id: result.native_event_id.unwrap(),
-                            uncertainty: Some(error.message),
+                            result: Err(error.message),
                         }
                     }
                     Some(Outcome::Applied(value)) if value.key == result.item => {

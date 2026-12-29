@@ -12,7 +12,7 @@ use super::{
 use crate::{
     adapters::provider::library::Error as GatewayError,
     error::ApplicationError,
-    models::catalog::{Field, Item, ItemValue, Profile},
+    models::catalog::{CatalogEvent, Field, Item, ItemValue, Moment, Profile},
     services::catalog::CatalogService,
 };
 
@@ -60,7 +60,7 @@ pub(super) fn eligible(
         || request
             .selections
             .iter()
-            .any(|s| s.data == Selection::Progress)
+            .any(|s| matches!(s.data, Selection::Progress | Selection::History))
             && item.state.as_ref().is_some_and(|state| {
                 state.tracked
                     && state.fields.iter().any(|value| {
@@ -78,6 +78,7 @@ pub(super) fn required(
     graph: &Graph,
     items: &[(Uuid, Item)],
     profiles: &BTreeMap<Uuid, Profile>,
+    events: &[(Uuid, CatalogEvent)],
 ) -> Result<BTreeMap<Uuid, Vec<String>>, ApplicationError> {
     if !request.rules.create_entries {
         return Ok(BTreeMap::new());
@@ -86,6 +87,11 @@ pub(super) fn required(
         .selections
         .iter()
         .any(|s| s.data == Selection::Progress);
+    let plays = events
+        .iter()
+        .filter(|(_, record)| matches!(record.event.time, Moment::Instant(_)))
+        .filter_map(|(id, record)| Some((*id, record.event.item.as_deref()?)))
+        .collect::<BTreeSet<_>>();
     let mut required = BTreeMap::new();
     for &destination in &request.destinations {
         let Some(profile) = profiles.get(&destination) else {
@@ -100,7 +106,9 @@ pub(super) fn required(
             if progress {
                 coverage.observe(item, *source, destination, false)?;
             }
-            if has_fields(request, *source, destination, item) {
+            if has_fields(request, *source, destination, item)
+                || plays.contains(&(*source, item.key.as_str()))
+            {
                 observations.insert(graph, item, *source, destination);
             }
         }

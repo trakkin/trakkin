@@ -30,6 +30,7 @@ test("state rows join observed values, capabilities and locks by field and axis"
     maximumWrites: 1,
     listEvents: false,
     writeEvents: false,
+    firstWatchOnly: false,
     lookupNamespaces: [],
     watch: false,
     callbacks: false,

@@ -1001,7 +1001,7 @@ impl Gateway for HistoryFixture {
             if self.receipt {
                 WriteOutcome::History {
                     native_id: "community:123".into(),
-                    uncertainty: Some("backdate interrupted".into()),
+                    result: Err("backdate interrupted".into()),
                 }
             } else {
                 WriteOutcome::Uncertain("community response was lost".into())

@@ -118,8 +118,7 @@ const safeguards = $derived(dataSafeguards(activeData, writableFields));
 const canCreate = $derived(
   destinations.some(
     ({ data, profile }) =>
-      data.some((kind) => kind !== "history" && kind !== "notes") &&
-      profile.capabilityProfiles.some(({ creatable }) => creatable),
+      data.some((kind) => kind !== "notes") && profile.capabilityProfiles.some(({ creatable }) => creatable),
   ),
 );
 const warnings = $derived(

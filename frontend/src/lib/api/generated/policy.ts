@@ -2,7 +2,7 @@ export const policy = {
   onCreate: {
     completions: ["status", "completions"],
     dates: ["status", "dates"],
-    history: ["history"],
+    history: ["status", "history"],
     membership: ["status", "membership"],
     notes: ["notes"],
     progress: ["progress", "status"],

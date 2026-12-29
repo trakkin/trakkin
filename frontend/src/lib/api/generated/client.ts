@@ -1433,6 +1433,7 @@ export interface WriteEffect {
 export interface Profile {
   callbacks: boolean;
   capabilityProfiles: CapabilityProfile[];
+  firstWatchOnly: boolean;
   identityNamespaces?: string[];
   listEvents: boolean;
   lookupNamespaces: string[];

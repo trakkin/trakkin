@@ -68,7 +68,7 @@ pub struct Rules {
 
 impl Selection {
     pub(crate) fn can_create_entry(self) -> bool {
-        !matches!(self, Self::History | Self::Notes)
+        self != Self::Notes
     }
 
     pub(crate) fn operations(self, rules: &Rules) -> BTreeSet<Self> {

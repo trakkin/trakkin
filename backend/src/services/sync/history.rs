@@ -7,7 +7,7 @@ use super::{
     coverage::{Graph, UnitKey, item_units, source_units, whole},
 };
 use crate::models::{
-    catalog::{CatalogEvent, EventKind, Item, Moment, Profile},
+    catalog::{CatalogEvent, EventKind, Field, Item, ItemValue, Moment, Profile},
     sync::{Operation, WriteOrigin},
 };
 
@@ -88,14 +88,26 @@ pub(super) fn plan(
             );
         }
     }
+    let mut first_watches = BTreeSet::new();
     let mut translated = BTreeMap::new();
     for (source, CatalogEvent { id, mut event }) in source_events {
         let (Some(native), Moment::Instant(time)) = (event.item.as_deref(), &event.time) else {
             continue;
         };
         let time = *time;
+        let origin = definitions.get(&(source, native));
+        if profiles[&source].first_watch_only
+            && !origin
+                .and_then(|item| item.state.as_ref())
+                .is_some_and(|state| {
+                    state.tracked
+                        && state.value(&Field::Completed) == Some(&Some(ItemValue::Flag(true)))
+                })
+        {
+            continue;
+        }
         for &destination in &request.destinations {
-            let units = definitions.get(&(source, native)).map_or_else(
+            let units = origin.map_or_else(
                 || {
                     event
                         .references
@@ -137,7 +149,32 @@ pub(super) fn plan(
                 );
                 continue;
             };
-            if let Some(times) = destination_times.get(&(destination, item.key.clone()))
+            let profile = &profiles[&destination];
+            let create = item.state.as_ref().is_some_and(|state| !state.tracked);
+            if create
+                && (!request.rules.create_entries
+                    || !profile
+                        .capabilities_for(item)
+                        .is_some_and(|caps| caps.creatable))
+            {
+                preview.findings.note(
+                    FindingKind::EntryCreationDisabled,
+                    Some(destination),
+                    "Adding this play would create a library entry.",
+                );
+                continue;
+            }
+            let target = (destination, item.key.clone());
+            // The snapshot is ordered oldest first. Keep only the earliest mapped play.
+            if (profile.first_watch_only || profiles[&source].first_watch_only)
+                && (destination_times.contains_key(&target)
+                    || item.state.as_ref().and_then(|s| s.value(&Field::Completed))
+                        == Some(&Some(ItemValue::Flag(true)))
+                    || !first_watches.insert(target.clone()))
+            {
+                continue;
+            }
+            if let Some(times) = destination_times.get(&target)
                 && times
                     .range(
                         time.saturating_sub(HISTORY_TOLERANCE)
@@ -162,21 +199,16 @@ pub(super) fn plan(
                 scale: None,
                 destination_field: None,
                 rounded: false,
-                matched_via: definitions
-                    .get(&(source, native))
-                    .and_then(|item| item.matched_via(&destination)),
+                matched_via: origin.and_then(|item| item.matched_via(&destination)),
             };
             event.id = Some(id.to_string());
             let mut translated = event.clone();
             translated.item = Some(item.key.clone());
             translated.references.clear();
-            let effects = super::WriteEffects::new(
-                Some(&profiles[&destination]),
-                [super::Selection::History],
-                false,
-            );
+            let effects =
+                super::WriteEffects::new(Some(profile), [super::Selection::History], create);
             preview.writes.push(ProposedWrite {
-                mutation: profiles[&destination].mutation.clone(),
+                mutation: profile.mutation.clone(),
                 interpretation: item.interpretation(),
                 derived_status: false,
                 references: item.identity_roots(),
@@ -190,7 +222,11 @@ pub(super) fn plan(
                 before: effects.before(item, &[]),
                 removal_source: None,
                 guard_revision: None,
-                operation: Operation::AppendEvent,
+                operation: if create {
+                    Operation::Create
+                } else {
+                    Operation::AppendEvent
+                },
                 origin: WriteOrigin::Policy,
                 effects,
                 locks: Vec::new(),

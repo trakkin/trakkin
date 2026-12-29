@@ -498,7 +498,7 @@ fn lookup_resolves_a_played_position_without_treating_the_whole_series_as_played
     });
     let mut items = vec![(A, played), (A, unwatched)];
     anchored(&request, &mut items, &profiles, &BTreeMap::new(), &[]);
-    let required = acquire::required(&request, &Graph::default(), &items, &profiles).unwrap();
+    let required = acquire::required(&request, &Graph::default(), &items, &profiles, &[]).unwrap();
     assert_eq!(required, [(B, vec![SERIES.to_owned()])].into());
     assert!(!acquire::lookup_roots(&items[0].1).any(|r| r == SERIES));
     let mut result = item("part", ENTRY, &[]);

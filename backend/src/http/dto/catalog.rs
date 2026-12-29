@@ -221,6 +221,7 @@ pub(crate) struct Profile {
     #[doc = "The provider can return individual history events."]
     pub list_events: bool,
     pub write_events: bool,
+    pub first_watch_only: bool,
     #[doc = "The provider can report changes while Trakkin is listening."]
     pub watch: bool,
     #[doc = "The provider can receive change notifications through a callback URL."]
@@ -608,6 +609,7 @@ impl From<catalog::Profile> for Profile {
             mutation: source.mutation.map(Into::into),
             list_events: source.list_events,
             write_events: source.write_events,
+            first_watch_only: source.first_watch_only,
             watch: source.watch,
             callbacks: source.callbacks,
             write_effects: source

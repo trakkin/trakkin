@@ -17,6 +17,7 @@ const profile = (...fields: FieldProfile[]): Profile => ({
   capabilityProfiles: [{ id: "title", removable: false, creatable: false, appendHistory: false, fields }],
   listEvents: false,
   writeEvents: false,
+  firstWatchOnly: false,
   watch: false,
   callbacks: false,
   maximumWrites: 1,
@@ -52,6 +53,7 @@ test("scalar routes require the same field and history requires append support",
   left.listEvents = right.writeEvents = true;
   assert.equal(availability("history"), "unsupported");
   right.capabilityProfiles[0].appendHistory = true;
+  right.firstWatchOnly = true;
   assert.equal(availability("history"), "available");
   right.maximumWrites = 0;
   assert.equal(availability("history"), "unsupported");

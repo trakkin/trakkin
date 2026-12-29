@@ -131,6 +131,7 @@ fn list_only_creation_looks_up_confirmed_members_for_each_destination() {
         &Graph::default(),
         &[(A, source), (A, other)],
         &profiles,
+        &[],
     )
     .unwrap();
     assert_eq!(required, [(B, vec![ANIME.to_owned()])].into());

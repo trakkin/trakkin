@@ -395,10 +395,15 @@ impl SyncService {
             let [event] = events.as_slice() else {
                 return Ok(blocked("A history write must contain exactly one event"));
             };
+            let create = write.document.operation == Operation::Create;
             if !write.document.fields.is_empty()
                 || !profile.write_events
                 || !capabilities.append_history
-                || !current.state.as_ref().is_some_and(|state| state.tracked)
+                || create && !capabilities.creatable
+                || !current
+                    .state
+                    .as_ref()
+                    .is_some_and(|state| state.tracked != create)
             {
                 return Ok(blocked("The destination cannot append this item's history"));
             }
@@ -410,7 +415,7 @@ impl SyncService {
                 item: current.key,
                 fields: Vec::new(),
                 event: Some(event.clone()),
-                operation: Operation::AppendEvent,
+                operation: write.document.operation,
                 expected_revision: current.state.and_then(|state| state.revision),
             }));
         }
@@ -496,7 +501,10 @@ impl SyncService {
             if let Some(
                 WriteOutcome::Applied(item)
                 | WriteOutcome::Unchanged(item)
-                | WriteOutcome::Conflicted(item),
+                | WriteOutcome::Conflicted(item)
+                | WriteOutcome::History {
+                    result: Ok(item), ..
+                },
             ) = &mut outcome
             {
                 profile.apply_to(item);
@@ -519,14 +527,14 @@ impl SyncService {
                 continue;
             }
             let settlement = match outcome {
-                Some(WriteOutcome::History {
-                    native_id,
-                    uncertainty,
-                }) if event.is_some() => {
-                    if let Some(message) = uncertainty {
-                        pending.push((write, message));
-                        continue;
-                    }
+                Some(WriteOutcome::History { native_id, result }) if event.is_some() => {
+                    let item = match result {
+                        Ok(item) => item,
+                        Err(message) => {
+                            pending.push((write, message));
+                            continue;
+                        }
+                    };
                     let mut observed = event.expect("history dispatch has one event").clone();
                     observed.id = Some(native_id.clone());
                     self.catalog
@@ -537,6 +545,7 @@ impl SyncService {
                         WriteStatus::Applied,
                         format!("The provider confirmed this play with receipt {native_id}."),
                     )
+                    .observed(target, *item, true)
                 }
                 Some(WriteOutcome::Applied(item) | WriteOutcome::Unchanged(item))
                     if event.is_none()

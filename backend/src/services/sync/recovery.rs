@@ -100,8 +100,7 @@ impl SyncService {
             after = last.id;
             let mut groups = BTreeMap::<Uuid, Vec<_>>::new();
             for write in batch {
-                if write.outcome.as_deref() != Some("changed")
-                    || write.document.operation == Operation::AppendEvent
+                if write.outcome.as_deref() != Some("changed") || !write.document.events.is_empty()
                 {
                     plan.findings.note(
                         FindingKind::Safeguard,

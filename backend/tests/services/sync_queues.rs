@@ -4,6 +4,7 @@ mod checkpoints;
 mod delivery;
 mod episodes;
 mod fallback;
+mod history;
 mod recovery;
 mod review;
 mod scans;

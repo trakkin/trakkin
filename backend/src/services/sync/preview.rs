@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
-    models::catalog::{Field, Item, Profile},
+    models::catalog::{Field, Item, ItemValue, Profile},
     services::catalog::CatalogService,
     storage::{
         catalog::{Scope, Snapshot},
@@ -269,6 +269,7 @@ impl Inputs {
             &self.graph,
             &self.snapshot.items,
             &self.snapshot.profiles,
+            &self.snapshot.events,
         )
     }
 
@@ -328,10 +329,38 @@ impl Inputs {
         let mut preview = plan_with_graph(&eligible, &items, &self.graph, Some(&profiles), locks)?;
         if selected(request, Selection::History) {
             let pending = history::plan(request, &self.graph, &items, &profiles, events);
+            // Marking a title watched first would give it today's date and lose the original time.
+            let first_watches = pending
+                .writes
+                .iter()
+                .filter(|write| {
+                    profiles[&write.destination].first_watch_only
+                        || write
+                            .contributors
+                            .iter()
+                            .any(|c| profiles[&c.source].first_watch_only)
+                })
+                .map(|write| (write.destination, write.item_key.as_str()))
+                .collect::<BTreeSet<_>>();
+            preview.writes.retain(|write| {
+                if !first_watches.contains(&(write.destination, write.item_key.as_str())) {
+                    return true;
+                }
+                if write.fields.iter().any(|value| {
+                    value.field != Field::Completed || value.value != Some(ItemValue::Flag(true))
+                }) {
+                    findings.write(
+                        FindingKind::Conflict,
+                        write,
+                        "Sync the first play before applying other changes to this item.".into(),
+                    );
+                }
+                false
+            });
             for write in pending.writes {
                 if locks
                     .get(&(write.destination, write.item_key.clone()))
-                    .is_some_and(|current| write.effects.blocked_by_lock(current, &[], false))
+                    .is_some_and(|current| write.blocked(current))
                 {
                     findings.write(
                         FindingKind::Locked,

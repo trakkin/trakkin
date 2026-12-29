@@ -177,6 +177,8 @@ pub struct Profile {
     pub mutation: Option<MutationContract>,
     pub list_events: bool,
     pub write_events: bool,
+    #[serde(default)]
+    pub first_watch_only: bool,
     pub watch: bool,
     pub callbacks: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
