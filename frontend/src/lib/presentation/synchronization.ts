@@ -18,10 +18,6 @@ export function runTone(status: RunStatus) {
       return "success";
     case "failed":
       return "danger";
-    case "awaiting_review":
-      return "warning";
-    case "previewed":
-      return "accent";
     case "queued":
     case "planning":
     case "applying":
@@ -97,7 +93,11 @@ export function writeChanges(write: ProposedWrite) {
   return write.fields.map((after) => {
     const before = previous.get(fieldKey(after.field));
     const counter = after.field.kind === "progress" ? counters.get(after.field.axis) : undefined;
-    return changeLabels({ before, after, beforeCounter: counter, afterCounter: counter });
+    const change = changeLabels({ before, after, beforeCounter: counter, afterCounter: counter });
+    if (!before && write.operation === "create") return { ...change, before: undefined };
+    if (before && !before.value && after.field.kind === "note")
+      return { ...change, label: "New note", before: undefined };
+    return change;
   });
 }
 

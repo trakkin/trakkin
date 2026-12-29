@@ -111,6 +111,7 @@ pub struct RunDetail {
     pub mapping_revision: Option<String>,
     pub request: Option<crate::models::sync::PreviewRequest>,
     pub run: Run,
+    pub groups: Vec<WriteGroup>,
     pub writes: Vec<WriteDetail>,
     pub next_write_cursor: Option<Uuid>,
 }
@@ -140,7 +141,23 @@ pub struct ReviewImpact {
 
 #[derive(Debug, Serialize, FromRow)]
 #[serde(rename_all = "camelCase")]
+pub struct WriteGroup {
+    pub destination: Uuid,
+    pub parent: String,
+    pub title: String,
+    #[sqlx(json)]
+    pub artwork: crate::models::catalog::Artwork,
+    pub count: i64,
+    pub pending: i64,
+    pub attention: i64,
+    pub entries: i64,
+}
+
+#[derive(Debug, Serialize, FromRow)]
+#[serde(rename_all = "camelCase")]
 pub struct WriteDetail {
+    #[sqlx(json)]
+    pub artwork: crate::models::catalog::Artwork,
     pub id: Uuid,
     #[sqlx(json)]
     #[serde(skip_serializing_if = "Vec::is_empty")]

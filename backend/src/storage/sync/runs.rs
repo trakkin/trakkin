@@ -3,7 +3,7 @@ use sqlx::PgConnection;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{Error, ReviewImpact, Run, RunDetail, RunStatus, SyncStore, WriteDetail};
+use super::{Error, ReviewImpact, Run, RunDetail, RunStatus, SyncStore, WriteDetail, WriteGroup};
 use crate::models::sync::ContentEvidence;
 
 const RUN_PAGE: usize = 25;
@@ -133,7 +133,40 @@ WHERE r.user_id = $1 AND r.id = $2
         .fetch_optional(&self.0)
         .await?
         .ok_or(Error::Changed)?;
-        let page = self.run_writes(user_id, id, None).await?;
+        let groups: Vec<WriteGroup> = sqlx::query_as(
+            r#"
+SELECT
+    w.source_id AS destination, p.item_key AS parent, p.title,
+    to_jsonb(p.artwork) AS artwork,
+    count(*) AS count,
+    count(*) FILTER (WHERE w.status = 'review') AS pending,
+    count(*) FILTER (
+        WHERE
+        w.status IN ('failed', 'uncertain', 'blocked')
+        OR (
+            w.status = 'review'
+            AND w.impact && ARRAY[
+                'entry_removal', 'remove', 'clear', 'history'
+            ]
+        )
+    ) AS attention,
+    count(*) FILTER (
+        WHERE w.status = 'review' AND 'entry' = any(w.impact)
+    ) AS entries
+FROM sync_writes w
+JOIN sync_runs r ON r.id = w.run_id
+JOIN catalog_items c ON c.source_id = w.source_id AND c.item_key = w.item_key
+JOIN catalog_items p ON p.source_id = c.source_id AND p.item_key = c.parent_key
+WHERE r.user_id = $1 AND r.id = $2 AND r.trigger != 'edit'
+GROUP BY w.source_id, p.source_id, p.item_key
+ORDER BY attention DESC, entries DESC, lower(p.title), w.source_id, p.item_key
+"#,
+        )
+        .bind(user_id)
+        .bind(id)
+        .fetch_all(&self.0)
+        .await?;
+        let page = self.run_writes(user_id, id, None, None).await?;
         let (coverage, mapping_revision, request) = details
             .content_evidence
             .map(|evidence| {
@@ -150,6 +183,7 @@ WHERE r.user_id = $1 AND r.id = $2
             mapping_revision,
             request,
             run: details.run,
+            groups,
             writes: page.writes,
             next_write_cursor: page.next_cursor,
         })
@@ -160,22 +194,66 @@ WHERE r.user_id = $1 AND r.id = $2
         user_id: Uuid,
         run: Uuid,
         cursor: Option<Uuid>,
+        group: Option<(Uuid, &str)>,
     ) -> Result<WritesPage, Error> {
         let mut rows: Vec<WriteDetail> = sqlx::query_as(
             r#"
+WITH candidates AS (
+    SELECT
+        w.id, w.title,
+        CASE
+            WHEN w.impact && ARRAY[
+                'entry_removal', 'remove', 'clear', 'history'
+            ] THEN 0
+            WHEN 'entry' = any(w.impact) THEN 1
+            ELSE 2
+        END AS priority,
+        CASE WHEN $4 IS NULL THEN '{}'::bigint[] ELSE c.sort_order END
+            AS position
+    FROM sync_writes w
+    JOIN sync_runs r ON r.id = w.run_id
+    LEFT JOIN catalog_items c
+        ON c.source_id = w.source_id AND c.item_key = w.item_key
+    LEFT JOIN catalog_items p
+        ON
+            p.source_id = c.source_id AND p.item_key = c.parent_key
+            AND r.trigger != 'edit'
+    WHERE
+        r.user_id = $1 AND r.id = $2
+        AND (
+            ($4 IS NULL AND p.item_key IS NULL)
+            OR (w.source_id = $4 AND p.item_key = $5)
+        )
+),
+
+page AS (
+    SELECT current_page.*
+    FROM candidates current_page
+    WHERE
+        $3 IS NULL OR (priority, position, title, id) > (
+            SELECT priority, position, title, id
+            FROM candidates anchor
+            WHERE anchor.id = $3
+        )
+    ORDER BY priority, position, title, id
+    LIMIT $6
+)
+
 SELECT
     w.id, w.document, w.status, w.error, w.attempts, w.outcome, w.resolution,
-    w.effect_receipts
-FROM sync_writes w
-JOIN sync_runs r ON w.run_id = r.id
-WHERE r.user_id = $1 AND r.id = $2 AND ($3 IS NULL OR w.id > $3)
-ORDER BY w.id
-LIMIT $4
+    w.effect_receipts, coalesce(to_jsonb(c.artwork), '{}'::jsonb) AS artwork
+FROM page
+JOIN sync_writes w ON w.id = page.id
+LEFT JOIN catalog_items c
+    ON c.source_id = w.source_id AND c.item_key = w.item_key
+ORDER BY page.priority, page.position, page.title, page.id
 "#,
         )
         .bind(user_id)
         .bind(run)
         .bind(cursor)
+        .bind(group.map(|g| g.0))
+        .bind(group.map(|g| g.1))
         .bind((WRITE_PAGE + 1) as i64)
         .fetch_all(&self.0)
         .await?;

@@ -1,34 +1,46 @@
 <script lang="ts">
 import ArrowRight from "@lucide/svelte/icons/arrow-right";
 
-type Props = { changes: { key: string; label: string; before: string; after: string; cleared: boolean }[] };
+type Props = { changes: { key: string; label: string; before?: string; after: string; cleared: boolean }[] };
 let { changes }: Props = $props();
 </script>
 
 {#if changes.length}
-  <dl
-    class="@container divide-y divide-border-subtle overflow-hidden rounded-control border border-border-subtle bg-surface-canvas/30 text-label tabular-nums"
-  >
+  <dl class="min-w-0 space-y-1 text-label tabular-nums max-sm:w-full">
     {#each changes as change (change.key)}
+      {const long = $derived(
+        change.key === "note" ||
+          (change.before?.length ?? 0) + change.after.length > 55 ||
+          /[\r\n]/.test((change.before ?? "") + change.after),
+      )}
       <div
-        class="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1 px-3 py-2 wrap-anywhere @md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_auto_minmax(0,1fr)] @md:gap-x-3"
+        class={[
+          "flex min-w-0 gap-x-3 gap-y-1 wrap-anywhere",
+          long ? "flex-col" : "flex-wrap items-baseline justify-between",
+        ]}
       >
-        <dt class="col-span-full text-meta font-medium text-text-secondary @md:col-auto @md:text-label">
-          {change.label}
-        </dt>
-        <dd class="text-text-muted whitespace-pre-wrap"><span class="sr-only">Before:&nbsp;</span>{change.before}</dd>
+        <dt class="text-meta text-text-muted">{change.label}</dt>
+        {#if change.before !== undefined}
+          <dd class={["whitespace-pre-wrap text-text-muted", long ? "line-through" : "ml-auto"]}>
+            <span class="sr-only">Before:&nbsp;</span>{change.before}
+          </dd>
+        {/if}
         <dd
           class={[
-            "col-span-2 grid grid-cols-subgrid items-center font-medium",
+            "flex min-w-0 items-baseline gap-2 font-medium",
             change.cleared ? "text-warning" : "text-text-primary",
           ]}
         >
-          <ArrowRight
-            size={14}
-            aria-hidden="true"
-            class="text-text-disabled"
-          />
-          <span class="whitespace-pre-wrap"><span class="sr-only">After:&nbsp;</span>{change.after}</span>
+          {#if !long && change.before !== undefined}
+            <ArrowRight
+              size={13}
+              aria-hidden="true"
+              class="shrink-0 self-center text-text-muted"
+            />
+          {/if}
+          <span class={["min-w-0 whitespace-pre-wrap", !long && "min-w-[2ch] text-right"]}>
+            <span class="sr-only">After:&nbsp;</span>{change.after}
+          </span>
         </dd>
       </div>
     {/each}

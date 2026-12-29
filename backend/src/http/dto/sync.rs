@@ -1,12 +1,14 @@
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
+use trakkin_web::PublicUrl;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::catalog::{
     Event, FieldValue, MutationContract, ProgressCounter, RatingScale, Selection,
 };
+use super::images::Artwork;
 use crate::{
     models::{
         catalog::Field,
@@ -290,7 +292,7 @@ pub(crate) struct Preview {
 
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-#[schema(description = "A run with the first page of writes and the inputs used to plan them.")]
+#[schema(description = "Run inputs, status, groups and the first page of ungrouped writes.")]
 pub(crate) struct RunDetail {
     pub impact: ReviewImpact,
     pub coverage: Option<PlanCoverage>,
@@ -298,6 +300,8 @@ pub(crate) struct RunDetail {
     pub mapping_revision: Option<String>,
     pub request: Option<PreviewRequest>,
     pub run: Run,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<WriteGroup>,
     pub writes: Vec<WriteDetail>,
     #[doc = "Pass as `cursor` to the run's writes endpoint."]
     pub next_write_cursor: Option<Uuid>,
@@ -305,9 +309,23 @@ pub(crate) struct RunDetail {
 
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub(crate) struct WriteGroup {
+    pub destination: Uuid,
+    pub parent: String,
+    pub title: String,
+    pub artwork: Artwork,
+    pub count: i64,
+    pub pending: i64,
+    pub attention: i64,
+    pub entries: i64,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 #[schema(description = "Delivery status for one proposed write.")]
 pub(crate) struct WriteDetail {
     pub id: Uuid,
+    pub artwork: Artwork,
 
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[doc = "What Trakkin has confirmed for each effect of the write."]
@@ -650,24 +668,53 @@ impl From<service::Preview> for Preview {
     }
 }
 
-impl From<runs::RunDetail> for RunDetail {
-    fn from(source: runs::RunDetail) -> Self {
+impl RunDetail {
+    pub(crate) fn from_run(source: runs::RunDetail, url: &PublicUrl) -> Self {
         Self {
             impact: source.impact,
             coverage: source.coverage.map(Into::into),
             mapping_revision: source.mapping_revision,
             request: source.request.map(Into::into),
             run: source.run,
-            writes: source.writes.into_iter().map(Into::into).collect(),
+            groups: source
+                .groups
+                .into_iter()
+                .map(|group| WriteGroup {
+                    artwork: Artwork::from_item(
+                        &group.artwork,
+                        group.destination,
+                        &group.parent,
+                        url,
+                    ),
+                    destination: group.destination,
+                    parent: group.parent,
+                    title: group.title,
+                    count: group.count,
+                    pending: group.pending,
+                    attention: group.attention,
+                    entries: group.entries,
+                })
+                .collect(),
+            writes: source
+                .writes
+                .into_iter()
+                .map(|write| WriteDetail::from_write(write, url))
+                .collect(),
             next_write_cursor: source.next_write_cursor,
         }
     }
 }
 
-impl From<runs::WriteDetail> for WriteDetail {
-    fn from(source: runs::WriteDetail) -> Self {
+impl WriteDetail {
+    fn from_write(source: runs::WriteDetail, url: &PublicUrl) -> Self {
         Self {
             id: source.id,
+            artwork: Artwork::from_item(
+                &source.artwork,
+                source.document.destination,
+                &source.document.item_key,
+                url,
+            ),
             effect_receipts: source.effect_receipts.into_iter().map(Into::into).collect(),
             attempts: source.attempts,
             resolution: source.resolution,
@@ -690,10 +737,14 @@ impl From<runs::EffectReceipt> for EffectReceipt {
     }
 }
 
-impl From<runs::WritesPage> for WritesPage {
-    fn from(source: runs::WritesPage) -> Self {
+impl WritesPage {
+    pub(crate) fn from_page(source: runs::WritesPage, url: &PublicUrl) -> Self {
         Self {
-            writes: source.writes.into_iter().map(Into::into).collect(),
+            writes: source
+                .writes
+                .into_iter()
+                .map(|write| WriteDetail::from_write(write, url))
+                .collect(),
             next_cursor: source.next_cursor,
         }
     }

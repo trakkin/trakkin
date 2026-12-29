@@ -53,6 +53,7 @@ test("previews proposed progress and approves the run explicitly", async ({ page
     writes: [
       {
         id: "write",
+        artwork: { portrait: null, square: null, landscape: null },
         attempts: 0,
         status: "review",
         document: {
@@ -137,7 +138,7 @@ test("previews proposed progress and approves the run explicitly", async ({ page
   const dialog = page.getByRole("dialog", { name: policy.draft.name });
   const changes = details.getByRole("list", { name: "Run changes" });
   await expect(changes.getByText("Episode progress", { exact: true })).toBeVisible();
-  await expect(changes.getByText("Tracker", { exact: true })).toBeVisible();
+  await expect(details.getByText("Tracker", { exact: true })).toBeVisible();
   await expect(changes.getByRole("definition")).toHaveText([
     "Before: 2/3 episode (2 ticks)",
     "After: 5/3 episode (5 ticks)",
@@ -146,9 +147,11 @@ test("previews proposed progress and approves the run explicitly", async ({ page
   await expect(details.getByText(/2 new entries/)).toBeVisible();
   await expect(details.getByText(/1 rating change\b/)).toBeVisible();
   await expect(details.getByText(/3 other changes that may add a play/)).toBeVisible();
-  await details.getByText("Rules used for this run").click();
+  await details.getByRole("tab", { name: "Rules" }).click();
   await expect(details.getByText("Mapping revision: example-revision")).toBeVisible();
   await expect(details.getByText(/Combine progress/)).toBeVisible();
+  await details.getByRole("tab", { name: "Changes (9)" }).click();
+  await changes.getByRole("button", { name: "Sparse show" }).click();
   await changes.getByText("How Trakkin chose these values").click();
   await expect(changes.getByText("Destination key: 42")).toBeVisible();
   await expect(changes.getByText(/Position progress: 5\/3 episode \(10 ticks\)/)).toBeVisible();
@@ -176,10 +179,12 @@ test("previews proposed progress and approves the run explicitly", async ({ page
   await expect.poll(() => applied).toBe(true);
 });
 
-test("reviewing a later change keeps that page visible and refreshes the remaining impact", async ({ page }) => {
+test("a series loads on expansion and keeps the reviewed episode visible across pages", async ({ page }) => {
   let skipped = false;
+  let requests = 0;
   const change = {
     id: "first",
+    artwork: { portrait: null, square: null, landscape: null },
     status: "review",
     attempts: 0,
     document: {
@@ -208,8 +213,19 @@ test("reviewing a later change keeps that page visible and refreshes the remaini
       writeCount: 2,
       findingCount: 0,
     },
-    writes: [change],
-    nextWriteCursor: "first",
+    groups: [
+      {
+        destination,
+        parent: "series/42",
+        title: "Test series",
+        artwork: change.artwork,
+        count: 2,
+        pending: skipped ? 1 : 2,
+        attention: skipped ? 1 : 2,
+        entries: 0,
+      },
+    ],
+    writes: [],
     impact: { pending: skipped ? 1 : 2, clearances: skipped ? 1 : 2 },
   });
   await mockApi(page, async (route) => {
@@ -225,6 +241,10 @@ test("reviewing a later change keeps that page visible and refreshes the remaini
       return json(route, detail());
     }
     if (url.pathname === "/api/v1/sync/runs/" + runId + "/writes") {
+      requests++;
+      expect(url.searchParams.get("destination")).toBe(destination);
+      expect(url.searchParams.get("parent")).toBe("series/42");
+      if (!url.searchParams.has("cursor")) return json(route, { writes: [change], nextCursor: "first" });
       expect(url.searchParams.get("cursor")).toBe("first");
       return json(route, {
         writes: [
@@ -241,9 +261,14 @@ test("reviewing a later change keeps that page visible and refreshes the remaini
   });
   await page.goto("/synchronization?run=" + runId);
   const dialog = page.getByRole("dialog", { name: "Two pages" });
+  await expect(dialog.getByText("2 to check")).toBeVisible();
+  expect(requests).toBe(0);
+  await dialog.getByText("Test series").click();
+  await expect(dialog.getByRole("button", { name: "First title" })).toBeVisible();
   await dialog.getByRole("button", { name: "Load more changes" }).click();
   const later = dialog.getByRole("listitem").filter({ hasText: "Later title" });
   await expect(later).toContainText("This change clears a value.");
+  await later.getByRole("button", { name: "Later title" }).click();
   await later.getByRole("button", { name: "Skip", exact: true }).click();
   await expect(later).toContainText("Skipped");
   await expect(later.getByRole("button", { name: "Approve" })).toHaveCount(0);

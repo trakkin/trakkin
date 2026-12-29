@@ -9,7 +9,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::{
-    error::ApplicationError,
+    error::{ApplicationError, ApplicationErrorCode},
     http::{
         dto::sync::{
             AttemptAction, Policy, PolicyDraft, Preview, PreviewRequest, RunDetail, WritesPage,
@@ -106,6 +106,8 @@ pub(super) struct RunsQuery {
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub(super) struct PageQuery {
+    destination: Option<Uuid>,
+    parent: Option<String>,
     #[doc = "Write ID from `nextWriteCursor` on the run or `nextCursor` on the previous page."]
     cursor: Option<Uuid>,
 }
@@ -311,14 +313,14 @@ pub(super) async fn start(
     ApiPath(id): ApiPath<Uuid>,
     JsonBody(start): JsonBody<Start>,
 ) -> Result<Json<RunDetail>, HttpError> {
-    Ok(Json(
+    Ok(Json(RunDetail::from_run(
         state
             .application
             .sync
             .start(user.id, id, start.preview)
-            .await?
-            .into(),
-    ))
+            .await?,
+        state.public_url(),
+    )))
 }
 
 #[utoipa::path(
@@ -352,11 +354,11 @@ pub(super) async fn runs(
     get, path = "/api/v1/sync/runs/{id}",
     tag = "synchronization",
     summary = "Get a synchronization run",
-    description = "Review counts cover the whole run. Only the first page of writes is included. Pass \
-        `nextWriteCursor` to the writes endpoint for the rest.",
+    description = "Review counts cover the whole run. Each group has its own pages of writes. Pass \
+        `nextWriteCursor` to the writes endpoint for more ungrouped writes.",
     params(("id" = Uuid, Path, description = "Synchronization run ID.")),
     responses(
-        (status = 200, description = "Run status and up to 25 writes.", body = RunDetail),
+        (status = 200, description = "Run status, groups and up to 25 ungrouped writes.", body = RunDetail),
         (status = 400, description = "The run ID is invalid.", body = ErrorResponse),
         (status = 409, description = "The run is no longer available in this workspace.", body = ErrorResponse)
     )
@@ -366,31 +368,31 @@ pub(super) async fn run(
     Extension(user): Extension<User>,
     ApiPath(id): ApiPath<Uuid>,
 ) -> Result<Json<RunDetail>, HttpError> {
-    Ok(Json(
+    Ok(Json(RunDetail::from_run(
         state
             .application
             .sync
             .store
             .run(user.id, id)
             .await
-            .map_err(ApplicationError::from)?
-            .into(),
-    ))
+            .map_err(ApplicationError::from)?,
+        state.public_url(),
+    )))
 }
 
 #[utoipa::path(
     get, path = "/api/v1/sync/runs/{id}/writes",
     tag = "synchronization",
     summary = "Page through a run's writes",
-    description = "Start with `nextWriteCursor` from the run detail, then use `nextCursor` from each \
-        page.",
+    description = "Pass a group's `destination` and `parent` together or omit both for ungrouped writes. \
+        Use `nextCursor` from each page to continue within the same selection.",
     params(
         ("id" = Uuid, Path, description = "Synchronization run ID."),
         PageQuery
     ),
     responses(
         (status = 200, description = "Up to 25 proposed writes and their delivery outcomes.", body = WritesPage),
-        (status = 400, description = "The run ID or write cursor is invalid.", body = ErrorResponse)
+        (status = 400, description = "The run ID, group or write cursor is invalid.", body = ErrorResponse)
     )
 )]
 pub(super) async fn run_writes(
@@ -399,16 +401,27 @@ pub(super) async fn run_writes(
     ApiPath(id): ApiPath<Uuid>,
     ApiQuery(query): ApiQuery<PageQuery>,
 ) -> Result<Json<WritesPage>, HttpError> {
-    Ok(Json(
+    let group = match (query.destination, query.parent.as_deref()) {
+        (Some(destination), Some(parent)) => Some((destination, parent)),
+        (None, None) => None,
+        _ => {
+            return Err(ApplicationError::new(
+                ApplicationErrorCode::InvalidRequest,
+                "Provide both the destination and the parent.",
+            )
+            .into());
+        }
+    };
+    Ok(Json(WritesPage::from_page(
         state
             .application
             .sync
             .store
-            .run_writes(user.id, id, query.cursor)
+            .run_writes(user.id, id, query.cursor, group)
             .await
-            .map_err(ApplicationError::from)?
-            .into(),
-    ))
+            .map_err(ApplicationError::from)?,
+        state.public_url(),
+    )))
 }
 
 #[utoipa::path(
@@ -487,7 +500,7 @@ pub(super) async fn resolve_attempt(
     ApiPath(id): ApiPath<Uuid>,
     JsonBody(request): JsonBody<ResolveAttempt>,
 ) -> Result<Json<RunDetail>, HttpError> {
-    Ok(Json(
+    Ok(Json(RunDetail::from_run(
         state
             .application
             .sync
@@ -500,9 +513,9 @@ pub(super) async fn resolve_attempt(
                 request.action.into(),
             )
             .await
-            .map_err(ApplicationError::from)?
-            .into(),
-    ))
+            .map_err(ApplicationError::from)?,
+        state.public_url(),
+    )))
 }
 
 #[utoipa::path(
@@ -529,7 +542,7 @@ pub(super) async fn review(
     ApiPath(id): ApiPath<Uuid>,
     JsonBody(review): JsonBody<Review>,
 ) -> Result<Json<RunDetail>, HttpError> {
-    Ok(Json(
+    Ok(Json(RunDetail::from_run(
         state
             .application
             .sync
@@ -542,9 +555,9 @@ pub(super) async fn review(
                 review.decision,
             )
             .await
-            .map_err(ApplicationError::from)?
-            .into(),
-    ))
+            .map_err(ApplicationError::from)?,
+        state.public_url(),
+    )))
 }
 
 #[utoipa::path(
@@ -562,16 +575,16 @@ pub(super) async fn recover(
     Extension(user): Extension<User>,
     JsonBody(request): JsonBody<RecoveryRequest>,
 ) -> Result<Json<RunDetail>, HttpError> {
-    Ok(Json(
+    Ok(Json(RunDetail::from_run(
         state
             .application
             .sync
             .store
             .queue_recovery(user.id, request)
             .await
-            .map_err(ApplicationError::from)?
-            .into(),
-    ))
+            .map_err(ApplicationError::from)?,
+        state.public_url(),
+    )))
 }
 
 #[utoipa::path(

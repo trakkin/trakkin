@@ -1646,6 +1646,17 @@ export interface Run {
   writeCount: number;
 }
 
+export interface WriteGroup {
+  artwork: Artwork;
+  attention: number;
+  count: number;
+  destination: string;
+  entries: number;
+  parent: string;
+  pending: number;
+  title: string;
+}
+
 export type WriteStatus = (typeof WriteStatus)[keyof typeof WriteStatus];
 
 export const WriteStatus = {
@@ -1662,6 +1673,7 @@ export const WriteStatus = {
 } as const;
 
 export interface WriteDetail {
+  artwork: Artwork;
   attempts: number;
   document: ProposedWrite;
   effectReceipts?: EffectReceipt[];
@@ -1674,6 +1686,7 @@ export interface WriteDetail {
 
 export interface RunDetail {
   coverage?: PlanCoverage | null;
+  groups?: WriteGroup[];
   impact: ReviewImpact;
   mappingRevision?: string | null;
   nextWriteCursor?: string | null;
@@ -1926,6 +1939,8 @@ export type RunsParams = {
 };
 
 export type RunWritesParams = {
+  destination?: string;
+  parent?: string;
   cursor?: string;
 };
 

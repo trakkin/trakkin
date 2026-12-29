@@ -107,6 +107,7 @@ test("entry removal requires an explicit confirmation and a current review", asy
   let reviewed = false;
   const write = {
     id: "remove",
+    artwork: { portrait: null, square: null, landscape: null },
     status: "review",
     attempts: 0,
     document: {

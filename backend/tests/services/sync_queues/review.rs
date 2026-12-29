@@ -215,6 +215,80 @@ async fn list_removals_and_note_replacements_survive_review_and_incomplete_scans
 }
 
 #[tokio::test]
+async fn review_groups_children_by_library_and_parent_across_pages() {
+    let harness = Harness::scanned().await;
+    let service = &harness.service;
+    let catalog = &service.catalog.store;
+    let target = catalog.target(DESTINATION).await.unwrap();
+    for key in ["100", "200"] {
+        let mut parent = item(key, 0);
+        parent.title = "Shared title".into();
+        catalog.record(&target, &parent).await.unwrap();
+    }
+    for n in 10..40 {
+        let mut child = item(&n.to_string(), 0);
+        child.parent = Some(if n == 39 { "200" } else { "100" }.into());
+        child.order = vec![40 - n];
+        catalog.record(&target, &child).await.unwrap();
+    }
+
+    let store = &service.store;
+    let saved = harness.save(policy(false)).await;
+    let run = service
+        .start(OWNER_ID, saved.id, true)
+        .await
+        .unwrap()
+        .run
+        .id;
+    let claim = store.claim_plan().await.unwrap().unwrap();
+    let mut plan = service
+        .preview_request(OWNER_ID, &saved.draft.request)
+        .await
+        .unwrap();
+    let example = plan.writes.pop().unwrap();
+    plan.writes = (10..=40)
+        .map(|n| {
+            let mut write = example.clone();
+            write.item_key = n.to_string();
+            write
+        })
+        .collect();
+    store.finish_plan(&claim, Ok(plan)).await.unwrap();
+    let detail = store.run(OWNER_ID, run).await.unwrap();
+    assert_eq!(detail.impact.pending, 31);
+    assert_eq!(detail.writes.len(), 1);
+    assert_eq!(detail.writes[0].document.item_key, "40");
+    assert_eq!(detail.groups.len(), 2);
+    assert_eq!(detail.groups[0].pending, 29);
+
+    let group = Some((DESTINATION, "100"));
+    let first = store.run_writes(OWNER_ID, run, None, group).await.unwrap();
+    let second = store
+        .run_writes(OWNER_ID, run, first.next_cursor, group)
+        .await
+        .unwrap();
+    let keys = first
+        .writes
+        .iter()
+        .chain(&second.writes)
+        .map(|write| write.document.item_key.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        keys,
+        (10..=38).rev().map(|n| n.to_string()).collect::<Vec<_>>()
+    );
+    assert!(second.next_cursor.is_none());
+    assert!(
+        store
+            .run_writes(OWNER_ID, run, None, Some((SOURCE, "100")))
+            .await
+            .unwrap()
+            .writes
+            .is_empty()
+    );
+}
+
+#[tokio::test]
 async fn review_impact_counts_unseen_pages_and_excludes_decided_writes() {
     let harness = Harness::scanned().await;
     let service = &harness.service;
@@ -270,7 +344,7 @@ async fn review_impact_counts_unseen_pages_and_excludes_decided_writes() {
     assert_eq!(remaining.impact.pending, 29);
     assert_eq!(remaining.impact.indirect_history, 29);
     let next = store
-        .run_writes(OWNER_ID, run, first.next_write_cursor)
+        .run_writes(OWNER_ID, run, first.next_write_cursor, None)
         .await
         .unwrap();
     assert!(next.next_cursor.is_none());

@@ -1,8 +1,8 @@
 <script lang="ts">
+import ArrowRight from "@lucide/svelte/icons/arrow-right";
 import CheckCheck from "@lucide/svelte/icons/check-check";
 import GitCompare from "@lucide/svelte/icons/git-compare";
-import ListFilter from "@lucide/svelte/icons/list-filter";
-import { Button, Chip, Dialog, Disclosure, EmptyState, LoadingState, Notice, Tabs } from "@trakkin/svelte";
+import { Button, Dialog, Disclosure, EmptyState, LoadingState, Notice, Tabs } from "@trakkin/svelte";
 import { countLabel, sentenceLabel } from "@trakkin/svelte/format";
 import { refreshWhileVisible } from "@trakkin/svelte/polling";
 import { onDestroy } from "svelte";
@@ -15,6 +15,7 @@ import { strategies } from "#/lib/presentation/policy.ts";
 import { sessionRequest } from "#/lib/state/session.ts";
 import FindingsPanel from "#/routes/synchronization/FindingsPanel.svelte";
 import RunChange from "#/routes/synchronization/RunChange.svelte";
+import RunChanges from "#/routes/synchronization/RunChanges.svelte";
 
 type Props = {
   detail: Api.RunDetail;
@@ -26,6 +27,7 @@ type Props = {
 
 let { detail, directory, policies, onedit, onupdate }: Props = $props();
 let busy = $state(false);
+let revision = $state(0);
 let error = $state("");
 let refreshError = $state("");
 const preparing = $derived(detail.run.status === "queued" || detail.run.status === "planning");
@@ -39,11 +41,11 @@ const activeSection = $derived(section ?? (!detail.run.writeCount && detail.run.
 const libraries = $derived(
   new Map([...directory.sources, ...directory.unavailable].map((entry) => [entry.source.id, entry])),
 );
-let extra = $state.raw<Api.WritesPage>();
-let paging = $state(false);
-const writes = $derived([...detail.writes, ...(extra?.writes ?? [])]);
-const next = $derived(extra ? extra.nextCursor : detail.nextWriteCursor);
-const pages = latestRequest();
+const route = $derived(
+  detail.request?.sources.length === 1 && detail.request.destinations.length === 1
+    ? [libraries.get(detail.request.sources[0]), libraries.get(detail.request.destinations[0])]
+    : undefined,
+);
 const commands = latestRequest();
 const impact = $derived(detail.impact);
 const summary = $derived(
@@ -66,7 +68,6 @@ const summary = $derived(
     : "",
 );
 
-onDestroy(pages.cancel);
 onDestroy(commands.cancel);
 
 function changeSection(value: string) {
@@ -74,44 +75,9 @@ function changeSection(value: string) {
   if (viewport) viewport.scrollTop = 0;
 }
 
-async function loadWrites(refresh = false) {
-  const signal = pages.start(sessionRequest().signal);
-  let cursor = refresh ? detail.nextWriteCursor : next;
-  const loaded = refresh ? [] : [...(extra?.writes ?? [])];
-  const target = refresh ? (extra?.writes.length ?? 0) : loaded.length + 1;
-  paging = true;
-  error = "";
-  try {
-    while (cursor && loaded.length < target) {
-      const page = await Api.runWrites(detail.run.id, { cursor }, { signal });
-      if (signal.aborted) return;
-      loaded.push(...page.writes);
-      cursor = page.nextCursor;
-    }
-    extra = loaded.length ? { writes: loaded, nextCursor: cursor } : undefined;
-  } catch (cause) {
-    if (!signal.aborted) {
-      if (refresh) extra = undefined;
-      error = getErrorMessage(cause, "Could not load more changes.");
-    }
-  } finally {
-    if (!signal.aborted) paging = false;
-  }
-}
-
-function update(value: Api.RunDetail, refresh: boolean) {
-  if (value.run.reviewToken !== detail.run.reviewToken) {
-    pages.cancel();
-    extra = undefined;
-    paging = false;
-  }
-  onupdate(value);
-  if (refresh && (extra || paging)) void loadWrites(true);
-}
-
 $effect(() => {
   if (!active || busy) return;
-  const { id, status } = detail.run;
+  const { id } = detail.run;
   const request = new AbortController();
   const signal = AbortSignal.any([request.signal, sessionRequest().signal]);
   refreshWhileVisible(
@@ -121,7 +87,8 @@ $effect(() => {
       const current = await Api.run(id, { signal });
       if (signal.aborted) return;
       refreshError = "";
-      update(current, current.run.status !== status);
+      if (current.run.status !== detail.run.status) revision++;
+      onupdate(current);
     },
     () => {
       refreshError = "Could not refresh this run. Trakkin will try again.";
@@ -138,7 +105,10 @@ async function perform(action: (signal: AbortSignal) => Promise<Api.RunDetail>) 
   refreshError = "";
   try {
     const updated = await action(signal);
-    if (!signal.aborted) update(updated, true);
+    if (!signal.aborted) {
+      revision++;
+      onupdate(updated);
+    }
   } catch (cause) {
     if (!signal.aborted) error = getErrorMessage(cause, "Could not update the run.");
   } finally {
@@ -154,6 +124,20 @@ function review(decision: Api.ReviewDecision, write?: string) {
 }
 </script>
 
+{#snippet change(write: Api.WriteDetail, paging: boolean)}
+  <RunChange
+    {write}
+    {libraries}
+    busy={busy || paging}
+    showRoute={!route}
+    onresolve={(action) =>
+      void perform((signal) =>
+        Api.resolveAttempt(detail.run.id, { action, write: write.id, attempt: write.attempts }, { signal }),
+      )}
+    onreview={(decision) => void review(decision, write.id)}
+  />
+{/snippet}
+
 <section
   class="flex min-h-0 flex-1 flex-col"
   aria-label="Run details"
@@ -164,6 +148,26 @@ function review(decision: Api.ReviewDecision, write?: string) {
     onValueChange={changeSection}
   >
     <div class="shrink-0 border-b border-border-subtle px-(--dialog-padding)">
+      {#if route}
+        <div class="flex items-center gap-2 pt-2.5 text-label text-text-secondary">
+          {#each route as library, index}
+            {#if index}<ArrowRight
+                size={14}
+                class="shrink-0 text-text-muted"
+                aria-hidden="true"
+              /><span class="sr-only">to</span>{/if}
+            <span
+              class="truncate"
+              title={library?.connection.displayName}
+            >
+              {#if library && route[0]?.source.displayName === route[1]?.source.displayName}
+                {library.connection.displayName} &middot;
+              {/if}
+              {library?.source.displayName ?? "Unavailable library"}
+            </span>
+          {/each}
+        </div>
+      {/if}
       <Tabs.List aria-label="Run sections">
         <Tabs.Trigger value="changes">
           Changes{detail.run.writeCount ? ` (${detail.run.writeCount.toLocaleString()})` : ""}
@@ -171,6 +175,9 @@ function review(decision: Api.ReviewDecision, write?: string) {
         <Tabs.Trigger value="findings">
           Findings{detail.run.findingCount ? ` (${detail.run.findingCount.toLocaleString()})` : ""}
         </Tabs.Trigger>
+        {#if detail.mappingRevision && detail.request}
+          <Tabs.Trigger value="rules">Rules</Tabs.Trigger>
+        {/if}
       </Tabs.List>
     </div>
     <div
@@ -197,66 +204,29 @@ function review(decision: Api.ReviewDecision, write?: string) {
             History and external activity may remain.
           </p>
         {/if}
-        {#if reviewable && detail.run.findingCount}
-          <p class="border-b border-border-subtle px-(--dialog-padding) py-2.5 text-meta text-text-secondary">
-            Approving changes won't resolve findings.
-            <button
-              class="cursor-pointer font-medium text-accent hover:underline"
-              onclick={() => changeSection("findings")}
-            >
-              Review {countLabel(detail.run.findingCount, "finding")}
-            </button>
-          </p>
-        {/if}
-        {#if detail.mappingRevision && detail.request}
-          <Disclosure
-            icon={ListFilter}
-            label="Rules used for this run"
-            class="space-y-2 border-b border-border-subtle bg-white/2 px-(--dialog-padding) py-2.5 text-meta wrap-anywhere text-text-muted"
-          >
-            {#if detail.coverage}
-              <p>
-                {detail.coverage.incremental ? "Changed groups" : "Full libraries"}: {countLabel(
-                  detail.coverage.items,
-                  "item",
-                )} evaluated
-              </p>
-            {/if}
-            <div class="flex flex-wrap gap-1.5">
-              {#each detail.request.memberships ?? [] as route (JSON.stringify( [route.destination, route.destinationList] ))}
-                <Chip size="xs">
-                  {route.sourceList} &rarr; {route.destinationList} &middot; {route.mirror ? "Mirror" : "Additions"}
-                </Chip>
-              {/each}
-              {#each detail.request.selections ?? [] as selected (selected.data)}
-                <Chip size="xs">
-                  {sentenceLabel(selected.data)}: {strategies[selected.resolver].label}{selected.data === "progress"
-                    ? " \u00b7 " + sentenceLabel(detail.request.progressCounting ?? "contiguous")
-                    : ""}
-                </Chip>
-              {/each}
-            </div>
-            <p>Mapping revision: {detail.mappingRevision}</p>
-          </Disclosure>
-        {/if}
-        {#if writes.length}
-          <ul
-            aria-label="Run changes"
-            aria-busy={paging || busy}
-          >
-            {#each writes as write (detail.run.reviewToken + write.id)}
-              <RunChange
-                {write}
-                {libraries}
-                busy={busy || paging}
-                onresolve={(action) =>
-                  void perform((signal) =>
-                    Api.resolveAttempt(detail.run.id, { action, write: write.id, attempt: write.attempts }, { signal }),
-                  )}
-                onreview={(decision) => void review(decision, write.id)}
+        {#if detail.writes.length || detail.groups?.length}
+          {#key detail.run.reviewToken}
+            {#each detail.groups ?? [] as group (JSON.stringify([group.destination, group.parent]))}
+              <RunChanges
+                {detail}
+                {revision}
+                {group}
+                {busy}
+                children={change}
+                destination={route
+                  ? undefined
+                  : (libraries.get(group.destination)?.source.displayName ?? "Unavailable library")}
               />
             {/each}
-          </ul>
+            {#if detail.writes.length}
+              <RunChanges
+                {detail}
+                {revision}
+                {busy}
+                children={change}
+              />
+            {/if}
+          {/key}
         {:else if preparing}
           <LoadingState
             inline
@@ -269,23 +239,15 @@ function review(decision: Api.ReviewDecision, write?: string) {
             title="No changes in this run"
           />
         {/if}
-        {#if next}
-          <Button
-            size="sm"
-            disabled={busy}
-            class="mx-(--dialog-padding)"
-            loading={paging}
-            onclick={() => void loadWrites()}
-          >
-            Load more changes
-          </Button>
-        {/if}
       </Tabs.Content>
       <Tabs.Content
         flush
         value="findings"
         class="p-(--dialog-padding)"
       >
+        {#if reviewable && detail.run.findingCount}
+          <p class="mb-3 text-label text-text-secondary">These findings stay open when you approve changes.</p>
+        {/if}
         <FindingsPanel
           runId={detail.run.id}
           revision={detail.run.findingCount}
@@ -294,6 +256,37 @@ function review(decision: Api.ReviewDecision, write?: string) {
           {onedit}
         />
       </Tabs.Content>
+      {#if detail.mappingRevision && detail.request}
+        <Tabs.Content
+          flush
+          value="rules"
+          class="space-y-3 p-(--dialog-padding) text-meta wrap-anywhere text-text-muted"
+        >
+          {#if detail.coverage}
+            <p>
+              {detail.coverage.incremental ? "Changed groups" : "Full libraries"}: {countLabel(
+                detail.coverage.items,
+                "item",
+              )} evaluated
+            </p>
+          {/if}
+          <div class="space-y-2 text-label text-text-secondary">
+            {#each detail.request.memberships ?? [] as route (JSON.stringify( [route.destination, route.destinationList] ))}
+              <p>
+                {route.sourceList} &rarr; {route.destinationList} &middot; {route.mirror ? "Mirror" : "Additions"}
+              </p>
+            {/each}
+            {#each detail.request.selections ?? [] as selected (selected.data)}
+              <p>
+                {sentenceLabel(selected.data)}: {strategies[selected.resolver].label}{selected.data === "progress"
+                  ? " \u00b7 " + sentenceLabel(detail.request.progressCounting ?? "contiguous")
+                  : ""}
+              </p>
+            {/each}
+          </div>
+          <p>Mapping revision: {detail.mappingRevision}</p>
+        </Tabs.Content>
+      {/if}
     </div>
   </Tabs.Root>
   {#if error || refreshError}
@@ -315,13 +308,13 @@ function review(decision: Api.ReviewDecision, write?: string) {
     <Dialog.Footer>
       {#snippet feedback()}
         {#if reviewable && impact?.pending}
-          <div class="mb-3 max-h-[24dvh] space-y-1.5 overflow-y-auto">
-            <div class="space-y-1">
-              <p class="text-label font-medium">{countLabel(impact.pending, "pending change")} across all pages</p>
-              {#if summary}<p class="text-meta leading-relaxed text-text-secondary">{summary}</p>{/if}
-            </div>
+          <div class="max-h-[22dvh] space-y-1.5 overflow-y-auto">
+            {#if summary}<p class="mb-2 text-meta text-text-secondary">{summary}</p>{/if}
             {#if impact.entryRemovals || impact.history}
-              <Notice tone="warning">
+              <Notice
+                class="mb-2"
+                tone="warning"
+              >
                 {#if impact.entryRemovals}
                   <p>Review each library entry removal before approving the remaining changes.</p>
                 {/if}
@@ -333,8 +326,12 @@ function review(decision: Api.ReviewDecision, write?: string) {
           </div>
         {/if}
       {/snippet}
+      {#if reviewable && impact?.pending}
+        <span class="mr-auto text-label font-medium tabular-nums max-sm:basis-full">
+          {countLabel(impact.pending, "pending change")}
+        </span>
+      {/if}
       <Button
-        class="mr-auto"
         variant="ghost"
         disabled={busy}
         onclick={() =>
@@ -348,8 +345,9 @@ function review(decision: Api.ReviewDecision, write?: string) {
       {#if reviewable}
         <Button
           variant="primary"
+          class="max-sm:flex-1"
           icon={CheckCheck}
-          disabled={busy || paging || impact?.pending === 0 || !!impact?.entryRemovals}
+          disabled={busy || impact?.pending === 0 || !!impact?.entryRemovals}
           onclick={() => void review({ action: "approve" })}
         >
           Approve all changes

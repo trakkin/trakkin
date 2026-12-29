@@ -511,14 +511,14 @@ pub(super) async fn edit_item(
     JsonBody(edit): JsonBody<Edit>,
 ) -> Result<Json<RunDetail>, HttpError> {
     let key = decode_item_key(&path.key)?;
-    Ok(Json(
+    Ok(Json(RunDetail::from_run(
         state
             .application
             .sync
             .edit(user.id, path.source_id, &key, edit.into())
-            .await?
-            .into(),
-    ))
+            .await?,
+        state.public_url(),
+    )))
 }
 
 #[utoipa::path(
