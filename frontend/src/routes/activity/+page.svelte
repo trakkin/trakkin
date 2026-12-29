@@ -1,5 +1,6 @@
 <script lang="ts">
 import Activity from "@lucide/svelte/icons/activity";
+import CalendarDays from "@lucide/svelte/icons/calendar-days";
 import ChevronDown from "@lucide/svelte/icons/chevron-down";
 import SearchX from "@lucide/svelte/icons/search-x";
 import {
@@ -84,6 +85,14 @@ $effect(() => {
             onclick={() =>
               (collapsed = expanded ? [...collapsed, group.key] : collapsed.filter((key) => key !== group.key))}
           >
+            <span
+              class="grid size-5 place-items-center rounded-control border border-accent/15 bg-accent/5 text-accent"
+            >
+              <CalendarDays
+                size={12}
+                aria-hidden="true"
+              />
+            </span>
             <span class="text-label font-semibold text-text-primary">{group.title}</span>
             <span>{group.date}</span>
             <span
@@ -101,7 +110,7 @@ $effect(() => {
         <ol
           id={`activity-day-${index}`}
           hidden={!expanded}
-          class="mt-1.5"
+          class="mt-2.5 space-y-2"
         >
           {#each group.events as event (event.id)}
             <ActivityRow

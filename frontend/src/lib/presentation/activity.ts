@@ -18,6 +18,15 @@ export const activityFilters = [
   { value: "attention", label: "Needs attention" },
 ] as const;
 
+export const activityIconStyle = {
+  accent: "border-accent/20 bg-accent/10 text-accent",
+  info: "border-info/20 bg-info/10 text-info",
+  success: "border-success/20 bg-success/10 text-success",
+  warning: "border-warning/20 bg-warning/10 text-warning",
+  danger: "border-danger/20 bg-danger/10 text-danger",
+  neutral: "border-border-subtle bg-surface-raised text-text-muted",
+};
+
 export const activityKindLabel = (kind: string) =>
   ({
     event: "History",
@@ -29,13 +38,13 @@ export const activityKindLabel = (kind: string) =>
   })[kind] ?? "Activity";
 
 export function activityStyle(event: Activity) {
-  if (["awaiting_review", "review"].includes(event.status)) return { icon: ShieldCheck, tone: "neutral" } as const;
+  if (["awaiting_review", "review"].includes(event.status)) return { icon: ShieldCheck, tone: "accent" } as const;
   if (["failed", "uncertain", "blocked"].includes(event.status) || event.kind === "warning")
     return { icon: CircleAlert, tone: event.status === "failed" ? "danger" : "warning" } as const;
   if (event.status === "applied") return { icon: Check, tone: "success" } as const;
-  if (event.kind === "event") return { icon: ClockArrowDown, tone: "neutral" } as const;
-  if (event.kind === "change") return { icon: ArrowDownLeft, tone: "neutral" } as const;
-  if (event.kind === "run") return { icon: GitMerge, tone: "neutral" } as const;
+  if (event.kind === "event") return { icon: ClockArrowDown, tone: "info" } as const;
+  if (event.kind === "change") return { icon: ArrowDownLeft, tone: "info" } as const;
+  if (event.kind === "run") return { icon: GitMerge, tone: "accent" } as const;
   if (event.kind === "scan") return { icon: ScanLine, tone: "neutral" } as const;
   return { icon: ArrowUpRight, tone: "neutral" } as const;
 }
