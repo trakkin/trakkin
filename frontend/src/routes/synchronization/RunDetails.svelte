@@ -124,12 +124,13 @@ function review(decision: Api.ReviewDecision, write?: string) {
 }
 </script>
 
-{#snippet change(write: Api.WriteDetail, paging: boolean)}
+{#snippet change(write: Api.WriteDetail, paging: boolean, nested: boolean)}
   <RunChange
     {write}
     {libraries}
     busy={busy || paging}
-    showRoute={!route}
+    {nested}
+    showRoute={!route && !nested}
     onresolve={(action) =>
       void perform((signal) =>
         Api.resolveAttempt(detail.run.id, { action, write: write.id, attempt: write.attempts }, { signal }),
@@ -147,9 +148,11 @@ function review(decision: Api.ReviewDecision, write?: string) {
     class="flex min-h-0 flex-1 flex-col"
     onValueChange={changeSection}
   >
-    <div class="shrink-0 border-b border-border-subtle px-(--dialog-padding)">
+    <div
+      class="flex shrink-0 flex-col border-b border-border-subtle px-(--dialog-padding) sm:flex-row-reverse sm:items-center sm:justify-between sm:gap-4"
+    >
       {#if route}
-        <div class="flex items-center gap-2 pt-2.5 text-label text-text-secondary">
+        <div class="flex min-w-0 items-center gap-2 pt-2.5 text-meta text-text-secondary sm:pt-0">
           {#each route as library, index}
             {#if index}<ArrowRight
                 size={14}
@@ -168,7 +171,10 @@ function review(decision: Api.ReviewDecision, write?: string) {
           {/each}
         </div>
       {/if}
-      <Tabs.List aria-label="Run sections">
+      <Tabs.List
+        aria-label="Run sections"
+        class="mr-auto shrink-0"
+      >
         <Tabs.Trigger value="changes">
           Changes{detail.run.writeCount ? ` (${detail.run.writeCount.toLocaleString()})` : ""}
         </Tabs.Trigger>
@@ -207,6 +213,7 @@ function review(decision: Api.ReviewDecision, write?: string) {
         {#if detail.writes.length || detail.groups?.length}
           {#key detail.run.reviewToken}
             {#each detail.groups ?? [] as group (JSON.stringify([group.destination, group.parent]))}
+              {const library = $derived(libraries.get(group.destination))}
               <RunChanges
                 {detail}
                 {revision}
@@ -215,7 +222,9 @@ function review(decision: Api.ReviewDecision, write?: string) {
                 children={change}
                 destination={route
                   ? undefined
-                  : (libraries.get(group.destination)?.source.displayName ?? "Unavailable library")}
+                  : library
+                    ? `${library.connection.displayName} \u00b7 ${library.source.displayName}`
+                    : "Unavailable library"}
               />
             {/each}
             {#if detail.writes.length}

@@ -4,16 +4,16 @@ import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
 import Check from "@lucide/svelte/icons/check";
 import ChevronRight from "@lucide/svelte/icons/chevron-right";
 import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
-import { Button, Chip, MediaArtwork, Notice, type ChipTone } from "@trakkin/svelte";
+import { Button, Chip, Notice, type ChipTone } from "@trakkin/svelte";
 import { sentenceLabel } from "@trakkin/svelte/format";
 import { untrack } from "svelte";
 import { catalogHref } from "#/lib/api/catalog.ts";
 import type { AttemptAction, ReviewDecision, WriteDetail, WriteStatus } from "#/lib/api/generated/client.ts";
 import type { SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
 import ValueChanges from "#/lib/components/ValueChanges.svelte";
-import { artworkImages } from "#/lib/presentation/artwork.ts";
 import { formatInstant } from "#/lib/presentation/format.ts";
 import { fieldLabel, valueLabel, writeChanges } from "#/lib/presentation/synchronization.ts";
+import RunArtwork from "#/routes/synchronization/RunArtwork.svelte";
 import WriteEvidence from "#/routes/synchronization/WriteEvidence.svelte";
 
 type Props = {
@@ -21,11 +21,12 @@ type Props = {
   libraries: Map<string, SourceDirectoryEntry>;
   busy: boolean;
   showRoute: boolean;
+  nested: boolean;
   onresolve: (action: AttemptAction) => void;
   onreview: (decision: ReviewDecision) => void;
 };
 
-let { write, libraries, busy, showRoute, onreview, onresolve }: Props = $props();
+let { write, libraries, busy, showRoute, nested, onreview, onresolve }: Props = $props();
 
 const tones: Partial<Record<WriteStatus, ChipTone>> = {
   queued: "info",
@@ -41,7 +42,7 @@ const destination = $derived(libraries.get(document.destination));
 const sources = $derived([
   ...new Set(document.contributors.map(({ source }) => libraries.get(source)?.source.displayName).filter(Boolean)),
 ]);
-const images = $derived(artworkImages(write.artwork, "portrait"));
+const title = $derived(document.title || document.itemKey);
 let expanded = $state(untrack(() => document.operation === "remove" && write.status === "review"));
 let confirming = $state(false);
 const detailsId = $props.id();
@@ -57,9 +58,6 @@ const listChange = $derived(
 );
 const visibleChanges = $derived(
   listChange ? changes.filter((change) => change.key !== "membership:" + listChange.name) : changes,
-);
-const inlineChange = $derived(
-  !listChange && document.operation === "update" && changes.length === 1 && document.fields[0].field.kind !== "note",
 );
 const warnings = $derived.by(() => {
   const items: string[] = [];
@@ -92,21 +90,16 @@ const warnings = $derived.by(() => {
 });
 </script>
 
-<li class="min-w-0">
-  <div class="interactive-row relative flex min-w-0 items-center gap-2.5 px-(--dialog-padding) py-2.5">
-    <ChevronRight
-      size={14}
-      class={["shrink-0 text-text-muted transition-transform", expanded && "rotate-90"]}
-      aria-hidden="true"
+<li class={["min-w-0", expanded && "bg-surface-raised/50"]}>
+  <div class="interactive-row relative flex min-w-0 items-center gap-3 px-(--dialog-padding) py-2.5">
+    <RunArtwork
+      artwork={write.artwork}
+      {title}
+      {nested}
     />
-    {#if images.length}<MediaArtwork
-        frame="thumbnail"
-        class="w-7 shrink-0"
-        {images}
-      />{/if}
     <div class="min-w-0 flex-1 space-y-1">
-      <div class={["flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1", inlineChange && "sm:flex-nowrap"]}>
-        <h3 class="min-w-0 text-label font-semibold wrap-anywhere">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <h3 class="mr-auto min-w-0 text-body font-semibold wrap-anywhere">
           <button
             type="button"
             class="cursor-pointer text-left outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent"
@@ -117,7 +110,7 @@ const warnings = $derived.by(() => {
               confirming = false;
             }}
           >
-            {document.title || document.itemKey}
+            {title}
           </button>
         </h3>
         {#if removing}
@@ -131,24 +124,22 @@ const warnings = $derived.by(() => {
           </span>
         {:else if document.operation === "create"}
           <span class="text-meta text-text-secondary">New library entry</span>
-        {:else if inlineChange}
-          <ValueChanges changes={visibleChanges} />
         {/if}
+        {#if write.status !== "review"}<Chip
+            size="inline"
+            tone={tones[write.status]}
+            status
+          >
+            {sentenceLabel(write.status)}
+          </Chip>{/if}
       </div>
-      {#if showRoute || write.status !== "review" || (document.operation === "create" && listChange)}
+      {#if showRoute || (document.operation === "create" && listChange)}
         <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-meta wrap-anywhere text-text-muted">
           {#if showRoute}<span>
               {#if destination}{destination.connection.displayName} &middot; {destination.source
                   .displayName}{:else}Unavailable library{/if}
             </span>{/if}
           {#if document.operation === "create" && listChange}<span>New library entry</span>{/if}
-          {#if write.status !== "review"}<Chip
-              size="inline"
-              tone={tones[write.status]}
-              status
-            >
-              {sentenceLabel(write.status)}
-            </Chip>{/if}
         </div>
       {/if}
       {#if removing}
@@ -157,8 +148,8 @@ const warnings = $derived.by(() => {
             {fieldLabel(field.field)} &middot; {valueLabel(field.value)}
           </p>
         {/each}
-      {:else if !inlineChange}
-        <ValueChanges changes={visibleChanges} />
+      {:else}
+        <div class="w-fit max-w-full"><ValueChanges changes={visibleChanges} /></div>
       {/if}
       {#if write.outcome === "unchanged"}<p class="text-meta text-text-muted">
           Already matched. No change to undo.
@@ -187,9 +178,14 @@ const warnings = $derived.by(() => {
       {#if write.error}<Notice tone={write.status === "failed" ? "danger" : "warning"}>{write.error}</Notice>{/if}
       {#if write.resolution}<p class="text-meta text-text-secondary">{write.resolution}</p>{/if}
     </div>
+    <ChevronRight
+      size={15}
+      class={["shrink-0 text-text-muted transition-transform", expanded && "rotate-90"]}
+      aria-hidden="true"
+    />
   </div>
   {#if write.status === "uncertain" && write.attempts > 0}
-    <div class="space-y-2 px-(--dialog-padding) pb-3">
+    <div class="mx-(--dialog-padding) space-y-2 border-t border-border-subtle pt-2.5 pb-3">
       <p class="text-meta text-text-secondary">
         The provider may have applied this change on attempt {write.attempts}. Checking again or acknowledging the
         result won't resend it.
@@ -220,7 +216,7 @@ const warnings = $derived.by(() => {
   {#if expanded}
     <div
       id={detailsId}
-      class="space-y-2 px-(--dialog-padding) pb-3"
+      class="mx-(--dialog-padding) space-y-2 border-t border-border-subtle pt-2.5 pb-3"
     >
       <div class="flex flex-wrap items-center gap-1.5 text-meta wrap-anywhere text-text-muted">
         {#if document.origin !== "policy" || sources.length}

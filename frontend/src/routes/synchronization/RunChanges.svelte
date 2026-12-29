@@ -1,6 +1,6 @@
 <script lang="ts">
 import ChevronRight from "@lucide/svelte/icons/chevron-right";
-import { Button, LoadingState, MediaArtwork, Notice } from "@trakkin/svelte";
+import { Button, LoadingState, Notice } from "@trakkin/svelte";
 import { countLabel } from "@trakkin/svelte/format";
 import { onDestroy, untrack, type Snippet } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
@@ -12,8 +12,8 @@ import {
   type WritesPage,
 } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
-import { artworkImages } from "#/lib/presentation/artwork.ts";
 import { sessionRequest } from "#/lib/state/session.ts";
+import RunArtwork from "#/routes/synchronization/RunArtwork.svelte";
 
 type Props = {
   detail: RunDetail;
@@ -21,7 +21,7 @@ type Props = {
   group?: WriteGroup;
   destination?: string;
   busy: boolean;
-  children: Snippet<[WriteDetail, boolean]>;
+  children: Snippet<[WriteDetail, boolean, boolean]>;
 };
 
 let { detail, revision, group, destination, busy, children }: Props = $props();
@@ -33,7 +33,6 @@ let error = $state("");
 const pages = latestRequest();
 const next = $derived(extra ? extra.nextCursor : group ? undefined : detail.nextWriteCursor);
 const writes = $derived(group ? (extra?.writes ?? []) : [...detail.writes, ...(extra?.writes ?? [])]);
-const images = $derived(group ? artworkImages(group.artwork, "portrait") : []);
 
 onDestroy(pages.cancel);
 
@@ -81,7 +80,7 @@ async function load(refresh = false) {
     class="divide-y divide-border-subtle"
   >
     {#each writes as write (write.id)}
-      {@render children(write, paging)}
+      {@render children(write, paging, !!group)}
     {/each}
   </ul>
   {#if error}
@@ -123,18 +122,12 @@ async function load(refresh = false) {
     class="group/parent border-b border-border-subtle"
   >
     <summary
-      class="interactive-row flex cursor-pointer list-none items-center gap-2.5 px-(--dialog-padding) py-2.5 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset [&::-webkit-details-marker]:hidden"
+      class="interactive-row flex cursor-pointer list-none items-center gap-3 px-(--dialog-padding) py-2.5 outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset [&::-webkit-details-marker]:hidden"
     >
-      <ChevronRight
-        size={14}
-        class="shrink-0 text-text-muted transition-transform group-open/parent:rotate-90"
-        aria-hidden="true"
+      <RunArtwork
+        artwork={group.artwork}
+        title={group.title}
       />
-      {#if images.length}<MediaArtwork
-          frame="thumbnail"
-          class="w-7 shrink-0"
-          {images}
-        />{/if}
       <span class="min-w-0 flex-1 wrap-anywhere">
         <span class="block text-body font-semibold">{group.title}</span>
         {#if destination}<span class="block text-meta text-text-muted">{destination}</span>{/if}
@@ -151,8 +144,13 @@ async function load(refresh = false) {
           </span>{/if}
         {#if group.attention}<span class="block text-meta text-warning">{group.attention} to check</span>{/if}
       </span>
+      <ChevronRight
+        size={15}
+        class="shrink-0 text-text-muted transition-transform group-open/parent:rotate-90"
+        aria-hidden="true"
+      />
     </summary>
-    {#if open}<div class="border-t border-border-subtle bg-surface-canvas/30 sm:pl-5">{@render list()}</div>{/if}
+    {#if open}<div class="border-t border-border-subtle bg-surface-canvas/30 pl-4 sm:pl-8">{@render list()}</div>{/if}
   </details>
 {:else}
   {@render list()}

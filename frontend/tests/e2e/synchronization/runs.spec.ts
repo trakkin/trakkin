@@ -182,9 +182,11 @@ test("previews proposed progress and approves the run explicitly", async ({ page
 test("a series loads on expansion and keeps the reviewed episode visible across pages", async ({ page }) => {
   let skipped = false;
   let requests = 0;
+  const poster = `/api/v1/sources/${destination}/items/736572696573/artwork/portrait`;
+  const still = `/api/v1/sources/${destination}/items/3432/artwork/landscape`;
   const change = {
     id: "first",
-    artwork: { portrait: null, square: null, landscape: null },
+    artwork: { portrait: null, square: null, landscape: still },
     status: "review",
     attempts: 0,
     document: {
@@ -218,7 +220,7 @@ test("a series loads on expansion and keeps the reviewed episode visible across 
         destination,
         parent: "series/42",
         title: "Test series",
-        artwork: change.artwork,
+        artwork: { portrait: poster, square: null, landscape: null },
         count: 2,
         pending: skipped ? 1 : 2,
         attention: skipped ? 1 : 2,
@@ -230,6 +232,8 @@ test("a series loads on expansion and keeps the reviewed episode visible across 
   });
   await mockApi(page, async (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname === poster || url.pathname === still)
+      return route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg"/>' });
     if (url.pathname === "/api/v1/sync/runs/" + runId) return json(route, detail());
     if (url.pathname === "/api/v1/sync/runs/" + runId + "/review") {
       expect(route.request().postDataJSON()).toEqual({
@@ -262,9 +266,11 @@ test("a series loads on expansion and keeps the reviewed episode visible across 
   await page.goto("/synchronization?run=" + runId);
   const dialog = page.getByRole("dialog", { name: "Two pages" });
   await expect(dialog.getByText("2 to check")).toBeVisible();
+  await expect(dialog.locator("img")).toHaveAttribute("src", poster);
   expect(requests).toBe(0);
   await dialog.getByText("Test series").click();
   await expect(dialog.getByRole("button", { name: "First title" })).toBeVisible();
+  await expect(dialog.getByRole("listitem").locator("img")).toHaveAttribute("src", still);
   await dialog.getByRole("button", { name: "Load more changes" }).click();
   const later = dialog.getByRole("listitem").filter({ hasText: "Later title" });
   await expect(later).toContainText("This change clears a value.");
