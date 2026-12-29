@@ -8,7 +8,7 @@ import { catalogHref } from "#/lib/api/catalog.ts";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { getActivity, type Activity, type ActivityDetail } from "#/lib/api/generated/client.ts";
 import DetailNavigation from "#/lib/components/DetailNavigation.svelte";
-import { activityIconStyle, activityKindLabel, activityStyle } from "#/lib/presentation/activity.ts";
+import { activityKindLabel, activityStyle } from "#/lib/presentation/activity.ts";
 import { artworkImages } from "#/lib/presentation/artwork.ts";
 import { formatInstant } from "#/lib/presentation/format.ts";
 import { triggerLabel } from "#/lib/presentation/synchronization.ts";
@@ -114,7 +114,7 @@ $effect(() => {
             {/if}
             <div class="grid min-w-0 gap-2 text-meta text-text-muted">
               <div class="control-group flex-wrap">
-                <span class={["grid size-5 place-items-center rounded-full border", activityIconStyle[style.tone]]}>
+                <span class="grid size-5 place-items-center text-text-muted">
                   <style.icon
                     size={12}
                     aria-hidden="true"

@@ -1,16 +1,9 @@
 <script lang="ts">
-import { Chip } from "@trakkin/svelte";
-
 type Props = { rejected: boolean; class?: string };
 
 let { rejected, class: className }: Props = $props();
 </script>
 
-<Chip
-  size="inline"
-  class={className}
-  tone={rejected ? "neutral" : "success"}
-  status
->
+<span class={["text-meta", rejected ? "font-medium text-text-secondary" : "text-text-muted", className]}>
   {rejected ? "Excluded" : "Valid"}
-</Chip>
+</span>

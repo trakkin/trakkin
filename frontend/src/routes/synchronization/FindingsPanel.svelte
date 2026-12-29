@@ -2,7 +2,7 @@
 import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
 import ChevronDown from "@lucide/svelte/icons/chevron-down";
 import ListChecks from "@lucide/svelte/icons/list-checks";
-import { Button, Chip, EmptyState } from "@trakkin/svelte";
+import { Button, EmptyState } from "@trakkin/svelte";
 import { countLabel } from "@trakkin/svelte/format";
 import { findings, type Finding, type Policy } from "#/lib/api/generated/client.ts";
 import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
@@ -78,13 +78,9 @@ $effect(() => {
                 {/if}
               </span>
               <span class="flex shrink-0 items-center gap-2">
-                <Chip
-                  tone={finding.kind === "planning_failed" || finding.kind === "destination_unavailable"
-                    ? "danger"
-                    : "warning"}
-                >
+                <span class="text-meta text-text-secondary tabular-nums">
                   {countLabel(finding.count, finding.kind === "no_destination_match" ? "item" : "finding")}
-                </Chip>
+                </span>
                 <ChevronDown
                   size={14}
                   class={["text-text-muted", expanded && "rotate-180"]}

@@ -93,21 +93,12 @@ function describe(ids: string[]) {
       {const data = $derived(policy.draft.request.selections ?? [{ data: "progress" }])}
       <Panel class="grid min-w-0 items-center gap-3 p-3 @2xl:grid-cols-[minmax(0,1fr)_auto]">
         <div class="min-w-0 space-y-1.5">
-          <div class="control-group flex-wrap text-label">
+          <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-label">
             <h3 class="min-w-0 wrap-anywhere font-semibold">{policy.draft.name}</h3>
-            <Chip
-              size="inline"
-              tone={policy.draft.enabled ? "success" : "neutral"}
-              status
-            >
+            <span class="text-meta text-text-muted">
               {policy.draft.enabled ? "Automatic" : "On demand"}
-            </Chip>
-            {#if policy.draft.review}<Chip
-                size="inline"
-                tone="accent"
-              >
-                Review required
-              </Chip>{:else}<Chip size="inline">Applies directly</Chip>{/if}
+              &middot; {policy.draft.review ? "Review required" : "Applies directly"}
+            </span>
           </div>
           <p class="flex min-w-0 flex-wrap items-center gap-1.5 text-meta text-text-secondary">
             <span
@@ -178,6 +169,7 @@ function describe(ids: string[]) {
           </Button>
           <div class="control-group ml-auto shrink-0 @sm:border-l @sm:border-border-subtle @sm:pl-2">
             <IconButton
+              variant="ghost"
               size="sm"
               icon={Pencil}
               label="Edit policy"
@@ -185,6 +177,7 @@ function describe(ids: string[]) {
               onclick={() => onedit(policy)}
             />
             <IconButton
+              variant="ghost"
               size="sm"
               icon={Copy}
               label="Duplicate policy"
@@ -192,6 +185,7 @@ function describe(ids: string[]) {
               onclick={() => onduplicate(policy)}
             />
             <IconButton
+              variant="ghost"
               size="sm"
               icon={Trash}
               label="Delete policy"
