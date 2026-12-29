@@ -85,45 +85,51 @@ function toggle() {
             {/snippet}
           </MediaArtwork>
           <div class="min-w-0 flex-1">
-            <div class="control-group min-w-0 text-label">
-              <h3
-                class="min-w-0 line-clamp-2 font-semibold wrap-anywhere text-text-primary"
-                {title}
-              >
-                {#if href}
-                  <a
-                    {href}
-                    class="hover:text-accent hover:underline"
-                  >
-                    {name}
-                  </a>
-                {:else if details || disclosure}
-                  <button
-                    type="button"
-                    aria-controls={controls}
-                    aria-expanded={expanded}
-                    title={toggleLabel}
-                    disabled={detailsDisabled}
-                    class="max-w-full cursor-pointer text-left outline-none after:absolute after:inset-0 after:rounded-control focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent disabled:cursor-wait"
-                    onclick={toggle}
-                  >
-                    {name}
-                  </button>
-                {:else}{name}{/if}
-              </h3>
-              <Chip
-                size="inline"
-                tone={status.tone}
-                status={!status.pending}
-                aria-label={status.label}
-                aria-live="polite"
-                title={status.label}
-              >
-                {#if status.pending}<Spinner size={12} />{/if}{status.label}
-              </Chip>
-            </div>
+            <h3
+              class="min-w-0 line-clamp-2 text-label font-semibold wrap-anywhere text-text-primary"
+              {title}
+            >
+              {#if href}
+                <a
+                  {href}
+                  class="hover:text-accent hover:underline"
+                >
+                  {name}
+                </a>
+              {:else if details || disclosure}
+                <button
+                  type="button"
+                  aria-controls={controls}
+                  aria-expanded={expanded}
+                  title={toggleLabel}
+                  disabled={detailsDisabled}
+                  class="max-w-full cursor-pointer text-left outline-none after:absolute after:inset-0 after:rounded-control focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent disabled:cursor-wait"
+                  onclick={toggle}
+                >
+                  {name}
+                </button>
+              {:else}{name}{/if}
+            </h3>
             <div class="mt-0.5 flex min-w-0 items-center gap-1.5 text-meta text-text-muted">{@render metadata()}</div>
           </div>
+        </div>
+        <div
+          role="status"
+          aria-label={status.label}
+          class="shrink-0"
+        >
+          {#if status.pending}
+            <span class="inline-flex items-center gap-1.5 text-meta text-text-secondary">
+              <Spinner size={12} />{status.label}
+            </span>
+          {:else}
+            <Chip
+              tone={status.tone}
+              status
+            >
+              {status.label}
+            </Chip>
+          {/if}
         </div>
         <div class="control-group relative ml-auto min-w-0 max-w-full flex-wrap justify-end">
           {@render actions()}
@@ -133,6 +139,7 @@ function toggle() {
               aria-expanded={expanded}
               label={disclosure || detailsLabel ? toggleLabel : "Details"}
               title={toggleLabel}
+              variant="ghost"
               size="sm"
               disabled={detailsDisabled}
               onclick={toggle}

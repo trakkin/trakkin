@@ -166,7 +166,8 @@ test("authenticates and discovers native scopes", async ({ page }) => {
   connectionMockModes.add("deferRefresh");
   await page.getByRole("button", { name: "Refresh integrations", exact: true }).click();
   await expect.poll(() => staleConnectionRefreshRequested).toBe(true);
-  await page.getByLabel("Rename Fixture account").click();
+  await page.getByRole("button", { name: "Actions for Fixture account" }).click();
+  await page.getByRole("menuitem", { name: "Rename" }).click();
   const rename = page.getByRole("dialog", { name: "Rename connection" });
   await rename.getByLabel("Name").fill("Renamed fixture account");
   await rename.getByRole("button", { name: "Save connection name" }).click();
@@ -369,7 +370,10 @@ test("collapsed authentication keeps polling and deletion aborts the in-flight c
   await expect.poll(() => continuationRequests).toBe(1);
   await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
   await expect(page.getByText("Complete authentication with the provider.")).toBeVisible();
-  await page.getByRole("button", { name: "Disconnect Fixture account" }).focus();
+  await page.getByRole("button", { name: "Actions for Fixture account" }).press("Enter");
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("menuitem", { name: "Disconnect" })).toBeFocused();
   await page.keyboard.press("Enter");
   await page.getByRole("checkbox", { name: /Forget this connection/ }).check();
   await page.getByRole("button", { name: "Forget permanently" }).focus();

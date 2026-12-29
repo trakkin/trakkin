@@ -28,7 +28,7 @@ test("shows connections without per-library reads or preloading provider choices
   await page.goto("/integrations/connections");
   const row = page.getByRole("listitem", { name: connection.displayName });
   await expect(row.getByText("Connected", { exact: true })).toBeVisible();
-  await expect(row.getByRole("button", { name: "Rename Fixture account" })).toBeEnabled();
+  await expect(row.getByRole("button", { name: "Actions for Fixture account" })).toBeEnabled();
   await expect(page.getByText("Setup required", { exact: true })).toHaveCount(0);
   expect(requests).toEqual(["/api/v1/connections"]);
 });
@@ -178,7 +178,8 @@ test("creates and edits active provider connections without stale command state"
   await expect(page.getByRole("button", { name: "Continue" })).toBeEnabled();
   await page.getByRole("button", { name: "Close" }).click();
 
-  await page.getByRole("button", { name: "Rename Fixture account" }).click();
+  await page.getByRole("button", { name: "Actions for Fixture account" }).click();
+  await page.getByRole("menuitem", { name: "Rename" }).click();
   const renameDrawer = page.getByRole("dialog", { name: "Rename connection" });
   const name = renameDrawer.getByRole("textbox", { name: "Name" });
   const saveName = renameDrawer.getByRole("button", { name: "Save connection name" });
@@ -200,24 +201,27 @@ test("creates and edits active provider connections without stale command state"
   releaseRename();
   await renameResponse;
   await expect(renameDrawer).toBeHidden();
-  await expect(page.getByRole("button", { name: "Rename Renamed fixture" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Actions for Renamed fixture" })).toBeFocused();
   await expect(page.getByText("Renamed fixture", { exact: true })).toBeVisible();
   expect(renamedDisplayName).toBe("Renamed fixture");
-  const archiveRename = page.getByRole("button", { name: "Rename Archive fixture" });
-  await archiveRename.click();
+  const archiveActions = page.getByRole("button", { name: "Actions for Archive fixture" });
+  await archiveActions.click();
+  await page.getByRole("menuitem", { name: "Rename" }).click();
   await expect(name).toHaveValue("Archive fixture");
   await name.fill("Current archive draft");
   await expect(saveName).toBeEnabled();
   await renameDrawer.getByRole("button", { name: "Cancel" }).click();
-  await expect(archiveRename).toBeFocused();
+  await expect(archiveActions).toBeFocused();
 
-  await page.getByRole("button", { name: "Disconnect Renamed fixture" }).click();
+  await page.getByRole("button", { name: "Actions for Renamed fixture" }).click();
+  await page.getByRole("menuitem", { name: "Disconnect" }).click();
   await expect(page.getByRole("alertdialog", { name: "Disconnect Renamed fixture?" })).toBeVisible();
   await page.getByRole("checkbox", { name: /Forget this connection/ }).check();
   await page.getByRole("button", { name: "Forget permanently" }).click();
   await expect.poll(() => deletionRequested).toBe(true);
   await page.getByRole("button", { name: "Cancel" }).click();
-  await page.getByRole("button", { name: "Disconnect Archive fixture" }).click();
+  await page.getByRole("button", { name: "Actions for Archive fixture" }).click();
+  await page.getByRole("menuitem", { name: "Disconnect" }).click();
   const archiveDeletionDialog = page.getByRole("alertdialog", { name: "Disconnect Archive fixture?" });
   await expect(archiveDeletionDialog).toContainText("Saved credentials will be deleted.");
   await expect(archiveDeletionDialog.getByRole("button", { name: "Disconnect" })).toBeEnabled();
@@ -631,7 +635,8 @@ test("configuration success preserves a completed rename and a newer draft", asy
   await expect.poll(() => saving).toBe(true);
   expect(saved?.secretPatches).toEqual([]);
   await page.getByLabel("API token").fill("Newer replacement");
-  await page.getByRole("button", { name: "Rename Fixture account" }).click();
+  await page.getByRole("button", { name: "Actions for Fixture account" }).click();
+  await page.getByRole("menuitem", { name: "Rename" }).click();
   await page.getByRole("dialog", { name: "Rename connection" }).getByLabel("Name").fill("Newer name");
   await page.getByRole("button", { name: "Save connection name" }).click();
   await expect(page.getByText("Newer name", { exact: true })).toBeVisible();

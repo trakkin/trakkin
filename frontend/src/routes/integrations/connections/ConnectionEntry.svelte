@@ -1,5 +1,6 @@
 <script lang="ts">
 import CircleCheck from "@lucide/svelte/icons/circle-check";
+import Ellipsis from "@lucide/svelte/icons/ellipsis";
 import ExternalLink from "@lucide/svelte/icons/external-link";
 import KeyRound from "@lucide/svelte/icons/key-round";
 import Pencil from "@lucide/svelte/icons/pencil";
@@ -9,6 +10,7 @@ import Trash from "@lucide/svelte/icons/trash";
 import {
   Button,
   CopyButton,
+  DropdownMenu,
   IconButton,
   LoadingState,
   Notice,
@@ -64,6 +66,7 @@ let { connection, sources, expanded, providerName, ontoggle, onaction, onconfigu
 
 let section = $state(untrack(() => (sources.length ? "libraries" : "settings")));
 const detailsId = $props.id();
+let actionTrigger = $state<HTMLButtonElement | null>(null);
 let inspection = $state<ConnectionInspection>();
 let methodKey = $state("");
 let configuration = $state<FieldDrafts>({});
@@ -267,6 +270,7 @@ function cancelDiscovery() {
 </script>
 
 <DirectoryRow
+  inline
   name={connection.displayName}
   icon={Server}
   images={iconImages(connection.icon, connection.providerIcon)}
@@ -284,22 +288,36 @@ function cancelDiscovery() {
     </span>
   {/snippet}
   {#snippet actions()}
-    <IconButton
-      size="sm"
-      label={`Rename ${connection.displayName}`}
-      title="Rename connection"
-      aria-haspopup="dialog"
-      onclick={(event: MouseEvent & { currentTarget: HTMLButtonElement }) => onaction("rename", event.currentTarget)}
-      icon={Pencil}
-    />
-    <IconButton
-      size="sm"
-      label={`Disconnect ${connection.displayName}`}
-      title="Disconnect connection"
-      variant="danger"
-      onclick={(event: MouseEvent & { currentTarget: HTMLButtonElement }) => onaction("delete", event.currentTarget)}
-      icon={Trash}
-    />
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger bind:ref={actionTrigger}>
+        {#snippet child({ props })}
+          <IconButton
+            {...props}
+            size="sm"
+            variant="ghost"
+            label={`Actions for ${connection.displayName}`}
+            icon={Ellipsis}
+          />
+        {/snippet}
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Content align="end">
+        <DropdownMenu.Item onSelect={() => actionTrigger && onaction("rename", actionTrigger)}>
+          <Pencil
+            size={14}
+            aria-hidden="true"
+          />Rename
+        </DropdownMenu.Item>
+        <DropdownMenu.Item
+          tone="danger"
+          onSelect={() => actionTrigger && onaction("delete", actionTrigger)}
+        >
+          <Trash
+            size={14}
+            aria-hidden="true"
+          />Disconnect
+        </DropdownMenu.Item>
+      </DropdownMenu.Content>
+    </DropdownMenu.Root>
   {/snippet}
   {#if error}
     <Notice

@@ -93,7 +93,8 @@ async function setAutomatic(checked: boolean) {
   label={`Remove provider ${name}`}
   title="Remove provider"
   size="sm"
-  variant="danger"
+  variant="ghost"
+  class="hover:text-danger focus-visible:text-danger"
   disabled={busy}
   onclick={onremove}
   icon={Trash}

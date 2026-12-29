@@ -524,7 +524,8 @@ function removalDescription(): string {
                       label={`Remove source ${source.repositoryUrl}`}
                       onclick={() => requestSourceRemoval(source)}
                       title="Remove source"
-                      variant="danger"
+                      variant="ghost"
+                      class="hover:text-danger focus-visible:text-danger"
                       icon={Trash}
                     />
                   {/snippet}

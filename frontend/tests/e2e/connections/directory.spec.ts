@@ -39,8 +39,9 @@ test("connection renaming keeps focus and recovers from errors", async ({ page }
     return fallback(route);
   });
   await page.goto("/integrations/connections");
-  const trigger = page.getByRole("button", { name: `Rename ${connection.displayName}` });
-  await trigger.click();
+  const trigger = page.getByRole("button", { name: `Actions for ${connection.displayName}` });
+  await trigger.press("Enter");
+  await page.getByRole("menuitem", { name: "Rename" }).press("Enter");
   const editor = page.getByRole("dialog", { name: "Rename connection" });
   const name = editor.getByRole("textbox", { name: "Name" });
   await expect(name).toBeFocused();
