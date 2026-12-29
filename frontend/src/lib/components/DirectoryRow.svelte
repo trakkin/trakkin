@@ -68,7 +68,7 @@ function toggle() {
   <div class="interactive-row">
     <div class="page-gutter @container relative min-w-0 py-3">
       <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div class={["flex min-w-0 items-center gap-2.5", inline ? "flex-1" : "basis-full @xl:flex-1"]}>
+        <div class={["flex min-w-0 basis-full items-center gap-2.5", inline ? "@xs:flex-1" : "@xl:flex-1"]}>
           {@render leading?.()}
           <MediaArtwork
             shape="square"
@@ -103,7 +103,7 @@ function toggle() {
                   aria-expanded={expanded}
                   title={toggleLabel}
                   disabled={detailsDisabled}
-                  class="max-w-full cursor-pointer text-left outline-none after:absolute after:inset-0 after:rounded-control focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent disabled:cursor-wait"
+                  class="line-clamp-2 max-w-full cursor-pointer text-left outline-none after:absolute after:inset-0 after:rounded-control focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent disabled:cursor-wait"
                   onclick={toggle}
                 >
                   {name}
@@ -118,18 +118,13 @@ function toggle() {
           aria-label={status.label}
           class="shrink-0"
         >
-          {#if status.pending}
-            <span class="inline-flex items-center gap-1.5 text-meta text-text-secondary">
-              <Spinner size={12} />{status.label}
-            </span>
-          {:else}
-            <Chip
-              tone={status.tone}
-              status
-            >
-              {status.label}
-            </Chip>
-          {/if}
+          <Chip
+            size="xs"
+            tone={status.pending ? "neutral" : status.tone}
+            status={!status.pending}
+          >
+            {#if status.pending}<Spinner size={12} />{/if}{status.label}
+          </Chip>
         </div>
         <div class="control-group relative ml-auto min-w-0 max-w-full flex-wrap justify-end">
           {@render actions()}
