@@ -105,7 +105,7 @@ impl Snapshot {
         if basis.len() != sources.len() {
             return Err(Error::Unavailable);
         }
-        let profiles = sqlx::query_as::<_, (Uuid, Json<Profile>)>(
+        let profiles: BTreeMap<_, _> = sqlx::query_as::<_, (Uuid, Json<Profile>)>(
             r#"
 SELECT source_id, profile FROM catalog_source_updates
 WHERE source_id = any($1) AND profile IS NOT NULL
@@ -142,7 +142,12 @@ WHERE id = any($1)
         let mut items = items(tx, sources, scope.as_deref()).await?;
         restore_origins(tx, inputs, &mut items, scope.is_some()).await?;
         let events = if history {
-            history_snapshot(tx, sources, inputs).await?
+            history_snapshot(tx, sources, Some(inputs)).await?
+        } else if profiles
+            .iter()
+            .any(|(id, p)| !inputs.contains(id) && p.first_watch_only)
+        {
+            history_snapshot(tx, inputs, None).await?
         } else {
             Vec::new()
         };
@@ -414,10 +419,11 @@ async fn restore_origins(
 async fn history_snapshot(
     tx: &mut PgConnection,
     sources: &[Uuid],
-    inputs: &[Uuid],
+    inputs: Option<&[Uuid]>,
 ) -> Result<Vec<(Uuid, CatalogEvent)>, Error> {
-    let rows: Vec<(Uuid, Uuid, Json<Event>)> = sqlx::query_as(
-        r#"
+    let rows: Vec<(Uuid, Uuid, Json<Event>)> = if let Some(inputs) = inputs {
+        sqlx::query_as(
+            r#"
 SELECT source_id, id, document
 FROM catalog_events
 WHERE
@@ -425,11 +431,26 @@ WHERE
     AND (source_id = any($2) OR id IN (SELECT id FROM unattributed_events))
 ORDER BY occurred_at, source_id, event_key
 "#,
-    )
-    .bind(sources)
-    .bind(inputs)
-    .fetch_all(tx)
-    .await?;
+        )
+        .bind(sources)
+        .bind(inputs)
+        .fetch_all(tx)
+        .await?
+    } else {
+        sqlx::query_as(
+            r#"
+SELECT DISTINCT ON (source_id, item_key) source_id, id, document
+FROM catalog_events
+WHERE
+    source_id = ANY($1) AND item_key IS NOT NULL AND kind = 'completed'
+    AND NOT deleted AND document #>> '{time,kind}' = 'instant'
+ORDER BY source_id, item_key, occurred_at, event_key
+"#,
+        )
+        .bind(sources)
+        .fetch_all(tx)
+        .await?
+    };
     Ok(rows
         .into_iter()
         .map(|(source, id, Json(event))| (source, CatalogEvent { id, event }))

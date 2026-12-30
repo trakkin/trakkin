@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use trakkin::{
     adapters::provider::library::Events,
     models::{
-        catalog::{Event, EventKind, Moment, WriteEffect},
+        catalog::{Event, EventKind, Moment, MutationContract, WriteEffect},
         sync::Operation,
     },
 };
@@ -12,27 +12,31 @@ use super::*;
 
 struct FirstWatch {
     limited: Uuid,
+    single_view: bool,
     written: AtomicBool,
 }
 
 const FIRST: i64 = 1_700_000_000_000;
 
-fn movie(tracked: bool, watched: bool) -> Item {
-    Item {
-        key: "movie".into(),
-        title: "Movie".into(),
-        capability_profile: "movie".into(),
-        addresses: vec![ContentAddress::reference("example.movies://movie/7")],
-        state: Some(State {
-            tracked,
-            fields: vec![FieldValue {
-                field: Field::Completed,
-                value: Some(ItemValue::Flag(watched)),
-                changed_at: None,
-            }],
-            revision: None,
-        }),
-        ..Default::default()
+impl FirstWatch {
+    fn item(&self, tracked: bool, watched: bool) -> Item {
+        Item {
+            parent: self.single_view.then(|| "series".into()),
+            key: "movie".into(),
+            title: "Movie".into(),
+            capability_profile: "movie".into(),
+            addresses: vec![ContentAddress::reference("example.movies://movie/7")],
+            state: Some(State {
+                tracked,
+                fields: vec![FieldValue {
+                    field: Field::Completed,
+                    value: Some(ItemValue::Flag(watched)),
+                    changed_at: (watched && self.single_view).then_some(FIRST),
+                }],
+                revision: Some(format!("{tracked}/{watched}")),
+            }),
+            ..Default::default()
+        }
     }
 }
 
@@ -46,9 +50,9 @@ impl Gateway for FirstWatch {
     ) -> Result<ItemPage, Error> {
         Ok(ItemPage {
             items: if target.id == SOURCE {
-                vec![movie(true, true)]
+                vec![self.item(true, true)]
             } else if self.limited == SOURCE {
-                vec![movie(true, false)]
+                vec![self.item(true, false)]
             } else {
                 Vec::new()
             },
@@ -67,6 +71,8 @@ impl Gateway for FirstWatch {
     ) -> Result<Events, Error> {
         Ok(Events {
             events: [FIRST + 100_000, FIRST]
+                .into_iter()
+                .filter(|_| !self.single_view)
                 .map(|time| Event {
                     id: Some(time.to_string()),
                     item: Some("movie".into()),
@@ -75,7 +81,7 @@ impl Gateway for FirstWatch {
                     references: vec![],
                     progress: None,
                 })
-                .into(),
+                .collect(),
             cursor: None,
             replay_cursor: None,
             deleted_ids: vec![],
@@ -91,6 +97,11 @@ impl Gateway for FirstWatch {
             lookup_namespaces: ["example.movies".into()].into(),
             identity_namespaces: ["example.movies".into()].into(),
             maximum_writes: 1,
+            mutation: Some(MutationContract {
+                checks_revision: true,
+                atomic: false,
+                deduplicates_operations: false,
+            }),
             capability_profiles: vec![CapabilityProfile {
                 id: "movie".into(),
                 creatable: destination && self.limited == DESTINATION,
@@ -121,7 +132,7 @@ impl Gateway for FirstWatch {
             .into_iter()
             .map(|reference| Lookup {
                 reference,
-                outcome: Ok(vec![movie(false, false)]),
+                outcome: Ok(vec![self.item(false, false)]),
             })
             .collect())
     }
@@ -132,9 +143,13 @@ impl Gateway for FirstWatch {
         _: Vec<String>,
     ) -> Result<BTreeMap<String, ItemResult>, Error> {
         let watched = self.written.load(Ordering::SeqCst);
+        let item = self.item(
+            self.limited == SOURCE || watched || self.single_view,
+            watched,
+        );
         Ok(BTreeMap::from([(
             "movie".into(),
-            ItemResult::Found(Box::new(movie(self.limited == SOURCE || watched, watched))),
+            ItemResult::Found(Box::new(item)),
         )]))
     }
 
@@ -148,7 +163,7 @@ impl Gateway for FirstWatch {
         assert!(write.fields.is_empty());
         assert_eq!(
             write.operation,
-            if self.limited == SOURCE {
+            if self.limited == SOURCE || self.single_view {
                 Operation::AppendEvent
             } else {
                 Operation::Create
@@ -160,7 +175,7 @@ impl Gateway for FirstWatch {
             "movie".into(),
             WriteOutcome::History {
                 native_id: "watch:movie".into(),
-                result: Ok(Box::new(movie(true, true))),
+                result: Ok(Box::new(self.item(true, true))),
             },
         )]))
     }
@@ -168,18 +183,30 @@ impl Gateway for FirstWatch {
 
 #[tokio::test]
 async fn first_watch_takes_precedence_over_progress_in_either_direction() {
-    sync_first_watch(SOURCE, true).await;
-    sync_first_watch(DESTINATION, true).await;
-    sync_first_watch(DESTINATION, false).await;
+    sync_first_watch(SOURCE, &[Selection::Progress, Selection::History], false).await;
+    sync_first_watch(
+        DESTINATION,
+        &[Selection::Progress, Selection::History],
+        false,
+    )
+    .await;
+    sync_first_watch(DESTINATION, &[Selection::History], false).await;
 }
 
-async fn sync_first_watch(limited: Uuid, progress: bool) {
+#[tokio::test]
+async fn progress_preserves_the_first_play_even_when_a_sibling_already_added_the_show() {
+    sync_first_watch(DESTINATION, &[Selection::Progress], false).await;
+    sync_first_watch(DESTINATION, &[Selection::Progress], true).await;
+}
+
+async fn sync_first_watch(limited: Uuid, selections: &[Selection], single_view: bool) {
     let (dir, db) = catalog::seeded_database().await;
     let service = sync::open(
         &db,
         dir.path(),
         Arc::new(FirstWatch {
             limited,
+            single_view,
             written: AtomicBool::new(false),
         }),
     )
@@ -189,13 +216,15 @@ async fn sync_first_watch(limited: Uuid, progress: bool) {
         assert!(service.catalog.scan_next().await.unwrap());
     }
     let mut draft = policy(true);
-    if !progress {
+    if !selections.contains(&Selection::Progress) {
         draft.request.selections.clear();
     }
-    draft.request.selections.push(Selected {
-        data: Selection::History,
-        resolver: Resolver::Merge,
-    });
+    if selections.contains(&Selection::History) {
+        draft.request.selections.push(Selected {
+            data: Selection::History,
+            resolver: Resolver::Merge,
+        });
+    }
     draft.request.rules.create_entries = true;
     let policy = service.save_policy(OWNER_ID, None, draft).await.unwrap();
     let run = service

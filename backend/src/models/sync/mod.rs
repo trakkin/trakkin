@@ -17,7 +17,7 @@ use crate::models::catalog::{Event, Field, FieldValue, Item, ItemValue, Progress
 
 // Bump this when the planner would choose different writes for the same libraries. Saved plans can
 // wait days for a review, and nobody should be approving a decision the planner no longer makes.
-const PLANNER_REVISION: u32 = 1;
+const PLANNER_REVISION: u32 = 2;
 
 #[derive(
     Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, utoipa::ToSchema, sqlx::Type,

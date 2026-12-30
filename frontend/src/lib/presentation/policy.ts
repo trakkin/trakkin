@@ -200,13 +200,13 @@ export function dataSupport(
   if (sources.loading || destinations.loading) return format("loading");
   if (sources.unavailable || destinations.unavailable)
     return format("unknown", "Trakkin couldn't check support for this data.");
-  if (
-    data === "history" &&
-    [...sourceIds, ...destinationIds].some((id) => {
-      const profile = profiles[id];
-      return profile && profile !== "unavailable" && profile.firstWatchOnly;
-    })
-  )
+  function firstWatchOnly(id: string) {
+    const profile = profiles[id];
+    return profile && profile !== "unavailable" && profile.firstWatchOnly;
+  }
+  if (data === "progress" && destinationIds.some(firstWatchOnly))
+    return format("available", "Keep the original watch date when the source provides it.");
+  if (data === "history" && [...sourceIds, ...destinationIds].some(firstWatchOnly))
     return format("available", "Sync the first watch with its original date. Skip rewatches.");
   return format("available");
 }

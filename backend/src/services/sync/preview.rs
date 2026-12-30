@@ -269,7 +269,11 @@ impl Inputs {
             &self.graph,
             &self.snapshot.items,
             &self.snapshot.profiles,
-            &self.snapshot.events,
+            if selected(request, Selection::History) {
+                &self.snapshot.events
+            } else {
+                &[]
+            },
         )
     }
 
@@ -328,7 +332,7 @@ impl Inputs {
         }
         let mut preview = plan_with_graph(&eligible, &items, &self.graph, Some(&profiles), locks)?;
         if selected(request, Selection::History) {
-            let pending = history::plan(request, &self.graph, &items, &profiles, events);
+            let pending = history::plan(request, &self.graph, &items, &profiles, &events);
             // Marking a title watched first would give it today's date and lose the original time.
             let first_watches = pending
                 .writes
@@ -357,21 +361,33 @@ impl Inputs {
                 }
                 false
             });
-            for write in pending.writes {
-                if locks
-                    .get(&(write.destination, write.item_key.clone()))
-                    .is_some_and(|current| write.blocked(current))
+            preview.writes.extend(pending.writes);
+            findings.merge(pending.findings);
+        }
+        if selected(request, Selection::Progress)
+            && request
+                .destinations
+                .iter()
+                .any(|id| profiles.get(id).is_some_and(|p| p.first_watch_only))
+        {
+            history::date_completions(&mut preview, &items, &profiles, &events);
+        }
+        if !locks.is_empty() {
+            preview.writes.retain(|write| {
+                if !write.events.is_empty()
+                    && locks
+                        .get(&(write.destination, write.item_key.clone()))
+                        .is_some_and(|current| write.blocked(current))
                 {
                     findings.write(
                         FindingKind::Locked,
-                        &write,
+                        write,
                         "History affects a locked field".into(),
                     );
-                } else {
-                    preview.writes.push(write);
+                    return false;
                 }
-            }
-            findings.merge(pending.findings);
+                true
+            });
         }
         let mut evidence = ContentEvidence::for_preview(basis, request, self.mapping_revision);
         evidence.coverage = Some(crate::models::sync::PlanCoverage {

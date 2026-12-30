@@ -7,7 +7,7 @@ use super::{
     coverage::{Graph, UnitKey, item_units, source_units, whole},
 };
 use crate::models::{
-    catalog::{CatalogEvent, EventKind, Field, Item, ItemValue, Moment, Profile},
+    catalog::{CatalogEvent, Event, EventKind, Field, Item, ItemValue, Moment, Profile},
     sync::{Operation, WriteOrigin},
 };
 
@@ -18,7 +18,7 @@ pub(super) fn plan(
     graph: &Graph,
     items: &[(Uuid, Item)],
     profiles: &BTreeMap<Uuid, Profile>,
-    events: Vec<(Uuid, CatalogEvent)>,
+    events: &[(Uuid, CatalogEvent)],
 ) -> Preview {
     let mut preview = Preview {
         writes: Vec::new(),
@@ -27,7 +27,7 @@ pub(super) fn plan(
     };
     let mut destination_times = BTreeMap::<(Uuid, String), BTreeSet<i64>>::new();
     let mut source_events = Vec::new();
-    for (source, record) in events {
+    for &(source, ref record) in events {
         let event = &record.event;
         if let (EventKind::Completed, Moment::Instant(time), Some(item)) =
             (event.kind, &event.time, &event.item)
@@ -90,7 +90,7 @@ pub(super) fn plan(
     }
     let mut first_watches = BTreeSet::new();
     let mut translated = BTreeMap::new();
-    for (source, CatalogEvent { id, mut event }) in source_events {
+    for (source, CatalogEvent { id, event }) in source_events {
         let (Some(native), Moment::Instant(time)) = (event.item.as_deref(), &event.time) else {
             continue;
         };
@@ -201,8 +201,8 @@ pub(super) fn plan(
                 rounded: false,
                 matched_via: origin.and_then(|item| item.matched_via(&destination)),
             };
-            event.id = Some(id.to_string());
             let mut translated = event.clone();
+            translated.id = Some(id.to_string());
             translated.item = Some(item.key.clone());
             translated.references.clear();
             let effects =
@@ -234,4 +234,107 @@ pub(super) fn plan(
         }
     }
     preview
+}
+
+pub(super) fn date_completions(
+    preview: &mut Preview,
+    items: &[(Uuid, Item)],
+    profiles: &BTreeMap<Uuid, Profile>,
+    events: &[(Uuid, CatalogEvent)],
+) {
+    let mut first = BTreeMap::new();
+    for (source, record) in events {
+        let event = &record.event;
+        if let (Some(key), EventKind::Completed, Moment::Instant(time)) =
+            (event.item.as_deref(), event.kind, &event.time)
+        {
+            first.entry((*source, key)).or_insert((*time, record.id));
+        }
+    }
+    let targets: BTreeMap<_, _> = items
+        .iter()
+        .filter(|(id, item)| {
+            profiles.get(id).is_some_and(|p| {
+                p.first_watch_only
+                    && p.write_events
+                    && p.capabilities_for(item).is_some_and(|c| c.append_history)
+            })
+        })
+        .map(|(id, item)| ((*id, item.key.as_str()), item))
+        .collect();
+    preview.writes.retain_mut(|write| {
+        let Some(&item) = targets.get(&(write.destination, write.item_key.as_str())) else {
+            return true;
+        };
+        let completed = write.fields.iter().any(|field| {
+            field.field == Field::Completed && field.value == Some(ItemValue::Flag(true))
+        });
+        if !completed {
+            return true;
+        }
+
+        // A progress counter can cover many episodes. Its update time dates none of them.
+        let mut completions = write.contributors.iter().filter(|c| {
+            c.destination_field == Some(Field::Completed)
+                && c.observation
+                    .as_ref()
+                    .is_some_and(|o| o.field == Field::Completed)
+        });
+        let watch = completions
+            .clone()
+            .filter_map(|c| {
+                if let Some(&(time, id)) = first.get(&(c.source, c.item_key.as_str())) {
+                    return Some((time, id.to_string()));
+                }
+                let time = c.changed_at?;
+                Some((
+                    time,
+                    format!("completed:{}:{}:{time}", c.source, c.item_key),
+                ))
+            })
+            .min_by_key(|(time, _)| *time);
+        let Some((time, id)) = watch else {
+            if !completions.any(|c| profiles[&c.source].list_events) {
+                return true;
+            }
+            preview.findings.write(
+                FindingKind::HistoryUnsupported,
+                write,
+                "The source didn't report the original watch time.".into(),
+            );
+            return false;
+        };
+        if write.fields.len() > 1 {
+            preview.findings.write(
+                FindingKind::Conflict,
+                write,
+                "Sync the first play before applying other changes to this item.".into(),
+            );
+        }
+        let create = write.operation == Operation::Create;
+        if !create {
+            write.operation = Operation::AppendEvent;
+        }
+        write.fields.clear();
+        write.derived_status = false;
+        write.progress_counters.clear();
+        write
+            .contributors
+            .retain(|c| c.destination_field == Some(Field::Completed));
+        write.effects = super::WriteEffects::new(
+            Some(&profiles[&write.destination]),
+            [super::Selection::History],
+            create,
+        );
+        write.before = write.effects.before(item, &[]);
+        write.events.push(Event {
+            id: Some(id),
+            item: Some(write.item_key.clone()),
+            references: Vec::new(),
+            kind: EventKind::Completed,
+            time: Moment::Instant(time),
+            progress: None,
+        });
+        true
+    });
 }

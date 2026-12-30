@@ -75,10 +75,7 @@ const warnings = $derived.by(() => {
   if (!listChange && memberships.some(({ value }) => value?.kind === "flag" && !value.value))
     items.push("This removes the item from a list.");
   if (changes.some((change) => change.cleared)) items.push("This change clears a value.");
-  if (history)
-    items.push(
-      "Adding a play may change progress or mark this item as watched. If the sync stops early, the play may keep today's date.",
-    );
+  if (history) items.push("Adding a play may change progress or mark this item as watched.");
   else if (document.effects.includes("history"))
     items.push("The provider may add a play to your history even if history sync is off.");
   if (
@@ -156,7 +153,7 @@ const warnings = $derived.by(() => {
         </p>{/if}
       {#each document.events ?? [] as event}
         <p class="text-label text-text-secondary">
-          Append completion from {event.time.kind === "instant" ? formatInstant(event.time.value) : event.time.value}
+          Watched {event.time.kind === "instant" ? formatInstant(event.time.value) : event.time.value}
         </p>
       {/each}
       {#if document.derivedStatus}<p class="text-meta text-text-muted">Status follows the new progress.</p>{/if}

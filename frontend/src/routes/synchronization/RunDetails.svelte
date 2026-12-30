@@ -328,7 +328,7 @@ function review(decision: Api.ReviewDecision, write?: string) {
                   <p>Review each library entry removal before approving the remaining changes.</p>
                 {/if}
                 {#if impact.history}
-                  <p>Approval includes history updates. If the sync stops early, a play may keep today's date.</p>
+                  <p>If the sync stops early, check the recorded watch dates before retrying.</p>
                 {/if}
               </Notice>
             {/if}

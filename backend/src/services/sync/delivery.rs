@@ -390,20 +390,36 @@ impl SyncService {
                 "The provider no longer lists the capabilities for this item.",
             ));
         };
-        self.catalog.store.record(target, &current).await?;
         if !events.is_empty() {
             let [event] = events.as_slice() else {
                 return Ok(blocked("A history write must contain exactly one event"));
             };
-            let create = write.document.operation == Operation::Create;
+            let Some(state) = &current.state else {
+                return Ok(blocked("The provider did not return the destination state"));
+            };
+            let operation = match write.document.operation {
+                Operation::Create if !state.tracked && capabilities.creatable => Operation::Create,
+                Operation::AppendEvent if state.tracked => Operation::AppendEvent,
+                // Adding a sibling may have put the parent in the library since planning.
+                Operation::Create
+                    if profile.first_watch_only
+                        && profile.mutation.as_ref().is_some_and(|m| m.checks_revision)
+                        && current.parent.is_some()
+                        && state.tracked
+                        && state.value(&Field::Completed)
+                            == Some(&Some(ItemValue::Flag(false))) =>
+                {
+                    Operation::AppendEvent
+                }
+                _ => {
+                    return Ok(blocked(
+                        "The item was added to or removed from the destination after planning.",
+                    ));
+                }
+            };
             if !write.document.fields.is_empty()
                 || !profile.write_events
                 || !capabilities.append_history
-                || create && !capabilities.creatable
-                || !current
-                    .state
-                    .as_ref()
-                    .is_some_and(|state| state.tracked != create)
             {
                 return Ok(blocked("The destination cannot append this item's history"));
             }
@@ -415,10 +431,11 @@ impl SyncService {
                 item: current.key,
                 fields: Vec::new(),
                 event: Some(event.clone()),
-                operation: write.document.operation,
+                operation,
                 expected_revision: current.state.and_then(|state| state.revision),
             }));
         }
+        self.catalog.store.record(target, &current).await?;
         if self.store.has_unconfirmed_write(write).await? {
             return Ok(Prepared::Settle(Settlement::report(
                 WriteStatus::Uncertain,
