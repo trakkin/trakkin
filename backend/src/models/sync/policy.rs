@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{PreviewRequest, Selection};
+use super::{ActiveRun, PreviewRequest, Selection};
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::{
@@ -31,6 +31,8 @@ pub struct Policy {
     pub revision: i64,
     #[sqlx(default)]
     pub next_run_at: Option<OffsetDateTime>,
+    #[sqlx(default, json(nullable))]
+    pub active_run: Option<ActiveRun>,
     #[sqlx(flatten)]
     pub draft: PolicyDraft,
 }

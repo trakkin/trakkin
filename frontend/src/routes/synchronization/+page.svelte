@@ -5,7 +5,7 @@ import ArrowLeft from "@lucide/svelte/icons/arrow-left";
 import { AlertDialog, Button, Notice, PageFrame, Tabs, UnavailableState } from "@trakkin/svelte";
 import { refreshWhileVisible } from "@trakkin/svelte/polling";
 import { onDestroy, untrack } from "svelte";
-import { getErrorMessage } from "#/lib/api/client.ts";
+import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
 import * as Api from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import { loadSourceDirectory, type SourceDirectory } from "#/lib/api/source-directory.ts";
@@ -148,7 +148,13 @@ async function start(policy: Api.Policy, preview: boolean) {
   starting = { id: policy.id, preview };
   error = "";
   try {
-    const result = await Api.start(policy.id, { preview }, { signal });
+    const result = await Api.start(policy.id, { preview }, { signal }).catch(async (cause: unknown) => {
+      if (!(cause instanceof ApiRequestError) || cause.code !== "synchronization_changed") throw cause;
+      const available = await Api.policies({ signal });
+      const active = available.find(({ id }) => id === policy.id)?.activeRun;
+      if (!active) throw cause;
+      return Api.run(active.id, { signal });
+    });
     if (signal.aborted) return;
     detailsRequest.cancel();
     loadingRun = false;
@@ -168,7 +174,10 @@ async function open(id: string) {
   detail = undefined;
   try {
     const result = await Api.run(id, { signal });
-    if (!signal.aborted) detail = result;
+    if (signal.aborted) return;
+    detail = result;
+    const active = policies.find((policy) => policy.id === result.run.policyId)?.activeRun;
+    if (active?.id === id && active.status !== result.run.status) revision++;
   } catch (cause) {
     if (!signal.aborted) error = getErrorMessage(cause, "Could not open the run.");
   } finally {
@@ -233,6 +242,7 @@ async function closeRun() {
             oncreate={() => (editor = {})}
             onduplicate={duplicate}
             onstart={start}
+            onopen={(id) => void open(id)}
             onedit={edit}
             onremove={confirmRemove}
           />

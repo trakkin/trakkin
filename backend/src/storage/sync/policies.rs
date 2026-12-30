@@ -10,6 +10,22 @@ use crate::models::{
     sync::{Policy, PolicyDraft, Selection, validate_routes},
 };
 
+const POLICIES: &str = r#"
+SELECT
+    p.id, p.revision, p.name, p.enabled, p.review, p.schedule, p.request,
+    LEAST(p.next_run_at, p.pending_at) AS next_run_at,
+    (
+        SELECT jsonb_build_object('id', r.id, 'status', r.status)
+        FROM sync_runs r
+        WHERE
+            r.policy_id = p.id AND r.user_id = p.user_id
+            AND r.status IN ('queued', 'planning', 'applying', 'awaiting_review')
+    ) AS active_run
+FROM sync_policies p
+WHERE p.user_id = $1 AND ($2 IS NULL OR p.id = $2)
+ORDER BY LOWER(p.name), p.id
+"#;
+
 #[derive(FromRow)]
 struct Library {
     id: Uuid,
@@ -21,38 +37,20 @@ struct Library {
 
 impl SyncStore {
     pub async fn policies(&self, user_id: Uuid) -> Result<Vec<Policy>, Error> {
-        Ok(sqlx::query_as(
-            r#"
-SELECT
-    id, revision, name, enabled, review, schedule, request,
-    LEAST(next_run_at, pending_at) AS next_run_at
-FROM sync_policies
-WHERE user_id = $1
-ORDER BY LOWER(name), id
-"#,
-        )
-        .bind(user_id)
-        .fetch_all(&self.0)
-        .await?)
+        Ok(sqlx::query_as(POLICIES)
+            .bind(user_id)
+            .bind(None::<Uuid>)
+            .fetch_all(&self.0)
+            .await?)
     }
 
     pub async fn policy(&self, user_id: Uuid, id: Uuid) -> Result<Policy, Error> {
-        sqlx::query_as(
-            r#"
-SELECT
-    id, revision, name, enabled, review, schedule, request,
-    LEAST(next_run_at, pending_at) AS next_run_at
-FROM sync_policies
-WHERE
-    user_id = $1
-    AND id = $2
-"#,
-        )
-        .bind(user_id)
-        .bind(id)
-        .fetch_optional(&self.0)
-        .await?
-        .ok_or(Error::Changed)
+        sqlx::query_as(POLICIES)
+            .bind(user_id)
+            .bind(id)
+            .fetch_optional(&self.0)
+            .await?
+            .ok_or(Error::Changed)
     }
 
     pub async fn save_policy(
@@ -94,8 +92,8 @@ SELECT EXISTS(
             }
         }
         crate::models::sync::validate_support(&draft, profiles).map_err(Error::Invalid)?;
-        let (id, revision) = if let Some((id, revision)) = existing {
-            let revision = sqlx::query_scalar(
+        let id = if let Some((id, revision)) = existing {
+            sqlx::query_scalar(
                 r#"
 UPDATE sync_policies
 SET
@@ -113,7 +111,7 @@ WHERE
     user_id = $1
     AND id = $2
     AND revision = $3
-RETURNING revision
+RETURNING id
 "#,
             )
             .bind(user_id)
@@ -129,8 +127,7 @@ RETURNING revision
             .bind(draft.enabled.then_some(RunTrigger::PolicySave))
             .fetch_optional(&mut *tx)
             .await?
-            .ok_or(Error::Changed)?;
-            (id, revision)
+            .ok_or(Error::Changed)?
         } else {
             let id = crate::random_uuid()?;
             sqlx::query(
@@ -154,7 +151,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
             .bind(draft.enabled.then_some(RunTrigger::PolicySave))
             .execute(&mut *tx)
             .await?;
-            (id, 1)
+            id
         };
         sqlx::query("DELETE FROM sync_policy_sources WHERE policy_id = $1")
             .bind(id)
@@ -195,13 +192,13 @@ FROM
             .execute(&mut *tx)
             .await?;
         }
+        let policy = sqlx::query_as(POLICIES)
+            .bind(user_id)
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
         tx.commit().await?;
-        Ok(Policy {
-            id,
-            revision,
-            next_run_at: next.into_iter().chain(pending).min(),
-            draft,
-        })
+        Ok(policy)
     }
 
     pub async fn remove_policy(&self, user_id: Uuid, id: Uuid) -> Result<(), Error> {

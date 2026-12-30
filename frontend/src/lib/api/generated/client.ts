@@ -19,6 +19,24 @@ export interface AccountAccess {
   disabled: boolean;
 }
 
+export type RunStatus = (typeof RunStatus)[keyof typeof RunStatus];
+
+export const RunStatus = {
+  queued: "queued",
+  planning: "planning",
+  previewed: "previewed",
+  awaiting_review: "awaiting_review",
+  applying: "applying",
+  completed: "completed",
+  failed: "failed",
+  cancelled: "cancelled",
+} as const;
+
+export interface ActiveRun {
+  id: string;
+  status: RunStatus;
+}
+
 export interface Artwork {
   landscape: string | null;
   portrait: string | null;
@@ -302,19 +320,6 @@ export interface FindingSummary {
   kind: FindingKind;
   sourceId?: string | null;
 }
-
-export type RunStatus = (typeof RunStatus)[keyof typeof RunStatus];
-
-export const RunStatus = {
-  queued: "queued",
-  planning: "planning",
-  previewed: "previewed",
-  awaiting_review: "awaiting_review",
-  applying: "applying",
-  completed: "completed",
-  failed: "failed",
-  cancelled: "cancelled",
-} as const;
 
 export type RunTrigger = (typeof RunTrigger)[keyof typeof RunTrigger];
 
@@ -1408,6 +1413,7 @@ export interface PolicyDraft {
 }
 
 export interface Policy {
+  activeRun?: ActiveRun | null;
   draft: PolicyDraft;
   id: string;
   nextRunAt?: number | null;

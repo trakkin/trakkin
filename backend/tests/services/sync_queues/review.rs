@@ -134,6 +134,10 @@ async fn finished_reviews_leave_the_queue_but_stay_in_activity() {
         .await
         .unwrap();
     assert_eq!(request(TimelineFilter::Review).await, Some(event));
+    let policies = store.policies(OWNER_ID).await.unwrap();
+    let active = policies[0].active_run.as_ref().unwrap();
+    assert_eq!(active.id, run);
+    assert_eq!(active.status, RunStatus::AwaitingReview);
     store
         .review(
             OWNER_ID,

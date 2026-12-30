@@ -48,6 +48,11 @@ WHERE id = $1
         .unwrap();
     let cancelled = store.run(OWNER_ID, successor.id).await.unwrap();
     assert_eq!(cancelled.run.status, RunStatus::Cancelled);
+    assert!(
+        store.policies(OWNER_ID).await.unwrap()[0]
+            .active_run
+            .is_none()
+    );
     assert_eq!(cancelled.run.finding_count, 0);
     assert!(
         harness

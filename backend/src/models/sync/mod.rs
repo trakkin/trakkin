@@ -19,6 +19,31 @@ use crate::models::catalog::{Event, Field, FieldValue, Item, ItemValue, Progress
 // wait days for a review, and nobody should be approving a decision the planner no longer makes.
 const PLANNER_REVISION: u32 = 1;
 
+#[derive(
+    Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, utoipa::ToSchema, sqlx::Type,
+)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+#[schema(
+    description = "`previewed` and `awaiting_review` indicate a saved plan. While `applying`, individual writes may still need review."
+)]
+pub enum RunStatus {
+    Queued,
+    Planning,
+    Previewed,
+    AwaitingReview,
+    Applying,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, utoipa::ToSchema)]
+pub struct ActiveRun {
+    pub id: Uuid,
+    pub status: RunStatus,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProgressCounting {

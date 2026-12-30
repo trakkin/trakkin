@@ -186,6 +186,7 @@ pub(crate) struct Policy {
     pub revision: i64,
     #[doc = "Next pending or scheduled run time in Unix milliseconds, if known."]
     pub next_run_at: Option<i64>,
+    pub active_run: Option<sync::ActiveRun>,
     pub draft: PolicyDraft,
 }
 
@@ -551,6 +552,7 @@ impl From<sync::Policy> for Policy {
             next_run_at: source
                 .next_run_at
                 .map(|time| (time.unix_timestamp_nanos() / 1_000_000) as i64),
+            active_run: source.active_run,
             draft: source.draft.into(),
         }
     }

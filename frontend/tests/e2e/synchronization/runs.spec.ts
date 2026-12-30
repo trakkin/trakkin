@@ -282,6 +282,56 @@ test("a series loads on expansion and keeps the reviewed episode visible across 
   await expect(dialog.getByRole("button", { name: "Approve all changes" })).toBeEnabled();
 });
 
+test("a preview racing an automatic run opens its review until the user cancels it", async ({ page }) => {
+  let status = "";
+  let starts = 0;
+  await mockApi(page, async (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === "/api/v1/sync/policies") {
+      const activeRun = status === "awaiting_review" ? { id: runId, status } : null;
+      return json(route, [{ ...policy, activeRun }]);
+    }
+    if (pathname === `/api/v1/sync/policies/${policy.id}/runs`) {
+      starts++;
+      status = "awaiting_review";
+      return json(route, { code: "synchronization_changed", message: "Run in progress", fieldProblems: [] }, 409);
+    }
+    if (pathname === `/api/v1/sync/runs/${runId}`) {
+      return json(route, {
+        run: {
+          id: runId,
+          policyId: policy.id,
+          name: policy.draft.name,
+          status,
+          trigger: "source_change",
+          createdAt: 0,
+          writeCount: 1,
+          findingCount: 0,
+        },
+        writes: [],
+      });
+    }
+    if (pathname === `/api/v1/sync/runs/${runId}/cancel`) {
+      status = "cancelled";
+      return route.fulfill({ status: 204 });
+    }
+    return fallback(route);
+  });
+  await page.goto("/synchronization");
+  const preview = page.getByRole("button", { name: "Preview", exact: true });
+  const dialog = page.getByRole("dialog");
+  await preview.click();
+  await expect(dialog.getByText("Awaiting review")).toBeVisible();
+  await dialog.getByRole("button", { name: "Close run" }).click();
+  await page.getByRole("button", { name: "Review changes" }).click();
+  await expect(dialog.getByText("Awaiting review")).toBeVisible();
+  expect(starts).toBe(1);
+  await dialog.getByRole("button", { name: "Cancel run" }).click();
+  await expect(dialog.getByText("Cancelled", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Close run" }).click();
+  await expect(preview).toBeVisible();
+});
+
 test("automatic runs appear and finish without a manual refresh", async ({ page }) => {
   await page.clock.install();
   let status = "";

@@ -10,7 +10,7 @@ mod review;
 mod runs;
 mod work;
 
-pub use crate::models::sync::{Lock, LockMode};
+pub use crate::models::sync::{Lock, LockMode, RunStatus};
 pub use delivery::{ClaimedWrite, Delivery, HistoryReservation};
 pub use findings::{Finding, FindingItem, FindingItemsPage, FindingsPage};
 pub use planning::RunTrigger;
@@ -47,23 +47,6 @@ pub enum Error {
     ActiveRun,
     #[error("the policy or run changed")]
     Changed,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, ToSchema, sqlx::Type)]
-#[serde(rename_all = "snake_case")]
-#[sqlx(type_name = "text", rename_all = "snake_case")]
-#[schema(
-    description = "`previewed` and `awaiting_review` indicate a saved plan. While `applying`, individual writes may still need review."
-)]
-pub enum RunStatus {
-    Queued,
-    Planning,
-    Previewed,
-    AwaitingReview,
-    Applying,
-    Completed,
-    Failed,
-    Cancelled,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema, sqlx::Type)]

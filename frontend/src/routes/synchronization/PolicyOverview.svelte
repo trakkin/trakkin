@@ -26,11 +26,13 @@ type Props = {
   oncreate: () => void;
   onduplicate: (policy: Policy) => void;
   onstart: (policy: Policy, preview: boolean) => Promise<void>;
+  onopen: (id: string) => void;
   onedit: (policy: Policy) => void;
   onremove: (policy: Policy, trigger: HTMLElement) => void;
 };
 
-let { policies, directory, loading, starting, oncreate, onduplicate, onstart, onedit, onremove }: Props = $props();
+let { policies, directory, loading, starting, oncreate, onduplicate, onstart, onopen, onedit, onremove }: Props =
+  $props();
 
 const tab = $derived(page.url.searchParams.get("tab"));
 let collapsed = $derived(tab === "runs" || tab === "findings");
@@ -90,6 +92,7 @@ function describe(ids: string[]) {
   </div>
   {#if !collapsed || !policies.length}
     {#each policies as policy (policy.id)}
+      {const active = $derived(policy.activeRun)}
       {const data = $derived(policy.draft.request.selections ?? [{ data: "progress" }])}
       <Panel class="grid min-w-0 items-center gap-3 p-3 @2xl:grid-cols-[minmax(0,1fr)_auto]">
         <div class="min-w-0 space-y-1.5">
@@ -146,27 +149,39 @@ function describe(ids: string[]) {
           </p>
         </div>
         <div class="control-group flex-wrap @2xl:justify-end">
-          <Button
-            size="sm"
-            icon={Eye}
-            class="@max-sm:[&>svg]:hidden"
-            disabled={!!starting}
-            loading={starting?.id === policy.id && starting.preview}
-            onclick={() => void onstart(policy, true)}
-          >
-            Preview
-          </Button>
-          <Button
-            size="sm"
-            icon={Play}
-            class="@max-sm:[&>svg]:hidden"
-            variant="primary"
-            disabled={!!starting}
-            loading={starting?.id === policy.id && !starting.preview}
-            onclick={() => void onstart(policy, false)}
-          >
-            Run sync
-          </Button>
+          {#if active}
+            <Button
+              size="sm"
+              icon={Eye}
+              variant="primary"
+              disabled={!!starting}
+              onclick={() => onopen(active.id)}
+            >
+              {active.status === "awaiting_review" ? "Review changes" : "View run"}
+            </Button>
+          {:else}
+            <Button
+              size="sm"
+              icon={Eye}
+              class="@max-sm:[&>svg]:hidden"
+              disabled={!!starting}
+              loading={starting?.id === policy.id && starting.preview}
+              onclick={() => void onstart(policy, true)}
+            >
+              Preview
+            </Button>
+            <Button
+              size="sm"
+              icon={Play}
+              class="@max-sm:[&>svg]:hidden"
+              variant="primary"
+              disabled={!!starting}
+              loading={starting?.id === policy.id && !starting.preview}
+              onclick={() => void onstart(policy, false)}
+            >
+              Run sync
+            </Button>
+          {/if}
           <div class="control-group ml-auto shrink-0 @sm:border-l @sm:border-border-subtle @sm:pl-2">
             <IconButton
               variant="ghost"
