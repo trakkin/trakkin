@@ -253,7 +253,8 @@ SELECT
     coalesce(to_jsonb(picture.artwork), to_jsonb(c.artwork), '{}'::jsonb)
         AS artwork,
     coalesce(c.document -> 'addresses', '[]'::jsonb) AS addresses,
-    coalesce(origin.document -> 'addresses', '[]'::jsonb) AS source_addresses
+    coalesce(origin.document -> 'addresses', '[]'::jsonb)
+    || coalesce(origin.document -> 'alternates', '[]'::jsonb) AS source_addresses
 FROM page
 JOIN sync_writes w ON w.id = page.id
 LEFT JOIN catalog_items c

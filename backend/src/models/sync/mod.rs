@@ -334,6 +334,14 @@ impl ProposedWrite {
 
     /// Compares this write with one planned again from current data.
     pub(crate) fn still_proposed(&self, next: &Self) -> bool {
+        // New timestamps from the same items don't change what someone approved.
+        let origins = |write: &Self| {
+            write
+                .contributors
+                .iter()
+                .map(|contributor| (contributor.source, contributor.item_key.clone()))
+                .collect::<BTreeSet<_>>()
+        };
         // The entry may exist by now. Dispatch still checks that the values it affects are unchanged.
         let added = self.operation == Operation::Create
             && matches!(next.operation, Operation::Update | Operation::AppendEvent);
@@ -342,7 +350,7 @@ impl ProposedWrite {
             && self.interpretation == next.interpretation
             && self.fields == next.fields
             && self.events == next.events
-            && self.contributors == next.contributors
+            && origins(self) == origins(next)
             && (added
                 || (self.operation == next.operation
                     && self.effects == next.effects

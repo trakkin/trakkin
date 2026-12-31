@@ -109,13 +109,16 @@ async fn an_outdated_change_is_planned_again_without_stopping_the_policy() {
             approve().await.unwrap();
         }
         let source = service.catalog.store.target(SOURCE).await.unwrap();
-        let changed = item("10", 7);
-        service
-            .catalog
-            .store
-            .record(&source, &changed)
-            .await
-            .unwrap();
+        let mut dated = item("20", 5);
+        dated.state.as_mut().unwrap().fields[0].changed_at = Some(12);
+        for observed in [item("10", 7), dated] {
+            service
+                .catalog
+                .store
+                .record(&source, &observed)
+                .await
+                .unwrap();
+        }
         if approve_late {
             approve().await.unwrap();
         }
