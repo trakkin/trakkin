@@ -1,5 +1,5 @@
 use trakkin::{
-    models::{catalog::RatingScale, mappings::SaveMapping},
+    models::{catalog::RatingScale, mappings::SaveMapping, sync::Operation},
     services::sync::{Resolver, Selected, Selection},
     storage::mappings::MappingUpdates,
 };
@@ -23,10 +23,12 @@ b://2 <=> b://show :: episode(order=aired, episode=2)
 b://8 <=> b://show :: episode(order=aired, episode=8)
 ";
 
-#[derive(Default)]
-struct Episodes(Mutex<Vec<String>>);
+struct Episodes {
+    adds_show: bool,
+    written: Mutex<BTreeMap<String, Operation>>,
+}
 
-fn episode(key: &str, source: bool, tracked: bool) -> Item {
+fn episode(key: &str, source: bool, tracked: bool, rated: bool) -> Item {
     Item {
         key: key.into(),
         title: format!("Episode {key}"),
@@ -42,7 +44,7 @@ fn episode(key: &str, source: bool, tracked: bool) -> Item {
             tracked,
             fields: vec![FieldValue {
                 field: Field::Rating,
-                value: tracked.then(|| ItemValue::Rating(key.into())),
+                value: rated.then(|| ItemValue::Rating(key.into())),
                 changed_at: None,
             }],
             revision: None,
@@ -61,7 +63,9 @@ impl Gateway for Episodes {
     ) -> Result<ItemPage, Error> {
         Ok(ItemPage {
             items: if target.id == SOURCE {
-                ["2", "7", "8"].map(|key| episode(key, true, true)).into()
+                ["2", "7", "8"]
+                    .map(|key| episode(key, true, true, true))
+                    .into()
             } else {
                 vec![]
             },
@@ -103,7 +107,7 @@ impl Gateway for Episodes {
             .into_iter()
             .map(|reference| {
                 let key = reference.strip_prefix("b://").unwrap();
-                let outcome = Ok(vec![episode(key, false, false)]);
+                let outcome = Ok(vec![episode(key, false, false, false)]);
                 Lookup { reference, outcome }
             })
             .collect())
@@ -114,11 +118,13 @@ impl Gateway for Episodes {
         _: &SourceTarget,
         keys: Vec<String>,
     ) -> Result<BTreeMap<String, ItemResult>, Error> {
-        let created = self.0.lock().unwrap();
+        let written = self.written.lock().unwrap();
         Ok(keys
             .into_iter()
             .map(|key| {
-                let current = episode(&key, false, created.contains(&key));
+                let rated = written.contains_key(&key);
+                let tracked = rated || self.adds_show && !written.is_empty();
+                let current = episode(&key, false, tracked, rated);
                 (key, ItemResult::Found(Box::new(current)))
             })
             .collect())
@@ -132,10 +138,12 @@ impl Gateway for Episodes {
         assert_eq!(target.id, DESTINATION);
         assert_eq!(writes.len(), 1);
         let write = writes.pop().unwrap();
-        assert_eq!(write.operation, trakkin::models::sync::Operation::Create);
-        let created = episode(&write.item, false, true);
+        let created = episode(&write.item, false, true, true);
         assert_eq!(write.fields, created.state.as_ref().unwrap().fields);
-        self.0.lock().unwrap().push(write.item.clone());
+        self.written
+            .lock()
+            .unwrap()
+            .insert(write.item.clone(), write.operation);
         Ok(BTreeMap::from([(
             write.item,
             WriteOutcome::Applied(Box::new(created)),
@@ -145,13 +153,28 @@ impl Gateway for Episodes {
 
 #[tokio::test]
 async fn partial_episode_creates_survive_restart_without_bypassing_an_id_denial() {
+    let written = create_episodes(false).await;
+    assert_eq!(written, [Operation::Create, Operation::Create]);
+}
+
+#[tokio::test]
+async fn an_episode_that_adds_its_show_does_not_block_the_others() {
+    let mut written = create_episodes(true).await;
+    written.sort_by_key(|&operation| operation == Operation::Update);
+    assert_eq!(written, [Operation::Create, Operation::Update]);
+}
+
+async fn create_episodes(adds_show: bool) -> Vec<Operation> {
     let dir = prepared_directory().await;
     let db = mappings::isolated_database(dir.path()).await;
     catalog::seed(&db.pool()).await;
     let remote = tempfile::tempdir().unwrap();
     let git = GitServer::open(remote.path()).await;
     git.commit(RULES).await;
-    let gateway = Arc::new(Episodes::default());
+    let gateway = Arc::new(Episodes {
+        adds_show,
+        written: Mutex::default(),
+    });
     let service = sync::open(&db, dir.path(), gateway.clone()).await;
     let mappings = &service.preview.mappings;
     add_git_source(mappings, &git.remote).await;
@@ -201,22 +224,24 @@ async fn partial_episode_creates_survive_restart_without_bypassing_an_id_denial(
         .await
         .unwrap();
     assert!(service.execute_next().await.unwrap());
-    assert_eq!(gateway.0.lock().unwrap().len(), 1);
+    assert_eq!(gateway.written.lock().unwrap().len(), 1);
     drop(service);
     db.shutdown().await.unwrap();
     let db = DatabaseRuntime::start(dir.path()).await.unwrap();
     let service = sync::open(&db, dir.path(), gateway.clone()).await;
     assert!(service.execute_next().await.unwrap());
     assert!(!service.execute_next().await.unwrap());
-    let mut created = gateway.0.lock().unwrap().clone();
-    created.sort();
-    assert_eq!(created, ["2", "8"]);
     let result = service.store.run(OWNER_ID, run).await.unwrap();
     assert!(
         result
             .writes
             .iter()
-            .all(|w| w.status == WriteStatus::Applied && w.attempts == 1)
+            .all(|w| w.status == WriteStatus::Applied && w.attempts == 1),
+        "{:?}",
+        result.writes.iter().map(|w| &w.error).collect::<Vec<_>>()
     );
     db.shutdown().await.unwrap();
+    let written = gateway.written.lock().unwrap();
+    assert!(written.keys().eq(["2", "8"]));
+    written.values().copied().collect()
 }

@@ -213,17 +213,7 @@ WHERE run_id = $1 AND id = ANY($2) AND candidate_digest IS NOT NULL
     let mut valid = Vec::new();
     for (id, Json(write), prior) in rows {
         if fresh.candidate_digest(&write) == Some(prior.as_slice())
-            && current.writes.iter().any(|next| {
-                next.destination == write.destination
-                    && next.item_key == write.item_key
-                    && next.interpretation == write.interpretation
-                    && next.before == write.before
-                    && next.operation == write.operation
-                    && next.fields == write.fields
-                    && next.events == write.events
-                    && next.effects == write.effects
-                    && next.contributors == write.contributors
-            })
+            && current.writes.iter().any(|next| write.still_proposed(next))
         {
             valid.push(id);
         }

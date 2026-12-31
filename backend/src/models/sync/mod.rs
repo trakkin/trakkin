@@ -332,6 +332,23 @@ impl ProposedWrite {
         self.effects.before(item, &self.fields)
     }
 
+    /// Compares this write with one planned again from current data.
+    pub(crate) fn still_proposed(&self, next: &Self) -> bool {
+        // The entry may exist by now. Dispatch still checks that the values it affects are unchanged.
+        let added = self.operation == Operation::Create
+            && matches!(next.operation, Operation::Update | Operation::AppendEvent);
+        self.destination == next.destination
+            && self.item_key == next.item_key
+            && self.interpretation == next.interpretation
+            && self.fields == next.fields
+            && self.events == next.events
+            && self.contributors == next.contributors
+            && (added
+                || (self.operation == next.operation
+                    && self.effects == next.effects
+                    && self.before == next.before))
+    }
+
     pub(crate) fn blocked(&self, locks: &[Lock]) -> bool {
         (self.operation == Operation::Remove && !locks.is_empty())
             || (self.operation == Operation::Create

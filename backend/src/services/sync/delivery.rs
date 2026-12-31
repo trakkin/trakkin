@@ -390,32 +390,30 @@ impl SyncService {
                 "The provider no longer lists the capabilities for this item.",
             ));
         };
+        let Some(state) = &current.state else {
+            return Ok(blocked("The provider did not return the destination state"));
+        };
+        // Adding one episode can add its whole show, so later writes may find their entry in place.
+        let operation = match write.document.operation {
+            Operation::Create if state.tracked && events.is_empty() => Operation::Update,
+            Operation::Create if state.tracked => Operation::AppendEvent,
+            Operation::Create => Operation::Create,
+            operation if state.tracked => operation,
+            _ => {
+                return Ok(blocked(
+                    "The item was removed from the destination after planning.",
+                ));
+            }
+        };
+        if operation == Operation::Create
+            && (!capabilities.creatable || !write.rules.create_entries)
+        {
+            return Ok(blocked("Entry creation is not permitted"));
+        }
+        self.catalog.store.record(target, &current).await?;
         if !events.is_empty() {
             let [event] = events.as_slice() else {
                 return Ok(blocked("A history write must contain exactly one event"));
-            };
-            let Some(state) = &current.state else {
-                return Ok(blocked("The provider did not return the destination state"));
-            };
-            let operation = match write.document.operation {
-                Operation::Create if !state.tracked && capabilities.creatable => Operation::Create,
-                Operation::AppendEvent if state.tracked => Operation::AppendEvent,
-                // Adding a sibling may have put the parent in the library since planning.
-                Operation::Create
-                    if profile.first_watch_only
-                        && profile.mutation.as_ref().is_some_and(|m| m.checks_revision)
-                        && current.parent.is_some()
-                        && state.tracked
-                        && state.value(&Field::Completed)
-                            == Some(&Some(ItemValue::Flag(false))) =>
-                {
-                    Operation::AppendEvent
-                }
-                _ => {
-                    return Ok(blocked(
-                        "The item was added to or removed from the destination after planning.",
-                    ));
-                }
             };
             if !write.document.fields.is_empty()
                 || !profile.write_events
@@ -435,18 +433,11 @@ impl SyncService {
                 expected_revision: current.state.and_then(|state| state.revision),
             }));
         }
-        self.catalog.store.record(target, &current).await?;
         if self.store.has_unconfirmed_write(write).await? {
             return Ok(Prepared::Settle(Settlement::report(
                 WriteStatus::Uncertain,
                 "The provider didn't confirm the previous change. Trakkin won't send it again.",
             )));
-        }
-        let create = current.state.as_ref().is_some_and(|state| !state.tracked);
-        if current.state.is_none() || create != (write.document.operation == Operation::Create) {
-            return Ok(blocked(
-                "The item was added to or removed from the destination after planning.",
-            ));
         }
         if write.document.operation == Operation::Remove
             && (!capabilities.removable
@@ -472,9 +463,6 @@ impl SyncService {
         if let Err(error) = super::engine::validate_fields(&current, &write.document.fields) {
             return Ok(blocked(&error.message));
         }
-        if create && (!capabilities.creatable || !write.rules.create_entries) {
-            return Ok(blocked("Entry creation is not permitted"));
-        }
         let starting_repeat = write.document.starts_repeat();
         for value in &write.document.fields {
             if !capabilities.can_write(value) {
@@ -495,7 +483,7 @@ impl SyncService {
             item: current.key,
             fields: write.document.fields.clone(),
             event: None,
-            operation: write.document.operation,
+            operation,
             expected_revision: current.state.and_then(|state| state.revision),
         }))
     }
