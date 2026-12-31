@@ -393,6 +393,28 @@ impl ContentAddress {
         }
     }
 
+    /// Numbered coordinates from the outermost axis inward, such as season then episode.
+    pub(crate) fn position(&self) -> Option<Vec<(String, String)>> {
+        use trakkin_mappings_language::{Value, parse_selection};
+
+        let Self::Selection { selection } = self else {
+            return None;
+        };
+        let selector = parse_selection(selection).ok()?.selector?;
+        let mut position = selector
+            .predicates
+            .iter()
+            .filter_map(|(axis, predicate)| match &predicate.value {
+                Value::Scalar(value) if value.starts_with(|c: char| c.is_ascii_digit()) => {
+                    Some((axis.to_string(), value.clone()))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        position.sort_by_key(|(axis, _)| *axis == selector.target.to_string());
+        (!position.is_empty()).then_some(position)
+    }
+
     pub fn namespace(&self) -> Option<String> {
         let root = self.root()?;
         Some(root.split_once("://")?.0.to_owned())

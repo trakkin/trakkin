@@ -1,5 +1,6 @@
 import { countLabel, sentenceLabel } from "@trakkin/svelte/format";
 import type {
+  Coordinate,
   Field,
   FindingKind,
   ItemValue,
@@ -45,7 +46,7 @@ export const findingLabels: Record<FindingKind, string> = {
   precedence_fallback: "Used source order instead of timestamps",
   unsupported_direction: "Unsupported direction",
   safeguard: "Blocked by safeguards",
-  entry_creation_disabled: "Entry creation disabled",
+  entry_creation_disabled: "Not in the destination library",
   unsupported_field: "Unsupported changes",
   destination_unavailable: "Destination unavailable",
   lookup_failed: "Destination lookup failed",
@@ -64,6 +65,10 @@ export function fieldLabel(field: Field): string {
   if ("reference" in field) return field.reference;
   if (field.kind === "progress") return `${sentenceLabel(field.axis)} progress`;
   return sentenceLabel(field.kind);
+}
+
+export function positionLabel(position: Coordinate[]) {
+  return position.map(({ axis, value }) => `${sentenceLabel(axis)} ${value}`).join(", ");
 }
 
 export function valueLabel(value?: ItemValue | null, counter?: ProgressCounter | null): string {

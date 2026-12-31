@@ -11,7 +11,7 @@ use super::catalog::{
 use super::images::Artwork;
 use crate::{
     models::{
-        catalog::Field,
+        catalog::{ContentAddress, Field},
         schedule,
         sync::{self, LockMode},
     },
@@ -321,6 +321,14 @@ pub(crate) struct WriteGroup {
     pub entries: i64,
 }
 
+#[derive(Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[schema(description = "One step of a position within a title.")]
+pub(crate) struct Coordinate {
+    #[doc = "The mapping language's name for this step, such as `season` or `chapter`."]
+    pub axis: String,
+    pub value: String,
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 #[schema(description = "Delivery status for one proposed write.")]
@@ -328,6 +336,10 @@ pub(crate) struct WriteDetail {
     pub id: Uuid,
     pub artwork: Artwork,
 
+    #[doc = "Where the item sits in its title, such as season 1, episode 4. Empty for whole titles."]
+    pub position: Vec<Coordinate>,
+    #[doc = "The source's own numbering, if it differs from the destination's."]
+    pub source_position: Vec<Coordinate>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[doc = "What Trakkin has confirmed for each effect of the write."]
     pub effect_receipts: Vec<EffectReceipt>,
@@ -707,9 +719,26 @@ impl RunDetail {
     }
 }
 
+fn position(addresses: &[ContentAddress]) -> Vec<Coordinate> {
+    addresses
+        .iter()
+        .find_map(ContentAddress::position)
+        .into_iter()
+        .flatten()
+        .map(|(axis, value)| Coordinate { axis, value })
+        .collect()
+}
+
 impl WriteDetail {
     fn from_write(source: runs::WriteDetail, url: &PublicUrl) -> Self {
+        let position = self::position(&source.addresses);
+        let mut source_position = self::position(&source.source_addresses);
+        if source_position == position {
+            source_position.clear();
+        }
         Self {
+            position,
+            source_position,
             id: source.id,
             artwork: Artwork::from_item(
                 &source.artwork,

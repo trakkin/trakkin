@@ -111,8 +111,8 @@ pub struct ReviewImpact {
     pub entry_removals: i64,
     #[doc = "Writes that explicitly append history."]
     pub history: i64,
-    #[doc = "Writes that could add history as a side effect."]
-    pub indirect_history: i64,
+    #[doc = "Writes that mark an item watched without saying when."]
+    pub undated: i64,
     #[doc = "Writes that would clear at least one field."]
     pub clearances: i64,
     pub rating_changes: i64,
@@ -144,6 +144,10 @@ pub struct WriteDetail {
     pub artwork_item_key: String,
     #[sqlx(json)]
     pub artwork: crate::models::catalog::Artwork,
+    #[sqlx(json)]
+    pub addresses: Vec<crate::models::catalog::ContentAddress>,
+    #[sqlx(json)]
+    pub source_addresses: Vec<crate::models::catalog::ContentAddress>,
     pub id: Uuid,
     #[sqlx(json)]
     #[serde(skip_serializing_if = "Vec::is_empty")]

@@ -60,8 +60,7 @@ const summary = $derived(
         impact.statusChanges && countLabel(impact.statusChanges, "possible status change"),
         impact.completionChanges && countLabel(impact.completionChanges, "possible completion change"),
         impact.history && countLabel(impact.history, "history entry", "history entries"),
-        impact.indirectHistory &&
-          countLabel(impact.indirectHistory, "other change that may add a play", "other changes that may add a play"),
+        impact.undated && `${impact.undated.toLocaleString()} without a watch date`,
       ]
         .filter(Boolean)
         .join(" \u00b7 ")
@@ -319,17 +318,12 @@ function review(decision: Api.ReviewDecision, write?: string) {
         {#if reviewable && impact?.pending}
           <div class="max-h-[22dvh] space-y-1.5 overflow-y-auto">
             {#if summary}<p class="mb-2 text-meta text-text-secondary">{summary}</p>{/if}
-            {#if impact.entryRemovals || impact.history}
+            {#if impact.entryRemovals}
               <Notice
                 class="mb-2"
                 tone="warning"
               >
-                {#if impact.entryRemovals}
-                  <p>Review each library entry removal before approving the remaining changes.</p>
-                {/if}
-                {#if impact.history}
-                  <p>If the sync stops early, check the recorded watch dates before retrying.</p>
-                {/if}
+                Review each library entry removal before approving the remaining changes.
               </Notice>
             {/if}
           </div>

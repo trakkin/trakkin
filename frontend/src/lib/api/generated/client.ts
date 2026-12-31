@@ -835,6 +835,11 @@ export interface ContinueAuthenticationRequest {
   values: AdapterSettingRequest[];
 }
 
+export interface Coordinate {
+  axis: string;
+  value: string;
+}
+
 export interface CreateConnectionRequest {
   displayName: string;
   providerId: string;
@@ -1633,12 +1638,12 @@ export interface ReviewImpact {
   entries: number;
   entryRemovals: number;
   history: number;
-  indirectHistory: number;
   listRemovals: number;
   noteChanges: number;
   pending: number;
   ratingChanges: number;
   statusChanges: number;
+  undated: number;
 }
 
 export interface Run {
@@ -1687,7 +1692,9 @@ export interface WriteDetail {
   error?: string | null;
   id: string;
   outcome?: string | null;
+  position: Coordinate[];
   resolution?: string | null;
+  sourcePosition: Coordinate[];
   status: WriteStatus;
 }
 

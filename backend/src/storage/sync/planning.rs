@@ -527,8 +527,12 @@ pub(super) fn review_impact(write: &ProposedWrite) -> Vec<&'static str> {
         ("note", write.affects(Selection::Notes)),
         ("history", !write.events.is_empty()),
         (
-            "indirect_history",
-            write.events.is_empty() && write.affects(Selection::History),
+            "undated",
+            write.events.is_empty()
+                && write.affects(Selection::History)
+                && write.fields.iter().any(|field| {
+                    field.field == Field::Completed && field.value == Some(ItemValue::Flag(true))
+                }),
         ),
         (
             "clear",

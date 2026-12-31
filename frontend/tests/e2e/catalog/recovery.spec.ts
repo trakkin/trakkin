@@ -108,6 +108,8 @@ test("entry removal requires an explicit confirmation and a current review", asy
   const write = {
     id: "remove",
     artwork: { portrait: null, square: null, landscape: null },
+    position: [],
+    sourcePosition: [],
     status: "review",
     attempts: 0,
     document: {

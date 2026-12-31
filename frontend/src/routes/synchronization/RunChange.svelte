@@ -12,7 +12,7 @@ import type { AttemptAction, ReviewDecision, WriteDetail, WriteStatus } from "#/
 import type { SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
 import ValueChanges from "#/lib/components/ValueChanges.svelte";
 import { formatInstant } from "#/lib/presentation/format.ts";
-import { fieldLabel, valueLabel, writeChanges } from "#/lib/presentation/synchronization.ts";
+import { fieldLabel, positionLabel, valueLabel, writeChanges } from "#/lib/presentation/synchronization.ts";
 import RunArtwork from "#/routes/synchronization/RunArtwork.svelte";
 import WriteEvidence from "#/routes/synchronization/WriteEvidence.svelte";
 
@@ -48,7 +48,11 @@ let confirming = $state(false);
 const detailsId = $props.id();
 const removing = $derived(document.operation === "remove");
 const changes = $derived(writeChanges(document));
-const history = $derived(!!document.events?.length);
+const undated = $derived(
+  !document.events?.length &&
+    document.effects.includes("history") &&
+    document.fields.some(({ field, value }) => field.kind === "completed" && value?.kind === "flag" && value.value),
+);
 const memberships = $derived(document.fields.filter(({ field }) => field.kind === "membership"));
 const membership = $derived(memberships.length === 1 ? memberships[0] : undefined);
 const listChange = $derived(
@@ -75,9 +79,6 @@ const warnings = $derived.by(() => {
   if (!listChange && memberships.some(({ value }) => value?.kind === "flag" && !value.value))
     items.push("This removes the item from a list.");
   if (changes.some((change) => change.cleared)) items.push("This change clears a value.");
-  if (history) items.push("Adding a play may change progress or mark this item as watched.");
-  else if (document.effects.includes("history"))
-    items.push("The provider may add a play to your history even if history sync is off.");
   if (
     document.origin === "policy" &&
     document.fields.some(({ value }) => value?.kind === "status" && value.value === "repeating")
@@ -139,6 +140,13 @@ const warnings = $derived.by(() => {
           {#if document.operation === "create" && listChange}<span>New library entry</span>{/if}
         </div>
       {/if}
+      {#if write.position.length}
+        <p class="text-meta text-text-muted">
+          {positionLabel(write.position)}{#if write.sourcePosition.length}{" "}(from {positionLabel(
+              write.sourcePosition,
+            )}){/if}
+        </p>
+      {/if}
       {#if removing}
         {#each document.before as field}
           <p class="text-meta wrap-anywhere text-text-secondary">
@@ -156,6 +164,7 @@ const warnings = $derived.by(() => {
           Watched {event.time.kind === "instant" ? formatInstant(event.time.value) : event.time.value}
         </p>
       {/each}
+      {#if undated}<p class="text-meta text-text-muted">No watch date available from the source.</p>{/if}
       {#if document.derivedStatus}<p class="text-meta text-text-muted">Status follows the new progress.</p>{/if}
       {#if warnings.length}
         <div

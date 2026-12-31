@@ -34,7 +34,7 @@ test("previews proposed progress and approves the run explicitly", async ({ page
       entryRemovals: 0,
       noteChanges: 0,
       history: 0,
-      indirectHistory: 3,
+      undated: 3,
     },
     run: {
       id: runId,
@@ -56,6 +56,11 @@ test("previews proposed progress and approves the run explicitly", async ({ page
         artwork: { portrait: null, square: null, landscape: null },
         attempts: 0,
         status: "review",
+        position: [
+          { axis: "season", value: "2" },
+          { axis: "episode", value: "5" },
+        ],
+        sourcePosition: [{ axis: "episode", value: "17" }],
         document: {
           destination,
           itemKey: "42",
@@ -146,7 +151,8 @@ test("previews proposed progress and approves the run explicitly", async ({ page
   await expect(details.getByText(/9 pending changes/)).toBeVisible();
   await expect(details.getByText(/2 new entries/)).toBeVisible();
   await expect(details.getByText(/1 rating change\b/)).toBeVisible();
-  await expect(details.getByText(/3 other changes that may add a play/)).toBeVisible();
+  await expect(details.getByText(/3 without a watch date/)).toBeVisible();
+  await expect(details.getByText("Season 2, Episode 5 (from Episode 17)").first()).toBeVisible();
   await details.getByRole("tab", { name: "Rules" }).click();
   await expect(details.getByText("Mapping revision: example-revision")).toBeVisible();
   await expect(details.getByText(/Combine progress/)).toBeVisible();
@@ -189,6 +195,8 @@ test("a series loads on expansion and keeps the reviewed episode visible across 
     artwork: { portrait: null, square: null, landscape: still },
     status: "review",
     attempts: 0,
+    position: [],
+    sourcePosition: [],
     document: {
       destination,
       itemKey: "42",

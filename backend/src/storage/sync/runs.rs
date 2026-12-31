@@ -105,8 +105,8 @@ CROSS JOIN
             count(*) FILTER (WHERE reviewing AND 'history' = any(impact))
                 AS history,
             count(*) FILTER (
-                WHERE reviewing AND 'indirect_history' = any(impact)
-            ) AS indirect_history,
+                WHERE reviewing AND 'undated' = any(impact)
+            ) AS undated,
             count(*) FILTER (WHERE reviewing AND 'clear' = any(impact))
                 AS clearances,
             count(*) FILTER (WHERE reviewing AND 'rating' = any(impact))
@@ -147,7 +147,7 @@ SELECT
         OR (
             w.status = 'review'
             AND w.impact && ARRAY[
-                'entry_removal', 'remove', 'clear', 'history'
+                'entry_removal', 'remove', 'clear'
             ]
         )
     ) AS attention,
@@ -209,7 +209,7 @@ WITH candidates AS (
         w.id, w.title,
         CASE
             WHEN w.impact && ARRAY[
-                'entry_removal', 'remove', 'clear', 'history'
+                'entry_removal', 'remove', 'clear'
             ] THEN 0
             WHEN 'entry' = any(w.impact) THEN 1
             ELSE 2
@@ -251,7 +251,9 @@ SELECT
     coalesce(picture.source_id, w.source_id) AS artwork_source_id,
     coalesce(picture.item_key, w.item_key) AS artwork_item_key,
     coalesce(to_jsonb(picture.artwork), to_jsonb(c.artwork), '{}'::jsonb)
-        AS artwork
+        AS artwork,
+    coalesce(c.document -> 'addresses', '[]'::jsonb) AS addresses,
+    coalesce(origin.document -> 'addresses', '[]'::jsonb) AS source_addresses
 FROM page
 JOIN sync_writes w ON w.id = page.id
 LEFT JOIN catalog_items c
@@ -259,6 +261,12 @@ LEFT JOIN catalog_items c
         c.source_id = w.source_id
         AND c.item_key = w.item_key
         AND c.removed_at IS NULL
+LEFT JOIN catalog_items origin
+    ON
+        jsonb_array_length(w.document -> 'contributors') = 1
+        AND origin.source_id
+        = (w.document #>> '{contributors,0,source}')::uuid
+        AND origin.item_key = w.document #>> '{contributors,0,itemKey}'
 LEFT JOIN LATERAL (
     SELECT image.source_id, image.item_key, image.artwork
     FROM
