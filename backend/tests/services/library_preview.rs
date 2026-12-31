@@ -1195,7 +1195,7 @@ async fn history_case(receipt: bool) {
             PolicyDraft {
                 name: "Merge watch history".into(),
                 enabled: true,
-                review: false,
+                review: true,
                 schedule: Schedule::Manual,
                 request: PreviewRequest {
                     sources: vec![FIRST],

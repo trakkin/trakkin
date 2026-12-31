@@ -224,6 +224,33 @@ async fn progress_preserves_the_first_play_even_when_a_sibling_already_added_the
     sync_first_watch(DESTINATION, &[Selection::Progress], true).await;
 }
 
+#[tokio::test]
+async fn a_policy_without_review_adds_entries_and_plays_on_its_own() {
+    let (dir, db) = catalog::seeded_database().await;
+    let gateway = FirstWatch {
+        limited: DESTINATION,
+        single_view: false,
+        written: AtomicBool::new(false),
+    };
+    let service = sync::open(&db, dir.path(), Arc::new(gateway)).await;
+    sync::scan(&service.catalog, [SOURCE, DESTINATION]).await;
+    let mut draft = policy(true);
+    draft.request.rules.create_entries = true;
+    let policy = service.save_policy(OWNER_ID, None, draft).await.unwrap();
+    let run = service
+        .start(OWNER_ID, policy.id, false)
+        .await
+        .unwrap()
+        .run
+        .id;
+    assert!(service.plan_next().await.unwrap());
+    assert!(service.execute_next().await.unwrap());
+    let result = service.store.run(OWNER_ID, run).await.unwrap();
+    assert_eq!(result.run.status, RunStatus::Completed);
+    assert_eq!(result.writes[0].document.operation, Operation::Create);
+    assert_eq!(result.writes[0].status, WriteStatus::Applied);
+}
+
 async fn sync_first_watch(limited: Uuid, selections: &[Selection], single_view: bool) {
     let (dir, db) = catalog::seeded_database().await;
     let service = sync::open(
@@ -241,6 +268,7 @@ async fn sync_first_watch(limited: Uuid, selections: &[Selection], single_view: 
         assert!(service.catalog.scan_next().await.unwrap());
     }
     let mut draft = policy(true);
+    draft.review = true;
     if !selections.contains(&Selection::Progress) {
         draft.request.selections.clear();
     }

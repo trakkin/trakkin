@@ -170,7 +170,7 @@ pub(crate) struct PolicyDraft {
     pub name: String,
     #[doc = "Allow Trakkin to start runs in response to changes or the configured timer."]
     pub enabled: bool,
-    #[doc = "Require approval before delivery. Some writes require review even when this is false."]
+    #[doc = "Require approval before delivery. Removals, replaced notes and rewatch resets always do."]
     pub review: bool,
     pub schedule: Schedule,
     pub request: PreviewRequest,

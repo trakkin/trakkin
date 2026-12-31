@@ -78,7 +78,11 @@ function updateField(index: number, value: string) {
       />
       <span>
         <span class="block text-label font-medium">Review changes before applying</span>
-        <span class="block text-meta text-text-muted">Wait for your approval before writing to a destination.</span>
+        <span class="block text-meta text-text-muted">
+          {review
+            ? "Wait for your approval before writing to a destination."
+            : "Changes apply on their own. Removals, replaced notes and rewatch resets still wait for you."}
+        </span>
       </span>
     </label>
   </Panel>

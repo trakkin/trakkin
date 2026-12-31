@@ -425,23 +425,13 @@ impl ProposedWrite {
                 .any(|field| field.field == Field::Note && field.value.is_some())
     }
 
+    /// Asks for approval even if the policy applies changes on its own, because these lose data.
     pub(crate) fn needs_review(&self) -> bool {
         self.operation == Operation::Remove
             || self.origin == WriteOrigin::Recovery
             || self.starts_repeat()
             || self.origin == WriteOrigin::Policy
                 && (self.removes_membership() || self.replaces_note())
-            || !self.events.is_empty()
-            || self.effects.channels.iter().any(|effect| {
-                !self
-                    .fields
-                    .iter()
-                    .any(|field| routes::channel(&field.field) == Some(*effect))
-            })
-            || self
-                .mutation
-                .as_ref()
-                .is_some_and(|m| !m.checks_revision || (!m.atomic && self.fields.len() > 1))
     }
 }
 
