@@ -140,7 +140,15 @@ impl Comparison<'_> {
         let (Some(added), Some(live)) = (versions.iter().find(is_tracked), versions.last()) else {
             return false;
         };
-        if !same_fields(&added.document, &live.document)
+        // Services move a title between lists by themselves as its episodes change.
+        let own_fields = |item: &Item| {
+            let mut item = item.clone();
+            if let Some(state) = &mut item.state {
+                state.fields.retain(|value| value.field != Field::Status);
+            }
+            item
+        };
+        if !same_fields(&own_fields(&added.document), &own_fields(&live.document))
             || !profile
                 .capabilities_for(&live.document)
                 .is_some_and(|capabilities| capabilities.removable)

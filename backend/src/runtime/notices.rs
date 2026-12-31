@@ -155,7 +155,12 @@ WHERE p.available_version IS NOT NULL OR p.last_update_error IS NOT NULL
         });
     }
     for row in sqlx::query(
-        "SELECT run.id, policy.id AS policy_id, policy.user_id, policy.name, count(*) AS changes
+        "SELECT
+    run.id,
+    policy.id AS policy_id,
+    policy.user_id,
+    policy.name,
+    count(*) AS changes
 FROM sync_runs run
 JOIN sync_policies policy ON policy.id = run.policy_id
 JOIN sync_writes w ON w.run_id = run.id AND w.status = 'review'

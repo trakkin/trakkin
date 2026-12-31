@@ -248,7 +248,7 @@ WITH next AS (
                     m.policy_id = run.policy_id AND m.role = 'source'
                     AND scan.status IN ('queued', 'running')
                     AND scan.requested_at
-                    > current_timestamp - INTERVAL '10 minutes'
+                    > CURRENT_TIMESTAMP - INTERVAL '10 minutes'
             )
         )
         OR (status = 'planning' AND planning_until <= CURRENT_TIMESTAMP)
@@ -515,7 +515,7 @@ USING previous
 WHERE
     r.id = previous.id
     AND previous.status = 'completed' AND previous.trigger <> 'manual'
-    AND NOT EXISTS (SELECT 1 FROM sync_writes w WHERE w.run_id = previous.id)
+    AND NOT EXISTS (SELECT 1 FROM sync_writes w WHERE w.run_id = r.id)
 RETURNING r.id
 "#,
     )

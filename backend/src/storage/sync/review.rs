@@ -110,7 +110,8 @@ UPDATE
 UPDATE sync_writes
 SET
     status = 'cancelled',
-    error = 'The destination changed before you approved this. The next run will check it again.'
+    error
+    = 'The destination changed. The next run will check it again.'
 WHERE run_id = $1 AND status = 'review' AND id <> ALL($2)
 "#,
             )

@@ -65,10 +65,30 @@ ON CONFLICT DO NOTHING
 pub(super) async fn verify(tx: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"
+WITH unresolved AS (
+    SELECT target.source_id, array_agg(f.kind) AS kinds
+    FROM sync_run_destinations target
+    JOIN sync_runs r ON r.id = target.run_id
+    JOIN sync_finding_groups f ON f.run_id = r.id
+    LEFT JOIN sync_policy_sources input
+        ON
+            input.policy_id = r.policy_id AND input.role = 'source'
+            AND input.source_id = f.source_id
+    WHERE
+        r.id = $1
+        AND f.kind NOT IN ('precedence_fallback', 'progress_gap')
+        AND (
+            f.source_id IS NULL OR f.source_id = target.source_id
+            OR input.source_id IS NOT NULL
+        )
+    GROUP BY target.source_id
+)
+
 UPDATE sync_policy_sources d
 SET
     verified = CASE
-        WHEN unresolved.kinds IS NULL THEN greatest(d.verified, target.generation)
+        WHEN unresolved.kinds IS NULL
+            THEN greatest(d.verified, target.generation)
         ELSE d.verified
     END,
     retry_at = CASE
@@ -79,26 +99,15 @@ SET
 FROM sync_run_destinations target
 JOIN sync_runs r ON r.id = target.run_id
 JOIN sync_policies p ON p.id = r.policy_id AND p.revision = r.policy_revision
-CROSS JOIN LATERAL (
-    SELECT array_agg(f.kind) AS kinds
-    FROM sync_finding_groups f
-    WHERE
-        f.run_id = r.id
-        AND f.kind NOT IN ('precedence_fallback', 'progress_gap')
-        AND (
-            f.source_id IS NULL OR f.source_id = target.source_id
-            OR f.source_id IN (
-                SELECT s.source_id FROM sync_policy_sources s
-                WHERE s.policy_id = r.policy_id AND s.role = 'source'
-            )
-        )
-) unresolved
+LEFT JOIN unresolved ON unresolved.source_id = target.source_id
 WHERE
     r.id = $1 AND d.policy_id = r.policy_id AND d.source_id = target.source_id
     AND r.content_evidence IS NOT NULL AND r.status <> 'cancelled'
     AND NOT coalesce(
         unresolved.kinds
-        && ARRAY['destination_unavailable', 'lookup_failed', 'planning_failed'],
+        && ARRAY[
+            'destination_unavailable', 'lookup_failed', 'planning_failed'
+        ],
         FALSE
     )
     AND NOT EXISTS (

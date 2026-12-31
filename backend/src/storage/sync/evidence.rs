@@ -102,7 +102,7 @@ SET
     END,
     delivery_lease = NULL,
     error
-    = 'The policy or its libraries were set up differently when this was planned.'
+    = 'The policy or its libraries have changed since this was planned.'
 FROM sync_runs r
 WHERE w.run_id = $1 AND r.id = w.run_id AND w.status IN ('review', 'queued')
 "#,
