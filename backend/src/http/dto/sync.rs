@@ -733,7 +733,7 @@ impl WriteDetail {
     fn from_write(source: runs::WriteDetail, url: &PublicUrl) -> Self {
         let position = self::position(&source.addresses);
         let mut source_position = self::position(&source.source_addresses);
-        if source_position == position {
+        if source_position.iter().all(|step| position.contains(step)) {
             source_position.clear();
         }
         Self {
