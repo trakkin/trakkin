@@ -6,7 +6,7 @@ use super::{
 /// A provider built with a newer SDK can send fields this one doesn't know.
 /// Dropping them keeps the rest of its answer usable. Providers still validate their own output.
 pub(super) trait Additions {
-    fn drop_unknown(&mut self);
+    fn drop_unknown(&mut self) {}
 }
 
 fn known(observation: &Observation) -> bool {
@@ -79,10 +79,6 @@ impl Additions for Writes {
     }
 }
 
-impl Additions for EventPage {
-    fn drop_unknown(&mut self) {}
-}
+impl Additions for EventPage {}
 
-impl Additions for Event {
-    fn drop_unknown(&mut self) {}
-}
+impl Additions for Event {}
