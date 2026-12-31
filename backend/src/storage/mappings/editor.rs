@@ -2,13 +2,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sqlx::{FromRow, PgConnection, types::Json};
 use trakkin_mappings_language::{
-    Location, Record, Severity, StatementForm, Value, apply_form, evaluate, parse_selection,
+    Location, Record, Severity, StatementForm, Value, apply_form, contradicts, evaluate,
+    parse_selection,
 };
 use uuid::Uuid;
 
 use super::{
     ApplicationError, MappingStore, database_error, invalid_request,
     records::{self, SUBMISSION_LIMITS},
+    resolution::Component,
 };
 use crate::{
     models::{
@@ -82,7 +84,12 @@ impl MappingStore {
             WHERE
                 i.tracked AND i.removed_at IS NULL
                 AND i.address_roots && $2 AND reference = ANY($2)
-            ORDER BY reference, i.parent_key IS NOT NULL, i.source_id, i.item_key
+            ORDER BY
+                reference,
+                i.item_references @> ARRAY[reference] DESC,
+                i.parent_key IS NOT NULL,
+                i.source_id,
+                i.item_key
             "#,
         )
         .bind(command.user_id)
@@ -95,6 +102,17 @@ impl MappingStore {
             .into_iter()
             .map(|entry| (entry.reference.clone(), entry))
             .collect();
+        if let Some(record) = &checked.record
+            && checked.diagnostics.is_empty()
+            && is_denied(&mut transaction, record).await?
+        {
+            checked.diagnostics.push(diagnostic(
+                Severity::Warning,
+                "Your mapping sources say these don't match. Save this only if you're sure they do."
+                    .into(),
+                None,
+            ));
+        }
         transaction.commit().await.map_err(database_error)?;
         Ok(checked)
     }
@@ -324,7 +342,7 @@ fn check(text: &str, form: Option<&StatementForm>) -> MappingCheck {
                 Some(_) => error.message,
                 None => records::line_message(&text, &error),
             };
-            Some(diagnostic(message, location))
+            Some(diagnostic(Severity::Error, message, location))
         })
         .collect();
     MappingCheck {
@@ -349,16 +367,33 @@ fn failed(message: String, location: Option<Location>) -> MappingCheck {
         record: None,
         form: None,
         entries: BTreeMap::new(),
-        diagnostics: vec![diagnostic(message, location)],
+        diagnostics: vec![diagnostic(Severity::Error, message, location)],
     }
 }
 
-fn diagnostic(message: String, location: Option<Location>) -> MappingDiagnostic {
+fn diagnostic(
+    severity: Severity,
+    message: String,
+    location: Option<Location>,
+) -> MappingDiagnostic {
     MappingDiagnostic {
-        severity: Severity::Error,
+        severity,
         message,
         location,
     }
+}
+
+async fn is_denied(connection: &mut PgConnection, record: &str) -> Result<bool, ApplicationError> {
+    let record = records::parse(record)?;
+    let Ok(meaning) = evaluate(&record, &mut records::submission_budget()) else {
+        return Ok(false);
+    };
+    let references = records::endpoints(&record).into_iter().collect::<Vec<_>>();
+    let current = Component::content(connection, &references, None).await?;
+    Ok(current
+        .denials
+        .iter()
+        .any(|denial| contradicts(&meaning, denial)))
 }
 
 async fn entries(

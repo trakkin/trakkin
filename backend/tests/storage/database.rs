@@ -25,7 +25,7 @@ use trakkin::{
     },
 };
 use trakkin_fixtures::git::{GitServer, claim_id};
-use trakkin_mappings_language::{StatementForm, parse_record};
+use trakkin_mappings_language::{Severity, StatementForm, parse_record};
 use trakkin_provider_sdk::common::ScalarValue;
 use uuid::Uuid;
 
@@ -738,6 +738,47 @@ async fn mapping_editor_reads_entries_and_positions_from_the_users_catalog() {
         .unwrap();
     assert!(checked.record.is_none());
     assert!(checked.entries.contains_key(reference));
+
+    // Another library's item can point at the same book.
+    let edition = Item {
+        key: "edition".into(),
+        title: "Another edition".into(),
+        addresses: vec![ContentAddress::reference("example.other://book/8")],
+        alternates: vec![ContentAddress::reference("example.registry://book/1")],
+        ..Default::default()
+    };
+    let other = catalog.target(catalog::SOURCE).await.unwrap();
+    catalog.record(&other, &edition).await.unwrap();
+    store
+        .save(SaveMapping {
+            expected_fingerprint: store.state().await.unwrap().fingerprint,
+            record: "# Another edition\nexample.registry://book/1 !<=> example.other://book/8"
+                .into(),
+            replaces: None,
+        })
+        .await
+        .unwrap();
+    for (text, warning) in [
+        (
+            "example.registry://book/1 <=> example.other://book/8",
+            Some(Severity::Warning),
+        ),
+        ("example.registry://book/1 <=> example.other://book/9", None),
+    ] {
+        let checked = store
+            .check(CheckMapping {
+                user_id: OWNER_ID,
+                text: text.into(),
+                form: None,
+            })
+            .await
+            .unwrap();
+        assert!(checked.diagnostics.iter().map(|d| d.severity).eq(warning));
+        assert_eq!(
+            checked.entries["example.registry://book/1"].title,
+            "Leviathan Wakes"
+        );
+    }
     database.shutdown().await.unwrap();
 }
 
