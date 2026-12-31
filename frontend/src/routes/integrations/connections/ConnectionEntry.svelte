@@ -33,6 +33,7 @@ import {
 } from "#/lib/api/connections.ts";
 import {
   cancelSourceDiscovery,
+  type ConnectionChecks as Checks,
   getCallbackEndpoint,
   getSourceDiscovery,
   inspectConnection,
@@ -47,6 +48,7 @@ import { connectionStatuses, connectionSummary } from "#/lib/presentation/connec
 import { formatInstant } from "#/lib/presentation/format.ts";
 import { sessionRequest } from "#/lib/state/session.ts";
 import { authenticationSession } from "#/routes/integrations/connections/authentication.svelte.ts";
+import ConnectionChecks from "#/routes/integrations/connections/ConnectionChecks.svelte";
 import ConnectionSources from "#/routes/integrations/connections/ConnectionSources.svelte";
 import { configurationInput, type FieldDrafts, inspectionDrafts } from "#/routes/integrations/connections/fields.ts";
 import SchemaFields from "#/routes/integrations/connections/SchemaFields.svelte";
@@ -59,10 +61,12 @@ type Props = {
   ontoggle: () => void;
   onaction: (action: "rename" | "delete", trigger: HTMLElement) => void;
   onconfigured: (connection: Connection, failure?: DiscoveryFailure) => void;
+  onchecks: (checks: Checks) => void;
   onsources: (sources: ConnectionSource[], discovered?: boolean) => void;
 };
 
-let { connection, sources, expanded, providerName, ontoggle, onaction, onconfigured, onsources }: Props = $props();
+let { connection, sources, expanded, providerName, ontoggle, onaction, onconfigured, onchecks, onsources }: Props =
+  $props();
 
 let section = $state(untrack(() => (sources.length ? "libraries" : "settings")));
 const detailsId = $props.id();
@@ -79,28 +83,30 @@ let error = $state("");
 let settingsError = $state("");
 const settingsRequest = latestRequest();
 let callbackUrl = $state("");
+let follow = $state<string | null>();
 let configurationRevision = 0;
 const controller = new AbortController();
 const connectionSignal = AbortSignal.any([controller.signal, sessionRequest().signal]);
+const libraries = $derived(expanded && section === "settings" && connection.status === "ready" ? sources : undefined);
 $effect(() => {
-  const candidates =
-    expanded && section === "settings" && connection.status === "ready"
-      ? sources.filter((source) => source.included && source.availability === "available")
-      : [];
+  const candidates = libraries?.filter((source) => source.included && source.availability === "available") ?? [];
   const current = new AbortController();
   const signal = AbortSignal.any([current.signal, connectionSignal]);
-  const id = connection.id;
+  const id = untrack(() => connection.id);
   callbackUrl = "";
+  follow = undefined;
   void (async () => {
     for (const source of candidates) {
       try {
-        const result = await sourceProfile(source.id, { signal });
+        const profile = await sourceProfile(source.id, { signal });
         if (signal.aborted) return;
-        if (result.callbacks) {
+        follow ||= profile.follow ?? null;
+        if (profile.callbacks && !callbackUrl) {
           const { path } = await getCallbackEndpoint(id, { signal });
-          if (!signal.aborted) callbackUrl = new URL(path, window.location.href).href;
-          return;
+          if (signal.aborted) return;
+          callbackUrl = new URL(path, window.location.href).href;
         }
+        if (callbackUrl && follow) return;
       } catch {
         if (signal.aborted) return;
       }
@@ -421,14 +427,22 @@ function cancelDiscovery() {
           </section>
         {/if}
         {#if inspection}
+          {#if connection.status !== "pending"}
+            <ConnectionChecks
+              {connection}
+              {follow}
+              signal={connectionSignal}
+              onsaved={onchecks}
+            />
+          {/if}
           {#if callbackUrl}<section
               aria-label="Provider callbacks"
               class="page-gutter border-t border-border-subtle py-3"
             >
               <h3 class="text-label font-medium text-text-primary">Provider callbacks</h3>
               <p class="mt-1 text-label text-text-muted">
-                Add this private URL to your provider's webhooks to receive library changes. Check the URL again if you
-                change accounts or select different libraries.
+                Add this private URL to your provider's webhooks to receive library changes, whatever you choose above.
+                Check the URL again if you change accounts or select different libraries.
               </p>
               <div class="mt-3 flex items-center gap-2">
                 <TextInput

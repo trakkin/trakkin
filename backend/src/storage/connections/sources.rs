@@ -58,6 +58,8 @@ impl PostgresConnectionRepository {
     c.provider_id,
     c.display_name,
     c.status,
+    c.follow,
+    c.timer,
     c.created_at,
     c.updated_at,
     c.user_id,

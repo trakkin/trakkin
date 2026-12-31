@@ -79,6 +79,12 @@ pub fn profile(service: Service) -> Profile {
             deduplicates_operations: false,
         }),
         list_events: true,
+        follow: (service == Service::MediaServer).then(|| {
+            format!(
+                "checks for changes every {} seconds",
+                super::FOLLOW_INTERVAL.as_secs()
+            )
+        }),
         callbacks: true,
         ..Default::default()
     }

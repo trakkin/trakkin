@@ -18,9 +18,11 @@ use uuid::Uuid;
 
 use crate::{
     adapters::contract::AdapterSetting,
+    models::cron,
     services::connections::{
-        ConnectionStatus, ConnectionSummary, CreateConnection, MarkConnectionUnavailable,
-        ReconfigureConnection, RenameConnection, StoredConnection, validate_named_values,
+        ChangeConnectionChecks, ConnectionChecks, ConnectionStatus, ConnectionSummary,
+        CreateConnection, MarkConnectionUnavailable, ReconfigureConnection, RenameConnection,
+        StoredConnection, validate_named_values,
     },
 };
 use secrets::{apply_secret_patches, set_secret};
@@ -49,6 +51,8 @@ struct ConnectionSummaryRow {
     provider_id: String,
     display_name: String,
     status: String,
+    follow: bool,
+    timer: Option<String>,
     created_at: OffsetDateTime,
     updated_at: OffsetDateTime,
 }
@@ -104,8 +108,9 @@ impl PostgresConnectionRepository {
         let mut transaction = self.pool.begin().await?;
         let changed = sqlx::query(
             "INSERT INTO connections (
-    id, provider_id, display_name, status, created_at, updated_at, user_id
-) VALUES ($1, $2, $3, 'pending', $4, $4, $5)
+    id, provider_id, display_name, status, timer, next_scan_at, created_at,
+    updated_at, user_id
+) VALUES ($1, $2, $3, 'pending', $6, $7, $4, $4, $5)
 ON CONFLICT (id) DO UPDATE SET
     provider_id = excluded.provider_id,
     secret_revision = connections.secret_revision + 1,
@@ -120,6 +125,8 @@ WHERE connections.user_id = excluded.user_id
         .bind(&command.display_name)
         .bind(command.created_at)
         .bind(command.user_id)
+        .bind(cron::daily(command.created_at))
+        .bind(command.created_at + time::Duration::DAY)
         .execute(&mut *transaction)
         .await?
         .rows_affected();
@@ -219,7 +226,8 @@ WHERE id = $2 AND status <> 'disabled'
     ) -> Result<Vec<ConnectionSummary>, ConnectionPersistenceError> {
         sqlx::query_as::<_, ConnectionSummaryRow>(
             "SELECT
-    id, provider_id, display_name, status, created_at, updated_at, user_id
+    id, provider_id, display_name, status, follow, timer, created_at,
+    updated_at, user_id
 FROM connections
 ORDER BY created_at, id
 ",
@@ -237,7 +245,8 @@ ORDER BY created_at, id
     ) -> Result<Option<ConnectionSummary>, ConnectionPersistenceError> {
         sqlx::query_as::<_, ConnectionSummaryRow>(
             "SELECT
-    id, provider_id, display_name, status, created_at, updated_at, user_id
+    id, provider_id, display_name, status, follow, timer, created_at,
+    updated_at, user_id
 FROM connections
 WHERE id = $1
 ",
@@ -262,12 +271,38 @@ WHERE id = $1
 SET display_name = $1, updated_at = $2
 WHERE id = $3
 RETURNING
-    id, provider_id, display_name, status, created_at, updated_at, user_id
+    id, provider_id, display_name, status, follow, timer, created_at,
+    updated_at, user_id
 ",
         )
         .bind(display_name)
         .bind(command.renamed_at)
         .bind(command.connection_id)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(ConnectionPersistenceError::ConnectionNotFound)?
+        .into_summary()
+    }
+
+    pub async fn change_checks(
+        &self,
+        command: ChangeConnectionChecks,
+        next: Option<OffsetDateTime>,
+    ) -> Result<ConnectionSummary, ConnectionPersistenceError> {
+        sqlx::query_as::<_, ConnectionSummaryRow>(
+            "UPDATE connections
+SET follow = $2, timer = $3, next_scan_at = $4, updated_at = $5
+WHERE id = $1
+RETURNING
+    id, provider_id, display_name, status, follow, timer, created_at,
+    updated_at, user_id
+",
+        )
+        .bind(command.connection_id)
+        .bind(command.checks.follow)
+        .bind(command.checks.timer)
+        .bind(next)
+        .bind(command.changed_at)
         .fetch_optional(&self.pool)
         .await?
         .ok_or(ConnectionPersistenceError::ConnectionNotFound)?
@@ -307,7 +342,8 @@ SET
     updated_at = $1
 WHERE id = $2
 RETURNING
-    id, provider_id, display_name, status, created_at, updated_at, user_id
+    id, provider_id, display_name, status, follow, timer, created_at,
+    updated_at, user_id
 ",
         )
         .bind(command.reconfigured_at)
@@ -383,6 +419,10 @@ impl ConnectionSummaryRow {
             provider_id: self.provider_id,
             display_name: self.display_name,
             status: parse_connection_status(&self.status)?,
+            checks: ConnectionChecks {
+                follow: self.follow,
+                timer: self.timer,
+            },
             created_at: self.created_at,
             updated_at: self.updated_at,
         })

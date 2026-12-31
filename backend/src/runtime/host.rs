@@ -323,8 +323,8 @@ impl Host {
             }
         });
         workers.spawn(
-            "catalog watches",
-            catalog.clone().run_watches(shutdown_receiver.clone()),
+            "catalog following",
+            catalog.clone().run_following(shutdown_receiver.clone()),
         );
         let history = catalog.store.clone();
         let preferences = application.instance.preferences.subscribe();

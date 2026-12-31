@@ -16,12 +16,16 @@ pub(crate) use snapshot::{Scope, Snapshot, revisions};
 
 use serde::Serialize;
 use sqlx::{FromRow, PgPool};
+use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
-    models::catalog::{Item, SourceTarget},
+    models::{
+        catalog::{Item, SourceTarget},
+        cron,
+    },
 };
 use observations::{Observation, ScanStamp, record_items};
 
@@ -85,7 +89,7 @@ pub enum ScanStatus {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, FromRow)]
-pub(crate) struct WatchKey {
+pub struct FollowKey {
     pub source: Uuid,
     pub user_id: Uuid,
     pub connection: Uuid,
@@ -254,7 +258,8 @@ LIMIT 1
         .await?)
     }
 
-    pub(crate) async fn available_sources(&self) -> Result<Vec<WatchKey>, Error> {
+    /// Only libraries that an automatic policy reads from. Nothing else reacts to a change.
+    pub async fn followed_sources(&self) -> Result<Vec<FollowKey>, Error> {
         Ok(sqlx::query_as(
             r#"
 SELECT
@@ -266,7 +271,12 @@ JOIN providers p ON p.provider_id = c.provider_id
 WHERE
     s.included AND s.removed_at IS NULL
     AND s.availability = 'available'
-    AND c.status = 'ready'
+    AND c.status = 'ready' AND c.follow
+    AND EXISTS (
+        SELECT 1 FROM sync_policy_sources m
+        JOIN sync_policies y ON y.id = m.policy_id
+        WHERE m.source_id = s.id AND m.role = 'source' AND y.enabled
+    )
 ORDER BY s.id
 "#,
         )
@@ -274,21 +284,68 @@ ORDER BY s.id
         .await?)
     }
 
+    /// Queues scans for the connections whose timer is due.
+    async fn start_timed_scans(&self) -> Result<bool, Error> {
+        let mut tx = self.0.begin().await?;
+        let now = OffsetDateTime::now_utc();
+        let due: Vec<(Uuid, String)> = sqlx::query_as(
+            r#"
+SELECT id, timer FROM connections
+WHERE next_scan_at <= $1 AND status = 'ready'
+ORDER BY next_scan_at
+LIMIT 32
+FOR UPDATE SKIP LOCKED
+"#,
+        )
+        .bind(now)
+        .fetch_all(&mut *tx)
+        .await?;
+        for (connection, timer) in &due {
+            let next = cron::next(timer, now).map_err(|error| Error::Invalid(error.to_string()))?;
+            sqlx::query("UPDATE connections SET next_scan_at = $2 WHERE id = $1")
+                .bind(connection)
+                .bind(next)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query(
+                r#"
+INSERT INTO catalog_scans (id, source_id, status)
+SELECT gen_random_uuid() AS id, id AS source_id, 'queued' AS status
+FROM sources
+WHERE
+    connection_id = $1 AND included AND removed_at IS NULL
+    AND availability = 'available'
+ON CONFLICT DO NOTHING
+"#,
+            )
+            .bind(connection)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(!due.is_empty())
+    }
+
+    /// Queues the first scan of new libraries, timed scans and retries.
     pub async fn schedule_scans(&self) -> Result<bool, Error> {
+        let timed = self.start_timed_scans().await?;
         let queued = sqlx::query(
             r#"
 INSERT INTO catalog_scans (id, source_id, status, retries)
 SELECT
     gen_random_uuid() AS scan_id, s.id, 'queued' AS status,
     CASE
-        WHEN last_scan.status = 'failed' THEN last_scan.retries + 1 ELSE 0
+        WHEN
+            last_scan.status IN ('failed', 'partial')
+            OR last_scan.history_error IS NOT NULL
+            THEN last_scan.retries + 1
+        ELSE 0
     END AS retries
 FROM sources s
 JOIN connections c ON c.id = s.connection_id
-JOIN catalog_source_updates u ON u.source_id = s.id
 LEFT JOIN connection_discoveries d ON d.connection_id = c.id
 LEFT JOIN LATERAL (
-    SELECT status, finished_at, retry_at, retries
+    SELECT status, finished_at, retry_at, retries, history_error
     FROM catalog_scans
     WHERE source_id = s.id
     ORDER BY revision DESC LIMIT 1
@@ -299,28 +356,8 @@ WHERE
     AND (d.terminal OR d.id IS NULL)
     AND (
         last_scan.status IS NULL
-        OR last_scan.finished_at IS NOT NULL AND coalesce(
-            last_scan.retry_at,
-            last_scan.finished_at + CASE
-                WHEN
-                    d.status = 'succeeded'
-                    AND d.retries > 0
-                    AND d.finished_at > last_scan.finished_at
-                    THEN interval '0 seconds'
-                WHEN
-                    last_scan.status = 'complete'
-                    AND u.profile ->> 'watch' = 'false'
-                    AND EXISTS (
-                        SELECT 1 FROM sync_policy_sources m
-                        JOIN sync_policies p ON p.id = m.policy_id
-                        WHERE
-                            m.source_id = s.id
-                            AND m.role = 'source'
-                            AND p.enabled
-                    ) THEN interval '1 hour'
-                ELSE interval '1 day'
-            END
-        ) <= current_timestamp
+        OR last_scan.finished_at IS NOT NULL
+        AND last_scan.retry_at <= current_timestamp
     )
 ORDER BY last_scan.finished_at NULLS FIRST, s.id
 LIMIT 32 ON CONFLICT DO NOTHING
@@ -328,7 +365,7 @@ LIMIT 32 ON CONFLICT DO NOTHING
         )
         .execute(&self.0)
         .await?;
-        Ok(queued.rows_affected() > 0)
+        Ok(timed || queued.rows_affected() > 0)
     }
 
     pub async fn callback_key(
@@ -479,7 +516,7 @@ WHERE id = $1 AND status = 'running'
     ) -> Result<(), Error> {
         sqlx::query(
             "UPDATE catalog_scans
-SET history_error = $2, retry_at = background_retry_at(retries, $3)
+SET history_error = $2, retry_at = scan_retry_at(source_id, retries, $3)
 WHERE id = $1",
         )
         .bind(scan)
@@ -587,7 +624,7 @@ SET
     = CASE
         WHEN
             $3 = 'partial'
-            THEN coalesce(retry_at, current_timestamp + interval '1 hour')
+            THEN coalesce(retry_at, scan_retry_at(source_id, retries, 3600))
         ELSE retry_at
     END,
     item_count = item_count + $2, status = coalesce(
@@ -731,7 +768,7 @@ WITH failed AS (
         status = 'failed', error = $2, finished_at = CURRENT_TIMESTAMP,
         retry_at = CASE
             WHEN $4 THEN CURRENT_TIMESTAMP
-            ELSE BACKGROUND_RETRY_AT(retries, $3)
+            ELSE SCAN_RETRY_AT(source_id, retries, $3)
         END
     WHERE
         id = $1

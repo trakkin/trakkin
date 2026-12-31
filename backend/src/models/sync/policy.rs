@@ -7,10 +7,7 @@ use uuid::Uuid;
 use super::{ActiveRun, PreviewRequest, Selection};
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
-    models::{
-        catalog::{Field, FieldValue, ItemValue as Value, State, Status},
-        schedule::Schedule,
-    },
+    models::catalog::{Field, FieldValue, ItemValue as Value, State, Status},
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize, sqlx::FromRow)]
@@ -19,8 +16,6 @@ pub struct PolicyDraft {
     pub name: String,
     pub enabled: bool,
     pub review: bool,
-    #[sqlx(json)]
-    pub schedule: Schedule,
     #[sqlx(json)]
     pub request: PreviewRequest,
 }

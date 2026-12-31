@@ -222,8 +222,8 @@ pub(crate) struct Profile {
     pub list_events: bool,
     pub write_events: bool,
     pub first_watch_only: bool,
-    #[doc = "The provider can report changes while Trakkin is listening."]
-    pub watch: bool,
+    #[doc = "What Trakkin does to follow the library between scans, such as `asks for new plays every 45 seconds`. Null if the provider can't."]
+    pub follow: Option<String>,
     #[doc = "The provider can receive change notifications through a callback URL."]
     pub callbacks: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -610,7 +610,7 @@ impl From<catalog::Profile> for Profile {
             list_events: source.list_events,
             write_events: source.write_events,
             first_watch_only: source.first_watch_only,
-            watch: source.watch,
+            follow: source.follow,
             callbacks: source.callbacks,
             write_effects: source
                 .write_effects

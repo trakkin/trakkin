@@ -1,6 +1,6 @@
 use super::fixtures::{A, B, TRACKER};
 use crate::{
-    models::{catalog::Field, schedule::Schedule, sync::PolicyDraft},
+    models::{catalog::Field, sync::PolicyDraft},
     services::sync::{
         PreviewRequest, ProgressCounting, Resolver, Rules, Selected, Selection, policy, routes,
         validate_routes,
@@ -13,7 +13,6 @@ fn unattended_progress_cannot_reuse_a_lossy_prefix_in_either_order() {
         name: "test".into(),
         enabled: true,
         review,
-        schedule: Schedule::Manual,
         request: PreviewRequest {
             sources: vec![source],
             destinations: vec![destination],

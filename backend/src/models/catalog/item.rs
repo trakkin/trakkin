@@ -179,7 +179,9 @@ pub struct Profile {
     pub write_events: bool,
     #[serde(default)]
     pub first_watch_only: bool,
-    pub watch: bool,
+    /// What Trakkin does to follow the library between scans, if the provider can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<String>,
     pub callbacks: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub write_effects: BTreeMap<Selection, WriteEffect>,
@@ -560,7 +562,7 @@ impl Profile {
         for effect in profile.write_effects.values_mut() {
             effect.description.clear();
         }
-        profile.watch = false;
+        profile.follow = None;
         profile.callbacks = false;
         serde_json::to_string(&profile).expect("profile serializes")
     }

@@ -1,14 +1,14 @@
 use uuid::Uuid;
 
 use super::{
-    BeginConnectionDeletion, ConnectionDeletionImpact, ConnectionDirectoryEntry,
-    ConnectionSourceSummary, ConnectionSummary, CreateConnection, FinishConnectionDeletion,
-    ReconfigureConnection, RenameConnection, SourceSelection,
+    BeginConnectionDeletion, ChangeConnectionChecks, ConnectionDeletionImpact,
+    ConnectionDirectoryEntry, ConnectionSourceSummary, ConnectionSummary, CreateConnection,
+    FinishConnectionDeletion, ReconfigureConnection, RenameConnection, SourceSelection,
 };
 use crate::{
     adapters::{provider::AdapterProcess, sessions::ProcessSessionRegistry},
     error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
-    models::providers::SharedProviderRegistry,
+    models::{cron, providers::SharedProviderRegistry},
     storage::connections::PostgresConnectionRepository,
 };
 
@@ -96,6 +96,36 @@ impl ConnectionService {
             .map_err(IntoApplicationError::into_application_error)?;
         tracing::info!(event.name = "connection.renamed", connection.id = %connection_id, "Connection renamed");
         Ok(connection)
+    }
+
+    pub async fn change_checks(
+        &self,
+        user_id: Uuid,
+        command: ChangeConnectionChecks,
+    ) -> Result<ConnectionSummary, ApplicationError> {
+        self.connections
+            .require_ownership(user_id, command.connection_id)
+            .await
+            .map_err(IntoApplicationError::into_application_error)?;
+        let next = command
+            .checks
+            .timer
+            .as_deref()
+            .map(|timer| cron::next(timer, command.changed_at))
+            .transpose()
+            .map_err(|error| {
+                ApplicationError::field(
+                    ApplicationErrorCode::InvalidField,
+                    "Check the timer",
+                    "timer",
+                    "invalid_cron",
+                    error.to_string(),
+                )
+            })?;
+        self.connections
+            .change_checks(command, next)
+            .await
+            .map_err(IntoApplicationError::into_application_error)
     }
 
     pub async fn reconfigure_connection(

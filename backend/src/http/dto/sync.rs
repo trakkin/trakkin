@@ -12,7 +12,6 @@ use super::images::Artwork;
 use crate::{
     models::{
         catalog::{ContentAddress, Field},
-        schedule,
         sync::{self, LockMode},
     },
     services::sync::{self as service, FindingSummary, Findings},
@@ -168,11 +167,10 @@ pub(crate) struct PlanCoverage {
 pub(crate) struct PolicyDraft {
     #[doc = "A nonblank name of at most 160 UTF-8 bytes."]
     pub name: String,
-    #[doc = "Allow Trakkin to start runs in response to changes or the configured timer."]
+    #[doc = "Allow Trakkin to start runs when a source or mapping changes."]
     pub enabled: bool,
     #[doc = "Require approval before delivery. Removals, replaced notes and restarted titles always do."]
     pub review: bool,
-    pub schedule: Schedule,
     pub request: PreviewRequest,
 }
 
@@ -184,7 +182,7 @@ pub(crate) struct Policy {
     #[doc = "Supply this revision when replacing the policy."]
     #[schema(minimum = 1)]
     pub revision: i64,
-    #[doc = "Next pending or scheduled run time in Unix milliseconds, if known."]
+    #[doc = "When the next automatic run starts, in Unix milliseconds, if one is waiting."]
     pub next_run_at: Option<i64>,
     pub active_run: Option<sync::ActiveRun>,
     pub draft: PolicyDraft,
@@ -236,25 +234,6 @@ pub(crate) struct Rules {
     pub review_removals: bool,
     #[doc = "Infer a tracking status from progress."]
     pub derive_status: bool,
-}
-
-#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize, ToSchema)]
-#[serde(
-    tag = "kind",
-    rename_all = "snake_case",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
-)]
-#[schema(
-    description = "`manual` sets no timer. For `cron`, use five fields in UTC: minute, hour, day of month, month and day of week.",
-    examples(json!({"kind": "cron", "expression": "0 6 * * 1-5"}))
-)]
-pub(crate) enum Schedule {
-    #[default]
-    Manual,
-    Cron {
-        expression: String,
-    },
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema)]
@@ -540,7 +519,6 @@ impl From<sync::PolicyDraft> for PolicyDraft {
             name: source.name,
             enabled: source.enabled,
             review: source.review,
-            schedule: source.schedule.into(),
             request: source.request.into(),
         }
     }
@@ -552,7 +530,6 @@ impl From<PolicyDraft> for sync::PolicyDraft {
             name: source.name,
             enabled: source.enabled,
             review: source.review,
-            schedule: source.schedule.into(),
             request: source.request.into(),
         }
     }
@@ -644,24 +621,6 @@ impl From<Rules> for sync::Rules {
             create_entries: source.create_entries,
             review_removals: source.review_removals,
             derive_status: source.derive_status,
-        }
-    }
-}
-
-impl From<schedule::Schedule> for Schedule {
-    fn from(source: schedule::Schedule) -> Self {
-        match source {
-            schedule::Schedule::Manual => Self::Manual,
-            schedule::Schedule::Cron { expression } => Self::Cron { expression },
-        }
-    }
-}
-
-impl From<Schedule> for schedule::Schedule {
-    fn from(source: Schedule) -> Self {
-        match source {
-            Schedule::Manual => Self::Manual,
-            Schedule::Cron { expression } => Self::Cron { expression },
         }
     }
 }

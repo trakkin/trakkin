@@ -101,6 +101,48 @@ async fn invalid_configuration_changes_preserve_ready_connections() {
 }
 
 #[tokio::test]
+async fn a_rejected_timer_keeps_the_previous_checks() {
+    use trakkin::{
+        error::ApplicationErrorCode,
+        services::connections::{ChangeConnectionChecks, ConnectionChecks, ConnectionService},
+    };
+    let (_directory, database) = catalog::seeded_database().await;
+    let repository =
+        PostgresConnectionRepository::new(database.pool(), ConnectionMasterKey::new([7; 32]));
+    let service = ConnectionService::new(
+        repository.clone(),
+        ProcessSessionRegistry::<AdapterProcess>::default(),
+        static_provider_registry(),
+    );
+    let change = |user, timer: &str| {
+        service.change_checks(
+            user,
+            ChangeConnectionChecks {
+                connection_id: CONNECTION_ID,
+                checks: ConnectionChecks {
+                    follow: false,
+                    timer: Some(timer.into()),
+                },
+                changed_at: timestamp(1),
+            },
+        )
+    };
+    let nightly = ConnectionChecks {
+        follow: false,
+        timer: Some("0 3 * * *".into()),
+    };
+    let changed = change(OWNER_ID, "0 3 * * *").await.unwrap();
+    assert_eq!(changed.checks, nightly);
+    let error = change(OWNER_ID, "0 0 30 2 *").await.unwrap_err();
+    assert_eq!(error.code, ApplicationErrorCode::InvalidField);
+    assert_eq!(error.field_problems[0].path, "timer");
+    assert!(change(uuid::Uuid::new_v4(), "0 4 * * *").await.is_err());
+    let stored = repository.get_connection_summary(CONNECTION_ID).await;
+    assert_eq!(stored.unwrap().unwrap().checks, nightly);
+    database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn authentication_tracks_lifecycle_without_persisting_its_prompt() {
     use trakkin::services::connections::SaveAuthenticationStep;
     use trakkin_provider_sdk::control::model::{
@@ -229,6 +271,10 @@ async fn discovery_preserves_source_choices_and_leaves_new_sources_unselected() 
         })
         .await
         .unwrap();
+    let created = repository.get_connection_summary(CONNECTION_ID).await;
+    let checks = created.unwrap().unwrap().checks;
+    assert!(checks.follow);
+    assert_eq!(checks.timer.as_deref(), Some("46 17 * * *"));
     let account_key = Key {
         namespace: "fixture".into(),
         value: "account".into(),

@@ -15,20 +15,21 @@ use crate::{
     adapters::contract::{AdapterSecret, AdapterSecretPatch, AdapterSetting},
     http::{
         dto::connections::{
-            AdapterSettingRequest, AuthenticationStepResponse, ConnectionDeletionImpactResponse,
-            ConnectionDirectoryResponse, ConnectionInspectionResponse, ConnectionResponse,
-            ConnectionSourceResponse, ContinueAuthenticationRequest, CreateConnectionRequest,
-            DeleteConnectionRequest, ReconfigureConnectionRequest, RenameConnectionRequest,
-            SelectConnectionSourcesRequest, StartAuthenticationRequest,
+            AdapterSettingRequest, AuthenticationStepResponse, ConnectionChecks,
+            ConnectionDeletionImpactResponse, ConnectionDirectoryResponse,
+            ConnectionInspectionResponse, ConnectionResponse, ConnectionSourceResponse,
+            ContinueAuthenticationRequest, CreateConnectionRequest, DeleteConnectionRequest,
+            ReconfigureConnectionRequest, RenameConnectionRequest, SelectConnectionSourcesRequest,
+            StartAuthenticationRequest,
         },
         error::{ErrorResponse, HttpError},
         state::HttpState,
     },
     models::auth::User,
     services::connections::{
-        BeginConnectionDeletion, CancelConnectionAuthentication, ContinueConnectionAuthentication,
-        CreateConnection, InspectConnection, ReconfigureConnection, RenameConnection,
-        SourceSelection, StartConnectionAuthentication,
+        BeginConnectionDeletion, CancelConnectionAuthentication, ChangeConnectionChecks,
+        ContinueConnectionAuthentication, CreateConnection, InspectConnection,
+        ReconfigureConnection, RenameConnection, SourceSelection, StartConnectionAuthentication,
     },
     storage::discovery::ConnectionDiscovery,
 };
@@ -69,6 +70,10 @@ pub(super) fn router() -> Router<HttpState> {
         .route(
             "/api/v1/connections/{connection_id}",
             patch(rename_connection),
+        )
+        .route(
+            "/api/v1/connections/{connection_id}/checks",
+            put(change_connection_checks),
         )
         .route(
             "/api/v1/connections/{connection_id}/configuration",
@@ -226,6 +231,43 @@ pub(super) async fn rename_connection(
                 connection_id: path.connection_id,
                 display_name: payload.display_name,
                 renamed_at: OffsetDateTime::now_utc(),
+            },
+        )
+        .await?;
+    Ok(Json(ConnectionResponse::from_summary(connection)?))
+}
+
+#[utoipa::path(
+    put, path = "/api/v1/connections/{connection_id}/checks",
+    tag = "connections",
+    summary = "Choose when to check for changes",
+    description = "Applies to all libraries of the connection. A new library is always scanned once.",
+    params(ConnectionPath),
+    request_body = ConnectionChecks,
+    responses(
+        (status = 200, description = "The connection with its new checks.", body = ConnectionResponse),
+        (status = 400, description = "The timer is invalid.", body = ErrorResponse),
+        (status = 404, description = "The connection was not found in this workspace.", body = ErrorResponse)
+    )
+)]
+pub(super) async fn change_connection_checks(
+    State(state): State<HttpState>,
+    Extension(user): Extension<User>,
+    path: Result<Path<ConnectionPath>, PathRejection>,
+    payload: Result<Json<ConnectionChecks>, JsonRejection>,
+) -> Result<Json<ConnectionResponse>, HttpError> {
+    let Path(path) = path.map_err(|_| HttpError::invalid_request("path parameters are invalid"))?;
+    let Json(checks) =
+        payload.map_err(|_| HttpError::invalid_request("request body is invalid"))?;
+    let connection = state
+        .application
+        .connections
+        .change_checks(
+            user.id,
+            ChangeConnectionChecks {
+                connection_id: path.connection_id,
+                checks: checks.into(),
+                changed_at: OffsetDateTime::now_utc(),
             },
         )
         .await?;

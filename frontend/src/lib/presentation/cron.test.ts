@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { cronFieldCountError, cronParts, cronPreview, updateCronPart } from "#/lib/presentation/policy-schedule.ts";
+import { cronFieldCountError, cronParts, cronPreview, updateCronPart } from "#/lib/presentation/cron.ts";
 
 const now = new Date("2026-12-07T00:00:00Z");
 
-test("uses the host UTC schedule examples", () => {
+test("uses the host UTC timer examples", () => {
   const vectors: [string, string, string | null][] = JSON.parse(
-    readFileSync(new URL("../../../../backend/tests/fixtures/schedule.json", import.meta.url), "utf8"),
+    readFileSync(new URL("../../../../backend/tests/fixtures/cron.json", import.meta.url), "utf8"),
   );
   for (const [expression, start, end] of vectors) {
     const actual = cronPreview(expression, new Date(start));

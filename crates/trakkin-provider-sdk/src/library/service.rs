@@ -204,14 +204,14 @@ impl<T: LibraryProvider> library_service_server::LibraryService for Service<T> {
         response!(ListEventsResponse, list_events_response, result)
     }
 
-    type WatchStream =
-        Pin<Box<dyn Stream<Item = std::result::Result<WatchResponse, RpcStatus>> + Send>>;
+    type FollowStream =
+        Pin<Box<dyn Stream<Item = std::result::Result<FollowResponse, RpcStatus>> + Send>>;
 
-    async fn watch(
+    async fn follow(
         &self,
-        request: Request<WatchRequest>,
-    ) -> std::result::Result<Response<Self::WatchStream>, RpcStatus> {
-        let WatchRequest {
+        request: Request<FollowRequest>,
+    ) -> std::result::Result<Response<Self::FollowStream>, RpcStatus> {
+        let FollowRequest {
             context,
             source,
             cursor,
@@ -221,7 +221,7 @@ impl<T: LibraryProvider> library_service_server::LibraryService for Service<T> {
             .shutdown
             .run_until_cancelled(with_deadline(context, source, |source| async move {
                 validation::validate_cursor(cursor.as_deref())?;
-                self.provider.watch(source, cursor).await
+                self.provider.follow(source, cursor).await
             }))
             .await
             .ok_or_else(|| RpcStatus::unavailable("provider is shutting down"))?
@@ -233,7 +233,7 @@ impl<T: LibraryProvider> library_service_server::LibraryService for Service<T> {
                     return Err(RpcStatus::data_loss("signal belongs to another source"));
                 }
                 validation::signal(&signal).map_err(status)?;
-                Ok(WatchResponse {
+                Ok(FollowResponse {
                     signal: Some(signal),
                 })
             })

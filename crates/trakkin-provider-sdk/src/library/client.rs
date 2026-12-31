@@ -135,24 +135,26 @@ where
         }
     );
 
-    pub async fn watch(
+    pub async fn follow(
         &mut self,
         source: Key,
         cursor: Option<String>,
-    ) -> std::result::Result<tonic::Streaming<WatchResponse>, ClientError> {
+    ) -> std::result::Result<tonic::Streaming<FollowResponse>, ClientError> {
         source.validate()?;
         validation::validate_cursor(cursor.as_deref())?;
-        let context = Context::with_timeout("watch", self.timeout)?;
-        let mut request = Request::new(WatchRequest {
+        let context = Context::with_timeout("follow", self.timeout)?;
+        let mut request = Request::new(FollowRequest {
             context: Some(context.into_wire()),
             source: Some(source),
             cursor,
         });
         self.token.apply(&mut request);
         Ok(
-            tokio::time::timeout(self.timeout, self.client.watch(request))
+            tokio::time::timeout(self.timeout, self.client.follow(request))
                 .await
-                .map_err(|_| tonic::Status::deadline_exceeded("library watch did not open"))??
+                .map_err(|_| {
+                    tonic::Status::deadline_exceeded("library follow stream did not open")
+                })??
                 .into_inner(),
         )
     }

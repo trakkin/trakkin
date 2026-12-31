@@ -325,7 +325,6 @@ export type RunTrigger = (typeof RunTrigger)[keyof typeof RunTrigger];
 
 export const RunTrigger = {
   manual: "manual",
-  schedule: "schedule",
   source_change: "source_change",
   mapping_update: "mapping_update",
   policy_save: "policy_save",
@@ -737,6 +736,11 @@ export interface Checkpoint {
   scanId?: string | null;
 }
 
+export interface ConnectionChecks {
+  follow: boolean;
+  timer: string | null;
+}
+
 export interface ConnectionDeletionImpactResponse {
   activeDiscoveryCount: Signed64;
   authenticationSessionCount: Signed64;
@@ -755,6 +759,7 @@ export const ConnectionStatusResponse = {
 } as const;
 
 export interface ConnectionResponse {
+  checks: ConnectionChecks;
   createdAt: string;
   displayName: string;
   id: string;
@@ -1400,21 +1405,11 @@ export interface PreviewRequest {
   sources: string[];
 }
 
-export type Schedule =
-  | {
-      kind: "manual";
-    }
-  | {
-      expression: string;
-      kind: "cron";
-    };
-
 export interface PolicyDraft {
   enabled: boolean;
   name: string;
   request: PreviewRequest;
   review: boolean;
-  schedule: Schedule;
 }
 
 export interface Policy {
@@ -1445,12 +1440,12 @@ export interface Profile {
   callbacks: boolean;
   capabilityProfiles: CapabilityProfile[];
   firstWatchOnly: boolean;
+  follow?: string | null;
   identityNamespaces?: string[];
   listEvents: boolean;
   lookupNamespaces: string[];
   maximumWrites: number;
   mutation?: MutationContract | null;
-  watch: boolean;
   writeEffects?: Partial<
     Record<"progress" | "rating" | "status" | "dates" | "completions" | "history" | "membership" | "notes", WriteEffect>
   >;
@@ -2262,6 +2257,21 @@ export const continueAuthentication = async (
   return generatedFetch<AuthenticationStepResponse>(getContinueAuthenticationUrl(connectionId, authenticationId), {
     ...options,
     ...jsonRequestOptions("POST", continueAuthenticationRequest, options?.headers),
+  });
+};
+
+export const getChangeConnectionChecksUrl = (connectionId: string) => {
+  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/checks`;
+};
+
+export const changeConnectionChecks = async (
+  connectionId: string,
+  connectionChecks: ConnectionChecks,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ConnectionResponse> => {
+  return generatedFetch<ConnectionResponse>(getChangeConnectionChecksUrl(connectionId), {
+    ...options,
+    ...jsonRequestOptions("PUT", connectionChecks, options?.headers),
   });
 };
 

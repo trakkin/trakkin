@@ -156,7 +156,6 @@ async function prepareReview(name: string, request: api.PreviewRequest) {
       name,
       enabled: false,
       review: true,
-      schedule: { kind: "manual" },
       request,
     }));
   const { run } = await api.start(policy.id, { preview: false });

@@ -1,4 +1,4 @@
-mod watches;
+mod following;
 
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
@@ -261,16 +261,16 @@ impl CatalogService {
         Ok(())
     }
 
-    async fn watch_source(&self, user_id: Uuid, source: Uuid) -> Result<(), ApplicationError> {
+    async fn follow_source(&self, user_id: Uuid, source: Uuid) -> Result<(), ApplicationError> {
         let target = self.target(user_id, source).await?;
         let profile = self.profile(&target).await?;
-        if !profile.watch {
+        if profile.follow.is_none() {
             return Err(ApplicationError::new(
                 ApplicationErrorCode::ProviderUnsupported,
                 "Library uses periodic scans",
             ));
         }
-        let mut events = self.gateway.watch(&target).await.map_err(provider_error)?;
+        let mut events = self.gateway.follow(&target).await.map_err(provider_error)?;
         while let Some(signal) = events.next().await {
             self.signal(&target, signal.map_err(provider_error)?)
                 .await?;

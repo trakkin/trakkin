@@ -239,7 +239,7 @@ WHERE status IN ('running', 'queued');
 UPDATE catalog_source_updates SET restore_pending = TRUE;
 UPDATE sync_policies
 SET enabled = FALSE, revision = revision + 1,
-    next_run_at = NULL, pending_at = NULL, pending_trigger = NULL
+    pending_at = NULL, pending_trigger = NULL
 WHERE enabled;
 DELETE FROM sync_deliveries;
 UPDATE sync_writes

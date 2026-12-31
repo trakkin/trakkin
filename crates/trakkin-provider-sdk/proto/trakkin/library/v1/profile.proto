@@ -67,7 +67,9 @@ message Profile {
   repeated string lookup_namespaces = 2;
   bool list_events = 3;
   bool write_events = 4;
-  bool watch = 5;
+  // What Trakkin does to follow the library between scans, such as "asks for new plays every 45 seconds".
+  // Leave it out if the provider can't follow libraries.
+  optional string follow = 5;
   bool callbacks = 6;
   uint32 maximum_writes = 7;
   repeated WriteEffect write_effects = 8;

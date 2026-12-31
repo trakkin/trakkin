@@ -740,3 +740,133 @@ test("connection status and search survive the shared heading refresh without lo
   await expect(page.getByRole("button", { name: "Disabled connection", exact: true })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });
+
+test("a connection is scanned on a timer and followed in between", async ({ page }) => {
+  let saved: unknown;
+  let profileReads = 0;
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/connections") return json(route, [{ ...connection, sources: [source] }]);
+    if (path === `/api/v1/connections/${connectionId}/inspection`)
+      return json(route, {
+        fields: [],
+        settings: [],
+        configuredSecretKeys: [],
+        fieldProblems: [],
+        authenticationMethods: [],
+      });
+    if (path === `/api/v1/sources/${sourceId}/profile`) {
+      profileReads += 1;
+      return json(route, { follow: "asks for new plays every 45 seconds", callbacks: false });
+    }
+    if (path === `/api/v1/connections/${connectionId}/checks`) {
+      const checks = route.request().postDataJSON();
+      if (checks.timer === "0 0 30 2 *")
+        return json(
+          route,
+          {
+            code: "invalid_field",
+            message: "Check the timer",
+            fieldProblems: [{ path: "timer", code: "invalid_cron", message: "No matching date." }],
+          },
+          400,
+        );
+      saved = checks;
+      return json(route, { ...connection, checks });
+    }
+    return fallback(route);
+  });
+  await page.goto("/integrations/connections");
+  await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
+  await page.getByRole("tab", { name: "Settings & account", exact: true }).click();
+  const form = page.getByRole("form", { name: "Check for changes" });
+  const save = form.getByRole("button", { name: "Save checks" });
+  const follow = form.getByRole("checkbox", { name: "Follow changes" });
+  await expect(follow).toBeChecked();
+  await expect(form.getByText("Trakkin asks for new plays every 45 seconds.")).toBeVisible();
+  await expect(save).toHaveCount(0);
+
+  const expression = form.getByRole("textbox", { name: "Cron expression (UTC)" });
+  const presets = form.getByRole("group", { name: "Timer presets" });
+  await expect(expression).toHaveValue("0 0 * * *");
+  await expect(presets.getByRole("button", { name: "Daily" })).toHaveAttribute("aria-pressed", "true");
+  await presets.getByRole("button", { name: "Hourly" }).click();
+  await expect(expression).toHaveValue("0 * * * *");
+  await expect(form.locator("time")).toBeVisible();
+  await expression.fill("0 0 3 * * *");
+  await save.click();
+  await expect(expression).toBeFocused();
+  await expect(expression).toHaveAccessibleDescription("Enter five cron fields.");
+  await expression.fill("0 0 30 2 *");
+  await expect(expression).not.toHaveAttribute("aria-invalid", "true");
+  await save.click();
+  await expect(expression).toBeFocused();
+  await expect(expression).toHaveAccessibleDescription("No matching date.");
+  expect(saved).toBeUndefined();
+
+  await expression.fill("5 7 * * 3,5");
+  await expect(expression).toHaveAccessibleDescription("At 07:05, on Wednesday and Friday.");
+  const fields = form.getByRole("group", { name: "Cron fields" });
+  await expect(fields.getByRole("button")).toHaveText(["Minute", "Hour", "Day", "Month", "Weekday"]);
+  await fields.getByRole("button", { name: "Minute", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "Minute", exact: true });
+  const minute = picker.getByRole("spinbutton", { name: "Minute" });
+  await expect(minute).toHaveValue("5");
+  await minute.fill("60");
+  await expect(picker.getByRole("button", { name: "Set" })).toBeDisabled();
+  await minute.fill("20");
+  await minute.press("Enter");
+  await expect(expression).toHaveValue("20 7 * * 3,5");
+  await fields.getByRole("button", { name: "Weekday", exact: true }).click();
+  await page.getByRole("dialog", { name: "Weekday" }).getByRole("button", { name: "Any (*)", exact: true }).click();
+  await expect(expression).toHaveValue("20 7 * * *");
+  await expectNoHorizontalOverflow(page);
+  await save.click();
+  await expect.poll(() => saved).toEqual({ follow: true, timer: "20 7 * * *" });
+  await expect(form.getByRole("status")).toHaveText("Checks saved");
+  await expect(save).toHaveCount(0);
+
+  await presets.getByRole("button", { name: "Off" }).click();
+  await expect(form.locator("time")).toHaveCount(0);
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await expect(expression).toHaveValue("20 7 * * *");
+  await expression.clear();
+  await follow.uncheck();
+  await save.click();
+  await expect.poll(() => saved).toEqual({ follow: false, timer: null });
+  await expect(form.getByRole("status")).toHaveText("Checks saved");
+  await expect(save).toHaveCount(0);
+  await expect(follow).not.toBeChecked();
+  expect(profileReads).toBe(1);
+});
+
+test("a service that cannot be followed only offers the timer", async ({ page }) => {
+  await mockApi(page, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/connections")
+      return json(route, [
+        {
+          ...connection,
+          checks: { follow: true, timer: "37 14 * * *" },
+          sources: [source, { ...source, id: "other" }],
+        },
+      ]);
+    if (path.endsWith("/inspection")) return json(route, configurationInspection("v1"));
+    if (path.endsWith("/profile"))
+      return path.includes("other")
+        ? json(route, { follow: null, callbacks: false })
+        : apiError(route, 503, "provider_unavailable", "Offline");
+    return fallback(route);
+  });
+  await page.goto("/integrations/connections");
+  await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
+  await page.getByRole("tab", { name: "Settings & account", exact: true }).click();
+  const form = page.getByRole("form", { name: "Check for changes" });
+  const follow = form.getByRole("checkbox", { name: "Follow changes" });
+  await expect(form.getByText("This service can't report changes between scans.")).toBeVisible();
+  await expect(form.getByText("Not supported", { exact: true })).toBeVisible();
+  await expect(follow).toBeDisabled();
+  await expect(follow).not.toBeChecked();
+  await expect(form.getByRole("button", { name: "Daily" })).toHaveAttribute("aria-pressed", "true");
+  await expect(form.getByRole("button", { name: "Save checks" })).toHaveCount(0);
+});

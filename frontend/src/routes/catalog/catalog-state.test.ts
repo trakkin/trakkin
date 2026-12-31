@@ -32,7 +32,6 @@ test("state rows join observed values, capabilities and locks by field and axis"
     writeEvents: false,
     firstWatchOnly: false,
     lookupNamespaces: [],
-    watch: false,
     callbacks: false,
   };
   const lock: Lock = { mode: "permanent", itemKey: item.key, value: { field: volumes, value: null } };

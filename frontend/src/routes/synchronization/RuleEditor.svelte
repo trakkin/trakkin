@@ -6,11 +6,10 @@ import Save from "@lucide/svelte/icons/save";
 import Workflow from "@lucide/svelte/icons/workflow";
 import { AlertDialog, Button, Notice, SectionHeading, TextInput } from "@trakkin/svelte";
 import { tick, untrack } from "svelte";
-import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
+import { getErrorMessage } from "#/lib/api/client.ts";
 import { profile, type PolicyDraft, type Resolver, type Selected, type Selection } from "#/lib/api/generated/client.ts";
 import { policy } from "#/lib/api/generated/policy.ts";
 import type { SourceDirectory } from "#/lib/api/source-directory.ts";
-import { cronFieldCountError } from "#/lib/presentation/policy-schedule.ts";
 import {
   dataSafeguards,
   dataSupport,
@@ -24,7 +23,7 @@ import { sessionRequest } from "#/lib/state/session.ts";
 import PolicyData from "#/routes/synchronization/PolicyData.svelte";
 import PolicyMemberships from "#/routes/synchronization/PolicyMemberships.svelte";
 import PolicyRoute from "#/routes/synchronization/PolicyRoute.svelte";
-import PolicySchedule from "#/routes/synchronization/PolicySchedule.svelte";
+import PolicyRunOptions from "#/routes/synchronization/PolicyRunOptions.svelte";
 
 type Props = {
   directory: SourceDirectory;
@@ -42,7 +41,6 @@ let draft = $state<PolicyDraft>(
         enabled: true,
         name: "",
         review: true,
-        schedule: { kind: "manual" },
         request: {
           sources: [],
           destinations: [],
@@ -78,7 +76,6 @@ let error = $state("");
 let busy = $state(false);
 let discard = $state<() => void>();
 let attempted = $state(false);
-let rejectedCron = $state<{ expression: string; message: string }>();
 let form = $state<HTMLFormElement>();
 const id = $props.id();
 
@@ -142,11 +139,17 @@ const routeName = $derived.by(() => {
 const sourceMissing = $derived(attempted && !draft.request.sources.length);
 const destinationMissing = $derived(attempted && !draft.request.destinations.length);
 const dataMissing = $derived(attempted && routeReady && !checking && !effective.length && !memberships.length);
-const scheduleProblem = $derived.by(() => {
-  if (!attempted || draft.schedule.kind !== "cron") return "";
-  const { expression } = draft.schedule;
-  return rejectedCron?.expression === expression ? rejectedCron.message : cronFieldCountError(expression);
-});
+const unchecked = $derived([
+  ...new Set(
+    directory.sources
+      .filter(({ connection: { checks }, source }) => {
+        if (checks.timer || !draft.request.sources.includes(source.id)) return false;
+        const profile = profiles[source.id];
+        return !checks.follow || !profile || profile === "unavailable" || !profile.follow;
+      })
+      .map(({ connection }) => connection.displayName),
+  ),
+]);
 
 const baseline = untrack(snapshot);
 const dirty = $derived(snapshot() !== baseline);
@@ -235,7 +238,7 @@ async function save() {
   if (busy) return;
   attempted = true;
   error = "";
-  if (scheduleProblem || sourceMissing || destinationMissing || dataMissing) {
+  if (sourceMissing || destinationMissing || dataMissing) {
     await focusInvalid();
     return;
   }
@@ -255,16 +258,7 @@ async function save() {
       },
     });
   } catch (cause) {
-    const problem =
-      cause instanceof ApiRequestError
-        ? cause.fieldProblems.find(({ path }) => path === "schedule.expression")
-        : undefined;
-    if (problem && snapshot.schedule.kind === "cron") {
-      rejectedCron = { expression: snapshot.schedule.expression, message: problem.message };
-      await focusInvalid();
-    } else {
-      error = getErrorMessage(cause, "Could not save the policy.");
-    }
+    error = getErrorMessage(cause, "Could not save the policy.");
   } finally {
     busy = false;
   }
@@ -374,20 +368,19 @@ async function save() {
       {/if}
     </section>
     <section
-      aria-labelledby={`${id}-schedule-heading`}
+      aria-labelledby={`${id}-run-heading`}
       class="min-w-0 space-y-2.5"
     >
       <SectionHeading
-        id={`${id}-schedule-heading`}
+        id={`${id}-run-heading`}
         icon={CalendarClock}
       >
         When to run
       </SectionHeading>
-      <PolicySchedule
-        bind:schedule={draft.schedule}
+      <PolicyRunOptions
         bind:enabled={draft.enabled}
         bind:review={draft.review}
-        problem={scheduleProblem}
+        {unchecked}
       />
     </section>
     <div class="w-full space-y-1.5 sm:max-w-md">

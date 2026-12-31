@@ -51,7 +51,7 @@ pub trait LibraryProvider: Send + Sync + 'static {
         Err(Failure::unsupported())
     }
 
-    async fn watch(&self, _: Key, _: Option<String>) -> Result<SignalStream> {
+    async fn follow(&self, _: Key, _: Option<String>) -> Result<SignalStream> {
         Err(Failure::unsupported())
     }
 

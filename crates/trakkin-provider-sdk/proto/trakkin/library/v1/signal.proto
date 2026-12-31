@@ -10,17 +10,19 @@ message Signal {
   trakkin.common.v1.Key source = 1;
   repeated string items = 2;
   repeated Event events = 3;
+  // Asks for a scan of the whole library.
+  // Set it on the first signal after a Follow call, because earlier changes are unknown.
   bool rescan = 4;
   optional string cursor = 5;
 }
 
-message WatchRequest {
+message FollowRequest {
   trakkin.common.v1.Context context = 1;
   trakkin.common.v1.Key source = 2;
   optional string cursor = 3;
 }
 
-message WatchResponse {
+message FollowResponse {
   Signal signal = 1;
 }
 

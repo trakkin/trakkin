@@ -52,6 +52,7 @@ trakkin-provider-release = { workspace = true, optional = true }
 trakkin-provider-sdk = { workspace = true, optional = true }
 
 [dev-dependencies]
+futures-util.workspace = true
 reqwest = { workspace = true, features = ["json"] }
 tempfile.workspace = true
 tokio.workspace = true

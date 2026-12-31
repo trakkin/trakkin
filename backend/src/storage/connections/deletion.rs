@@ -174,7 +174,7 @@ ORDER BY id FOR UPDATE
         r#"
 UPDATE sync_policies SET
     enabled = false, revision = revision + 1,
-    next_run_at = null, pending_at = null, pending_trigger = null
+    pending_at = null, pending_trigger = null
 WHERE id = any($1) AND enabled
 "#,
     )

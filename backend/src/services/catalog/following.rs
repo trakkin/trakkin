@@ -7,7 +7,7 @@ use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use super::CatalogService;
-use crate::{error::ApplicationErrorCode, storage::catalog::WatchKey};
+use crate::{error::ApplicationErrorCode, storage::catalog::FollowKey};
 
 const CAPACITY: usize = 128;
 const ROTATE: usize = 16;
@@ -15,12 +15,12 @@ const ROTATE: usize = 16;
 #[derive(Default)]
 struct Admission {
     cursor: Option<Uuid>,
-    failures: BTreeMap<WatchKey, (u64, u32)>,
+    failures: BTreeMap<FollowKey, (u64, u32)>,
     tick: u64,
 }
 
 impl Admission {
-    fn stopped(&mut self, key: WatchKey, unsupported: bool) {
+    fn stopped(&mut self, key: FollowKey, unsupported: bool) {
         let (next, count) = self.failures.entry(key).or_default();
         *next = if unsupported {
             u64::MAX
@@ -30,7 +30,7 @@ impl Admission {
         *count += 1;
     }
 
-    fn select(&mut self, sources: Vec<WatchKey>) -> BTreeSet<WatchKey> {
+    fn select(&mut self, sources: Vec<FollowKey>) -> BTreeSet<FollowKey> {
         self.tick += 1;
         self.failures
             .retain(|key, _| sources.binary_search(key).is_ok());
@@ -55,18 +55,18 @@ impl Admission {
 }
 
 impl CatalogService {
-    pub async fn run_watches(self, mut shutdown: tokio::sync::watch::Receiver<bool>) {
+    pub async fn run_following(self, mut shutdown: tokio::sync::watch::Receiver<bool>) {
         let mut schedule = tokio::time::interval(Duration::from_secs(45));
         schedule.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut admission = Admission::default();
         let mut tasks = JoinSet::new();
-        let mut active = BTreeMap::<WatchKey, tokio::task::AbortHandle>::new();
+        let mut active = BTreeMap::<FollowKey, tokio::task::AbortHandle>::new();
         let mut desired = BTreeSet::new();
         while !*shutdown.borrow() {
             tokio::select! {
                 _=shutdown.changed()=>break,
                 _=schedule.tick()=>{
-                    let Ok(sources)=self.store.available_sources().await else{continue;};
+                    let Ok(sources)=self.store.followed_sources().await else{continue;};
                     desired=admission.select(sources);
                     for (key,handle) in &active {if !desired.contains(key){handle.abort();}}
                 }
@@ -85,9 +85,9 @@ impl CatalogService {
                 active.entry(key).or_insert_with(||{
                     let service=self.clone();
                     tasks.spawn(async move{
-                        let result=service.watch_source(key.user_id,key.source).await;
+                        let result=service.follow_source(key.user_id,key.source).await;
                         let unsupported=matches!(result,Err(ref error) if error.code==ApplicationErrorCode::ProviderUnsupported);
-                        tracing::debug!(source=%key.source,unsupported,"Watch stopped; periodic scan remains enabled");
+                        tracing::debug!(source=%key.source,unsupported,"Following stopped");
                         unsupported
                     })
                 });
@@ -105,7 +105,7 @@ mod tests {
     fn permanent_streams_rotate_and_release_changes_clear_unsupported() {
         let mut policy = Admission::default();
         let mut sources = (1..=417)
-            .map(|id| WatchKey {
+            .map(|id| FollowKey {
                 source: Uuid::from_u128(id),
                 ..Default::default()
             })

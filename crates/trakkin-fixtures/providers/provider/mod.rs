@@ -1,6 +1,6 @@
 mod catalog;
 
-use std::{io, sync::OnceLock, time::Duration};
+use std::{collections::BTreeMap, io, sync::OnceLock, time::Duration};
 
 use reqwest::{Client, StatusCode};
 use trakkin_fixtures::{Entry, MAINTAINER, Page, Service, art};
@@ -12,11 +12,15 @@ use trakkin_provider_sdk::{
 
 use crate::{SERVICE, VERSION};
 
+const FOLLOW_INTERVAL: Duration = Duration::from_secs(5);
+
+#[derive(Clone)]
 struct Session {
     base: String,
     token: String,
 }
 
+#[derive(Clone)]
 struct Adapter {
     http: Client,
     session: OnceLock<Session>,
@@ -331,6 +335,48 @@ impl LibraryProvider for Adapter {
             return Err(Failure::unsupported());
         }
         catalog::history(SERVICE, cursor.as_deref(), limit, since)
+    }
+
+    async fn follow(&self, source: Key, _: Option<String>) -> Result<SignalStream> {
+        self.check(&source)?;
+        if catalog::profile(SERVICE).follow.is_none() {
+            return Err(Failure::unsupported());
+        }
+        Ok(Box::pin(futures_util::stream::try_unfold(
+            (self.clone(), None),
+            |(adapter, mut known): (Self, Option<BTreeMap<u32, u64>>)| async move {
+                loop {
+                    if known.is_some() {
+                        tokio::time::sleep(FOLLOW_INTERVAL).await;
+                    }
+                    let page: Page = adapter.post("list", (0, 500)).await?;
+                    let revisions = page
+                        .entries
+                        .into_iter()
+                        .map(|entry| (entry.id, entry.revision))
+                        .collect::<BTreeMap<_, _>>();
+                    let previous = known.replace(revisions.clone());
+                    let items = revisions
+                        .into_iter()
+                        .filter(|(id, revision)| {
+                            previous
+                                .as_ref()
+                                .is_some_and(|previous| previous.get(id) != Some(revision))
+                        })
+                        .map(|(id, _)| id.to_string())
+                        .collect::<Vec<_>>();
+                    if previous.is_none() || !items.is_empty() {
+                        let signal = Signal {
+                            source: Some(Self::key("library")),
+                            rescan: previous.is_none(),
+                            items,
+                            ..Default::default()
+                        };
+                        return Ok(Some((signal, (adapter, known))));
+                    }
+                }
+            },
+        )))
     }
 
     async fn callback(&self, request: CallbackRequest) -> Result<CallbackResponse> {

@@ -1,7 +1,7 @@
 <script lang="ts">
 import { Button, TextInput } from "@trakkin/svelte";
 import { Popover } from "bits-ui";
-import type { CronField } from "#/lib/presentation/policy-schedule.ts";
+import type { CronField } from "#/lib/presentation/cron.ts";
 
 type Props = {
   field: CronField;

@@ -18,7 +18,6 @@ const profile = (...fields: FieldProfile[]): Profile => ({
   listEvents: false,
   writeEvents: false,
   firstWatchOnly: false,
-  watch: false,
   callbacks: false,
   maximumWrites: 1,
   lookupNamespaces: [],

@@ -26,7 +26,6 @@ use crate::{
 )]
 pub enum RunTrigger {
     Manual,
-    Schedule,
     SourceChange,
     MappingUpdate,
     PolicySave,
@@ -60,7 +59,6 @@ struct DuePolicy {
     user_id: Uuid,
     #[sqlx(flatten)]
     policy: Policy,
-    scheduled_at: Option<OffsetDateTime>,
     pending_at: Option<OffsetDateTime>,
     pending_trigger: Option<RunTrigger>,
     pending_review: bool,
@@ -105,7 +103,7 @@ impl SyncStore {
         let mut tx = self.0.begin().await?;
         let policy = sqlx::query_as(
             r#"
-SELECT id, revision, name, enabled, review, schedule, request
+SELECT id, revision, name, enabled, review, request
 FROM sync_policies
 WHERE id = $1 AND user_id = $2
 FOR UPDATE
@@ -131,12 +129,11 @@ FOR UPDATE
             r#"
 SELECT
     p.user_id, p.id, p.revision, p.name, p.enabled, p.review,
-    p.schedule, p.request, p.next_run_at AS scheduled_at,
-    p.pending_at, p.pending_trigger, p.pending_review
+    p.request, p.pending_at, p.pending_trigger, p.pending_review
 FROM sync_policies p
 WHERE
     p.enabled AND (
-        LEAST(p.next_run_at, p.pending_at) <= $1
+        p.pending_at <= $1
         OR EXISTS (
             SELECT 1 FROM sync_policy_sources d
             WHERE
@@ -176,7 +173,7 @@ WHERE
                 'queued', 'planning', 'awaiting_review', 'applying'
             )
     )
-ORDER BY LEAST(p.next_run_at, p.pending_at), p.id
+ORDER BY p.pending_at, p.id
 FOR UPDATE OF p SKIP LOCKED
 LIMIT 1
 "#,
@@ -186,22 +183,10 @@ LIMIT 1
         .await?;
         let Some(due) = due else { return Ok(false) };
         let mut policy = due.policy;
-        let schedule_due = due.scheduled_at.filter(|next| *next <= now);
-        let pending_due = due.pending_at.filter(|next| *next <= now);
-        let trigger = match (schedule_due, pending_due) {
-            (Some(scheduled), Some(pending)) if scheduled <= pending => RunTrigger::Schedule,
-            (_, Some(_)) => due.pending_trigger.unwrap_or(RunTrigger::PolicySave),
-            (Some(_), None) => RunTrigger::Schedule,
-            (None, None) => RunTrigger::SourceChange,
-        };
-        let next = if schedule_due.is_some() {
-            policy
-                .draft
-                .schedule
-                .next(now)
-                .map_err(|error| Error::Invalid(error.to_string()))?
+        let trigger = if due.pending_at.is_some_and(|pending| pending <= now) {
+            due.pending_trigger.unwrap_or(RunTrigger::PolicySave)
         } else {
-            due.scheduled_at
+            RunTrigger::SourceChange
         };
         policy.draft.review |= due.pending_review;
         // SKIP LOCKED can see a newly unlocked policy while the subqueries still see the old snapshot.
@@ -215,16 +200,14 @@ LIMIT 1
             r#"
 UPDATE sync_policies
 SET
-    next_run_at = $2,
     pending_review = FALSE,
-    pending_at = CASE WHEN pending_at <= $3 THEN NULL ELSE pending_at END,
+    pending_at = CASE WHEN pending_at <= $2 THEN NULL ELSE pending_at END,
     pending_trigger
-    = CASE WHEN pending_at <= $3 THEN NULL ELSE pending_trigger END
+    = CASE WHEN pending_at <= $2 THEN NULL ELSE pending_trigger END
 WHERE id = $1
 "#,
         )
         .bind(policy.id)
-        .bind(next)
         .bind(now)
         .execute(&mut *tx)
         .await?;

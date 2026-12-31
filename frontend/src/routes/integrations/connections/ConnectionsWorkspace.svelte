@@ -257,6 +257,7 @@ function entryAction(connection: Connection, action: "rename" | "delete", trigge
               ontoggle={() => (expandedId = expandedId === entry.id ? "" : entry.id)}
               onaction={(action, trigger) => entryAction(entry, action, trigger)}
               onconfigured={configured}
+              onchecks={(checks) => updateEntry(entry.id, (entry) => ({ ...entry, checks }))}
               onsources={(sources, discovered) => updateSources(entry.id, sources, discovered)}
             />
           {/each}

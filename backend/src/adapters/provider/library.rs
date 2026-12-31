@@ -130,7 +130,7 @@ pub trait Gateway: Send + Sync {
         Err(wire::ClientError::Provider(wire::Failure::unsupported()).into())
     }
 
-    async fn watch(&self, _: &SourceTarget) -> Result<Signals, Error> {
+    async fn follow(&self, _: &SourceTarget) -> Result<Signals, Error> {
         Err(wire::ClientError::Provider(wire::Failure::unsupported()).into())
     }
 
@@ -319,7 +319,7 @@ impl Gateway for ProcessGateway {
             list_events: profile.list_events,
             write_events: profile.write_events && !unsupported.contains(&Selection::History),
             first_watch_only: profile.first_watch_only,
-            watch: profile.watch,
+            follow: profile.follow,
             callbacks: profile.callbacks,
             write_effects,
         })
@@ -400,13 +400,13 @@ impl Gateway for ProcessGateway {
         )
     }
 
-    async fn watch(&self, target: &SourceTarget) -> Result<Signals, Error> {
+    async fn follow(&self, target: &SourceTarget) -> Result<Signals, Error> {
         use futures_util::StreamExt;
         let access = self.0.read_synchronization(target.connection).await?;
         let (mut client, retired) = access
             .ready_library(target, AdapterProcess::library_client)
             .await?;
-        let stream = client.watch(key(target), None).await?;
+        let stream = client.follow(key(target), None).await?;
         Ok(stream
             .map(|response| {
                 let response = response.map_err(wire::ClientError::Transport)?;

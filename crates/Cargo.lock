@@ -2061,6 +2061,7 @@ dependencies = [
  "clap",
  "crc32fast",
  "flate2",
+ "futures-util",
  "hex",
  "reqwest",
  "serde",

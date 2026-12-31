@@ -269,9 +269,9 @@ mod tests {
         let run = Uuid::new_v4();
         sqlx::query(
             "INSERT INTO sync_policies (
-             id, user_id, enabled, name, review, schedule, request
+             id, user_id, enabled, name, review, request
          )
-         VALUES ($1, $2, TRUE, 'Fixture policy', TRUE, '{}', '{}')",
+         VALUES ($1, $2, TRUE, 'Fixture policy', TRUE, '{}')",
         )
         .bind(definition)
         .bind(OWNER_ID)

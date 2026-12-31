@@ -12,8 +12,8 @@ use crate::models::{
 
 const POLICIES: &str = r#"
 SELECT
-    p.id, p.revision, p.name, p.enabled, p.review, p.schedule, p.request,
-    LEAST(p.next_run_at, p.pending_at) AS next_run_at,
+    p.id, p.revision, p.name, p.enabled, p.review, p.request,
+    p.pending_at AS next_run_at,
     (
         SELECT jsonb_build_object('id', r.id, 'status', r.status)
         FROM sync_runs r
@@ -61,7 +61,6 @@ impl SyncStore {
         profiles: &BTreeMap<Uuid, Profile>,
     ) -> Result<Policy, Error> {
         let now = OffsetDateTime::now_utc();
-        let next = draft.schedule.next(now)?.filter(|_| draft.enabled);
         let pending = draft.enabled.then(|| now + time::Duration::seconds(30));
         let mut tx = self.0.begin().await?;
         sqlx::query("SELECT pg_advisory_xact_lock(34122)")
@@ -101,12 +100,10 @@ SET
     name = $4,
     enabled = $5,
     review = $6,
-    schedule = $7,
-    request = $8,
-    next_run_at = $9,
-    pending_at = $10,
+    request = $7,
+    pending_at = $8,
     pending_review = FALSE,
-    pending_trigger = $11
+    pending_trigger = $9
 WHERE
     user_id = $1
     AND id = $2
@@ -120,9 +117,7 @@ RETURNING id
             .bind(&draft.name)
             .bind(draft.enabled)
             .bind(draft.review)
-            .bind(Json(&draft.schedule))
             .bind(Json(&draft.request))
-            .bind(next)
             .bind(pending)
             .bind(draft.enabled.then_some(RunTrigger::PolicySave))
             .fetch_optional(&mut *tx)
@@ -133,10 +128,9 @@ RETURNING id
             sqlx::query(
                 r#"
 INSERT INTO sync_policies (
-    id, user_id, name, enabled, review, schedule, request,
-    next_run_at, pending_at, pending_trigger
+    id, user_id, name, enabled, review, request, pending_at, pending_trigger
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 "#,
             )
             .bind(id)
@@ -144,9 +138,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
             .bind(&draft.name)
             .bind(draft.enabled)
             .bind(draft.review)
-            .bind(Json(&draft.schedule))
             .bind(Json(&draft.request))
-            .bind(next)
             .bind(pending)
             .bind(draft.enabled.then_some(RunTrigger::PolicySave))
             .execute(&mut *tx)
@@ -266,7 +258,7 @@ pub(super) async fn check_routes(
     draft: &PolicyDraft,
 ) -> Result<(), Error> {
     let policies: Vec<Policy> = sqlx::query_as(
-        "SELECT id, revision, name, enabled, review, schedule, request
+        "SELECT id, revision, name, enabled, review, request
 FROM sync_policies WHERE enabled",
     )
     .fetch_all(&mut *tx)

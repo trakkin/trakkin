@@ -309,16 +309,89 @@ async fn unconfirmed_notifications_during_a_scan_request_one_follow_up() {
 }
 
 #[tokio::test]
-async fn enabled_policy_inputs_without_watches_refresh_between_daily_scans() {
+async fn a_timer_starts_scans_and_nothing_else_does() {
     let harness = Harness::scanned().await;
+    let pool = harness.database.pool();
     let store = &harness.service.catalog.store;
-    sqlx::query("UPDATE catalog_scans SET finished_at = current_timestamp - interval '2 hours'")
-        .execute(&harness.database.pool())
+    harness.save(policy(true)).await;
+    sqlx::query("UPDATE catalog_scans SET finished_at = current_timestamp - interval '1 month'")
+        .execute(&pool)
         .await
         .unwrap();
     assert!(!store.schedule_scans().await.unwrap());
-    harness.save(policy(true)).await;
+
+    let connection = catalog::connection_id(SOURCE);
+    sqlx::query(
+        "UPDATE connections
+SET timer = '0 3 * * *', next_scan_at = current_timestamp WHERE id = $1",
+    )
+    .bind(connection)
+    .execute(&pool)
+    .await
+    .unwrap();
     assert!(store.schedule_scans().await.unwrap());
+    assert!(!store.schedule_scans().await.unwrap());
     assert_eq!(store.claim().await.unwrap().unwrap().source_id, SOURCE);
     assert!(store.claim().await.unwrap().is_none());
+    let next: time::OffsetDateTime =
+        sqlx::query_scalar("SELECT next_scan_at FROM connections WHERE id = $1")
+            .bind(connection)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(next > time::OffsetDateTime::now_utc());
+    assert_eq!(next.hour(), 3);
+}
+
+#[tokio::test]
+async fn a_library_is_followed_while_an_automatic_policy_reads_from_it() {
+    let harness = Harness::scanned().await;
+    let store = &harness.service.catalog.store;
+    let followed = async || {
+        let libraries = store.followed_sources().await.unwrap();
+        libraries.iter().map(|key| key.source).collect::<Vec<_>>()
+    };
+
+    assert!(followed().await.is_empty());
+    harness.save(policy(true)).await;
+    assert_eq!(followed().await, [SOURCE]);
+    sqlx::query("UPDATE connections SET follow = false")
+        .execute(&harness.database.pool())
+        .await
+        .unwrap();
+    assert!(followed().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_broken_library_is_retried_for_good_only_with_a_timer() {
+    let harness = Harness::scanned().await;
+    let pool = harness.database.pool();
+    let catalog = &harness.service.catalog;
+    for timer in [None, Some("0 3 * * *")] {
+        sqlx::query(
+            "UPDATE connections
+SET
+    timer = $1,
+    next_scan_at
+    = CASE WHEN $1 IS NOT NULL THEN current_timestamp + interval '1 day' END",
+        )
+        .bind(timer)
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (retries, expected) in [(5, true), (6, timer.is_some())] {
+            catalog.store.queue(OWNER_ID, SOURCE).await.unwrap();
+            sqlx::query("UPDATE catalog_scans SET retries = $1 WHERE status = 'queued'")
+                .bind(retries)
+                .execute(&pool)
+                .await
+                .unwrap();
+            *harness.gateway.rate_limit.lock().unwrap() = Some(Duration::from_secs(3600));
+            assert!(catalog.scan_next().await.unwrap());
+            let scan = catalog.store.latest(OWNER_ID, SOURCE).await.unwrap();
+            let scan = scan.unwrap();
+            assert_eq!(scan.status, ScanStatus::Failed);
+            assert_eq!(scan.retry_at.is_some(), expected, "{timer:?} {retries}");
+        }
+    }
 }

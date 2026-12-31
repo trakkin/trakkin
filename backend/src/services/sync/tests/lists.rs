@@ -5,7 +5,6 @@ use crate::{
             CapabilityProfile, ContentAddress, Field, FieldProfile, FieldValue, ItemValue as Value,
             ListProfile, Profile, WriteEffect,
         },
-        schedule::Schedule,
         sync::{Lock, LockMode, MembershipRoute, PolicyDraft, WriteEffects},
     },
     services::sync::{
@@ -192,7 +191,6 @@ fn list_permissions_control_mirroring_and_unattended_writes() {
             name: "Weekend".into(),
             enabled: true,
             review,
-            schedule: Schedule::Manual,
             request: membership_request(mirror),
         };
         let profiles = [

@@ -20,7 +20,7 @@ use crate::{
         error::{FieldProblemResponse, RetryAfterResponse},
     },
     services::connections::{
-        ConnectionDeletionImpact, ConnectionDirectoryEntry, ConnectionInspection,
+        self as service, ConnectionDeletionImpact, ConnectionDirectoryEntry, ConnectionInspection,
         ConnectionSourceSummary, ConnectionStatus, ConnectionSummary,
         StartedConnectionAuthentication,
     },
@@ -82,6 +82,20 @@ pub struct AdapterSecretPatchRequest {
 #[schema(description = "The new display name in this workspace.")]
 pub struct RenameConnectionRequest {
     pub display_name: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(
+    description = "How Trakkin notices changes on its own. With neither, it only checks on request or when a webhook reports a change."
+)]
+pub struct ConnectionChecks {
+    #[doc = "Follow libraries between scans while an automatic policy reads from them, if the provider can."]
+    pub follow: bool,
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[doc = "Scan every library at these times. Use five cron fields in UTC: minute, hour, day of month, month and day of week."]
+    #[schema(required = true, example = "0 6 * * 1-5")]
+    pub timer: Option<String>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -288,6 +302,7 @@ pub struct ConnectionResponse {
     pub provider_id: String,
     pub display_name: String,
     pub status: ConnectionStatusResponse,
+    pub checks: ConnectionChecks,
     #[doc = "When the connection was created, in RFC 3339 format."]
     pub created_at: String,
     #[doc = "When the connection last changed, in RFC 3339 format."]
@@ -355,6 +370,24 @@ pub enum SourceAvailabilityResponse {
     Available,
     Unavailable,
     Removed,
+}
+
+impl From<service::ConnectionChecks> for ConnectionChecks {
+    fn from(checks: service::ConnectionChecks) -> Self {
+        Self {
+            follow: checks.follow,
+            timer: checks.timer,
+        }
+    }
+}
+
+impl From<ConnectionChecks> for service::ConnectionChecks {
+    fn from(checks: ConnectionChecks) -> Self {
+        Self {
+            follow: checks.follow,
+            timer: checks.timer,
+        }
+    }
 }
 
 impl From<ConnectionDeletionImpact> for ConnectionDeletionImpactResponse {
@@ -557,6 +590,7 @@ impl ConnectionResponse {
             provider_id: summary.provider_id,
             display_name: summary.display_name,
             status: ConnectionStatusResponse::from(summary.status),
+            checks: summary.checks.into(),
             created_at: timestamp(summary.created_at)?,
             updated_at: timestamp(summary.updated_at)?,
         })

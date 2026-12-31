@@ -64,25 +64,6 @@ WHERE id = $1
 }
 
 #[tokio::test]
-async fn a_policy_with_an_impossible_timer_reports_the_expression_field() {
-    let harness = Harness::start().await;
-    let mut draft = policy(true);
-    draft.schedule = Schedule::Cron {
-        expression: "0 0 30 2 *".into(),
-    };
-    let error = harness
-        .service
-        .save_policy(OWNER_ID, None, draft)
-        .await
-        .unwrap_err();
-    let [problem] = error.field_problems.as_slice() else {
-        panic!("expected one field problem: {error}");
-    };
-    assert_eq!(problem.path, "schedule.expression");
-    assert_eq!(problem.code, "invalid_cron");
-}
-
-#[tokio::test]
 async fn a_due_trigger_materializes_once_before_a_planner_runs() {
     let harness = Harness::start().await;
     let policy = harness.save(policy(true)).await;

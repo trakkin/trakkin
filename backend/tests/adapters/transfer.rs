@@ -14,7 +14,6 @@ use trakkin::{
         auth::OWNER_ID,
         catalog::{Field, ItemValue},
         mappings::{QueryMappings, SaveMapping},
-        schedule::Schedule,
         sync::ReviewDecision,
     },
     services::sync::{
@@ -70,7 +69,6 @@ async fn plan(service: &SyncService, request: &PreviewRequest, review: bool) -> 
                 name: "Transfer".into(),
                 enabled: true,
                 review,
-                schedule: Schedule::Manual,
                 request: request.clone(),
             },
         )

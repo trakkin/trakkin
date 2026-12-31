@@ -27,7 +27,6 @@ use trakkin::{
             CapabilityProfile, ContentAddress, Field, FieldProfile, FieldValue, Item, ItemValue,
             ListProfile, Profile, State,
         },
-        schedule::Schedule,
         sync::{AttemptAction, ReviewDecision},
     },
     services::{
@@ -372,7 +371,6 @@ fn policy(enabled: bool) -> PolicyDraft {
         name: "Queue fixture".into(),
         enabled,
         review: false,
-        schedule: Schedule::Manual,
         request: PreviewRequest {
             sources: vec![SOURCE],
             destinations: vec![DESTINATION],

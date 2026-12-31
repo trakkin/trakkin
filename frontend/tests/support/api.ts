@@ -59,6 +59,7 @@ export const connection = {
   providerId: activeFixtureProvider.providerId,
   displayName: "Fixture account",
   status: "ready",
+  checks: { follow: true, timer: "0 0 * * *" },
   createdAt: timestamp,
   updatedAt: timestamp,
 } satisfies ConnectionResponse;
@@ -143,7 +144,6 @@ export async function fallback(route: Route) {
       listEvents: false,
       maximumWrites: 0,
       lookupNamespaces: [],
-      watch: false,
       writeEvents: false,
       firstWatchOnly: false,
     });

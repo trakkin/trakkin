@@ -59,6 +59,7 @@ pub struct ConnectionSummary {
     pub provider_id: String,
     pub display_name: String,
     pub status: ConnectionStatus,
+    pub checks: ConnectionChecks,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
 }
@@ -68,6 +69,20 @@ pub struct RenameConnection {
     pub connection_id: Uuid,
     pub display_name: String,
     pub renamed_at: OffsetDateTime,
+}
+
+/// How Trakkin notices changes on its own. With neither, it waits for a request or a webhook.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ConnectionChecks {
+    pub follow: bool,
+    pub timer: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChangeConnectionChecks {
+    pub connection_id: Uuid,
+    pub checks: ConnectionChecks,
+    pub changed_at: OffsetDateTime,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

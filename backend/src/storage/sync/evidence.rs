@@ -226,7 +226,7 @@ async fn check(
             .await?;
         let live: Option<Policy> = sqlx::query_as(
             r#"
-SELECT p.id, p.revision, p.name, p.enabled, p.review, p.schedule, p.request
+SELECT p.id, p.revision, p.name, p.enabled, p.review, p.request
 FROM sync_policies p
 JOIN sync_runs r ON r.policy_id = p.id
 WHERE r.id = $1 AND p.revision = r.policy_revision

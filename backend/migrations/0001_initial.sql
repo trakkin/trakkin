@@ -209,8 +209,12 @@ CREATE TABLE connections (
     execution_revision BIGINT NOT NULL DEFAULT 1 CHECK (execution_revision > 0),
     secret_revision BIGINT NOT NULL DEFAULT 0 CHECK (secret_revision >= 0),
     callback_key UUID NOT NULL DEFAULT gen_random_uuid() UNIQUE,
+    follow BOOLEAN NOT NULL DEFAULT TRUE,
+    timer TEXT CHECK (timer <> ''),
+    next_scan_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL
+    updated_at TIMESTAMPTZ NOT NULL,
+    CHECK ((timer IS NULL) = (next_scan_at IS NULL))
 );
 
 CREATE INDEX connections_user ON connections (user_id);
@@ -623,6 +627,18 @@ CREATE TABLE catalog_scans (
     finished_at TIMESTAMPTZ,
     error TEXT
 );
+
+-- Without a timer, retries stop after about an hour.
+CREATE FUNCTION scan_retry_at(
+    source UUID, attempt INTEGER, minimum_seconds BIGINT
+)
+RETURNS TIMESTAMPTZ LANGUAGE sql STABLE AS $$
+    SELECT background_retry_at(attempt, coalesce(minimum_seconds, 0))
+    FROM sources s
+    JOIN connections c ON c.id = s.connection_id
+    WHERE s.id = source AND (attempt < 6 OR c.timer IS NOT NULL)
+$$;
+
 CREATE UNIQUE INDEX catalog_one_active_scan ON catalog_scans (source_id)
 WHERE status IN ('queued', 'running');
 CREATE INDEX catalog_scan_history ON catalog_scans (source_id, revision DESC);
@@ -723,9 +739,7 @@ CREATE TABLE sync_policies (
     name TEXT NOT NULL,
     enabled BOOLEAN NOT NULL,
     review BOOLEAN NOT NULL,
-    schedule JSONB NOT NULL,
     request JSONB NOT NULL,
-    next_run_at TIMESTAMPTZ,
     pending_at TIMESTAMPTZ,
     pending_review BOOLEAN NOT NULL DEFAULT FALSE,
     pending_trigger TEXT CHECK (
@@ -733,7 +747,6 @@ CREATE TABLE sync_policies (
     ),
     mapping_revision TEXT
 );
-CREATE INDEX sync_policy_schedule ON sync_policies (next_run_at) WHERE enabled;
 
 CREATE TABLE sync_policy_sources (
     policy_id UUID NOT NULL REFERENCES sync_policies(id) ON DELETE CASCADE,
@@ -765,7 +778,6 @@ CREATE TABLE sync_runs (
     )),
     trigger TEXT NOT NULL DEFAULT 'manual' CHECK (trigger IN (
         'manual',
-        'schedule',
         'source_change',
         'mapping_update',
         'policy_save',

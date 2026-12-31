@@ -18,7 +18,6 @@ use trakkin::{
             ItemValue, MetadataField, Profile, State,
         },
         mappings::SaveMapping,
-        schedule::Schedule,
         sync::{AttemptAction, ReviewDecision},
     },
     services::{
@@ -634,7 +633,6 @@ async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_o
                 name: "Merge fixture".into(),
                 enabled: true,
                 review: true,
-                schedule: Schedule::Manual,
                 request: request(ProgressCounting::Contiguous),
             },
         )
@@ -1196,7 +1194,6 @@ async fn history_case(receipt: bool) {
                 name: "Merge watch history".into(),
                 enabled: true,
                 review: true,
-                schedule: Schedule::Manual,
                 request: PreviewRequest {
                     sources: vec![FIRST],
                     destinations: vec![TRACKER],
