@@ -1,3 +1,4 @@
+mod additions;
 mod client;
 mod rating;
 mod service;

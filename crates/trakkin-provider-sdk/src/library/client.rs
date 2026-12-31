@@ -6,7 +6,7 @@ use tonic::{
     transport::Channel,
 };
 
-use super::*;
+use super::{additions::Additions, *};
 use crate::{LaunchToken, codec::Wire};
 
 #[derive(Debug, thiserror::Error)]
@@ -56,6 +56,7 @@ macro_rules! method {
                 .into_inner();
             match response.outcome {
                 Some(Outcome::Result(mut value)) => {
+                    value.drop_unknown();
                     validate(&mut value)?;
                     Ok(value)
                 }

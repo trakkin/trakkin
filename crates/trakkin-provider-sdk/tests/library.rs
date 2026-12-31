@@ -3,7 +3,7 @@ use std::{convert::Infallible, time::Duration};
 use http::{Request, Response};
 use http_body_util::Full;
 use prost::{Message, bytes::Bytes};
-use trakkin_provider_sdk::{LaunchToken, library::*};
+use trakkin_provider_sdk::{LaunchToken, Timestamp, library::*};
 
 fn client(
     message: impl Message,
@@ -191,4 +191,57 @@ fn only_a_single_dated_play_dates_a_completion() {
         let observed = Observation::completed(completed, plays, last_played);
         assert_eq!(observed.changed_at, expected);
     }
+}
+
+#[tokio::test]
+async fn fields_from_a_newer_provider_are_skipped_without_losing_the_rest() {
+    let note = || field::Kind::Note(());
+    let known = Observation::new(note(), value::Kind::Text("kept".into()));
+    let mut found = item("a");
+    // An unknown member of a oneof decodes as an empty one.
+    found.state = Some(State {
+        fields: vec![
+            known.clone(),
+            Observation {
+                field: Some(Field { kind: None }),
+                ..known.clone()
+            },
+            Observation {
+                value: Some(Value { kind: None }),
+                ..Observation::new(field::Kind::Status(()), value::Kind::Flag(true))
+            },
+        ],
+        ..Default::default()
+    });
+    let mut library = client(GetItemsResponse {
+        outcome: Some(get_items_response::Outcome::Result(Items {
+            items: vec![ItemResult::outcome("a".into(), Ok(Some(found)))],
+        })),
+    });
+    let items = library
+        .get_items(source(), "probe", vec!["a".into()])
+        .await
+        .unwrap();
+    let Some(item_result::Outcome::Found(found)) = &items.items[0].outcome else {
+        panic!("the item was lost")
+    };
+    assert_eq!(found.state.as_ref().unwrap().fields, [known]);
+
+    let field = |kind| FieldProfile {
+        field: Some(Field { kind }),
+        note_limit: Some(10),
+        ..Default::default()
+    };
+    let mut library = client(DescribeResponse {
+        outcome: Some(describe_response::Outcome::Result(Profile {
+            capability_profiles: vec![CapabilityProfile {
+                id: "book".into(),
+                fields: vec![field(Some(note())), field(None)],
+                ..Default::default()
+            }],
+            ..Default::default()
+        })),
+    });
+    let profile = library.describe(source(), "probe").await.unwrap();
+    assert_eq!(profile.capability_profiles[0].fields.len(), 1);
 }
