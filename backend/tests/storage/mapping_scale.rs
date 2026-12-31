@@ -635,7 +635,7 @@ async fn real_corpus_cold_start() {
             display_name: "Real corpus".into(),
             url: server.remote.clone(),
             branch: branch.clone(),
-            interval_minutes: 1,
+            interval_minutes: Some(1),
             enabled: true,
         })
         .await

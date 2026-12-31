@@ -140,6 +140,12 @@ test("mapping sources contain local mappings and user-managed Git repositories",
   await updated.getByRole("button", { name: "Details", exact: true }).click();
   await expect(updated.getByText("Every 15 min")).toBeVisible();
   await page.getByRole("button", { name: "Actions for Updated mirror", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Edit source", exact: true }).click();
+  await page.getByRole("switch", { name: "Automatic update checks" }).click();
+  await expect(page.getByLabel("Check interval (minutes)")).toBeDisabled();
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect(updated.getByText("Only when you ask")).toBeVisible();
+  await page.getByRole("button", { name: "Actions for Updated mirror", exact: true }).click();
   await page.getByRole("menuitem", { name: "Check for updates", exact: true }).click();
   await expect(list).toContainText(longBranch);
   await expectNoHorizontalOverflow(page);

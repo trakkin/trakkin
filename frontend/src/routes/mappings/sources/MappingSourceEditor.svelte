@@ -23,6 +23,7 @@ let { open = $bindable(false), source, fingerprint, onsave, onreload, onrestoref
 let name = $state("");
 let url = $state("");
 let branch = $state("main");
+let automatic = $state(true);
 let intervalMinutes = $state<number>();
 let enabled = $state(true);
 let advanced = $state(false);
@@ -40,6 +41,7 @@ $effect(() => {
     name = source?.displayName ?? "";
     url = source?.url ?? "";
     branch = source?.branch ?? "main";
+    automatic = !source || !!source.intervalMinutes;
     intervalMinutes = source?.intervalMinutes ?? 360;
     enabled = source?.enabled ?? true;
     advanced = !!source;
@@ -77,7 +79,8 @@ async function save(event: SubmitEvent): Promise<void> {
     } else form.reportValidity();
     return;
   }
-  if (!name.trim() || intervalMinutes === undefined) return;
+  const interval = automatic ? intervalMinutes : null;
+  if (!name.trim() || interval === undefined) return;
   saving = true;
   error = "";
   try {
@@ -87,7 +90,7 @@ async function save(event: SubmitEvent): Promise<void> {
         displayName: name.trim(),
         url: url.trim(),
         branch: branch.trim(),
-        intervalMinutes,
+        intervalMinutes: interval,
         enabled,
       },
       sourceId,
@@ -191,6 +194,14 @@ async function save(event: SubmitEvent): Promise<void> {
                 bind:value={branch}
               />
             </Field>
+            <div class="flex items-center gap-2 text-label">
+              <Switch
+                id="source-checks"
+                disabled={saving}
+                bind:checked={automatic}
+              />
+              <label for="source-checks">Automatic update checks</label>
+            </div>
             <Field
               label="Check interval (minutes)"
               for="source-interval"
@@ -201,7 +212,7 @@ async function save(event: SubmitEvent): Promise<void> {
                 max={10080}
                 min={1}
                 required
-                disabled={saving}
+                disabled={saving || !automatic}
                 step={1}
                 type="number"
                 bind:value={intervalMinutes}

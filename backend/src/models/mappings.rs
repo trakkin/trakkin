@@ -231,7 +231,8 @@ pub struct SaveMappingSource {
     pub display_name: String,
     pub url: String,
     pub branch: String,
-    pub interval_minutes: i32,
+    /// `None` checks only on request.
+    pub interval_minutes: Option<i32>,
     pub enabled: bool,
 }
 

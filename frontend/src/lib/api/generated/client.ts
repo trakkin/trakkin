@@ -1721,7 +1721,7 @@ export interface SaveMappingSourceRequest {
   displayName: string;
   enabled: boolean;
   expectedFingerprint: string;
-  intervalMinutes: number;
+  intervalMinutes: number | null;
   url: string;
 }
 

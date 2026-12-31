@@ -290,6 +290,7 @@ pub struct MappingSourceResponse {
     pub kind: MappingSourceKind,
     pub url: Option<String>,
     pub branch: Option<String>,
+    #[doc = "`null` for a source that is only checked on request, and for the local collection."]
     pub interval_minutes: Option<i32>,
     pub enabled: bool,
     #[doc = "Records kept locally, including those from a disabled source."]
@@ -330,8 +331,10 @@ pub struct SaveMappingSourceRequest {
     pub url: String,
     #[doc = "Short branch name, for example `main`."]
     pub branch: String,
-    #[schema(minimum = 1, maximum = 10080)]
-    pub interval_minutes: i32,
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[doc = "Use `null` to check only on request. A new source is always downloaded once."]
+    #[schema(minimum = 1, maximum = 10080, required = true)]
+    pub interval_minutes: Option<i32>,
     pub enabled: bool,
 }
 

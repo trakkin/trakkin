@@ -459,7 +459,7 @@ CREATE TABLE mapping_sources (
     CHECK (
         (kind = 'local') = (url IS NULL)
         AND (kind = 'local') = (branch IS NULL)
-        AND (kind = 'local') = (check_interval_minutes IS NULL)
+        AND (kind = 'git' OR check_interval_minutes IS NULL)
         AND (kind = 'git' OR instance IS NULL)
     )
 );

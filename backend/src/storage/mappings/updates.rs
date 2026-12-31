@@ -15,7 +15,7 @@ struct DueSource {
     generation: i64,
     url: String,
     branch: String,
-    check_interval_minutes: i32,
+    check_interval_minutes: Option<i32>,
     revision: Option<String>,
     consecutive_failures: i32,
 }
@@ -293,7 +293,11 @@ WHERE id = $1
     )
     .bind(&source.id)
     .bind(now)
-    .bind(now + retry_delay(source.check_interval_minutes, failures))
+    .bind(
+        source
+            .check_interval_minutes
+            .map(|minutes| now + retry_delay(minutes, failures)),
+    )
     .bind(failures)
     .bind(error)
     .execute(connection)

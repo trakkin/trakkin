@@ -237,7 +237,7 @@ WHERE id = $1
         display_name: "Renamed community".into(),
         url: server.remote.clone(),
         branch: "main".into(),
-        interval_minutes: 1,
+        interval_minutes: Some(1),
         enabled: true,
     };
     store.save_source(command.clone()).await.unwrap();
@@ -1426,7 +1426,7 @@ async fn bundled_collections_follow_v1_and_can_move_to_other_repositories() {
                 display_name: source.display_name.clone(),
                 url: collection.remote.clone(),
                 branch: "main".into(),
-                interval_minutes: 1,
+                interval_minutes: Some(1),
                 enabled: true,
             })
             .await
@@ -1461,6 +1461,55 @@ async fn bundled_collections_follow_v1_and_can_move_to_other_repositories() {
 }
 
 #[tokio::test]
+async fn a_source_without_an_interval_is_only_checked_on_request() {
+    let directory = prepared_directory().await;
+    let remote = tempdir().unwrap();
+    let server = GitServer::open(remote.path()).await;
+    server.commit("a://1 <=> b://1").await;
+    let database = mappings::isolated_database(directory.path()).await;
+    let store = Arc::new(
+        MappingStore::open(database.pool(), &directory.path().join("mappings"))
+            .await
+            .unwrap(),
+    );
+    let source = add_git_source(&store, &server.remote).await;
+    let updates = MappingUpdates::new(store.clone());
+    let now = time::OffsetDateTime::now_utc() + time::Duration::seconds(1);
+    updates.poll_due(now).await.unwrap();
+    store
+        .save_source(SaveMappingSource {
+            expected_fingerprint: store.state().await.unwrap().fingerprint,
+            id: Some(source.clone()),
+            display_name: "Reviewed corpus".into(),
+            url: server.remote.clone(),
+            branch: "main".into(),
+            interval_minutes: None,
+            enabled: true,
+        })
+        .await
+        .unwrap();
+    let revision = server.commit("a://2 <=> b://2").await;
+    let later = now + time::Duration::weeks(1);
+    updates.poll_due(later).await.unwrap();
+    let waiting = mapping_source(&store, &source).await;
+    assert_eq!(waiting.next_check_at, None);
+    assert_ne!(waiting.revision.as_ref(), Some(&revision));
+
+    store
+        .refresh_source(TargetMappingSource {
+            expected_fingerprint: store.state().await.unwrap().fingerprint,
+            id: source.clone(),
+        })
+        .await
+        .unwrap();
+    updates.poll_due(later).await.unwrap();
+    let checked = mapping_source(&store, &source).await;
+    assert_eq!(checked.revision, Some(revision));
+    assert_eq!(checked.next_check_at, None);
+    database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn moving_a_source_to_another_repository_replaces_its_mappings() {
     let directory = prepared_directory().await;
     let (first_remote, second_remote) = (tempdir().unwrap(), tempdir().unwrap());
@@ -1487,7 +1536,7 @@ async fn moving_a_source_to_another_repository_replaces_its_mappings() {
             display_name: "Reviewed corpus".into(),
             url: second.remote.clone(),
             branch: "main".into(),
-            interval_minutes: 1,
+            interval_minutes: Some(1),
             enabled: true,
         })
         .await

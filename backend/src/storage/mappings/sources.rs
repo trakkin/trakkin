@@ -107,7 +107,10 @@ ORDER BY priority, id
                 "source name must contain 1 to 128 bytes without control characters",
             ));
         }
-        if !CHECK_INTERVAL_MINUTES.contains(&command.interval_minutes) {
+        if command
+            .interval_minutes
+            .is_some_and(|minutes| !CHECK_INTERVAL_MINUTES.contains(&minutes))
+        {
             return Err(invalid_request(
                 "Check interval must be between 1 minute and 7 days.",
             ));
@@ -297,7 +300,7 @@ async fn update_git(
     let (previous_url, previous_branch, previous_interval, previous_enabled): (
         String,
         String,
-        i32,
+        Option<i32>,
         bool,
     ) = sqlx::query_as(
         "SELECT url, branch, check_interval_minutes, enabled

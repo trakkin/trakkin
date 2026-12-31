@@ -49,7 +49,10 @@ const fields = $derived.by(() => {
     : [
         ["Repository", source.url ?? "\u2014"],
         ["Branch", source.branch ?? "main"],
-        ["Check interval", source.intervalMinutes ? `Every ${formatInterval(source.intervalMinutes)}` : "\u2014"],
+        [
+          "Check interval",
+          source.intervalMinutes ? `Every ${formatInterval(source.intervalMinutes)}` : "Only when you ask",
+        ],
         ["Last check", formatTimestamp(source.lastCheckedAt, "Never")],
         ["Last successful check", formatTimestamp(source.lastSuccessfulCheckAt, "Never")],
       ];

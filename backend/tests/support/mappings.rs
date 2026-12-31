@@ -25,7 +25,7 @@ pub async fn add_git_source(store: &MappingStore, url: &str) -> String {
             display_name: "Reviewed corpus".into(),
             url: url.into(),
             branch: "main".into(),
-            interval_minutes: 1,
+            interval_minutes: Some(1),
             enabled: true,
         })
         .await
