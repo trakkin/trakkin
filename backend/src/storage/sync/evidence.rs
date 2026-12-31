@@ -95,40 +95,24 @@ WHERE
 pub(super) async fn supersede(tx: &mut PgConnection, run: Uuid) -> Result<(), Error> {
     let changed = sqlx::query(
         r#"
-UPDATE sync_writes
+UPDATE sync_writes w
 SET
-    status = 'blocked', delivery_lease = NULL,
-    error = 'The plan is out of date. Preview the policy again.'
-WHERE run_id = $1 AND status IN ('review', 'queued')
+    status = CASE
+        WHEN r.trigger IN ('edit', 'recovery') THEN 'blocked' ELSE 'cancelled'
+    END,
+    delivery_lease = NULL,
+    error
+    = 'The policy or its libraries were set up differently when this was planned.'
+FROM sync_runs r
+WHERE w.run_id = $1 AND r.id = w.run_id AND w.status IN ('review', 'queued')
 "#,
     )
     .bind(run)
     .execute(&mut *tx)
     .await?;
     if changed.rows_affected() > 0 {
-        request_review(tx, run).await?;
         settle(tx, run).await?;
     }
-    Ok(())
-}
-
-pub(super) async fn request_review(tx: &mut PgConnection, run: Uuid) -> Result<(), Error> {
-    sqlx::query(
-        r#"
-UPDATE sync_policies p
-SET
-    pending_at = current_timestamp + INTERVAL '30 seconds',
-    pending_trigger = coalesce(p.pending_trigger, 'source_change'),
-    pending_review = TRUE
-FROM sync_runs r
-WHERE
-    r.id = $1 AND r.policy_id = p.id AND p.enabled
-    AND r.policy_revision = p.revision
-"#,
-    )
-    .bind(run)
-    .execute(tx)
-    .await?;
     Ok(())
 }
 
@@ -145,12 +129,18 @@ WHERE id = $1
     .await?)
 }
 
-pub(super) async fn content_current(tx: &mut PgConnection, run: Uuid) -> Result<bool, Error> {
+/// Library changes don't void an approval, because delivery plans each change again before sending it.
+pub(super) async fn approvable(tx: &mut PgConnection, run: Uuid) -> Result<bool, Error> {
     let row = load(tx, run).await?;
     let Some(evidence) = row.content_evidence else {
         return Ok(false);
     };
-    evidence_current(tx, row.user_id, &evidence, (!row.manual).then_some(run)).await
+    let policy_run = (!row.manual).then_some(run);
+    Ok(match check(tx, row.user_id, &evidence, policy_run).await? {
+        Freshness::Current => true,
+        Freshness::Replayable => !row.manual,
+        Freshness::Invalid => false,
+    })
 }
 
 pub(super) async fn evidence_current(

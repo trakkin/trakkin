@@ -272,7 +272,7 @@ async fn newly_declared_effect_prevents_delivery() {
         result
             .writes
             .iter()
-            .all(|w| w.status == WriteStatus::Blocked && w.attempts == 0)
+            .all(|w| w.status == WriteStatus::Cancelled && w.attempts == 0)
     );
     assert!(harness.gateway.received_batches.lock().unwrap().is_empty());
 }

@@ -379,6 +379,7 @@ fn policy(enabled: bool) -> PolicyDraft {
             memberships: Vec::new(),
             progress_counting: ProgressCounting::Contiguous,
             rules: Rules {
+                create_entries: false,
                 derive_status: false,
                 ..Default::default()
             },

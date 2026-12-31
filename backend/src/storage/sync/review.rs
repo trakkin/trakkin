@@ -2,8 +2,8 @@ use sqlx::{PgConnection, types::Json};
 use uuid::Uuid;
 
 use super::{
-    ClaimedWrite, Error, RunDetail, RunStatus, SyncStore, WriteStatus,
-    evidence::{content_current, permitted_writes, supersede},
+    ClaimedWrite, Error, RunDetail, RunStatus, RunTrigger, SyncStore, WriteStatus,
+    evidence::{approvable, permitted_writes, supersede},
     locks::{field_key, save_lock},
     runs::record_activity,
 };
@@ -34,15 +34,14 @@ impl SyncStore {
         }
         let requires_evidence = !matches!(decision, ReviewDecision::Skip);
         let mut tx = self.0.begin().await?;
-        let recovery = sqlx::query_scalar::<_, bool>(
-            "SELECT trigger = 'recovery' FROM sync_runs WHERE id = $1 AND user_id = $2",
-        )
-        .bind(run)
-        .bind(user_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(Error::Changed)?;
-        let approving_recovery = recovery
+        let trigger: RunTrigger =
+            sqlx::query_scalar("SELECT trigger FROM sync_runs WHERE id = $1 AND user_id = $2")
+                .bind(run)
+                .bind(user_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or(Error::Changed)?;
+        let approving_recovery = trigger == RunTrigger::Recovery
             && matches!(
                 decision,
                 ReviewDecision::Approve | ReviewDecision::ConfirmRemoval
@@ -76,10 +75,13 @@ UPDATE
         ) {
             return Err(Error::Changed);
         }
-        if requires_evidence && !content_current(&mut tx, run).await? {
+        if requires_evidence && !approvable(&mut tx, run).await? {
             supersede(&mut tx, run).await?;
             tx.commit().await?;
-            return Err(Error::Invalid("The plan is out of date. Trakkin blocked the remaining changes. Preview the policy again.".into()));
+            return Err(Error::Invalid("The policy or its libraries were set up differently when this was planned. Preview the policy again.".into()));
+        }
+        if status == RunStatus::Previewed {
+            replace_open_run(&mut tx, run).await?;
         }
         let permitted = if requires_evidence {
             permitted_writes(&mut tx, run, writes, WriteStatus::Review).await?
@@ -96,6 +98,26 @@ UPDATE
         }
         if approving_recovery && !permitted.is_empty() {
             super::recovery::guard_approval(&mut tx, run, writes).await?;
+        }
+        if requires_evidence
+            && writes.is_none()
+            && !matches!(trigger, RunTrigger::Edit | RunTrigger::Recovery)
+        {
+            // Approve what still holds. The next run plans the rest again.
+            let kept = permitted.iter().map(|row| row.id).collect::<Vec<_>>();
+            sqlx::query(
+                r#"
+UPDATE sync_writes
+SET
+    status = 'cancelled',
+    error = 'The destination changed before you approved this. The next run will check it again.'
+WHERE run_id = $1 AND status = 'review' AND id <> ALL($2)
+"#,
+            )
+            .bind(run)
+            .bind(kept)
+            .execute(&mut *tx)
+            .await?;
         }
         let updated = sqlx::query(
             r#"
@@ -124,7 +146,7 @@ WHERE
                 || writes.is_some_and(|ids| ids.len() != permitted.len()))
         {
             return Err(Error::Invalid(
-                "A destination has changed or is locked. Cancel this run and preview the policy again.".into(),
+                "A destination has changed or is locked. Preview the policy again.".into(),
             ));
         }
         if let ReviewDecision::SkipAndLock { mode } = decision {
@@ -159,37 +181,24 @@ WHERE
 
     pub async fn cancel(&self, user_id: Uuid, run: Uuid) -> Result<(), Error> {
         let mut tx = self.0.begin().await?;
-        let changed = sqlx::query(
+        sqlx::query(
             r#"
-UPDATE sync_runs
-SET status = 'cancelled', planning_lease = NULL, planning_until = NULL
+SELECT id FROM sync_runs
 WHERE
     user_id = $1
     AND id = $2
     AND status IN (
         'queued', 'planning', 'previewed', 'awaiting_review', 'applying'
     )
+FOR UPDATE
 "#,
         )
         .bind(user_id)
         .bind(run)
-        .execute(&mut *tx)
-        .await?;
-        if changed.rows_affected() == 0 {
-            return Err(Error::Changed);
-        }
-        sqlx::query(
-            r#"
-UPDATE sync_writes
-SET status = 'cancelled'
-WHERE
-    run_id = $1
-    AND status IN ('review', 'queued')
-"#,
-        )
-        .bind(run)
-        .execute(&mut *tx)
-        .await?;
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(Error::Changed)?;
+        cancel(&mut tx, run, None).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -417,7 +426,10 @@ VALUES ($1, 'write', $2, $3, $4, $5, $6, $7, $8, $9)
         .await?;
         if write.status == WriteStatus::Dispatching
             && !write.document.events.is_empty()
-            && matches!(status, WriteStatus::Failed | WriteStatus::Review)
+            && matches!(
+                status,
+                WriteStatus::Failed | WriteStatus::Review | WriteStatus::Cancelled
+            )
         {
             release_event(&mut tx, write.id).await?;
         }
@@ -481,6 +493,58 @@ WHERE
     }
 }
 
+/// Makes room for a reviewed preview, because a policy has at most one open run.
+async fn replace_open_run(tx: &mut PgConnection, run: Uuid) -> Result<(), Error> {
+    let open: Option<(Uuid, RunStatus)> = sqlx::query_as(
+        r#"
+SELECT other.id, other.status
+FROM sync_runs run
+JOIN sync_runs other ON other.policy_id = run.policy_id AND other.id <> run.id
+WHERE
+    run.id = $1
+    AND other.status IN ('queued', 'planning', 'awaiting_review', 'applying')
+FOR UPDATE OF other
+"#,
+    )
+    .bind(run)
+    .fetch_optional(&mut *tx)
+    .await?;
+    match open {
+        Some((_, RunStatus::Applying)) => Err(Error::Invalid(
+            "Another run of this policy is still sending changes. Wait for it to finish, then preview again.".into(),
+        )),
+        Some((other, _)) => cancel(tx, other, Some("You reviewed a newer preview instead.")).await,
+        None => Ok(()),
+    }
+}
+
+async fn cancel(tx: &mut PgConnection, run: Uuid, reason: Option<&str>) -> Result<(), Error> {
+    sqlx::query(
+        r#"
+UPDATE sync_runs
+SET status = 'cancelled', planning_lease = NULL, planning_until = NULL
+WHERE id = $1
+"#,
+    )
+    .bind(run)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        r#"
+UPDATE sync_writes
+SET status = 'cancelled', error = coalesce($2, error)
+WHERE
+    run_id = $1
+    AND status IN ('review', 'queued')
+"#,
+    )
+    .bind(run)
+    .bind(reason)
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
+}
+
 pub(super) async fn settle(tx: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
     let previous: RunStatus = sqlx::query_scalar("SELECT status FROM sync_runs WHERE id = $1")
         .bind(run)
@@ -521,6 +585,15 @@ SET
                     run_id = $1
                     AND status IN ('failed', 'uncertain', 'blocked')
             ) THEN 'failed'
+        WHEN
+            NOT EXISTS
+            (
+                SELECT 1
+                FROM sync_writes
+                WHERE
+                    run_id = $1
+                    AND status <> 'cancelled'
+            ) THEN 'cancelled'
         ELSE 'completed'
     END
 WHERE

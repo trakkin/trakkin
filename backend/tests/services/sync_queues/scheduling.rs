@@ -163,20 +163,14 @@ WHERE source_id = $1
             .all(|write| write.document.fields[0].value != Some(ItemValue::Count(9)))
     );
     writer.commit().await.unwrap();
-    assert!(
-        service
-            .store
-            .review(
-                OWNER_ID,
-                run,
-                preview.run.review_token,
-                None,
-                ReviewDecision::Approve
-            )
-            .await
-            .is_err()
-    );
-    assert!(!service.execute_next().await.unwrap());
+    let token = preview.run.review_token;
+    service
+        .store
+        .review(OWNER_ID, run, token, None, ReviewDecision::Approve)
+        .await
+        .unwrap();
+    while service.execute_next().await.unwrap() {}
+    assert!(harness.gateway.received_batches.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -383,7 +377,7 @@ async fn drift_before_preview_cannot_bypass_an_existing_status_writer() {
         blocked
             .writes
             .iter()
-            .all(|write| write.status == WriteStatus::Blocked && write.attempts == 0)
+            .all(|write| write.status == WriteStatus::Cancelled && write.attempts == 0)
     );
     assert!(harness.gateway.received_batches.lock().unwrap().is_empty());
 }

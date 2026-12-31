@@ -154,6 +154,39 @@ WHERE p.available_version IS NOT NULL OR p.last_update_error IS NOT NULL
             href: Some("/activity".into()),
         });
     }
+    for row in sqlx::query(
+        "SELECT run.id, policy.id AS policy_id, policy.user_id, policy.name, count(*) AS changes
+FROM sync_runs run
+JOIN sync_policies policy ON policy.id = run.policy_id
+JOIN sync_writes w ON w.run_id = run.id AND w.status = 'review'
+WHERE run.status = 'awaiting_review'
+GROUP BY run.id, policy.id
+",
+    )
+    .fetch_all(pool)
+    .await?
+    {
+        let changes: i64 = row.get("changes");
+        publish.push(Notice {
+            id: format!("review:{}", row.get::<uuid::Uuid, _>("policy_id")),
+            user_id: Some(row.get("user_id")),
+            kind: "health".into(),
+            severity: "info".into(),
+            title: format!("Review waiting: {}", row.get::<String, _>("name")),
+            message: format!(
+                "{changes} {} for your approval. This policy won't sync until you decide.",
+                if changes == 1 {
+                    "change is waiting"
+                } else {
+                    "changes are waiting"
+                }
+            ),
+            href: Some(format!(
+                "/synchronization?run={}",
+                row.get::<uuid::Uuid, _>("id")
+            )),
+        });
+    }
     for notice in publish {
         active.insert(notice.id.clone());
         notifier

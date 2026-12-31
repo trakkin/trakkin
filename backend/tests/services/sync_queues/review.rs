@@ -28,7 +28,7 @@ async fn findings_group_thousands_of_items_and_page_their_evidence() {
     let [group] = groups.as_slice() else {
         panic!("expected one finding group")
     };
-    assert_eq!(group.kind, FindingKind::NoDestinationMatch);
+    assert_eq!(group.kind, FindingKind::EntryCreationDisabled);
     assert_eq!(group.source_id, Some(SOURCE));
     assert_eq!(group.count, 2051);
     let first = store.finding_items(OWNER_ID, group.id, None).await.unwrap();
@@ -260,6 +260,47 @@ async fn review_prefers_destination_artwork_and_falls_back_to_the_contributing_l
 }
 
 #[tokio::test]
+async fn approving_a_preview_replaces_the_automatic_run_that_followed_it() {
+    let harness = Harness::scanned().await;
+    let service = &harness.service;
+    let mut draft = policy(true);
+    draft.review = true;
+    let saved = harness.save(draft).await;
+    let preview = harness.plan(&saved, true).await;
+    let automatic = harness.plan(&saved, false).await;
+    let status = async |run| service.store.run(OWNER_ID, run).await.unwrap().run.status;
+    assert_eq!(status(automatic).await, RunStatus::AwaitingReview);
+    let approve = async |run| {
+        let token = service.store.run(OWNER_ID, run).await.unwrap();
+        let token = token.run.review_token;
+        let decision = ReviewDecision::Approve;
+        service
+            .store
+            .review(OWNER_ID, run, token, None, decision)
+            .await
+    };
+    approve(preview).await.unwrap();
+    assert_eq!(status(preview).await, RunStatus::Applying);
+    assert_eq!(status(automatic).await, RunStatus::Cancelled);
+
+    let harness = Harness::scanned().await;
+    let service = &harness.service;
+    let saved = harness.save(policy(true)).await;
+    let preview = harness.plan(&saved, true).await;
+    let sending = harness.plan(&saved, false).await;
+    let token = service.store.run(OWNER_ID, preview).await.unwrap();
+    let token = token.run.review_token;
+    let refused = service
+        .store
+        .review(OWNER_ID, preview, token, None, ReviewDecision::Approve)
+        .await;
+    assert!(refused.is_err());
+    let status = async |run| service.store.run(OWNER_ID, run).await.unwrap().run.status;
+    assert_eq!(status(preview).await, RunStatus::Previewed);
+    assert_eq!(status(sending).await, RunStatus::Applying);
+}
+
+#[tokio::test]
 async fn review_groups_children_by_library_and_parent_across_pages() {
     let harness = Harness::scanned().await;
     let service = &harness.service;
@@ -357,11 +398,17 @@ async fn review_impact_counts_unseen_pages_and_excludes_decided_writes() {
         .await
         .unwrap();
     let mut example = plan.writes.pop().unwrap();
-    example.fields.push(FieldValue {
-        field: Field::Rating,
-        value: None,
-        changed_at: None,
-    });
+    example.fields.extend(
+        [
+            (Field::Rating, None),
+            (Field::Completed, Some(ItemValue::Flag(true))),
+        ]
+        .map(|(field, value)| FieldValue {
+            field,
+            value,
+            changed_at: None,
+        }),
+    );
     example
         .effects
         .channels
@@ -380,7 +427,7 @@ async fn review_impact_counts_unseen_pages_and_excludes_decided_writes() {
     assert_eq!(first.impact.pending, 30);
     assert_eq!(first.impact.rating_changes, 30);
     assert_eq!(first.impact.clearances, 30);
-    assert_eq!(first.impact.indirect_history, 30);
+    assert_eq!(first.impact.undated, 30);
     assert_eq!(first.impact.history, 0);
     let remaining = store
         .review(
@@ -393,7 +440,7 @@ async fn review_impact_counts_unseen_pages_and_excludes_decided_writes() {
         .await
         .unwrap();
     assert_eq!(remaining.impact.pending, 29);
-    assert_eq!(remaining.impact.indirect_history, 29);
+    assert_eq!(remaining.impact.undated, 29);
     let next = store
         .run_writes(OWNER_ID, run, first.next_write_cursor, None)
         .await

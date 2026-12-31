@@ -57,24 +57,30 @@ impl Settlement {
         }
     }
 
+    fn outdated(write: &ClaimedWrite, reason: &str) -> Self {
+        // A policy plans the item again from current data, so the user has nothing to decide.
+        if write.document.origin == WriteOrigin::Policy {
+            Self::report(
+                WriteStatus::Cancelled,
+                format!("{reason} The next run will check it again."),
+            )
+        } else {
+            Self::report(
+                WriteStatus::Blocked,
+                format!("{reason} Check the current values and try again."),
+            )
+        }
+    }
+
     fn review(write: &ClaimedWrite, current: &Item, explanation: &str) -> Self {
-        if write.document.origin == WriteOrigin::Recovery
+        if write.document.origin != WriteOrigin::Edit
             || write.document.operation == Operation::Remove
-            || write.document.derived_status
-            || (write.document.origin == WriteOrigin::Policy
-                && (write.document.repeat_sensitive()
-                    || current.state.as_ref().is_some_and(|state| {
-                        state.has_status(crate::models::catalog::Status::Repeating)
-                    })))
             || current.interpretation() != write.document.interpretation
             || !current.state.as_ref().is_some_and(|state| {
                 state.tracked != (write.document.operation == Operation::Create)
             })
         {
-            return Self::report(
-                WriteStatus::Blocked,
-                format!("{explanation}. Refresh the plan to re-evaluate this operation."),
-            );
+            return Self::outdated(write, explanation);
         }
         let mut revised = Box::new(write.document.clone());
         revised.before = revised.effects.before(current, &revised.fields);
@@ -270,13 +276,9 @@ impl SyncService {
                 )
                 .await?
             } else {
-                Settlement::report(
-                    WriteStatus::Blocked,
-                    if marked.stale_content {
-                        "The plan no longer matches the current setup or library data. Preview the policy again."
-                    } else {
-                        "The policy or run changed before Trakkin could send this update."
-                    },
+                Settlement::outdated(
+                    &write,
+                    "Your library or policy changed before Trakkin could send this.",
                 )
             };
             self.settle(&write, settlement).await?;
@@ -291,6 +293,7 @@ impl SyncService {
         current: Option<Item>,
         profile: &Result<Profile, ApplicationError>,
     ) -> Result<Prepared, ApplicationError> {
+        let outdated = |reason| Prepared::Settle(Settlement::outdated(write, reason));
         let events = &write.document.events;
         if let [event] = events.as_slice()
             && self
@@ -321,17 +324,15 @@ impl SyncService {
                 || !cached.same_interpretation(&current)
             {
                 self.catalog.store.record(target, &current).await?;
-                return Ok(blocked(
-                    "The destination item or its supported fields changed after planning. Preview the policy again.",
+                return Ok(outdated(
+                    "The destination item or its supported fields changed after planning.",
                 ));
             }
             if !same_values(
                 &write.document.guarded_values(&cached),
                 &write.document.before,
             ) {
-                return Ok(blocked(
-                    "A newer observation changed this proposal. Preview it again.",
-                ));
+                return Ok(outdated("The destination changed after planning."));
             }
         }
         if profile.mutation.as_ref().is_some_and(|m| m.checks_revision)
@@ -355,16 +356,14 @@ impl SyncService {
             write.document.operation == Operation::Create,
         );
         if effects != write.document.effects || profile.mutation != write.document.mutation {
-            return Ok(blocked(
-                "The provider changed how it applies this update. Preview the policy again.",
-            ));
+            return Ok(outdated("The provider changed how it applies this update."));
         }
         let locks = self
             .store
             .locks(write.source_id, &write.document.item_key)
             .await?;
         if write.document.blocked(&locks) {
-            return Ok(blocked("A field this change would affect is now locked."));
+            return Ok(outdated("A field this change would affect is now locked."));
         }
         if events.is_empty()
             && matches_write(&current, &write.document)
@@ -382,7 +381,7 @@ impl SyncService {
             return Ok(Prepared::Settle(Settlement::review(
                 write,
                 &current,
-                "Destination state changed after planning",
+                "The destination changed after planning.",
             )));
         }
         let Some(capabilities) = profile.capabilities_for(&current) else {
@@ -400,7 +399,7 @@ impl SyncService {
             Operation::Create => Operation::Create,
             operation if state.tracked => operation,
             _ => {
-                return Ok(blocked(
+                return Ok(outdated(
                     "The item was removed from the destination after planning.",
                 ));
             }
@@ -576,7 +575,11 @@ impl SyncService {
                 }
                 Some(WriteOutcome::Conflicted(item)) if item.key == write.document.item_key => {
                     self.catalog.store.record(target, &item).await?;
-                    Settlement::review(&write, &item, "Destination changed during dispatch")
+                    Settlement::review(
+                        &write,
+                        &item,
+                        "The destination changed while Trakkin was sending this.",
+                    )
                 }
                 Some(WriteOutcome::Rejected {
                     message,

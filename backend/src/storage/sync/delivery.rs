@@ -49,7 +49,6 @@ pub struct HistoryReservation<'a> {
 pub struct Dispatch {
     pub attempts: BTreeMap<Uuid, i32>,
     pub previously_reserved: BTreeSet<Uuid>,
-    pub stale_content: bool,
 }
 
 #[derive(FromRow)]
@@ -287,10 +286,6 @@ FOR SHARE
         .into_iter()
         .map(|write| write.id)
         .collect::<Vec<_>>();
-        let stale_content = permitted.len() != ids.len();
-        if stale_content {
-            super::evidence::request_review(&mut tx, delivery.run_id).await?;
-        }
         let marked: Vec<(Uuid, i32)> = sqlx::query_as(
             r#"
 UPDATE sync_writes w
@@ -318,7 +313,6 @@ RETURNING w.id, w.attempts
         let mut dispatch = Dispatch {
             attempts: marked.into_iter().collect(),
             previously_reserved: BTreeSet::new(),
-            stale_content,
         };
         for event in events {
             if !dispatch.attempts.contains_key(&event.write) {
