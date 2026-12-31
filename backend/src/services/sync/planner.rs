@@ -29,6 +29,15 @@ struct Progress {
     issues: super::coverage::Issues,
 }
 
+/// Source items that lead to an entry in a destination.
+#[derive(Default)]
+struct Reached {
+    entries: BTreeSet<(Uuid, String)>,
+    /// Those whose entry can hold progress.
+    counted: BTreeSet<(Uuid, String)>,
+    progress: BTreeSet<(Uuid, String)>,
+}
+
 struct Facts<'a> {
     observations: fields::Observations<'a>,
     ordinary: Progress,
@@ -176,7 +185,7 @@ impl<'a> Facts<'a> {
         destination: Uuid,
         item: &Item,
         findings: &mut Findings,
-        matched: &mut BTreeSet<(Uuid, String)>,
+        reached: &mut Reached,
     ) -> (Pass, BTreeMap<Field, Resolution>) {
         let mut decisions = BTreeMap::new();
         let matches = self.observations.matched(item);
@@ -186,9 +195,10 @@ impl<'a> Facts<'a> {
         } else {
             &self.ordinary
         };
-        matched.extend(matches.iter().map(|(id, item)| (*id, item.key.clone())));
+        let matched = || matches.iter().map(|(id, item)| (*id, item.key.clone()));
+        reached.entries.extend(matched());
         for c in progress.contributors(item) {
-            matched.insert((c.source, c.item_key.clone()));
+            reached.progress.insert((c.source, c.item_key.clone()));
             if pass != Pass::Ordinary
                 && !matches
                     .iter()
@@ -222,6 +232,9 @@ impl<'a> Facts<'a> {
             }
             if selected.data != Selection::Progress {
                 continue;
+            }
+            if item.counters().next().is_some() {
+                reached.counted.extend(matched());
             }
             let (conflict, fallback) = progress.issues.check(item);
             if conflict {
@@ -335,7 +348,7 @@ pub(super) fn resolved_values(
                     destination,
                     item,
                     &mut Findings::default(),
-                    &mut BTreeSet::new(),
+                    &mut Reached::default(),
                 )
                 .1
                 .into_iter()
@@ -621,7 +634,7 @@ pub(super) fn plan_with_graph(
         .filter(|(_, item)| !item.anchors.is_empty())
         .map(|(library, item)| ((*library, item.key.as_str()), item))
         .collect::<BTreeMap<_, _>>();
-    let mut matched_sources = BTreeSet::new();
+    let mut reached = Reached::default();
     let mut findings = Findings::default();
     let mut writes = Vec::new();
     for target in &request.destinations {
@@ -631,13 +644,7 @@ pub(super) fn plan_with_graph(
             if profiles.is_some() && (profile.is_none() || item.state.is_none()) {
                 continue;
             }
-            let decisions = facts.decide(
-                request,
-                *destination,
-                item,
-                &mut findings,
-                &mut matched_sources,
-            );
+            let decisions = facts.decide(request, *destination, item, &mut findings, &mut reached);
             let authority = Authority {
                 request,
                 destination: *destination,
@@ -678,7 +685,8 @@ pub(super) fn plan_with_graph(
                                 .any(|route| route.includes(*source, value)))
                         })
                 })
-                && !matched_sources.contains(&(*source, item.key.clone()))
+                && !reached.entries.contains(&(*source, item.key.clone()))
+                && !reached.progress.contains(&(*source, item.key.clone()))
         });
         // Without permission to add entries, Trakkin doesn't look up what the destination could match.
         let kind = if request.rules.create_entries {
@@ -688,6 +696,29 @@ pub(super) fn plan_with_graph(
         };
         for (source, item) in unmatched {
             findings.item(kind, *source, item, None);
+        }
+        for (source, item) in items {
+            let key = (*source, item.key.clone());
+            if reached.counted.contains(&key)
+                && !reached.progress.contains(&key)
+                && item.state.as_ref().is_some_and(|state| {
+                    state.tracked
+                        && state.fields.iter().any(|value| {
+                            matches!(value.field, Field::Progress { .. })
+                                && matches!(value.value, Some(Value::Count(1..)))
+                        })
+                })
+            {
+                findings.item(
+                    FindingKind::NoDestinationMatch,
+                    *source,
+                    item,
+                    Some(
+                        "This title is matched, but its progress isn't. Map its parts too, such as episodes or chapters."
+                            .into(),
+                    ),
+                );
+            }
         }
     }
     graph.checked()?;

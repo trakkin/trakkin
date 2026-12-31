@@ -4,7 +4,7 @@ use super::fixtures::{A, B, evaluated, observed_item};
 use crate::{
     models::catalog::{ContentAddress, Extent, Field, FieldValue, Item, ItemValue as Value, State},
     services::sync::{
-        PreviewRequest, ProgressCounting, Resolver, Rules,
+        FindingKind, Preview, PreviewRequest, ProgressCounting, Resolver, Rules,
         coverage::{Coverage, Graph, address_unit},
         plan, policy,
     },
@@ -280,9 +280,19 @@ fn whole_equivalence_does_not_align_alternative_counters() {
         },
         selections: policy::selections(),
     };
-    assert!(plan(&request, &items, [&identity]).writes.is_empty());
+    let unlinked = |preview: &Preview| {
+        preview
+            .findings
+            .summaries()
+            .any(|group| group.kind == FindingKind::NoDestinationMatch)
+    };
+    let result = plan(&request, &items, [&identity]);
+    assert!(result.writes.is_empty());
+    assert!(unlinked(&result));
     let mappings = [&identity, &ordered];
-    assert!(plan(&request, &items, mappings).writes.is_empty());
+    let result = plan(&request, &items, mappings);
+    assert!(result.writes.is_empty());
+    assert!(!unlinked(&result));
     request.progress_counting = ProgressCounting::Highest;
     let result = plan(&request, &items, mappings);
     assert_eq!(result.writes[0].fields[0].value, Some(Value::Count(3)));
