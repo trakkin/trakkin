@@ -2,6 +2,7 @@ import type { ProviderResponse, ProviderSourceResponse } from "#/lib/api/generat
 
 export type ProviderChoice = {
   value: string;
+  name: string;
   label: string;
   installation?: { sourceId: string; version: string };
 };
@@ -32,7 +33,8 @@ export function providerChoices(
   const choices = new Map<string, ProviderChoice>();
   for (const provider of installed) {
     const { providerId, version } = provider;
-    choices.set(providerId, { value: providerId, label: `${providerName(provider)} ${version}` });
+    const name = providerName(provider);
+    choices.set(providerId, { value: providerId, name, label: `${name} ${version}` });
   }
   for (const source of sources) {
     if (source.revokedAt) continue;
@@ -42,6 +44,7 @@ export function providerChoices(
       if (version) {
         choices.set(providerId, {
           value: providerId,
+          name: publishedId(providerId),
           label: publishedId(providerId),
           installation: { sourceId: source.id, version },
         });

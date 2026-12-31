@@ -54,7 +54,7 @@ pub struct Selected {
     pub resolver: Resolver,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct Rules {
     pub decrease_completions: bool,
@@ -66,6 +66,22 @@ pub struct Rules {
     pub create_entries: bool,
     pub review_removals: bool,
     pub derive_status: bool,
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        Self {
+            decrease_completions: false,
+            remove_completion: false,
+            regress_status: false,
+            start_repeats: false,
+            clear_values: false,
+            overwrite_ratings: false,
+            create_entries: true,
+            review_removals: false,
+            derive_status: false,
+        }
+    }
 }
 
 impl Selection {

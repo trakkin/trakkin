@@ -133,15 +133,10 @@ test("configures a route first and limits data and resolvers to that route's cap
   const editor = name.locator("xpath=ancestor::form");
   const save = editor.getByRole("button", { name: "Save policy" });
   await expect(save).toBeEnabled();
-  await expect(name).not.toHaveAttribute("aria-invalid", "true");
-  await expect(editor.getByText("Enter a policy name.")).toHaveCount(0);
   await save.click();
-  await expect(name).toBeFocused();
-  await expect(name).toHaveAccessibleDescription("Enter a policy name.");
+  await expect(page.getByRole("region", { name: "Read from" })).toBeFocused();
   expect(saved).toBeUndefined();
-  await name.fill("Sync progress");
-  await expect(name).not.toHaveAttribute("aria-invalid", "true");
-  await expect(editor.getByRole("heading", { level: 2 })).toHaveText(["When to run", "Route", "Data"]);
+  await expect(editor.getByRole("heading", { level: 2 })).toHaveText(["Route", "Data", "When to run"]);
   await expect(editor.getByRole("tablist")).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Data" })).toContainText(
     "Choose a source and a destination to see available data.",
@@ -155,12 +150,13 @@ test("configures a route first and limits data and resolvers to that route's cap
   const conflictingChoice = writeTo.getByRole("checkbox", { name: new RegExp(mainLibrary) });
   await expect(conflictingChoice).toBeDisabled();
   await expect(conflictingChoice).toHaveAccessibleDescription("Selected in Read from");
+  await expect(name).toHaveAttribute("placeholder", new RegExp(`${mainLibrary} \u2192 .*${trackingLibrary}`));
+  await name.fill("Sync progress");
   const create = writeTo.getByRole("checkbox", { name: "Create missing entries" });
   await expect(create).toBeEnabled();
-  await expect(create).not.toBeChecked();
-  await create.click();
   await expect(create).toBeChecked();
   await create.click();
+  await expect(create).not.toBeChecked();
   const runSettings = page.getByRole("region", { name: "When to run" });
   const runOptions = runSettings.getByRole("group", { name: "Run options" });
   const cronCard = runSettings.getByRole("group", { name: "Cron timer" });

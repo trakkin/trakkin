@@ -660,19 +660,27 @@ pub(super) fn plan_with_graph(
                 && item.state.as_ref().is_some_and(|state| {
                     state.tracked
                         && state.fields.iter().any(|value| {
-                            value.value.is_some()
-                                && (request.selections.iter().any(|selected| {
-                                    Some(selected.data) == routes::channel(&value.field)
-                                }) || request
-                                    .memberships
-                                    .iter()
-                                    .any(|route| route.includes(*source, value)))
+                            !matches!(
+                                value.value,
+                                None | Some(Value::Flag(false) | Value::Count(0))
+                            ) && (request.selections.iter().any(|selected| {
+                                Some(selected.data) == routes::channel(&value.field)
+                            }) || request
+                                .memberships
+                                .iter()
+                                .any(|route| route.includes(*source, value)))
                         })
                 })
                 && !matched_sources.contains(&(*source, item.key.clone()))
         });
+        // Without permission to add entries, Trakkin doesn't look up what the destination could match.
+        let kind = if request.rules.create_entries {
+            FindingKind::NoDestinationMatch
+        } else {
+            FindingKind::EntryCreationDisabled
+        };
         for (source, item) in unmatched {
-            findings.item(FindingKind::NoDestinationMatch, *source, item, None);
+            findings.item(kind, *source, item, None);
         }
     }
     graph.checked()?;

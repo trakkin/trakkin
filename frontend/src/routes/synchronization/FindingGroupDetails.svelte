@@ -64,6 +64,12 @@ $effect(() => {
       </Button>
     </div>
   {:else if policy && editPolicy.has(finding.kind)}
+    {#if finding.kind === "entry_creation_disabled"}
+      <p class="text-meta text-text-muted">
+        This policy only updates titles that are already in the destination. To add these, turn on Create missing
+        entries.
+      </p>
+    {/if}
     <Button
       size="sm"
       variant="secondary"

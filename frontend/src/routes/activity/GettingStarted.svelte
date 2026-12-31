@@ -5,18 +5,20 @@ import Cable from "@lucide/svelte/icons/cable";
 import Check from "@lucide/svelte/icons/check";
 import Library from "@lucide/svelte/icons/library";
 import Package from "@lucide/svelte/icons/package";
+import RefreshCw from "@lucide/svelte/icons/refresh-cw";
 import ShieldCheck from "@lucide/svelte/icons/shield-check";
 import { Button, Tabs } from "@trakkin/svelte";
 import { preference } from "@trakkin/svelte/preferences";
 import { onMount, type Snippet } from "svelte";
-import { listConnections, listProviders, listProviderSources } from "#/lib/api/generated/client.ts";
+import { listConnections, listProviders, listProviderSources, policies } from "#/lib/api/generated/client.ts";
 import { currentUser } from "#/lib/state/session.ts";
 
-type Props = { empty: Snippet };
+type Props = { empty?: Snippet };
 
 type Progress =
   | { step: "Source"; configured: boolean }
   | { step: "Account"; started: boolean }
+  | { step: "Sync"; connected: boolean }
   | { step: "Provider" | "Libraries" | "waiting" | "complete" };
 
 let { empty }: Props = $props();
@@ -31,6 +33,7 @@ let hidden = $state(dismissal.read() ?? false);
 let progress = $state<Progress>();
 let selected = $state("");
 const existingSources = $derived(progress?.step === "Source" && progress.configured);
+const secondService = $derived(progress?.step === "Sync" && !progress.connected);
 const unfinishedAccount = $derived(progress?.step === "Account" && progress.started);
 
 const steps = $derived(
@@ -71,6 +74,16 @@ const steps = $derived(
       action: "Manage connections",
       href: resolve("integrations/connections"),
     },
+    {
+      label: "Sync",
+      icon: RefreshCw,
+      title: secondService ? "Connect a service to sync with" : "Create your first sync",
+      description: secondService
+        ? "A sync copies progress, ratings and lists from one service to another."
+        : "Choose where to read from and where to write to. You approve the changes before Trakkin sends them.",
+      action: secondService ? "New connection" : "Create policy",
+      href: resolve(secondService ? "integrations/connections?create=1" : "synchronization?create=1"),
+    },
   ].slice($currentUser?.admin ? 0 : 2),
 );
 const completed = $derived(steps.findIndex(({ label }) => label === progress?.step));
@@ -83,8 +96,12 @@ function hide(value: boolean) {
 async function nextStep(signal: AbortSignal): Promise<Progress> {
   const connections = await listConnections({ signal });
   const ready = connections.filter((connection) => connection.status === "ready");
-  if (ready.some(({ sources }) => sources.some((source) => source.included && source.availability === "available"))) {
-    return { step: "complete" };
+  const usable = ready.filter(({ sources }) =>
+    sources.some((source) => source.included && source.availability === "available"),
+  );
+  if (usable.length) {
+    if ((await policies({ signal })).length) return { step: "complete" };
+    return { step: "Sync", connected: usable.length > 1 };
   }
   if (ready.length) return { step: "Libraries" };
   if (connections.length) return { step: "Account", started: true };
@@ -111,16 +128,18 @@ onMount(() => {
 </script>
 
 {#if progress?.step === "complete"}
-  {@render empty()}
+  {@render empty?.()}
 {:else if progress && hidden}
-  <Button
-    variant="ghost"
-    size="sm"
-    onclick={() => hide(false)}
-  >
-    Resume setup
-  </Button>
-  {@render empty()}
+  {#if empty}
+    <Button
+      variant="ghost"
+      size="sm"
+      onclick={() => hide(false)}
+    >
+      Resume setup
+    </Button>
+    {@render empty()}
+  {/if}
 {:else if progress?.step === "waiting"}
   <section
     aria-label="Get started"

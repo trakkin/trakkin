@@ -77,7 +77,7 @@ test("expanding a day and inspecting observed changes preserves the timeline", a
   await page.goto("/activity");
   const row = page.getByRole("button", { name: `View activity: ${observed.title}` });
   await expect(row).toBeVisible();
-  const dateHeading = page.getByRole("heading", { level: 2 });
+  const dateHeading = page.getByRole("heading", { level: 2, name: /events/ });
   await expect(dateHeading).toBeVisible();
   await expect(dateHeading).toContainText("2 events");
   await dateHeading.getByRole("button").click();

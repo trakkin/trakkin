@@ -73,6 +73,7 @@ $effect(() => {
   </PageToolbar>
 
   <div class="page-gutter min-h-0 flex-1 space-y-5 overflow-y-auto py-4 sm:py-5">
+    {#if overview && groups.length}<GettingStarted />{/if}
     {#each groups as group, index (group.key)}
       {const expanded = $derived(!collapsed.includes(group.key))}
       <section aria-label={`${group.title}, ${group.date}`}>

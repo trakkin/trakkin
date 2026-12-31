@@ -105,7 +105,7 @@ test("onboarding lets you preview any step without changing actual progress", as
     "href",
     "/integrations/connections",
   );
-  await expect(guide.getByText("2 of 4 complete")).toBeVisible();
+  await expect(guide.getByText("2 of 5 complete")).toBeVisible();
   await expect(account).toHaveAttribute("aria-current", "step");
 });
 

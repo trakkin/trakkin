@@ -56,7 +56,11 @@ let entries = $derived(
 const title = (entry?: SourceDirectoryEntry) => (entry ? entry.source.displayName : "Unavailable library");
 const context = (entry?: SourceDirectoryEntry) =>
   entry
-    ? joined(entry.connection.displayName, entry.providerName, entry.source.accountDisplayName)
+    ? joined(
+        entry.connection.displayName,
+        entry.providerName !== entry.connection.displayName && entry.providerName,
+        entry.source.accountDisplayName,
+      )
     : "This library is no longer listed in Connections.";
 </script>
 

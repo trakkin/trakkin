@@ -47,7 +47,8 @@ const release = providerReleaseWorkflow(
   () => installed,
   signal,
 );
-const installation = $derived(providers.find((item) => item.value === providerId)?.installation);
+const choice = $derived(providers.find((item) => item.value === providerId));
+const installation = $derived(choice?.installation);
 $effect(() => {
   const selected = open && !loadingProviders && !providerError && installation;
   const id = providerId;
@@ -103,11 +104,11 @@ $effect(() => {
 });
 async function submit(event: SubmitEvent) {
   event.preventDefault();
-  if (busy || loadingProviders || providerError || !name.trim() || !providerId) return;
+  if (busy || loadingProviders || providerError || !choice) return;
   busy = true;
   error = "";
   const submittedSession = session;
-  const submittedName = name.trim();
+  const submittedName = name.trim() || choice.name;
   const submittedProvider = providerId;
   try {
     if (installation) {
@@ -130,7 +131,10 @@ async function submit(event: SubmitEvent) {
     );
     if (!signal.aborted) {
       const owns =
-        open && session === submittedSession && name.trim() === submittedName && providerId === submittedProvider;
+        open &&
+        session === submittedSession &&
+        (name.trim() || choice?.name) === submittedName &&
+        providerId === submittedProvider;
       const provider = installed.find((item) => item.providerId === submittedProvider);
       oncreated(
         {
@@ -172,6 +176,15 @@ async function submit(event: SubmitEvent) {
       onsubmit={submit}
     >
       <div class="grid gap-3 sm:grid-cols-2">
+        <Field label="Service">
+          <Select
+            ariaLabel="Provider"
+            bind:value={providerId}
+            items={providers.map((provider) => ({ value: provider.value, label: provider.label }))}
+            required
+            disabled={busy || loadingProviders || Boolean(providerError)}
+          />
+        </Field>
         <Field
           label="Name"
           for="connection-name"
@@ -180,17 +193,7 @@ async function submit(event: SubmitEvent) {
             id="connection-name"
             aria-label="Connection name"
             bind:value={name}
-            required
-            placeholder="My account"
-          />
-        </Field>
-        <Field label="Service">
-          <Select
-            ariaLabel="Provider"
-            bind:value={providerId}
-            items={providers.map((provider) => ({ value: provider.value, label: provider.label }))}
-            required
-            disabled={busy || loadingProviders || Boolean(providerError)}
+            placeholder={choice?.name}
           />
         </Field>
       </div>
@@ -263,7 +266,6 @@ async function submit(event: SubmitEvent) {
           loading={busy}
           disabled={loadingProviders ||
             Boolean(providerError) ||
-            !name.trim() ||
             !providerId ||
             Boolean(installation && release.disabled)}
         >

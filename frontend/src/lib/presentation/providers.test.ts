@@ -29,7 +29,12 @@ test("chooses installed providers and the newest stable releases without rewriti
     ],
   );
   assert.deepEqual(choices, [
-    { value: installed.providerId, label: "Media Service 1.0.0" },
-    { value: available, label: "org.example.external-library", installation: { sourceId: "repo", version: "1.10.0" } },
+    { value: installed.providerId, name: "Media Service", label: "Media Service 1.0.0" },
+    {
+      value: available,
+      name: "org.example.external-library",
+      label: "org.example.external-library",
+      installation: { sourceId: "repo", version: "1.10.0" },
+    },
   ]);
 });

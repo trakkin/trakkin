@@ -128,7 +128,17 @@ const warnings = $derived(
     return fields.length ? [{ id, name, fields, descriptions }] : [];
   }),
 );
-const nameMissing = $derived(attempted && !draft.name.trim());
+const routeName = $derived.by(() => {
+  const names = (ids: string[]) =>
+    ids
+      .map((id) => directory.sources.find(({ source }) => source.id === id))
+      .filter((entry) => entry !== undefined)
+      .map(({ connection, source }) => `${connection.displayName} ${source.displayName}`)
+      .join(", ");
+  if (!routeReady) return "";
+  const sources = sourceOrder.filter((id) => draft.request.sources.includes(id));
+  return `${names(sources)} \u2192 ${names(draft.request.destinations)}`.slice(0, 160);
+});
 const sourceMissing = $derived(attempted && !draft.request.sources.length);
 const destinationMissing = $derived(attempted && !draft.request.destinations.length);
 const dataMissing = $derived(attempted && routeReady && !checking && !effective.length && !memberships.length);
@@ -225,7 +235,7 @@ async function save() {
   if (busy) return;
   attempted = true;
   error = "";
-  if (nameMissing || scheduleProblem || sourceMissing || destinationMissing || dataMissing) {
+  if (scheduleProblem || sourceMissing || destinationMissing || dataMissing) {
     await focusInvalid();
     return;
   }
@@ -236,7 +246,7 @@ async function save() {
     const selectedSources = new Set(snapshot.request.sources);
     await onsave({
       ...snapshot,
-      name: snapshot.name.trim(),
+      name: snapshot.name.trim() || routeName,
       request: {
         ...snapshot.request,
         sources: sourceOrder.filter((id) => selectedSources.has(id)),
@@ -271,47 +281,6 @@ async function save() {
   }}
 >
   <div class="page-gutter min-h-0 flex-1 space-y-5 overflow-y-auto py-4 sm:py-5">
-    <div class="flex flex-wrap items-end gap-3">
-      <div class="w-full space-y-1.5 sm:max-w-md">
-        <label
-          for={`${id}-name`}
-          class="block text-label font-medium"
-        >
-          Policy name
-        </label>
-        <TextInput
-          id={`${id}-name`}
-          bind:value={draft.name}
-          maxlength={160}
-          required
-          aria-invalid={nameMissing}
-          aria-describedby={nameMissing ? `${id}-name-required` : undefined}
-        />
-        {#if nameMissing}<p
-            class="text-meta text-danger"
-            id={`${id}-name-required`}
-          >
-            Enter a policy name.
-          </p>{/if}
-      </div>
-    </div>
-    <section
-      aria-labelledby={`${id}-schedule-heading`}
-      class="min-w-0 space-y-2.5"
-    >
-      <SectionHeading
-        id={`${id}-schedule-heading`}
-        icon={CalendarClock}
-      >
-        When to run
-      </SectionHeading>
-      <PolicySchedule
-        bind:schedule={draft.schedule}
-        bind:enabled={draft.enabled}
-        bind:review={draft.review}
-        problem={scheduleProblem}
-      />
-    </section>
     <section
       aria-labelledby={`${id}-route-heading`}
       class="min-w-0 space-y-2.5"
@@ -404,6 +373,37 @@ async function save() {
         <p class="text-label text-text-muted">Choose a source and a destination to see available data.</p>
       {/if}
     </section>
+    <section
+      aria-labelledby={`${id}-schedule-heading`}
+      class="min-w-0 space-y-2.5"
+    >
+      <SectionHeading
+        id={`${id}-schedule-heading`}
+        icon={CalendarClock}
+      >
+        When to run
+      </SectionHeading>
+      <PolicySchedule
+        bind:schedule={draft.schedule}
+        bind:enabled={draft.enabled}
+        bind:review={draft.review}
+        problem={scheduleProblem}
+      />
+    </section>
+    <div class="w-full space-y-1.5 sm:max-w-md">
+      <label
+        for={`${id}-name`}
+        class="block text-label font-medium"
+      >
+        Policy name
+      </label>
+      <TextInput
+        id={`${id}-name`}
+        bind:value={draft.name}
+        maxlength={160}
+        placeholder={routeName}
+      />
+    </div>
     {#if unavailable}
       <Notice tone="warning">
         Trakkin couldn't check what some libraries support. Your selections haven't changed.

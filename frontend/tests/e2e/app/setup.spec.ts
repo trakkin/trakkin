@@ -1,4 +1,4 @@
-import { administrator, apiError, fallback, json, mockApi } from "#tests/support/api.ts";
+import { administrator, apiError, connection, fallback, json, mockApi, runId, source } from "#tests/support/api.ts";
 import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
 
 const code = "console-only-code";
@@ -112,6 +112,22 @@ test("shared access needs confirmation and has no account or sign-out controls",
   await expect(page.getByRole("button", { name: "Account", exact: true })).toHaveCount(0);
   await page.goto("/admin/configuration");
   await expect(page.getByText(/administrator access/)).toBeVisible();
+});
+
+test("the guide leads from connected libraries to a first sync", async ({ page }) => {
+  const connected = { ...connection, sources: [source] };
+  const connections = [connected];
+  await mockApi(page, (route) =>
+    new URL(route.request().url()).pathname === "/api/v1/connections" ? json(route, connections) : fallback(route),
+  );
+  await page.goto("/activity");
+  const guide = page.getByRole("region", { name: "Get started" });
+  await expect(guide.getByRole("heading", { name: "Connect a service to sync with" })).toBeVisible();
+  connections.push({ ...connected, id: runId });
+  await page.reload();
+  await expect(guide.getByRole("heading", { name: "Create your first sync" })).toBeVisible();
+  await guide.getByRole("link", { name: "Create policy" }).click();
+  await expect(page.getByRole("region", { name: "Read from" })).toBeVisible();
 });
 
 test("people without administrator access aren't asked to install providers", async ({ page }) => {
