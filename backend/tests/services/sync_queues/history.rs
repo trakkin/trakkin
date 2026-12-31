@@ -4,7 +4,7 @@ use trakkin::{
     adapters::provider::library::Events,
     models::{
         catalog::{Event, EventKind, Moment, MutationContract, WriteEffect},
-        sync::Operation,
+        sync::{Operation, Protection, RecoveryRequest, RecoveryTarget},
     },
 };
 
@@ -17,6 +17,21 @@ struct FirstWatch {
 }
 
 const FIRST: i64 = 1_700_000_000_000;
+
+fn series() -> Item {
+    Item {
+        key: "series".into(),
+        title: "Series".into(),
+        capability_profile: "series".into(),
+        addresses: vec![ContentAddress::reference("example.movies://series/1")],
+        state: Some(State {
+            tracked: true,
+            fields: Vec::new(),
+            revision: Some("added".into()),
+        }),
+        ..Default::default()
+    }
+}
 
 impl FirstWatch {
     fn item(&self, tracked: bool, watched: bool) -> Item {
@@ -102,20 +117,29 @@ impl Gateway for FirstWatch {
                 atomic: false,
                 deduplicates_operations: false,
             }),
-            capability_profiles: vec![CapabilityProfile {
-                id: "movie".into(),
-                creatable: destination && self.limited == DESTINATION,
-                removable: false,
-                append_history: destination,
-                fields: vec![FieldProfile {
-                    field: Field::Completed,
-                    writable: destination,
-                    clearable: false,
-                    list: None,
-                    note_limit: None,
-                    scale: None,
-                }],
-            }],
+            capability_profiles: vec![
+                CapabilityProfile {
+                    id: "series".into(),
+                    creatable: destination,
+                    removable: destination,
+                    append_history: false,
+                    fields: Vec::new(),
+                },
+                CapabilityProfile {
+                    id: "movie".into(),
+                    creatable: destination && self.limited == DESTINATION,
+                    removable: false,
+                    append_history: destination,
+                    fields: vec![FieldProfile {
+                        field: Field::Completed,
+                        writable: destination,
+                        clearable: false,
+                        list: None,
+                        note_limit: None,
+                        scale: None,
+                    }],
+                },
+            ],
             write_effects: BTreeMap::from([(
                 Selection::History,
                 WriteEffect {
@@ -140,17 +164,18 @@ impl Gateway for FirstWatch {
     async fn get_items(
         &self,
         _: &SourceTarget,
-        _: Vec<String>,
+        keys: Vec<String>,
     ) -> Result<BTreeMap<String, ItemResult>, Error> {
         let watched = self.written.load(Ordering::SeqCst);
         let item = self.item(
             self.limited == SOURCE || watched || self.single_view,
             watched,
         );
-        Ok(BTreeMap::from([(
-            "movie".into(),
-            ItemResult::Found(Box::new(item)),
-        )]))
+        Ok([item, series()]
+            .into_iter()
+            .filter(|item| keys.contains(&item.key))
+            .map(|item| (item.key.clone(), ItemResult::Found(Box::new(item))))
+            .collect())
     }
 
     async fn write_batch(
@@ -272,4 +297,32 @@ async fn sync_first_watch(limited: Uuid, selections: &[Selection], single_view: 
             .writes
             .is_empty()
     );
+
+    let undo = async |include_removals| {
+        let request = RecoveryRequest {
+            target: RecoveryTarget::Run { id: run },
+            protection: Protection::None,
+            include_removals,
+        };
+        let store = &service.store;
+        let undo = store.queue_recovery(OWNER_ID, request).await.unwrap();
+        assert!(service.plan_next().await.unwrap());
+        let mut undo = store.run(OWNER_ID, undo.run.id).await.unwrap();
+        assert_eq!(undo.writes.len(), 1, "{:?}", undo.writes);
+        store.cancel(OWNER_ID, undo.run.id).await.unwrap();
+        undo.writes.remove(0).document
+    };
+    let unwatched = undo(false).await;
+    assert_eq!(unwatched.operation, Operation::Update);
+    assert_eq!(unwatched.fields[0].value, Some(ItemValue::Flag(false)));
+
+    if single_view {
+        // The next scan finds the series that the first play added.
+        let catalog = &service.catalog.store;
+        let target = catalog.target(DESTINATION).await.unwrap();
+        catalog.record(&target, &series()).await.unwrap();
+        let removed = undo(true).await;
+        assert_eq!(removed.operation, Operation::Remove);
+        assert_eq!(removed.item_key, "series");
+    }
 }

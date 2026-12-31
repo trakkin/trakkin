@@ -6,8 +6,8 @@ use uuid::Uuid;
 use super::Comparison;
 use crate::{
     models::{
-        catalog::{ContentAddress, Field, FieldValue, Item, ItemValue, Profile},
-        sync::{Operation, ProposedWrite, RecoveryTarget, WriteEffects, WriteOrigin, routes},
+        catalog::{ContentAddress, Field, FieldValue, Item, ItemValue, Profile, State},
+        sync::{Operation, ProposedWrite, WriteEffects, WriteOrigin, routes, same_values},
     },
     services::sync::{FindingKind, engine::validate_fields, planner},
     storage::{catalog::Version, sync::UndoWrite},
@@ -54,8 +54,9 @@ impl Comparison<'_> {
                 v.retired
                     || !same_identity(&result.document, &v.document)
                     || tracked(&result.document) != tracked(&v.document)
+                    || (write.document.operation == Operation::Create
+                        && !same_fields(&result.document, &v.document))
             })
-            || (write.document.operation != Operation::Update && remaining.len() != 1)
         {
             self.findings.item(
                 FindingKind::Conflict,
@@ -67,9 +68,22 @@ impl Comparison<'_> {
             );
             return;
         }
+        // A play that completed an item is undone by restoring the item, not by editing its history.
+        let watched = FieldValue {
+            field: Field::Completed,
+            value: Some(ItemValue::Flag(true)),
+            changed_at: None,
+        };
+        let requested = if write.document.events.is_empty() {
+            write.document.fields.as_slice()
+        } else {
+            std::slice::from_ref(&watched)
+        };
         let mut selected = BTreeSet::new();
-        if write.document.operation == Operation::Update {
-            for value in &write.document.fields {
+        if write.document.operation == Operation::Create {
+            selected.extend(requested.iter().map(|value| value.field.clone()));
+        } else if write.document.operation != Operation::Remove {
+            for value in requested {
                 let state = |v: &Version| {
                     v.document
                         .state
@@ -108,6 +122,38 @@ impl Comparison<'_> {
         );
     }
 
+    /// Proposes removing a title that first appeared after `start` and hasn't changed since.
+    pub(super) fn remove_added(
+        &mut self,
+        profile: &Profile,
+        source: Uuid,
+        start: i64,
+        versions: &[Version],
+    ) -> bool {
+        let is_tracked = |v: &&Version| tracked(&v.document) == Some(true);
+        if versions
+            .iter()
+            .any(|v| v.valid_from <= start && is_tracked(&v))
+        {
+            return false;
+        }
+        let (Some(added), Some(live)) = (versions.iter().find(is_tracked), versions.last()) else {
+            return false;
+        };
+        if !same_fields(&added.document, &live.document)
+            || !profile
+                .capabilities_for(&live.document)
+                .is_some_and(|capabilities| capabilities.removable)
+        {
+            return false;
+        }
+        let mut absent = live.document.clone();
+        absent.state = Some(State::default());
+        let proposed = self.writes.len();
+        self.compare(source, profile, &absent, live, None);
+        self.writes.len() > proposed
+    }
+
     pub(super) fn compare(
         &mut self,
         source: Uuid,
@@ -143,6 +189,16 @@ impl Comparison<'_> {
                 self.unchanged += 1;
                 return;
             }
+            (false, true) if !capabilities.removable => {
+                // An episode leaves the library with its show, but its own values can be restored.
+                if previous.fields.is_empty() {
+                    return skip(
+                        UnsupportedDirection,
+                        "The provider can't remove this entry.",
+                    );
+                }
+                Operation::Update
+            }
             (false, true) if !self.request.include_removals => {
                 return skip(
                     Safeguard,
@@ -150,8 +206,7 @@ impl Comparison<'_> {
                 );
             }
             (false, true)
-                if !capabilities.removable
-                    || !profile.mutation.as_ref().is_some_and(|m| m.checks_revision)
+                if !profile.mutation.as_ref().is_some_and(|m| m.checks_revision)
                     || now.revision.is_none() =>
             {
                 return skip(
@@ -232,18 +287,6 @@ impl Comparison<'_> {
         }
         let effects =
             WriteEffects::for_fields(Some(profile), &fields, operation == Operation::Create);
-        if matches!(self.request.target, RecoveryTarget::Run { .. })
-            && operation == Operation::Update
-            && effects
-                .channels
-                .iter()
-                .any(|c| !fields.iter().any(|f| routes::channel(&f.field) == Some(*c)))
-        {
-            return skip(
-                Safeguard,
-                "This undo could change another field or append history. Review an item version instead.",
-            );
-        }
         let before = if operation == Operation::Remove {
             now.fields.clone()
         } else {
@@ -287,6 +330,14 @@ fn tracked(item: &Item) -> Option<bool> {
     item.state.as_ref().map(|s| s.tracked)
 }
 
+fn same_fields(a: &Item, b: &Item) -> bool {
+    match (&a.state, &b.state) {
+        (Some(a), Some(b)) => same_values(&a.fields, &b.fields),
+        (a, b) => a.is_none() && b.is_none(),
+    }
+}
+
+/// A provider can add identifiers over time. Replacing or dropping one could mean another item.
 fn same_identity(saved: &Item, current: &Item) -> bool {
     fn references(item: &Item) -> BTreeSet<&ContentAddress> {
         item.addresses
@@ -311,7 +362,7 @@ fn same_identity(saved: &Item, current: &Item) -> bool {
             .any(|a| matches!(a, ContentAddress::Counter(_)))
             && saved.same_content(current);
     }
-    original == references(current)
+    original.is_subset(&references(current))
 }
 
 fn convert(saved: &Item, live: &Item, value: &FieldValue) -> Option<FieldValue> {

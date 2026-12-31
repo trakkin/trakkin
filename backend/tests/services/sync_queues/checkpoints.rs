@@ -181,6 +181,11 @@ async fn undo_uses_confirmed_mutations_and_preserves_later_edits_and_ambiguous_r
     for n in [7, 5] {
         store.record(&target, &item(key, n)).await.unwrap();
     }
+    let mut identified = item(&changed[1].document.item_key, 5);
+    identified
+        .addresses
+        .push(ContentAddress::reference("example.other://learned/later"));
+    store.record(&target, &identified).await.unwrap();
     let plan = preview(
         &h,
         RecoveryTarget::Run { id: run },

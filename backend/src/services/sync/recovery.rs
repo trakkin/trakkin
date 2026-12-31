@@ -31,6 +31,8 @@ struct Comparison<'a> {
     unchanged: usize,
     destinations: BTreeSet<Uuid>,
     locks: BTreeMap<(Uuid, String), Vec<Lock>>,
+    /// Titles an undone run touched, and whether removing the title undoes its episodes as well.
+    titles: BTreeMap<(Uuid, String), bool>,
 }
 
 impl SyncService {
@@ -47,6 +49,7 @@ impl SyncService {
             unchanged: 0,
             destinations: BTreeSet::new(),
             locks: BTreeMap::new(),
+            titles: BTreeMap::new(),
         };
         match &request.target {
             RecoveryTarget::Run { id } => self.undo_run(user, *id, &mut plan).await?,
@@ -100,13 +103,12 @@ impl SyncService {
             after = last.id;
             let mut groups = BTreeMap::<Uuid, Vec<_>>::new();
             for write in batch {
-                if write.outcome.as_deref() != Some("changed") || !write.document.events.is_empty()
-                {
+                if write.outcome.as_deref() != Some("changed") {
                     plan.findings.note(
                         FindingKind::Safeguard,
                         Some(write.document.destination),
                         format!(
-                            "{} \u{00b7} No confirmed reversible change. Matching values, readback alone and history events cannot be undone.",
+                            "{} \u{00b7} Trakkin can't confirm that it made this change, so there is nothing to undo.",
                             write.document.title
                         ),
                     );
@@ -118,7 +120,7 @@ impl SyncService {
                     .push(write);
             }
             for (source, writes) in groups {
-                self.undo_batch(user, source, &writes, plan).await?;
+                self.undo_batch(user, run, source, &writes, plan).await?;
             }
         }
     }
@@ -126,6 +128,7 @@ impl SyncService {
     async fn undo_batch(
         &self,
         user: Uuid,
+        run: Uuid,
         source: Uuid,
         writes: &[UndoWrite],
         plan: &mut Comparison<'_>,
@@ -164,8 +167,36 @@ impl SyncService {
             .store
             .versions_since(user, source, &starts)
             .await?;
+        let mut titles = BTreeMap::<&str, i64>::new();
+        if plan.request.include_removals {
+            for write in writes
+                .iter()
+                .filter(|write| write.document.operation == Operation::Create)
+            {
+                let key = write.document.item_key.as_str();
+                if let Some(title) = history
+                    .get(key)
+                    .and_then(|versions| versions.last()?.document.parent.as_deref())
+                {
+                    titles
+                        .entry(title)
+                        .and_modify(|first| *first = (*first).min(starts[key]))
+                        .or_insert(starts[key]);
+                }
+            }
+            titles.retain(|title, _| !plan.titles.contains_key(&(source, (*title).to_owned())));
+            self.undo_titles(user, run, &target, &profile, &titles, plan)
+                .await?;
+        }
         for write in writes {
             let key = &write.document.item_key;
+            if history
+                .get(key)
+                .and_then(|versions| versions.last()?.document.parent.clone())
+                .is_some_and(|title| plan.titles.get(&(source, title)) == Some(&true))
+            {
+                continue;
+            }
             if !refreshed.contains(key) {
                 plan.findings.note(
                     FindingKind::LookupFailed,
@@ -178,6 +209,35 @@ impl SyncService {
                 continue;
             }
             plan.undo_item(&profile, write, history.get(key).map_or(&[], Vec::as_slice));
+        }
+        Ok(())
+    }
+
+    /// Adding an episode can add its show, which a provider may only remove as a whole.
+    async fn undo_titles(
+        &self,
+        user: Uuid,
+        run: Uuid,
+        target: &SourceTarget,
+        profile: &Profile,
+        starts: &BTreeMap<&str, i64>,
+        plan: &mut Comparison<'_>,
+    ) -> Result<()> {
+        if starts.is_empty() {
+            return Ok(());
+        }
+        let store = &self.catalog.store;
+        let keys = starts.keys().map(|key| (*key).to_owned()).collect();
+        let refreshed = self.refresh_items(target, profile, keys).await?;
+        let history = store.versions_from(user, target.id, starts).await?;
+        let titles = starts.keys().copied().collect::<Vec<_>>();
+        let used = store.watched_outside(target.id, run, &titles).await?;
+        for (&title, &start) in starts {
+            let versions = history.get(title).map_or(&[][..], Vec::as_slice);
+            let removes = refreshed.contains(title)
+                && !used.contains(title)
+                && plan.remove_added(profile, target.id, start, versions);
+            plan.titles.insert((target.id, title.to_owned()), removes);
         }
         Ok(())
     }

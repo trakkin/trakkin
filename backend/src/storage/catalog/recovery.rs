@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 use sqlx::FromRow;
@@ -299,6 +299,61 @@ ORDER BY v.item_key, v.valid_from
                 .push(row);
         }
         Ok(versions)
+    }
+
+    /// Like `versions_since`, but starts with the version that was current at each revision.
+    pub(crate) async fn versions_from(
+        &self,
+        user: Uuid,
+        source: Uuid,
+        starts: &BTreeMap<&str, i64>,
+    ) -> Result<BTreeMap<String, Vec<Version>>, Error> {
+        let mut current = BTreeMap::new();
+        for (key, start) in starts {
+            let revision: Option<i64> = sqlx::query_scalar(
+                "SELECT max(valid_from) FROM catalog_versions
+WHERE user_id = $1 AND source_id = $2 AND item_key = $3 AND valid_from <= $4",
+            )
+            .bind(user)
+            .bind(source)
+            .bind(key)
+            .bind(start)
+            .fetch_one(&self.0)
+            .await?;
+            current.insert(*key, revision.unwrap_or(*start));
+        }
+        self.versions_since(user, source, &current).await
+    }
+
+    /// Finds titles with finished episodes that the given run didn't write.
+    pub(crate) async fn watched_outside(
+        &self,
+        source: Uuid,
+        run: Uuid,
+        titles: &[&str],
+    ) -> Result<BTreeSet<String>, Error> {
+        Ok(sqlx::query_scalar::<_, String>(
+            r#"
+SELECT DISTINCT i.parent_key
+FROM catalog_items i
+WHERE
+    i.source_id = $1 AND i.parent_key = any($3)
+    AND i.completed AND i.removed_at IS NULL
+    AND NOT EXISTS (
+        SELECT 1 FROM sync_writes w
+        WHERE
+            w.run_id = $2 AND w.source_id = i.source_id
+            AND w.item_key = i.item_key
+    )
+"#,
+        )
+        .bind(source)
+        .bind(run)
+        .bind(titles)
+        .fetch_all(&self.0)
+        .await?
+        .into_iter()
+        .collect())
     }
 
     pub async fn prune_history(&self, days: i32) -> Result<(), Error> {
