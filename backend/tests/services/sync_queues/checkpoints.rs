@@ -258,6 +258,30 @@ async fn undo_uses_confirmed_mutations_and_preserves_later_edits_and_ambiguous_r
 }
 
 #[tokio::test]
+async fn runs_can_be_undone_one_after_another() {
+    let h = Harness::scanned().await;
+    let policy = h.save(policy(true)).await;
+    let first = h.plan(&policy, false).await;
+    while h.service.execute_next().await.unwrap() {}
+    let store = &h.service.catalog.store;
+    let source = store.target(SOURCE).await.unwrap();
+    let result = h.service.store.run(OWNER_ID, first).await.unwrap();
+    let mut writes = result.writes.iter();
+    let changed = writes.find(|w| w.outcome.as_deref() == Some("changed"));
+    let key = &changed.unwrap().document.item_key;
+    store.record(&source, &item(key, 8)).await.unwrap();
+    let second = h.plan(&policy, false).await;
+    while h.service.execute_next().await.unwrap() {}
+    assert_eq!(h.gateway.progress.lock().unwrap()[key], 8);
+    for (run, restored) in [(second, 5), (first, 0)] {
+        let undo = preview(&h, RecoveryTarget::Run { id: run }, Protection::None).await;
+        apply(&h, &undo).await;
+        assert_eq!(h.gateway.progress.lock().unwrap()[key], restored);
+    }
+    h.database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn approving_one_library_does_not_supersede_work_for_an_unselected_library() {
     let h = Harness::start().await;
     *h.gateway.removals.lock().unwrap() = true;

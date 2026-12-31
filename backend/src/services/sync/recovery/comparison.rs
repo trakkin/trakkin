@@ -46,11 +46,17 @@ impl Comparison<'_> {
             return;
         };
         let live = remaining.last().expect("the confirmed version is present");
+        // Later changes by Trakkin itself don't matter once they have been undone as well.
+        let later = if remaining.iter().all(|v| v.write_id.is_some()) {
+            std::slice::from_ref(live)
+        } else {
+            remaining
+        };
         if live.valid_until.is_some()
             || versions
                 .windows(2)
                 .any(|pair| pair[0].valid_until != Some(pair[1].valid_from))
-            || remaining.iter().any(|v| {
+            || later.iter().any(|v| {
                 v.retired
                     || !same_identity(&result.document, &v.document)
                     || tracked(&result.document) != tracked(&v.document)
@@ -94,7 +100,7 @@ impl Comparison<'_> {
                 let post = state(result);
                 if post.as_ref().is_some_and(|v| v.value == value.value)
                     && state(prior).is_some_and(|v| v.value != value.value)
-                    && remaining.iter().all(|v| state(v) == post)
+                    && later.iter().all(|v| state(v) == post)
                 {
                     selected.insert(value.field.clone());
                 } else {
