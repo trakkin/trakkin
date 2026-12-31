@@ -110,6 +110,7 @@ test("entry removal requires an explicit confirmation and a current review", asy
     artwork: { portrait: null, square: null, landscape: null },
     position: [],
     sourcePosition: [],
+    undated: false,
     status: "review",
     attempts: 0,
     document: {

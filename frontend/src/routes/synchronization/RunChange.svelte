@@ -48,11 +48,6 @@ let confirming = $state(false);
 const detailsId = $props.id();
 const removing = $derived(document.operation === "remove");
 const changes = $derived(writeChanges(document));
-const undated = $derived(
-  !document.events?.length &&
-    document.effects.includes("history") &&
-    document.fields.some(({ field, value }) => field.kind === "completed" && value?.kind === "flag" && value.value),
-);
 const memberships = $derived(document.fields.filter(({ field }) => field.kind === "membership"));
 const membership = $derived(memberships.length === 1 ? memberships[0] : undefined);
 const listChange = $derived(
@@ -164,7 +159,12 @@ const warnings = $derived.by(() => {
           Completed {event.time.kind === "instant" ? formatInstant(event.time.value) : event.time.value}
         </p>
       {/each}
-      {#if undated}<p class="text-meta text-text-muted">The source doesn't say when.</p>{/if}
+      {#if write.undated}
+        <p class="text-meta text-text-muted">
+          The source doesn't say when.
+          {#if document.effects.includes("dates")}The destination may enter today's date.{/if}
+        </p>
+      {/if}
       {#if document.derivedStatus}<p class="text-meta text-text-muted">Status follows the new progress.</p>{/if}
       {#if warnings.length}
         <div

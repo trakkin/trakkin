@@ -410,6 +410,23 @@ impl ProposedWrite {
         self.effects.channels.contains(&channel)
     }
 
+    /// Whether this finishes something without saying when.
+    pub(crate) fn undated(&self) -> bool {
+        let sets = |field, value| {
+            let mut fields = self.fields.iter();
+            fields.any(|change| change.field == field && change.value.as_ref() == Some(&value))
+        };
+        let finished = || {
+            let mut fields = self.fields.iter().chain(&self.before);
+            fields.any(|value| value.field == Field::Finished && value.value.is_some())
+        };
+        self.events.is_empty()
+            && (self.affects(Selection::History) && sets(Field::Completed, ItemValue::Flag(true))
+                || self.affects(Selection::Dates)
+                    && sets(Field::Status, ItemValue::Status(Status::Completed))
+                    && !finished())
+    }
+
     pub(crate) fn removes_membership(&self) -> bool {
         self.fields.iter().any(|field| {
             matches!(field.field, Field::Membership { .. })

@@ -61,6 +61,7 @@ test("previews proposed progress and approves the run explicitly", async ({ page
           { axis: "episode", value: "5" },
         ],
         sourcePosition: [{ axis: "episode", value: "17" }],
+        undated: false,
         document: {
           destination,
           itemKey: "42",
@@ -197,6 +198,7 @@ test("a series loads on expansion and keeps the reviewed episode visible across 
     attempts: 0,
     position: [],
     sourcePosition: [],
+    undated: false,
     document: {
       destination,
       itemKey: "42",

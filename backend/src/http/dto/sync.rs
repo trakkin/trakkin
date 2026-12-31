@@ -340,6 +340,8 @@ pub(crate) struct WriteDetail {
     pub position: Vec<Coordinate>,
     #[doc = "The source's own numbering, if it differs from the destination's."]
     pub source_position: Vec<Coordinate>,
+    #[doc = "Whether this finishes something without saying when."]
+    pub undated: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[doc = "What Trakkin has confirmed for each effect of the write."]
     pub effect_receipts: Vec<EffectReceipt>,
@@ -739,6 +741,7 @@ impl WriteDetail {
         Self {
             position,
             source_position,
+            undated: source.document.undated(),
             id: source.id,
             artwork: Artwork::from_item(
                 &source.artwork,

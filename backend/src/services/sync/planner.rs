@@ -417,16 +417,85 @@ impl Authority<'_> {
         None
     }
 
+    /// Dates to send along with a status, for services that would otherwise enter today.
+    fn watch_dates(
+        &self,
+        accepted: &[Decision],
+        watched: BTreeSet<Contributor>,
+        open: &[Field],
+    ) -> Vec<Decision> {
+        let status = accepted.iter().find_map(|decision| {
+            (decision.value.field == Field::Status).then_some(decision.value.value.as_ref()?)
+        });
+        let finished = match status {
+            Some(Value::Status(Status::Active)) => false,
+            Some(Value::Status(Status::Completed)) => true,
+            _ => return Vec::new(),
+        };
+        let Some(profile) = self.profile.filter(|profile| {
+            profile
+                .write_effects
+                .get(&Selection::Status)
+                .is_some_and(|effect| effect.affects.contains(&Selection::Dates))
+        }) else {
+            return Vec::new();
+        };
+        let times = watched
+            .iter()
+            .map(|contributor| {
+                contributor
+                    .observation
+                    .as_ref()
+                    .filter(|observation| observation.field == Field::Completed)
+                    .and(contributor.changed_at)
+            })
+            .collect::<Option<BTreeSet<_>>>()
+            .unwrap_or_default();
+        [
+            (Field::Started, times.first()),
+            (Field::Finished, times.last().filter(|_| finished)),
+        ]
+        .into_iter()
+        .filter(|(field, _)| {
+            open.contains(field)
+                && profile
+                    .capabilities_for(self.item)
+                    .and_then(|capabilities| capabilities.field(field))
+                    .is_some_and(|field| field.writable)
+                && !self
+                    .item
+                    .state
+                    .as_ref()
+                    .is_some_and(|state| matches!(state.value(field), Some(Some(_))))
+        })
+        .filter_map(|(field, time)| {
+            let day = chrono::DateTime::from_timestamp_millis(*time?)?
+                .with_timezone(&chrono::Local)
+                .date_naive();
+            Some(Decision {
+                value: FieldValue {
+                    field,
+                    value: Some(Value::Date(day.to_string())),
+                    changed_at: None,
+                },
+                contributors: watched.clone(),
+                fallback: false,
+            })
+        })
+        .collect()
+    }
+
     fn authorize(
         &self,
         (pass, decisions): (Pass, BTreeMap<Field, Resolution>),
         completed: Option<BTreeSet<Contributor>>,
         findings: &mut Findings,
     ) -> Option<ProposedWrite> {
-        let direct_status = !matches!(
-            decisions.get(&Field::Status),
-            None | Some(Resolution::Missing)
-        );
+        let stated =
+            |field: &Field| !matches!(decisions.get(field), None | Some(Resolution::Missing));
+        let direct_status = stated(&Field::Status);
+        let mut open_dates = vec![Field::Started, Field::Finished];
+        open_dates.retain(|field| !stated(field));
         let required = pass.required(self.item, &decisions);
         let mut accepted = Vec::new();
         for (field, resolution) in decisions {
@@ -490,12 +559,9 @@ impl Authority<'_> {
                 ))
             )
         {
-            let (status, contributors) = match completed {
-                Some(mut proof) => {
-                    proof.extend(advance);
-                    (Status::Completed, proof)
-                }
-                None => (Status::Active, advance),
+            let (status, contributors) = match &completed {
+                Some(proof) => (Status::Completed, proof | &advance),
+                None => (Status::Active, advance.clone()),
             };
             let inferred = Decision {
                 value: FieldValue {
@@ -507,6 +573,16 @@ impl Authority<'_> {
                 fallback: false,
             };
             accepted.extend(self.assess(inferred, pass, findings));
+        }
+        if pass == Pass::Ordinary {
+            let watched = if advance.is_empty() {
+                completed.unwrap_or_default()
+            } else {
+                advance
+            };
+            for date in self.watch_dates(&accepted, watched, &open_dates) {
+                accepted.extend(self.assess(date, pass, findings));
+            }
         }
         if !dates_valid(self.item, accepted.iter().map(|decision| &decision.value)) {
             accepted.retain(|d| !matches!(d.value.field, Field::Started | Field::Finished));

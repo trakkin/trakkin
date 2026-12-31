@@ -2,7 +2,8 @@ use super::fixtures::{A, ANIME, B, TRACKER, decision_request, list_entry};
 use crate::{
     models::{
         catalog::{
-            ContentAddress, Extent, Field, FieldValue, Item, ItemValue as Value, State, Status,
+            CapabilityProfile, ContentAddress, Extent, Field, FieldProfile, FieldValue, Item,
+            ItemValue as Value, Profile, State, Status, WriteEffect,
         },
         sync::{Lock, LockMode, Operation, WriteEffects},
     },
@@ -415,4 +416,126 @@ fn explicit_unwatched_units_win_by_precedence_or_comparable_time_but_not_union()
             resolver == Resolver::Latest && changed_at.is_none()
         );
     }
+}
+
+#[test]
+fn a_status_brings_the_known_watch_dates_for_services_that_would_enter_today() {
+    const NOON: i64 = 1_646_136_000_000; // 2022-03-01
+    const DAY: i64 = 86_400_000;
+    let episode = |position: i64, dated: bool| Item {
+        key: position.to_string(),
+        addresses: vec![ContentAddress::Selection {
+            selection: format!("{ANIME} :: episode(episode={position})"),
+        }],
+        state: Some(State {
+            tracked: true,
+            fields: vec![FieldValue {
+                field: Field::Completed,
+                value: Some(Value::Flag(true)),
+                changed_at: dated.then_some(NOON + (position - 1) * DAY),
+            }],
+            ..Default::default()
+        }),
+        ..Item::default()
+    };
+    let entry = |started: Option<&str>| {
+        let mut entry = list_entry(0, Status::Planning);
+        entry.extents = vec![Extent {
+            axis: "episode".into(),
+            count: 3,
+            complete: true,
+        }];
+        entry.state.as_mut().unwrap().fields.extend(
+            [(Field::Started, started), (Field::Finished, None)].map(|(field, day)| FieldValue {
+                field,
+                value: day.map(|day| Value::Date(day.into())),
+                changed_at: None,
+            }),
+        );
+        entry
+    };
+    let field = |field| FieldProfile {
+        field,
+        writable: true,
+        clearable: false,
+        list: None,
+        note_limit: None,
+        scale: None,
+    };
+    let profile = |affects: &[Selection]| Profile {
+        capability_profiles: vec![CapabilityProfile {
+            fields: vec![
+                field(Field::Progress {
+                    axis: "episode".into(),
+                }),
+                field(Field::Status),
+                field(Field::Started),
+                field(Field::Finished),
+            ],
+            id: String::new(),
+            creatable: true,
+            removable: false,
+            append_history: false,
+        }],
+        maximum_writes: 1,
+        write_effects: [(
+            Selection::Status,
+            WriteEffect {
+                affects: affects.iter().copied().collect(),
+                description: String::new(),
+            },
+        )]
+        .into(),
+        ..Profile::default()
+    };
+    let dates = |watched: &[(i64, bool)], entry: Item, affects: &[Selection]| {
+        let mut items = watched
+            .iter()
+            .map(|&(position, dated)| (A, episode(position, dated)))
+            .collect::<Vec<_>>();
+        items.push((TRACKER, entry));
+        let graph = planner::build_graph(&items, []);
+        let profiles = [(TRACKER, profile(affects))].into();
+        let preview = planner::plan_with_graph(
+            &decision_request(),
+            &items,
+            &graph,
+            Some(&profiles),
+            &Default::default(),
+        )
+        .unwrap();
+        let write = &preview.writes[0];
+        let undated = write.undated().then(|| ("undated", String::new()));
+        let dates = write
+            .fields
+            .iter()
+            .filter_map(|value| match (&value.field, &value.value) {
+                (Field::Started, Some(Value::Date(day))) => Some(("started", day.clone())),
+                (Field::Finished, Some(Value::Date(day))) => Some(("finished", day.clone())),
+                _ => None,
+            });
+        dates.chain(undated).collect::<Vec<_>>()
+    };
+    let started = || ("started", "2022-03-01".to_owned());
+    let finished = || ("finished", "2022-03-03".to_owned());
+    let whole = [(1, true), (2, true), (3, true)];
+    let sets_dates = [Selection::Dates];
+    assert_eq!(
+        dates(&whole, entry(None), &sets_dates),
+        [started(), finished()]
+    );
+    assert_eq!(dates(&whole[..2], entry(None), &sets_dates), [started()]);
+    assert_eq!(
+        dates(&whole, entry(Some("2022-02-01")), &sets_dates),
+        [finished()]
+    );
+    assert_eq!(
+        dates(
+            &[(1, true), (2, false), (3, true)],
+            entry(None),
+            &sets_dates
+        ),
+        [("undated", String::new())]
+    );
+    assert!(dates(&whole, entry(None), &[]).is_empty());
 }

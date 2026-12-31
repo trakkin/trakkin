@@ -1696,6 +1696,7 @@ export interface WriteDetail {
   resolution?: string | null;
   sourcePosition: Coordinate[];
   status: WriteStatus;
+  undated: boolean;
 }
 
 export interface RunDetail {

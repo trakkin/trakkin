@@ -576,14 +576,7 @@ pub(super) fn review_impact(write: &ProposedWrite) -> Vec<&'static str> {
         ("remove", write.removes_membership()),
         ("note", write.affects(Selection::Notes)),
         ("history", !write.events.is_empty()),
-        (
-            "undated",
-            write.events.is_empty()
-                && write.affects(Selection::History)
-                && write.fields.iter().any(|field| {
-                    field.field == Field::Completed && field.value == Some(ItemValue::Flag(true))
-                }),
-        ),
+        ("undated", write.undated()),
         (
             "clear",
             write.fields.iter().any(|field| field.value.is_none()),
