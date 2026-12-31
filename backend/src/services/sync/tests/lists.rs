@@ -139,7 +139,8 @@ fn list_only_creation_looks_up_confirmed_members_for_each_destination() {
 
 #[test]
 fn membership_routes_guard_the_actual_list_and_detect_cycles() {
-    let first = membership_request(false);
+    let mut first = membership_request(false);
+    first.rules.create_entries = false;
     let mut second = first.clone();
     let compatible = |second: &PreviewRequest| {
         validate_routes([(&first, true), (second, true)], Some, |_, _| &[]).is_ok()

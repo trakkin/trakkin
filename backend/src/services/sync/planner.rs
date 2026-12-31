@@ -460,7 +460,14 @@ impl Authority<'_> {
             .as_ref()
             .and_then(|state| state.value(&Field::Status))
             .and_then(Option::as_ref);
+        let has_status = self.profile.is_none_or(|profile| {
+            profile
+                .capabilities_for(self.item)
+                .and_then(|capabilities| capabilities.field(&Field::Status))
+                .is_some_and(|field| field.writable)
+        });
         if self.request.rules.derive_status
+            && has_status
             && !direct_status
             && !advance.is_empty()
             && !matches!(

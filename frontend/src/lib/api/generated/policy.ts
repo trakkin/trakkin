@@ -86,7 +86,7 @@ export const policy = {
     clearValues: false,
     createEntries: true,
     decreaseCompletions: false,
-    deriveStatus: false,
+    deriveStatus: true,
     overwriteRatings: false,
     regressStatus: false,
     removeCompletion: false,

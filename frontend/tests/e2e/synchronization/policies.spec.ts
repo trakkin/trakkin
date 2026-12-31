@@ -212,8 +212,6 @@ test("configures a route first and limits data and resolvers to that route's cap
   await progressToggle.click();
   await expect(highest).toBeChecked();
   const deriveStatus = progress.getByRole("checkbox", { name: "Fill in status from progress" });
-  await expect(deriveStatus).not.toBeChecked();
-  await deriveStatus.click();
   await expect(deriveStatus).toBeChecked();
   const effects = page
     .getByRole("alert")

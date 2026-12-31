@@ -79,7 +79,7 @@ impl Default for Rules {
             overwrite_ratings: false,
             create_entries: true,
             review_removals: false,
-            derive_status: false,
+            derive_status: true,
         }
     }
 }
