@@ -500,10 +500,11 @@ LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
     SELECT (get_byte(digest, 0) * 16 + (get_byte(digest, 1) >> 4))::SMALLINT
 $$;
 
--- Keep GIN keys small. Every lookup also checks the full reference.
+-- Index hashes, because references are long.
+-- Every lookup also checks the full reference.
 CREATE FUNCTION mapping_root_keys(roots TEXT[]) RETURNS INTEGER[]
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
-    SELECT ARRAY(SELECT hashtext(root) & 131071 FROM unnest(roots) AS refs(root))
+    SELECT ARRAY(SELECT hashtext(root) FROM unnest(roots) AS refs(root))
 $$;
 
 CREATE FUNCTION mapping_has_root(roots TEXT[], target TEXT) RETURNS BOOLEAN

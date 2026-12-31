@@ -289,9 +289,16 @@ fn matching(
     shards: &[i32],
     after: Option<[u8; 32]>,
 ) -> QueryBuilder<Postgres> {
-    let mut sql = QueryBuilder::new(
-        "WITH matched AS (SELECT DISTINCT ON (c.bucket, c.digest)
-         c.bucket, c.digest, c.source_id, c.rejected, c.roots, c.shard_id, c.start_byte, c.bytes
+    // A catalog matches few mappings, so looking them all up is faster than walking every mapping
+    // in order until a page is full.
+    let mut sql = QueryBuilder::new(if query.catalog_only {
+        "WITH found AS MATERIALIZED ("
+    } else {
+        "WITH found AS NOT MATERIALIZED ("
+    });
+    sql.push(
+        "SELECT c.bucket, c.digest, c.source_id, c.rejected, c.roots, c.shard_id, c.start_byte,
+             c.bytes, c.blocked, c.priority
          FROM mapping_candidates c",
     );
     if query.catalog_only {
@@ -366,6 +373,10 @@ fn matching(
              )",
         );
     }
-    sql.push(" ORDER BY c.bucket, c.digest, c.blocked DESC, c.priority");
+    sql.push(
+        "), matched AS (
+             SELECT DISTINCT ON (bucket, digest) * FROM found
+             ORDER BY bucket, digest, blocked DESC, priority",
+    );
     sql
 }
