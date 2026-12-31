@@ -208,6 +208,20 @@ impl Observation {
         }
     }
 
+    /// Reports whether an item was finished, dated by its last play if that was the only one.
+    /// After a rewatch, the last play no longer says when the item was first finished.
+    pub fn completed(
+        completed: bool,
+        plays: Option<u32>,
+        last_played: Option<crate::Timestamp>,
+    ) -> Self {
+        Self {
+            changed_at: last_played
+                .filter(|time| completed && plays.is_none_or(|n| n <= 1) && time.seconds > 0),
+            ..Self::new(field::Kind::Completed(()), value::Kind::Flag(completed))
+        }
+    }
+
     pub fn confirms(&self, command: &FieldValue) -> bool {
         self.field == command.field
             && self.value == command.value

@@ -176,3 +176,19 @@ async fn partial_batch_keeps_only_unique_confirmations() {
         ));
     }
 }
+
+#[test]
+fn only_a_single_dated_play_dates_a_completion() {
+    let at = |seconds| Some(Timestamp { seconds, nanos: 0 });
+    for (completed, plays, last_played, expected) in [
+        (true, Some(1), at(10), at(10)),
+        (true, None, at(10), at(10)),
+        (true, Some(2), at(10), None),
+        (false, Some(1), at(10), None),
+        (true, Some(1), at(-62_135_596_800), None),
+        (true, Some(1), None, None),
+    ] {
+        let observed = Observation::completed(completed, plays, last_played);
+        assert_eq!(observed.changed_at, expected);
+    }
+}
