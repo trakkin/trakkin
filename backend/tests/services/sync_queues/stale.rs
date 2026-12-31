@@ -34,20 +34,8 @@ async fn queuing_repair_does_not_hide_a_failed_scan() {
                 && event.summary.as_deref() == Some("fixture interrupted"))
     );
     let run = service.start(OWNER_ID, saved.id, false).await.unwrap();
-    assert!(service.plan_next().await.unwrap());
-    assert_eq!(
-        service
-            .store
-            .run(OWNER_ID, run.run.id)
-            .await
-            .unwrap()
-            .run
-            .status,
-        RunStatus::Failed
-    );
-    assert!(!service.execute_next().await.unwrap());
+    assert!(!service.plan_next().await.unwrap());
     assert!(service.catalog.scan_next().await.unwrap());
-    let run = service.start(OWNER_ID, saved.id, false).await.unwrap();
     assert!(service.plan_next().await.unwrap());
     assert_eq!(
         service

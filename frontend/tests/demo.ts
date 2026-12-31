@@ -243,7 +243,7 @@ async function check() {
     if (rows.some((row) => ["queued", "dispatching", "reading_back"].includes(row.status))) return;
     for (const row of rows) {
       if (stale && row.document.itemKey === "1") {
-        assert.equal(row.status, "review", "A changed destination must return to review");
+        assert.equal(row.status, "cancelled", "A changed destination must be planned again");
         assert.equal(row.attempts, 0, "A stale proposal must not be sent");
       } else {
         assert.equal(row.status, "applied", row.error ?? "Write not confirmed");

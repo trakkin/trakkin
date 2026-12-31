@@ -29,17 +29,78 @@ SELECT $2 AS run_id, source_id, requested FROM requested
     Ok(())
 }
 
+/// Scans sources first when someone asks for a run, so that they don't review old data.
+pub(super) async fn refresh_sources(
+    tx: &mut PgConnection,
+    policy: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"
+INSERT INTO catalog_scans (id, source_id, status)
+SELECT gen_random_uuid() AS id, s.id AS source_id, 'queued' AS status
+FROM sync_policy_sources m
+JOIN sources s ON s.id = m.source_id
+JOIN connections c ON c.id = s.connection_id
+JOIN LATERAL (
+    SELECT finished_at
+    FROM catalog_scans
+    WHERE source_id = s.id
+    ORDER BY revision DESC LIMIT 1
+) last_scan ON TRUE
+WHERE
+    m.policy_id = $1 AND m.role = 'source'
+    AND s.included AND s.availability = 'available' AND c.status = 'ready'
+    AND last_scan.finished_at < current_timestamp - INTERVAL '5 minutes'
+ON CONFLICT DO NOTHING
+"#,
+    )
+    .bind(policy)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// Closes the work a run was asked to do, or decides when to look again.
+/// Library and mapping changes start a run on their own, so only temporary problems need quick retries.
 pub(super) async fn verify(tx: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"
 UPDATE sync_policy_sources d
-SET verified = greatest(d.verified, target.generation), retries = 0
+SET
+    verified = CASE
+        WHEN unresolved.kinds IS NULL THEN greatest(d.verified, target.generation)
+        ELSE d.verified
+    END,
+    retry_at = CASE
+        WHEN unresolved.kinds IS NULL THEN d.retry_at
+        ELSE current_timestamp + INTERVAL '1 day'
+    END,
+    retries = 0
 FROM sync_run_destinations target
 JOIN sync_runs r ON r.id = target.run_id
 JOIN sync_policies p ON p.id = r.policy_id AND p.revision = r.policy_revision
+CROSS JOIN LATERAL (
+    SELECT array_agg(f.kind) AS kinds
+    FROM sync_finding_groups f
+    WHERE
+        f.run_id = r.id
+        AND f.kind NOT IN ('precedence_fallback', 'progress_gap')
+        AND (
+            f.source_id IS NULL OR f.source_id = target.source_id
+            OR f.source_id IN (
+                SELECT s.source_id FROM sync_policy_sources s
+                WHERE s.policy_id = r.policy_id AND s.role = 'source'
+            )
+        )
+) unresolved
 WHERE
     r.id = $1 AND d.policy_id = r.policy_id AND d.source_id = target.source_id
     AND r.content_evidence IS NOT NULL AND r.status <> 'cancelled'
+    AND NOT coalesce(
+        unresolved.kinds
+        && ARRAY['destination_unavailable', 'lookup_failed', 'planning_failed'],
+        FALSE
+    )
     AND NOT EXISTS (
         SELECT 1 FROM sync_policy_sources s
         WHERE
@@ -54,19 +115,6 @@ WHERE
         WHERE
             w.run_id = $1 AND w.source_id = d.source_id
             AND w.status <> 'applied'
-    )
-    AND NOT EXISTS (
-        SELECT 1 FROM sync_finding_groups f
-        WHERE
-            f.run_id = $1
-            AND f.kind NOT IN ('precedence_fallback', 'progress_gap')
-            AND (
-                f.source_id IS NULL OR f.source_id = d.source_id
-                OR f.source_id IN (
-                    SELECT s.source_id FROM sync_policy_sources s
-                    WHERE s.policy_id = d.policy_id AND s.role = 'source'
-                )
-            )
     )
 "#,
     )

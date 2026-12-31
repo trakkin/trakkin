@@ -272,6 +272,82 @@ FROM sync_policy_sources WHERE policy_id = $1 AND source_id = $2",
 }
 
 #[tokio::test]
+async fn a_requested_run_looks_at_the_sources_first() {
+    let harness = Harness::scanned().await;
+    let service = &harness.service;
+    let policy = harness.save(policy(false)).await;
+    let pool = harness.database.pool();
+    sqlx::query("UPDATE catalog_scans SET finished_at = current_timestamp - interval '1 hour'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    service.start(OWNER_ID, policy.id, true).await.unwrap();
+    assert!(!service.plan_next().await.unwrap());
+    let scanned: Vec<Uuid> =
+        sqlx::query_scalar("SELECT source_id FROM catalog_scans WHERE status = 'queued'")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(scanned, [SOURCE]);
+    assert!(service.catalog.scan_next().await.unwrap());
+    assert!(service.plan_next().await.unwrap());
+    harness.database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_unmatched_item_is_checked_daily_without_filling_the_history() {
+    let harness = Harness::start().await;
+    let service = &harness.service;
+    harness
+        .gateway
+        .progress
+        .lock()
+        .unwrap()
+        .extend(["10", "20", "30", "40"].map(|key| (key.into(), 5)));
+    harness.scan().await;
+    let source = service.catalog.store.target(SOURCE).await.unwrap();
+    service
+        .catalog
+        .store
+        .record(&source, &item("unmatched", 5))
+        .await
+        .unwrap();
+    let policy = harness.save(policy(true)).await;
+    let pool = harness.database.pool();
+    for _ in 0..3 {
+        sqlx::query("UPDATE sync_policies SET pending_at = current_timestamp")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(service.store.queue_due().await.unwrap());
+        assert!(service.plan_next().await.unwrap());
+        assert!(!service.store.queue_due().await.unwrap());
+    }
+    let page = service
+        .store
+        .runs(OWNER_ID, Some(policy.id), None, None)
+        .await
+        .unwrap();
+    assert_eq!(page.runs.len(), 1);
+    assert_eq!(page.runs[0].status, RunStatus::Completed);
+    assert_eq!(page.runs[0].finding_count, 1);
+    let (daily, entries): (bool, i64) = sqlx::query_as(
+        "SELECT
+    retry_at > current_timestamp + interval '23 hours' AS daily,
+    (SELECT count(*) FROM activity WHERE kind = 'run') AS entries
+FROM sync_policy_sources WHERE policy_id = $1 AND source_id = $2",
+    )
+    .bind(policy.id)
+    .bind(DESTINATION)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(daily);
+    assert_eq!(entries, 1);
+    harness.database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn deselection_pauses_routes_and_keeps_possible_dispatches() {
     let harness = Harness::scanned().await;
     let service = &harness.service;

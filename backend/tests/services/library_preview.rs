@@ -661,33 +661,22 @@ async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_o
         .unwrap();
     assert_eq!(status.run.status, RunStatus::Applying);
     assert!(service.execute_next().await.unwrap());
-    let revised = service.store.run(user_id, run.run.id).await.unwrap();
-    assert_eq!(revised.run.status, RunStatus::AwaitingReview);
-    assert_ne!(run.run.review_token, revised.run.review_token);
-    assert!(
-        service
-            .store
-            .review(
-                user_id,
-                run.run.id,
-                run.run.review_token,
-                None,
-                ReviewDecision::Approve
-            )
-            .await
-            .is_err()
-    );
+    let outdated = service.store.run(user_id, run.run.id).await.unwrap();
+    assert_eq!(outdated.run.status, RunStatus::Cancelled);
+    assert_eq!(gateway.writes.load(Ordering::SeqCst), 0);
+    let run = service.start(user_id, policy.id, true).await.unwrap();
+    assert!(service.plan_next().await.unwrap());
+    let run = service.store.run(user_id, run.run.id).await.unwrap();
     assert_eq!(
-        revised.writes[0].document.before[0].value,
+        run.writes[0].document.before[0].value,
         Some(ItemValue::Count(1))
     );
-    assert_eq!(gateway.writes.load(Ordering::SeqCst), 0);
     service
         .store
         .review(
             user_id,
             run.run.id,
-            revised.run.review_token,
+            run.run.review_token,
             None,
             ReviewDecision::Approve,
         )
@@ -752,8 +741,6 @@ async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_o
         saved.evaluation_revision
     );
 
-    let stale_mappings = service.start(user_id, policy.id, true).await.unwrap();
-    assert!(service.plan_next().await.unwrap());
     service
         .preview
         .mappings
@@ -766,25 +753,6 @@ async fn resolves_private_structural_addresses_and_recovers_an_uncertain_write_o
         })
         .await
         .unwrap();
-    assert!(
-        service
-            .store
-            .review(
-                user_id,
-                stale_mappings.run.id,
-                service
-                    .store
-                    .run(user_id, stale_mappings.run.id)
-                    .await
-                    .unwrap()
-                    .run
-                    .review_token,
-                None,
-                ReviewDecision::Approve
-            )
-            .await
-            .is_err()
-    );
     gateway.conflicting_address.store(true, Ordering::SeqCst);
     service.catalog.store.queue(user_id, FIRST).await.unwrap();
     assert!(service.catalog.scan_next().await.unwrap());

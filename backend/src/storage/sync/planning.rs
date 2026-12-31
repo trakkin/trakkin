@@ -119,6 +119,7 @@ FOR UPDATE
         let run = enqueue(&mut tx, user_id, &policy, RunTrigger::Manual, preview)
             .await?
             .ok_or(Error::ActiveRun)?;
+        super::work::refresh_sources(&mut tx, policy.id).await?;
         tx.commit().await?;
         self.run(user_id, run).await
     }
@@ -236,9 +237,20 @@ WHERE id = $1
             r#"
 WITH next AS (
     SELECT id
-    FROM sync_runs
+    FROM sync_runs run
     WHERE
-        status = 'queued'
+        (
+            status = 'queued' AND NOT EXISTS (
+                SELECT 1
+                FROM sync_policy_sources m
+                JOIN catalog_scans scan ON scan.source_id = m.source_id
+                WHERE
+                    m.policy_id = run.policy_id AND m.role = 'source'
+                    AND scan.status IN ('queued', 'running')
+                    AND scan.requested_at
+                    > current_timestamp - INTERVAL '10 minutes'
+            )
+        )
         OR (status = 'planning' AND planning_until <= CURRENT_TIMESTAMP)
     ORDER BY created_at, id
     FOR UPDATE SKIP LOCKED
@@ -435,6 +447,9 @@ WHERE id = $1
         if !matches!(run.mode, PlanMode::Preview) && status != RunStatus::Failed {
             super::work::verify(&mut tx, run.id).await?;
         }
+        if status == RunStatus::Completed && run.trigger != RunTrigger::Manual {
+            replace_uneventful_run(&mut tx, run.id).await?;
+        }
         record_activity(&mut tx, run.id, summary.as_deref()).await?;
         tx.commit().await?;
         Ok(())
@@ -479,6 +494,41 @@ VALUES ($1, $2, 'Catalog edit', $3, $5, 'edit', $4)
         tx.commit().await?;
         self.run(user_id, run).await
     }
+}
+
+/// Keeps one entry for a series of automatic checks that found nothing to change.
+async fn replace_uneventful_run(tx: &mut PgConnection, run: Uuid) -> Result<(), Error> {
+    let replaced: Option<Uuid> = sqlx::query_scalar(
+        r#"
+WITH previous AS (
+    SELECT earlier.id, earlier.status, earlier.trigger
+    FROM sync_runs run
+    JOIN sync_runs earlier
+        ON earlier.policy_id = run.policy_id AND earlier.id <> run.id
+    WHERE run.id = $1
+    ORDER BY earlier.created_at DESC, earlier.id DESC
+    LIMIT 1
+)
+
+DELETE FROM sync_runs r
+USING previous
+WHERE
+    r.id = previous.id
+    AND previous.status = 'completed' AND previous.trigger <> 'manual'
+    AND NOT EXISTS (SELECT 1 FROM sync_writes w WHERE w.run_id = previous.id)
+RETURNING r.id
+"#,
+    )
+    .bind(run)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(replaced) = replaced {
+        sqlx::query("DELETE FROM activity WHERE kind = 'run' AND run_id = $1")
+            .bind(replaced)
+            .execute(tx)
+            .await?;
+    }
+    Ok(())
 }
 
 async fn enqueue(
