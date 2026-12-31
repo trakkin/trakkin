@@ -161,10 +161,10 @@ const warnings = $derived.by(() => {
         </p>{/if}
       {#each document.events ?? [] as event}
         <p class="text-label text-text-secondary">
-          Watched {event.time.kind === "instant" ? formatInstant(event.time.value) : event.time.value}
+          Completed {event.time.kind === "instant" ? formatInstant(event.time.value) : event.time.value}
         </p>
       {/each}
-      {#if undated}<p class="text-meta text-text-muted">No watch date available from the source.</p>{/if}
+      {#if undated}<p class="text-meta text-text-muted">The source doesn't say when.</p>{/if}
       {#if document.derivedStatus}<p class="text-meta text-text-muted">Status follows the new progress.</p>{/if}
       {#if warnings.length}
         <div

@@ -151,7 +151,7 @@ test("previews proposed progress and approves the run explicitly", async ({ page
   await expect(details.getByText(/9 pending changes/)).toBeVisible();
   await expect(details.getByText(/2 new entries/)).toBeVisible();
   await expect(details.getByText(/1 rating change\b/)).toBeVisible();
-  await expect(details.getByText(/3 without a watch date/)).toBeVisible();
+  await expect(details.getByText(/3 without a date/)).toBeVisible();
   await expect(details.getByText("Season 2, Episode 5 (from Episode 17)").first()).toBeVisible();
   await details.getByRole("tab", { name: "Rules" }).click();
   await expect(details.getByText("Mapping revision: example-revision")).toBeVisible();

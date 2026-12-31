@@ -205,9 +205,9 @@ export function dataSupport(
     return profile && profile !== "unavailable" && profile.firstWatchOnly;
   }
   if (data === "progress" && destinationIds.some(firstWatchOnly))
-    return format("available", "Keep the original watch date when the source provides it.");
+    return format("available", "Keep the original dates when the source provides them.");
   if (data === "history" && [...sourceIds, ...destinationIds].some(firstWatchOnly))
-    return format("available", "Sync the first watch with its original date. Skip rewatches.");
+    return format("available", "Sync the first time you finished each item, with its original date. Skip repeats.");
   return format("available");
 }
 

@@ -60,7 +60,7 @@ const summary = $derived(
         impact.statusChanges && countLabel(impact.statusChanges, "possible status change"),
         impact.completionChanges && countLabel(impact.completionChanges, "possible completion change"),
         impact.history && countLabel(impact.history, "history entry", "history entries"),
-        impact.undated && `${impact.undated.toLocaleString()} without a watch date`,
+        impact.undated && `${impact.undated.toLocaleString()} without a date`,
       ]
         .filter(Boolean)
         .join(" \u00b7 ")
