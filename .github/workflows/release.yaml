@@ -110,8 +110,8 @@ jobs:
         if: steps.release.outputs.tag
         run: |
           mise install core:rust
-          mise exec -- bash .github/scripts/build-provider-checker.sh "$RUNNER_TEMP/provider-checker"
-          "$RUNNER_TEMP/provider-checker/trakkin-provider-conformance-linux-amd64" --version
+          mise exec -- bash .github/scripts/build-provider-checker.sh "$RUNNER_TEMP/release-assets"
+          "$RUNNER_TEMP/release-assets/trakkin-provider-conformance-linux-amd64" --version
       - name: Assemble the tested images
         id: index
         env:
@@ -125,6 +125,16 @@ jobs:
           digest=$(mise exec -- oras manifest push --descriptor "$IMAGE" index.json | jq -er .digest)
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "Image $IMAGE@$digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Extract server binaries from the tested images
+        if: steps.release.outputs.tag
+        run: |
+          for arch in amd64 arm64; do
+            container=$(docker create --platform "linux/$arch" "$IMAGE@$(<digests/$arch)")
+            trap 'docker rm -v "$container"' EXIT
+            docker cp "$container:/usr/local/bin/trakkin" "$RUNNER_TEMP/release-assets/trakkin-linux-$arch"
+            docker rm -v "$container"
+            trap - EXIT
+          done
       - name: Attest the image index
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -148,6 +158,6 @@ jobs:
           if ! gh release view "$TAG" > /dev/null 2>&1; then
             args=()
             if [[ "$TAG" == *-* ]]; then args+=(--prerelease); fi
-            gh release create "$TAG" "$RUNNER_TEMP/provider-checker/"* --verify-tag --title "$TAG" --notes-file "$NOTES" --latest="$LATEST" "${args[@]}"
+            gh release create "$TAG" "$RUNNER_TEMP/release-assets/"* --verify-tag --title "$TAG" --notes-file "$NOTES" --latest="$LATEST" "${args[@]}"
           fi
           if [[ "$LATEST" == true ]]; then gh workflow run docs.yaml --ref main; fi
