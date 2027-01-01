@@ -1,5 +1,9 @@
 #![cfg(all(unix, feature = "embedded-database"))]
 
+mod adapters {
+    mod transfer;
+}
+
 mod runtime {
     mod host;
 }
