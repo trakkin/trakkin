@@ -205,27 +205,27 @@ async fn one_publisher_covers_every_provider_in_its_source_only() {
 }
 
 #[test]
-#[ignore = "requires the public cargo-binstall 1.24.0 Actions provenance bundle"]
-fn authenticated_workflow_rejects_another_issuer_or_workflow_identity() {
-    let bytes =
-        std::fs::read_to_string(std::env::var("TRAKKIN_APP_TEST_ACTIONS_BUNDLE").unwrap()).unwrap();
-    let bundle = Bundle::from_json(&bytes).unwrap();
-    let digest =
-        Sha256Hash::from_hex("ab139b59b86ce14baf9a8da0592dd4c73fdc8b8a7d74a9746881bd68d411f4d8")
-            .unwrap();
-    let identity = "https://github.com/cargo-bins/cargo-binstall/.github/workflows/release-cli.yml@refs/heads/main";
-    let valid = |issuer: &str, identity: &str| {
+fn a_workflow_signature_does_not_cover_another_issuer_or_workflow() {
+    const WORKFLOW: &str =
+        "https://github.com/cargo-bins/cargo-binstall/.github/workflows/release-cli.yml";
+
+    // The public attestation of a cargo-binstall 1.24.0 download.
+    let bundle = include_str!("../../../../tests/fixtures/cargo-binstall-provenance.json");
+    let bundle = Bundle::from_json(bundle).unwrap();
+    let digest = "ab139b59b86ce14baf9a8da0592dd4c73fdc8b8a7d74a9746881bd68d411f4d8";
+    let digest = Sha256Hash::from_hex(digest).unwrap();
+    let identity = format!("{WORKFLOW}@refs/heads/main");
+    for (issuer, identity, covered) in [
+        (ISSUER, &identity, true),
+        ("https://example.org", &identity, false),
+        (ISSUER, &identity.replace("main", "other"), false),
+        (ISSUER, &format!("{WORKFLOW}@refs/tags/v1.24.0"), false),
+    ] {
         let signer = Signer::parse(&workflow(issuer, identity)).unwrap();
         let Signer::Keyless(policies) = signer else {
-            panic!()
+            unreachable!()
         };
-        verify_keyless(&policies[0].1, digest, &bundle).is_some()
-    };
-    assert!(valid(ISSUER, identity));
-    assert!(!valid("https://example.org", identity));
-    assert!(!valid(ISSUER, &identity.replace("main", "other")));
-    assert!(!valid(
-        ISSUER,
-        &identity.replace("refs/heads/main", "refs/tags/v1.24.0")
-    ));
+        let verified = verify_keyless(&policies[0].1, digest, &bundle);
+        assert_eq!(verified.is_some(), covered, "{issuer} {identity}");
+    }
 }
