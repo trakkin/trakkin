@@ -532,7 +532,7 @@ export interface AuthenticationStepResponse {
   status: AuthenticationStatusResponse;
 }
 
-export interface AvailableProviderSnapshot {
+export interface AvailableProvider {
   providerId: string;
   versions: string[];
 }
@@ -986,12 +986,12 @@ export interface FindingItem {
   title?: string | null;
 }
 
-export interface FindingItemsPage {
+export interface FindingItemPage {
   items: FindingItem[];
   nextCursor?: number | null;
 }
 
-export interface FindingsPage {
+export interface FindingPage {
   groups: Finding[];
   nextCursor?: string | null;
 }
@@ -1288,13 +1288,6 @@ export interface MembershipRoute {
   sourceList: string;
 }
 
-export type NoticeAction = (typeof NoticeAction)[keyof typeof NoticeAction];
-
-export const NoticeAction = {
-  read: "read",
-  dismiss: "dismiss",
-} as const;
-
 export interface Notification {
   createdAt: number;
   dismissedAt?: number | null;
@@ -1308,6 +1301,13 @@ export interface Notification {
   title: string;
   updatedAt: number;
 }
+
+export type NotificationAction = (typeof NotificationAction)[keyof typeof NotificationAction];
+
+export const NotificationAction = {
+  read: "read",
+  dismiss: "dismiss",
+} as const;
 
 export interface OidcClient {
   clientId: string;
@@ -1468,7 +1468,7 @@ export interface ProviderInstallationResponse {
   version: string;
 }
 
-export interface ProviderMaintainerSnapshot {
+export interface ProviderMaintainer {
   email?: string | null;
   name: string;
   url?: string | null;
@@ -1505,7 +1505,7 @@ export interface ProviderReleaseInspectionResponse {
   icon: string | null;
   indexDigest: string;
   license?: string | null;
-  maintainer?: ProviderMaintainerSnapshot | null;
+  maintainer?: ProviderMaintainer | null;
   manifestDigest?: string | null;
   metadataDigest?: string | null;
   name?: string | null;
@@ -1552,7 +1552,7 @@ export interface ProviderSourceChecks {
 }
 
 export interface ProviderSourceResponse {
-  availableProviders: AvailableProviderSnapshot[];
+  availableProviders: AvailableProvider[];
   checks: ProviderSourceChecks;
   id: string;
   lastCheckedAt?: string | null;
@@ -1705,7 +1705,7 @@ export interface RunDetail {
   writes: WriteDetail[];
 }
 
-export interface RunsPage {
+export interface RunPage {
   nextCursor?: string | null;
   runs: Run[];
 }
@@ -1855,7 +1855,7 @@ export interface UpdatePolicy {
   revision: number;
 }
 
-export interface WritesPage {
+export interface WritePage {
   nextCursor?: string | null;
   writes: WriteDetail[];
 }
@@ -2798,12 +2798,12 @@ export const getActNotificationUrl = (id: string) => {
 
 export const actNotification = (
   id: string,
-  noticeAction: NoticeAction,
+  notificationAction: NotificationAction,
   options?: Parameters<typeof generatedEmptyFetch>[1],
 ) => {
   return generatedEmptyFetch<void>(getActNotificationUrl(id), {
     ...options,
-    ...jsonRequestOptions("POST", noticeAction, options?.headers),
+    ...jsonRequestOptions("POST", notificationAction, options?.headers),
   });
 };
 
@@ -3447,8 +3447,8 @@ export const getFindingsUrl = (params?: FindingsParams) => {
 export const findings = async (
   params?: FindingsParams,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<FindingsPage> => {
-  return generatedFetch<FindingsPage>(getFindingsUrl(params), {
+): Promise<FindingPage> => {
+  return generatedFetch<FindingPage>(getFindingsUrl(params), {
     ...options,
     method: "GET",
   });
@@ -3474,8 +3474,8 @@ export const findingItems = async (
   id: string,
   params?: FindingItemsParams,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<FindingItemsPage> => {
-  return generatedFetch<FindingItemsPage>(getFindingItemsUrl(id, params), {
+): Promise<FindingItemPage> => {
+  return generatedFetch<FindingItemPage>(getFindingItemsUrl(id, params), {
     ...options,
     method: "GET",
   });
@@ -3589,8 +3589,8 @@ export const getRunsUrl = (params?: RunsParams) => {
   return stringifiedParams.length > 0 ? `/api/v1/sync/runs?${stringifiedParams}` : `/api/v1/sync/runs`;
 };
 
-export const runs = async (params?: RunsParams, options?: Parameters<typeof generatedFetch>[1]): Promise<RunsPage> => {
-  return generatedFetch<RunsPage>(getRunsUrl(params), {
+export const runs = async (params?: RunsParams, options?: Parameters<typeof generatedFetch>[1]): Promise<RunPage> => {
+  return generatedFetch<RunPage>(getRunsUrl(params), {
     ...options,
     method: "GET",
   });
@@ -3668,8 +3668,8 @@ export const runWrites = async (
   id: string,
   params?: RunWritesParams,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<WritesPage> => {
-  return generatedFetch<WritesPage>(getRunWritesUrl(id, params), {
+): Promise<WritePage> => {
+  return generatedFetch<WritePage>(getRunWritesUrl(id, params), {
     ...options,
     method: "GET",
   });

@@ -6,8 +6,8 @@ import {
   clearNotifications as clearAll,
   listNotifications,
   readNotifications,
-  type NoticeAction,
   type Notification,
+  type NotificationAction,
 } from "#/lib/api/generated/client.ts";
 import { currentUser } from "#/lib/state/session.ts";
 
@@ -50,7 +50,7 @@ export const notificationState = readable<NotificationState>(emptyState, (set) =
   };
 });
 
-export async function updateNotification(id: string, action: NoticeAction) {
+export async function updateNotification(id: string, action: NotificationAction) {
   await actNotification(id, action);
   await refresh?.();
 }

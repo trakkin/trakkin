@@ -9,7 +9,7 @@ import { Button, EmptyState, IconButton, Notice, Popover } from "@trakkin/svelte
 import { formatTimestamp } from "@trakkin/svelte/format";
 import { tick } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import type { NoticeAction } from "#/lib/api/generated/client.ts";
+import type { NotificationAction } from "#/lib/api/generated/client.ts";
 import {
   clearNotifications,
   markNotificationsRead,
@@ -54,7 +54,7 @@ async function restorePanelFocus() {
   if (open && document.activeElement === document.body) panel?.focus();
 }
 
-async function act(id: string, action: NoticeAction) {
+async function act(id: string, action: NotificationAction) {
   if (clearing || pending.has(id)) return;
   pending = new Set([...pending, id]);
   try {

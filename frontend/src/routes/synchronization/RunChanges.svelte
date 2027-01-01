@@ -9,7 +9,7 @@ import {
   type RunDetail,
   type WriteDetail,
   type WriteGroup,
-  type WritesPage,
+  type WritePage,
 } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import { isReviewable } from "#/lib/presentation/synchronization.ts";
@@ -27,7 +27,7 @@ type Props = {
 let { detail, revision, group, destination, busy, children }: Props = $props();
 
 let open = $state(false);
-let extra = $state.raw<WritesPage>();
+let extra = $state.raw<WritePage>();
 let loadedRevision = $state<number>();
 let paging = $state(false);
 let error = $state("");
