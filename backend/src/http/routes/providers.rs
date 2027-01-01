@@ -442,7 +442,7 @@ pub(super) async fn install_provider(
             provider_id: payload.provider_id,
             version: payload.version,
             index_digest: payload.index_digest,
-            update_policy: payload.update_policy.into(),
+            update_policy: payload.update_policy,
         })
         .await?;
     Ok((
@@ -528,7 +528,7 @@ pub(super) async fn update_provider_policy(
         .providers
         .change_provider_update_policy(ChangeProviderUpdatePolicy {
             provider_id: path.provider_id,
-            update_policy: payload.update_policy.into(),
+            update_policy: payload.update_policy,
         })
         .await?;
     Ok(Json(Provider::new(provider, state.public_url())))

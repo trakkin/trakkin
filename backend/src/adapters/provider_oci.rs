@@ -31,11 +31,11 @@ use crate::{
     },
 };
 
-const MAXIMUM_INDEX_BYTES: usize = 1024 * 1024;
-const MAXIMUM_MANIFEST_BYTES: usize = 1024 * 1024;
-const MAXIMUM_METADATA_BYTES: usize = 256 * 1024;
-pub(crate) const MAXIMUM_BINARY_BYTES: usize = 256 * 1024 * 1024;
-const MAXIMUM_TAGS: usize = 100_000;
+const MAX_INDEX_BYTES: usize = 1024 * 1024;
+const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
+const MAX_METADATA_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_BINARY_BYTES: usize = 256 * 1024 * 1024;
+const MAX_TAGS: usize = 100_000;
 
 pub(crate) type ProviderArtifactFuture<'a> =
     Pin<Box<dyn Future<Output = Result<PulledProviderArtifact, ApplicationError>> + Send + 'a>>;
@@ -212,7 +212,7 @@ impl ProviderArtifactSource for OciProviderSource {
             let repository = parse_repository_url(url)?;
             let refs = self
                 .transport
-                .referrers(&repository, digest, MAXIMUM_INDEX_BYTES)
+                .referrers(&repository, digest, MAX_INDEX_BYTES)
                 .await
                 .map_err(provider_source_error)?;
             let refs: OciImageIndex = serde_json::from_slice(&refs).map_err(invalid_provider)?;
@@ -228,7 +228,7 @@ impl ProviderArtifactSource for OciProviderSource {
                     .pull_manifest(
                         &repository,
                         &descriptor.digest,
-                        MAXIMUM_MANIFEST_BYTES,
+                        MAX_MANIFEST_BYTES,
                         OCI_IMAGE_MEDIA_TYPE,
                     )
                     .await
@@ -273,7 +273,7 @@ impl ProviderArtifactSource for OciProviderSource {
             let repository = parse_repository_url(&source.repository_url)?;
             let tags = self
                 .transport
-                .list_tags(&repository, MAXIMUM_TAGS)
+                .list_tags(&repository, MAX_TAGS)
                 .await
                 .map_err(provider_source_error)?;
             Ok(available_providers(tags)
@@ -371,7 +371,7 @@ impl OciProviderSource {
                 self.client(resolved.protocol),
                 &resolved.manifest_reference,
                 &resolved.binary_descriptor,
-                MAXIMUM_BINARY_BYTES,
+                MAX_BINARY_BYTES,
                 "provider binary",
             )
             .await?;
@@ -401,7 +401,7 @@ impl OciProviderSource {
                     .pull_manifest(
                         &repository,
                         expected,
-                        MAXIMUM_INDEX_BYTES,
+                        MAX_INDEX_BYTES,
                         OCI_IMAGE_INDEX_MEDIA_TYPE,
                     )
                     .await
@@ -421,7 +421,7 @@ impl OciProviderSource {
                 .map_err(provider_source_error)?;
             (bytes.to_vec(), digest)
         };
-        ensure_bounded(index_bytes.len(), MAXIMUM_INDEX_BYTES, "provider OCI index")?;
+        ensure_bounded(index_bytes.len(), MAX_INDEX_BYTES, "provider OCI index")?;
         verify_digest(&index_bytes, &index_digest, "provider OCI index")?;
         if expected_index_digest.is_some_and(|expected| expected != index_digest) {
             return Err(invalid_provider(
@@ -445,7 +445,7 @@ impl OciProviderSource {
             .pull_manifest(
                 &repository,
                 &descriptor.digest,
-                MAXIMUM_MANIFEST_BYTES,
+                MAX_MANIFEST_BYTES,
                 OCI_IMAGE_MEDIA_TYPE,
             )
             .await
@@ -453,7 +453,7 @@ impl OciProviderSource {
         let manifest_digest = descriptor.digest.clone();
         ensure_bounded(
             manifest_bytes.len(),
-            MAXIMUM_MANIFEST_BYTES,
+            MAX_MANIFEST_BYTES,
             "provider OCI manifest",
         )?;
         verify_descriptor_bytes(
@@ -483,7 +483,7 @@ impl OciProviderSource {
                 self.client(repository.protocol),
                 &manifest_reference,
                 metadata_descriptor,
-                MAXIMUM_METADATA_BYTES,
+                MAX_METADATA_BYTES,
                 "provider metadata",
             )
             .await?;
@@ -508,7 +508,7 @@ impl OciProviderSource {
                 binary_digest: binary_descriptor.digest.clone(),
                 binary_size: descriptor_size(
                     binary_descriptor.size,
-                    MAXIMUM_BINARY_BYTES,
+                    MAX_BINARY_BYTES,
                     "provider binary",
                 )?,
                 compatibility,
@@ -578,11 +578,7 @@ fn select_release_manifest<'a>(
         ));
     }
     if let [descriptor] = matches.as_slice() {
-        descriptor_size(
-            descriptor.size,
-            MAXIMUM_MANIFEST_BYTES,
-            "provider OCI manifest",
-        )?;
+        descriptor_size(descriptor.size, MAX_MANIFEST_BYTES, "provider OCI manifest")?;
         return Ok((descriptor, true, platform.to_owned()));
     }
     if !allow_fallback {
@@ -608,11 +604,7 @@ fn select_release_manifest<'a>(
         .ok_or_else(|| {
             invalid_provider("provider release contains no supported platform artifacts")
         })?;
-    descriptor_size(
-        descriptor.size,
-        MAXIMUM_MANIFEST_BYTES,
-        "provider OCI manifest",
-    )?;
+    descriptor_size(descriptor.size, MAX_MANIFEST_BYTES, "provider OCI manifest")?;
     let descriptor_platform = descriptor
         .platform
         .as_ref()
@@ -649,8 +641,8 @@ fn validate_manifest(
             "provider platform OCI manifest must contain one metadata and one binary layer",
         ));
     };
-    descriptor_size(metadata.size, MAXIMUM_METADATA_BYTES, "provider metadata")?;
-    descriptor_size(binary.size, MAXIMUM_BINARY_BYTES, "provider binary")?;
+    descriptor_size(metadata.size, MAX_METADATA_BYTES, "provider metadata")?;
+    descriptor_size(binary.size, MAX_BINARY_BYTES, "provider binary")?;
     Ok((metadata, binary))
 }
 

@@ -5,32 +5,11 @@ use uuid::Uuid;
 
 use crate::{
     http::dto::{images::provider_icon, timestamp},
-    models::providers,
+    models::providers::{
+        self, AvailableProvider, PreviousProviderRelease, ProviderMaintainer,
+        ProviderReleaseCompatibility, ProviderUpdatePolicy,
+    },
 };
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-#[schema(
-    description = "`manual` requires an explicit update. `automatic` can install verified newer versions. `pinned` prevents any release change."
-)]
-pub(crate) enum ProviderUpdatePolicy {
-    #[default]
-    Manual,
-    Automatic,
-    Pinned,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-#[schema(
-    description = "A provider advertised by a registry. Listing a version does not verify its signature or platform support."
-)]
-pub(crate) struct AvailableProvider {
-    /// Provider ID in the form `<source UUID>/<published ID>`.
-    pub provider_id: String,
-    /// Semantic versions, newest first.
-    pub versions: Vec<String>,
-}
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, ToSchema)]
 #[serde(tag = "method", rename_all = "snake_case", deny_unknown_fields)]
@@ -46,27 +25,6 @@ pub(crate) enum ProviderPublisher {
     PublicKey {
         pem: String,
     },
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-#[schema(
-    description = "Whether the release offers an artifact for this host and supports its provider protocol. Signature verification is reported separately."
-)]
-pub(crate) enum ProviderReleaseCompatibility {
-    Compatible,
-    UnsupportedPlatform,
-    IncompatibleProtocol,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
-#[schema(
-    description = "Contact details supplied by the provider author. They do not establish who signed the release."
-)]
-pub(crate) struct ProviderMaintainer {
-    pub name: String,
-    pub email: Option<String>,
-    pub url: Option<String>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -209,18 +167,6 @@ pub struct ProviderUpdate {
     pub discovered_at: i64,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-#[schema(
-    description = "The release that was active before the current one. Trakkin keeps a copy, so switching back to it works while the registry is offline."
-)]
-pub struct PreviousProviderRelease {
-    pub version: String,
-    pub index_digest: String,
-    /// Whether this version of Trakkin can still run the release.
-    pub compatible: bool,
-}
-
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 #[schema(description = "The provider release currently active on this instance.")]
@@ -262,35 +208,6 @@ pub struct ProviderInstallation {
     pub installed_at: i64,
 }
 
-impl From<providers::ProviderUpdatePolicy> for ProviderUpdatePolicy {
-    fn from(source: providers::ProviderUpdatePolicy) -> Self {
-        match source {
-            providers::ProviderUpdatePolicy::Manual => Self::Manual,
-            providers::ProviderUpdatePolicy::Automatic => Self::Automatic,
-            providers::ProviderUpdatePolicy::Pinned => Self::Pinned,
-        }
-    }
-}
-
-impl From<ProviderUpdatePolicy> for providers::ProviderUpdatePolicy {
-    fn from(source: ProviderUpdatePolicy) -> Self {
-        match source {
-            ProviderUpdatePolicy::Manual => Self::Manual,
-            ProviderUpdatePolicy::Automatic => Self::Automatic,
-            ProviderUpdatePolicy::Pinned => Self::Pinned,
-        }
-    }
-}
-
-impl From<providers::AvailableProvider> for AvailableProvider {
-    fn from(source: providers::AvailableProvider) -> Self {
-        Self {
-            provider_id: source.provider_id,
-            versions: source.versions,
-        }
-    }
-}
-
 impl From<providers::ProviderPublisher> for ProviderPublisher {
     fn from(source: providers::ProviderPublisher) -> Self {
         match source {
@@ -313,30 +230,6 @@ impl From<ProviderPublisher> for providers::ProviderPublisher {
     }
 }
 
-impl From<providers::ProviderReleaseCompatibility> for ProviderReleaseCompatibility {
-    fn from(source: providers::ProviderReleaseCompatibility) -> Self {
-        match source {
-            providers::ProviderReleaseCompatibility::Compatible => Self::Compatible,
-            providers::ProviderReleaseCompatibility::UnsupportedPlatform => {
-                Self::UnsupportedPlatform
-            }
-            providers::ProviderReleaseCompatibility::IncompatibleProtocol => {
-                Self::IncompatibleProtocol
-            }
-        }
-    }
-}
-
-impl From<providers::ProviderMaintainer> for ProviderMaintainer {
-    fn from(source: providers::ProviderMaintainer) -> Self {
-        Self {
-            name: source.name,
-            email: source.email,
-            url: source.url,
-        }
-    }
-}
-
 impl From<providers::ProviderSource> for ProviderSource {
     fn from(snapshot: providers::ProviderSource) -> Self {
         Self {
@@ -344,11 +237,7 @@ impl From<providers::ProviderSource> for ProviderSource {
             interval_minutes: snapshot.interval_minutes,
             repository_url: snapshot.repository_url,
             publisher: snapshot.publisher.map(Into::into),
-            available_providers: snapshot
-                .available_providers
-                .into_iter()
-                .map(Into::into)
-                .collect(),
+            available_providers: snapshot.available_providers,
             trusted_at: timestamp(snapshot.trusted_at),
             revoked_at: snapshot.revoked_at.map(timestamp),
             last_checked_at: snapshot.last_checked_at.map(timestamp),
@@ -371,13 +260,13 @@ impl From<providers::ProviderReleaseInspection> for ProviderReleaseInspection {
             documentation_url: snapshot.documentation_url,
             release_notes_url: snapshot.release_notes_url,
             license: snapshot.license,
-            maintainer: snapshot.maintainer.map(Into::into),
+            maintainer: snapshot.maintainer,
             distributor: snapshot.distributor,
             published_at: snapshot.published_at.map(timestamp),
             revision: snapshot.revision,
             platforms: snapshot.platforms,
             protocol: snapshot.protocol,
-            compatibility: snapshot.compatibility.into(),
+            compatibility: snapshot.compatibility,
             platform: snapshot.platform,
             index_digest: snapshot.index_digest,
             manifest_digest: snapshot.manifest_digest,
@@ -405,18 +294,12 @@ impl Provider {
             index_digest: snapshot.index_digest,
             binary_digest: snapshot.binary_digest,
             publisher: snapshot.publisher,
-            update_policy: snapshot.update_policy.into(),
+            update_policy: snapshot.update_policy,
             available_update: snapshot.available_update.map(|update| ProviderUpdate {
                 version: update.version,
                 discovered_at: timestamp(update.discovered_at),
             }),
-            previous_release: snapshot
-                .previous_release
-                .map(|release| PreviousProviderRelease {
-                    version: release.version,
-                    index_digest: release.index_digest,
-                    compatible: release.compatible,
-                }),
+            previous_release: snapshot.previous_release,
             last_update_error: snapshot.last_update_error,
             installed_at: timestamp(snapshot.installed_at),
             updated_at: timestamp(snapshot.updated_at),

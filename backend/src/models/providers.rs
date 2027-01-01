@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize, de::IgnoredAny};
 use thiserror::Error;
 use time::OffsetDateTime;
 use trakkin_provider_release::valid_provider_id;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 #[derive(Deserialize)]
@@ -44,9 +45,14 @@ pub trait ProviderLaunchResolver: Clone + Send + Sync {
 pub type ProviderApiFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, crate::error::ApplicationError>> + Send + 'a>>;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize, sqlx::Type)]
+#[derive(
+    Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize, sqlx::Type, ToSchema,
+)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
+#[schema(
+    description = "`manual` requires an explicit update. `automatic` can install verified newer versions. `pinned` prevents any release change."
+)]
 pub enum ProviderUpdatePolicy {
     #[default]
     Manual,
@@ -54,10 +60,15 @@ pub enum ProviderUpdatePolicy {
     Pinned,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(
+    description = "A provider advertised by a registry. Listing a version does not verify its signature or platform support."
+)]
 pub struct AvailableProvider {
+    /// Provider ID in the form `<source UUID>/<published ID>`.
     pub provider_id: String,
+    /// Semantic versions, newest first.
     pub versions: Vec<String>,
 }
 
@@ -94,10 +105,15 @@ pub struct ProviderUpdate {
     pub discovered_at: OffsetDateTime,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(
+    description = "The release that was active before the current one. Trakkin keeps a copy, so switching back to it works while the registry is offline."
+)]
 pub struct PreviousProviderRelease {
     pub version: String,
     pub index_digest: String,
+    /// Whether this version of Trakkin can still run the release.
     pub compatible: bool,
 }
 
@@ -130,15 +146,21 @@ pub struct ProviderInstallation {
     pub installed_at: OffsetDateTime,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(
+    description = "Whether the release offers an artifact for this host and supports its provider protocol. Signature verification is reported separately."
+)]
 pub enum ProviderReleaseCompatibility {
     Compatible,
     UnsupportedPlatform,
     IncompatibleProtocol,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[schema(
+    description = "Contact details supplied by the provider author. They do not establish who signed the release."
+)]
 pub struct ProviderMaintainer {
     pub name: String,
     pub email: Option<String>,
