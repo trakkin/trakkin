@@ -1,7 +1,9 @@
 [tasks.build]
+extends = "cargo"
 run = "cargo build --locked --workspace --all-features"
 
 [tasks.check]
+extends = "cargo"
 depends = [":check:format", ":check:protocol"]
 run = "cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -D unsafe-code"
 
@@ -13,18 +15,22 @@ description = "Lint protocol sources"
 run = "buf lint"
 
 [tasks.clean]
+extends = "cargo"
 run = "cargo clean"
 
 [tasks.fix]
+extends = "cargo"
 run = "cargo clippy --fix --locked --workspace --all-targets --all-features --allow-dirty"
 
 [tasks.format]
 run = ["cargo fmt --all", "buf format -w"]
 
 [tasks.setup]
+extends = "cargo"
 run = "cargo fetch --locked"
 
 [tasks.test]
+extends = "cargo"
 run = "cargo test --locked --workspace --all-targets --all-features"
 
 [tasks.update]

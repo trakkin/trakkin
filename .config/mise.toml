@@ -35,6 +35,9 @@ CARGO_TARGET_DIR = "{{config_root}}/target"
 "npm:oxlint" = "1.98.0"
 "npm:oxlint-tsgolint" = "7.1.2000"
 
+[task_templates.cargo]
+lock = "{{env.CARGO_TARGET_DIR}}"
+
 [tasks.build]
 description = "Build the self-contained release executable"
 run = { task = "//backend:build" }
