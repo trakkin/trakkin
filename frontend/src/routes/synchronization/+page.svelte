@@ -9,11 +9,11 @@ import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
 import * as Api from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import { loadSourceDirectory, type SourceDirectory, emptySourceDirectory } from "#/lib/api/source-directory.ts";
+import { onCreateAction } from "#/lib/state/create-action.svelte.ts";
 import { focusReturn } from "#/lib/state/focus.ts";
-import { onCreateAction } from "#/lib/utils/create-action.svelte.ts";
 import FindingsPanel from "#/routes/synchronization/FindingsPanel.svelte";
+import PolicyEditor from "#/routes/synchronization/PolicyEditor.svelte";
 import PolicyOverview from "#/routes/synchronization/PolicyOverview.svelte";
-import RuleEditor from "#/routes/synchronization/RuleEditor.svelte";
 import RunDialog from "#/routes/synchronization/RunDialog.svelte";
 import RunHistory from "#/routes/synchronization/RunHistory.svelte";
 
@@ -212,7 +212,7 @@ async function closeRun() {
   {/snippet}
   {#key editor}
     {#if editor}
-      <RuleEditor
+      <PolicyEditor
         bind:this={form}
         {directory}
         initial={editor.draft}

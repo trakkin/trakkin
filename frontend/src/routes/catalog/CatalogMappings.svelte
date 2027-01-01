@@ -12,12 +12,12 @@ import { getAbortSignal } from "svelte";
 import { getItemIdentifiers } from "#/lib/api/catalog.ts";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { queryMappings, type Item, type ItemIdentifiers, type MappingResult } from "#/lib/api/generated/client.ts";
-import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
 import IdentifierPrecedence from "#/lib/components/catalog/IdentifierPrecedence.svelte";
 import CatalogMatches from "#/lib/components/mappings/CatalogMatches.svelte";
 import MappingReferences from "#/lib/components/mappings/MappingReferences.svelte";
 import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
 import { mappingHref } from "#/lib/presentation/links.ts";
+import { PagedResults } from "#/lib/state/paged-results.svelte.ts";
 import { currentUser } from "#/lib/state/session.ts";
 
 type Props = { item: Item; sourceId: string; sourceName: string };

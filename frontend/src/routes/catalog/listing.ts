@@ -4,7 +4,7 @@ import type { CatalogEntry } from "#/lib/api/catalog.ts";
 import type { SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
 import { iconImages } from "#/lib/presentation/artwork.ts";
 import { connectionStatuses, connectionSummary } from "#/lib/presentation/connections.ts";
-import { trackingSummary } from "#/routes/catalog/catalog-state.ts";
+import { trackingSummary } from "#/routes/catalog/state.ts";
 
 export type CatalogRow = {
   id: string;

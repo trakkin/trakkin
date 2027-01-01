@@ -18,7 +18,7 @@ import NameDrawer from "#/lib/components/NameDrawer.svelte";
 import { connectionStatuses } from "#/lib/presentation/connections.ts";
 import ConnectionCreation from "#/routes/integrations/connections/ConnectionCreation.svelte";
 import ConnectionDeletion from "#/routes/integrations/connections/ConnectionDeletion.svelte";
-import ConnectionEntry from "#/routes/integrations/connections/ConnectionEntry.svelte";
+import ConnectionRow from "#/routes/integrations/connections/ConnectionRow.svelte";
 
 type Props = { onLoadingChange?: (loading: boolean) => void };
 
@@ -254,7 +254,7 @@ function entryAction(connection: Connection, action: "rename" | "delete", trigge
           class="divide-y divide-border-subtle"
         >
           {#each visibleEntries as entry (entry.id)}
-            <ConnectionEntry
+            <ConnectionRow
               connection={entry}
               providerName={entry.providerName?.trim() || undefined}
               expanded={expandedId === entry.id}

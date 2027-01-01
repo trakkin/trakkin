@@ -1,6 +1,6 @@
 <script lang="ts">
 import { Button, LoadingState, Notice } from "@trakkin/svelte";
-import type { PagedResults } from "#/lib/api/paged-results.svelte.ts";
+import type { PagedResults } from "#/lib/state/paged-results.svelte.ts";
 
 type Props = {
   results: Pick<PagedResults<unknown, unknown>, "cursor" | "error" | "load" | "loading">;

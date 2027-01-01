@@ -8,10 +8,10 @@ import X from "@lucide/svelte/icons/x";
 import { Chip, EmptyState, IconButton, NoResults, SectionHeading, Select } from "@trakkin/svelte";
 import { countLabel, sentenceLabel } from "@trakkin/svelte/format";
 import { runs, RunStatus, type Policy, type Run } from "#/lib/api/generated/client.ts";
-import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
 import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
 import { groupByDay } from "#/lib/presentation/format.ts";
 import { runTone, triggerLabel, isActive, isPreparing } from "#/lib/presentation/synchronization.ts";
+import { PagedResults } from "#/lib/state/paged-results.svelte.ts";
 
 type Props = { policies: Policy[]; loading: boolean; revision: number; onopen: (id: string) => void };
 

@@ -5,10 +5,10 @@ import History from "@lucide/svelte/icons/history";
 import { SectionHeading } from "@trakkin/svelte";
 import { sentenceLabel } from "@trakkin/svelte/format";
 import { itemEvents, type CatalogEvent, type Item } from "#/lib/api/generated/client.ts";
-import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
 import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
 import { formatInstant } from "#/lib/presentation/format.ts";
+import { PagedResults } from "#/lib/state/paged-results.svelte.ts";
 
 type Props = { sourceId: string; item: Item };
 

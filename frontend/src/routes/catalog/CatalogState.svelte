@@ -12,7 +12,7 @@ import { pollTask } from "#/lib/api/polling.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
 import { runHref } from "#/lib/presentation/links.ts";
 import { fieldKey, fieldLabel, valueLabel, lockOptions, isActive } from "#/lib/presentation/synchronization.ts";
-import { editText, editValue, stateRows, type StateRow } from "#/routes/catalog/catalog-state.ts";
+import { editText, editValue, stateRows, type StateRow } from "#/routes/catalog/state.ts";
 
 type Props = { sourceId: string; inspection: Api.Item; onchanged: () => Promise<void> };
 

@@ -6,12 +6,12 @@ import { getAbortSignal } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import * as Api from "#/lib/api/generated/client.ts";
-import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
 import RecoveryAction from "#/lib/components/RecoveryAction.svelte";
 import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
 import { formatInstant } from "#/lib/presentation/format.ts";
 import { fieldKey, fieldLabel, valueLabel } from "#/lib/presentation/synchronization.ts";
+import { PagedResults } from "#/lib/state/paged-results.svelte.ts";
 
 type Props = { sourceId: string; itemKey?: string; available?: boolean };
 

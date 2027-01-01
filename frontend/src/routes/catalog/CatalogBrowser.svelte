@@ -33,8 +33,6 @@ import { getCatalog, type Item } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import type { SourceDirectory } from "#/lib/api/source-directory.ts";
 import { libraryName } from "#/lib/presentation/connections.ts";
-import { CatalogPages, type CatalogWindow } from "#/routes/catalog/catalog-pages.ts";
-import { catalogScan } from "#/routes/catalog/catalog-scan.svelte.ts";
 import CatalogDetails from "#/routes/catalog/CatalogDetails.svelte";
 import CatalogListing from "#/routes/catalog/CatalogListing.svelte";
 import CatalogRecovery from "#/routes/catalog/CatalogRecovery.svelte";
@@ -43,7 +41,9 @@ import CatalogSearch from "#/routes/catalog/CatalogSearch.svelte";
 import { connectionRows, entryName, entryRow, sourceRows, type CatalogRow } from "#/routes/catalog/listing.ts";
 import { catalogUrl, readCatalogLocation, type CatalogLocation } from "#/routes/catalog/location.ts";
 import { catalogLayout } from "#/routes/catalog/page-layout.ts";
+import { CatalogPages, type CatalogWindow } from "#/routes/catalog/pages.ts";
 import { type CatalogViewMode, catalogViewPreference, isCatalogViewMode } from "#/routes/catalog/preferences.ts";
+import { catalogScan } from "#/routes/catalog/scan.svelte.ts";
 
 type Props = { data: SourceDirectory; onreload: () => Promise<void> };
 

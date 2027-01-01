@@ -5,12 +5,12 @@ import ListChecks from "@lucide/svelte/icons/list-checks";
 import { Button, EmptyState } from "@trakkin/svelte";
 import { countLabel, joined } from "@trakkin/svelte/format";
 import { findings, type Finding, type Policy } from "#/lib/api/generated/client.ts";
-import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
 import type { SourceDirectory } from "#/lib/api/source-directory.ts";
 import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
 import { libraryName } from "#/lib/presentation/connections.ts";
 import { formatInstant } from "#/lib/presentation/format.ts";
 import { findingLabels } from "#/lib/presentation/synchronization.ts";
+import { PagedResults } from "#/lib/state/paged-results.svelte.ts";
 import FindingGroupDetails from "#/routes/synchronization/FindingGroupDetails.svelte";
 
 type Props = {

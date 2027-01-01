@@ -8,12 +8,12 @@ import type { Item } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import CatalogMetadata from "#/lib/components/catalog/CatalogMetadata.svelte";
 import { artworkImages } from "#/lib/presentation/artwork.ts";
-import { trackingSummary } from "#/routes/catalog/catalog-state.ts";
 import CatalogHistory from "#/routes/catalog/CatalogHistory.svelte";
 import CatalogMappings from "#/routes/catalog/CatalogMappings.svelte";
 import CatalogRecovery from "#/routes/catalog/CatalogRecovery.svelte";
 import CatalogState from "#/routes/catalog/CatalogState.svelte";
 import { entryName } from "#/routes/catalog/listing.ts";
+import { trackingSummary } from "#/routes/catalog/state.ts";
 
 type Props = {
   entry: CatalogEntry;

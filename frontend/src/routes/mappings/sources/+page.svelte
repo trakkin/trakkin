@@ -31,7 +31,7 @@ import {
 } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import PriorityList from "#/lib/components/PriorityList.svelte";
-import { onCreateAction } from "#/lib/utils/create-action.svelte.ts";
+import { onCreateAction } from "#/lib/state/create-action.svelte.ts";
 import MappingNavigation from "#/routes/mappings/MappingNavigation.svelte";
 import MappingSourceEditor from "#/routes/mappings/sources/MappingSourceEditor.svelte";
 import MappingSourceRow from "#/routes/mappings/sources/MappingSourceRow.svelte";
