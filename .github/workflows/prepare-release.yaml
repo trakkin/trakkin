@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   prepare:
-    uses: trakkin/.github/.github/workflows/prepare-release.yaml@4eea638a38f9afc41d3fd957a28a70e5378d0f1b
+    uses: trakkin/.github/.github/workflows/prepare-release.yaml@3a36716a587ec81ca0b22ac38b88b56825223e28
     with:
       version: ${{ inputs.version }}
       tools: core:rust cargo:cargo-edit
