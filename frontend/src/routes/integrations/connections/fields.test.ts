@@ -22,12 +22,16 @@ const field: AdapterField = {
   placeholder: "",
 };
 
-test("authentication validates required fields and omits empty optional values", () => {
+test("sign-in requires a value for each required field", () => {
   assert.deepEqual(authenticationInput([field], { name: "  " }), { missing: ["name"] });
-  assert.deepEqual(authenticationInput([field, { ...field, key: "optional", required: false }], { name: "Alex" }), {
-    missing: [],
-    value: [{ key: "name", value: { kind: "text", value: "Alex" } }],
-  });
+});
+
+test("an optional sign-in field can use its default, override it or omit it", () => {
+  const client = { ...field, key: "client_id", required: false, defaultValue: { kind: "text" as const, value: "app" } };
+  const input = (drafts: Record<string, string>) => authenticationInput([client], drafts).value;
+  assert.deepEqual(input({}), [{ key: client.key, value: client.defaultValue }]);
+  assert.deepEqual(input({ client_id: "custom" }), [{ key: client.key, value: { kind: "text", value: "custom" } }]);
+  assert.deepEqual(input({ client_id: "" }), []);
 });
 
 test("configuration omits blank saved secrets and never uses a secret default", () => {
