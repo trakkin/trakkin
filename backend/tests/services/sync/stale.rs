@@ -24,7 +24,7 @@ WHERE pending_at IS NOT NULL
     .unwrap();
     assert_eq!(updated.rows_affected(), 1);
     assert!(store.queue_due().await.unwrap());
-    let page = store.runs(OWNER_ID, None, None, None).await.unwrap();
+    let page = store.runs(ADMIN_ID, None, None, None).await.unwrap();
     assert!(harness.service.plan_next().await.unwrap());
     harness.run(page.runs[0].id).await
 }
@@ -32,7 +32,7 @@ WHERE pending_at IS NOT NULL
 async fn lock(harness: &Harness, key: &str, mode: LockMode) -> Result<Lock, ApplicationError> {
     let service = &harness.service;
     service
-        .put_lock(OWNER_ID, DESTINATION, key, mode, progress())
+        .put_lock(ADMIN_ID, DESTINATION, key, mode, progress())
         .await
 }
 
@@ -59,21 +59,21 @@ async fn a_repair_does_not_hide_the_failed_scan_and_runs_wait_for_it() {
     let service = &harness.service;
     let store = &service.catalog.store;
     let saved = harness.save(policy(true)).await;
-    let scan = store.queue(OWNER_ID, SOURCE).await.unwrap();
+    let scan = store.queue(ADMIN_ID, SOURCE).await.unwrap();
     store.claim().await.unwrap().unwrap();
     let error = ApplicationError::internal("fixture interrupted");
     store.fail(scan.id, &error).await.unwrap();
-    let repair = store.queue(OWNER_ID, SOURCE).await.unwrap();
+    let repair = store.queue(ADMIN_ID, SOURCE).await.unwrap();
     assert!(repair.last_complete_at.is_some());
     let activity = ActivityStore::new(harness.database.pool.clone());
     let attention = activity
-        .page(OWNER_ID, TimelineFilter::Attention, None, None, None)
+        .page(ADMIN_ID, TimelineFilter::Attention, None, None, None)
         .await
         .unwrap();
     assert!(attention.events.iter().any(|event| {
         event.source_id == Some(SOURCE) && event.summary.as_deref() == Some("fixture interrupted")
     }));
-    let run = service.start(OWNER_ID, saved.id, false).await.unwrap();
+    let run = service.start(ADMIN_ID, saved.id, false).await.unwrap();
     assert!(!service.plan_next().await.unwrap());
     assert!(service.catalog.scan_next().await.unwrap());
     assert!(service.plan_next().await.unwrap());
@@ -92,7 +92,7 @@ async fn sources_that_commit_in_reverse_order_are_both_noticed() {
     let saved = harness.save(draft).await;
     let noticed = async || {
         store.schedule_source_changes().await.unwrap();
-        let policy = store.policy(OWNER_ID, saved.id).await.unwrap();
+        let policy = store.policy(ADMIN_ID, saved.id).await.unwrap();
         harness
             .execute("UPDATE sync_policies SET pending_at = NULL, pending_trigger = NULL")
             .await;
@@ -142,7 +142,7 @@ async fn an_outdated_change_is_planned_again_without_stopping_the_policy() {
         let store = &harness.service.store;
         assert!(store.queue_due().await.unwrap());
         assert!(harness.service.plan_next().await.unwrap());
-        let page = store.runs(OWNER_ID, Some(saved.id), None, None).await;
+        let page = store.runs(ADMIN_ID, Some(saved.id), None, None).await;
         let next = harness.run(page.unwrap().runs[0].id).await;
         let status = if review {
             RunStatus::AwaitingReview
@@ -183,7 +183,7 @@ async fn a_source_change_replans_only_the_affected_items() {
     let (coverage, delta) = replan(&changes).await;
     assert_eq!(coverage, (4, true));
     let request = &saved.draft.request;
-    let full = harness.service.preview_request(OWNER_ID, request).await;
+    let full = harness.service.preview_request(ADMIN_ID, request).await;
     let full = full.unwrap();
     assert_eq!((delta.writes.len(), full.writes.len()), (2, 2));
     for write in delta.writes {
@@ -440,7 +440,7 @@ async fn a_lock_needs_a_source_value_and_blocks_an_edit_once_that_changes() {
         fields: vec![value(progress(), ItemValue::Count(4))],
         lock: Some(mode),
     };
-    let edit = service.edit(OWNER_ID, DESTINATION, "10", edit).await;
+    let edit = service.edit(ADMIN_ID, DESTINATION, "10", edit).await;
     let edit = edit.unwrap();
     let baseline = edit.writes[0].document.locks[0].baseline.as_ref();
     assert_eq!(baseline.unwrap().value, Some(ItemValue::Count(5)));

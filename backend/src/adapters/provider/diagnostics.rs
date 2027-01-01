@@ -72,12 +72,21 @@ impl<'a> ProviderDiagnostics<'a> {
         let message = message.as_deref().unwrap_or(&text);
         macro_rules! emit {
             ($level:expr) => {
-                tracing::event!(target: "trakkin::provider", $level,
-                    event.name = "provider.stderr", provider.id = self.provider_id, provider.version = self.provider_version,
+                tracing::event!(
+                    target: "trakkin::provider",
+                    $level,
+                    event.name = "provider.stderr",
+                    provider.id = self.provider_id,
+                    provider.version = self.provider_version,
                     process.instance.id = self.process_instance_id,
-                    provider.target = target.as_deref(), provider.event = event.as_deref(),
-                    provider.operation = operation.as_deref(), failure.code = failure.as_deref(),
-                    provider.request.id = request_id.as_deref(), provider.context = context, message = message)
+                    provider.target = target.as_deref(),
+                    provider.event = event.as_deref(),
+                    provider.operation = operation.as_deref(),
+                    failure.code = failure.as_deref(),
+                    provider.request.id = request_id.as_deref(),
+                    provider.context = context,
+                    message = message
+                )
             };
         }
         match level {
@@ -92,13 +101,31 @@ impl<'a> ProviderDiagnostics<'a> {
     pub fn omit_oversized(&mut self, bytes: usize) {
         self.oversized = self.oversized.saturating_add(1);
         if self.oversized == 1 {
-            tracing::event!(target: "trakkin::provider", tracing::Level::WARN, event.name = "provider.diagnostic_oversized", provider.id = self.provider_id, provider.version = self.provider_version, process.instance.id = self.process_instance_id, diagnostic.bytes = bytes, "Oversized provider stderr line omitted");
+            tracing::event!(
+                target: "trakkin::provider",
+                Level::WARN,
+                event.name = "provider.diagnostic_oversized",
+                provider.id = self.provider_id,
+                provider.version = self.provider_version,
+                process.instance.id = self.process_instance_id,
+                diagnostic.bytes = bytes,
+                "oversized provider stderr line omitted"
+            );
         }
     }
 
     pub fn finish(&self) {
         if self.oversized > 1 {
-            tracing::event!(target: "trakkin::provider", tracing::Level::WARN, event.name = "provider.diagnostics_omitted", provider.id = self.provider_id, provider.version = self.provider_version, process.instance.id = self.process_instance_id, diagnostic.oversized = self.oversized, "Oversized provider stderr lines omitted");
+            tracing::event!(
+                target: "trakkin::provider",
+                Level::WARN,
+                event.name = "provider.diagnostics_omitted",
+                provider.id = self.provider_id,
+                provider.version = self.provider_version,
+                process.instance.id = self.process_instance_id,
+                diagnostic.oversized = self.oversized,
+                "oversized provider stderr lines omitted"
+            );
         }
     }
 }

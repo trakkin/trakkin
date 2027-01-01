@@ -1,175 +1,123 @@
-use std::{future::Future, pin::Pin};
-
-use trakkin_provider_sdk::control::MAX_IMAGE_BYTES;
+use trakkin_provider_sdk::control::{Image, MAX_IMAGE_BYTES, ReadImageRequest};
 use uuid::Uuid;
 
 use crate::{
     adapters::{
-        contract::{AdapterCallError, AdapterImage, ReadAdapterImage},
-        provider::AdapterProcess,
+        provider::ProviderProcess,
         sessions::{ProcessSessionRegistry, SessionAdmissionError},
     },
-    error::{ApplicationError, IntoApplicationError},
+    error::ApplicationError,
     models::catalog::ArtworkShape,
-    storage::images::{ImageAccessError, ImageTarget, PostgresImageRepository},
+    storage::images::{ImageError, ImageStore, ImageTarget},
 };
-
-pub type ImageFuture<'a> =
-    Pin<Box<dyn Future<Output = Result<AdapterImage, ApplicationError>> + Send + 'a>>;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ReadImage {
     ProviderIcon(String),
     ConnectionIcon(Uuid),
-    SourceIcon(Uuid),
+    LibraryIcon(Uuid),
     ItemArtwork {
-        source_id: Uuid,
+        library_id: Uuid,
         item_key: String,
         shape: ArtworkShape,
     },
 }
 
+#[derive(Clone)]
 pub struct ImageService {
-    repository: PostgresImageRepository,
-    sessions: ProcessSessionRegistry<AdapterProcess>,
-}
-
-#[derive(Debug)]
-enum ImageServiceError {
-    Admission(SessionAdmissionError),
-    Access(ImageAccessError),
-    Rejected(AdapterCallError),
-    Adapter,
-}
-
-pub trait ImageInteraction: Send + Sync {
-    fn read_image(&self, user_id: Uuid, command: ReadImage) -> ImageFuture<'_>;
-}
-
-impl ImageInteraction for ImageService {
-    fn read_image(&self, user_id: Uuid, command: ReadImage) -> ImageFuture<'_> {
-        Box::pin(async move {
-            match command {
-                ReadImage::ProviderIcon(provider_id) => self
-                    .repository
-                    .provider_icon(&provider_id)
-                    .await
-                    .map_err(ImageServiceError::Access),
-                ReadImage::ConnectionIcon(connection_id) => {
-                    self.read_target(|| self.repository.connection_icon(user_id, connection_id))
-                        .await
-                }
-                ReadImage::SourceIcon(source_id) => {
-                    self.read_target(|| self.repository.source_icon(user_id, source_id))
-                        .await
-                }
-                ReadImage::ItemArtwork {
-                    source_id,
-                    item_key,
-                    shape,
-                } => {
-                    self.read_target(|| {
-                        self.repository
-                            .item_artwork(user_id, source_id, &item_key, shape)
-                    })
-                    .await
-                }
-            }
-            .map_err(IntoApplicationError::into_application_error)
-        })
-    }
+    store: ImageStore,
+    sessions: ProcessSessionRegistry,
 }
 
 impl ImageService {
-    pub fn new(
-        repository: PostgresImageRepository,
-        sessions: ProcessSessionRegistry<AdapterProcess>,
-    ) -> Self {
-        Self {
-            repository,
-            sessions,
+    pub fn new(store: ImageStore, sessions: ProcessSessionRegistry) -> Self {
+        Self { store, sessions }
+    }
+
+    pub async fn read(&self, user_id: Uuid, command: ReadImage) -> Result<Image, ApplicationError> {
+        match command {
+            ReadImage::ProviderIcon(provider_id) => {
+                Ok(self.store.provider_icon(&provider_id).await?)
+            }
+            ReadImage::ConnectionIcon(connection_id) => {
+                self.read_target(|| self.store.connection_icon(user_id, connection_id))
+                    .await
+            }
+            ReadImage::LibraryIcon(library_id) => {
+                self.read_target(|| self.store.library_icon(user_id, library_id))
+                    .await
+            }
+            ReadImage::ItemArtwork {
+                library_id,
+                item_key,
+                shape,
+            } => {
+                self.read_target(|| {
+                    self.store
+                        .item_artwork(user_id, library_id, &item_key, shape)
+                })
+                .await
+            }
         }
     }
 
-    async fn read_target<F: Future<Output = Result<ImageTarget, ImageAccessError>>>(
+    async fn read_target<F: Future<Output = Result<ImageTarget, ImageError>>>(
         &self,
         resolve: impl Fn() -> F,
-    ) -> Result<AdapterImage, ImageServiceError> {
+    ) -> Result<Image, ApplicationError> {
         let target = resolve().await?;
         let connection_id = target.access.connection_id;
-        let access = self
-            .sessions
-            .read(connection_id)
-            .await
-            .map_err(ImageServiceError::Admission)?;
+        let access = self.sessions.read(connection_id).await?;
         let (mut reader, retired) = access
             .ready(
                 &target.access.provider,
                 target.access.artifact,
-                AdapterProcess::image_reader,
+                ProviderProcess::image_reader,
             )
-            .await
-            .map_err(ImageServiceError::Admission)?;
+            .await?;
         drop(access);
-        let unavailable = || ImageServiceError::Admission(SessionAdmissionError::Unavailable);
         let permit = tokio::select! {
             biased;
-            () = retired.cancelled() => return Err(unavailable()),
-            permit = reader.reserve() => permit.map_err(|_| unavailable())?,
+            () = retired.cancelled() => return Err(SessionAdmissionError::Unavailable.into()),
+            permit = reader.reserve() => {
+                permit.map_err(|_| SessionAdmissionError::Unavailable)?
+            }
         };
-        let _access = self
-            .sessions
-            .read(connection_id)
-            .await
-            .map_err(ImageServiceError::Admission)?;
+        let _access = self.sessions.read(connection_id).await?;
         if retired.is_cancelled() {
-            return Err(unavailable());
+            return Err(SessionAdmissionError::Unavailable.into());
         }
         if resolve().await? != target {
-            return Err(ImageAccessError::Changed.into());
+            return Err(ImageError::Changed.into());
         }
         self.sessions
             .require_artifact(&target.access.provider, target.access.artifact)
-            .await
-            .map_err(ImageServiceError::Admission)?;
-        let command = ReadAdapterImage {
+            .await?;
+        let request = ReadImageRequest {
             image: target.image.clone(),
             maximum_bytes: MAX_IMAGE_BYTES,
         };
         let image = tokio::select! {
             biased;
-            () = retired.cancelled() => return Err(unavailable()),
-            image = reader.read_reserved(&permit, command) => image,
-        }.map_err(|_| ImageServiceError::Adapter)?
-            .map_err(|error| {
-                tracing::warn!(connection.id = %connection_id, provider.operation = "ReadImage", failure.category = ?error.kind, failure.retry = ?error.retry, "provider rejected image read");
-                ImageServiceError::Rejected(error)
-            })?;
+            () = retired.cancelled() => return Err(SessionAdmissionError::Unavailable.into()),
+            image = reader.read(&permit, request) => image?,
+        };
+        let image = image.inspect_err(|failure| {
+            tracing::warn!(
+                connection.id = %connection_id,
+                provider.operation = "ReadImage",
+                failure.kind = ?failure.kind,
+                failure.retryable = failure.retry.is_retryable(),
+                "provider refused a request"
+            );
+        })?;
         self.sessions
             .require_artifact(&target.access.provider, target.access.artifact)
-            .await
-            .map_err(ImageServiceError::Admission)?;
+            .await?;
         // A rescan can revoke access while the image is still in flight.
         if resolve().await? != target {
-            return Err(ImageAccessError::Changed.into());
+            return Err(ImageError::Changed.into());
         }
         Ok(image)
-    }
-}
-
-impl From<ImageAccessError> for ImageServiceError {
-    fn from(error: ImageAccessError) -> Self {
-        Self::Access(error)
-    }
-}
-
-impl IntoApplicationError for ImageServiceError {
-    fn into_application_error(self) -> ApplicationError {
-        match self {
-            Self::Admission(error) => error.into_application_error(),
-            Self::Access(error) => error.into_application_error(),
-            Self::Rejected(error) => error.into_application_error(),
-            Self::Adapter => ApplicationError::internal("image adapter operation failed"),
-        }
     }
 }

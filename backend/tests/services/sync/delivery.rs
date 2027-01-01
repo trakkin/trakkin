@@ -47,7 +47,7 @@ async fn a_change_without_a_reply_is_read_back_and_never_sent_twice() {
     let lost = lost.unwrap();
     let key = lost.document.item_key.as_str();
     let resolve =
-        |attempt, action| store.resolve_attempt(OWNER_ID, run.run.id, lost.id, attempt, action);
+        |attempt, action| store.resolve_attempt(ADMIN_ID, run.run.id, lost.id, attempt, action);
     assert!(resolve(2, AttemptAction::CheckAgain).await.is_err());
     resolve(1, AttemptAction::Acknowledge).await.unwrap();
     assert!(!service.execute_next().await.unwrap());
@@ -132,7 +132,7 @@ async fn each_field_of_a_half_made_change_has_its_own_receipt() {
         ],
         lock: None,
     };
-    let edited = harness.service.edit(OWNER_ID, DESTINATION, "10", edit);
+    let edited = harness.service.edit(ADMIN_ID, DESTINATION, "10", edit);
     let result = harness.deliver(&edited.await.unwrap()).await;
     let write = &result.writes[0];
     assert_eq!(write.status, WriteStatus::Uncertain);

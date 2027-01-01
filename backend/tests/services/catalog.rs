@@ -2,12 +2,12 @@ use serde_json::json;
 use trakkin::{
     adapters::provider::library::Events,
     models::{
-        auth::OWNER_ID,
+        auth::ADMIN_ID,
         catalog::{
             ContentAddress, Event, EventKind, Field, Item, ItemValue, MetadataField, Moment,
         },
     },
-    storage::catalog::{Browse, CatalogStore, Error, ScanStatus},
+    storage::catalog::{Browse, CatalogError, CatalogStore, ScanStatus},
 };
 use trakkin_provider_sdk::common::ScalarValue;
 use uuid::Uuid;
@@ -51,7 +51,7 @@ async fn matches(store: &CatalogStore, search: Option<&str>, filter: &str) -> St
         limit: None,
         cursor: None,
     };
-    let page = store.browse(OWNER_ID, SOURCE, query).await;
+    let page = store.browse(ADMIN_ID, SOURCE, query).await;
     let entries = page.unwrap_or_else(|error| panic!("{filter}: {error}"));
     let entries = entries.entries.into_iter();
     entries.map(|entry| entry.item.key).collect()
@@ -66,7 +66,7 @@ async fn children_are_paged_with_the_ancestors_from_their_own_library() {
     let mut unrelated = book(1);
     unrelated.title = "Another library".into();
     store.record(&other, &unrelated).await.unwrap();
-    store.queue(OWNER_ID, SOURCE).await.unwrap();
+    store.queue(ADMIN_ID, SOURCE).await.unwrap();
     let scan = store.claim().await.unwrap().unwrap();
     let items = (1..=103).map(|number| Item {
         parent: match number {
@@ -91,13 +91,13 @@ async fn children_are_paged_with_the_ancestors_from_their_own_library() {
             limit: Some(100),
             cursor,
         };
-        store.browse(OWNER_ID, SOURCE, query)
+        store.browse(ADMIN_ID, SOURCE, query)
     };
     let filter = [children, ("completed", "eq", &["true"])];
     let first = browse(&filter, None).await.unwrap();
     assert_eq!(first.entries.len(), 100);
     let other_filter = browse(&[children], first.next_cursor.clone()).await;
-    assert!(matches!(other_filter, Err(Error::Invalid(_))));
+    assert!(matches!(other_filter, Err(CatalogError::Invalid(_))));
     let last = browse(&filter, first.next_cursor).await.unwrap();
     assert_eq!(last.entries.len(), 1);
     assert!(last.next_cursor.is_none());
@@ -151,7 +151,7 @@ async fn filters_follow_the_fields_and_types_in_the_library() {
         store.record(&target, item).await.unwrap();
     }
 
-    let filters = async |library| store.filters(OWNER_ID, library).await.unwrap();
+    let filters = async |library| store.filters(ADMIN_ID, library).await.unwrap();
     let available = filters(SOURCE).await;
     for name in ["kind", "year", "capabilityProfile"] {
         assert!(!available.iter().any(|field| field.name == name));
@@ -314,13 +314,13 @@ async fn later_history_pages_can_correct_add_and_delete_plays() {
         cursor: cursor.map(String::from),
         replay_cursor: replay_cursor.map(String::from),
     };
-    let commit = |checkpoint, page| store.commit_history_page(&target, checkpoint, page);
+    let commit = |checkpoint, page| store.save_history_page(&target, checkpoint, page);
     let plays = async || {
-        let page = store.events(OWNER_ID, SOURCE, "lecture", None).await;
+        let page = store.events(ADMIN_ID, SOURCE, "lecture", None).await;
         page.unwrap().events
     };
-    let checkpoint = store.history_checkpoint(&target).await.unwrap();
-    let outdated = store.history_checkpoint(&target).await.unwrap();
+    let checkpoint = store.history_cursor(&target).await.unwrap();
+    let outdated = store.history_cursor(&target).await.unwrap();
     let first = page(vec![play("a", 1000), play("b", 1000)], Some("page-2"), None);
     let next = commit(checkpoint, first).await.unwrap();
     assert_eq!(next.cursor.as_deref(), Some("page-2"));

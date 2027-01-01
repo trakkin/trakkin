@@ -1,17 +1,17 @@
 use super::*;
 
-impl ProviderLaunchResolver for PostgresProviderRegistry {
+impl ProviderLaunchResolver for ProviderStore {
     fn resolve_provider(&self, provider_id: &str) -> ProviderFuture<'_, ProviderLaunchTarget> {
         let provider_id = provider_id.to_owned();
         Box::pin(async move { self.resolve(&provider_id).await })
     }
 }
 
-impl ProviderRegistryApi for ProbedProviderRegistry {
+impl ProviderRegistryApi for ProviderService {
     fn provider_history(
         &self,
         provider_id: String,
-    ) -> ProviderApiFuture<'_, Vec<ProviderInstallationSnapshot>> {
+    ) -> ProviderApiFuture<'_, Vec<ProviderInstallation>> {
         Box::pin(async move { self.history(&provider_id).await })
     }
 
@@ -26,14 +26,14 @@ impl ProviderRegistryApi for ProbedProviderRegistry {
         })
     }
 
-    fn list_provider_sources(&self) -> ProviderApiFuture<'_, Vec<ProviderSourceSnapshot>> {
+    fn list_provider_sources(&self) -> ProviderApiFuture<'_, Vec<ProviderSource>> {
         Box::pin(self.registry.sources())
     }
 
     fn trust_provider_source(
         &self,
         command: TrustProviderSource,
-    ) -> ProviderApiFuture<'_, ProviderSourceSnapshot> {
+    ) -> ProviderApiFuture<'_, ProviderSource> {
         Box::pin(async move {
             let source_id = command.source_id;
             let result = self.registry.trust_source(command).await;
@@ -58,21 +58,21 @@ impl ProviderRegistryApi for ProbedProviderRegistry {
     fn change_provider_source_trust(
         &self,
         command: ChangeProviderSourceTrust,
-    ) -> ProviderApiFuture<'_, ProviderSourceSnapshot> {
+    ) -> ProviderApiFuture<'_, ProviderSource> {
         Box::pin(self.registry.change_source_trust(command))
     }
 
     fn change_provider_source_checks(
         &self,
         command: ChangeProviderSourceChecks,
-    ) -> ProviderApiFuture<'_, ProviderSourceSnapshot> {
+    ) -> ProviderApiFuture<'_, ProviderSource> {
         Box::pin(self.registry.change_source_checks(command))
     }
 
     fn refresh_provider_source(
         &self,
         command: RefreshProviderSource,
-    ) -> ProviderApiFuture<'_, ProviderSourceSnapshot> {
+    ) -> ProviderApiFuture<'_, ProviderSource> {
         Box::pin(async move {
             let source_id = command.source_id;
             let result = self.refresh(command, true).await;
@@ -114,18 +114,15 @@ impl ProviderRegistryApi for ProbedProviderRegistry {
     fn inspect_provider_release(
         &self,
         command: InspectProviderRelease,
-    ) -> ProviderApiFuture<'_, ProviderReleaseInspectionSnapshot> {
+    ) -> ProviderApiFuture<'_, ProviderReleaseInspection> {
         Box::pin(self.inspect(command))
     }
 
-    fn list_providers(&self) -> ProviderApiFuture<'_, Vec<ProviderSnapshot>> {
+    fn list_providers(&self) -> ProviderApiFuture<'_, Vec<Provider>> {
         Box::pin(self.registry.providers(None))
     }
 
-    fn install_provider(
-        &self,
-        command: InstallProvider,
-    ) -> ProviderApiFuture<'_, ProviderSnapshot> {
+    fn install_provider(&self, command: InstallProvider) -> ProviderApiFuture<'_, Provider> {
         Box::pin(async move {
             let source_id = command.source_id;
             let artifact_id = command.artifact_id;
@@ -154,7 +151,7 @@ impl ProviderRegistryApi for ProbedProviderRegistry {
     fn change_provider_release(
         &self,
         command: ChangeProviderRelease,
-    ) -> ProviderApiFuture<'_, ProviderSnapshot> {
+    ) -> ProviderApiFuture<'_, Provider> {
         Box::pin(async move {
             let provider_id = command.provider_id.clone();
             let artifact_id = command.artifact_id;
@@ -180,7 +177,7 @@ impl ProviderRegistryApi for ProbedProviderRegistry {
     fn change_provider_update_policy(
         &self,
         command: ChangeProviderUpdatePolicy,
-    ) -> ProviderApiFuture<'_, ProviderSnapshot> {
+    ) -> ProviderApiFuture<'_, Provider> {
         Box::pin(async move {
             let provider_id = command.provider_id.clone();
             let update_policy = command.update_policy;

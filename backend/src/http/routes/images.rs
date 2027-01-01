@@ -13,12 +13,12 @@ use axum::{
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use trakkin_provider_sdk::control::Image;
 use utoipa::openapi::schema::{KnownFormat, ObjectBuilder, SchemaFormat, Type};
 use uuid::Uuid;
 
 use super::sources::decode_item_key;
 use crate::{
-    adapters::contract::AdapterImage,
     http::{
         error::{ApiPath, ErrorResponse, HttpError},
         state::HttpState,
@@ -136,7 +136,7 @@ pub(super) async fn get_source_icon(
     Extension(user): Extension<User>,
     ApiPath(source_id): ApiPath<Uuid>,
 ) -> Result<Response, HttpError> {
-    read(&state, &user, ReadImage::SourceIcon(source_id)).await
+    read(&state, &user, ReadImage::LibraryIcon(source_id)).await
 }
 
 #[utoipa::path(
@@ -159,7 +159,7 @@ pub(super) async fn get_item_artwork(
     ApiPath(path): ApiPath<ArtworkPath>,
 ) -> Result<Response, HttpError> {
     let command = ReadImage::ItemArtwork {
-        source_id: path.source_id,
+        library_id: path.source_id,
         item_key: decode_item_key(&path.key)?,
         shape: path.shape,
     };
@@ -167,15 +167,11 @@ pub(super) async fn get_item_artwork(
 }
 
 async fn read(state: &HttpState, user: &User, command: ReadImage) -> Result<Response, HttpError> {
-    let image = state
-        .application
-        .images
-        .read_image(user.id, command)
-        .await?;
+    let image = state.application.images.read(user.id, command).await?;
     respond(image)
 }
 
-fn respond(image: AdapterImage) -> Result<Response, HttpError> {
+fn respond(image: Image) -> Result<Response, HttpError> {
     let header = |value: &str| {
         HeaderValue::from_str(value)
             .map_err(|_| HttpError::invalid_provider_data("image content type is invalid"))

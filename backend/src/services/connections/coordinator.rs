@@ -1,801 +1,726 @@
 use time::OffsetDateTime;
-use trakkin_provider_sdk::control::{AuthenticationState, Health};
+use trakkin_provider_sdk::{
+    common::Failure,
+    control::{
+        AuthenticationProgress, AuthenticationState, CancelAuthenticationRequest,
+        ContinueAuthenticationRequest, Health, StartAuthenticationRequest,
+    },
+};
 use uuid::Uuid;
 
-use super::{
-    CancelConnectionAuthentication, ConnectionFuture, ConnectionInspection, ConnectionInteraction,
-    ConnectionStatus, ContinueConnectionAuthentication, InspectConnection,
-    MarkAuthenticationCancelled, MarkConnectionUnavailable, OpenConnection, OpenedConnection,
-    PublishConnectionSnapshot, SaveAuthenticationStep, StartConnectionAuthentication,
-    StartedConnectionAuthentication, StoredAuthenticationSession, StoredConnection,
-};
 use crate::{
     adapters::{
-        contract::{
-            AdapterAuthenticationStep, AdapterCallError, AdapterLauncher, AdapterOperationResult,
-            AdapterSession, CancelAdapterAuthentication, ContinueAdapterAuthentication,
-            LaunchAdapter, StartAdapterAuthentication,
-        },
+        provider::{Answer, ProviderLauncher, ProviderProcess, ProviderProcessError},
         sessions::{
-            AuthenticationSession, ConnectionSessionRetirementError, ConnectionTransition,
-            ProcessSessionRegistry, SessionAdmissionError,
+            AuthenticationSession, ConnectionTransition, ProcessSessionRegistry, RetirementError,
+            SessionAdmissionError,
         },
     },
-    error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
-    storage::connections::{ConnectionPersistenceError, PostgresConnectionRepository},
+    error::{ApplicationError, ApplicationErrorCode},
+    models::{
+        connections::{
+            self, ConnectionInspection, ConnectionStatus, ContinueAuthentication,
+            PublishConnection, SaveAuthentication, StartAuthentication, StoredConnection,
+        },
+        providers::ProviderLaunchResolver,
+    },
+    services::providers::ProviderStore,
+    storage::connections::{ConnectionError, ConnectionStore},
 };
 
-pub struct ConnectionCoordinator<L: AdapterLauncher> {
-    repository: PostgresConnectionRepository,
-    launcher: L,
-    sessions: ProcessSessionRegistry<L::Session>,
+/// Runs the providers of connections: inspects, signs in and opens them.
+#[derive(Clone)]
+pub struct ConnectionCoordinator<R = ProviderStore> {
+    store: ConnectionStore,
+    launcher: ProviderLauncher<R>,
+    sessions: ProcessSessionRegistry,
 }
 
-#[derive(Debug)]
-pub(crate) enum ConnectionCoordinatorError<AdapterError> {
-    ConnectionNotFound,
-    AdapterIdentityMismatch,
-    Admission(SessionAdmissionError),
-    Retirement(ConnectionSessionRetirementError),
-    AdapterNotReady(AdapterCallError),
-    Rejected(AdapterCallError),
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum CoordinatorError {
+    #[error("the provider reported the identity of another process")]
+    IdentityMismatch,
+    #[error("the connection already has an active operation")]
     ConcurrentSession,
+    #[error("the sign-in was not found")]
     AuthenticationNotFound,
+    #[error("the sign-in is not active")]
     AuthenticationNotActive,
+    #[error("the provider process of the sign-in is gone")]
     AuthenticationSessionUnavailable,
-    Repository(ConnectionPersistenceError),
-    Adapter(AdapterError),
+    #[error("the provider refused the request: {0}")]
+    Refused(#[from] Failure),
+    #[error(transparent)]
+    Admission(#[from] SessionAdmissionError),
+    #[error(transparent)]
+    Retirement(#[from] RetirementError),
+    #[error(transparent)]
+    Connection(#[from] ConnectionError),
+    #[error(transparent)]
+    Process(#[from] ProviderProcessError),
+    #[error("database operation failed: {0}")]
+    Database(#[from] sqlx::Error),
 }
 
-pub(super) fn discovery_failure<AdapterError: IntoApplicationError>(
-    error: ConnectionCoordinatorError<AdapterError>,
-) -> ApplicationError {
-    match error {
-        ConnectionCoordinatorError::Rejected(error)
-        | ConnectionCoordinatorError::AdapterNotReady(error) => error.into_application_error(),
-        ConnectionCoordinatorError::Adapter(error) => error.into_application_error(),
-        _ => ApplicationError::internal(
-            "Sources could not be discovered. Check the connection and try again.",
-        ),
-    }
-}
+type Transition<'a> = ConnectionTransition<'a, ProviderProcess>;
+type Authentication = AuthenticationSession<ProviderProcess>;
 
-impl<L: AdapterLauncher> ConnectionCoordinator<L> {
+impl<R: ProviderLaunchResolver> ConnectionCoordinator<R> {
     pub fn new(
-        repository: PostgresConnectionRepository,
-        launcher: L,
-        sessions: ProcessSessionRegistry<L::Session>,
+        store: ConnectionStore,
+        launcher: ProviderLauncher<R>,
+        sessions: ProcessSessionRegistry,
     ) -> Self {
         Self {
-            repository,
+            store,
             launcher,
             sessions,
         }
     }
 
-    pub(crate) async fn transition(
-        &self,
-        connection: Uuid,
-    ) -> Result<ConnectionTransition<'_, L::Session>, ConnectionCoordinatorError<L::Error>> {
-        self.sessions
-            .transition(connection)
-            .await
-            .map_err(ConnectionCoordinatorError::Admission)
-    }
-
-    async fn inspect(
+    pub async fn inspect(
         &self,
         user_id: Uuid,
-        command: InspectConnection,
-    ) -> Result<ConnectionInspection, ConnectionCoordinatorError<L::Error>> {
-        let access = self
-            .sessions
-            .read(command.connection_id)
+        connection_id: Uuid,
+        process_instance_id: String,
+    ) -> Result<ConnectionInspection, ApplicationError> {
+        self.inspect_connection(user_id, connection_id, process_instance_id)
             .await
-            .map_err(ConnectionCoordinatorError::Admission)?;
-        self.repository
-            .require_ownership(user_id, command.connection_id)
+            .map_err(|error| refused("InspectConnection", connection_id, None, error))
+    }
+
+    pub async fn start_authentication(
+        &self,
+        user_id: Uuid,
+        command: StartAuthentication,
+    ) -> Result<AuthenticationProgress, ApplicationError> {
+        let (id, connection_id) = (command.authentication_id, command.connection_id);
+        self.start(user_id, command)
             .await
-            .map_err(ConnectionCoordinatorError::Repository)?;
-        let stored = self.stored_connection(command.connection_id).await?;
-        let artifact = self.connection_artifact(&stored.provider_id).await?;
-        let ready = if stored.status == ConnectionStatus::Ready {
-            match access
-                .ready(
-                    &stored.provider_id,
-                    artifact,
-                    AdapterSession::connection_schema,
+            .map_err(|error| refused("StartAuthentication", connection_id, Some(id), error))
+    }
+
+    pub async fn continue_authentication(
+        &self,
+        user_id: Uuid,
+        command: ContinueAuthentication,
+    ) -> Result<AuthenticationProgress, ApplicationError> {
+        let (id, connection_id) = (command.authentication_id, command.connection_id);
+        self.advance(user_id, command)
+            .await
+            .map_err(|error| refused("ContinueAuthentication", connection_id, Some(id), error))
+    }
+
+    pub async fn cancel_authentication(
+        &self,
+        user_id: Uuid,
+        connection_id: Uuid,
+        authentication_id: Uuid,
+    ) -> Result<(), ApplicationError> {
+        self.cancel(user_id, connection_id, authentication_id)
+            .await
+            .map_err(|error| {
+                refused(
+                    "CancelAuthentication",
+                    connection_id,
+                    Some(authentication_id),
+                    error,
                 )
-                .await
-            {
-                Ok(schema) => Some(schema),
-                Err(SessionAdmissionError::Unavailable) => None,
-                Err(error) => return Err(ConnectionCoordinatorError::Admission(error)),
+            })
+    }
+
+    pub(crate) async fn transition(
+        &self,
+        connection_id: Uuid,
+    ) -> Result<Transition<'_>, CoordinatorError> {
+        Ok(self.sessions.transition(connection_id).await?)
+    }
+
+    #[tracing::instrument(
+        name = "connection.open",
+        skip_all,
+        fields(connection.id = %transition.connection, discovery.id = %discovery_id)
+    )]
+    pub(crate) async fn open(
+        &self,
+        transition: &Transition<'_>,
+        discovery_id: Uuid,
+    ) -> Result<(), CoordinatorError> {
+        let opened = self.replace_ready(transition, discovery_id).await;
+        if opened.is_err()
+            && let Err(error) = self.mark_unavailable(transition.connection).await
+        {
+            tracing::warn!(%error, "connection status update failed");
+        }
+        opened
+    }
+
+    pub(crate) async fn stop(&self, transition: &Transition<'_>) -> Result<(), CoordinatorError> {
+        let retirement = transition.retire_all().await;
+        self.mark_unavailable(transition.connection).await?;
+        Ok(retirement?)
+    }
+
+    async fn inspect_connection(
+        &self,
+        user_id: Uuid,
+        connection_id: Uuid,
+        process_instance_id: String,
+    ) -> Result<ConnectionInspection, CoordinatorError> {
+        let access = self.sessions.read(connection_id).await?;
+        self.store.require_ownership(user_id, connection_id).await?;
+        let stored = self.stored(connection_id).await?;
+        let provider_id = &stored.provider_id;
+        let artifact_id = self.artifact(provider_id).await?;
+        let ready = match stored.status {
+            ConnectionStatus::Ready => {
+                match access
+                    .ready(provider_id, artifact_id, ProviderProcess::connection_schema)
+                    .await
+                {
+                    Ok(ready) => Some(ready),
+                    Err(SessionAdmissionError::Unavailable) => None,
+                    Err(error) => return Err(error.into()),
+                }
             }
-        } else {
-            None
+            _ => None,
         };
-        let configured_secret_keys = stored
-            .secrets
-            .iter()
-            .map(|secret| secret.key.clone())
-            .collect();
-        let (schema, validation) = if let Some((schema, retirement)) = ready {
-            let schema = tokio::select! {
-                biased;
-                () = retirement.cancelled() => return Err(ConnectionCoordinatorError::Admission(SessionAdmissionError::Unavailable)),
-                result = schema => adapter_response(result)?,
-            };
-            (schema, Vec::new())
-        } else {
-            let mut session = self
-                .launch_admitted(&stored.provider_id, artifact, command.process_instance_id)
-                .await?;
-            self.repository
-                .bind_credentials(session.take_session(), &stored, artifact, None);
-            let inspection = async {
-                let validation =
-                    adapter_response(session.validate_connection(stored.configuration()).await)?;
-                self.require_artifact(&stored.provider_id, artifact).await?;
-                let schema = adapter_response(session.connection_schema().await)?;
-                Ok((schema, validation))
+        let (schema, problems) = match ready {
+            Some((schema, retirement)) => {
+                let schema = tokio::select! {
+                    biased;
+                    () = retirement.cancelled() => {
+                        return Err(SessionAdmissionError::Unavailable.into());
+                    }
+                    schema = schema => schema??,
+                };
+                (schema, Vec::new())
             }
-            .await;
-            let retirement = session.retire().await;
-            let inspection = inspection?;
-            retirement.map_err(ConnectionCoordinatorError::Adapter)?;
-            inspection
+            None => {
+                let mut process = self
+                    .launch(provider_id, artifact_id, process_instance_id)
+                    .await?;
+                self.store
+                    .bind_credentials(process.take_session(), &stored, artifact_id, None);
+                let inspection: Result<_, CoordinatorError> = async {
+                    let problems = process
+                        .validate_connection(stored.configuration())
+                        .await??;
+                    self.sessions
+                        .require_artifact(provider_id, artifact_id)
+                        .await?;
+                    Ok((process.connection_schema().await??, problems))
+                }
+                .await;
+                let retirement = process.retire().await;
+                let inspection = inspection?;
+                retirement?;
+                inspection
+            }
         };
-        self.require_artifact(&stored.provider_id, artifact).await?;
+        self.sessions
+            .require_artifact(provider_id, artifact_id)
+            .await?;
         Ok(ConnectionInspection {
-            description: schema.description,
+            fields: schema.fields,
+            problems,
             authentication_methods: schema.authentication_methods,
-            validation,
             settings: stored.settings,
-            configured_secret_keys,
+            configured_secret_keys: stored
+                .secrets
+                .into_iter()
+                .map(|secret| secret.key)
+                .collect(),
         })
     }
 
-    async fn start_authentication(
+    async fn start(
         &self,
         user_id: Uuid,
-        command: StartConnectionAuthentication,
-    ) -> Result<StartedConnectionAuthentication, ConnectionCoordinatorError<L::Error>> {
+        command: StartAuthentication,
+    ) -> Result<AuthenticationProgress, CoordinatorError> {
         let transition = self.transition(command.connection_id).await?;
-        self.repository
+        self.store
             .require_ownership(user_id, command.connection_id)
-            .await
-            .map_err(ConnectionCoordinatorError::Repository)?;
-        if let Some(auth) = transition.authentication() {
-            if auth.expires_at > OffsetDateTime::now_utc() {
-                match self
-                    .sessions
-                    .require_artifact(&auth.provider_id, auth.artifact)
-                    .await
-                {
-                    Ok(()) if auth.expires_at > OffsetDateTime::now_utc() => {
-                        return Err(ConnectionCoordinatorError::ConcurrentSession);
-                    }
-                    Ok(()) | Err(SessionAdmissionError::Changed) => {}
-                    Err(error) => return Err(ConnectionCoordinatorError::Admission(error)),
-                }
-            }
-            transition
-                .retire_authentication()
-                .await
-                .map_err(ConnectionCoordinatorError::Adapter)?;
-        }
-        let (stored, artifact, mut session) = self
+            .await?;
+        self.retire_replaceable_authentication(&transition).await?;
+        let (stored, artifact_id, mut process) = self
             .launch_stored(command.connection_id, command.process_instance_id)
             .await?;
-        let result = async {
-            self.require_artifact(&stored.provider_id, artifact).await?;
-            adapter_response(
-                session
-                    .start_authentication(StartAdapterAuthentication {
-                        credentials: stored.credentials(),
-                        method: command.method.clone(),
-                        values: command.values,
-                    })
-                    .await,
-            )
+        let started: Result<_, CoordinatorError> = async {
+            self.sessions
+                .require_artifact(&stored.provider_id, artifact_id)
+                .await?;
+            Ok(process
+                .start_authentication(StartAuthenticationRequest {
+                    credentials: stored.credentials(),
+                    method: command.method.clone(),
+                    values: command.values,
+                })
+                .await??)
         }
         .await;
-        let step = match result {
-            Ok(step) => step,
+        let progress = match started {
+            Ok(progress) => progress,
             Err(error) => {
-                let _ = session.retire().await;
+                retire(process, transition.connection, "authentication").await;
                 return Err(error);
             }
         };
-        self.commit_authentication_step(
-            &transition,
-            AuthenticationSession {
-                id: command.authentication_id,
-                artifact,
-                expires_at: command.expires_at,
-                session,
-            },
-            command.method,
-            &step,
-            command.started_at,
-        )
-        .await?;
-        Ok(StartedConnectionAuthentication {
-            authentication_id: command.authentication_id,
-            step,
-        })
+        let authentication = Authentication {
+            id: command.authentication_id,
+            artifact: artifact_id,
+            expires_at: command.expires_at,
+            session: process,
+        };
+        self.save_progress(&transition, authentication, command.method, &progress)
+            .await?;
+        Ok(progress)
     }
 
-    async fn continue_authentication(
+    async fn advance(
         &self,
         user_id: Uuid,
-        command: ContinueConnectionAuthentication,
-    ) -> Result<AdapterAuthenticationStep, ConnectionCoordinatorError<L::Error>> {
+        command: ContinueAuthentication,
+    ) -> Result<AuthenticationProgress, CoordinatorError> {
         let transition = self.transition(command.connection_id).await?;
         let stored = self
-            .load_authentication(
-                user_id,
-                &transition,
-                command.authentication_id,
-                command.continued_at,
-            )
+            .active_authentication(user_id, &transition, command.authentication_id)
             .await?;
-        let credentials = self
-            .stored_connection(command.connection_id)
-            .await?
-            .credentials();
-        let mut auth = self.admit_authentication(&transition, &stored).await?;
-        let response = auth
+        let credentials = self.stored(command.connection_id).await?.credentials();
+        let mut authentication = self.take_authentication(&transition, &stored).await?;
+        let answer = authentication
             .session
-            .continue_authentication(ContinueAdapterAuthentication {
+            .continue_authentication(ContinueAuthenticationRequest {
                 credentials,
                 authentication_id: stored.provider_authentication_id,
                 values: command.values,
             })
             .await;
-        let (mut auth, step) =
-            Self::resolve_authentication_call(&transition, auth, response).await?;
-        auth.expires_at = command.expires_at;
-        self.commit_authentication_step(
-            &transition,
-            auth,
-            stored.method,
-            &step,
-            command.continued_at,
-        )
-        .await?;
-        Ok(step)
+        let (mut authentication, progress) =
+            keep_answered(&transition, authentication, answer).await?;
+        authentication.expires_at = command.expires_at;
+        self.save_progress(&transition, authentication, stored.method, &progress)
+            .await?;
+        Ok(progress)
     }
 
-    async fn cancel_authentication(
+    async fn cancel(
         &self,
         user_id: Uuid,
-        command: CancelConnectionAuthentication,
-    ) -> Result<(), ConnectionCoordinatorError<L::Error>> {
-        let transition = self.transition(command.connection_id).await?;
+        connection_id: Uuid,
+        authentication_id: Uuid,
+    ) -> Result<(), CoordinatorError> {
+        let transition = self.transition(connection_id).await?;
         let stored = self
-            .load_authentication(
-                user_id,
-                &transition,
-                command.authentication_id,
-                command.cancelled_at,
-            )
+            .active_authentication(user_id, &transition, authentication_id)
             .await?;
-        let credentials = self
-            .stored_connection(command.connection_id)
-            .await?
-            .credentials();
-        let mut auth = self.admit_authentication(&transition, &stored).await?;
-        let response = auth
+        let credentials = self.stored(connection_id).await?.credentials();
+        let mut authentication = self.take_authentication(&transition, &stored).await?;
+        let answer = authentication
             .session
-            .cancel_authentication(CancelAdapterAuthentication {
+            .cancel_authentication(CancelAuthenticationRequest {
                 authentication_id: stored.provider_authentication_id,
                 credentials,
             })
             .await;
-        let (auth, ()) = Self::resolve_authentication_call(&transition, auth, response).await?;
-        let saved = async {
-            transition
-                .require_dispatch()
-                .map_err(ConnectionCoordinatorError::Admission)?;
-            self.repository
-                .mark_authentication_cancelled(MarkAuthenticationCancelled {
-                    authentication_id: auth.id,
-                    connection_id: transition.connection,
-                    expected_artifact: auth.artifact,
-                    cancelled_at: command.cancelled_at,
-                })
-                .await
-                .map_err(ConnectionCoordinatorError::Repository)
+        let (authentication, ()) = keep_answered(&transition, authentication, answer).await?;
+        let saved: Result<(), CoordinatorError> = async {
+            transition.require_dispatch()?;
+            self.store
+                .cancel_authentication(authentication.id, connection_id, authentication.artifact)
+                .await?;
+            Ok(())
         }
         .await;
-        let retirement = auth.session.retire().await;
+        let retirement = authentication.session.retire().await;
         saved?;
-        retirement.map_err(ConnectionCoordinatorError::Adapter)?;
-        tracing::info!(connection.id = %transition.connection, authentication.id = %auth.id, "connection authentication cancelled");
+        retirement?;
+        tracing::info!(
+            connection.id = %connection_id,
+            authentication.id = %authentication.id,
+            "connection sign-in cancelled"
+        );
         Ok(())
     }
 
-    async fn load_authentication(
+    /// Makes room for a new sign-in, unless another one is still going on.
+    async fn retire_replaceable_authentication(
+        &self,
+        transition: &Transition<'_>,
+    ) -> Result<(), CoordinatorError> {
+        let Some(binding) = transition.authentication() else {
+            return Ok(());
+        };
+        if binding.expires_at > OffsetDateTime::now_utc() {
+            match self
+                .sessions
+                .require_artifact(&binding.provider_id, binding.artifact)
+                .await
+            {
+                Ok(()) if binding.expires_at > OffsetDateTime::now_utc() => {
+                    return Err(CoordinatorError::ConcurrentSession);
+                }
+                Ok(()) | Err(SessionAdmissionError::Changed) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(transition.retire_authentication().await?)
+    }
+
+    async fn active_authentication(
         &self,
         user_id: Uuid,
-        transition: &ConnectionTransition<'_, L::Session>,
-        id: Uuid,
-        at: OffsetDateTime,
-    ) -> Result<StoredAuthenticationSession, ConnectionCoordinatorError<L::Error>> {
-        self.repository
+        transition: &Transition<'_>,
+        authentication_id: Uuid,
+    ) -> Result<connections::AuthenticationSession, CoordinatorError> {
+        self.store
             .require_ownership(user_id, transition.connection)
-            .await
-            .map_err(ConnectionCoordinatorError::Repository)?;
+            .await?;
         let stored = self
-            .repository
-            .load_authentication_session(id)
-            .await
-            .map_err(ConnectionCoordinatorError::Repository)?
+            .store
+            .authentication(authentication_id)
+            .await?
             .filter(|stored| stored.connection_id == transition.connection)
-            .ok_or(ConnectionCoordinatorError::AuthenticationNotFound)?;
-        if !stored.active || stored.expires_at <= at.max(OffsetDateTime::now_utc()) {
-            return Err(ConnectionCoordinatorError::AuthenticationNotActive);
+            .ok_or(CoordinatorError::AuthenticationNotFound)?;
+        if !stored.active || stored.expires_at <= OffsetDateTime::now_utc() {
+            return Err(CoordinatorError::AuthenticationNotActive);
         }
         Ok(stored)
     }
 
-    async fn admit_authentication(
+    async fn take_authentication(
         &self,
-        transition: &ConnectionTransition<'_, L::Session>,
-        stored: &StoredAuthenticationSession,
-    ) -> Result<AuthenticationSession<L::Session>, ConnectionCoordinatorError<L::Error>> {
+        transition: &Transition<'_>,
+        stored: &connections::AuthenticationSession,
+    ) -> Result<Authentication, CoordinatorError> {
         let binding = transition
             .authentication()
-            .filter(|auth| auth.id == stored.authentication_id)
-            .ok_or(ConnectionCoordinatorError::AuthenticationSessionUnavailable)?;
+            .filter(|binding| binding.id == stored.id)
+            .ok_or(CoordinatorError::AuthenticationSessionUnavailable)?;
         if let Err(error) = self
+            .sessions
             .require_artifact(&binding.provider_id, binding.artifact)
             .await
         {
-            if matches!(
-                &error,
-                ConnectionCoordinatorError::Admission(SessionAdmissionError::Changed)
-            ) && let Some(auth) = transition.take_authentication(binding.id)
+            if matches!(error, SessionAdmissionError::Changed)
+                && let Some(authentication) = transition.take_authentication(binding.id)
             {
-                let _ = auth.session.retire().await;
+                retire(
+                    authentication.session,
+                    transition.connection,
+                    "authentication",
+                )
+                .await;
             }
-            return Err(error);
+            return Err(error.into());
         }
         if binding.expires_at.min(stored.expires_at) <= OffsetDateTime::now_utc() {
-            return Err(ConnectionCoordinatorError::AuthenticationNotActive);
+            return Err(CoordinatorError::AuthenticationNotActive);
         }
         transition
             .take_authentication(binding.id)
-            .ok_or(ConnectionCoordinatorError::AuthenticationSessionUnavailable)
+            .ok_or(CoordinatorError::AuthenticationSessionUnavailable)
     }
 
-    async fn resolve_authentication_call<T>(
-        transition: &ConnectionTransition<'_, L::Session>,
-        auth: AuthenticationSession<L::Session>,
-        response: Result<AdapterOperationResult<T>, L::Error>,
-    ) -> Result<(AuthenticationSession<L::Session>, T), ConnectionCoordinatorError<L::Error>> {
-        match response {
-            Ok(Ok(value)) => Ok((auth, value)),
-            Ok(Err(rejection)) => {
-                let _ = Self::install_authentication(transition, auth).await;
-                Err(ConnectionCoordinatorError::Rejected(rejection))
-            }
-            Err(error) => {
-                let _ = auth.session.retire().await;
-                Err(ConnectionCoordinatorError::Adapter(error))
-            }
-        }
-    }
-
-    async fn commit_authentication_step(
+    async fn save_progress(
         &self,
-        transition: &ConnectionTransition<'_, L::Session>,
-        auth: AuthenticationSession<L::Session>,
+        transition: &Transition<'_>,
+        authentication: Authentication,
         method: String,
-        step: &AdapterAuthenticationStep,
-        updated_at: OffsetDateTime,
-    ) -> Result<(), ConnectionCoordinatorError<L::Error>> {
-        let completed = matches!(&step.state, AuthenticationState::Completed { .. });
-        let saved = async {
-            transition
-                .require_dispatch()
-                .map_err(ConnectionCoordinatorError::Admission)?;
-            let ready = if completed {
-                self.mark_unavailable(transition.connection, updated_at)
-                    .await?;
-                transition.take_ready()
-            } else {
-                None
-            };
-            let saved = self
-                .repository
-                .save_authentication_step(SaveAuthenticationStep {
-                    expected_artifact: Some(auth.artifact),
-                    authentication_id: auth.id,
-                    connection_id: transition.connection,
-                    method,
-                    step: step.clone(),
-                    expires_at: auth.expires_at,
-                    updated_at,
-                })
-                .await
-                .map_err(ConnectionCoordinatorError::Repository);
-            if let Some(ready) = ready {
-                Self::retire_after_authentication(transition.connection, "ready", ready).await;
+        progress: &AuthenticationProgress,
+    ) -> Result<(), CoordinatorError> {
+        let connection_id = transition.connection;
+        let saved: Result<(), CoordinatorError> = async {
+            transition.require_dispatch()?;
+            let mut ready = None;
+            if matches!(progress.state, AuthenticationState::Completed { .. }) {
+                self.mark_unavailable(connection_id).await?;
+                ready = transition.take_ready();
             }
-            saved
+            let saved = self
+                .store
+                .save_authentication(SaveAuthentication {
+                    authentication_id: authentication.id,
+                    connection_id,
+                    expected_artifact: Some(authentication.artifact),
+                    method,
+                    progress: progress.clone(),
+                    expires_at: authentication.expires_at,
+                })
+                .await;
+            if let Some(ready) = ready {
+                retire(ready, connection_id, "ready").await;
+            }
+            Ok(saved?)
         }
         .await;
         if let Err(error) = saved {
-            let _ = auth.session.retire().await;
+            retire(authentication.session, connection_id, "authentication").await;
             return Err(error);
         }
-        tracing::info!(connection.id = %transition.connection, authentication.id = %auth.id, authentication.status = %step.state.name(), "connection authentication advanced");
-        if step.state.is_active() {
-            Self::install_authentication(transition, auth).await
-        } else {
-            Self::retire_after_authentication(
-                transition.connection,
-                "authentication",
-                auth.session,
-            )
-            .await;
-            Ok(())
+        tracing::info!(
+            connection.id = %connection_id,
+            authentication.id = %authentication.id,
+            authentication.status = progress.state.name(),
+            "connection sign-in advanced"
+        );
+        if progress.state.is_active() {
+            return keep(transition, authentication).await;
         }
-    }
-
-    async fn retire_after_authentication(connection: Uuid, role: &str, session: L::Session) {
-        if session.retire().await.is_err() {
-            tracing::warn!(connection.id = %connection, process.role = role, "Provider process retirement failed after authentication");
-        }
-    }
-
-    async fn install_authentication(
-        transition: &ConnectionTransition<'_, L::Session>,
-        auth: AuthenticationSession<L::Session>,
-    ) -> Result<(), ConnectionCoordinatorError<L::Error>> {
-        if let Err(rejected) = transition.install_authentication(auth) {
-            let _ = rejected.retire().await;
-            return Err(ConnectionCoordinatorError::ConcurrentSession);
-        }
+        retire(authentication.session, connection_id, "authentication").await;
         Ok(())
     }
 
-    #[tracing::instrument(name = "connection.open", skip_all, fields(connection.id = %transition.connection, discovery.id = %command.discovery_id))]
-    pub(crate) async fn open(
+    async fn replace_ready(
         &self,
-        transition: &ConnectionTransition<'_, L::Session>,
-        command: OpenConnection,
-    ) -> Result<OpenedConnection, ConnectionCoordinatorError<L::Error>> {
+        transition: &Transition<'_>,
+        discovery_id: Uuid,
+    ) -> Result<(), CoordinatorError> {
         let connection_id = transition.connection;
-        let result = async {
-            let previous = transition.retire_ready().await;
-            let auth = transition.retire_authentication().await;
-            let replaced_session = previous
-                .map_err(ConnectionCoordinatorError::Adapter)?
-                .is_some();
-            auth.map_err(ConnectionCoordinatorError::Adapter)?;
-            let (stored, artifact, mut session) = self
-                .launch_stored(connection_id, format!("discovery-{}", command.discovery_id))
+        let previous = transition.retire_ready().await;
+        let authentication = transition.retire_authentication().await;
+        let replaced = previous?.is_some();
+        authentication?;
+        let (stored, artifact_id, mut process) = self
+            .launch_stored(connection_id, format!("discovery-{discovery_id}"))
+            .await?;
+        let published: Result<(usize, usize), CoordinatorError> = async {
+            let provider_id = &stored.provider_id;
+            self.sessions
+                .require_artifact(provider_id, artifact_id)
                 .await?;
-            let prepared = async {
-                self.require_artifact(&stored.provider_id, artifact).await?;
-                let opened =
-                    adapter_response(session.open_connection(stored.configuration()).await)?;
-                self.require_artifact(&stored.provider_id, artifact).await?;
-                let discovered = adapter_response(session.discover_sources().await)?;
-                let result = OpenedConnection {
+            let opened = process.open_connection(stored.configuration()).await??;
+            self.sessions
+                .require_artifact(provider_id, artifact_id)
+                .await?;
+            let discovered = process.discover_libraries().await??;
+            self.sessions
+                .require_artifact(provider_id, artifact_id)
+                .await?;
+            let counts = (opened.accounts.len(), discovered.libraries.len());
+            self.store
+                .publish(PublishConnection {
                     connection_id,
-                    account_count: opened.accounts.len(),
-                    source_count: discovered.libraries.len(),
-                    replaced_session,
-                };
-                self.require_artifact(&stored.provider_id, artifact).await?;
-                self.repository
-                    .publish_connection_snapshot(PublishConnectionSnapshot {
-                        connection_id,
-                        expected_artifact: Some(artifact),
-                        discovery_id: Some(command.discovery_id),
-                        opened,
-                        discovered,
-                        published_at: command.opened_at,
-                    })
-                    .await
-                    .map_err(ConnectionCoordinatorError::Repository)?;
-                Ok(result)
-            }
-            .await;
-            match prepared {
-                Ok(result) => {
-                    if let Err(rejected) =
-                        transition.install_ready(stored.provider_id, artifact, session)
-                    {
-                        let _ = rejected.retire().await;
-                        return Err(ConnectionCoordinatorError::ConcurrentSession);
-                    }
-                    tracing::info!(
-                        event.name = "connection.opened",
-                        account_count = result.account_count,
-                        source_count = result.source_count,
-                        replaced_session,
-                        "connection opened"
-                    );
-                    Ok(result)
-                }
-                Err(error) => {
-                    let _ = session.retire().await;
-                    Err(error)
-                }
-            }
+                    expected_artifact: Some(artifact_id),
+                    discovery_id: Some(discovery_id),
+                    opened,
+                    discovered,
+                })
+                .await?;
+            Ok(counts)
         }
         .await;
-        if result.is_err() {
-            let _ = self
-                .mark_unavailable(connection_id, command.opened_at)
-                .await;
+        let (account_count, library_count) = match published {
+            Ok(counts) => counts,
+            Err(error) => {
+                retire(process, connection_id, "ready").await;
+                return Err(error);
+            }
+        };
+        if let Err(process) = transition.install_ready(stored.provider_id, artifact_id, process) {
+            retire(process, connection_id, "ready").await;
+            return Err(CoordinatorError::ConcurrentSession);
         }
-        result
-    }
-
-    pub(crate) async fn stop(
-        &self,
-        transition: &ConnectionTransition<'_, L::Session>,
-        stopped_at: OffsetDateTime,
-    ) -> Result<(), ConnectionCoordinatorError<L::Error>> {
-        let retirement = transition.retire_all().await;
-        self.mark_unavailable(transition.connection, stopped_at)
-            .await?;
-        retirement.map_err(ConnectionCoordinatorError::Retirement)
-    }
-
-    async fn mark_unavailable(
-        &self,
-        connection_id: Uuid,
-        updated_at: OffsetDateTime,
-    ) -> Result<(), ConnectionCoordinatorError<L::Error>> {
-        self.repository
-            .mark_connection_unavailable(MarkConnectionUnavailable {
-                connection_id,
-                updated_at,
-            })
-            .await
-            .map_err(ConnectionCoordinatorError::Repository)?;
-        tracing::warn!(event.name = "connection.unavailable", connection.id = %connection_id, "Provider connection became unavailable");
+        tracing::info!(
+            event.name = "connection.opened",
+            account.count = account_count,
+            library.count = library_count,
+            session.replaced = replaced,
+            "connection opened"
+        );
         Ok(())
     }
 
-    async fn require_artifact(
-        &self,
-        provider: &str,
-        artifact: Uuid,
-    ) -> Result<(), ConnectionCoordinatorError<L::Error>> {
-        self.sessions
-            .require_artifact(provider, artifact)
-            .await
-            .map_err(ConnectionCoordinatorError::Admission)
+    async fn mark_unavailable(&self, connection_id: Uuid) -> Result<(), CoordinatorError> {
+        self.store.mark_unavailable(connection_id).await?;
+        tracing::warn!(
+            event.name = "connection.unavailable",
+            connection.id = %connection_id,
+            "provider connection became unavailable"
+        );
+        Ok(())
+    }
+
+    async fn stored(&self, connection_id: Uuid) -> Result<StoredConnection, CoordinatorError> {
+        let stored = self.store.stored(connection_id).await?;
+        Ok(stored.ok_or(ConnectionError::NotFound)?)
+    }
+
+    async fn artifact(&self, provider_id: &str) -> Result<Uuid, CoordinatorError> {
+        let artifact_id = self.sessions.active_artifact(provider_id).await?;
+        Ok(artifact_id.ok_or(SessionAdmissionError::Unavailable)?)
     }
 
     async fn launch_stored(
         &self,
         connection_id: Uuid,
         process_instance_id: String,
-    ) -> Result<(StoredConnection, Uuid, L::Session), ConnectionCoordinatorError<L::Error>> {
-        let stored = self.stored_connection(connection_id).await?;
-        let artifact = self.connection_artifact(&stored.provider_id).await?;
-        let mut session = self
-            .launch_admitted(&stored.provider_id, artifact, process_instance_id)
+    ) -> Result<(StoredConnection, Uuid, ProviderProcess), CoordinatorError> {
+        let stored = self.stored(connection_id).await?;
+        let artifact_id = self.artifact(&stored.provider_id).await?;
+        let mut process = self
+            .launch(&stored.provider_id, artifact_id, process_instance_id)
             .await?;
-        self.repository
-            .bind_credentials(session.take_session(), &stored, artifact, None);
-        Ok((stored, artifact, session))
+        self.store
+            .bind_credentials(process.take_session(), &stored, artifact_id, None);
+        Ok((stored, artifact_id, process))
     }
 
-    async fn stored_connection(
+    async fn launch(
         &self,
-        connection: Uuid,
-    ) -> Result<StoredConnection, ConnectionCoordinatorError<L::Error>> {
-        self.repository
-            .load_connection(connection)
-            .await
-            .map_err(ConnectionCoordinatorError::Repository)?
-            .ok_or(ConnectionCoordinatorError::ConnectionNotFound)
-    }
-
-    async fn connection_artifact(
-        &self,
-        provider: &str,
-    ) -> Result<Uuid, ConnectionCoordinatorError<L::Error>> {
-        self.sessions
-            .active_artifact(provider)
-            .await
-            .map_err(|error| ConnectionCoordinatorError::Repository(error.into()))?
-            .ok_or(ConnectionCoordinatorError::Admission(
-                SessionAdmissionError::Unavailable,
-            ))
-    }
-
-    async fn launch_admitted(
-        &self,
-        provider: &str,
-        artifact: Uuid,
+        provider_id: &str,
+        artifact_id: Uuid,
         process_instance_id: String,
-    ) -> Result<L::Session, ConnectionCoordinatorError<L::Error>> {
-        let mut session = self
+    ) -> Result<ProviderProcess, CoordinatorError> {
+        let mut process = self
             .launcher
-            .launch(LaunchAdapter {
-                provider_id: provider.to_owned(),
-                process_instance_id: process_instance_id.clone(),
-            })
-            .await
-            .map_err(ConnectionCoordinatorError::Adapter)?;
-        let admitted = async {
-            if session.identity().provider_id != provider
-                || session.identity().process_instance_id != process_instance_id
+            .launch(provider_id, process_instance_id.clone())
+            .await?;
+        let admitted: Result<(), CoordinatorError> = async {
+            let identity = process.identity();
+            if identity.provider_id != provider_id
+                || identity.process_instance_id != process_instance_id
             {
-                return Err(ConnectionCoordinatorError::AdapterIdentityMismatch);
+                return Err(CoordinatorError::IdentityMismatch);
             }
-            if session.artifact_id() != Some(artifact) {
-                return Err(ConnectionCoordinatorError::Admission(
-                    SessionAdmissionError::Changed,
-                ));
+            if process.artifact_id() != artifact_id {
+                return Err(SessionAdmissionError::Changed.into());
             }
-            self.require_artifact(provider, artifact).await?;
-            match session
-                .health()
-                .await
-                .map_err(ConnectionCoordinatorError::Adapter)?
-            {
-                Health::Ready => self.require_artifact(provider, artifact).await,
+            self.sessions
+                .require_artifact(provider_id, artifact_id)
+                .await?;
+            match process.health().await? {
+                Health::Ready => {}
                 Health::Degraded(failure) | Health::NotReady(failure) => {
-                    Err(ConnectionCoordinatorError::AdapterNotReady(failure))
+                    return Err(failure.into());
                 }
             }
+            self.sessions
+                .require_artifact(provider_id, artifact_id)
+                .await?;
+            Ok(())
         }
         .await;
         if let Err(error) = admitted {
-            let _ = session.retire().await;
+            if let Err(error) = process.retire().await {
+                tracing::warn!(provider.id = provider_id, %error, "provider retirement failed");
+            }
             return Err(error);
         }
-        Ok(session)
+        Ok(process)
     }
 }
 
-fn adapter_response<T, E>(
-    result: Result<Result<T, AdapterCallError>, E>,
-) -> Result<T, ConnectionCoordinatorError<E>> {
-    result
-        .map_err(ConnectionCoordinatorError::Adapter)?
-        .map_err(ConnectionCoordinatorError::Rejected)
-}
-
-impl<AdapterError> IntoApplicationError for ConnectionCoordinatorError<AdapterError>
-where
-    AdapterError: IntoApplicationError,
-{
-    fn into_application_error(self) -> ApplicationError {
-        match self {
-            Self::ConnectionNotFound => ApplicationError::new(
-                ApplicationErrorCode::ConnectionNotFound,
-                "connection was not found",
-            ),
-            Self::AdapterNotReady(error) | Self::Rejected(error) => error.into_application_error(),
-            Self::ConcurrentSession => ApplicationError::new(
-                ApplicationErrorCode::ConnectionBusy,
-                "connection already has an active operation",
-            ),
-            Self::AuthenticationNotFound => ApplicationError::new(
-                ApplicationErrorCode::AuthenticationNotFound,
-                "authentication was not found",
-            ),
-            Self::AuthenticationNotActive => ApplicationError::new(
-                ApplicationErrorCode::AuthenticationNotActive,
-                "authentication is not active",
-            ),
-            Self::AuthenticationSessionUnavailable => ApplicationError::new(
-                ApplicationErrorCode::AuthenticationSessionUnavailable,
-                "authentication process is unavailable",
-            ),
-            Self::Admission(error) => error.into_application_error(),
-            Self::Retirement(error) => error.into_application_error(),
-            Self::Repository(error) => error.into_application_error(),
-            Self::Adapter(error) => error.into_application_error(),
-            Self::AdapterIdentityMismatch => {
-                ApplicationError::internal("connection adapter operation failed")
+impl From<CoordinatorError> for ApplicationError {
+    fn from(error: CoordinatorError) -> Self {
+        match error {
+            CoordinatorError::IdentityMismatch => {
+                tracing::error!(%error, "provider launch failed");
+                Self::internal("The provider couldn't complete the request.")
             }
+            CoordinatorError::ConcurrentSession => Self::new(
+                ApplicationErrorCode::ConnectionBusy,
+                "Someone is already signing in to this connection. Try again later.",
+            ),
+            CoordinatorError::AuthenticationNotFound => Self::new(
+                ApplicationErrorCode::AuthenticationNotFound,
+                "This sign-in doesn't exist any more. Start again.",
+            ),
+            CoordinatorError::AuthenticationNotActive => Self::new(
+                ApplicationErrorCode::AuthenticationNotActive,
+                "This sign-in has ended. Start again.",
+            ),
+            CoordinatorError::AuthenticationSessionUnavailable => Self::new(
+                ApplicationErrorCode::AuthenticationSessionUnavailable,
+                "The provider stopped during the sign-in. Start again.",
+            ),
+            CoordinatorError::Refused(failure) => failure.into(),
+            CoordinatorError::Admission(error) => error.into(),
+            CoordinatorError::Retirement(error) => error.into(),
+            CoordinatorError::Connection(error) => error.into(),
+            CoordinatorError::Process(error) => error.into(),
+            CoordinatorError::Database(error) => error.into(),
         }
     }
 }
 
-fn interaction_result<T, E: IntoApplicationError>(
-    result: Result<T, ConnectionCoordinatorError<E>>,
-    operation: &'static str,
-    connection: Uuid,
-    authentication: Option<Uuid>,
-) -> Result<T, ApplicationError> {
-    if let Err(ConnectionCoordinatorError::Rejected(error)) = &result {
-        tracing::warn!(
-            connection.id = %connection,
-            authentication.id = authentication.as_ref().map(tracing::field::display),
-            provider.operation = operation,
-            failure.category = ?error.kind,
-            failure.retryable = error.retry.is_retryable(),
-            "provider rejected connection operation"
-        );
+/// What a connection shows after a failed discovery. Only the provider's own words are specific.
+pub(super) fn discovery_failure(error: CoordinatorError) -> ApplicationError {
+    match error {
+        CoordinatorError::Refused(failure) => failure.into(),
+        CoordinatorError::Process(error) => error.into(),
+        error => {
+            tracing::warn!(%error, "library discovery failed");
+            ApplicationError::internal(
+                "Trakkin couldn't find the libraries of this connection. Check it and try again.",
+            )
+        }
     }
-    result.map_err(IntoApplicationError::into_application_error)
 }
 
-impl<L> ConnectionInteraction for ConnectionCoordinator<L>
-where
-    L: AdapterLauncher,
-    L::Error: Send + IntoApplicationError,
-{
-    fn inspect_connection(
-        &self,
-        user_id: Uuid,
-        command: InspectConnection,
-    ) -> ConnectionFuture<'_, ConnectionInspection, ApplicationError> {
-        Box::pin(async move {
-            let connection_id = command.connection_id;
-            let result = self.inspect(user_id, command).await;
-            interaction_result(result, "InspectConnection", connection_id, None)
-        })
+fn refused(
+    operation: &'static str,
+    connection_id: Uuid,
+    authentication_id: Option<Uuid>,
+    error: CoordinatorError,
+) -> ApplicationError {
+    if let CoordinatorError::Refused(failure) = &error {
+        tracing::warn!(
+            connection.id = %connection_id,
+            authentication.id = authentication_id.as_ref().map(tracing::field::display),
+            provider.operation = operation,
+            failure.kind = ?failure.kind,
+            failure.retryable = failure.retry.is_retryable(),
+            "provider refused a request"
+        );
     }
+    error.into()
+}
 
-    fn start_connection_authentication(
-        &self,
-        user_id: Uuid,
-        command: StartConnectionAuthentication,
-    ) -> ConnectionFuture<'_, StartedConnectionAuthentication, ApplicationError> {
-        Box::pin(async move {
-            let connection_id = command.connection_id;
-            let authentication_id = command.authentication_id;
-            let result = self.start_authentication(user_id, command).await;
-            interaction_result(
-                result,
-                "StartAuthentication",
-                connection_id,
-                Some(authentication_id),
+/// Keeps the sign-in open if the provider only refused a step, and ends it if the call failed.
+async fn keep_answered<T>(
+    transition: &Transition<'_>,
+    authentication: Authentication,
+    answer: Answer<T>,
+) -> Result<(Authentication, T), CoordinatorError> {
+    match answer {
+        Ok(Ok(value)) => Ok((authentication, value)),
+        Ok(Err(failure)) => {
+            let _ = keep(transition, authentication).await;
+            Err(failure.into())
+        }
+        Err(error) => {
+            retire(
+                authentication.session,
+                transition.connection,
+                "authentication",
             )
-        })
+            .await;
+            Err(error.into())
+        }
     }
+}
 
-    fn continue_connection_authentication(
-        &self,
-        user_id: Uuid,
-        command: ContinueConnectionAuthentication,
-    ) -> ConnectionFuture<'_, AdapterAuthenticationStep, ApplicationError> {
-        Box::pin(async move {
-            let connection_id = command.connection_id;
-            let authentication_id = command.authentication_id;
-            let result = self.continue_authentication(user_id, command).await;
-            interaction_result(
-                result,
-                "ContinueAuthentication",
-                connection_id,
-                Some(authentication_id),
-            )
-        })
+async fn keep(
+    transition: &Transition<'_>,
+    authentication: Authentication,
+) -> Result<(), CoordinatorError> {
+    if let Err(process) = transition.install_authentication(authentication) {
+        retire(process, transition.connection, "authentication").await;
+        return Err(CoordinatorError::ConcurrentSession);
     }
+    Ok(())
+}
 
-    fn cancel_connection_authentication(
-        &self,
-        user_id: Uuid,
-        command: CancelConnectionAuthentication,
-    ) -> ConnectionFuture<'_, (), ApplicationError> {
-        Box::pin(async move {
-            let connection_id = command.connection_id;
-            let authentication_id = command.authentication_id;
-            let result = self.cancel_authentication(user_id, command).await;
-            interaction_result(
-                result,
-                "CancelAuthentication",
-                connection_id,
-                Some(authentication_id),
-            )
-        })
+async fn retire(process: ProviderProcess, connection_id: Uuid, role: &'static str) {
+    if let Err(error) = process.retire().await {
+        tracing::warn!(
+            connection.id = %connection_id,
+            process.role = role,
+            %error,
+            "provider retirement failed"
+        );
     }
 }
 
@@ -803,40 +728,36 @@ where
 mod tests {
     use std::time::Duration;
 
-    use trakkin_provider_sdk::common::FailureRetryAdvice;
+    use trakkin_provider_sdk::common::{FailureKind, FailureRetryAdvice, FieldProblem};
 
     use super::*;
-    use crate::adapters::{
-        contract::{AdapterFailureCategory, AdapterFieldProblem},
-        provider::AdapterProcessError,
-    };
 
     #[test]
-    fn a_rejection_keeps_what_the_provider_said_and_a_transport_failure_stays_private() {
-        let rejection = || {
-            ConnectionCoordinatorError::<AdapterProcessError>::Rejected(AdapterCallError {
-                kind: AdapterFailureCategory::RateLimited,
+    fn a_refusal_keeps_what_the_provider_said_and_a_transport_failure_stays_private() {
+        let refusal = || {
+            CoordinatorError::Refused(Failure {
+                kind: FailureKind::RateLimited,
                 code: "remote_rate_limit".into(),
                 message: "provider request limit reached".into(),
                 retry: FailureRetryAdvice::retry_after(Duration::from_secs(30)),
-                field_problems: vec![AdapterFieldProblem {
+                field_problems: vec![FieldProblem {
                     path: "account".into(),
                     code: "temporarily_limited".into(),
                     message: "account is temporarily limited".into(),
                 }],
             })
         };
-        let error = rejection().into_application_error();
+        let error = ApplicationError::from(refusal());
         assert_eq!(error.code, ApplicationErrorCode::ProviderRateLimited);
         assert_eq!(error.provider_code(), Some("remote_rate_limit"));
         assert_eq!(error.field_problems.len(), 1);
         assert!(error.retry().is_some_and(|retry| retry.retryable));
-        let discovery = discovery_failure(rejection());
+        let discovery = discovery_failure(refusal());
         assert_eq!(discovery.message, "provider request limit reached");
 
         let status = tonic::Status::internal("private transport detail");
-        let transport = ConnectionCoordinatorError::Adapter(AdapterProcessError::Rpc(status));
-        let error = transport.into_application_error();
+        let transport = CoordinatorError::Process(ProviderProcessError::Rpc(status));
+        let error = ApplicationError::from(transport);
         assert_eq!(error.code, ApplicationErrorCode::Internal);
         assert!(!error.message.contains("private"));
     }

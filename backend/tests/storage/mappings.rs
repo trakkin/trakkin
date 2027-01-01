@@ -3,7 +3,7 @@ use std::{collections::BTreeSet, time::Duration};
 use trakkin::{
     error::ApplicationErrorCode,
     models::{
-        auth::OWNER_ID,
+        auth::ADMIN_ID,
         catalog::{Artwork, ContentAddress, Item, MetadataField, Profile},
         mappings::{
             CheckMapping, DecideMapping, ListMappingPositions, MappingOperator, QueryMappings,
@@ -241,7 +241,7 @@ async fn catalog_examples_prefer_direct_identifiers_and_follow_user_visibility()
     assert_eq!(item.reference, reference);
     assert_eq!(item.title, "The Matrix");
     let details = catalog
-        .item(OWNER_ID, item.source_id, &item.item_key)
+        .item(ADMIN_ID, item.source_id, &item.item_key)
         .await
         .unwrap();
     assert_eq!(details.metadata, movie.metadata);
@@ -253,7 +253,7 @@ async fn catalog_examples_prefer_direct_identifiers_and_follow_user_visibility()
     movie.metadata.clear();
     catalog.record(&destination, &movie).await.unwrap();
     let updated = catalog
-        .item(OWNER_ID, item.source_id, &item.item_key)
+        .item(ADMIN_ID, item.source_id, &item.item_key)
         .await
         .unwrap();
     assert!(updated.metadata.is_empty());
@@ -336,13 +336,13 @@ async fn the_editor_finds_entries_and_positions_in_the_users_catalog() {
         };
         store.search_entries(command).await.unwrap()
     };
-    let search = async |query: &str| search_library(OWNER_ID, query, None).await;
+    let search = async |query: &str| search_library(ADMIN_ID, query, None).await;
     for (query, found) in [("expanse", 1), (SHOW, 1), ("%", 0)] {
         assert_eq!(search(query).await.len(), found, "{query}");
     }
     for (user, library, found) in [
-        (OWNER_ID, catalog::DESTINATION, 1),
-        (OWNER_ID, catalog::SOURCE, 0),
+        (ADMIN_ID, catalog::DESTINATION, 1),
+        (ADMIN_ID, catalog::SOURCE, 0),
         (Uuid::new_v4(), catalog::DESTINATION, 0),
     ] {
         let entries = search_library(user, "expanse", Some(library)).await;
@@ -372,7 +372,7 @@ async fn the_editor_finds_entries_and_positions_in_the_users_catalog() {
 
     let positions = store
         .positions(ListMappingPositions {
-            user_id: OWNER_ID,
+            user_id: ADMIN_ID,
             reference: SHOW.into(),
             target: "episode".into(),
             cursor: None,
@@ -384,7 +384,7 @@ async fn the_editor_finds_entries_and_positions_in_the_users_catalog() {
 
     let check = async |text: &str, form: Option<&StatementForm>| {
         let command = CheckMapping {
-            user_id: OWNER_ID,
+            user_id: ADMIN_ID,
             text: text.into(),
             form: form.cloned(),
         };

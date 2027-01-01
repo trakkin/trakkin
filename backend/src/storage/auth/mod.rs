@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
-    models::auth::{OWNER_ID, OidcSettings, User},
+    models::auth::{ADMIN_ID, OidcSettings, User},
     services::instance::Preferences,
 };
 
@@ -78,7 +78,7 @@ pub(crate) async fn rotate_oidc(
     tx: &mut PgConnection,
     old: &ConnectionMasterKey,
     new: &ConnectionMasterKey,
-) -> Result<(), super::connections::ConnectionPersistenceError> {
+) -> Result<(), super::connections::ConnectionError> {
     if let Some((id, nonce, ciphertext)) = sqlx::query_as::<_, (Uuid, Vec<u8>, Vec<u8>)>(
         "SELECT id, nonce, ciphertext FROM login_oidc FOR UPDATE",
     )
@@ -99,7 +99,7 @@ pub(crate) async fn rotate_oidc(
 pub(crate) async fn remove_unreadable_oidc(
     tx: &mut PgConnection,
     master_key: &ConnectionMasterKey,
-) -> Result<bool, super::connections::ConnectionPersistenceError> {
+) -> Result<bool, super::connections::ConnectionError> {
     let unreadable = sqlx::query_as::<_, (Uuid, Vec<u8>, Vec<u8>)>(
         "SELECT id, nonce, ciphertext FROM login_oidc",
     )
@@ -463,7 +463,7 @@ WHERE
         .map_err(unavailable)
     }
 
-    pub async fn setup_owner(
+    pub async fn create_admin(
         &self,
         name: &str,
         login: Login<'_>,
@@ -472,12 +472,12 @@ WHERE
         let mut tx = self.pool.begin().await.map_err(unavailable)?;
         complete_setup(&mut tx, true).await?;
         sqlx::query("UPDATE app_users SET name = $2 WHERE id = $1")
-            .bind(OWNER_ID)
+            .bind(ADMIN_ID)
             .bind(name)
             .execute(&mut *tx)
             .await
             .map_err(unavailable)?;
-        self.link_identity(&mut tx, OWNER_ID, login, settings)
+        self.link_identity(&mut tx, ADMIN_ID, login, settings)
             .await?;
         tx.commit().await.map_err(unavailable)
     }

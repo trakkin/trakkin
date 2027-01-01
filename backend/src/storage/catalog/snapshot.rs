@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use sqlx::{PgConnection, QueryBuilder, types::Json};
 use uuid::Uuid;
 
-use super::{CatalogStore, Error};
+use super::{CatalogError, CatalogStore};
 use crate::models::{
     catalog::{CatalogEvent, Event, IdentifierPrecedence, Item, Profile},
     sync::{ContentEvidence, LibraryRevision},
@@ -32,7 +32,7 @@ impl CatalogStore {
         &self,
         target: &super::SourceTarget,
         profile: &crate::models::catalog::Profile,
-    ) -> Result<(), Error> {
+    ) -> Result<(), CatalogError> {
         let mut tx = self.0.begin().await?;
         super::check_target(&mut tx, target).await?;
         sqlx::query(
@@ -59,7 +59,7 @@ WHERE source_id = $1 AND profile IS DISTINCT FROM $2
         user_id: Uuid,
         sources: &[Uuid],
         inputs: &[Uuid],
-    ) -> Result<Vec<LibraryRevision>, Error> {
+    ) -> Result<Vec<LibraryRevision>, CatalogError> {
         let basis = revisions(
             &mut *self.0.acquire().await?,
             user_id,
@@ -69,7 +69,7 @@ WHERE source_id = $1 AND profile IS DISTINCT FROM $2
         )
         .await?;
         if basis.len() != sources.len() {
-            return Err(Error::Unavailable);
+            return Err(CatalogError::Unavailable);
         }
         Ok(basis)
     }
@@ -81,7 +81,7 @@ WHERE source_id = $1 AND profile IS DISTINCT FROM $2
         inputs: &[Uuid],
         history: bool,
         scope: Scope<'_>,
-    ) -> Result<Snapshot, Error> {
+    ) -> Result<Snapshot, CatalogError> {
         let mut tx = self.0.begin().await?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             .execute(&mut *tx)
@@ -100,10 +100,10 @@ impl Snapshot {
         inputs: &[Uuid],
         history: bool,
         selection: Scope<'_>,
-    ) -> Result<Self, Error> {
+    ) -> Result<Self, CatalogError> {
         let basis = revisions(tx, user_id, sources, inputs, false).await?;
         if basis.len() != sources.len() {
-            return Err(Error::Unavailable);
+            return Err(CatalogError::Unavailable);
         }
         let profiles: BTreeMap<_, _> = sqlx::query_as::<_, (Uuid, Json<Profile>)>(
             r#"
@@ -236,7 +236,7 @@ impl Scope<'_> {
         tx: &mut PgConnection,
         sources: &[Uuid],
         basis: &[LibraryRevision],
-    ) -> Result<Option<(String, Vec<String>)>, Error> {
+    ) -> Result<Option<(String, Vec<String>)>, CatalogError> {
         if matches!(self, Self::All) {
             return Ok(None);
         }
@@ -259,7 +259,7 @@ async fn changes_since(
     sources: &[Uuid],
     previous: &ContentEvidence,
     basis: &[LibraryRevision],
-) -> Result<Option<Vec<String>>, Error> {
+) -> Result<Option<Vec<String>>, CatalogError> {
     if previous.basis.len() != basis.len()
         || previous.basis.iter().zip(basis).any(|(then, now)| {
             !now.compatible(then)
@@ -302,7 +302,7 @@ async fn related_roots(
     tx: &mut PgConnection,
     sources: &[Uuid],
     seeds: &[String],
-) -> Result<Option<Vec<String>>, Error> {
+) -> Result<Option<Vec<String>>, CatalogError> {
     if seeds.is_empty() || seeds.len() > MAX_SCOPE {
         return Ok(None);
     }
@@ -341,7 +341,7 @@ pub(super) async fn items(
     tx: &mut PgConnection,
     sources: &[Uuid],
     scope: Option<&[String]>,
-) -> Result<Vec<(Uuid, Item)>, Error> {
+) -> Result<Vec<(Uuid, Item)>, CatalogError> {
     let mut query = QueryBuilder::new(
         "SELECT source_id, document FROM catalog_items WHERE removed_at IS NULL AND source_id = any(",
     );
@@ -362,7 +362,7 @@ async fn restore_origins(
     inputs: &[Uuid],
     items: &mut [(Uuid, Item)],
     scoped: bool,
-) -> Result<(), Error> {
+) -> Result<(), CatalogError> {
     use crate::models::{catalog::Field, sync::ProposedWrite};
     let mut query = QueryBuilder::new(
         "SELECT o.source_id, o.item_key, o.field_key, w.document
@@ -420,7 +420,7 @@ async fn history_snapshot(
     tx: &mut PgConnection,
     sources: &[Uuid],
     inputs: Option<&[Uuid]>,
-) -> Result<Vec<(Uuid, CatalogEvent)>, Error> {
+) -> Result<Vec<(Uuid, CatalogEvent)>, CatalogError> {
     let rows: Vec<(Uuid, Uuid, Json<Event>)> = if let Some(inputs) = inputs {
         sqlx::query_as(
             r#"

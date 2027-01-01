@@ -33,7 +33,7 @@ use observations::{Observation, ScanStamp, record_items};
 pub struct CatalogStore(PgPool);
 
 #[derive(Debug, thiserror::Error)]
-pub enum Error {
+pub enum CatalogError {
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error("catalog source is unavailable")]
@@ -108,16 +108,16 @@ struct TargetRow {
     revision: i64,
 }
 
-impl From<Error> for ApplicationError {
-    fn from(error: Error) -> Self {
+impl From<CatalogError> for ApplicationError {
+    fn from(error: CatalogError) -> Self {
         match error {
-            Error::Unavailable => {
-                Self::new(ApplicationErrorCode::SourceNotFound, error.to_string())
+            CatalogError::Unavailable => {
+                Self::new(ApplicationErrorCode::LibraryNotFound, error.to_string())
             }
-            Error::Invalid(_) | Error::Changed => {
+            CatalogError::Invalid(_) | CatalogError::Changed => {
                 Self::new(ApplicationErrorCode::InvalidRequest, error.to_string())
             }
-            Error::Database(error) => {
+            CatalogError::Database(error) => {
                 tracing::error!(%error, "catalog storage failed");
                 Self::internal("catalog storage failed")
             }
@@ -144,7 +144,7 @@ impl CatalogStore {
         Self(pool)
     }
 
-    pub async fn owns(&self, user_id: Uuid, source: Uuid) -> Result<(), Error> {
+    pub async fn owns(&self, user_id: Uuid, source: Uuid) -> Result<(), CatalogError> {
         Self::require_owned(&self.0, user_id, source).await
     }
 
@@ -152,7 +152,7 @@ impl CatalogStore {
         db: impl sqlx::PgExecutor<'a>,
         user_id: Uuid,
         source: Uuid,
-    ) -> Result<(), Error> {
+    ) -> Result<(), CatalogError> {
         let owned: bool = sqlx::query_scalar(
             r#"
 SELECT EXISTS(
@@ -171,10 +171,10 @@ SELECT EXISTS(
         .bind(user_id)
         .fetch_one(db)
         .await?;
-        owned.then_some(()).ok_or(Error::Unavailable)
+        owned.then_some(()).ok_or(CatalogError::Unavailable)
     }
 
-    pub async fn target(&self, source: Uuid) -> Result<SourceTarget, Error> {
+    pub async fn target(&self, source: Uuid) -> Result<SourceTarget, CatalogError> {
         let row: TargetRow = sqlx::query_as(
             r#"
 SELECT
@@ -194,11 +194,11 @@ WHERE
         .bind(source)
         .fetch_optional(&self.0)
         .await?
-        .ok_or(Error::Unavailable)?;
+        .ok_or(CatalogError::Unavailable)?;
         Ok(row.into())
     }
 
-    pub async fn queue(&self, user_id: Uuid, source: Uuid) -> Result<Scan, Error> {
+    pub async fn queue(&self, user_id: Uuid, source: Uuid) -> Result<Scan, CatalogError> {
         self.owns(user_id, source).await?;
         sqlx::query(
             r#"
@@ -214,10 +214,10 @@ VALUES (gen_random_uuid(), $1, 'queued') ON CONFLICT DO NOTHING
         .await?;
         self.latest(user_id, source)
             .await?
-            .ok_or(Error::Unavailable)
+            .ok_or(CatalogError::Unavailable)
     }
 
-    pub async fn latest(&self, user_id: Uuid, source: Uuid) -> Result<Option<Scan>, Error> {
+    pub async fn latest(&self, user_id: Uuid, source: Uuid) -> Result<Option<Scan>, CatalogError> {
         self.owns(user_id, source).await?;
         Ok(sqlx::query_as(
             r#"
@@ -259,7 +259,7 @@ LIMIT 1
     }
 
     /// Only libraries that an automatic policy reads from. Nothing else reacts to a change.
-    pub async fn followed_sources(&self) -> Result<Vec<FollowKey>, Error> {
+    pub async fn followed_sources(&self) -> Result<Vec<FollowKey>, CatalogError> {
         Ok(sqlx::query_as(
             r#"
 SELECT
@@ -285,7 +285,7 @@ ORDER BY s.id
     }
 
     /// Queues scans for the connections whose timer is due.
-    async fn start_timed_scans(&self) -> Result<bool, Error> {
+    async fn start_timed_scans(&self) -> Result<bool, CatalogError> {
         let mut tx = self.0.begin().await?;
         let now = OffsetDateTime::now_utc();
         let due: Vec<(Uuid, String)> = sqlx::query_as(
@@ -301,33 +301,21 @@ FOR UPDATE SKIP LOCKED
         .fetch_all(&mut *tx)
         .await?;
         for (connection, timer) in &due {
-            let next = cron::next(timer, now).map_err(|error| Error::Invalid(error.to_string()))?;
+            let next =
+                cron::next(timer, now).map_err(|error| CatalogError::Invalid(error.to_string()))?;
             sqlx::query("UPDATE connections SET next_scan_at = $2 WHERE id = $1")
                 .bind(connection)
                 .bind(next)
                 .execute(&mut *tx)
                 .await?;
-            sqlx::query(
-                r#"
-INSERT INTO catalog_scans (id, source_id, status)
-SELECT gen_random_uuid() AS id, id AS source_id, 'queued' AS status
-FROM sources
-WHERE
-    connection_id = $1 AND included AND removed_at IS NULL
-    AND availability = 'available'
-ON CONFLICT DO NOTHING
-"#,
-            )
-            .bind(connection)
-            .execute(&mut *tx)
-            .await?;
+            queue_scans(&mut tx, *connection).await?;
         }
         tx.commit().await?;
         Ok(!due.is_empty())
     }
 
     /// Queues the first scan of new libraries, timed scans and retries.
-    pub async fn schedule_scans(&self) -> Result<bool, Error> {
+    pub async fn schedule_scans(&self) -> Result<bool, CatalogError> {
         let timed = self.start_timed_scans().await?;
         let queued = sqlx::query(
             r#"
@@ -372,7 +360,7 @@ LIMIT 32 ON CONFLICT DO NOTHING
         &self,
         user_id: Uuid,
         connection: Uuid,
-    ) -> Result<Option<Uuid>, Error> {
+    ) -> Result<Option<Uuid>, CatalogError> {
         Ok(sqlx::query_scalar(
             r#"
 SELECT callback_key
@@ -389,7 +377,10 @@ WHERE
         .await?)
     }
 
-    pub(crate) async fn callback_sources(&self, key: Uuid) -> Result<Vec<SourceTarget>, Error> {
+    pub(crate) async fn callback_sources(
+        &self,
+        key: Uuid,
+    ) -> Result<Vec<SourceTarget>, CatalogError> {
         let rows = sqlx::query_as::<_, TargetRow>(
             r#"
 SELECT
@@ -413,7 +404,7 @@ ORDER BY s.id
         Ok(rows.into_iter().map(Into::into).collect())
     }
 
-    pub(crate) async fn queue_signal(&self, target: &SourceTarget) -> Result<(), Error> {
+    pub(crate) async fn queue_signal(&self, target: &SourceTarget) -> Result<(), CatalogError> {
         let mut tx = self.0.begin().await?;
         check_target(&mut tx, target).await?;
         sqlx::query(
@@ -438,11 +429,11 @@ DO UPDATE
         Ok(())
     }
 
-    pub async fn claim(&self) -> Result<Option<Scan>, Error> {
+    pub async fn claim(&self) -> Result<Option<Scan>, CatalogError> {
         self.claim_scan(None).await
     }
 
-    pub(crate) async fn claim_scan(&self, id: Option<Uuid>) -> Result<Option<Scan>, Error> {
+    pub(crate) async fn claim_scan(&self, id: Option<Uuid>) -> Result<Option<Scan>, CatalogError> {
         Ok(sqlx::query_as(
             r#"
 WITH NEXT AS (
@@ -473,7 +464,7 @@ ITEM_COUNT, ERROR
         .await?)
     }
 
-    pub async fn recover(&self) -> Result<(), Error> {
+    pub async fn recover(&self) -> Result<(), CatalogError> {
         sqlx::query(
             r#"
 UPDATE catalog_scans
@@ -490,7 +481,7 @@ WHERE status = 'running'
         Ok(())
     }
 
-    pub(crate) async fn confirming(&self, scan: Uuid) -> Result<(), Error> {
+    pub(crate) async fn confirming(&self, scan: Uuid) -> Result<(), CatalogError> {
         if sqlx::query(
             r#"
 UPDATE catalog_scans SET confirmations_pending = TRUE
@@ -503,7 +494,7 @@ WHERE id = $1 AND status = 'running'
         .rows_affected()
             != 1
         {
-            return Err(Error::Changed);
+            return Err(CatalogError::Changed);
         }
         Ok(())
     }
@@ -513,7 +504,7 @@ WHERE id = $1 AND status = 'running'
         scan: Uuid,
         reason: Option<&str>,
         delay: i64,
-    ) -> Result<(), Error> {
+    ) -> Result<(), CatalogError> {
         sqlx::query(
             "UPDATE catalog_scans
 SET history_error = $2, retry_at = scan_retry_at(source_id, retries, $3)
@@ -533,7 +524,7 @@ WHERE id = $1",
         scan: Uuid,
         after: Option<&str>,
         limit: u32,
-    ) -> Result<Vec<String>, Error> {
+    ) -> Result<Vec<String>, CatalogError> {
         Ok(sqlx::query_scalar(
             r#"
 SELECT item.item_key
@@ -568,7 +559,7 @@ LIMIT $4
         items: &[Item],
         absent: &[String],
         terminal: Option<ScanStatus>,
-    ) -> Result<(), Error> {
+    ) -> Result<(), CatalogError> {
         let mut tx = self.0.begin().await?;
         let user_id = check_target(&mut tx, target).await?;
         let started_at: time::OffsetDateTime = sqlx::query_scalar(
@@ -582,7 +573,7 @@ WHERE id = $1 AND source_id = $2 AND status = 'running'
         .bind(target.id)
         .fetch_optional(&mut *tx)
         .await?
-        .ok_or(Error::Changed)?;
+        .ok_or(CatalogError::Changed)?;
         let initialized: bool = sqlx::query_scalar(
             r#"
 SELECT EXISTS(
@@ -639,12 +630,15 @@ WHERE
 "#,
         )
         .bind(scan)
-        .bind(i32::try_from(items.len()).map_err(|_| Error::Invalid("too many items".into()))?)
+        .bind(
+            i32::try_from(items.len())
+                .map_err(|_| CatalogError::Invalid("too many items".into()))?,
+        )
         .bind(terminal)
         .execute(&mut *tx)
         .await?;
         if changed.rows_affected() != 1 {
-            return Err(Error::Changed);
+            return Err(CatalogError::Changed);
         }
         if !absent.is_empty() {
             removed = sqlx::query(
@@ -730,7 +724,7 @@ WHERE scan.id = $3
         Ok(())
     }
 
-    pub async fn retire(&self, target: &SourceTarget, key: &str) -> Result<(), Error> {
+    pub async fn retire(&self, target: &SourceTarget, key: &str) -> Result<(), CatalogError> {
         let mut tx = self.0.begin().await?;
         check_target(&mut tx, target).await?;
         let retired = sqlx::query(
@@ -759,7 +753,7 @@ WHERE
         Ok(())
     }
 
-    pub async fn fail(&self, scan: Uuid, error: &ApplicationError) -> Result<(), Error> {
+    pub async fn fail(&self, scan: Uuid, error: &ApplicationError) -> Result<(), CatalogError> {
         sqlx::query(
             r#"
 WITH failed AS (
@@ -796,7 +790,7 @@ JOIN connections c ON c.id = s.connection_id
         .bind(scan)
         .bind(&error.message)
         .bind(error.background_retry_seconds())
-        .bind(error.code == ApplicationErrorCode::SourceNotFound)
+        .bind(error.code == ApplicationErrorCode::LibraryNotFound)
         .execute(&self.0)
         .await?;
         Ok(())
@@ -806,7 +800,7 @@ JOIN connections c ON c.id = s.connection_id
         &self,
         target: &SourceTarget,
         items: &[Item],
-    ) -> Result<(), Error> {
+    ) -> Result<(), CatalogError> {
         let mut tx = self.0.begin().await?;
         let user = check_target(&mut tx, target).await?;
         record_items(
@@ -826,7 +820,11 @@ JOIN connections c ON c.id = s.connection_id
         Ok(())
     }
 
-    pub async fn items(&self, user_id: Uuid, sources: &[Uuid]) -> Result<Vec<(Uuid, Item)>, Error> {
+    pub async fn items(
+        &self,
+        user_id: Uuid,
+        sources: &[Uuid],
+    ) -> Result<Vec<(Uuid, Item)>, CatalogError> {
         for &source in sources {
             self.owns(user_id, source).await?;
         }
@@ -834,10 +832,31 @@ JOIN connections c ON c.id = s.connection_id
     }
 }
 
+pub(crate) async fn queue_scans(
+    tx: &mut sqlx::PgConnection,
+    connection: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"
+INSERT INTO catalog_scans (id, source_id, status)
+SELECT gen_random_uuid() AS id, id AS source_id, 'queued' AS status
+FROM sources
+WHERE
+    connection_id = $1 AND included AND removed_at IS NULL
+    AND availability = 'available'
+ON CONFLICT DO NOTHING
+"#,
+    )
+    .bind(connection)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
 pub(crate) async fn check_target(
     tx: &mut sqlx::PgConnection,
     target: &SourceTarget,
-) -> Result<Uuid, Error> {
+) -> Result<Uuid, CatalogError> {
     sqlx::query_scalar(
         r#"
 WITH provider AS (
@@ -869,10 +888,14 @@ FOR SHARE OF c
     .bind(target.artifact)
     .fetch_optional(tx)
     .await?
-    .ok_or(Error::Changed)
+    .ok_or(CatalogError::Changed)
 }
 
-async fn advance(tx: &mut sqlx::PgConnection, source: Uuid, addresses: bool) -> Result<i64, Error> {
+async fn advance(
+    tx: &mut sqlx::PgConnection,
+    source: Uuid,
+    addresses: bool,
+) -> Result<i64, CatalogError> {
     Ok(sqlx::query_scalar(
         r#"
 UPDATE catalog_source_updates

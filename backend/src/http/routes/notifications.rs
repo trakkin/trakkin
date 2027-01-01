@@ -10,7 +10,7 @@ use crate::{
         state::HttpState,
     },
     models::auth::User,
-    services::notifications::{NoticeAction, Notification},
+    models::notifications::{Notification, NotificationAction},
 };
 
 pub(super) fn router() -> Router<HttpState> {
@@ -63,7 +63,11 @@ pub(super) async fn read(
             "At most 100 notifications can be marked as read",
         ));
     }
-    state.application.notifications.read(&user, &ids).await?;
+    state
+        .application
+        .notifications
+        .mark_read(&user, &ids)
+        .await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
@@ -82,7 +86,7 @@ pub(super) async fn list(
     State(state): State<HttpState>,
     Extension(user): Extension<User>,
 ) -> Result<Json<Vec<Notification>>, HttpError> {
-    let mut notices = state.application.notifications.list(&user).await?;
+    let mut notices = state.application.notifications.notifications(&user).await?;
     for notice in &mut notices {
         if let Some(href) = &mut notice.href
             && href.starts_with('/')
@@ -102,7 +106,7 @@ pub(super) async fn list(
     description = "Use `read` to keep the notice in the list or `dismiss` to hide it. The underlying \
         issue can remain open in either case.",
     params(("id" = String, Path, description = "Notification ID.")),
-    request_body = NoticeAction,
+    request_body = NotificationAction,
     responses(
         (status = 204, description = "The action was processed."),
         (status = 400, description = "The notice is unavailable or the action is invalid.", body = ErrorResponse)
@@ -112,7 +116,7 @@ pub(super) async fn act(
     State(state): State<HttpState>,
     Extension(user): Extension<User>,
     ApiPath(id): ApiPath<String>,
-    JsonBody(action): JsonBody<NoticeAction>,
+    JsonBody(action): JsonBody<NotificationAction>,
 ) -> Result<axum::http::StatusCode, HttpError> {
     state
         .application

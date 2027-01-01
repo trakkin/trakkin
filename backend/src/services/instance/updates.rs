@@ -9,8 +9,8 @@ use utoipa::ToSchema;
 
 use super::{InstanceService, VERSION, unavailable};
 use crate::{
-    error::ApplicationError,
-    services::notifications::{InAppNotifier, Notice, Notifier},
+    error::ApplicationError, models::notifications::NewNotification,
+    storage::notifications::NotificationStore,
 };
 
 #[derive(Serialize, ToSchema)]
@@ -149,13 +149,13 @@ WHERE singleton",
 }
 
 async fn notify(pool: &PgPool, release: &Release) -> Result<(), ApplicationError> {
-    let notices = InAppNotifier::new(pool.clone());
+    let notices = NotificationStore::new(pool.clone());
     let id = "trakkin-release".to_owned();
     if !release.update_available {
-        return notices.resolve(id).await;
+        return notices.resolve(&id).await;
     }
     notices
-        .publish(Notice {
+        .publish(NewNotification {
             id,
             user_id: None,
             kind: "application_update".into(),
@@ -192,33 +192,40 @@ mod tests {
     async fn release_checks_preserve_dismissals_and_resolve_after_an_upgrade() {
         let database = TestDatabase::create().await;
         let pool = database.pool.clone();
-        let notices = InAppNotifier::new(pool.clone());
+        let notices = NotificationStore::new(pool.clone());
         let owner = User::shared();
         let release = Release {
             version: "2.0.0".into(),
             update_available: true,
         };
         save_check(&pool, Some(&release)).await.unwrap();
-        assert_eq!(notices.list(&owner).await.unwrap()[0].id, "trakkin-release");
+        assert_eq!(
+            notices.notifications(&owner).await.unwrap()[0].id,
+            "trakkin-release"
+        );
         let member = User {
             admin: false,
             ..owner.clone()
         };
-        assert!(notices.list(&member).await.unwrap().is_empty());
+        assert!(notices.notifications(&member).await.unwrap().is_empty());
         notices.clear(&owner).await.unwrap();
         save_check(&pool, None).await.unwrap();
         save_check(&pool, Some(&release)).await.unwrap();
-        assert!(notices.list(&owner).await.unwrap().is_empty());
+        assert!(notices.notifications(&owner).await.unwrap().is_empty());
         let mut release = Release {
             version: "2.1.0".into(),
             update_available: true,
         };
         save_check(&pool, Some(&release)).await.unwrap();
-        let items = notices.list(&owner).await.unwrap();
+        let items = notices.notifications(&owner).await.unwrap();
         assert_eq!(items.len(), 1);
         assert!(items[0].message.contains("2.1.0"));
         release.update_available = false;
         save_check(&pool, Some(&release)).await.unwrap();
-        assert!(notices.list(&owner).await.unwrap()[0].resolved_at.is_some());
+        assert!(
+            notices.notifications(&owner).await.unwrap()[0]
+                .resolved_at
+                .is_some()
+        );
     }
 }

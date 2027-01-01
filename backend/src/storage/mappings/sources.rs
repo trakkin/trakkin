@@ -6,9 +6,8 @@ use super::{MappingStore, database_error, git, invalid_request, load_configurati
 use crate::{
     error::ApplicationError,
     models::mappings::{
-        LOCAL_SOURCE, MappingSource, MappingSourceKind, MappingSourcesSnapshot,
-        MappingStateSnapshot, OrderMappingSources, SaveMappingSource, SetMappingSourceEnabled,
-        TargetMappingSource,
+        LOCAL_SOURCE, MappingSource, MappingSourceKind, MappingSources, MappingState,
+        OrderMappingSources, SaveMappingSource, SetMappingSourceEnabled, TargetMappingSource,
     },
 };
 
@@ -61,7 +60,7 @@ impl From<SourceRow> for MappingSource {
 }
 
 impl MappingStore {
-    pub async fn sources(&self) -> Result<MappingSourcesSnapshot, ApplicationError> {
+    pub async fn sources(&self) -> Result<MappingSources, ApplicationError> {
         let mut transaction = self.begin_read().await?;
         let state = super::projection::state(&mut transaction).await?;
         let rows = sqlx::query_as::<_, SourceRow>(
@@ -91,7 +90,7 @@ ORDER BY priority, id
         .await
         .map_err(database_error)?;
         transaction.commit().await.map_err(database_error)?;
-        Ok(MappingSourcesSnapshot {
+        Ok(MappingSources {
             fingerprint: state.fingerprint,
             sources: rows.into_iter().map(MappingSource::from).collect(),
         })
@@ -100,7 +99,7 @@ ORDER BY priority, id
     pub async fn save_source(
         &self,
         command: SaveMappingSource,
-    ) -> Result<MappingStateSnapshot, ApplicationError> {
+    ) -> Result<MappingState, ApplicationError> {
         let name = command.display_name.trim();
         if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
             return Err(invalid_request(
@@ -129,7 +128,7 @@ ORDER BY priority, id
     pub async fn set_source_enabled(
         &self,
         command: SetMappingSourceEnabled,
-    ) -> Result<MappingStateSnapshot, ApplicationError> {
+    ) -> Result<MappingState, ApplicationError> {
         let mut transaction = self
             .begin_write(Some(&command.expected_fingerprint))
             .await?;
@@ -156,7 +155,7 @@ WHERE id = $1
     pub async fn order_sources(
         &self,
         command: OrderMappingSources,
-    ) -> Result<MappingStateSnapshot, ApplicationError> {
+    ) -> Result<MappingState, ApplicationError> {
         let mut transaction = self
             .begin_write(Some(&command.expected_fingerprint))
             .await?;
@@ -185,7 +184,7 @@ WHERE source.id = ordered.id AND source.priority <> ordered.priority - 1
     pub async fn refresh_source(
         &self,
         command: TargetMappingSource,
-    ) -> Result<MappingStateSnapshot, ApplicationError> {
+    ) -> Result<MappingState, ApplicationError> {
         let mut transaction = self
             .begin_write(Some(&command.expected_fingerprint))
             .await?;
@@ -213,7 +212,7 @@ WHERE id = $1 AND enabled
     pub async fn delete_source(
         &self,
         command: TargetMappingSource,
-    ) -> Result<MappingStateSnapshot, ApplicationError> {
+    ) -> Result<MappingState, ApplicationError> {
         let mut transaction = self
             .begin_write(Some(&command.expected_fingerprint))
             .await?;

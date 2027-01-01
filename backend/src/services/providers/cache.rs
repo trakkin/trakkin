@@ -7,7 +7,7 @@ use trakkin_provider_release::ProviderMetadata;
 use uuid::Uuid;
 
 use super::{
-    PROVIDER_EXECUTABLE, PostgresProviderRegistry,
+    PROVIDER_EXECUTABLE, ProviderStore,
     artifacts::{
         artifact_matches, ensure_plain_directory, remove_path_if_present, reset_directory,
         set_executable_permissions,
@@ -46,7 +46,7 @@ struct LaunchArtifactRow {
     trusted: bool,
 }
 
-impl PostgresProviderRegistry {
+impl ProviderStore {
     pub async fn reconcile(&self) -> Result<(), ApplicationError> {
         let _lifecycle_lock = self
             .acquire_lifecycle_lock()

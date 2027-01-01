@@ -42,7 +42,7 @@ async fn a_policy_cannot_use_the_same_remote_library_twice() {
     let harness = aliased_destination().await;
     let mut draft = policy(true);
     draft.request.destinations.push(ALIAS);
-    let saved = harness.service.save_policy(OWNER_ID, None, draft).await;
+    let saved = harness.service.save_policy(ADMIN_ID, None, draft).await;
     assert!(saved.is_err());
 
     // The same provider can come from two provider sources.
@@ -58,7 +58,7 @@ async fn a_policy_cannot_use_the_same_remote_library_twice() {
         rename(pool, library, SOURCE, SOURCE).await;
     }
     let service = &harness.service;
-    let saved = service.save_policy(OWNER_ID, None, policy(true)).await;
+    let saved = service.save_policy(ADMIN_ID, None, policy(true)).await;
     let error = saved.unwrap_err();
     assert!(error.message.contains("same native catalog"), "{error}");
 }
@@ -69,7 +69,7 @@ async fn two_connections_to_one_library_share_its_locks_and_its_delivery() {
     let service = &harness.service;
     let store = &service.store;
     service
-        .put_lock(OWNER_ID, DESTINATION, "10", LockMode::Permanent, progress())
+        .put_lock(ADMIN_ID, DESTINATION, "10", LockMode::Permanent, progress())
         .await
         .unwrap();
     assert_eq!(store.locks(ALIAS, "10").await.unwrap().len(), 1);

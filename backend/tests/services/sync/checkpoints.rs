@@ -10,14 +10,14 @@ async fn preview(harness: &Harness, target: RecoveryTarget, protection: Protecti
         protection,
         include_removals: true,
     };
-    let queued = store.queue_recovery(OWNER_ID, request).await.unwrap();
+    let queued = store.queue_recovery(ADMIN_ID, request).await.unwrap();
     assert!(harness.service.plan_next().await.unwrap());
     let detail = harness.run(queued.run.id).await;
     assert_ne!(
         detail.run.status,
         RunStatus::Failed,
         "{:?}",
-        store.findings(OWNER_ID, Some(queued.run.id), None).await
+        store.findings(ADMIN_ID, Some(queued.run.id), None).await
     );
     detail
 }
@@ -45,11 +45,11 @@ async fn a_version_and_a_library_can_be_restored_until_their_history_expires() {
     let harness = Harness::scanned().await;
     let store = &harness.service.catalog.store;
     let versions = async || {
-        let versions = store.versions(OWNER_ID, DESTINATION, "10", None, 25).await;
+        let versions = store.versions(ADMIN_ID, DESTINATION, "10", None, 25).await;
         versions.unwrap()
     };
     let checkpoints = |user| store.checkpoints(user, DESTINATION, None, 25);
-    let checkpoint = checkpoints(OWNER_ID).await.unwrap().remove(0);
+    let checkpoint = checkpoints(ADMIN_ID).await.unwrap().remove(0);
     assert!(checkpoint.complete);
     assert!(checkpoints(Uuid::nil()).await.unwrap().is_empty());
     harness.scan().await;
@@ -66,7 +66,7 @@ async fn a_version_and_a_library_can_be_restored_until_their_history_expires() {
     assert_eq!(restore.writes.len(), 2);
     let runs = &harness.service.store;
     let (run, decision) = (restore.run.id, ReviewDecision::Approve);
-    let outdated = runs.review(OWNER_ID, run, Uuid::nil(), None, decision);
+    let outdated = runs.review(ADMIN_ID, run, Uuid::nil(), None, decision);
     assert!(outdated.await.is_err());
     apply(&harness, &restore).await;
     let repeated = preview(&harness, library(), Protection::None).await;
@@ -90,7 +90,7 @@ async fn a_version_and_a_library_can_be_restored_until_their_history_expires() {
     let target = store.target(DESTINATION).await.unwrap();
     store.retire(&target, "10").await.unwrap();
     let retained = async |search| {
-        let entries = store.retained_entries(OWNER_ID, DESTINATION, search, "", 10);
+        let entries = store.retained_entries(ADMIN_ID, DESTINATION, search, "", 10);
         let keys = entries
             .await
             .unwrap()
@@ -131,20 +131,20 @@ async fn undo_reverts_confirmed_changes_but_not_later_edits_or_unclear_results()
     assert_eq!(write.item_key, kept);
     let baseline = write.locks[0].baseline.as_ref().unwrap();
     assert_eq!(baseline.value, Some(ItemValue::Count(5)));
-    let queued = harness.service.start(OWNER_ID, policy.id, false).await;
+    let queued = harness.service.start(ADMIN_ID, policy.id, false).await;
     apply(&harness, &plan).await;
     let queued = harness.run(queued.unwrap().run.id).await;
     assert_eq!(queued.run.status, RunStatus::Cancelled);
     assert_eq!(harness.gateway.progress(DESTINATION, kept), 0);
 
     let store = &harness.service.catalog.store;
-    let checkpoints = store.checkpoints(OWNER_ID, DESTINATION, None, 20).await;
+    let checkpoints = store.checkpoints(ADMIN_ID, DESTINATION, None, 20).await;
     let runs = checkpoints.unwrap();
     let runs = runs.iter().filter_map(|checkpoint| checkpoint.run_id);
     assert!(runs.eq([plan.run.id, run.run.id]));
 
     // Without the version in between, an edit could have been missed.
-    let versions = store.versions(OWNER_ID, DESTINATION, edited, None, 10);
+    let versions = store.versions(ADMIN_ID, DESTINATION, edited, None, 10);
     let missing = versions.await.unwrap()[1].valid_from;
     let gap = sqlx::query(
         r#"
@@ -205,7 +205,7 @@ async fn approving_one_library_keeps_the_work_queued_for_another() {
     draft.name = "Independent destination".into();
     draft.request.destinations = vec![SECOND_DESTINATION];
     let other = harness.save(draft).await;
-    let queued = harness.service.start(OWNER_ID, other.id, false).await;
+    let queued = harness.service.start(ADMIN_ID, other.id, false).await;
     harness
         .review(&plan, Some(&[selected]), ReviewDecision::Approve)
         .await
@@ -268,7 +268,7 @@ async fn a_removal_needs_its_own_approval_and_can_be_undone() {
     let write = writes.find(|write| write.id == removal).unwrap();
     assert_eq!(write.outcome.as_deref(), Some("changed"), "{write:?}");
     let store = &harness.service.store;
-    store.cancel(OWNER_ID, run.run.id).await.unwrap();
+    store.cancel(ADMIN_ID, run.run.id).await.unwrap();
 
     let restore = undo(&harness, &run, Protection::None).await;
     assert_eq!(restore.writes.len(), 1);
@@ -297,8 +297,8 @@ async fn a_new_provider_release_saves_the_library_until_retention_expires() {
             .bind(id)
             .bind(catalog::PROVIDER)
     };
-    let checkpoints = || store.checkpoints(OWNER_ID, DESTINATION, None, 25);
-    let versions = || store.versions(OWNER_ID, DESTINATION, "10", None, 25);
+    let checkpoints = || store.checkpoints(ADMIN_ID, DESTINATION, None, 25);
+    let versions = || store.versions(ADMIN_ID, DESTINATION, "10", None, 25);
     let mut transaction = pool.begin().await.unwrap();
     activate(next).execute(&mut *transaction).await.unwrap();
     transaction.rollback().await.unwrap();

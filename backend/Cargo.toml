@@ -91,7 +91,6 @@ tower-http = { version = "0.7.1", default-features = false, features = ["trace"]
 tracing = "0.1.45"
 tracing-appender = "0.2.6"
 tracing-subscriber = { version = "0.3.24", features = ["json"] }
-trait-variant = "0.1.3"
 trakkin-mappings-corpus = { path = "../crates/trakkin-mappings-corpus" }
 trakkin-mappings-language = { path = "../crates/trakkin-mappings-language", features = ["schema"] }
 trakkin-provider-release = { path = "../crates/trakkin-provider-release" }

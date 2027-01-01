@@ -9,10 +9,10 @@ use axum::{
 };
 use serde::Deserialize;
 use time::{Duration, OffsetDateTime};
+use trakkin_provider_sdk::control::{ConfigurationValue, SecretPatch, SecretValue};
 use uuid::Uuid;
 
 use crate::{
-    adapters::contract::{AdapterSecret, AdapterSecretPatch, AdapterSetting},
     http::{
         dto::connections::{
             AdapterSettingRequest, AuthenticationStepResponse, ConnectionChecks,
@@ -26,12 +26,10 @@ use crate::{
         state::HttpState,
     },
     models::auth::User,
-    services::connections::{
-        BeginConnectionDeletion, CancelConnectionAuthentication, ChangeConnectionChecks,
-        ContinueConnectionAuthentication, CreateConnection, InspectConnection,
-        ReconfigureConnection, RenameConnection, SourceSelection, StartConnectionAuthentication,
+    models::connections::{
+        ConnectionDiscovery, ContinueAuthentication, CreateConnection, LibrarySelection,
+        ReconfigureConnection, StartAuthentication,
     },
-    storage::discovery::ConnectionDiscovery,
 };
 
 const AUTHENTICATION_LIFETIME_MINUTES: i64 = 10;
@@ -169,7 +167,7 @@ pub(super) async fn create_connection(
     let connection = state
         .application
         .connections
-        .create_connection(CreateConnection {
+        .create(CreateConnection {
             user_id: user.id,
             connection_id: crate::random_uuid()?,
             provider_id: payload.provider_id,
@@ -177,7 +175,7 @@ pub(super) async fn create_connection(
             settings: payload
                 .settings
                 .into_iter()
-                .map(|setting| AdapterSetting {
+                .map(|setting| ConfigurationValue {
                     key: setting.key,
                     value: setting.value.into(),
                 })
@@ -185,12 +183,11 @@ pub(super) async fn create_connection(
             secrets: payload
                 .secrets
                 .into_iter()
-                .map(|secret| AdapterSecret {
+                .map(|secret| SecretValue {
                     key: secret.key,
                     value: secret.value.0,
                 })
                 .collect(),
-            created_at: OffsetDateTime::now_utc(),
         })
         .await?;
     Ok((
@@ -225,14 +222,7 @@ pub(super) async fn rename_connection(
     let connection = state
         .application
         .connections
-        .rename_connection(
-            user.id,
-            RenameConnection {
-                connection_id: path.connection_id,
-                display_name: payload.display_name,
-                renamed_at: OffsetDateTime::now_utc(),
-            },
-        )
+        .rename(user.id, path.connection_id, &payload.display_name)
         .await?;
     Ok(Json(ConnectionResponse::from_summary(connection)?))
 }
@@ -262,14 +252,7 @@ pub(super) async fn change_connection_checks(
     let connection = state
         .application
         .connections
-        .change_checks(
-            user.id,
-            ChangeConnectionChecks {
-                connection_id: path.connection_id,
-                checks: checks.into(),
-                changed_at: OffsetDateTime::now_utc(),
-            },
-        )
+        .update_checks(user.id, path.connection_id, checks.into())
         .await?;
     Ok(Json(ConnectionResponse::from_summary(connection)?))
 }
@@ -302,7 +285,7 @@ pub(super) async fn reconfigure_connection(
     let connection = state
         .application
         .connections
-        .reconfigure_connection(
+        .reconfigure(
             user.id,
             ReconfigureConnection {
                 connection_id: path.connection_id,
@@ -311,14 +294,13 @@ pub(super) async fn reconfigure_connection(
                     .secret_patches
                     .into_iter()
                     .map(|patch| match patch.value {
-                        Some(value) => AdapterSecretPatch::Set {
+                        Some(value) => SecretPatch::Set {
                             key: patch.key,
                             value: value.0,
                         },
-                        None => AdapterSecretPatch::Remove { key: patch.key },
+                        None => SecretPatch::Remove { key: patch.key },
                     })
                     .collect(),
-                reconfigured_at: OffsetDateTime::now_utc(),
             },
         )
         .await?;
@@ -351,7 +333,7 @@ pub(super) async fn list_connection_sources(
     let sources = state
         .application
         .connections
-        .list_connection_sources(user.id, path.connection_id)
+        .libraries(user.id, path.connection_id)
         .await?;
     Ok(Json(
         sources
@@ -397,12 +379,12 @@ pub(super) async fn select_connection_sources(
     let sources = state
         .application
         .connections
-        .select_connection_sources(
+        .select_libraries(
             user.id,
             path.connection_id,
-            SourceSelection {
-                source_ids: payload.source_ids,
-                confirm_synchronization_impact: payload.confirm_synchronization_impact,
+            LibrarySelection {
+                library_ids: payload.source_ids,
+                confirm_sync_impact: payload.confirm_synchronization_impact,
                 scan: payload.scan,
             },
         )
@@ -441,7 +423,7 @@ pub(super) async fn get_connection_deletion_impact(
     let impact = state
         .application
         .connections
-        .connection_deletion_impact(user.id, path.connection_id)
+        .deletion_impact(user.id, path.connection_id)
         .await?;
     Ok(Json(ConnectionDeletionImpactResponse::from(impact)))
 }
@@ -490,14 +472,7 @@ pub(super) async fn delete_connection(
     let impact = state
         .application
         .connections
-        .delete_connection(
-            user.id,
-            BeginConnectionDeletion {
-                connection_id: path.connection_id,
-                forget: payload.forget,
-                disabled_at: OffsetDateTime::now_utc(),
-            },
-        )
+        .delete(user.id, path.connection_id, payload.forget)
         .await?;
     Ok(Json(ConnectionDeletionImpactResponse::from(impact)))
 }
@@ -538,12 +513,10 @@ pub(super) async fn inspect_connection(
     let inspection = state
         .application
         .connection_interaction
-        .inspect_connection(
+        .inspect(
             user.id,
-            InspectConnection {
-                connection_id: path.connection_id,
-                process_instance_id: format!("inspection-{}", crate::random_uuid()?),
-            },
+            path.connection_id,
+            format!("inspection-{}", crate::random_uuid()?),
         )
         .await?;
     Ok(Json(ConnectionInspectionResponse::from_inspection(
@@ -588,25 +561,28 @@ pub(super) async fn start_authentication(
         ));
     }
     let now = OffsetDateTime::now_utc();
+    let authentication_id = crate::random_uuid()?;
     let started = state
         .application
         .connection_interaction
-        .start_connection_authentication(
+        .start_authentication(
             user.id,
-            StartConnectionAuthentication {
-                authentication_id: crate::random_uuid()?,
+            StartAuthentication {
+                authentication_id,
                 connection_id: path.connection_id,
                 process_instance_id: format!("authentication-{}", crate::random_uuid()?),
                 method: payload.method,
                 values: adapter_settings(payload.values),
                 expires_at: now + Duration::minutes(AUTHENTICATION_LIFETIME_MINUTES),
-                started_at: now,
             },
         )
         .await?;
     Ok((
         StatusCode::CREATED,
-        Json(AuthenticationStepResponse::from_started(started)),
+        Json(AuthenticationStepResponse::from_step(
+            authentication_id,
+            started,
+        )),
     ))
 }
 
@@ -647,14 +623,13 @@ pub(super) async fn continue_authentication(
     let step = state
         .application
         .connection_interaction
-        .continue_connection_authentication(
+        .continue_authentication(
             user.id,
-            ContinueConnectionAuthentication {
+            ContinueAuthentication {
                 authentication_id: path.authentication_id,
                 connection_id: path.connection_id,
                 values: adapter_settings(payload.values),
                 expires_at: now + Duration::minutes(AUTHENTICATION_LIFETIME_MINUTES),
-                continued_at: now,
             },
         )
         .await?;
@@ -692,14 +667,7 @@ pub(super) async fn cancel_authentication(
     state
         .application
         .connection_interaction
-        .cancel_connection_authentication(
-            user.id,
-            CancelConnectionAuthentication {
-                authentication_id: path.authentication_id,
-                connection_id: path.connection_id,
-                cancelled_at: OffsetDateTime::now_utc(),
-            },
-        )
+        .cancel_authentication(user.id, path.connection_id, path.authentication_id)
         .await?;
     Ok(Json(AuthenticationStepResponse::cancelled(
         path.authentication_id,
@@ -731,10 +699,9 @@ pub(super) async fn start_source_discovery(
             state
                 .application
                 .discovery
-                .enqueue(
+                .queue(
                     user.id,
                     path.connection_id,
-                    crate::random_uuid()?,
                     crate::runtime::diagnostics::request_id(),
                 )
                 .await?,
@@ -769,7 +736,7 @@ pub(super) async fn get_source_discovery(
         state
             .application
             .discovery
-            .get_for_user(user.id, path.connection_id)
+            .latest_for_user(user.id, path.connection_id)
             .await?,
     ))
 }
@@ -806,10 +773,10 @@ pub(super) async fn cancel_source_discovery(
     ))
 }
 
-fn adapter_settings(settings: Vec<AdapterSettingRequest>) -> Vec<AdapterSetting> {
+fn adapter_settings(settings: Vec<AdapterSettingRequest>) -> Vec<ConfigurationValue> {
     settings
         .into_iter()
-        .map(|setting| AdapterSetting {
+        .map(|setting| ConfigurationValue {
             key: setting.key,
             value: setting.value.into(),
         })

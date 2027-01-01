@@ -3,7 +3,7 @@ use std::{path::Path, sync::Arc};
 use sqlx::PgPool;
 use trakkin::{
     adapters::provider::library::Gateway,
-    models::auth::OWNER_ID,
+    models::auth::ADMIN_ID,
     services::{catalog::CatalogService, sync::SyncService},
     storage::{catalog::CatalogStore, mappings::MappingStore, sync::SyncStore},
 };
@@ -21,7 +21,7 @@ pub async fn open(pool: &PgPool, directory: &Path, gateway: Arc<dyn Gateway>) ->
 
 pub async fn scan(catalog: &CatalogService, libraries: impl IntoIterator<Item = Uuid>) {
     for library in libraries {
-        catalog.store.queue(OWNER_ID, library).await.unwrap();
+        catalog.store.queue(ADMIN_ID, library).await.unwrap();
         assert!(catalog.scan_next().await.unwrap());
     }
 }

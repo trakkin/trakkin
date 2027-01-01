@@ -166,7 +166,7 @@ async fn other_identifiers_are_only_tried_for_what_the_first_ones_did_not_find()
             ])
         );
         let store = &harness.service.store;
-        let findings = store.findings(OWNER_ID, Some(run.run.id), None).await;
+        let findings = store.findings(ADMIN_ID, Some(run.run.id), None).await;
         let groups = findings.unwrap().groups;
         let found = |kind| groups.iter().find(|group| group.kind == kind);
         assert!(found(FindingKind::IdentifierConflict).is_some());

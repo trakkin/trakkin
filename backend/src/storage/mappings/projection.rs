@@ -3,10 +3,10 @@ use sqlx::PgConnection;
 use super::database_error;
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
-    models::mappings::MappingStateSnapshot,
+    models::mappings::MappingState,
 };
 
-impl MappingStateSnapshot {
+impl MappingState {
     pub(super) fn check_fingerprint(&self, expected: Option<&str>) -> Result<(), ApplicationError> {
         if expected.is_some_and(|expected| expected != self.fingerprint) {
             return Err(ApplicationError::new(
@@ -18,15 +18,13 @@ impl MappingStateSnapshot {
     }
 }
 
-pub(super) async fn state(
-    connection: &mut PgConnection,
-) -> Result<MappingStateSnapshot, ApplicationError> {
+pub(super) async fn state(connection: &mut PgConnection) -> Result<MappingState, ApplicationError> {
     let (fingerprint, evaluation_revision, records, rejected): (String, String, i64, i64) =
         sqlx::query_as("SELECT fingerprint, revision, records, rejected FROM mapping_evaluation")
             .fetch_one(connection)
             .await
             .map_err(database_error)?;
-    Ok(MappingStateSnapshot {
+    Ok(MappingState {
         fingerprint,
         evaluation_revision,
         records: records as u64,

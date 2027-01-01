@@ -14,11 +14,11 @@ fn no_publisher() -> ApplicationError {
     )
 }
 
-impl ProbedProviderRegistry {
+impl ProviderService {
     pub async fn history(
         &self,
         provider_id: &str,
-    ) -> Result<Vec<ProviderInstallationSnapshot>, ApplicationError> {
+    ) -> Result<Vec<ProviderInstallation>, ApplicationError> {
         let installations = sqlx::query_as(
             "SELECT version, index_digest, publisher, automatic, installed_at
 FROM provider_installations
@@ -37,9 +37,8 @@ LIMIT 100
         Ok(installations)
     }
 
-    pub fn new(registry: PostgresProviderRegistry) -> Self {
+    pub fn new(registry: ProviderStore) -> Self {
         Self {
-            launcher: AdapterProcessLauncher::new(registry.clone()),
             registry,
             connections: None,
         }
@@ -47,7 +46,7 @@ LIMIT 100
 
     pub fn with_connections(
         mut self,
-        connections: crate::storage::connections::PostgresConnectionRepository,
+        connections: crate::storage::connections::ConnectionStore,
     ) -> Self {
         self.connections = Some(connections);
         self
@@ -82,7 +81,7 @@ LIMIT 100
     pub(super) async fn install(
         &self,
         command: InstallProvider,
-    ) -> Result<ProviderSnapshot, ApplicationError> {
+    ) -> Result<Provider, ApplicationError> {
         let version = parse_provider_version(&command.version)?;
         validate_index_digest(&command.index_digest)?;
         ensure_supported_platform(&self.registry.platform)?;
@@ -111,7 +110,7 @@ LIMIT 100
         &self,
         command: ChangeProviderRelease,
         automatic: bool,
-    ) -> Result<ProviderSnapshot, ApplicationError> {
+    ) -> Result<Provider, ApplicationError> {
         let version = parse_provider_version(&command.version)?;
         validate_index_digest(&command.index_digest)?;
         ensure_supported_platform(&self.registry.platform)?;
@@ -187,7 +186,7 @@ LIMIT 100
     pub(super) async fn change_policy(
         &self,
         command: ChangeProviderUpdatePolicy,
-    ) -> Result<ProviderSnapshot, ApplicationError> {
+    ) -> Result<Provider, ApplicationError> {
         let provider = {
             let _lifecycle = self
                 .registry
@@ -227,7 +226,7 @@ LIMIT 100
         &self,
         command: RefreshProviderSource,
         recover_restore: bool,
-    ) -> Result<ProviderSourceSnapshot, ApplicationError> {
+    ) -> Result<ProviderSource, ApplicationError> {
         let (source, updates) = self
             .registry
             .discover_updates(&command, recover_restore)
@@ -243,7 +242,7 @@ LIMIT 100
 
     async fn repair_releases(
         &self,
-        source: &ProviderSourceSnapshot,
+        source: &ProviderSource,
         checked_at: OffsetDateTime,
     ) -> Result<(), ApplicationError> {
         let provider_ids: Vec<String> = sqlx::query_scalar(
@@ -271,7 +270,7 @@ LIMIT 100
     /// platform. Its index digest was approved when it was installed and covers every platform.
     async fn repair_release(
         &self,
-        source: &ProviderSourceSnapshot,
+        source: &ProviderSource,
         provider_id: &str,
     ) -> Result<(), ApplicationError> {
         let _lifecycle_lock = self
@@ -353,7 +352,7 @@ WHERE
     pub(super) async fn inspect(
         &self,
         command: InspectProviderRelease,
-    ) -> Result<ProviderReleaseInspectionSnapshot, ApplicationError> {
+    ) -> Result<ProviderReleaseInspection, ApplicationError> {
         let version = parse_provider_version(&command.version)?;
         ensure_supported_platform(&self.registry.platform)?;
         let source = self
@@ -421,7 +420,7 @@ WHERE s.id = $1
 
     async fn prepare_release(
         &self,
-        source: &ProviderSourceSnapshot,
+        source: &ProviderSource,
         provider_id: &str,
         version: &Version,
         index_digest: &str,
@@ -522,7 +521,7 @@ ORDER BY connection.id
                 )
             })?;
             let stored = repository
-                .load_connection(*connection_id)
+                .stored(*connection_id)
                 .await
                 .map_err(internal_error)?
                 .ok_or_else(|| {
@@ -552,31 +551,28 @@ WHERE connection_id = $1
             let working_directory = self.registry.artifact_directory(prepared.artifact_id);
             self.verify_staged(prepared).await?;
             self.authorize_candidate(provider_id, Some(active)).await?;
-            self.launcher
-                .probe_connection_target(
-                    ProviderLaunchTarget {
-                        provider_id: provider_id.into(),
-                        published_id: prepared.artifact.metadata.id.clone(),
-                        version: prepared.artifact.metadata.version.to_string(),
-                        artifact_id: prepared.artifact_id,
-                        executable: working_directory.join(PROVIDER_EXECUTABLE),
-                        working_directory,
-                    },
-                    format!(
-                        "provider-candidate-{}-{connection_id}",
-                        prepared.artifact_id
-                    ),
-                    stored.configuration(),
-                    accounts,
-                    |session| {
-                        repository.bind_credentials(session, &stored, active, Some(*revision))
-                    },
-                    || async {
-                        self.authorize_candidate(provider_id, Some(active))
-                            .await
-                            .is_ok()
-                            && sqlx::query_scalar::<_, bool>(
-                                r#"
+            crate::adapters::provider::probe_connection(
+                ProviderLaunchTarget {
+                    provider_id: provider_id.into(),
+                    published_id: prepared.artifact.metadata.id.clone(),
+                    version: prepared.artifact.metadata.version.to_string(),
+                    artifact_id: prepared.artifact_id,
+                    executable: working_directory.join(PROVIDER_EXECUTABLE),
+                    working_directory,
+                },
+                format!(
+                    "provider-candidate-{}-{connection_id}",
+                    prepared.artifact_id
+                ),
+                stored.configuration(),
+                accounts,
+                |session| repository.bind_credentials(session, &stored, active, Some(*revision)),
+                || async {
+                    self.authorize_candidate(provider_id, Some(active))
+                        .await
+                        .is_ok()
+                        && sqlx::query_scalar::<_, bool>(
+                            r#"
 SELECT EXISTS(
     SELECT 1 FROM connections
     WHERE
@@ -584,22 +580,22 @@ SELECT EXISTS(
         AND status = 'ready'
 )
 "#,
-                            )
-                            .bind(connection_id)
-                            .bind(provider_id)
-                            .bind(revision)
-                            .fetch_one(&self.registry.pool)
-                            .await
-                            .unwrap_or(false)
-                    },
+                        )
+                        .bind(connection_id)
+                        .bind(provider_id)
+                        .bind(revision)
+                        .fetch_one(&self.registry.pool)
+                        .await
+                        .unwrap_or(false)
+                },
+            )
+            .await
+            .map_err(|_| {
+                ApplicationError::new(
+                    ApplicationErrorCode::ProviderConflict,
+                    "candidate provider is not compatible with an existing connection",
                 )
-                .await
-                .map_err(|_| {
-                    ApplicationError::new(
-                        ApplicationErrorCode::ProviderConflict,
-                        "candidate provider is not compatible with an existing connection",
-                    )
-                })?;
+            })?;
         }
         self.verify_staged(prepared).await?;
         Ok(selected)
@@ -607,24 +603,23 @@ SELECT EXISTS(
 
     async fn probe(&self, prepared: &PreparedArtifact) -> Result<(), ApplicationError> {
         let working_directory = self.registry.artifact_directory(prepared.artifact_id);
-        self.launcher
-            .probe_target(
-                ProviderLaunchTarget {
-                    provider_id: prepared.artifact.metadata.id.clone(),
-                    published_id: prepared.artifact.metadata.id.clone(),
-                    version: prepared.artifact.metadata.version.to_string(),
-                    artifact_id: prepared.artifact_id,
-                    executable: working_directory.join(PROVIDER_EXECUTABLE),
-                    working_directory,
-                },
-                format!("provider-artifact-probe-{}", prepared.artifact_id),
+        crate::adapters::provider::probe(
+            ProviderLaunchTarget {
+                provider_id: prepared.artifact.metadata.id.clone(),
+                published_id: prepared.artifact.metadata.id.clone(),
+                version: prepared.artifact.metadata.version.to_string(),
+                artifact_id: prepared.artifact_id,
+                executable: working_directory.join(PROVIDER_EXECUTABLE),
+                working_directory,
+            },
+            format!("provider-artifact-probe-{}", prepared.artifact_id),
+        )
+        .await
+        .map_err(|error| {
+            ApplicationError::new(
+                ApplicationErrorCode::InvalidProviderData,
+                format!("provider probe failed: {error}"),
             )
-            .await
-            .map_err(|error| {
-                ApplicationError::new(
-                    ApplicationErrorCode::InvalidProviderData,
-                    format!("provider probe failed: {error}"),
-                )
-            })
+        })
     }
 }

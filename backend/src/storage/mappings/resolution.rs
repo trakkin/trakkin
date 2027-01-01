@@ -18,7 +18,7 @@ const MAX_DIAGNOSTICS: usize = 100;
 const MAX_CHECKPOINTS: usize = 4096;
 
 #[derive(Default)]
-pub(super) struct Checkpoints(Mutex<BTreeMap<[u8; 32], Arc<Component>>>);
+pub(super) struct ComponentCache(Mutex<BTreeMap<[u8; 32], Arc<Component>>>);
 
 #[derive(Default)]
 pub(super) struct Component {
@@ -42,7 +42,7 @@ pub struct ContentMappings {
     pub unavailable: BTreeSet<String>,
 }
 
-impl Checkpoints {
+impl ComponentCache {
     fn get(&self, group: &Group) -> Option<Arc<Component>> {
         self.0.lock().unwrap().get(&group.key).cloned()
     }
@@ -62,7 +62,7 @@ impl Component {
     pub(super) async fn load(
         connection: &mut PgConnection,
         references: &[String],
-        cache: Option<&Checkpoints>,
+        cache: Option<&ComponentCache>,
         max_claims: usize,
     ) -> Result<Self, ApplicationError> {
         let mut output = Self::default();
@@ -121,7 +121,7 @@ impl Component {
         &mut self,
         connection: &mut PgConnection,
         groups: &[Group],
-        cache: Option<&Checkpoints>,
+        cache: Option<&ComponentCache>,
     ) -> Result<(), ApplicationError> {
         let claims = groups
             .iter()
@@ -235,7 +235,7 @@ ORDER BY e.position
     pub(super) async fn content(
         connection: &mut PgConnection,
         roots: &[String],
-        cache: Option<&Checkpoints>,
+        cache: Option<&ComponentCache>,
     ) -> Result<ContentMappings, ApplicationError> {
         let revision = sqlx::query_scalar("SELECT revision FROM mapping_evaluation")
             .fetch_one(&mut *connection)

@@ -6,7 +6,7 @@ use trakkin_web::PublicUrl;
 use utoipa::{IntoParams, ToSchema};
 
 use super::{images::Artwork, scalars::Unsigned64};
-use crate::models::mappings::{self, MappingSource, MappingStateSnapshot};
+use crate::models::mappings::{self, MappingSource, MappingState};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -582,8 +582,8 @@ impl From<OrderMappingSources> for mappings::OrderMappingSources {
     }
 }
 
-impl From<MappingStateSnapshot> for MappingStateResponse {
-    fn from(snapshot: MappingStateSnapshot) -> Self {
+impl From<MappingState> for MappingStateResponse {
+    fn from(snapshot: MappingState) -> Self {
         Self {
             fingerprint: snapshot.fingerprint,
             records: Unsigned64(snapshot.records),

@@ -352,7 +352,7 @@ pub(crate) struct EffectReceipt {
 #[schema(
     description = "One page of a run's writes. Keep the same run ID when following `nextCursor`."
 )]
-pub(crate) struct WritesPage {
+pub(crate) struct WritePage {
     pub writes: Vec<WriteDetail>,
     pub next_cursor: Option<Uuid>,
 }
@@ -730,8 +730,8 @@ impl From<runs::EffectReceipt> for EffectReceipt {
     }
 }
 
-impl WritesPage {
-    pub(crate) fn from_page(source: runs::WritesPage, url: &PublicUrl) -> Self {
+impl WritePage {
+    pub(crate) fn from_page(source: runs::WritePage, url: &PublicUrl) -> Self {
         Self {
             writes: source
                 .writes

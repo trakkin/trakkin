@@ -9,14 +9,14 @@ async fn findings_group_thousands_of_items_and_page_their_evidence() {
     let policy = harness.save(policy(false)).await;
     let request = &policy.draft.request;
     let replan = async |library: &[(Uuid, Item)]| {
-        let started = harness.service.start(OWNER_ID, policy.id, true).await;
+        let started = harness.service.start(ADMIN_ID, policy.id, true).await;
         let claim = store.claim_plan().await.unwrap().unwrap();
         let plan = plan(request, library, []);
         store.finish_plan(&claim, Ok(plan)).await.unwrap();
         harness.run(started.unwrap().run.id).await
     };
     let groups = async |run| {
-        let page = store.findings(OWNER_ID, run, None).await;
+        let page = store.findings(ADMIN_ID, run, None).await;
         page.unwrap().groups
     };
     let library = (1..=2051)
@@ -36,14 +36,14 @@ async fn findings_group_thousands_of_items_and_page_their_evidence() {
         let page = store.finding_items(user, group.id, cursor).await;
         page.unwrap()
     };
-    let first = items(OWNER_ID, None).await;
+    let first = items(ADMIN_ID, None).await;
     assert_eq!(first.items.len(), 30);
     assert_eq!(first.items[0].item_key.as_deref(), Some("1"));
     let reference = first.items[0].reference.as_deref();
     assert_eq!(reference, Some("example.tracker://media/1"));
-    let second = items(OWNER_ID, first.next_cursor).await;
+    let second = items(ADMIN_ID, first.next_cursor).await;
     assert_eq!(second.items[0].position, 31);
-    let last = items(OWNER_ID, Some(2050)).await;
+    let last = items(ADMIN_ID, Some(2050)).await;
     assert_eq!(last.items[0].position, 2051);
     assert!(last.next_cursor.is_none());
     assert!(items(Uuid::nil(), None).await.items.is_empty());
@@ -62,7 +62,7 @@ async fn a_finished_review_leaves_the_queue_but_stays_in_the_timeline() {
     let policy = harness.save(draft).await;
     let run = harness.plan(&policy, false).await;
     let request = async |filter| {
-        let page = activity.page(OWNER_ID, filter, None, None, None).await;
+        let page = activity.page(ADMIN_ID, filter, None, None, None).await;
         let mut events = page.unwrap().events.into_iter();
         let request = events
             .find(|event| event.run_id == Some(run.run.id) && event.status == "awaiting_review");
@@ -73,14 +73,14 @@ async fn a_finished_review_leaves_the_queue_but_stays_in_the_timeline() {
     let remaining = harness.review(&run, Some(&skipped), ReviewDecision::Skip);
     let remaining = remaining.await.unwrap();
     assert_eq!(request(TimelineFilter::Review).await, Some(event));
-    let policies = harness.service.store.policies(OWNER_ID).await.unwrap();
+    let policies = harness.service.store.policies(ADMIN_ID).await.unwrap();
     let active = policies[0].active_run.as_ref().unwrap();
     assert_eq!(active.id, run.run.id);
     assert_eq!(active.status, RunStatus::AwaitingReview);
     harness.approve(&remaining).await.unwrap();
     assert_eq!(request(TimelineFilter::Review).await, None);
     assert_eq!(request(TimelineFilter::All).await, Some(event));
-    let detail = activity.detail(OWNER_ID, event).await.unwrap();
+    let detail = activity.detail(ADMIN_ID, event).await.unwrap();
     let evidence = serde_json::to_value(detail.evidence.unwrap()).unwrap();
     assert_eq!(evidence["data"]["writes"]["queued"], 3);
     assert_eq!(evidence["data"]["writes"]["skipped"], 1);
@@ -121,7 +121,7 @@ async fn list_removals_and_notes_need_review_and_an_incomplete_scan_removes_noth
         .await
         .unwrap();
     let request = &policy.draft.request;
-    let preview = harness.service.preview_request(OWNER_ID, request).await;
+    let preview = harness.service.preview_request(ADMIN_ID, request).await;
     let writes = preview.unwrap().writes;
     assert_eq!(writes.len(), 1);
     let note = value(Field::Note, ItemValue::Text("  new  ".into()));
@@ -171,7 +171,7 @@ async fn a_preview_replaces_a_later_run_that_waits_for_review_but_not_one_that_i
             assert_eq!(harness.run(run.run.id).await.run.status, status);
         }
         let store = &harness.service.store;
-        store.remove_policy(OWNER_ID, saved.id).await.unwrap();
+        store.remove_policy(ADMIN_ID, saved.id).await.unwrap();
     }
 }
 
@@ -209,7 +209,7 @@ async fn review_groups_children_by_library_and_parent_across_pages() {
     let page = async |cursor, library| {
         let store = &harness.service.store;
         let group = Some((library, "100"));
-        let page = store.run_writes(OWNER_ID, run.run.id, cursor, group).await;
+        let page = store.run_writes(ADMIN_ID, run.run.id, cursor, group).await;
         page.unwrap()
     };
     let first = page(None, DESTINATION).await;
@@ -247,7 +247,7 @@ async fn the_impact_counts_unseen_pages_but_not_what_is_already_decided() {
     assert_eq!(remaining.impact.pending, 29);
     assert_eq!(remaining.impact.undated, 29);
     let store = &harness.service.store;
-    let next = store.run_writes(OWNER_ID, run.run.id, run.next_write_cursor, None);
+    let next = store.run_writes(ADMIN_ID, run.run.id, run.next_write_cursor, None);
     let next = next.await.unwrap();
     assert!(next.next_cursor.is_none());
     let pending = run.writes[1..].iter().chain(&next.writes);
@@ -267,10 +267,10 @@ async fn plan_copies(
 ) -> RunDetail {
     let (service, store) = (&harness.service, &harness.service.store);
     let saved = harness.save(policy(false)).await;
-    let started = service.start(OWNER_ID, saved.id, true).await.unwrap();
+    let started = service.start(ADMIN_ID, saved.id, true).await.unwrap();
     let claim = store.claim_plan().await.unwrap().unwrap();
     let request = &saved.draft.request;
-    let mut plan = service.preview_request(OWNER_ID, request).await.unwrap();
+    let mut plan = service.preview_request(ADMIN_ID, request).await.unwrap();
     plan.writes.truncate(1);
     change(&mut plan);
     let example = plan.writes.remove(0);

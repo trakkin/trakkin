@@ -3,7 +3,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{Error, SyncStore};
+use super::{SyncError, SyncStore};
 use crate::services::sync::{FindingKind, Findings};
 
 const GROUP_PAGE: usize = 25;
@@ -29,7 +29,7 @@ pub struct Finding {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 #[schema(description = "Groups ordered by run creation time, newest first.")]
-pub struct FindingsPage {
+pub struct FindingPage {
     pub groups: Vec<Finding>,
     pub next_cursor: Option<Uuid>,
 }
@@ -53,7 +53,7 @@ pub struct FindingItem {
 #[schema(
     description = "A page of evidence for one finding group. `nextCursor` is a position, not an item ID."
 )]
-pub struct FindingItemsPage {
+pub struct FindingItemPage {
     pub items: Vec<FindingItem>,
     pub next_cursor: Option<i32>,
 }
@@ -64,7 +64,7 @@ impl SyncStore {
         user_id: Uuid,
         run: Option<Uuid>,
         cursor: Option<Uuid>,
-    ) -> Result<FindingsPage, Error> {
+    ) -> Result<FindingPage, SyncError> {
         let mut groups: Vec<Finding> = sqlx::query_as(
             r#"
 WITH latest AS (
@@ -104,7 +104,7 @@ LIMIT $4
         let more = groups.len() > GROUP_PAGE;
         groups.truncate(GROUP_PAGE);
         let next_cursor = more.then(|| groups.last().expect("nonempty page").id);
-        Ok(FindingsPage {
+        Ok(FindingPage {
             groups,
             next_cursor,
         })
@@ -115,7 +115,7 @@ LIMIT $4
         user_id: Uuid,
         group: Uuid,
         cursor: Option<i32>,
-    ) -> Result<FindingItemsPage, Error> {
+    ) -> Result<FindingItemPage, SyncError> {
         let mut items: Vec<FindingItem> = sqlx::query_as(
             r#"
 SELECT i.position, i.title, i.item_key, i.reference, i.detail
@@ -136,7 +136,7 @@ LIMIT $4
         let more = items.len() > ITEM_PAGE;
         items.truncate(ITEM_PAGE);
         let next_cursor = more.then(|| items.last().expect("nonempty page").position);
-        Ok(FindingItemsPage { items, next_cursor })
+        Ok(FindingItemPage { items, next_cursor })
     }
 }
 
@@ -144,7 +144,7 @@ pub(super) async fn insert_findings(
     tx: &mut PgConnection,
     run: Uuid,
     findings: &Findings,
-) -> Result<(), Error> {
+) -> Result<(), SyncError> {
     for (summary, records) in findings.groups() {
         let group: Uuid = sqlx::query_scalar(
             r#"

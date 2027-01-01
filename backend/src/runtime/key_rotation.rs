@@ -15,7 +15,7 @@ pub enum KeyRotationError {
     #[error("key rotation database operation failed: {0}")]
     Sqlx(#[from] sqlx::Error),
     #[error("credential re-encryption failed: {0}")]
-    Credential(#[from] crate::storage::connections::ConnectionPersistenceError),
+    Credential(#[from] crate::storage::connections::ConnectionError),
     #[error("key generation failed: {0}")]
     Random(#[from] getrandom::Error),
 }
@@ -184,7 +184,7 @@ mod tests {
     use super::*;
     use crate::{
         storage::{
-            connections::{ConnectionMasterKey, ConnectionPersistenceError, decrypt_secret},
+            connections::{ConnectionError, ConnectionMasterKey, decrypt_secret},
             database::DatabaseRuntime,
         },
         testing::{TestDatabase, add_credential, prepared_directory},
@@ -205,7 +205,7 @@ mod tests {
         key: [u8; 32],
         connection: Uuid,
         (nonce, ciphertext): &(Vec<u8>, Vec<u8>),
-    ) -> Result<Vec<u8>, ConnectionPersistenceError> {
+    ) -> Result<Vec<u8>, ConnectionError> {
         let key = ConnectionMasterKey::new(key);
         decrypt_secret(&key, connection, "token", nonce, ciphertext)
     }

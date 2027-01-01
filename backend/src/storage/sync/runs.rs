@@ -3,7 +3,9 @@ use sqlx::PgConnection;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{Error, ReviewImpact, Run, RunDetail, RunStatus, SyncStore, WriteDetail, WriteGroup};
+use super::{
+    ReviewImpact, Run, RunDetail, RunStatus, SyncError, SyncStore, WriteDetail, WriteGroup,
+};
 use crate::models::sync::ContentEvidence;
 
 const RUN_PAGE: usize = 25;
@@ -12,14 +14,14 @@ const WRITE_PAGE: usize = 25;
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 #[schema(description = "Runs in your workspace matching the filters, newest first.")]
-pub struct RunsPage {
+pub struct RunPage {
     pub runs: Vec<Run>,
     pub next_cursor: Option<Uuid>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct WritesPage {
+pub struct WritePage {
     pub writes: Vec<WriteDetail>,
     pub next_cursor: Option<Uuid>,
 }
@@ -41,7 +43,7 @@ impl SyncStore {
         policy: Option<Uuid>,
         status: Option<RunStatus>,
         cursor: Option<Uuid>,
-    ) -> Result<RunsPage, Error> {
+    ) -> Result<RunPage, SyncError> {
         let mut runs: Vec<Run> = sqlx::query_as(
             r#"
 SELECT
@@ -76,10 +78,10 @@ LIMIT $5
         let more = runs.len() > RUN_PAGE;
         runs.truncate(RUN_PAGE);
         let next_cursor = more.then(|| runs.last().expect("nonempty page").id);
-        Ok(RunsPage { runs, next_cursor })
+        Ok(RunPage { runs, next_cursor })
     }
 
-    pub async fn run(&self, user_id: Uuid, id: Uuid) -> Result<RunDetail, Error> {
+    pub async fn run(&self, user_id: Uuid, id: Uuid) -> Result<RunDetail, SyncError> {
         let details: Details = sqlx::query_as(
             r#"
 SELECT
@@ -132,7 +134,7 @@ WHERE r.user_id = $1 AND r.id = $2
         .bind(id)
         .fetch_optional(&self.0)
         .await?
-        .ok_or(Error::Changed)?;
+        .ok_or(SyncError::Changed)?;
         let groups: Vec<WriteGroup> = sqlx::query_as(
             r#"
 SELECT
@@ -201,7 +203,7 @@ ORDER BY attention DESC, entries DESC, lower(p.title), w.source_id, p.item_key
         run: Uuid,
         cursor: Option<Uuid>,
         group: Option<(Uuid, &str)>,
-    ) -> Result<WritesPage, Error> {
+    ) -> Result<WritePage, SyncError> {
         let mut rows: Vec<WriteDetail> = sqlx::query_as(
             r#"
 WITH candidates AS (
@@ -312,7 +314,7 @@ ORDER BY page.priority, page.position, page.title, page.id
         let more = rows.len() > WRITE_PAGE;
         rows.truncate(WRITE_PAGE);
         let next_cursor = more.then(|| rows.last().expect("nonempty page").id);
-        Ok(WritesPage {
+        Ok(WritePage {
             writes: rows,
             next_cursor,
         })

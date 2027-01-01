@@ -10,7 +10,7 @@ use super::{
     preview::Inputs,
 };
 use crate::{
-    adapters::provider::library::Error as GatewayError,
+    adapters::provider::library::GatewayError,
     error::ApplicationError,
     models::catalog::{CatalogEvent, Field, Item, ItemValue, Moment, Profile},
     services::catalog::CatalogService,
@@ -186,7 +186,7 @@ impl PreviewService {
             .memberships
             .retain(|route| !acquired.unavailable.contains(&route.destination));
         if request.destinations.is_empty() {
-            return Err(crate::storage::catalog::Error::Unavailable.into());
+            return Err(crate::storage::catalog::CatalogError::Unavailable.into());
         }
         Ok(acquired)
     }

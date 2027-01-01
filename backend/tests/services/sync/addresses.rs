@@ -122,7 +122,7 @@ async fn positions_known_only_to_private_servers_are_matched_through_a_mapping()
     let mut request = request([SOURCE, SECOND_SOURCE], [DESTINATION]);
     request.rules.derive_status = false;
     let preview = async || {
-        let preview = service.preview_request(OWNER_ID, &request).await;
+        let preview = service.preview_request(ADMIN_ID, &request).await;
         preview.unwrap()
     };
     let sheets = |numbers: &[u32]| numbers.iter().copied().map(sheet).collect::<Vec<_>>();
@@ -130,7 +130,7 @@ async fn positions_known_only_to_private_servers_are_matched_through_a_mapping()
     scan(SECOND_SOURCE, sheets(&[5, 8, 9, 10]), true).await;
     scan(DESTINATION, vec![counter()], true).await;
     scan(SOURCE, sheets(&[1]), false).await;
-    let items = service.catalog.store.items(OWNER_ID, &[SOURCE]).await;
+    let items = service.catalog.store.items(ADMIN_ID, &[SOURCE]).await;
     assert_eq!(items.unwrap().len(), 6);
 
     let store = &service.preview.mappings;

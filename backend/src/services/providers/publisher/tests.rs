@@ -23,7 +23,7 @@ const REPOSITORY: &str = "registry.example.org/books";
 struct AttestedReleases(Vec<Vec<u8>>);
 
 impl ProviderArtifactSource for AttestedReleases {
-    fn list_releases<'a>(&'a self, _: &'a ProviderSourceSnapshot) -> ProviderReleasesFuture<'a> {
+    fn list_releases<'a>(&'a self, _: &'a ProviderSource) -> ProviderReleasesFuture<'a> {
         Box::pin(async { Ok(Vec::new()) })
     }
 
@@ -176,7 +176,7 @@ async fn one_publisher_covers_every_provider_in_its_source_only() {
     let other = add("registry.example.org/other", workflow(ISSUER, IDENTITY)).await;
     let source = add(REPOSITORY, public_key(&key)).await;
     assert_eq!(source.publisher, Some(public_key(&key)));
-    let verify = async |source: &ProviderSourceSnapshot, owner: Uuid, name: &str, digest: &str| {
+    let verify = async |source: &ProviderSource, owner: Uuid, name: &str, digest: &str| {
         let provider = format!("{owner}/{name}");
         registry.verify_publisher(source, &provider, digest).await
     };
@@ -190,7 +190,7 @@ async fn one_publisher_covers_every_provider_in_its_source_only() {
         }
     }
     assert!(verify(&source, source.id, "new", &unsigned).await.is_err());
-    let manual = ProviderSourceSnapshot {
+    let manual = ProviderSource {
         publisher: None,
         ..source.clone()
     };

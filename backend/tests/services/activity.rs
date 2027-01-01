@@ -3,7 +3,7 @@ use std::slice;
 use serde_json::json;
 use trakkin::{
     models::{
-        auth::OWNER_ID,
+        auth::ADMIN_ID,
         catalog::{
             Artwork, ContentAddress, Event, EventKind, Field, Item, ItemValue, Moment,
             ProgressCounter,
@@ -23,12 +23,12 @@ use crate::support::{
 };
 
 async fn events(activity: &ActivityStore, filter: TimelineFilter) -> Vec<Activity> {
-    let page = activity.page(OWNER_ID, filter, None, None, None).await;
+    let page = activity.page(ADMIN_ID, filter, None, None, None).await;
     page.unwrap().events
 }
 
 async fn evidence(activity: &ActivityStore, event: &Activity) -> serde_json::Value {
-    let detail = activity.detail(OWNER_ID, event.id).await.unwrap();
+    let detail = activity.detail(ADMIN_ID, event.id).await.unwrap();
     serde_json::to_value(detail.evidence.unwrap()).unwrap()["data"].take()
 }
 
@@ -68,7 +68,7 @@ async fn the_timeline_shows_the_series_poster_and_the_evidence_of_each_event() {
         )])),
         ..Default::default()
     };
-    let scan = catalog.queue(OWNER_ID, target.id).await.unwrap();
+    let scan = catalog.queue(ADMIN_ID, target.id).await.unwrap();
     catalog.claim().await.unwrap().unwrap();
     let page = [series.clone(), episode(false)];
     let complete = Some(ScanStatus::Complete);
@@ -101,7 +101,7 @@ async fn the_timeline_shows_the_series_poster_and_the_evidence_of_each_event() {
         ..Default::default()
     };
     catalog.record(&target, &without_poster).await.unwrap();
-    let detail = activity.detail(OWNER_ID, event.id).await.unwrap();
+    let detail = activity.detail(ADMIN_ID, event.id).await.unwrap();
     assert_eq!(detail.event.artwork_item_key.as_deref(), Some("one"));
     assert_eq!(detail.event.artwork, episode(true).artwork);
     assert!(
@@ -165,13 +165,13 @@ SELECT
 FROM generate_series(0, 53) AS n
 "#,
     )
-    .bind(OWNER_ID)
+    .bind(ADMIN_ID)
     .execute(&database.pool)
     .await
     .unwrap();
     let activity = ActivityStore::new(database.pool.clone());
     let page = |cursor, from, to| {
-        activity.page(OWNER_ID, TimelineFilter::Incoming, cursor, Some(from), to)
+        activity.page(ADMIN_ID, TimelineFilter::Incoming, cursor, Some(from), to)
     };
     let first = page(None, 1000, Some(52000)).await.unwrap();
     assert_eq!(first.events.len(), 50);

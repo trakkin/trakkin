@@ -11,21 +11,20 @@ pub mod services;
 pub mod storage;
 #[cfg(test)]
 pub(crate) mod testing;
-pub mod workers;
 
 #[derive(Clone)]
 pub struct Application {
     pub activity: storage::activity::ActivityStore,
     pub auth: std::sync::Arc<services::auth::AuthService>,
     pub instance: services::instance::InstanceService,
-    pub notifications: services::notifications::InAppNotifier,
-    pub operations: services::operations::OperationsService,
+    pub notifications: storage::notifications::NotificationStore,
+    pub operations: storage::operations::OperationsStore,
     pub sync: services::sync::SyncService,
     pub catalog: services::catalog::CatalogService,
-    pub discovery: std::sync::Arc<storage::discovery::ConnectionDiscoveryStore>,
+    pub discovery: std::sync::Arc<storage::discovery::DiscoveryStore>,
     pub connections: std::sync::Arc<services::connections::ConnectionService>,
-    pub connection_interaction: std::sync::Arc<dyn services::connections::ConnectionInteraction>,
-    pub images: std::sync::Arc<dyn services::images::ImageInteraction>,
+    pub connection_interaction: std::sync::Arc<services::connections::ConnectionCoordinator>,
+    pub images: std::sync::Arc<services::images::ImageService>,
     pub providers: models::providers::SharedProviderRegistry,
     pub mappings: std::sync::Arc<storage::mappings::MappingStore>,
     /// Turns true when the host stops, so that open streams can end.

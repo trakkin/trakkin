@@ -7,8 +7,7 @@ use crate::{
     error::ApplicationError,
     http::dto::{images::provider_icon, timestamp},
     models::providers::{
-        self, ProviderInstallationSnapshot, ProviderReleaseInspectionSnapshot, ProviderSnapshot,
-        ProviderSourceSnapshot,
+        self, Provider, ProviderInstallation, ProviderReleaseInspection, ProviderSource,
     },
 };
 
@@ -29,7 +28,7 @@ pub(crate) enum ProviderUpdatePolicy {
 #[schema(
     description = "A provider advertised by a registry. Listing a version does not verify its signature or platform support."
 )]
-pub(crate) struct AvailableProviderSnapshot {
+pub(crate) struct AvailableProvider {
     #[doc = "Provider ID in the form `<source UUID>/<published ID>`."]
     pub provider_id: String,
     #[doc = "Semantic versions, newest first."]
@@ -67,7 +66,7 @@ pub(crate) enum ProviderReleaseCompatibility {
 #[schema(
     description = "Contact details supplied by the provider author. They do not establish who signed the release."
 )]
-pub(crate) struct ProviderMaintainerSnapshot {
+pub(crate) struct ProviderMaintainer {
     pub name: String,
     pub email: Option<String>,
     pub url: Option<String>,
@@ -149,7 +148,7 @@ pub struct ProviderSourceResponse {
     pub checks: ProviderSourceChecks,
     pub repository_url: String,
     pub publisher: Option<ProviderPublisher>,
-    pub available_providers: Vec<AvailableProviderSnapshot>,
+    pub available_providers: Vec<AvailableProvider>,
     pub trusted_at: String,
     #[doc = "When permission to run code from this source was revoked. Null while execution is trusted."]
     pub revoked_at: Option<String>,
@@ -178,7 +177,7 @@ pub struct ProviderReleaseInspectionResponse {
     pub documentation_url: Option<String>,
     pub release_notes_url: Option<String>,
     pub license: Option<String>,
-    pub maintainer: Option<ProviderMaintainerSnapshot>,
+    pub maintainer: Option<ProviderMaintainer>,
     pub distributor: Option<String>,
     pub published_at: Option<String>,
     #[doc = "Source revision declared by the publisher."]
@@ -280,8 +279,8 @@ impl From<ProviderUpdatePolicy> for providers::ProviderUpdatePolicy {
     }
 }
 
-impl From<providers::AvailableProviderSnapshot> for AvailableProviderSnapshot {
-    fn from(source: providers::AvailableProviderSnapshot) -> Self {
+impl From<providers::AvailableProvider> for AvailableProvider {
+    fn from(source: providers::AvailableProvider) -> Self {
         Self {
             provider_id: source.provider_id,
             versions: source.versions,
@@ -325,8 +324,8 @@ impl From<providers::ProviderReleaseCompatibility> for ProviderReleaseCompatibil
     }
 }
 
-impl From<providers::ProviderMaintainerSnapshot> for ProviderMaintainerSnapshot {
-    fn from(source: providers::ProviderMaintainerSnapshot) -> Self {
+impl From<providers::ProviderMaintainer> for ProviderMaintainer {
+    fn from(source: providers::ProviderMaintainer) -> Self {
         Self {
             name: source.name,
             email: source.email,
@@ -345,7 +344,7 @@ impl From<ProviderSourceChecks> for providers::ProviderSourceChecks {
 }
 
 impl ProviderSourceResponse {
-    pub fn from_snapshot(snapshot: ProviderSourceSnapshot) -> Result<Self, ApplicationError> {
+    pub fn from_snapshot(snapshot: ProviderSource) -> Result<Self, ApplicationError> {
         Ok(Self {
             id: snapshot.id,
             checks: ProviderSourceChecks {
@@ -368,9 +367,7 @@ impl ProviderSourceResponse {
 }
 
 impl ProviderReleaseInspectionResponse {
-    pub fn from_snapshot(
-        snapshot: ProviderReleaseInspectionSnapshot,
-    ) -> Result<Self, ApplicationError> {
+    pub fn from_snapshot(snapshot: ProviderReleaseInspection) -> Result<Self, ApplicationError> {
         Ok(Self {
             provider_id: snapshot.provider_id,
             version: snapshot.version,
@@ -403,7 +400,7 @@ impl ProviderReleaseInspectionResponse {
 
 impl ProviderResponse {
     pub fn from_snapshot(
-        snapshot: ProviderSnapshot,
+        snapshot: Provider,
         public_url: &PublicUrl,
     ) -> Result<Self, ApplicationError> {
         Ok(Self {
@@ -444,7 +441,7 @@ impl ProviderResponse {
 }
 
 impl ProviderInstallationResponse {
-    pub fn from_snapshot(snapshot: ProviderInstallationSnapshot) -> Result<Self, ApplicationError> {
+    pub fn from_snapshot(snapshot: ProviderInstallation) -> Result<Self, ApplicationError> {
         Ok(Self {
             version: snapshot.version,
             index_digest: snapshot.index_digest,

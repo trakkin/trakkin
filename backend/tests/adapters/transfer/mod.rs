@@ -1,3 +1,4 @@
+use trakkin_provider_sdk::control::SecretValue;
 mod services;
 
 use std::{
@@ -7,30 +8,29 @@ use std::{
 };
 
 use serde_json::json;
-use time::OffsetDateTime;
 use tokio::{io::AsyncWriteExt, net::UnixListener};
+use trakkin::models::connections::CreateConnection;
 use trakkin::{
     adapters::{
-        contract::AdapterSecret,
         provider::{
-            AdapterProcess, AdapterProcessLauncher,
+            ProviderLauncher, ProviderProcess,
             library::{Callback, ProcessGateway},
         },
         sessions::ProcessSessionRegistry,
     },
     models::{
-        auth::OWNER_ID,
+        auth::ADMIN_ID,
         catalog::{Field, ItemValue},
         providers::{ProviderFuture, ProviderLaunchResolver, ProviderLaunchTarget},
         sync::{PreviewRequest, ProposedWrite, ReviewDecision},
     },
     services::{
-        connections::{ConnectionCoordinator, CreateConnection, discovery::DiscoveryWorker},
+        connections::{ConnectionCoordinator, DiscoveryWorker},
         sync::{FindingKind, PolicyDraft, Resolver, Selection, SyncService},
     },
     storage::{
-        connections::{ConnectionMasterKey, PostgresConnectionRepository},
-        discovery::ConnectionDiscoveryStore,
+        connections::{ConnectionMasterKey, ConnectionStore},
+        discovery::DiscoveryStore,
         sync::WriteStatus,
     },
 };
@@ -46,7 +46,7 @@ use crate::support::{
 /// The app with programs of the official providers that talk to mocked services.
 struct Transfer {
     database: TestDatabase,
-    sessions: ProcessSessionRegistry<AdapterProcess>,
+    sessions: ProcessSessionRegistry<ProviderProcess>,
     service: SyncService,
 }
 
@@ -63,7 +63,7 @@ impl ProviderLaunchResolver for Installed {
 impl Transfer {
     async fn open() -> Self {
         let database = TestDatabase::create().await;
-        let sessions = ProcessSessionRegistry::for_scope(database.pool.clone());
+        let sessions = ProcessSessionRegistry::new(database.pool.clone());
         let gateway = Arc::new(ProcessGateway::new(sessions.clone()));
         Self {
             service: sync::open(&database.pool, database.path(), gateway).await,
@@ -89,32 +89,30 @@ impl Transfer {
         let program = fs::canonicalize(Path::new(&programs).join(id)).unwrap();
         let target = providers::seed_executable(pool, &directory, id, program).await;
         let connection = Uuid::new_v4();
-        let connections =
-            PostgresConnectionRepository::new(pool.clone(), ConnectionMasterKey::new([7; 32]));
-        let secrets = service.secrets.iter().map(|key| AdapterSecret {
+        let connections = ConnectionStore::new(pool.clone(), ConnectionMasterKey::new([7; 32]));
+        let secrets = service.secrets.iter().map(|key| SecretValue {
             key: (*key).into(),
             value: b"fixture".to_vec(),
         });
         let create = CreateConnection {
-            user_id: OWNER_ID,
+            user_id: ADMIN_ID,
             connection_id: connection,
             provider_id: target.provider_id.clone(),
             display_name: id.into(),
             settings: service.settings.clone(),
             secrets: secrets.collect(),
-            created_at: OffsetDateTime::now_utc(),
         };
-        connections.store_connection(create).await.unwrap();
-        let launcher = AdapterProcessLauncher::new(Installed(target));
-        let discoveries = ConnectionDiscoveryStore::new(pool.clone());
+        connections.create(create).await.unwrap();
+        let launcher = ProviderLauncher::new(Installed(target));
+        let discoveries = DiscoveryStore::new(pool.clone());
         let worker = DiscoveryWorker::new(
             discoveries.clone(),
             ConnectionCoordinator::new(connections, launcher, self.sessions.clone()),
         );
-        let job = discoveries.enqueue(OWNER_ID, connection, Uuid::new_v4(), None);
+        let job = discoveries.queue(ADMIN_ID, connection, None);
         job.await.unwrap();
-        assert!(worker.cycle().await.unwrap());
-        let job = discoveries.get_for_user(OWNER_ID, connection).await;
+        assert!(worker.discover_next().await.unwrap());
+        let job = discoveries.latest_for_user(ADMIN_ID, connection).await;
         assert_eq!(job.unwrap().unwrap().error, None, "{id}");
         sqlx::query_scalar(
             r#"
@@ -141,22 +139,22 @@ RETURNING id
             review: true,
             request: request.clone(),
         };
-        let policy = service.save_policy(OWNER_ID, None, draft).await.unwrap();
-        let run = service.start(OWNER_ID, policy.id, false).await.unwrap();
+        let policy = service.save_policy(ADMIN_ID, None, draft).await.unwrap();
+        let run = service.start(ADMIN_ID, policy.id, false).await.unwrap();
         let run = run.run.id;
         assert!(service.plan_next().await.unwrap());
-        let planned = store.run(OWNER_ID, run).await.unwrap();
-        let findings = store.findings(OWNER_ID, Some(run), None).await;
+        let planned = store.run(ADMIN_ID, run).await.unwrap();
+        let findings = store.findings(ADMIN_ID, Some(run), None).await;
         assert_eq!(planned.writes.len(), 1, "{findings:?}");
         let (token, approve) = (planned.run.review_token, ReviewDecision::Approve);
-        let approved = store.review(OWNER_ID, run, token, None, approve).await;
+        let approved = store.review(ADMIN_ID, run, token, None, approve).await;
         approved.unwrap();
         assert!(service.execute_next().await.unwrap());
-        let mut applied = store.run(OWNER_ID, run).await.unwrap();
+        let mut applied = store.run(ADMIN_ID, run).await.unwrap();
         let write = &applied.writes[0];
         assert_eq!(write.status, WriteStatus::Applied, "{:?}", write.error);
         sync::scan(&service.catalog, libraries).await;
-        let next = service.preview_request(OWNER_ID, &request).await.unwrap();
+        let next = service.preview_request(ADMIN_ID, &request).await.unwrap();
         assert!(next.writes.is_empty());
         applied.writes.remove(0).document
     }
@@ -188,7 +186,7 @@ async fn an_episode_played_in_plex_becomes_progress_in_anilist_and_myanimelist()
 
         // Plex only knows single episodes, so a counter can't go back.
         let reverse = request([destination], [source]);
-        let reverse = transfer.service.preview_request(OWNER_ID, &reverse).await;
+        let reverse = transfer.service.preview_request(ADMIN_ID, &reverse).await;
         let reverse = reverse.unwrap();
         assert!(reverse.writes.is_empty());
         let mut findings = reverse.findings.summaries();
@@ -258,7 +256,7 @@ async fn a_plex_callback_only_updates_the_included_library_of_its_account() {
     let catalog = &transfer.service.catalog;
     let store = &catalog.store;
     let target = store.target(source).await.unwrap();
-    let key = store.callback_key(OWNER_ID, target.connection).await;
+    let key = store.callback_key(ADMIN_ID, target.connection).await;
     let key = key.unwrap().unwrap();
     let callback = async |account: u32| {
         let payload = json!({
@@ -277,7 +275,7 @@ async fn a_plex_callback_only_updates_the_included_library_of_its_account() {
         };
         catalog.callback(key, callback).await.unwrap()
     };
-    let items = async || store.items(OWNER_ID, &[source]).await.unwrap();
+    let items = async || store.items(ADMIN_ID, &[source]).await.unwrap();
     assert_eq!(callback(8).await, 403);
     assert!(items().await.is_empty());
     for _ in 0..2 {

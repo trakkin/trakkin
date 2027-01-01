@@ -9,7 +9,7 @@ use crate::{
     services::providers::RESTORE_REFRESH_REQUIRED,
     storage::{
         auth::remove_unreadable_oidc,
-        connections::{ConnectionMasterKey, ConnectionPersistenceError, remove_unreadable_secrets},
+        connections::{ConnectionError, ConnectionMasterKey, remove_unreadable_secrets},
         database::DatabaseError,
     },
 };
@@ -25,7 +25,7 @@ pub enum DumpError {
     #[error("dump database operation failed: {0}")]
     Sqlx(#[from] sqlx::Error),
     #[error("credential check failed: {0}")]
-    Credential(#[from] ConnectionPersistenceError),
+    Credential(#[from] ConnectionError),
 }
 
 #[derive(Debug, Default, Eq, PartialEq)]

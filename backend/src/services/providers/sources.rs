@@ -4,7 +4,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{
-    PostgresProviderRegistry,
+    ProviderStore,
     support::{
         has_database_code, internal_error, latest_release, provider_source_not_found,
         provider_update_error_message, validate_source,
@@ -13,8 +13,8 @@ use super::{
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::providers::{
-        AvailableProviderSnapshot, ChangeProviderRelease, ChangeProviderSourceChecks,
-        ChangeProviderSourceTrust, ProviderPublisher, ProviderSourceChecks, ProviderSourceSnapshot,
+        AvailableProvider, ChangeProviderRelease, ChangeProviderSourceChecks,
+        ChangeProviderSourceTrust, ProviderPublisher, ProviderSource, ProviderSourceChecks,
         ProviderUpdatePolicy, RefreshProviderSource, RemoveProviderSource, TrustProviderSource,
     },
 };
@@ -24,7 +24,7 @@ pub(super) struct SourceRow {
     pub(super) id: Uuid,
     repository_url: String,
     publisher: Option<Json<ProviderPublisher>>,
-    available_providers: Json<Vec<AvailableProviderSnapshot>>,
+    available_providers: Json<Vec<AvailableProvider>>,
     trusted_at: OffsetDateTime,
     revoked_at: Option<OffsetDateTime>,
     restore_quarantined: bool,
@@ -44,8 +44,8 @@ struct DiscoveryRow {
 }
 
 impl SourceRow {
-    pub(super) fn snapshot(self) -> ProviderSourceSnapshot {
-        ProviderSourceSnapshot {
+    pub(super) fn snapshot(self) -> ProviderSource {
+        ProviderSource {
             id: self.id,
             checks: ProviderSourceChecks {
                 enabled: self.automatic_checks,
@@ -61,7 +61,7 @@ impl SourceRow {
         }
     }
 
-    pub(super) fn trusted_snapshot(self) -> Result<ProviderSourceSnapshot, ApplicationError> {
+    pub(super) fn trusted_snapshot(self) -> Result<ProviderSource, ApplicationError> {
         if self.restore_quarantined {
             return Err(provider_source_restore_required());
         }
@@ -96,7 +96,7 @@ pub(super) fn provider_source_revoked() -> ApplicationError {
     )
 }
 
-impl PostgresProviderRegistry {
+impl ProviderStore {
     pub(super) async fn claim_due_source(
         &self,
         now: OffsetDateTime,
@@ -124,7 +124,7 @@ WHERE id = (SELECT id FROM due) RETURNING id",
         .map_err(internal_error)
     }
 
-    pub(super) async fn sources(&self) -> Result<Vec<ProviderSourceSnapshot>, ApplicationError> {
+    pub(super) async fn sources(&self) -> Result<Vec<ProviderSource>, ApplicationError> {
         let rows = sqlx::query_as::<_, SourceRow>(
             "SELECT
     id, repository_url, publisher, available_providers, trusted_at, revoked_at,
@@ -139,10 +139,7 @@ FROM provider_sources
         Ok(rows.into_iter().map(SourceRow::snapshot).collect())
     }
 
-    pub(super) async fn source(
-        &self,
-        source_id: Uuid,
-    ) -> Result<ProviderSourceSnapshot, ApplicationError> {
+    pub(super) async fn source(&self, source_id: Uuid) -> Result<ProviderSource, ApplicationError> {
         self.listed_source(source_id).await?.trusted_snapshot()
     }
 
@@ -169,7 +166,7 @@ WHERE id = $1
     pub(super) async fn change_source_trust(
         &self,
         command: ChangeProviderSourceTrust,
-    ) -> Result<ProviderSourceSnapshot, ApplicationError> {
+    ) -> Result<ProviderSource, ApplicationError> {
         sqlx::query_as::<_, SourceRow>(
             "UPDATE provider_sources SET
     revoked_at = CASE
@@ -195,7 +192,7 @@ RETURNING
     pub(super) async fn change_source_checks(
         &self,
         command: ChangeProviderSourceChecks,
-    ) -> Result<ProviderSourceSnapshot, ApplicationError> {
+    ) -> Result<ProviderSource, ApplicationError> {
         validate_checks(&command.checks)?;
         sqlx::query_as::<_, SourceRow>(
             "UPDATE provider_sources SET automatic_checks = $2, check_interval_minutes = $3
@@ -218,7 +215,7 @@ RETURNING
     pub(super) async fn trust_source(
         &self,
         command: TrustProviderSource,
-    ) -> Result<ProviderSourceSnapshot, ApplicationError> {
+    ) -> Result<ProviderSource, ApplicationError> {
         validate_source(&command)?;
         validate_checks(&command.checks)?;
         let row = sqlx::query_as::<_, SourceRow>(
@@ -322,7 +319,7 @@ RETURNING id
         &self,
         command: &RefreshProviderSource,
         recover_restore: bool,
-    ) -> Result<(ProviderSourceSnapshot, Vec<ChangeProviderRelease>), ApplicationError> {
+    ) -> Result<(ProviderSource, Vec<ChangeProviderRelease>), ApplicationError> {
         let source = self.listed_source(command.source_id).await?;
         if source.restore_quarantined && (!recover_restore || source.revoked_at.is_some()) {
             return Err(provider_source_restore_required());

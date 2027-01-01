@@ -1,16 +1,16 @@
 use sqlx::{FromRow, PgPool};
 use thiserror::Error;
 use trakkin_provider_release::decode_icon;
+use trakkin_provider_sdk::control::{Image, ImageReference, Key};
 use uuid::Uuid;
 
 use crate::{
-    adapters::contract::{AdapterImage, AdapterImageReference, AdapterKey},
-    error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
+    error::{ApplicationError, ApplicationErrorCode},
     models::catalog::{Artwork, ArtworkShape},
 };
 
 #[derive(Clone)]
-pub struct PostgresImageRepository {
+pub struct ImageStore {
     pool: PgPool,
 }
 
@@ -25,7 +25,7 @@ pub struct ImageAccess {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ImageTarget {
     pub access: ImageAccess,
-    pub image: AdapterImageReference,
+    pub image: ImageReference,
 }
 
 #[derive(FromRow)]
@@ -36,7 +36,7 @@ struct ConnectionIconRow {
 }
 
 #[derive(FromRow)]
-struct SourceIconRow {
+struct LibraryIconRow {
     #[sqlx(flatten)]
     access: ImageAccess,
     provider_key_namespace: String,
@@ -55,7 +55,7 @@ struct ItemArtworkRow {
 }
 
 #[derive(Debug, Error)]
-pub enum ImageAccessError {
+pub enum ImageError {
     #[error("image was not found")]
     NotFound,
     #[error("image changed while it was read")]
@@ -64,30 +64,29 @@ pub enum ImageAccessError {
     Database(#[from] sqlx::Error),
 }
 
-impl PostgresImageRepository {
+impl ImageStore {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
 
-    pub async fn provider_icon(&self, provider_id: &str) -> Result<AdapterImage, ImageAccessError> {
-        let icon = sqlx::query_scalar::<_, Option<String>>(
-            "SELECT installation.metadata ->> 'icon'
-FROM providers AS provider
-INNER JOIN
-    provider_installations AS installation
-    ON installation.artifact_id = provider.artifact_id
-WHERE provider.provider_id = $1
-",
+    pub async fn provider_icon(&self, provider_id: &str) -> Result<Image, ImageError> {
+        let icon: Option<Option<String>> = sqlx::query_scalar(
+            r#"
+SELECT i.metadata ->> 'icon'
+FROM providers p
+JOIN provider_installations i ON i.artifact_id = p.artifact_id
+WHERE p.provider_id = $1
+"#,
         )
         .bind(provider_id)
         .fetch_optional(&self.pool)
-        .await?
-        .flatten();
+        .await?;
         let (content_type, content) = icon
+            .flatten()
             .as_deref()
             .and_then(decode_icon)
-            .ok_or(ImageAccessError::NotFound)?;
-        Ok(AdapterImage {
+            .ok_or(ImageError::NotFound)?;
+        Ok(Image {
             content,
             content_type: content_type.into(),
         })
@@ -97,72 +96,58 @@ WHERE provider.provider_id = $1
         &self,
         user_id: Uuid,
         connection_id: Uuid,
-    ) -> Result<ImageTarget, ImageAccessError> {
-        let row = sqlx::query_as::<_, ConnectionIconRow>(
-            "SELECT
-    connection.id AS connection_id,
-    connection.provider_id AS provider,
-    provider.artifact_id AS artifact,
-    connection.execution_revision,
-    connection.icon
-FROM connections AS connection
-INNER JOIN
-    providers AS provider
-    ON provider.provider_id = connection.provider_id
+    ) -> Result<ImageTarget, ImageError> {
+        let row: ConnectionIconRow = sqlx::query_as(
+            r#"
+SELECT
+    c.id AS connection_id, c.provider_id AS provider, c.execution_revision,
+    p.artifact_id AS artifact, c.icon
+FROM connections c
+JOIN providers p ON p.provider_id = c.provider_id
 WHERE
-    connection.id = $1
-    AND connection.user_id = $2
-    AND connection.status = 'ready'
-    AND connection.icon IS NOT NULL
-",
+    c.id = $1 AND c.user_id = $2
+    AND c.status = 'ready' AND c.icon IS NOT NULL
+"#,
         )
         .bind(connection_id)
         .bind(user_id)
         .fetch_optional(&self.pool)
         .await?
-        .ok_or(ImageAccessError::NotFound)?;
+        .ok_or(ImageError::NotFound)?;
         Ok(ImageTarget {
             access: row.access,
-            image: AdapterImageReference::ConnectionIcon(row.icon),
+            image: ImageReference::ConnectionIcon(row.icon),
         })
     }
 
-    pub async fn source_icon(
+    pub async fn library_icon(
         &self,
         user_id: Uuid,
-        source_id: Uuid,
-    ) -> Result<ImageTarget, ImageAccessError> {
-        let row = sqlx::query_as::<_, SourceIconRow>(
-            "SELECT
-    connection.id AS connection_id,
-    connection.provider_id AS provider,
-    provider.artifact_id AS artifact,
-    connection.execution_revision,
-    source.provider_key_namespace,
-    source.provider_key_value,
-    source.icon
-FROM sources AS source
-INNER JOIN connections AS connection ON connection.id = source.connection_id
-INNER JOIN
-    providers AS provider
-    ON provider.provider_id = connection.provider_id
+        library_id: Uuid,
+    ) -> Result<ImageTarget, ImageError> {
+        let row: LibraryIconRow = sqlx::query_as(
+            r#"
+SELECT
+    c.id AS connection_id, c.provider_id AS provider, c.execution_revision,
+    p.artifact_id AS artifact,
+    s.provider_key_namespace, s.provider_key_value, s.icon
+FROM sources s
+JOIN connections c ON c.id = s.connection_id
+JOIN providers p ON p.provider_id = c.provider_id
 WHERE
-    source.id = $1
-    AND source.availability <> 'removed'
-    AND source.icon IS NOT NULL
-    AND connection.user_id = $2
-    AND connection.status = 'ready'
-",
+    s.id = $1 AND s.availability <> 'removed' AND s.icon IS NOT NULL
+    AND c.user_id = $2 AND c.status = 'ready'
+"#,
         )
-        .bind(source_id)
+        .bind(library_id)
         .bind(user_id)
         .fetch_optional(&self.pool)
         .await?
-        .ok_or(ImageAccessError::NotFound)?;
+        .ok_or(ImageError::NotFound)?;
         Ok(ImageTarget {
             access: row.access,
-            image: AdapterImageReference::LibraryIcon {
-                library: AdapterKey::new(row.provider_key_namespace, row.provider_key_value),
+            image: ImageReference::LibraryIcon {
+                library: Key::new(row.provider_key_namespace, row.provider_key_value),
                 key: row.icon,
             },
         })
@@ -171,40 +156,33 @@ WHERE
     pub async fn item_artwork(
         &self,
         user_id: Uuid,
-        source_id: Uuid,
+        library_id: Uuid,
         item_key: &str,
         shape: ArtworkShape,
-    ) -> Result<ImageTarget, ImageAccessError> {
-        let row = sqlx::query_as::<_, ItemArtworkRow>(
-            "SELECT
-    connection.id AS connection_id,
-    connection.provider_id AS provider,
-    provider.artifact_id AS artifact,
-    connection.execution_revision,
-    source.provider_key_namespace,
-    source.provider_key_value,
-    TO_JSONB(item.artwork) AS artwork
-FROM catalog_items AS item
-INNER JOIN sources AS source ON source.id = item.source_id
-INNER JOIN connections AS connection ON connection.id = source.connection_id
-INNER JOIN
-    providers AS provider
-    ON provider.provider_id = connection.provider_id
+    ) -> Result<ImageTarget, ImageError> {
+        let row: ItemArtworkRow = sqlx::query_as(
+            r#"
+SELECT
+    c.id AS connection_id, c.provider_id AS provider, c.execution_revision,
+    p.artifact_id AS artifact,
+    s.provider_key_namespace, s.provider_key_value,
+    to_jsonb(i.artwork) AS artwork
+FROM catalog_items i
+JOIN sources s ON s.id = i.source_id
+JOIN connections c ON c.id = s.connection_id
+JOIN providers p ON p.provider_id = c.provider_id
 WHERE
-    item.source_id = $1
-    AND item.item_key = $2
-    AND item.removed_at IS NULL
-    AND source.included AND source.availability <> 'removed'
-    AND connection.user_id = $3
-    AND connection.status = 'ready'
-",
+    i.source_id = $1 AND i.item_key = $2 AND i.removed_at IS NULL
+    AND s.included AND s.availability <> 'removed'
+    AND c.user_id = $3 AND c.status = 'ready'
+"#,
         )
-        .bind(source_id)
+        .bind(library_id)
         .bind(item_key)
         .bind(user_id)
         .fetch_optional(&self.pool)
         .await?
-        .ok_or(ImageAccessError::NotFound)?;
+        .ok_or(ImageError::NotFound)?;
         let key = match shape {
             ArtworkShape::Portrait => row.artwork.portrait,
             ArtworkShape::Landscape => row.artwork.landscape,
@@ -212,26 +190,28 @@ WHERE
         };
         Ok(ImageTarget {
             access: row.access,
-            image: AdapterImageReference::ItemArtwork {
-                library: AdapterKey::new(row.provider_key_namespace, row.provider_key_value),
+            image: ImageReference::ItemArtwork {
+                library: Key::new(row.provider_key_namespace, row.provider_key_value),
                 item: item_key.into(),
-                key: key.ok_or(ImageAccessError::NotFound)?,
+                key: key.ok_or(ImageError::NotFound)?,
             },
         })
     }
 }
 
-impl IntoApplicationError for ImageAccessError {
-    fn into_application_error(self) -> ApplicationError {
-        match self {
-            Self::NotFound => {
-                ApplicationError::new(ApplicationErrorCode::ImageNotFound, "image was not found")
-            }
-            Self::Changed => ApplicationError::new(
-                ApplicationErrorCode::CatalogPublicationExpired,
-                "image changed while it was read",
+impl From<ImageError> for ApplicationError {
+    #[track_caller]
+    fn from(error: ImageError) -> Self {
+        match error {
+            ImageError::NotFound => Self::new(
+                ApplicationErrorCode::ImageNotFound,
+                "This picture doesn't exist.",
             ),
-            Self::Database(_) => ApplicationError::internal("image operation failed"),
+            ImageError::Changed => Self::new(
+                ApplicationErrorCode::ImageChanged,
+                "The picture changed while Trakkin was reading it. Try again.",
+            ),
+            ImageError::Database(error) => error.into(),
         }
     }
 }

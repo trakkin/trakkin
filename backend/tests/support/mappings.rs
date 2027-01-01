@@ -3,9 +3,9 @@ use std::sync::Arc;
 use time::{Duration, OffsetDateTime};
 use trakkin::{
     models::{
-        auth::OWNER_ID,
+        auth::ADMIN_ID,
         mappings::{
-            MappingSource, MappingStateSnapshot, QueryMappings, ResolveMappingUnits, SaveMapping,
+            MappingSource, MappingState, QueryMappings, ResolveMappingUnits, SaveMapping,
             SaveMappingSource,
         },
     },
@@ -70,7 +70,7 @@ pub async fn open(database: &TestDatabase) -> Arc<MappingStore> {
     Arc::new(store.unwrap())
 }
 
-pub async fn save(store: &MappingStore, record: impl Into<String>) -> MappingStateSnapshot {
+pub async fn save(store: &MappingStore, record: impl Into<String>) -> MappingState {
     let command = SaveMapping {
         expected_fingerprint: store.state().await.unwrap().fingerprint,
         record: record.into(),
@@ -128,7 +128,7 @@ pub async fn mapping_source(store: &MappingStore, id: &str) -> MappingSource {
 
 pub fn mapping_query() -> QueryMappings {
     QueryMappings {
-        user_id: OWNER_ID,
+        user_id: ADMIN_ID,
         expected_fingerprint: None,
         source: None,
         search: None,

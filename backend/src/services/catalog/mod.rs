@@ -222,7 +222,7 @@ impl CatalogService {
         if !profile.list_events {
             return Ok(());
         }
-        let mut checkpoint = self.store.history_checkpoint(target).await?;
+        let mut checkpoint = self.store.history_cursor(target).await?;
         let mut seen = BTreeSet::new();
         if let Some(cursor) = &checkpoint.cursor {
             seen.insert(cursor.clone());
@@ -251,7 +251,7 @@ impl CatalogService {
             }
             checkpoint = self
                 .store
-                .commit_history_page(target, checkpoint, page)
+                .save_history_page(target, checkpoint, page)
                 .await?;
             if checkpoint.cursor.is_none() {
                 return Ok(());
@@ -364,28 +364,27 @@ impl CatalogService {
     }
 }
 
-pub(crate) fn provider_error(error: crate::adapters::provider::library::Error) -> ApplicationError {
+pub(crate) fn provider_error(
+    error: crate::adapters::provider::library::GatewayError,
+) -> ApplicationError {
     use trakkin_provider_sdk::{ClientError, common::Failure};
 
-    use crate::{
-        adapters::provider::{AdapterProcessError, library::Error},
-        error::IntoApplicationError,
-    };
+    use crate::adapters::provider::{ProviderProcessError, library::GatewayError};
     match error {
-        Error::Random(error) => error.into(),
-        Error::Call(ClientError::Request(error)) => {
-            Failure::invalid(error.to_string()).into_application_error()
+        GatewayError::Random(error) => error.into(),
+        GatewayError::Call(ClientError::Request(error)) => {
+            Failure::invalid(error.to_string()).into()
         }
-        Error::Call(ClientError::Response(error)) => Failure::from(error).into_application_error(),
-        Error::Call(ClientError::Provider(failure)) => failure.into_application_error(),
-        Error::Call(ClientError::Transport(status)) => {
-            AdapterProcessError::Rpc(status).into_application_error()
+        GatewayError::Call(ClientError::Response(error)) => Failure::from(error).into(),
+        GatewayError::Call(ClientError::Provider(failure)) => failure.into(),
+        GatewayError::Call(ClientError::Transport(status)) => {
+            ProviderProcessError::Rpc(status).into()
         }
-        Error::Admission(_) => ApplicationError::new(
+        GatewayError::Admission(_) => ApplicationError::new(
             ApplicationErrorCode::ProviderUnavailable,
             "Provider session unavailable",
         ),
-        Error::Invalid(message) => {
+        GatewayError::Invalid(message) => {
             ApplicationError::new(ApplicationErrorCode::InvalidProviderData, message)
         }
     }

@@ -4,7 +4,7 @@ use sqlx::{FromRow, PgConnection, types::Json};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{Error, RunTrigger, SyncStore};
+use super::{RunTrigger, SyncError, SyncStore};
 use crate::models::{
     catalog::Profile,
     sync::{Policy, PolicyDraft, Selection, validate_routes},
@@ -36,7 +36,7 @@ struct Library {
 }
 
 impl SyncStore {
-    pub async fn policies(&self, user_id: Uuid) -> Result<Vec<Policy>, Error> {
+    pub async fn policies(&self, user_id: Uuid) -> Result<Vec<Policy>, SyncError> {
         Ok(sqlx::query_as(POLICIES)
             .bind(user_id)
             .bind(None::<Uuid>)
@@ -44,13 +44,13 @@ impl SyncStore {
             .await?)
     }
 
-    pub async fn policy(&self, user_id: Uuid, id: Uuid) -> Result<Policy, Error> {
+    pub async fn policy(&self, user_id: Uuid, id: Uuid) -> Result<Policy, SyncError> {
         sqlx::query_as(POLICIES)
             .bind(user_id)
             .bind(id)
             .fetch_optional(&self.0)
             .await?
-            .ok_or(Error::Changed)
+            .ok_or(SyncError::Changed)
     }
 
     pub async fn save_policy(
@@ -59,7 +59,7 @@ impl SyncStore {
         existing: Option<(Uuid, i64)>,
         draft: PolicyDraft,
         profiles: &BTreeMap<Uuid, Profile>,
-    ) -> Result<Policy, Error> {
+    ) -> Result<Policy, SyncError> {
         let now = OffsetDateTime::now_utc();
         let pending = draft.enabled.then(|| now + time::Duration::seconds(30));
         let mut tx = self.0.begin().await?;
@@ -87,10 +87,10 @@ SELECT EXISTS(
             .fetch_one(&mut *tx)
             .await?;
             if pending {
-                return Err(Error::Invalid("Reconnect the restored libraries and run a full scan. Check any unconfirmed changes before enabling this policy.".into()));
+                return Err(SyncError::Invalid("Reconnect the restored libraries and run a full scan. Check any unconfirmed changes before enabling this policy.".into()));
             }
         }
-        crate::models::sync::validate_support(&draft, profiles).map_err(Error::Invalid)?;
+        crate::models::sync::validate_support(&draft, profiles).map_err(SyncError::Invalid)?;
         let id = if let Some((id, revision)) = existing {
             sqlx::query_scalar(
                 r#"
@@ -122,7 +122,7 @@ RETURNING id
             .bind(draft.enabled.then_some(RunTrigger::PolicySave))
             .fetch_optional(&mut *tx)
             .await?
-            .ok_or(Error::Changed)?
+            .ok_or(SyncError::Changed)?
         } else {
             let id = crate::random_uuid()?;
             sqlx::query(
@@ -193,7 +193,7 @@ FROM
         Ok(policy)
     }
 
-    pub async fn remove_policy(&self, user_id: Uuid, id: Uuid) -> Result<(), Error> {
+    pub async fn remove_policy(&self, user_id: Uuid, id: Uuid) -> Result<(), SyncError> {
         sqlx::query("DELETE FROM sync_policies WHERE user_id = $1 AND id = $2")
             .bind(user_id)
             .bind(id)
@@ -202,7 +202,7 @@ FROM
         Ok(())
     }
 
-    pub async fn schedule_mapping_changes(&self) -> Result<(), Error> {
+    pub async fn schedule_mapping_changes(&self) -> Result<(), SyncError> {
         sqlx::query(
             r#"
 UPDATE sync_policies
@@ -223,7 +223,7 @@ WHERE enabled AND mapping_revision IS DISTINCT FROM evaluation.revision
         Ok(())
     }
 
-    pub async fn schedule_source_changes(&self) -> Result<(), Error> {
+    pub async fn schedule_source_changes(&self) -> Result<(), SyncError> {
         sqlx::query(
             r#"
 WITH changed AS (
@@ -256,7 +256,7 @@ pub(super) async fn check_routes(
     user_id: Uuid,
     existing: Option<Uuid>,
     draft: &PolicyDraft,
-) -> Result<(), Error> {
+) -> Result<(), SyncError> {
     let policies: Vec<Policy> = sqlx::query_as(
         "SELECT id, revision, name, enabled, review, request
 FROM sync_policies WHERE enabled",
@@ -309,7 +309,9 @@ ORDER BY s.id FOR SHARE OF u, s, c
                 .is_none_or(|(owner, _)| *owner != user_id)
         })
     {
-        return Err(Error::Invalid("select sources in this workspace".into()));
+        return Err(SyncError::Invalid(
+            "select sources in this workspace".into(),
+        ));
     }
     let identity = |id| native.get(&id).map(|(_, catalog)| catalog.as_str());
     let mut adjacent = BTreeMap::<_, Vec<_>>::new();
@@ -383,8 +385,8 @@ ORDER BY s.id FOR SHARE OF u, s, c
             })
         },
     )
-    .map_err(|error| Error::Invalid(error.into()))?;
-    crate::models::sync::validate_counting(drafts, identity).map_err(Error::Invalid)?;
+    .map_err(|error| SyncError::Invalid(error.into()))?;
+    crate::models::sync::validate_counting(drafts, identity).map_err(SyncError::Invalid)?;
 
     Ok(())
 }

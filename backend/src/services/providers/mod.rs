@@ -23,19 +23,18 @@ use uuid::Uuid;
 use crate::{
     adapters::{
         oci::valid_digest,
-        provider::AdapterProcessLauncher,
         provider_oci::{InspectedProviderArtifact, ProviderArtifactSource, PulledProviderArtifact},
     },
     error::{ApplicationError, ApplicationErrorCode},
     models::providers::{
-        AvailableProviderSnapshot, ChangeProviderRelease, ChangeProviderSourceChecks,
+        AvailableProvider, ChangeProviderRelease, ChangeProviderSourceChecks,
         ChangeProviderSourceTrust, ChangeProviderUpdatePolicy, InspectProviderRelease,
-        InstallProvider, PreviousProviderRelease, ProviderApiFuture, ProviderDisplay,
-        ProviderFuture, ProviderIdentity, ProviderInstallationSnapshot, ProviderLaunchError,
-        ProviderLaunchResolver, ProviderLaunchTarget, ProviderMaintainerSnapshot,
-        ProviderRegistryApi, ProviderReleaseCompatibility, ProviderReleaseInspectionSnapshot,
-        ProviderSnapshot, ProviderSourceSnapshot, ProviderUpdatePolicy, ProviderUpdateSnapshot,
-        RefreshProviderSource, RemoveProvider, RemoveProviderSource, TrustProviderSource,
+        InstallProvider, PreviousProviderRelease, Provider, ProviderApiFuture, ProviderDisplay,
+        ProviderFuture, ProviderIdentity, ProviderInstallation, ProviderLaunchError,
+        ProviderLaunchResolver, ProviderLaunchTarget, ProviderMaintainer, ProviderRegistryApi,
+        ProviderReleaseCompatibility, ProviderReleaseInspection, ProviderSource, ProviderUpdate,
+        ProviderUpdatePolicy, RefreshProviderSource, RemoveProvider, RemoveProviderSource,
+        TrustProviderSource,
     },
 };
 use artifacts::artifact_matches;
@@ -46,7 +45,7 @@ pub(crate) const RESTORE_REFRESH_REQUIRED: &str = "Refresh this provider source 
 const PROVIDER_EXECUTABLE: &str = "provider";
 
 #[derive(Clone)]
-pub struct PostgresProviderRegistry {
+pub struct ProviderStore {
     pool: PgPool,
     persistent_root: PathBuf,
     runtime_root: PathBuf,
@@ -55,10 +54,9 @@ pub struct PostgresProviderRegistry {
 }
 
 #[derive(Clone)]
-pub struct ProbedProviderRegistry {
-    registry: PostgresProviderRegistry,
-    launcher: AdapterProcessLauncher<PostgresProviderRegistry>,
-    connections: Option<crate::storage::connections::PostgresConnectionRepository>,
+pub struct ProviderService {
+    registry: ProviderStore,
+    connections: Option<crate::storage::connections::ConnectionStore>,
 }
 
 struct PreparedArtifact {
@@ -106,7 +104,7 @@ struct InstalledReleaseRow {
     source: SourceRow,
 }
 
-impl PostgresProviderRegistry {
+impl ProviderStore {
     pub fn with_trusted_tls_roots(
         mut self,
         certificates: Vec<Vec<u8>>,
@@ -141,7 +139,7 @@ impl PostgresProviderRegistry {
     async fn providers(
         &self,
         provider_id: Option<&str>,
-    ) -> Result<Vec<ProviderSnapshot>, ApplicationError> {
+    ) -> Result<Vec<Provider>, ApplicationError> {
         sqlx::query_as::<_, ProviderRow>(
             "SELECT
     provider.provider_id,
@@ -181,26 +179,24 @@ WHERE $1::TEXT IS NULL OR provider.provider_id = $1
         .collect()
     }
 
-    async fn provider(&self, provider_id: &str) -> Result<ProviderSnapshot, ApplicationError> {
+    async fn provider(&self, provider_id: &str) -> Result<Provider, ApplicationError> {
         self.providers(Some(provider_id))
             .await?
             .pop()
             .ok_or_else(provider_not_found)
     }
 
-    fn snapshot(&self, row: ProviderRow) -> Result<ProviderSnapshot, ApplicationError> {
+    fn snapshot(&self, row: ProviderRow) -> Result<Provider, ApplicationError> {
         let available_update = match (
             row.available_version,
             row.available_index_digest,
             row.available_discovered_at,
         ) {
-            (Some(version), Some(index_digest), Some(discovered_at)) => {
-                Some(ProviderUpdateSnapshot {
-                    version,
-                    index_digest,
-                    discovered_at,
-                })
-            }
+            (Some(version), Some(index_digest), Some(discovered_at)) => Some(ProviderUpdate {
+                version,
+                index_digest,
+                discovered_at,
+            }),
             (None, None, None) => None,
             _ => return Err(internal_error("provider update state is inconsistent")),
         };
@@ -218,7 +214,7 @@ WHERE $1::TEXT IS NULL OR provider.provider_id = $1
             }),
             _ => None,
         };
-        Ok(ProviderSnapshot {
+        Ok(Provider {
             provider_id: row.provider_id,
             source_id: row.source_id,
             publisher: row.publisher,
@@ -283,7 +279,7 @@ WHERE provider.provider_id = $1
         &self,
         command: InstallProvider,
         prepared: PreparedArtifact,
-    ) -> Result<ProviderSnapshot, ApplicationError> {
+    ) -> Result<Provider, ApplicationError> {
         let mut transaction = self.pool.begin().await.map_err(internal_error)?;
         let staged: Result<(), ApplicationError> = async {
             self.authorize_source(&mut transaction, command.source_id)
@@ -339,7 +335,7 @@ WHERE provider.provider_id = $1
         expected_connections: Vec<(Uuid, i64)>,
         automatic: bool,
         update_policy: ProviderUpdatePolicy,
-    ) -> Result<ProviderSnapshot, ApplicationError> {
+    ) -> Result<Provider, ApplicationError> {
         let mut transaction = self.pool.begin().await.map_err(internal_error)?;
         let staged: Result<(), ApplicationError> = async {
             self.authorize_source(&mut transaction, current.source.id)
@@ -493,7 +489,7 @@ FROM provider_sources WHERE id = $1 FOR SHARE
     async fn change_policy(
         &self,
         command: &ChangeProviderUpdatePolicy,
-    ) -> Result<ProviderSnapshot, ApplicationError> {
+    ) -> Result<Provider, ApplicationError> {
         let updated = sqlx::query_scalar::<_, String>(
             "UPDATE providers
 SET update_policy = $2, updated_at = $3

@@ -1,61 +1,25 @@
 use std::time::Duration;
 
-use serde::Serialize;
 use sqlx::PgPool;
-use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::error::ApplicationError;
+use crate::{error::ApplicationError, models::operations::LibraryOperations};
+
+const READINESS_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Clone)]
-pub struct OperationsService {
+pub struct OperationsStore {
     pool: PgPool,
 }
 
-#[derive(Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-#[schema(description = "Current library health in one workspace.")]
-pub struct Operations {
-    #[doc = "Identifies the mapping rules and records used for synchronization. Edits to notes alone do not change this revision."]
-    pub mapping_revision: String,
-    pub libraries: Vec<LibraryOperations>,
-}
-
-#[derive(Serialize, sqlx::FromRow, ToSchema)]
-#[serde(rename_all = "camelCase")]
-#[schema(
-    description = "Scan and delivery status for one library. All times are Unix milliseconds."
-)]
-pub struct LibraryOperations {
-    pub source_id: Uuid,
-    pub name: String,
-    #[doc = "The provider source still needs verification after a restore."]
-    pub quarantined: bool,
-    #[doc = "Trakkin needs a fresh observation of this library after a restore."]
-    pub restore_pending: bool,
-    #[doc = "When the last complete item scan finished."]
-    pub last_complete_at: Option<i64>,
-    #[doc = "The point through which Trakkin has finished reading history."]
-    pub history_through: Option<i64>,
-    #[doc = "Another page of history remains to be read."]
-    pub history_pending: bool,
-    pub history_error: Option<String>,
-    pub oldest_queued_at: Option<i64>,
-    #[doc = "Creation time of the oldest run with an unacknowledged write awaiting confirmation."]
-    pub oldest_uncertain_at: Option<i64>,
-    #[doc = "Earliest scheduled retry for a queued write."]
-    pub next_retry_at: Option<i64>,
-    pub rate_limited_until: Option<i64>,
-}
-
-impl OperationsService {
+impl OperationsStore {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
 
     pub async fn is_ready(&self) -> bool {
         tokio::time::timeout(
-            Duration::from_secs(2),
+            READINESS_TIMEOUT,
             sqlx::query("SELECT 1").execute(&self.pool),
         )
         .await
@@ -66,7 +30,7 @@ impl OperationsService {
         &self,
         user_id: Uuid,
     ) -> Result<Vec<LibraryOperations>, ApplicationError> {
-        sqlx::query_as(
+        Ok(sqlx::query_as(
             r#"
 SELECT
     s.id AS source_id,
@@ -132,10 +96,6 @@ ORDER BY s.display_name, s.id
         )
         .bind(user_id)
         .fetch_all(&self.pool)
-        .await
-        .map_err(|error| {
-            tracing::error!(%user_id, sqlstate = ?error.as_database_error().and_then(|e| e.code()), "failed to load library operations");
-            ApplicationError::internal("Library operations unavailable")
-        })
+        .await?)
     }
 }

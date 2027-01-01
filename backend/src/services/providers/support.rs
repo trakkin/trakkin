@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn latest_release(
-    available_providers: &[AvailableProviderSnapshot],
+    available_providers: &[AvailableProvider],
     provider_id: &str,
     installed: &Version,
 ) -> Option<Version> {
@@ -50,7 +50,7 @@ pub(super) fn validate_index_digest(value: &str) -> Result<(), ApplicationError>
 pub(super) fn inspection_snapshot(
     inspection: InspectedProviderArtifact,
     platform: String,
-) -> Result<ProviderReleaseInspectionSnapshot, ApplicationError> {
+) -> Result<ProviderReleaseInspection, ApplicationError> {
     let InspectedProviderArtifact {
         metadata,
         metadata_value: _,
@@ -68,17 +68,15 @@ pub(super) fn inspection_snapshot(
         .transpose()?;
     let distributor = valid_annotation(&index_annotations, "org.opencontainers.image.vendor")?;
     let revision = valid_annotation(&index_annotations, "org.opencontainers.image.revision")?;
-    let maintainer = metadata
-        .maintainer
-        .map(|maintainer| ProviderMaintainerSnapshot {
-            name: maintainer.name,
-            email: maintainer.email,
-            url: maintainer.url,
-        });
+    let maintainer = metadata.maintainer.map(|maintainer| ProviderMaintainer {
+        name: maintainer.name,
+        email: maintainer.email,
+        url: maintainer.url,
+    });
 
     let platform_available = compatibility != ProviderReleaseCompatibility::UnsupportedPlatform;
 
-    Ok(ProviderReleaseInspectionSnapshot {
+    Ok(ProviderReleaseInspection {
         publisher: None,
         verification_error: None,
         provider_id: metadata.id,

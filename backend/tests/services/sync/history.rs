@@ -161,7 +161,7 @@ async fn archive(receipt: bool) -> (Harness<Archive>, Policy) {
 
 async fn plays(harness: &Harness<Archive>, library: Uuid) -> Vec<Option<String>> {
     let store = &harness.service.catalog.store;
-    let page = store.events(OWNER_ID, library, "lecture", None).await;
+    let page = store.events(ADMIN_ID, library, "lecture", None).await;
     let events = page.unwrap().events.into_iter();
     events.map(|play| play.event.id).collect()
 }
@@ -203,7 +203,7 @@ async fn a_half_added_play_is_confirmed_by_its_native_id_and_imported_once() {
         *harness.gateway.observed.lock().unwrap() = Some(observed);
         *harness.gateway.unidentified.lock().unwrap() = unidentified;
         let (store, action) = (&harness.service.store, AttemptAction::CheckAgain);
-        let check = store.resolve_attempt(OWNER_ID, run.run.id, write.id, 1, action);
+        let check = store.resolve_attempt(ADMIN_ID, run.run.id, write.id, 1, action);
         check.await.unwrap();
         let checked = harness.deliver(&run).await;
         assert_eq!(checked.writes[0].status, status);
@@ -233,7 +233,7 @@ async fn a_failed_or_stuck_history_import_is_reported_and_imports_nothing_twice(
     let store = &harness.service.catalog.store;
     let refresh = async || -> Scan {
         sync::scan(&harness.service.catalog, [SOURCE]).await;
-        store.latest(OWNER_ID, SOURCE).await.unwrap().unwrap()
+        store.latest(ADMIN_ID, SOURCE).await.unwrap().unwrap()
     };
     let mut guard = pool.begin().await.unwrap();
     sqlx::query("LOCK TABLE catalog_event_cursors IN SHARE MODE")

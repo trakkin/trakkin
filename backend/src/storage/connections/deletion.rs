@@ -1,190 +1,170 @@
-use sqlx::{FromRow, PgExecutor};
+use sqlx::{FromRow, PgConnection, PgExecutor};
 use uuid::Uuid;
 
-use super::{
-    ConnectionPersistenceError, PostgresConnectionRepository, secrets::clear_connection_secrets,
-};
-use crate::services::connections::{
-    BeginConnectionDeletion, ConnectionDeletionImpact, FinishConnectionDeletion,
-};
+use super::{ConnectionError, ConnectionStore, clear_connection_secrets};
+use crate::models::connections::{ConnectionDeletionImpact, ConnectionStatus};
 
 #[derive(FromRow)]
-struct ConnectionDeletionImpactRow {
-    connection_id: Uuid,
-    source_count: i64,
-    discovery_count: i64,
-    active_discovery_count: i64,
-    authentication_session_count: i64,
+struct AffectedPolicy {
+    id: Uuid,
+    name: String,
+    enabled: bool,
 }
 
-impl PostgresConnectionRepository {
-    pub async fn connection_deletion_impact(
+impl ConnectionStore {
+    pub async fn deletion_impact(
         &self,
         connection_id: Uuid,
-    ) -> Result<ConnectionDeletionImpact, ConnectionPersistenceError> {
+    ) -> Result<ConnectionDeletionImpact, ConnectionError> {
         deletion_impact(&self.pool, connection_id).await
     }
 
-    pub async fn begin_connection_deletion(
+    /// Stops everything that uses the connection, so that its provider can be stopped as well.
+    pub async fn begin_deletion(
         &self,
-        command: BeginConnectionDeletion,
-    ) -> Result<ConnectionDeletionImpact, ConnectionPersistenceError> {
-        let mut transaction = self.pool.begin().await?;
-        let exists = sqlx::query_scalar::<_, Uuid>(
-            "SELECT id
-FROM connections
-WHERE id = $1
-FOR UPDATE
-",
-        )
-        .bind(command.connection_id)
-        .fetch_optional(&mut *transaction)
-        .await?;
-        if exists.is_none() {
-            return Err(ConnectionPersistenceError::ConnectionNotFound);
-        }
-        let impact = deletion_impact(&mut *transaction, command.connection_id).await?;
-        if impact.active_discovery_count > 0 {
-            return Err(ConnectionPersistenceError::ConnectionBusy);
-        }
-        let libraries = sqlx::query_scalar::<_, Uuid>(
-            "SELECT id FROM sources WHERE connection_id = $1 FOR UPDATE",
-        )
-        .bind(command.connection_id)
-        .fetch_all(&mut *transaction)
-        .await?;
-        if command.forget
-            && sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS(
-    SELECT 1 FROM sync_writes
-    WHERE
-        source_id = ANY($1) AND attempts > 0
-        AND status IN ('uncertain', 'dispatching', 'reading_back')
-)",
-            )
-            .bind(&libraries)
-            .fetch_one(&mut *transaction)
+        connection_id: Uuid,
+        forget: bool,
+    ) -> Result<ConnectionDeletionImpact, ConnectionError> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT id FROM connections WHERE id = $1 FOR UPDATE")
+            .bind(connection_id)
+            .fetch_optional(&mut *tx)
             .await?
-        {
-            return Err(ConnectionPersistenceError::ConnectionBusy);
+            .ok_or(ConnectionError::NotFound)?;
+        let impact = deletion_impact(&mut *tx, connection_id).await?;
+        if impact.active_discovery_count > 0 {
+            return Err(ConnectionError::Busy);
         }
-        suspend(&mut transaction, &libraries, true).await?;
-        sqlx::query("UPDATE sources SET included = false WHERE connection_id = $1")
-            .bind(command.connection_id)
-            .execute(&mut *transaction)
+        let libraries: Vec<Uuid> =
+            sqlx::query_scalar("SELECT id FROM sources WHERE connection_id = $1 FOR UPDATE")
+                .bind(connection_id)
+                .fetch_all(&mut *tx)
+                .await?;
+        if forget && has_unconfirmed_writes(&mut tx, &libraries).await? {
+            return Err(ConnectionError::Busy);
+        }
+        suspend(&mut tx, &libraries, true).await?;
+        sqlx::query("UPDATE sources SET included = FALSE WHERE connection_id = $1")
+            .bind(connection_id)
+            .execute(&mut *tx)
             .await?;
         sqlx::query(
-            "UPDATE connections
+            r#"
+UPDATE connections
 SET
     status = 'disabled',
-    updated_at = $1,
-    execution_revision = execution_revision + 1
-WHERE id = $2
-",
+    execution_revision = execution_revision + 1,
+    updated_at = current_timestamp
+WHERE id = $1
+"#,
         )
-        .bind(command.disabled_at)
-        .bind(command.connection_id)
-        .execute(&mut *transaction)
+        .bind(connection_id)
+        .execute(&mut *tx)
         .await?;
-        transaction.commit().await?;
+        tx.commit().await?;
         Ok(impact)
     }
 
-    pub async fn finish_connection_deletion(
+    /// Deletes the credentials, and with `forget` also the libraries and their history.
+    pub async fn finish_deletion(
         &self,
-        command: FinishConnectionDeletion,
-    ) -> Result<(), ConnectionPersistenceError> {
-        let mut transaction = self.pool.begin().await?;
-        let status = sqlx::query_scalar::<_, String>(
-            "SELECT status
-FROM connections
-WHERE id = $1
-FOR UPDATE
-",
-        )
-        .bind(command.connection_id)
-        .fetch_optional(&mut *transaction)
-        .await?
-        .ok_or(ConnectionPersistenceError::ConnectionNotFound)?;
-        if status != "disabled" {
-            return Err(ConnectionPersistenceError::DeletionNotFenced);
+        connection_id: Uuid,
+        forget: bool,
+    ) -> Result<(), ConnectionError> {
+        let mut tx = self.pool.begin().await?;
+        let status: ConnectionStatus =
+            sqlx::query_scalar("SELECT status FROM connections WHERE id = $1 FOR UPDATE")
+                .bind(connection_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or(ConnectionError::NotFound)?;
+        if status != ConnectionStatus::Disabled {
+            return Err(ConnectionError::DeletionNotStarted);
         }
-        clear_connection_secrets(&mut transaction, command.connection_id).await?;
-        if command.forget {
+        clear_connection_secrets(&mut tx, connection_id).await?;
+        if forget {
             sqlx::query(
-                "DELETE FROM sync_policies WHERE id IN (
+                r#"
+DELETE FROM sync_policies WHERE id IN (
     SELECT p.policy_id FROM sync_policy_sources p
-    JOIN sources s ON s.id = p.source_id WHERE s.connection_id = $1
-)",
+    JOIN sources s ON s.id = p.source_id
+    WHERE s.connection_id = $1
+)
+"#,
             )
-            .bind(command.connection_id)
-            .execute(&mut *transaction)
+            .bind(connection_id)
+            .execute(&mut *tx)
             .await?;
-            sqlx::query("DELETE FROM connections WHERE id = $1 AND status = 'disabled'")
-                .bind(command.connection_id)
-                .execute(&mut *transaction)
+            sqlx::query("DELETE FROM connections WHERE id = $1")
+                .bind(connection_id)
+                .execute(&mut *tx)
                 .await?;
         } else {
             sqlx::query("DELETE FROM authentication_sessions WHERE connection_id = $1")
-                .bind(command.connection_id)
-                .execute(&mut *transaction)
+                .bind(connection_id)
+                .execute(&mut *tx)
                 .await?;
             sqlx::query(
-                "UPDATE connections SET status = 'pending', callback_key = gen_random_uuid()
-WHERE id = $1",
+                r#"
+UPDATE connections SET status = 'pending', callback_key = gen_random_uuid()
+WHERE id = $1
+"#,
             )
-            .bind(command.connection_id)
-            .execute(&mut *transaction)
+            .bind(connection_id)
+            .execute(&mut *tx)
             .await?;
         }
-        transaction.commit().await?;
+        tx.commit().await?;
         Ok(())
     }
 }
 
+/// Ends the policies, runs, writes and scans of libraries that leave Trakkin.
 pub(super) async fn suspend(
-    tx: &mut sqlx::PgConnection,
+    tx: &mut PgConnection,
     libraries: &[Uuid],
     confirmed: bool,
-) -> Result<(), ConnectionPersistenceError> {
+) -> Result<(), ConnectionError> {
     if libraries.is_empty() {
         return Ok(());
     }
-    let policies: Vec<(Uuid, String, bool)> = sqlx::query_as(
+    let policies: Vec<AffectedPolicy> = sqlx::query_as(
         r#"
 SELECT id, name, enabled FROM sync_policies
 WHERE
     id IN (SELECT policy_id FROM sync_policy_sources WHERE source_id = any($1))
-ORDER BY id FOR UPDATE
+ORDER BY id
+FOR UPDATE
 "#,
     )
     .bind(libraries)
     .fetch_all(&mut *tx)
     .await?;
-    let names = policies
+    let enabled = policies
         .iter()
-        .filter(|p| p.2)
-        .map(|p| p.1.clone())
+        .filter(|policy| policy.enabled)
+        .map(|policy| policy.name.clone())
         .collect::<Vec<_>>();
-    if !confirmed && !names.is_empty() {
-        return Err(ConnectionPersistenceError::SynchronizationImpactConfirmation(names));
+    if !confirmed && !enabled.is_empty() {
+        return Err(ConnectionError::SyncImpact(enabled));
     }
-    let ids = policies.iter().map(|p| p.0).collect::<Vec<_>>();
+    let policy_ids = policies.iter().map(|policy| policy.id).collect::<Vec<_>>();
     sqlx::query(
         r#"
-UPDATE sync_policies SET
-    enabled = false, revision = revision + 1,
-    pending_at = null, pending_trigger = null
+UPDATE sync_policies
+SET
+    enabled = FALSE, revision = revision + 1,
+    pending_at = NULL, pending_trigger = NULL
 WHERE id = any($1) AND enabled
 "#,
     )
-    .bind(&ids)
+    .bind(&policy_ids)
     .execute(&mut *tx)
     .await?;
-    let runs = sqlx::query_scalar::<_, Uuid>(
+    let runs: Vec<Uuid> = sqlx::query_scalar(
         r#"
-UPDATE sync_runs SET
-    status = 'failed', planning_lease = NULL, planning_until = NULL
+UPDATE sync_runs
+SET status = 'failed', planning_lease = NULL, planning_until = NULL
 WHERE
     status IN ('queued', 'planning', 'applying', 'awaiting_review', 'previewed')
     AND (policy_id = any($1) OR id IN (
@@ -193,18 +173,19 @@ WHERE
 RETURNING id
 "#,
     )
-    .bind(&ids)
+    .bind(&policy_ids)
     .bind(libraries)
     .fetch_all(&mut *tx)
     .await?;
     sqlx::query(
         r#"
-UPDATE sync_writes SET
+UPDATE sync_writes
+SET
     status = CASE WHEN attempts > 0 THEN 'uncertain' ELSE 'blocked' END,
-    error = 'Library disconnected or deselected', delivery_lease = NULL
-WHERE run_id = any($1) AND status IN (
-    'queued', 'review', 'dispatching', 'reading_back'
-)
+    error = 'The library was disconnected or deselected.', delivery_lease = NULL
+WHERE
+    run_id = any($1)
+    AND status IN ('queued', 'review', 'dispatching', 'reading_back')
 "#,
     )
     .bind(runs)
@@ -212,9 +193,10 @@ WHERE run_id = any($1) AND status IN (
     .await?;
     sqlx::query(
         r#"
-UPDATE catalog_scans SET
+UPDATE catalog_scans
+SET
     status = 'failed', finished_at = current_timestamp,
-    error = 'Library disconnected or deselected'
+    error = 'The library was disconnected or deselected.'
 WHERE source_id = any($1) AND status IN ('queued', 'running')
 "#,
     )
@@ -224,52 +206,57 @@ WHERE source_id = any($1) AND status IN ('queued', 'running')
     Ok(())
 }
 
-impl ConnectionDeletionImpactRow {
-    fn into_impact(self) -> ConnectionDeletionImpact {
-        ConnectionDeletionImpact {
-            connection_id: self.connection_id,
-            source_count: self.source_count,
-            discovery_count: self.discovery_count,
-            active_discovery_count: self.active_discovery_count,
-            authentication_session_count: self.authentication_session_count,
-        }
-    }
+async fn has_unconfirmed_writes(
+    tx: &mut PgConnection,
+    libraries: &[Uuid],
+) -> Result<bool, ConnectionError> {
+    Ok(sqlx::query_scalar(
+        r#"
+SELECT EXISTS(
+    SELECT 1 FROM sync_writes
+    WHERE
+        source_id = ANY($1) AND attempts > 0
+        AND status IN ('uncertain', 'dispatching', 'reading_back')
+)
+"#,
+    )
+    .bind(libraries)
+    .fetch_one(tx)
+    .await?)
 }
 
-async fn deletion_impact<'e>(
-    executor: impl PgExecutor<'e>,
+async fn deletion_impact(
+    executor: impl PgExecutor<'_>,
     connection_id: Uuid,
-) -> Result<ConnectionDeletionImpact, ConnectionPersistenceError> {
-    sqlx::query_as::<_, ConnectionDeletionImpactRow>(
-        "SELECT
-    connections.id AS connection_id,
+) -> Result<ConnectionDeletionImpact, ConnectionError> {
+    sqlx::query_as(
+        r#"
+SELECT
+    c.id AS connection_id,
     (
-        SELECT COUNT(*)
-        FROM sources
-        WHERE connection_id = connections.id
-    ) AS source_count,
+        SELECT count(*) FROM sources
+        WHERE connection_id = c.id
+    ) AS library_count,
     (
-        SELECT COUNT(*)
-        FROM connection_discoveries
-        WHERE connection_id = connections.id
+        SELECT count(*) FROM connection_discoveries
+        WHERE connection_id = c.id
     ) AS discovery_count,
     (
-        SELECT COUNT(*) FROM connection_discoveries
+        SELECT count(*) FROM connection_discoveries
         WHERE
-            connection_id = connections.id
+            connection_id = c.id
             AND status IN ('queued', 'running', 'cancelling')
     ) AS active_discovery_count,
     (
-        SELECT COUNT(*) FROM authentication_sessions
-        WHERE connection_id = connections.id
+        SELECT count(*) FROM authentication_sessions
+        WHERE connection_id = c.id
     ) AS authentication_session_count
-FROM connections
-WHERE connections.id = $1
-",
+FROM connections c
+WHERE c.id = $1
+"#,
     )
     .bind(connection_id)
     .fetch_optional(executor)
     .await?
-    .map(ConnectionDeletionImpactRow::into_impact)
-    .ok_or(ConnectionPersistenceError::ConnectionNotFound)
+    .ok_or(ConnectionError::NotFound)
 }

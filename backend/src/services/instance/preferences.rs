@@ -8,7 +8,7 @@ use utoipa::ToSchema;
 
 use super::{InstanceService, invalid, managed, unavailable};
 use crate::{
-    error::ApplicationError, models::auth::OWNER_ID, services::auth::AuthService, storage::audit,
+    error::ApplicationError, models::auth::ADMIN_ID, services::auth::AuthService, storage::audit,
 };
 
 const DEFAULTS: &[(&str, &str)] = &[
@@ -198,7 +198,7 @@ impl InstanceService {
         }
         if !after.password_enabled
             && auth_changed
-            && !auth.sign_in_settings(OWNER_ID).await?.owner_linked
+            && !auth.sign_in_settings(ADMIN_ID).await?.owner_linked
         {
             return Err(invalid(
                 "Sign in with OpenID Connect before turning off password sign-in.",

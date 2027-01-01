@@ -8,7 +8,7 @@ use sqlx::{PgConnection, types::Json};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{CatalogStore, Error, advance, check_target};
+use super::{CatalogError, CatalogStore, advance, check_target};
 use crate::{
     models::catalog::{Artwork, FieldValue, Item, SourceTarget},
     storage::activity::ObservedChange,
@@ -79,7 +79,7 @@ impl Changes {
 }
 
 impl CatalogStore {
-    pub async fn record(&self, target: &SourceTarget, item: &Item) -> Result<(), Error> {
+    pub async fn record(&self, target: &SourceTarget, item: &Item) -> Result<(), CatalogError> {
         let mut tx = self.0.begin().await?;
         record_observation(&mut tx, target, item, None).await?;
         tx.commit().await?;
@@ -92,7 +92,7 @@ pub(crate) async fn record_observation(
     target: &SourceTarget,
     item: &Item,
     change: Option<(Uuid, &[FieldValue])>,
-) -> Result<(), Error> {
+) -> Result<(), CatalogError> {
     let user_id = check_target(tx, target).await?;
     let observation = Observation {
         artifact: target.artifact,
@@ -117,7 +117,7 @@ pub(super) async fn record_items(
     user_id: Uuid,
     items: &[Item],
     observation: Observation<'_>,
-) -> Result<Changes, Error> {
+) -> Result<Changes, CatalogError> {
     let mut changed = Changes::default();
     if items.is_empty() {
         return Ok(changed);
@@ -127,7 +127,9 @@ pub(super) async fn record_items(
         .map(|item| item.key.as_str())
         .collect::<BTreeSet<_>>();
     if keys.len() != items.len() {
-        return Err(Error::Invalid("Duplicate catalog item in page".into()));
+        return Err(CatalogError::Invalid(
+            "Duplicate catalog item in page".into(),
+        ));
     }
     let previous = sqlx::query_as::<_, Previous>(
         r#"
@@ -156,7 +158,7 @@ WHERE source_id = $1 AND item_key = any($2)
         let prior = previous.get(&item.key);
         if let (Some(scan), Some(entry)) = (&observation.scan, prior) {
             if entry.scan_id == Some(scan.id) {
-                return Err(Error::Invalid(
+                return Err(CatalogError::Invalid(
                     "Catalog page repeated an earlier item".into(),
                 ));
             }
@@ -378,7 +380,7 @@ async fn record_origins(
     updates: &[Document<'_>],
     previous: &BTreeMap<String, Previous>,
     write: Option<ConfirmedWrite<'_>>,
-) -> Result<(), Error> {
+) -> Result<(), CatalogError> {
     let mut items = Vec::new();
     let mut fields = Vec::new();
     for update in updates {

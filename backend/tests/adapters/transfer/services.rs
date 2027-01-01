@@ -147,7 +147,7 @@ pub(super) async fn plex(identifier: &str, played: bool) -> Service {
             key: "server_url".into(),
             value: ScalarValue::Text(server.uri()),
         }],
-        secrets: &["token"],
+        secrets: &["access_token"],
         server,
         progress,
     }

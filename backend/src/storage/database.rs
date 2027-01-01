@@ -484,7 +484,7 @@ mod tests {
     use tempfile::tempdir;
 
     use super::*;
-    use crate::{models::auth::OWNER_ID, testing::prepared_directory};
+    use crate::{models::auth::ADMIN_ID, testing::prepared_directory};
 
     #[tokio::test]
     async fn a_clean_stop_releases_the_directory_even_if_a_child_kept_the_lock_file_open() {
@@ -562,7 +562,7 @@ SELECT
             .unwrap();
         assert_eq!(defaults.rows_affected(), 1);
         sqlx::query("UPDATE app_users SET name = 'Personal' WHERE id = $1")
-            .bind(OWNER_ID)
+            .bind(ADMIN_ID)
             .execute(&external.pool())
             .await
             .unwrap();
@@ -576,7 +576,7 @@ SELECT name, (SELECT count(*) FROM provider_sources) AS sources
 FROM app_users WHERE id = $1
 "#,
         )
-        .bind(OWNER_ID)
+        .bind(ADMIN_ID)
         .fetch_one(&reopened.pool())
         .await
         .unwrap();

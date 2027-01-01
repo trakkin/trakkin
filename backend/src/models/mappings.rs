@@ -6,7 +6,7 @@ use trakkin_mappings_language::{Location, Severity, StatementForm};
 pub const LOCAL_SOURCE: &str = "local";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct MappingStateSnapshot {
+pub struct MappingState {
     pub fingerprint: String,
     pub evaluation_revision: String,
     pub records: u64,
@@ -219,7 +219,7 @@ pub struct MappingSource {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct MappingSourcesSnapshot {
+pub struct MappingSources {
     pub fingerprint: String,
     pub sources: Vec<MappingSource>,
 }

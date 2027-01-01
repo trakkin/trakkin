@@ -1,6 +1,6 @@
 use serde_json::json;
 use sqlx::PgPool;
-use trakkin::models::auth::OWNER_ID;
+use trakkin::models::auth::ADMIN_ID;
 use uuid::Uuid;
 
 use super::{connections, database::TestDatabase, providers};
@@ -36,7 +36,7 @@ pub async fn seed(pool: &PgPool) {
 pub async fn seed_library(pool: &PgPool, library: Uuid) {
     let connection = connection_id(library);
     let account = account_id(library);
-    connections::seed(pool, OWNER_ID, connection, PROVIDER, "ready").await;
+    connections::seed(pool, ADMIN_ID, connection, PROVIDER, "ready").await;
     sqlx::query(
         r#"
 INSERT INTO accounts (

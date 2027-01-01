@@ -1,16 +1,16 @@
 use std::slice;
 
 use time::OffsetDateTime;
-use trakkin::storage::{catalog::Scan, discovery::ConnectionDiscoveryStore};
+use trakkin::storage::{catalog::Scan, discovery::DiscoveryStore};
 
 use super::*;
 
 async fn latest(store: &CatalogStore, library: Uuid) -> Scan {
-    store.latest(OWNER_ID, library).await.unwrap().unwrap()
+    store.latest(ADMIN_ID, library).await.unwrap().unwrap()
 }
 
 async fn items(store: &CatalogStore) -> Vec<Item> {
-    let items = store.items(OWNER_ID, &[DESTINATION]).await.unwrap();
+    let items = store.items(ADMIN_ID, &[DESTINATION]).await.unwrap();
     items.into_iter().map(|(_, item)| item).collect()
 }
 
@@ -27,7 +27,7 @@ async fn a_scan_does_not_replace_what_was_observed_after_it_started() {
     let harness = Harness::scanned().await;
     let store = &harness.service.catalog.store;
     let target = store.target(DESTINATION).await.unwrap();
-    let queued = store.queue(OWNER_ID, DESTINATION).await.unwrap();
+    let queued = store.queue(ADMIN_ID, DESTINATION).await.unwrap();
     assert_eq!(store.claim().await.unwrap().unwrap().id, queued.id);
     store.record(&target, &item("10", 9)).await.unwrap();
     store.record(&target, &item("99", 3)).await.unwrap();
@@ -67,7 +67,7 @@ WHERE source_id = $1 AND item_key = '10'
         .unwrap()
     };
     let (valid_from, previous_scan, observed_at) = sighting().await;
-    store.queue(OWNER_ID, DESTINATION).await.unwrap();
+    store.queue(ADMIN_ID, DESTINATION).await.unwrap();
     let scan = store.claim().await.unwrap().unwrap();
     let before = items(store).await;
     let page = slice::from_ref(&before[0]);
@@ -135,7 +135,7 @@ async fn a_rate_limited_scan_is_retried_when_the_provider_asks_even_after_a_rest
     let pool = &harness.database.pool;
     let catalog = &harness.service.catalog;
     let store = &catalog.store;
-    store.queue(OWNER_ID, SOURCE).await.unwrap();
+    store.queue(ADMIN_ID, SOURCE).await.unwrap();
     for (delay, expected) in [(5400, 5400_i64), (0, 120)] {
         *harness.gateway.rate_limit.lock().unwrap() = Some(Duration::from_secs(delay));
         assert!(catalog.scan_next().await.unwrap());
@@ -173,16 +173,16 @@ async fn an_interrupted_scan_starts_over_once_discovery_is_done() {
     let harness = Harness::scanned().await;
     let catalog = &harness.service.catalog;
     let store = &catalog.store;
-    store.queue(OWNER_ID, SOURCE).await.unwrap();
+    store.queue(ADMIN_ID, SOURCE).await.unwrap();
     let first = store.claim().await.unwrap().unwrap();
     let target = store.target(SOURCE).await.unwrap();
     let page = [item("10", 5)];
     let saved = store.put_page(&target, first.id, &page, &[], None).await;
     saved.unwrap();
     store.recover().await.unwrap();
-    let discovery = ConnectionDiscoveryStore::new(harness.database.pool.clone());
+    let discovery = DiscoveryStore::new(harness.database.pool.clone());
     let job = discovery
-        .enqueue(OWNER_ID, target.connection, Uuid::new_v4(), None)
+        .queue(ADMIN_ID, target.connection, None)
         .await
         .unwrap();
     assert!(!store.schedule_scans().await.unwrap());
@@ -201,7 +201,7 @@ async fn notifications_during_a_scan_request_one_more_scan() {
     let catalog = &harness.service.catalog;
     let store = &catalog.store;
     let target = store.target(DESTINATION).await.unwrap();
-    let key = store.callback_key(OWNER_ID, target.connection).await;
+    let key = store.callback_key(ADMIN_ID, target.connection).await;
     let key = key.unwrap().unwrap();
     *harness.gateway.scan_gap.lock().unwrap() = true;
     let notify = async || {
@@ -299,7 +299,7 @@ UPDATE connections SET
         .await
         .unwrap();
         for (retries, expected) in [(5, true), (6, timer.is_some())] {
-            catalog.store.queue(OWNER_ID, SOURCE).await.unwrap();
+            catalog.store.queue(ADMIN_ID, SOURCE).await.unwrap();
             sqlx::query("UPDATE catalog_scans SET retries = $1 WHERE status = 'queued'")
                 .bind(retries)
                 .execute(pool)

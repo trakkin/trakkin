@@ -19,7 +19,7 @@ use uuid::Uuid;
 use super::{AuthService, invalid, random_token, username};
 use crate::{
     error::ApplicationError,
-    models::auth::{OWNER_ID, OidcClient, OidcSettings, secure_endpoint},
+    models::auth::{ADMIN_ID, OidcClient, OidcSettings, secure_endpoint},
     storage::auth::Login,
 };
 
@@ -430,9 +430,9 @@ impl AuthService {
         settings: Option<&OidcSettings>,
     ) -> Result<Uuid, ApplicationError> {
         self.store
-            .setup_owner("admin", Login::External { provider, subject }, settings)
+            .create_admin("admin", Login::External { provider, subject }, settings)
             .await?;
-        Ok(OWNER_ID)
+        Ok(ADMIN_ID)
     }
 
     async fn external_user(

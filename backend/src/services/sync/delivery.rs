@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     adapters::provider::library::{ItemResult, SourceTarget, Write, WriteOutcome},
-    error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
+    error::{ApplicationError, ApplicationErrorCode},
     models::{
         catalog::{Event, EventKind, Field, FieldValue, Item, ItemValue, Moment, Profile},
         sync::{Operation, WriteOrigin},
@@ -492,7 +492,10 @@ impl SyncService {
         target: &SourceTarget,
         profile: &Profile,
         writes: Vec<ClaimedWrite>,
-        outcomes: Result<BTreeMap<String, WriteOutcome>, crate::adapters::provider::library::Error>,
+        outcomes: Result<
+            BTreeMap<String, WriteOutcome>,
+            crate::adapters::provider::library::GatewayError,
+        >,
     ) -> Result<(), ApplicationError> {
         let (mut outcomes, error) = match outcomes {
             Ok(outcomes) => (outcomes, None),
@@ -736,7 +739,7 @@ impl SyncService {
         };
         use trakkin_provider_sdk::{ClientError, common::FailureKind};
 
-        use crate::adapters::provider::library::Error;
+        use crate::adapters::provider::library::GatewayError;
         match self
             .catalog
             .gateway
@@ -747,7 +750,7 @@ impl SyncService {
                 self.catalog.store.record_events(target, &[found]).await?;
                 return Ok(success());
             }
-            Err(Error::Call(ClientError::Provider(error)))
+            Err(GatewayError::Call(ClientError::Provider(error)))
                 if error.kind == FailureKind::Unsupported => {}
             _ => return Ok(unknown()),
         }
@@ -806,7 +809,7 @@ impl SyncService {
                 }
                 ItemResult::Absent => self.catalog.store.retire(target, &key).await?,
                 ItemResult::Unavailable(error) => {
-                    found.insert(key, Err(error.into_application_error()));
+                    found.insert(key, Err(error.into()));
                 }
             }
         }

@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgConnection, types::Json};
 use uuid::Uuid;
 
-use super::{CatalogStore, Error, search};
+use super::{CatalogError, CatalogStore, search};
 use crate::models::catalog::Item;
 
 const MAX_ANCESTORS: usize = 32;
@@ -62,10 +62,10 @@ struct Cursor {
 type Parents = BTreeMap<String, (String, Option<String>)>;
 
 impl Browse {
-    fn page_size(&self) -> Result<u32, Error> {
+    fn page_size(&self) -> Result<u32, CatalogError> {
         let limit = self.limit.unwrap_or(60);
         if !(1..=MAX_PAGE_SIZE).contains(&limit) {
-            return Err(Error::Invalid(format!(
+            return Err(CatalogError::Invalid(format!(
                 "limit must be between 1 and {MAX_PAGE_SIZE}"
             )));
         }
@@ -87,7 +87,7 @@ impl Browse {
 }
 
 impl CatalogStore {
-    pub async fn item(&self, user_id: Uuid, source: Uuid, key: &str) -> Result<Item, Error> {
+    pub async fn item(&self, user_id: Uuid, source: Uuid, key: &str) -> Result<Item, CatalogError> {
         self.owns(user_id, source).await?;
         let Json(item) = sqlx::query_scalar(
             r#"
@@ -103,11 +103,16 @@ WHERE
         .bind(key)
         .fetch_optional(&self.0)
         .await?
-        .ok_or(Error::Unavailable)?;
+        .ok_or(CatalogError::Unavailable)?;
         Ok(item)
     }
 
-    pub async fn browse(&self, user_id: Uuid, source: Uuid, browse: Browse) -> Result<Page, Error> {
+    pub async fn browse(
+        &self,
+        user_id: Uuid,
+        source: Uuid,
+        browse: Browse,
+    ) -> Result<Page, CatalogError> {
         let mut tx = self.0.begin().await?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             .execute(&mut *tx)
@@ -156,7 +161,7 @@ async fn load_parents(
     db: &mut PgConnection,
     source: Uuid,
     rows: &[search::Row],
-) -> Result<Parents, Error> {
+) -> Result<Parents, CatalogError> {
     let mut parents = Parents::new();
     let mut keys: BTreeSet<_> = rows
         .iter()
@@ -217,15 +222,17 @@ fn encode_cursor(scope: String, item: &Item) -> String {
     hex::encode(serde_json::to_vec(&cursor).expect("cursor serializes"))
 }
 
-fn decode_cursor(text: &str, scope: &str) -> Result<(Vec<i64>, String), Error> {
-    let invalid = || Error::Invalid("invalid cursor".into());
+fn decode_cursor(text: &str, scope: &str) -> Result<(Vec<i64>, String), CatalogError> {
+    let invalid = || CatalogError::Invalid("invalid cursor".into());
     if text.len() > 32_768 {
         return Err(invalid());
     }
     let bytes = hex::decode(text).map_err(|_| invalid())?;
     let cursor: Cursor = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
     if cursor.scope != scope {
-        return Err(Error::Invalid("cursor belongs to another query".into()));
+        return Err(CatalogError::Invalid(
+            "cursor belongs to another query".into(),
+        ));
     }
     Ok((cursor.order, cursor.key))
 }

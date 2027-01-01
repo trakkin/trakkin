@@ -235,11 +235,11 @@ async fn sync_first_play(gateway: FirstPlay, selections: &[Selection]) {
             protection: Protection::None,
             include_removals,
         };
-        let undo = store.queue_recovery(OWNER_ID, request).await.unwrap();
+        let undo = store.queue_recovery(ADMIN_ID, request).await.unwrap();
         assert!(harness.service.plan_next().await.unwrap());
         let mut undo = harness.run(undo.run.id).await;
         assert_eq!(undo.writes.len(), 1, "{:?}", undo.writes);
-        store.cancel(OWNER_ID, undo.run.id).await.unwrap();
+        store.cancel(ADMIN_ID, undo.run.id).await.unwrap();
         undo.writes.remove(0).document
     };
     let unwatched = undo(false).await;

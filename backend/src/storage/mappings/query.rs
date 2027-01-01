@@ -9,7 +9,7 @@ use super::{
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::mappings::{
-        MappingCatalogItem, MappingOperator, MappingPage, MappingResult, MappingStateSnapshot,
+        MappingCatalogItem, MappingOperator, MappingPage, MappingResult, MappingState,
         QueryMappings,
     },
 };
@@ -212,7 +212,7 @@ ORDER BY m.bucket, m.digest"#,
 async fn resume(
     connection: &mut PgConnection,
     query: &QueryMappings,
-    state: &MappingStateSnapshot,
+    state: &MappingState,
 ) -> Result<Cursor, ApplicationError> {
     let hash = sha256(
         &serde_json::to_vec(&serde_json::json!([

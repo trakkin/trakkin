@@ -58,11 +58,11 @@ fn release_tags_form_a_multi_provider_catalog() {
     assert_eq!(
         releases,
         vec![
-            AvailableProviderSnapshot {
+            AvailableProvider {
                 provider_id: "dev.trakkin.calendar".to_owned(),
                 versions: vec!["2.0.0-beta.1".to_owned()],
             },
-            AvailableProviderSnapshot {
+            AvailableProvider {
                 provider_id: "dev.trakkin.fixture".to_owned(),
                 versions: vec!["1.2.0".to_owned(), "1.0.0".to_owned()],
             },

@@ -14,13 +14,13 @@ struct RevocableSource {
 }
 
 impl ProviderArtifactSource for RevocableSource {
-    fn list_releases<'a>(&'a self, _: &'a ProviderSourceSnapshot) -> ProviderReleasesFuture<'a> {
+    fn list_releases<'a>(&'a self, _: &'a ProviderSource) -> ProviderReleasesFuture<'a> {
         Box::pin(async { Ok(Vec::new()) })
     }
 
     fn pull_pinned<'a>(
         &'a self,
-        source: &'a ProviderSourceSnapshot,
+        source: &'a ProviderSource,
         _: &'a str,
         _: &'a Version,
         _: &'a str,
@@ -68,7 +68,7 @@ async fn only_the_approved_origin_and_bytes_can_start_a_probe() {
         revoke: false.into(),
     });
     registry.artifact_source = source.clone();
-    let management = ProbedProviderRegistry::new(registry.clone());
+    let management = ProviderService::new(registry.clone());
     let command = InstallProvider {
         source_id,
         provider_id: format!("{source_id}/{KEY}"),

@@ -13,10 +13,10 @@ struct PreviousArtifactRow {
     publisher: Option<String>,
 }
 
-impl PostgresProviderRegistry {
+impl ProviderStore {
     pub(super) async fn pull_artifact(
         &self,
-        source: &ProviderSourceSnapshot,
+        source: &ProviderSource,
         provider_id: &str,
         version: &Version,
         index_digest: &str,

@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 #[cfg(feature = "embedded-database")]
 use crate::{
-    models::auth::OWNER_ID,
+    models::auth::ADMIN_ID,
     storage::connections::{ConnectionMasterKey, encrypt_secret},
 };
 
@@ -89,7 +89,7 @@ pub(crate) fn capture_logs(level: &str) -> (Dispatch, CapturedLogs) {
 #[cfg(feature = "embedded-database")]
 pub(crate) async fn add_credential(pool: &PgPool, key: [u8; 32], token: &[u8]) -> (Uuid, Uuid) {
     let (connection, secret) = (Uuid::new_v4(), Uuid::new_v4());
-    connections::seed(pool, OWNER_ID, connection, "fixture", "ready").await;
+    connections::seed(pool, ADMIN_ID, connection, "fixture", "ready").await;
     let key = ConnectionMasterKey::new(key);
     let (nonce, ciphertext) = encrypt_secret(&key, connection, "token", token).unwrap();
     sqlx::query(

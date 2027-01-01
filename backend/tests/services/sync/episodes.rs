@@ -166,7 +166,7 @@ async fn episodes_are_added_one_by_one_across_a_restart_except_denied_ones() {
         let restarted = sync::open(&database.pool, database.path(), gateway).await;
         assert!(restarted.execute_next().await.unwrap());
         assert!(!restarted.execute_next().await.unwrap());
-        let result = store.run(OWNER_ID, run.run.id).await.unwrap();
+        let result = store.run(ADMIN_ID, run.run.id).await.unwrap();
         for write in result.writes {
             let state = (write.status, write.attempts);
             assert_eq!(state, (WriteStatus::Applied, 1), "{:?}", write.error);

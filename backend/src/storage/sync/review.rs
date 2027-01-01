@@ -2,7 +2,7 @@ use sqlx::{PgConnection, types::Json};
 use uuid::Uuid;
 
 use super::{
-    ClaimedWrite, Error, RunDetail, RunStatus, RunTrigger, SyncStore, WriteStatus,
+    ClaimedWrite, RunDetail, RunStatus, RunTrigger, SyncError, SyncStore, WriteStatus,
     evidence::{approvable, permitted_writes, supersede},
     locks::{field_key, save_lock},
     runs::record_activity,
@@ -20,7 +20,7 @@ impl SyncStore {
         token: Uuid,
         writes: Option<&[Uuid]>,
         decision: ReviewDecision,
-    ) -> Result<RunDetail, Error> {
+    ) -> Result<RunDetail, SyncError> {
         let confirm_removal = matches!(decision, ReviewDecision::ConfirmRemoval);
         let valid_selection = match writes {
             None => matches!(decision, ReviewDecision::Approve),
@@ -28,7 +28,7 @@ impl SyncStore {
             Some(ids) => (1..=1000).contains(&ids.len()),
         };
         if !valid_selection {
-            return Err(Error::Invalid(
+            return Err(SyncError::Invalid(
                 "Select writes to review. Confirm each entry removal separately.".into(),
             ));
         }
@@ -40,7 +40,7 @@ impl SyncStore {
                 .bind(user_id)
                 .fetch_optional(&mut *tx)
                 .await?
-                .ok_or(Error::Changed)?;
+                .ok_or(SyncError::Changed)?;
         let approving_recovery = trigger == RunTrigger::Recovery
             && matches!(
                 decision,
@@ -68,17 +68,17 @@ UPDATE
         .bind(token)
         .fetch_optional(&mut *tx)
         .await?
-        .ok_or(Error::Changed)?;
+        .ok_or(SyncError::Changed)?;
         if !matches!(
             status,
             RunStatus::Previewed | RunStatus::AwaitingReview | RunStatus::Applying
         ) {
-            return Err(Error::Changed);
+            return Err(SyncError::Changed);
         }
         if requires_evidence && !approvable(&mut tx, run).await? {
             supersede(&mut tx, run).await?;
             tx.commit().await?;
-            return Err(Error::Invalid("The policy or its libraries were set up differently when this was planned. Preview the policy again.".into()));
+            return Err(SyncError::Invalid("The policy or its libraries were set up differently when this was planned. Preview the policy again.".into()));
         }
         if status == RunStatus::Previewed {
             replace_open_run(&mut tx, run).await?;
@@ -92,7 +92,7 @@ UPDATE
             .iter()
             .any(|row| (row.document.operation == Operation::Remove) != confirm_removal)
         {
-            return Err(Error::Invalid(
+            return Err(SyncError::Invalid(
                 "Confirm each entry removal separately from other changes.".into(),
             ));
         }
@@ -146,7 +146,7 @@ WHERE
             && (updated != permitted.len() as u64
                 || writes.is_some_and(|ids| ids.len() != permitted.len()))
         {
-            return Err(Error::Invalid(
+            return Err(SyncError::Invalid(
                 "A destination has changed or is locked. Preview the policy again.".into(),
             ));
         }
@@ -180,7 +180,7 @@ WHERE
         self.run(user_id, run).await
     }
 
-    pub async fn cancel(&self, user_id: Uuid, run: Uuid) -> Result<(), Error> {
+    pub async fn cancel(&self, user_id: Uuid, run: Uuid) -> Result<(), SyncError> {
         let mut tx = self.0.begin().await?;
         sqlx::query(
             r#"
@@ -198,7 +198,7 @@ FOR UPDATE
         .bind(run)
         .fetch_optional(&mut *tx)
         .await?
-        .ok_or(Error::Changed)?;
+        .ok_or(SyncError::Changed)?;
         cancel(&mut tx, run, None).await?;
         tx.commit().await?;
         Ok(())
@@ -211,14 +211,14 @@ FOR UPDATE
         write: Uuid,
         attempt: i32,
         action: AttemptAction,
-    ) -> Result<RunDetail, Error> {
+    ) -> Result<RunDetail, SyncError> {
         let mut tx = self.0.begin().await?;
         sqlx::query("SELECT id FROM sync_runs WHERE id = $1 AND user_id = $2 FOR UPDATE")
             .bind(run)
             .bind(user_id)
             .fetch_optional(&mut *tx)
             .await?
-            .ok_or(Error::Changed)?;
+            .ok_or(SyncError::Changed)?;
         let updated = sqlx::query(
             r#"
 UPDATE sync_writes
@@ -243,7 +243,7 @@ WHERE
         .execute(&mut *tx)
         .await?;
         if updated.rows_affected() != 1 {
-            return Err(Error::Changed);
+            return Err(SyncError::Changed);
         }
         sqlx::query(
             r#"
@@ -290,7 +290,7 @@ FROM sync_writes WHERE id = $2
         revised: Option<&ProposedWrite>,
         receipts: &[super::EffectReceipt],
         observed: Option<&(SourceTarget, Item, bool)>,
-    ) -> Result<(), Error> {
+    ) -> Result<(), SyncError> {
         let mut tx = self.0.begin().await?;
         sqlx::query("SELECT id FROM sync_runs WHERE id = $1 FOR UPDATE")
             .bind(write.run_id)
@@ -495,7 +495,7 @@ WHERE
 }
 
 /// Makes room for a reviewed preview, because a policy has at most one open run.
-async fn replace_open_run(tx: &mut PgConnection, run: Uuid) -> Result<(), Error> {
+async fn replace_open_run(tx: &mut PgConnection, run: Uuid) -> Result<(), SyncError> {
     let open: Option<(Uuid, RunStatus)> = sqlx::query_as(
         r#"
 SELECT other.id, other.status
@@ -511,7 +511,7 @@ FOR UPDATE OF other
     .fetch_optional(&mut *tx)
     .await?;
     match open {
-        Some((_, RunStatus::Applying)) => Err(Error::Invalid(
+        Some((_, RunStatus::Applying)) => Err(SyncError::Invalid(
             "Another run of this policy is still sending changes. Wait for it to finish, then preview again.".into(),
         )),
         Some((other, _)) => cancel(tx, other, Some("You reviewed a newer preview instead.")).await,
@@ -519,7 +519,7 @@ FOR UPDATE OF other
     }
 }
 
-async fn cancel(tx: &mut PgConnection, run: Uuid, reason: Option<&str>) -> Result<(), Error> {
+async fn cancel(tx: &mut PgConnection, run: Uuid, reason: Option<&str>) -> Result<(), SyncError> {
     sqlx::query(
         r#"
 UPDATE sync_runs
@@ -612,7 +612,7 @@ RETURNING status
     Ok(())
 }
 
-pub(super) async fn release_event(tx: &mut PgConnection, write: Uuid) -> Result<(), Error> {
+pub(super) async fn release_event(tx: &mut PgConnection, write: Uuid) -> Result<(), SyncError> {
     sqlx::query(
         "DELETE FROM sync_event_dispatches
 WHERE write_id = $1 AND native_event_id IS NULL",

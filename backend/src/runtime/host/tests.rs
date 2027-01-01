@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::*;
 use crate::{
-    models::auth::OWNER_ID,
+    models::{auth::ADMIN_ID, connections::DiscoveryStatus},
     testing::{TestDatabase, connections, providers},
 };
 
@@ -50,10 +50,10 @@ async fn a_stalled_provider_delays_neither_the_start_nor_other_connections() {
         (queued, slow.as_str(), "ready"),
         (pending, slow.as_str(), "pending"),
     ] {
-        connections::seed(pool, OWNER_ID, connection, provider, status).await;
+        connections::seed(pool, ADMIN_ID, connection, provider, status).await;
     }
     for (order, connection) in [(0.0, first), (1.0, unavailable), (2.0, second)] {
-        let job = discovery.enqueue(OWNER_ID, connection, Uuid::new_v4(), None);
+        let job = discovery.queue(ADMIN_ID, connection, None);
         sqlx::query(
             "UPDATE connection_discoveries SET created_at = to_timestamp($2) WHERE id = $1",
         )
@@ -63,7 +63,7 @@ async fn a_stalled_provider_delays_neither_the_start_nor_other_connections() {
         .await
         .unwrap();
     }
-    let existing = discovery.get(first).await.unwrap().unwrap();
+    let existing = discovery.latest(first).await.unwrap().unwrap();
     let running = timeout(Duration::from_secs(4), run(host, database.path())).await;
     let running = running.unwrap();
     let recovered = async {
@@ -71,19 +71,19 @@ async fn a_stalled_provider_delays_neither_the_start_nor_other_connections() {
             started.accept().await.unwrap(),
             started.accept().await.unwrap(),
         ];
-        let status = async |connection| discovery.get(connection).await.unwrap().unwrap().status;
-        while status(first).await != "running"
-            || status(unavailable).await != "failed"
-            || status(second).await != "running"
+        let status = async |connection| discovery.latest(connection).await.unwrap().unwrap().status;
+        while status(first).await != DiscoveryStatus::Running
+            || status(unavailable).await != DiscoveryStatus::Failed
+            || status(second).await != DiscoveryStatus::Running
         {
             sleep(Duration::from_millis(10)).await;
         }
-        assert_eq!(status(queued).await, "queued");
+        assert_eq!(status(queued).await, DiscoveryStatus::Queued);
     };
     timeout(Duration::from_secs(4), recovered).await.unwrap();
-    let current = discovery.get(first).await.unwrap().unwrap();
+    let current = discovery.latest(first).await.unwrap().unwrap();
     assert_eq!(current.id, existing.id);
-    assert!(discovery.get(pending).await.unwrap().is_none());
+    assert!(discovery.latest(pending).await.unwrap().is_none());
     running.shutdown().await.unwrap();
 }
 
@@ -96,7 +96,7 @@ async fn shutdown_closes_the_database_even_when_another_cleanup_fails() {
     let closed = PgPoolOptions::new().connect_lazy("postgres://localhost/trakkin");
     let closed = closed.unwrap();
     closed.close().await;
-    host.discovery = ConnectionDiscoveryStore::new(closed);
+    host.discovery = DiscoveryStore::new(closed);
     let running = run(host, database.path()).await;
     assert!(!pool.is_closed());
     let stopped = running.shutdown().await;

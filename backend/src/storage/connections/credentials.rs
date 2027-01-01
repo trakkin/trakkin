@@ -1,12 +1,9 @@
-use time::OffsetDateTime;
-use tokio::sync::broadcast;
+use tokio::sync::broadcast::{self, error::RecvError};
 use trakkin_provider_sdk::control::{CredentialsUpdate, Secrets, Session};
 use uuid::Uuid;
 
-use super::{
-    ConnectionPersistenceError, PostgresConnectionRepository, StoredConnection,
-    apply_secret_patches, require_artifact,
-};
+use super::{ConnectionError, ConnectionStore, require_artifact, secrets::patch_secrets};
+use crate::models::connections::StoredConnection;
 
 enum CredentialReply {
     Unchanged,
@@ -16,77 +13,85 @@ enum CredentialReply {
 }
 
 struct Binding {
-    connection: Uuid,
-    artifact: Uuid,
+    connection_id: Uuid,
+    artifact_id: Uuid,
     candidate_revision: Option<i64>,
 }
 
-impl PostgresConnectionRepository {
+impl ConnectionStore {
+    /// Keeps the secrets of a running provider and the stored ones the same.
     pub(crate) fn bind_credentials(
         &self,
-        mut session: Session,
+        session: Session,
         stored: &StoredConnection,
-        artifact: Uuid,
+        artifact_id: Uuid,
         candidate_revision: Option<i64>,
     ) {
         let binding = Binding {
-            connection: stored.connection_id,
-            artifact,
+            connection_id: stored.connection_id,
+            artifact_id,
             candidate_revision,
         };
-        let mut revision = stored.secret_revision;
-        let repository = self.clone();
-        let mut changes = self.credential_changes.subscribe();
+        let store = self.clone();
+        // Subscribe before catching up: a refresh may have committed during process launch.
+        let changes = self.credential_changes.subscribe();
+        let revision = stored.secret_revision;
         tokio::spawn(async move {
-            // Subscribe before catching up: a refresh may have committed during process launch.
-            let mut catch_up = true;
-            loop {
-                let update = if catch_up {
-                    catch_up = false;
-                    None
-                } else {
-                    tokio::select! {
-                        update = session.next_update() => match update {
-                            Ok(Some(update)) => Some(update),
-                            _ => break,
-                        },
-                        change = changes.recv() => match change {
-                            Ok((id, next)) if id != binding.connection || next <= revision => continue,
-                            Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => None,
-                            Err(broadcast::error::RecvError::Closed) => break,
-                        }
-                    }
-                };
-                let Ok(reply) = repository
-                    .sync_credentials(&binding, revision, update)
-                    .await
-                else {
-                    tracing::warn!(connection.id = %binding.connection, "Credential session could not synchronize with storage");
-                    break;
-                };
-                let result = match reply {
-                    CredentialReply::Unchanged => continue,
-                    CredentialReply::Saved {
-                        request,
-                        revision: next,
-                    } => {
-                        revision = next;
-                        session.ack(request, revision).await
-                    }
-                    CredentialReply::Stale { request, current } => {
-                        revision = current.revision;
-                        session.stale(request, current).await
-                    }
-                    CredentialReply::Changed(current) => {
-                        revision = current.revision;
-                        session.changed(current).await
-                    }
-                };
-                if result.is_err() {
-                    break;
-                }
+            let connection_id = binding.connection_id;
+            if let Err(error) = store.keep_bound(session, binding, revision, changes).await {
+                tracing::warn!(
+                    connection.id = %connection_id,
+                    %error,
+                    "credential synchronization failed"
+                );
             }
         });
+    }
+
+    async fn keep_bound(
+        &self,
+        mut session: Session,
+        binding: Binding,
+        mut revision: i64,
+        mut changes: broadcast::Receiver<(Uuid, i64)>,
+    ) -> Result<(), ConnectionError> {
+        let mut update = None;
+        loop {
+            let reply = self.sync_credentials(&binding, revision, update).await?;
+            let sent = match reply {
+                CredentialReply::Unchanged => Ok(()),
+                CredentialReply::Saved {
+                    request,
+                    revision: saved,
+                } => {
+                    revision = saved;
+                    session.ack(request, revision).await
+                }
+                CredentialReply::Stale { request, current } => {
+                    revision = current.revision;
+                    session.stale(request, current).await
+                }
+                CredentialReply::Changed(current) => {
+                    revision = current.revision;
+                    session.changed(current).await
+                }
+            };
+            if sent.is_err() {
+                return Ok(());
+            }
+            update = tokio::select! {
+                update = session.next_update() => match update {
+                    Ok(Some(update)) => Some(update),
+                    _ => return Ok(()),
+                },
+                open = changed(&mut changes, binding.connection_id, revision) => {
+                    if !open {
+                        return Ok(());
+                    }
+                    None
+                }
+            };
+        }
     }
 
     async fn sync_credentials(
@@ -94,52 +99,48 @@ impl PostgresConnectionRepository {
         binding: &Binding,
         known_revision: i64,
         update: Option<CredentialsUpdate>,
-    ) -> Result<CredentialReply, ConnectionPersistenceError> {
-        let mut transaction = self.pool.begin().await?;
-        require_artifact(&mut transaction, binding.connection, Some(binding.artifact)).await?;
+    ) -> Result<CredentialReply, ConnectionError> {
+        let mut tx = self.pool.begin().await?;
+        require_artifact(&mut tx, binding.connection_id, Some(binding.artifact_id)).await?;
         let revision: i64 = sqlx::query_scalar(
-            "SELECT secret_revision FROM connections
+            r#"
+SELECT secret_revision FROM connections
 WHERE
     id = $1 AND status <> 'disabled'
-    AND ($2::BIGINT IS NULL OR (status = 'ready' AND execution_revision = $2))
-FOR UPDATE",
+    AND ($2::bigint IS NULL OR (status = 'ready' AND execution_revision = $2))
+FOR UPDATE
+"#,
         )
-        .bind(binding.connection)
+        .bind(binding.connection_id)
         .bind(binding.candidate_revision)
-        .fetch_optional(&mut *transaction)
+        .fetch_optional(&mut *tx)
         .await?
-        .ok_or(ConnectionPersistenceError::ConnectionNotFound)?;
-        if let Some(update) = &update
-            && update.base_revision > revision
-        {
-            return Err(ConnectionPersistenceError::InvalidConnection);
-        }
+        .ok_or(ConnectionError::NotFound)?;
         match update {
+            Some(update) if update.base_revision > revision => {
+                Err(ConnectionError::UnknownCredentials)
+            }
             Some(update) if update.base_revision == revision => {
-                let revision = apply_secret_patches(
-                    &mut transaction,
+                let revision = patch_secrets(
+                    &mut tx,
                     &self.master_key,
-                    binding.connection,
+                    binding.connection_id,
                     update.patches,
-                    OffsetDateTime::now_utc(),
                 )
                 .await?;
-                transaction.commit().await?;
-                let _ = self.credential_changes.send((binding.connection, revision));
+                tx.commit().await?;
+                let _ = self
+                    .credential_changes
+                    .send((binding.connection_id, revision));
                 Ok(CredentialReply::Saved {
                     request: update.request_id,
                     revision,
                 })
             }
-            None if revision == known_revision => {
-                transaction.commit().await?;
-                Ok(CredentialReply::Unchanged)
-            }
+            None if revision == known_revision => Ok(CredentialReply::Unchanged),
             update => {
-                let values = self
-                    .read_secrets(&mut transaction, binding.connection)
-                    .await?;
-                transaction.commit().await?;
+                let values = self.secrets(&mut tx, binding.connection_id).await?;
+                tx.commit().await?;
                 let current = Secrets { revision, values };
                 Ok(match update {
                     Some(update) => CredentialReply::Stale {
@@ -149,6 +150,23 @@ FOR UPDATE",
                     None => CredentialReply::Changed(current),
                 })
             }
+        }
+    }
+}
+
+/// Waits until the connection's secrets may have changed, and returns false once nothing can
+/// change them any more.
+async fn changed(
+    changes: &mut broadcast::Receiver<(Uuid, i64)>,
+    connection_id: Uuid,
+    revision: i64,
+) -> bool {
+    loop {
+        match changes.recv().await {
+            Ok((id, next)) if id == connection_id && next > revision => return true,
+            Ok(_) => {}
+            Err(RecvError::Lagged(_)) => return true,
+            Err(RecvError::Closed) => return false,
         }
     }
 }

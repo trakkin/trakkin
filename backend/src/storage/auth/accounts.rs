@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use super::{AuthStore, invalid, unavailable};
 use crate::{
-    error::{ApplicationError, IntoApplicationError},
+    error::ApplicationError,
     storage::{audit, connections::clear_connection_secrets},
 };
 
@@ -120,9 +120,7 @@ WHERE user_id = $1 AND provider = 'password'",
                 .await
                 .map_err(unavailable)?;
                 for connection in &connections {
-                    clear_connection_secrets(&mut tx, *connection)
-                        .await
-                        .map_err(IntoApplicationError::into_application_error)?;
+                    clear_connection_secrets(&mut tx, *connection).await?;
                 }
                 sqlx::query("DELETE FROM app_users WHERE id = $1")
                     .bind(id)

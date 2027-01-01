@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use trakkin_provider_sdk::{ClientError, library as wire};
 
-use super::AdapterProcess;
+use super::ProviderProcess;
 use crate::{
     adapters::sessions::{ConnectionRead, ProcessSessionRegistry, SessionAdmissionError},
     models::{
@@ -76,10 +76,10 @@ pub struct Callback {
     pub body: Vec<u8>,
 }
 
-pub type Signals = futures_util::stream::BoxStream<'static, Result<ChangeSignal, Error>>;
+pub type Signals = futures_util::stream::BoxStream<'static, Result<ChangeSignal, GatewayError>>;
 
 #[derive(Debug, thiserror::Error)]
-pub enum Error {
+pub enum GatewayError {
     #[error(transparent)]
     Random(#[from] getrandom::Error),
     #[error("provider call failed: {0}")]
@@ -97,23 +97,23 @@ pub trait Gateway: Send + Sync {
         target: &SourceTarget,
         cursor: Option<String>,
         limit: u32,
-    ) -> Result<ItemPage, Error>;
+    ) -> Result<ItemPage, GatewayError>;
     async fn get_items(
         &self,
         target: &SourceTarget,
         keys: Vec<String>,
-    ) -> Result<BTreeMap<String, ItemResult>, Error>;
-    async fn describe(&self, target: &SourceTarget) -> Result<Profile, Error>;
+    ) -> Result<BTreeMap<String, ItemResult>, GatewayError>;
+    async fn describe(&self, target: &SourceTarget) -> Result<Profile, GatewayError>;
     async fn lookup(
         &self,
         target: &SourceTarget,
         references: Vec<String>,
-    ) -> Result<Vec<Lookup>, Error>;
+    ) -> Result<Vec<Lookup>, GatewayError>;
     async fn write_batch(
         &self,
         target: &SourceTarget,
         writes: Vec<Write>,
-    ) -> Result<BTreeMap<String, WriteOutcome>, Error>;
+    ) -> Result<BTreeMap<String, WriteOutcome>, GatewayError>;
 
     async fn list_events(
         &self,
@@ -122,15 +122,15 @@ pub trait Gateway: Send + Sync {
         _: u32,
         _: Option<i64>,
         _: Option<String>,
-    ) -> Result<Events, Error> {
+    ) -> Result<Events, GatewayError> {
         Err(ClientError::Provider(wire::Failure::unsupported()).into())
     }
 
-    async fn get_event(&self, _: &SourceTarget, _: &str, _: &str) -> Result<Event, Error> {
+    async fn get_event(&self, _: &SourceTarget, _: &str, _: &str) -> Result<Event, GatewayError> {
         Err(ClientError::Provider(wire::Failure::unsupported()).into())
     }
 
-    async fn follow(&self, _: &SourceTarget) -> Result<Signals, Error> {
+    async fn follow(&self, _: &SourceTarget) -> Result<Signals, GatewayError> {
         Err(ClientError::Provider(wire::Failure::unsupported()).into())
     }
 
@@ -138,20 +138,20 @@ pub trait Gateway: Send + Sync {
         &self,
         _: &SourceTarget,
         _: Callback,
-    ) -> Result<(u16, Vec<ChangeSignal>), Error> {
+    ) -> Result<(u16, Vec<ChangeSignal>), GatewayError> {
         Err(ClientError::Provider(wire::Failure::unsupported()).into())
     }
 }
 
-pub struct ProcessGateway(ProcessSessionRegistry<AdapterProcess>);
+pub struct ProcessGateway(ProcessSessionRegistry<ProviderProcess>);
 
-impl From<SessionAdmissionError> for Error {
+impl From<SessionAdmissionError> for GatewayError {
     fn from(error: SessionAdmissionError) -> Self {
         Self::Admission(error.to_string())
     }
 }
 
-impl Error {
+impl GatewayError {
     pub fn retry_after(&self) -> Option<std::time::Duration> {
         match self {
             Self::Call(ClientError::Provider(failure)) => failure.retry.delay(),
@@ -161,7 +161,7 @@ impl Error {
 }
 
 impl ProcessGateway {
-    pub fn new(sessions: ProcessSessionRegistry<AdapterProcess>) -> Self {
+    pub fn new(sessions: ProcessSessionRegistry<ProviderProcess>) -> Self {
         Self(sessions)
     }
 
@@ -170,14 +170,14 @@ impl ProcessGateway {
         target: &SourceTarget,
     ) -> Result<
         (
-            ConnectionRead<'_, AdapterProcess>,
+            ConnectionRead<'_, ProviderProcess>,
             super::ProviderLibraryClient,
         ),
-        Error,
+        GatewayError,
     > {
-        let access = self.0.read_synchronization(target.connection).await?;
+        let access = self.0.read_sync(target.connection).await?;
         let (client, _) = access
-            .ready_library(target, AdapterProcess::library_client)
+            .ready_library(target, ProviderProcess::library_client)
             .await?;
         Ok((access, client))
     }
@@ -190,7 +190,7 @@ impl Gateway for ProcessGateway {
         target: &SourceTarget,
         cursor: Option<String>,
         limit: u32,
-    ) -> Result<ItemPage, Error> {
+    ) -> Result<ItemPage, GatewayError> {
         let (_access, mut client) = self.admit(target).await?;
         let page = client
             .list_items(key(target), request_id()?, cursor, limit)
@@ -206,7 +206,7 @@ impl Gateway for ProcessGateway {
         &self,
         target: &SourceTarget,
         keys: Vec<String>,
-    ) -> Result<BTreeMap<String, ItemResult>, Error> {
+    ) -> Result<BTreeMap<String, ItemResult>, GatewayError> {
         let (_access, mut client) = self.admit(target).await?;
         let mut results = Vec::new();
         for batch in keys.chunks(4) {
@@ -228,17 +228,17 @@ impl Gateway for ProcessGateway {
                     Some(wire::item_result::Outcome::Unavailable(error)) => {
                         ItemResult::Unavailable(
                             wire::Failure::try_from(error)
-                                .map_err(|_| Error::Invalid("invalid failure"))?,
+                                .map_err(|_| GatewayError::Invalid("invalid failure"))?,
                         )
                     }
-                    _ => return Err(Error::Invalid("invalid item outcome")),
+                    _ => return Err(GatewayError::Invalid("invalid item outcome")),
                 };
                 Ok((result.key, value))
             })
             .collect()
     }
 
-    async fn describe(&self, target: &SourceTarget) -> Result<Profile, Error> {
+    async fn describe(&self, target: &SourceTarget) -> Result<Profile, GatewayError> {
         let (_access, mut client) = self.admit(target).await?;
         let profile = client.describe(key(target), request_id()?).await?;
         let mut unsupported = std::collections::BTreeSet::new();
@@ -302,10 +302,10 @@ impl Gateway for ProcessGateway {
                                     }),
                                 })
                             })
-                            .collect::<Result<_, Error>>()?,
+                            .collect::<Result<_, GatewayError>>()?,
                     })
                 })
-                .collect::<Result<_, Error>>()?,
+                .collect::<Result<_, GatewayError>>()?,
             lookup_namespaces: profile.lookup_namespaces.into_iter().collect(),
             identity_namespaces: profile.identity_namespaces.into_iter().collect(),
             maximum_writes: profile.maximum_writes,
@@ -329,7 +329,7 @@ impl Gateway for ProcessGateway {
         &self,
         target: &SourceTarget,
         references: Vec<String>,
-    ) -> Result<Vec<Lookup>, Error> {
+    ) -> Result<Vec<Lookup>, GatewayError> {
         let (_access, mut client) = self.admit(target).await?;
         let matches = client
             .lookup(key(target), request_id()?, references)
@@ -342,7 +342,7 @@ impl Gateway for ProcessGateway {
                     reference: result.reference,
                     outcome: match result.failure {
                         Some(error) => Err(wire::Failure::try_from(error)
-                            .map_err(|_| Error::Invalid("invalid lookup failure"))?),
+                            .map_err(|_| GatewayError::Invalid("invalid lookup failure"))?),
                         None => Ok(result
                             .items
                             .into_iter()
@@ -361,7 +361,7 @@ impl Gateway for ProcessGateway {
         limit: u32,
         since: Option<i64>,
         replay_cursor: Option<String>,
-    ) -> Result<Events, Error> {
+    ) -> Result<Events, GatewayError> {
         let (_access, mut client) = self.admit(target).await?;
         let page = client
             .list_events(
@@ -391,7 +391,7 @@ impl Gateway for ProcessGateway {
         target: &SourceTarget,
         item: &str,
         native_id: &str,
-    ) -> Result<Event, Error> {
+    ) -> Result<Event, GatewayError> {
         let (_access, mut client) = self.admit(target).await?;
         event(
             client
@@ -400,11 +400,11 @@ impl Gateway for ProcessGateway {
         )
     }
 
-    async fn follow(&self, target: &SourceTarget) -> Result<Signals, Error> {
+    async fn follow(&self, target: &SourceTarget) -> Result<Signals, GatewayError> {
         use futures_util::StreamExt;
-        let access = self.0.read_synchronization(target.connection).await?;
+        let access = self.0.read_sync(target.connection).await?;
         let (mut client, retired) = access
-            .ready_library(target, AdapterProcess::library_client)
+            .ready_library(target, ProviderProcess::library_client)
             .await?;
         let stream = client.follow(key(target), request_id()?, None).await?;
         Ok(stream
@@ -413,7 +413,7 @@ impl Gateway for ProcessGateway {
                 signal(
                     response
                         .signal
-                        .ok_or(Error::Invalid("missing change signal"))?,
+                        .ok_or(GatewayError::Invalid("missing change signal"))?,
                 )
             })
             .take_until(retired.cancelled_owned())
@@ -424,7 +424,7 @@ impl Gateway for ProcessGateway {
         &self,
         target: &SourceTarget,
         callback: Callback,
-    ) -> Result<(u16, Vec<ChangeSignal>), Error> {
+    ) -> Result<(u16, Vec<ChangeSignal>), GatewayError> {
         let (_access, mut client) = self.admit(target).await?;
         let response = client
             .callback(
@@ -444,7 +444,7 @@ impl Gateway for ProcessGateway {
         let status = u16::try_from(response.status)
             .ok()
             .filter(|status| (200..=599).contains(status))
-            .ok_or(Error::Invalid("invalid callback status"))?;
+            .ok_or(GatewayError::Invalid("invalid callback status"))?;
         Ok((
             status,
             response
@@ -459,7 +459,7 @@ impl Gateway for ProcessGateway {
         &self,
         target: &SourceTarget,
         writes: Vec<Write>,
-    ) -> Result<BTreeMap<String, WriteOutcome>, Error> {
+    ) -> Result<BTreeMap<String, WriteOutcome>, GatewayError> {
         let writes = writes
             .into_iter()
             .map(|write| {
@@ -481,7 +481,7 @@ impl Gateway for ProcessGateway {
                     expected_revision: write.expected_revision,
                 })
             })
-            .collect::<Result<Vec<_>, Error>>()?;
+            .collect::<Result<Vec<_>, GatewayError>>()?;
         let (_access, mut client) = self.admit(target).await?;
         let batch = client.write(key(target), request_id()?, writes).await?;
         batch
@@ -527,7 +527,7 @@ impl Gateway for ProcessGateway {
                         }
                     }
                     Some(Outcome::Uncertain(error)) => WriteOutcome::Uncertain(error.message),
-                    _ => return Err(Error::Invalid("invalid write result")),
+                    _ => return Err(GatewayError::Invalid("invalid write result")),
                 };
                 Ok((result.item, outcome))
             })
@@ -553,11 +553,11 @@ fn key(target: &SourceTarget) -> wire::Key {
     wire::Key::new(&target.namespace, &target.key)
 }
 
-fn request_id() -> Result<String, Error> {
+fn request_id() -> Result<String, GatewayError> {
     Ok(crate::random_uuid()?.to_string())
 }
 
-fn item(value: wire::Item) -> Result<Item, Error> {
+fn item(value: wire::Item) -> Result<Item, GatewayError> {
     Ok(Item {
         key: value.key,
         parent: value.parent,
@@ -608,7 +608,7 @@ fn item(value: wire::Item) -> Result<Item, Error> {
     })
 }
 
-fn addresses(values: Vec<wire::ContentAddress>) -> Result<Vec<ContentAddress>, Error> {
+fn addresses(values: Vec<wire::ContentAddress>) -> Result<Vec<ContentAddress>, GatewayError> {
     use wire::content_address::Location;
     values
         .into_iter()
@@ -616,7 +616,7 @@ fn addresses(values: Vec<wire::ContentAddress>) -> Result<Vec<ContentAddress>, E
             Ok(
                 match address
                     .location
-                    .ok_or(Error::Invalid("missing content address"))?
+                    .ok_or(GatewayError::Invalid("missing content address"))?
                 {
                     Location::Reference(reference) => ContentAddress::Reference { reference },
                     Location::Selection(selection) => ContentAddress::Selection { selection },
@@ -627,7 +627,7 @@ fn addresses(values: Vec<wire::ContentAddress>) -> Result<Vec<ContentAddress>, E
                         ticks_per_unit: counter
                             .ticks_per_unit
                             .try_into()
-                            .map_err(|_| Error::Invalid("invalid counter scale"))?,
+                            .map_err(|_| GatewayError::Invalid("invalid counter scale"))?,
                     }),
                 },
             )
@@ -635,7 +635,7 @@ fn addresses(values: Vec<wire::ContentAddress>) -> Result<Vec<ContentAddress>, E
         .collect()
 }
 
-fn state(state: wire::State) -> Result<State, Error> {
+fn state(state: wire::State) -> Result<State, GatewayError> {
     Ok(State {
         tracked: state.tracked,
         revision: state.revision,
@@ -645,7 +645,7 @@ fn state(state: wire::State) -> Result<State, Error> {
             .filter(|value| !matches!(value.value.as_ref().and_then(|v| v.kind.as_ref()), Some(wire::value::Kind::Status(status)) if wire::Status::try_from(*status).is_err()))
             .map(|value| {
                 if value.confirmed_empty != value.value.is_none() {
-                    return Err(Error::Invalid("ambiguous field observation"));
+                    return Err(GatewayError::Invalid("ambiguous field observation"));
                 }
                 Ok(FieldValue {
                     field: field(value.field)?,
@@ -653,11 +653,11 @@ fn state(state: wire::State) -> Result<State, Error> {
                     changed_at: value.changed_at.map(milliseconds).transpose()?,
                 })
             })
-            .collect::<Result<_, Error>>()?,
+            .collect::<Result<_, GatewayError>>()?,
     })
 }
 
-fn field(field: Option<wire::Field>) -> Result<Field, Error> {
+fn field(field: Option<wire::Field>) -> Result<Field, GatewayError> {
     use wire::field::Kind;
     match field.and_then(|field| field.kind) {
         Some(Kind::Membership(list)) => Ok(Field::Membership { list }),
@@ -671,11 +671,11 @@ fn field(field: Option<wire::Field>) -> Result<Field, Error> {
         Some(Kind::Finished(())) => Ok(Field::Finished),
         Some(Kind::NamedCount(reference)) => Ok(Field::NamedCount { reference }),
         Some(Kind::NamedFlag(reference)) => Ok(Field::NamedFlag { reference }),
-        None => Err(Error::Invalid("missing field")),
+        None => Err(GatewayError::Invalid("missing field")),
     }
 }
 
-fn decode_value(value: wire::Value) -> Result<Value, Error> {
+fn decode_value(value: wire::Value) -> Result<Value, GatewayError> {
     use wire::value::Kind;
     match value.kind {
         Some(Kind::Flag(value)) => Ok(Value::Flag(value)),
@@ -683,7 +683,7 @@ fn decode_value(value: wire::Value) -> Result<Value, Error> {
         Some(Kind::Count(value)) => Ok(Value::Count(value)),
         Some(Kind::Rating(value)) => wire::canonical_rating(&value)
             .map(Value::Rating)
-            .ok_or(Error::Invalid("invalid rating")),
+            .ok_or(GatewayError::Invalid("invalid rating")),
         Some(Kind::Status(value)) => Ok(Value::Status(match wire::Status::try_from(value) {
             Ok(wire::Status::Planning) => Status::Planning,
             Ok(wire::Status::Active) => Status::Active,
@@ -691,7 +691,7 @@ fn decode_value(value: wire::Value) -> Result<Value, Error> {
             Ok(wire::Status::Dropped) => Status::Dropped,
             Ok(wire::Status::Completed) => Status::Completed,
             Ok(wire::Status::Repeating) => Status::Repeating,
-            _ => return Err(Error::Invalid("unknown status")),
+            _ => return Err(GatewayError::Invalid("unknown status")),
         })),
         Some(Kind::Moment(moment)) => match moment.kind {
             Some(wire::moment::Kind::Instant(instant)) => {
@@ -701,24 +701,24 @@ fn decode_value(value: wire::Value) -> Result<Value, Error> {
                 "{:04}-{:02}-{:02}",
                 date.year, date.month, date.day
             ))),
-            None => Err(Error::Invalid("missing time")),
+            None => Err(GatewayError::Invalid("missing time")),
         },
-        None => Err(Error::Invalid("missing value")),
+        None => Err(GatewayError::Invalid("missing value")),
     }
 }
 
-fn milliseconds(timestamp: trakkin_provider_sdk::Timestamp) -> Result<i64, Error> {
+fn milliseconds(timestamp: trakkin_provider_sdk::Timestamp) -> Result<i64, GatewayError> {
     if !(0..1_000_000_000).contains(&timestamp.nanos) {
-        return Err(Error::Invalid("invalid timestamp"));
+        return Err(GatewayError::Invalid("invalid timestamp"));
     }
     timestamp
         .seconds
         .checked_mul(1000)
         .and_then(|ms| ms.checked_add(i64::from(timestamp.nanos / 1_000_000)))
-        .ok_or(Error::Invalid("timestamp out of bounds"))
+        .ok_or(GatewayError::Invalid("timestamp out of bounds"))
 }
 
-fn encode_field_value(value: FieldValue) -> Result<wire::FieldValue, Error> {
+fn encode_field_value(value: FieldValue) -> Result<wire::FieldValue, GatewayError> {
     use wire::field::Kind;
     let field = match value.field {
         Field::Membership { list } => Kind::Membership(list),
@@ -731,7 +731,7 @@ fn encode_field_value(value: FieldValue) -> Result<wire::FieldValue, Error> {
         Field::Started => Kind::Started(()),
         Field::Finished => Kind::Finished(()),
         Field::Tracking | Field::NamedCount { .. } | Field::NamedFlag { .. } => {
-            return Err(Error::Invalid("named fields are read-only"));
+            return Err(GatewayError::Invalid("named fields are read-only"));
         }
     };
     Ok(wire::FieldValue {
@@ -745,7 +745,7 @@ fn encode_field_value(value: FieldValue) -> Result<wire::FieldValue, Error> {
     })
 }
 
-fn encode_value(value: Value) -> Result<wire::value::Kind, Error> {
+fn encode_value(value: Value) -> Result<wire::value::Kind, GatewayError> {
     use wire::value::Kind;
     Ok(match value {
         Value::Flag(value) => Kind::Flag(value),
@@ -765,7 +765,7 @@ fn encode_value(value: Value) -> Result<wire::value::Kind, Error> {
                 &value,
                 time::macros::format_description!("[year]-[month]-[day]"),
             )
-            .map_err(|_| Error::Invalid("invalid date"))?;
+            .map_err(|_| GatewayError::Invalid("invalid date"))?;
             let date = trakkin_provider_sdk::common::CalendarDate {
                 year: date.year(),
                 month: date.month() as i32,
@@ -793,7 +793,7 @@ fn timestamp(value: i64) -> trakkin_provider_sdk::Timestamp {
     }
 }
 
-fn event(event: wire::Event) -> Result<Event, Error> {
+fn event(event: wire::Event) -> Result<Event, GatewayError> {
     let kind = match wire::EventKind::try_from(event.kind) {
         Ok(wire::EventKind::Started) => EventKind::Started,
         Ok(wire::EventKind::Progressed) => EventKind::Progressed,
@@ -806,7 +806,7 @@ fn event(event: wire::Event) -> Result<Event, Error> {
             "{:04}-{:02}-{:02}",
             date.year, date.month, date.day
         )),
-        None => return Err(Error::Invalid("missing event time")),
+        None => return Err(GatewayError::Invalid("missing event time")),
     };
     Ok(Event {
         id: event.id,
@@ -821,13 +821,13 @@ fn event(event: wire::Event) -> Result<Event, Error> {
     })
 }
 
-fn signal(signal: wire::Signal) -> Result<ChangeSignal, Error> {
+fn signal(signal: wire::Signal) -> Result<ChangeSignal, GatewayError> {
     signal
         .validate()
-        .map_err(|_| Error::Invalid("invalid catalog signal"))?;
+        .map_err(|_| GatewayError::Invalid("invalid catalog signal"))?;
     let library = signal
         .library
-        .ok_or(Error::Invalid("missing signal library"))?;
+        .ok_or(GatewayError::Invalid("missing signal library"))?;
     Ok(ChangeSignal {
         namespace: library.namespace,
         key: library.value,
@@ -842,7 +842,7 @@ fn signal(signal: wire::Signal) -> Result<ChangeSignal, Error> {
     })
 }
 
-fn encode_event(event: Event) -> Result<wire::Event, Error> {
+fn encode_event(event: Event) -> Result<wire::Event, GatewayError> {
     let kind = match event.kind {
         EventKind::Started => wire::EventKind::Started,
         EventKind::Progressed => wire::EventKind::Progressed,

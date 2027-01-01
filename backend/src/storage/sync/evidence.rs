@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use sqlx::{FromRow, PgConnection, types::Json};
 use uuid::Uuid;
 
-use super::{Error, WriteStatus, policies::check_routes, review::settle};
+use super::{SyncError, WriteStatus, policies::check_routes, review::settle};
 use crate::models::{
     catalog::Item,
     sync::{ContentEvidence, Lock, Policy, ProposedWrite, same_values},
@@ -38,7 +38,7 @@ pub(super) async fn permitted_writes(
     run: Uuid,
     ids: Option<&[Uuid]>,
     status: WriteStatus,
-) -> Result<Vec<PermittedWrite>, Error> {
+) -> Result<Vec<PermittedWrite>, SyncError> {
     let mut writes: Vec<PermittedWrite> = sqlx::query_as(
         r#"
 SELECT w.id, w.document, i.valid_from, i.document AS item
@@ -92,7 +92,7 @@ WHERE
     Ok(writes)
 }
 
-pub(super) async fn supersede(tx: &mut PgConnection, run: Uuid) -> Result<(), Error> {
+pub(super) async fn supersede(tx: &mut PgConnection, run: Uuid) -> Result<(), SyncError> {
     let changed = sqlx::query(
         r#"
 UPDATE sync_writes w
@@ -116,7 +116,7 @@ WHERE w.run_id = $1 AND r.id = w.run_id AND w.status IN ('review', 'queued')
     Ok(())
 }
 
-async fn load(tx: &mut PgConnection, run: Uuid) -> Result<RunEvidence, Error> {
+async fn load(tx: &mut PgConnection, run: Uuid) -> Result<RunEvidence, SyncError> {
     Ok(sqlx::query_as(
         r#"
 SELECT user_id, content_evidence, trigger IN ('edit', 'recovery') AS manual
@@ -130,7 +130,7 @@ WHERE id = $1
 }
 
 /// Library changes don't void an approval, because delivery plans each change again before sending it.
-pub(super) async fn approvable(tx: &mut PgConnection, run: Uuid) -> Result<bool, Error> {
+pub(super) async fn approvable(tx: &mut PgConnection, run: Uuid) -> Result<bool, SyncError> {
     let row = load(tx, run).await?;
     let Some(evidence) = row.content_evidence else {
         return Ok(false);
@@ -148,7 +148,7 @@ pub(super) async fn evidence_current(
     user_id: Uuid,
     evidence: &ContentEvidence,
     policy_run: Option<Uuid>,
-) -> Result<bool, Error> {
+) -> Result<bool, SyncError> {
     Ok(matches!(
         check(tx, user_id, evidence, policy_run).await?,
         Freshness::Current
@@ -159,7 +159,7 @@ pub(super) async fn dispatchable(
     tx: &mut PgConnection,
     run: Uuid,
     ids: &[Uuid],
-) -> Result<Option<Vec<Uuid>>, Error> {
+) -> Result<Option<Vec<Uuid>>, SyncError> {
     let RunEvidence {
         user_id,
         manual,
@@ -216,7 +216,7 @@ async fn check(
     user_id: Uuid,
     evidence: &ContentEvidence,
     policy_run: Option<Uuid>,
-) -> Result<Freshness, Error> {
+) -> Result<Freshness, SyncError> {
     if !evidence.compatible() {
         return Ok(Freshness::Invalid);
     }
@@ -242,7 +242,7 @@ FOR NO KEY UPDATE OF p
         policy.draft.enabled = true;
         match check_routes(tx, user_id, Some(policy.id), &policy.draft).await {
             Ok(()) => {}
-            Err(Error::Invalid(_)) => return Ok(Freshness::Invalid),
+            Err(SyncError::Invalid(_)) => return Ok(Freshness::Invalid),
             Err(error) => return Err(error),
         }
     }

@@ -10,11 +10,11 @@ use sigstore_verify::{
 };
 use uuid::Uuid;
 
-use super::{PostgresProviderRegistry, support::internal_error};
+use super::{ProviderStore, support::internal_error};
 use crate::{
     adapters::oci::parse_repository_url,
     error::{ApplicationError, ApplicationErrorCode},
-    models::providers::{ProviderIdentity, ProviderPublisher, ProviderSourceSnapshot},
+    models::providers::{ProviderIdentity, ProviderPublisher, ProviderSource},
 };
 
 const OFFICIAL_SOURCE: Uuid = uuid::uuid!("714f3570-8870-4c39-a621-27fb1307b610");
@@ -194,10 +194,10 @@ fn attestations_unavailable() -> ApplicationError {
     )
 }
 
-impl PostgresProviderRegistry {
+impl ProviderStore {
     pub(super) async fn verify_publisher(
         &self,
-        source: &ProviderSourceSnapshot,
+        source: &ProviderSource,
         provider_id: &str,
         digest: &str,
     ) -> Result<Option<String>, ApplicationError> {

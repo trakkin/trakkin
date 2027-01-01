@@ -1,118 +1,85 @@
 use thiserror::Error;
 
-use crate::{
-    error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
-    services::connections::ConnectionConfigurationError,
-};
+use crate::error::{ApplicationError, ApplicationErrorCode};
 
 #[derive(Debug, Error)]
-pub enum ConnectionPersistenceError {
-    #[error("This account is already connected by another user")]
-    AccountOwnerConflict,
-    #[error("provider changed during the connection operation")]
-    ProviderReleaseChanged,
-    #[error("source discovery no longer owns publication")]
-    DiscoveryOwnershipLost,
-    #[error("connection does not exist")]
-    ConnectionNotFound,
-    #[error("connection has active durable tasks")]
-    ConnectionBusy,
-    #[error("connection deletion was not fenced")]
-    DeletionNotFenced,
-    #[error("connection configuration is invalid")]
-    InvalidConnection,
-    #[error("source selection contains duplicate, removed, or unknown sources")]
-    InvalidSourceSelection,
-    #[error("confirm the selection to disable the affected sync policies")]
-    SynchronizationImpactConfirmation(Vec<String>),
-    #[error("connection {0} key is empty")]
-    EmptyKey(&'static str),
-    #[error("connection {0} key is duplicated")]
-    DuplicateKey(&'static str),
-    #[error("provider {0} key is duplicated")]
-    DuplicateProviderKey(&'static str),
-    #[error("source references an account absent from the open snapshot")]
-    UnknownSourceAccount,
-    #[error("authentication session is invalid")]
-    InvalidAuthenticationSession,
-    #[error("authentication session belongs to another connection")]
-    AuthenticationConnectionMismatch,
-    #[error("authentication session is not active")]
+pub enum ConnectionError {
+    #[error("connection was not found")]
+    NotFound,
+    #[error("connection has unfinished work")]
+    Busy,
+    #[error("another user is connected to this account")]
+    AccountTaken,
+    #[error("the provider changed during the operation")]
+    ProviderChanged,
+    #[error("the discovery was replaced or cancelled")]
+    DiscoveryReplaced,
+    #[error("the selection contains duplicate, removed or unknown libraries")]
+    InvalidSelection,
+    #[error("the selection interrupts sync policies")]
+    SyncImpact(Vec<String>),
+    #[error("the sign-in belongs to another connection")]
+    AuthenticationMismatch,
+    #[error("the sign-in is not active")]
     AuthenticationNotActive,
+    #[error("the connection was not disabled before its deletion")]
+    DeletionNotStarted,
+    #[error("the provider reported the same {0} twice")]
+    DuplicateProviderKey(&'static str),
+    #[error("the provider reported a library of an unknown account")]
+    UnknownLibraryAccount,
+    #[error("the provider's credentials are newer than the stored ones")]
+    UnknownCredentials,
     #[error("secret encryption failed")]
     Encryption,
     #[error("secret decryption failed")]
     Decryption,
-    #[error("stored secret nonce length is invalid")]
-    InvalidNonceLength,
-    #[error("stored secret encryption version {0} is unsupported")]
+    #[error("secret encryption version {0} is unsupported")]
     UnsupportedEncryptionVersion(i32),
-    #[error("secure random generation failed: {0}")]
+    #[error("random generation failed: {0}")]
     Random(#[from] getrandom::Error),
-    #[error("connection database operation failed: {0}")]
+    #[error("database operation failed: {0}")]
     Database(#[from] sqlx::Error),
 }
 
-impl From<ConnectionConfigurationError> for ConnectionPersistenceError {
-    fn from(error: ConnectionConfigurationError) -> Self {
+impl From<ConnectionError> for ApplicationError {
+    #[track_caller]
+    fn from(error: ConnectionError) -> Self {
         match error {
-            ConnectionConfigurationError::EmptyKey(resource) => Self::EmptyKey(resource),
-            ConnectionConfigurationError::DuplicateKey(resource) => Self::DuplicateKey(resource),
-        }
-    }
-}
-
-impl IntoApplicationError for ConnectionPersistenceError {
-    fn into_application_error(self) -> ApplicationError {
-        match self {
-            Self::AccountOwnerConflict => {
-                ApplicationError::new(ApplicationErrorCode::ProviderConflict, self.to_string())
-            }
-            Self::ProviderReleaseChanged => ApplicationError::new(
-                ApplicationErrorCode::ProviderConflict,
-                "provider changed during the connection operation",
-            ),
-            Self::DiscoveryOwnershipLost => ApplicationError::new(
-                ApplicationErrorCode::DiscoveryNotFound,
-                "source discovery was not found",
-            ),
-            Self::ConnectionNotFound => ApplicationError::new(
+            ConnectionError::NotFound => Self::new(
                 ApplicationErrorCode::ConnectionNotFound,
-                "connection was not found",
+                "This connection doesn't exist any more.",
             ),
-            Self::ConnectionBusy => ApplicationError::new(
+            ConnectionError::Busy => Self::new(
                 ApplicationErrorCode::ConnectionBusy,
-                "connection has active tasks",
+                "Trakkin is still working with this connection. Try again when it has finished.",
             ),
-            Self::InvalidSourceSelection => ApplicationError::new(
-                ApplicationErrorCode::InvalidRequest,
-                "source selection contains duplicate, removed, or unknown sources",
+            ConnectionError::AccountTaken => Self::new(
+                ApplicationErrorCode::ProviderConflict,
+                "Another user of this server is already connected to this account.",
             ),
-            Self::SynchronizationImpactConfirmation(policies) => ApplicationError::new(
-                ApplicationErrorCode::SourceSelectionConfirmationRequired,
+            ConnectionError::ProviderChanged => Self::new(
+                ApplicationErrorCode::ProviderConflict,
+                "The provider changed in the meantime. Try again.",
+            ),
+            ConnectionError::DiscoveryReplaced => Self::new(
+                ApplicationErrorCode::DiscoveryNotFound,
+                "This search for libraries was replaced or cancelled.",
+            ),
+            ConnectionError::InvalidSelection => Self::invalid(
+                "The selection contains a library that is no longer available. Reload the \
+                 libraries and choose again.",
+            ),
+            ConnectionError::SyncImpact(policies) => Self::new(
+                ApplicationErrorCode::LibrarySelectionConfirmationRequired,
                 format!("Affected policies: {}.", policies.join(", ")),
             ),
-            Self::InvalidConnection | Self::EmptyKey(_) | Self::DuplicateKey(_) => {
-                ApplicationError::new(
-                    ApplicationErrorCode::InvalidRequest,
-                    "connection configuration is invalid",
-                )
+            ConnectionError::Random(error) => error.into(),
+            ConnectionError::Database(error) => error.into(),
+            error => {
+                tracing::error!(%error, "connection operation failed");
+                Self::internal("Trakkin couldn't update this connection. Try again.")
             }
-            Self::DuplicateProviderKey(_)
-            | Self::DeletionNotFenced
-            | Self::UnknownSourceAccount
-            | Self::InvalidAuthenticationSession
-            | Self::AuthenticationConnectionMismatch
-            | Self::AuthenticationNotActive
-            | Self::Encryption
-            | Self::Decryption
-            | Self::InvalidNonceLength
-            | Self::UnsupportedEncryptionVersion(_)
-            | Self::Random(_)
-            | Self::Database(_) => ApplicationError::new(
-                ApplicationErrorCode::Internal,
-                "connection operation failed",
-            ),
         }
     }
 }

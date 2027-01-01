@@ -1,7 +1,7 @@
 use sqlx::types::Json;
 use uuid::Uuid;
 
-use super::{CatalogStore, Error};
+use super::{CatalogError, CatalogStore};
 use crate::models::catalog::{
     IdentifierNamespace, IdentifierPrecedence, IdentifierSettings, Profile,
 };
@@ -11,7 +11,7 @@ impl CatalogStore {
         &self,
         user_id: Uuid,
         source: Uuid,
-    ) -> Result<IdentifierPrecedence, Error> {
+    ) -> Result<IdentifierPrecedence, CatalogError> {
         let mut tx = self.0.begin().await?;
         Self::require_owned(&mut *tx, user_id, source).await?;
         let precedence = precedence(&mut tx, source).await?;
@@ -23,7 +23,7 @@ impl CatalogStore {
         &self,
         user_id: Uuid,
         source: Uuid,
-    ) -> Result<IdentifierSettings, Error> {
+    ) -> Result<IdentifierSettings, CatalogError> {
         let mut tx = self.0.begin().await?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             .execute(&mut *tx)
@@ -70,7 +70,7 @@ ORDER BY 1
         user_id: Uuid,
         source: Uuid,
         precedence: &IdentifierPrecedence,
-    ) -> Result<(), Error> {
+    ) -> Result<(), CatalogError> {
         let updated = sqlx::query(
             r#"
 UPDATE sources s
@@ -91,7 +91,7 @@ WHERE
         .execute(&self.0)
         .await?;
         if updated.rows_affected() == 0 {
-            return Err(Error::Unavailable);
+            return Err(CatalogError::Unavailable);
         }
         Ok(())
     }
@@ -100,7 +100,7 @@ WHERE
 async fn precedence(
     tx: &mut sqlx::PgConnection,
     source: Uuid,
-) -> Result<IdentifierPrecedence, Error> {
+) -> Result<IdentifierPrecedence, CatalogError> {
     let (preferred, ignored) = sqlx::query_as::<_, (Vec<String>, Vec<String>)>(
         "SELECT preferred_identifiers, ignored_identifiers FROM sources WHERE id = $1",
     )

@@ -11,7 +11,7 @@ use uuid::Uuid;
 use super::{AccountChange, AuthService, SessionSource, invalid, username};
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
-    models::auth::OWNER_ID,
+    models::auth::ADMIN_ID,
     storage::auth::Login,
 };
 
@@ -46,7 +46,7 @@ impl Attempts {
 
 fn limited() -> ApplicationError {
     ApplicationError::new(
-        ApplicationErrorCode::LoginRateLimited,
+        ApplicationErrorCode::SignInRateLimited,
         "Too many sign-in attempts. Try again in a minute.",
     )
 }
@@ -86,10 +86,10 @@ impl AuthService {
         password: String,
     ) -> Result<Uuid, ApplicationError> {
         self.verify_setup(code).await?;
-        self.create_owner(name, password).await
+        self.create_admin(name, password).await
     }
 
-    pub(super) async fn create_owner(
+    pub(super) async fn create_admin(
         &self,
         name: &str,
         password: String,
@@ -97,7 +97,7 @@ impl AuthService {
         let name = username(name)?;
         let hash = hash_password(password).await?;
         self.store
-            .setup_owner(
+            .create_admin(
                 name,
                 Login::Password {
                     username: &name.to_lowercase(),
@@ -106,7 +106,7 @@ impl AuthService {
                 None,
             )
             .await?;
-        Ok(OWNER_ID)
+        Ok(ADMIN_ID)
     }
 
     pub(crate) async fn create_user(

@@ -1,14 +1,14 @@
 use trakkin::{
-    adapters::contract::{AdapterImageReference, AdapterKey},
     models::{
-        auth::OWNER_ID,
+        auth::ADMIN_ID,
         catalog::{Artwork, ArtworkShape, Item},
     },
     storage::{
         catalog::CatalogStore,
-        images::{ImageAccessError, PostgresImageRepository},
+        images::{ImageError, ImageStore},
     },
 };
+use trakkin_provider_sdk::control::{ImageReference, Key};
 use uuid::Uuid;
 
 use crate::support::{catalog, connections};
@@ -56,18 +56,18 @@ INSERT INTO accounts (
 #[tokio::test]
 async fn images_belong_to_the_user_who_can_open_their_owner() {
     let database = catalog::seeded_database().await;
-    let images = PostgresImageRepository::new(database.pool.clone());
+    let images = ImageStore::new(database.pool.clone());
     let connection = catalog::connection_id(catalog::SOURCE);
     let other = Uuid::from_u128(99);
     for missing in [
-        images.connection_icon(OWNER_ID, connection).await,
-        images.source_icon(OWNER_ID, catalog::SOURCE).await,
+        images.connection_icon(ADMIN_ID, connection).await,
+        images.library_icon(ADMIN_ID, catalog::SOURCE).await,
     ] {
-        assert!(matches!(missing, Err(ImageAccessError::NotFound)));
+        assert!(matches!(missing, Err(ImageError::NotFound)));
     }
     assert!(matches!(
         images.provider_icon(catalog::PROVIDER).await,
-        Err(ImageAccessError::NotFound)
+        Err(ImageError::NotFound)
     ));
     for statement in [
         r#"
@@ -99,22 +99,22 @@ SET metadata = '{"icon": "data:image/png;base64,iVBORw0KGgo="}'
     };
     store.record(&source, &album).await.unwrap();
     let artwork = |user, shape| images.item_artwork(user, catalog::SOURCE, "album", shape);
-    let key = AdapterKey::new("fixture", catalog::SOURCE.to_string());
+    let key = Key::new("fixture", catalog::SOURCE.to_string());
     for (target, expected) in [
         (
-            images.connection_icon(OWNER_ID, connection).await,
-            AdapterImageReference::ConnectionIcon("avatar".into()),
+            images.connection_icon(ADMIN_ID, connection).await,
+            ImageReference::ConnectionIcon("avatar".into()),
         ),
         (
-            images.source_icon(OWNER_ID, catalog::SOURCE).await,
-            AdapterImageReference::LibraryIcon {
+            images.library_icon(ADMIN_ID, catalog::SOURCE).await,
+            ImageReference::LibraryIcon {
                 library: key.clone(),
                 key: "composite".into(),
             },
         ),
         (
-            artwork(OWNER_ID, ArtworkShape::Square).await,
-            AdapterImageReference::ItemArtwork {
+            artwork(ADMIN_ID, ArtworkShape::Square).await,
+            ImageReference::ItemArtwork {
                 library: key,
                 item: "album".into(),
                 key: "cover".into(),
@@ -126,11 +126,11 @@ SET metadata = '{"icon": "data:image/png;base64,iVBORw0KGgo="}'
         assert_eq!(target.image, expected);
     }
     for hidden in [
-        artwork(OWNER_ID, ArtworkShape::Portrait).await,
+        artwork(ADMIN_ID, ArtworkShape::Portrait).await,
         artwork(other, ArtworkShape::Square).await,
         images.connection_icon(other, connection).await,
-        images.source_icon(other, catalog::SOURCE).await,
+        images.library_icon(other, catalog::SOURCE).await,
     ] {
-        assert!(matches!(hidden, Err(ImageAccessError::NotFound)));
+        assert!(matches!(hidden, Err(ImageError::NotFound)));
     }
 }

@@ -5,8 +5,8 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::{
-    EffectReceipt, Error, RunDetail, RunStatus, SyncStore, WriteStatus, findings::insert_findings,
-    runs::record_activity,
+    EffectReceipt, RunDetail, RunStatus, SyncError, SyncStore, WriteStatus,
+    findings::insert_findings, runs::record_activity,
 };
 use crate::{
     models::{
@@ -99,7 +99,7 @@ impl SyncStore {
         user_id: Uuid,
         policy_id: Uuid,
         preview: bool,
-    ) -> Result<RunDetail, Error> {
+    ) -> Result<RunDetail, SyncError> {
         let mut tx = self.0.begin().await?;
         let policy = sqlx::query_as(
             r#"
@@ -113,16 +113,16 @@ FOR UPDATE
         .bind(user_id)
         .fetch_optional(&mut *tx)
         .await?
-        .ok_or(Error::Changed)?;
+        .ok_or(SyncError::Changed)?;
         let run = enqueue(&mut tx, user_id, &policy, RunTrigger::Manual, preview)
             .await?
-            .ok_or(Error::ActiveRun)?;
+            .ok_or(SyncError::ActiveRun)?;
         super::work::refresh_sources(&mut tx, policy.id).await?;
         tx.commit().await?;
         self.run(user_id, run).await
     }
 
-    pub async fn queue_due(&self) -> Result<bool, Error> {
+    pub async fn queue_due(&self) -> Result<bool, SyncError> {
         let mut tx = self.0.begin().await?;
         let now = OffsetDateTime::now_utc();
         let due: Option<DuePolicy> = sqlx::query_as(
@@ -215,7 +215,7 @@ WHERE id = $1
         Ok(true)
     }
 
-    pub async fn claim_plan(&self) -> Result<Option<PlanningRun>, Error> {
+    pub async fn claim_plan(&self) -> Result<Option<PlanningRun>, SyncError> {
         Ok(sqlx::query_as(
             r#"
 WITH next AS (
@@ -263,7 +263,7 @@ RETURNING
     pub(crate) async fn planning_baseline(
         &self,
         run: &PlanningRun,
-    ) -> Result<Option<ContentEvidence>, Error> {
+    ) -> Result<Option<ContentEvidence>, SyncError> {
         if run.trigger != RunTrigger::SourceChange || !matches!(run.mode, PlanMode::Apply) {
             return Ok(None);
         }
@@ -316,7 +316,7 @@ WHERE
         &self,
         run: &PlanningRun,
         plan: Result<Preview, String>,
-    ) -> Result<(), Error> {
+    ) -> Result<(), SyncError> {
         let mut tx = self.0.begin().await?;
         let live_revision: Option<i64> = sqlx::query_scalar(
             r#"
@@ -443,14 +443,14 @@ WHERE id = $1
         user_id: Uuid,
         write: ProposedWrite,
         evidence: ContentEvidence,
-    ) -> Result<RunDetail, Error> {
+    ) -> Result<RunDetail, SyncError> {
         let mut tx = self.0.begin().await?;
         let run = crate::random_uuid()?;
         if write.origin != WriteOrigin::Edit
             || !evidence.basis.iter().any(|row| row.id == write.destination)
             || !super::evidence_current(&mut tx, user_id, &evidence, None).await?
         {
-            return Err(Error::Changed);
+            return Err(SyncError::Changed);
         }
         let status = if write.needs_review() {
             RunStatus::AwaitingReview
@@ -480,7 +480,7 @@ VALUES ($1, $2, 'Catalog edit', $3, $5, 'edit', $4)
 }
 
 /// Keeps one entry for a series of automatic checks that found nothing to change.
-async fn replace_uneventful_run(tx: &mut PgConnection, run: Uuid) -> Result<(), Error> {
+async fn replace_uneventful_run(tx: &mut PgConnection, run: Uuid) -> Result<(), SyncError> {
     let replaced: Option<Uuid> = sqlx::query_scalar(
         r#"
 WITH previous AS (
@@ -520,7 +520,7 @@ async fn enqueue(
     policy: &Policy,
     trigger: RunTrigger,
     preview: bool,
-) -> Result<Option<Uuid>, Error> {
+) -> Result<Option<Uuid>, SyncError> {
     let id = crate::random_uuid()?;
     let inserted = sqlx::query(
         r#"
@@ -591,7 +591,7 @@ async fn insert_writes(
     status: RunStatus,
     writes: &[ProposedWrite],
     evidence: Option<&ContentEvidence>,
-) -> Result<(), Error> {
+) -> Result<(), SyncError> {
     let status = if status == RunStatus::Applying {
         WriteStatus::Queued
     } else {

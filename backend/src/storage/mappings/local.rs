@@ -2,7 +2,7 @@ use sqlx::PgConnection;
 use trakkin_mappings_corpus::ShardChange;
 
 use super::{ApplicationError, MappingStore, database_error, install, invalid_request, records};
-use crate::models::mappings::{DecideMapping, MappingStateSnapshot, SaveMapping, TargetMapping};
+use crate::models::mappings::{DecideMapping, MappingState, SaveMapping, TargetMapping};
 
 #[derive(sqlx::FromRow)]
 struct Origin {
@@ -12,10 +12,7 @@ struct Origin {
 }
 
 impl MappingStore {
-    pub async fn save(
-        &self,
-        command: SaveMapping,
-    ) -> Result<MappingStateSnapshot, ApplicationError> {
+    pub async fn save(&self, command: SaveMapping) -> Result<MappingState, ApplicationError> {
         let records = records::read_submission(&command.record)?;
         if records.len() != 1 && command.replaces.is_some() {
             return Err(invalid_request(
@@ -59,10 +56,7 @@ impl MappingStore {
         self.commit_write(transaction).await
     }
 
-    pub async fn decide(
-        &self,
-        command: DecideMapping,
-    ) -> Result<MappingStateSnapshot, ApplicationError> {
+    pub async fn decide(&self, command: DecideMapping) -> Result<MappingState, ApplicationError> {
         let mut transaction = self
             .begin_write(Some(&command.expected_fingerprint))
             .await?;
@@ -100,10 +94,7 @@ impl MappingStore {
         self.commit_write(transaction).await
     }
 
-    pub async fn delete(
-        &self,
-        command: TargetMapping,
-    ) -> Result<MappingStateSnapshot, ApplicationError> {
+    pub async fn delete(&self, command: TargetMapping) -> Result<MappingState, ApplicationError> {
         let mut transaction = self
             .begin_write(Some(&command.expected_fingerprint))
             .await?;
@@ -112,10 +103,7 @@ impl MappingStore {
         self.commit_write(transaction).await
     }
 
-    pub async fn revert(
-        &self,
-        command: TargetMapping,
-    ) -> Result<MappingStateSnapshot, ApplicationError> {
+    pub async fn revert(&self, command: TargetMapping) -> Result<MappingState, ApplicationError> {
         let mut transaction = self
             .begin_write(Some(&command.expected_fingerprint))
             .await?;

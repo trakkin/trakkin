@@ -2,8 +2,8 @@ use sqlx::{PgPool, Row, types::Json};
 use tokio::sync::watch;
 
 use crate::{
-    models::providers::ProviderDisplay,
-    services::notifications::{InAppNotifier, Notice, Notifier},
+    models::notifications::NewNotification, models::providers::ProviderDisplay,
+    storage::notifications::NotificationStore,
 };
 
 pub(super) async fn run(pool: PgPool, mut shutdown: watch::Receiver<bool>) {
@@ -21,7 +21,7 @@ pub(super) async fn run(pool: PgPool, mut shutdown: watch::Receiver<bool>) {
 }
 
 async fn refresh(pool: &PgPool) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let notifier = InAppNotifier::new(pool.clone());
+    let notifier = NotificationStore::new(pool.clone());
     let mut active = std::collections::BTreeSet::new();
     let mut publish = Vec::new();
     for row in sqlx::query(
@@ -33,7 +33,7 @@ WHERE enabled AND last_error IS NOT NULL
     .fetch_all(pool)
     .await?
     {
-        publish.push(Notice {
+        publish.push(NewNotification {
             id: format!("mapping-source:{}", row.get::<String, _>("id")),
             user_id: None,
             kind: "health".into(),
@@ -52,7 +52,7 @@ WHERE revoked_at IS NULL AND last_error IS NOT NULL
     .fetch_all(pool)
     .await?
     {
-        publish.push(Notice {
+        publish.push(NewNotification {
             id: format!("provider-source:{}", row.get::<uuid::Uuid, _>("id")),
             user_id: None,
             kind: "health".into(),
@@ -78,7 +78,7 @@ WHERE
     .fetch_all(pool)
     .await?
     {
-        publish.push(Notice {
+        publish.push(NewNotification {
             id: format!("connection:{}", row.get::<uuid::Uuid, _>("id")),
             user_id: Some(row.get("user_id")),
             kind: "health".into(),
@@ -106,7 +106,7 @@ WHERE p.available_version IS NOT NULL OR p.last_update_error IS NOT NULL
         let Json(metadata): Json<ProviderDisplay> = row.try_get("metadata")?;
         let error: Option<String> = row.get("last_update_error");
         let version: Option<String> = row.get("available_version");
-        publish.push(Notice {
+        publish.push(NewNotification {
             id: format!("provider-available:{}", row.get::<String, _>("provider_id")),
             user_id: None,
             kind: "health".into(),
@@ -144,7 +144,7 @@ WHERE p.available_version IS NOT NULL OR p.last_update_error IS NOT NULL
     .fetch_all(pool)
     .await?
     {
-        publish.push(Notice {
+        publish.push(NewNotification {
             id: format!("synchronization:{}", row.get::<uuid::Uuid, _>("id")),
             user_id: Some(row.get("user_id")),
             kind: "health".into(),
@@ -172,7 +172,7 @@ GROUP BY run.id, policy.id
     .await?
     {
         let changes: i64 = row.get("changes");
-        publish.push(Notice {
+        publish.push(NewNotification {
             id: format!("review:{}", row.get::<uuid::Uuid, _>("policy_id")),
             user_id: Some(row.get("user_id")),
             kind: "health".into(),
@@ -208,7 +208,7 @@ GROUP BY run.id, policy.id
     {
         let id: String = row.get("id");
         if !active.contains(&id) {
-            notifier.resolve(id).await.map_err(|error| error.message)?;
+            notifier.resolve(&id).await.map_err(|error| error.message)?;
         }
     }
     for row in sqlx::query(
@@ -227,7 +227,7 @@ WHERE i.automatic
     {
         let Json(metadata): Json<ProviderDisplay> = row.try_get("metadata")?;
         notifier
-            .publish(Notice {
+            .publish(NewNotification {
                 id: format!(
                     "provider-updated:{}:{}",
                     row.get::<String, _>("provider_id"),
@@ -258,7 +258,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::{models::auth::OWNER_ID, testing::TestDatabase};
+    use crate::{models::auth::ADMIN_ID, testing::TestDatabase};
 
     #[tokio::test]
     async fn a_failed_run_is_reported_until_it_completes() {
@@ -277,7 +277,7 @@ VALUES ($3, $2, $1, 'Fixture policy', 'failed', '{}')
 "#,
         )
         .bind(policy)
-        .bind(OWNER_ID)
+        .bind(ADMIN_ID)
         .bind(run)
         .execute(pool)
         .await

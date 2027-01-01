@@ -26,7 +26,7 @@ use crate::{
     models::{
         auth::User,
         mappings::{
-            CheckMapping, DecideMapping, ListMappingPositions, MappingStateSnapshot, QueryMappings,
+            CheckMapping, DecideMapping, ListMappingPositions, MappingState, QueryMappings,
             SaveMappingSource, SearchMappingEntries, SetMappingSourceEnabled, TargetMapping,
             TargetMappingSource,
         },
@@ -99,7 +99,7 @@ pub(super) fn administration(audit: &Audit) -> Router<HttpState> {
         .layer(DefaultBodyLimit::max(3 * 1024 * 1024))
 }
 
-fn state_response(result: Result<MappingStateSnapshot, ApplicationError>) -> StateResult {
+fn state_response(result: Result<MappingState, ApplicationError>) -> StateResult {
     Ok(Json(result?.into()))
 }
 

@@ -12,17 +12,17 @@ mod work;
 
 pub use crate::models::sync::{Lock, LockMode, RunStatus};
 pub use delivery::{ClaimedWrite, Delivery, HistoryReservation};
-pub use findings::{Finding, FindingItem, FindingItemsPage, FindingsPage};
+pub use findings::{Finding, FindingItem, FindingItemPage, FindingPage};
 pub use planning::RunTrigger;
 pub(crate) use recovery::UndoWrite;
-pub use runs::{RunsPage, WritesPage};
+pub use runs::{RunPage, WritePage};
 
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::catalog;
+use super::catalog::CatalogError;
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::sync::ProposedWrite,
@@ -34,7 +34,7 @@ use review::release_event;
 pub struct SyncStore(PgPool);
 
 #[derive(Debug, thiserror::Error)]
-pub enum Error {
+pub enum SyncError {
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error(transparent)]
@@ -168,26 +168,25 @@ pub struct EffectReceipt {
     pub confirmed: bool,
 }
 
-impl From<catalog::Error> for Error {
-    fn from(error: catalog::Error) -> Self {
+impl From<CatalogError> for SyncError {
+    fn from(error: CatalogError) -> Self {
         match error {
-            catalog::Error::Database(e) => Self::Database(e),
-            catalog::Error::Invalid(message) => Self::Invalid(message),
-            catalog::Error::Unavailable | catalog::Error::Changed => Self::Changed,
+            CatalogError::Database(e) => Self::Database(e),
+            CatalogError::Invalid(message) => Self::Invalid(message),
+            CatalogError::Unavailable | CatalogError::Changed => Self::Changed,
         }
     }
 }
 
-impl From<Error> for ApplicationError {
-    fn from(error: Error) -> Self {
+impl From<SyncError> for ApplicationError {
+    fn from(error: SyncError) -> Self {
         match error {
-            Error::Random(error) => error.into(),
-            Error::Invalid(message) => Self::new(ApplicationErrorCode::InvalidRequest, message),
-            Error::Changed | Error::ActiveRun => Self::new(
-                ApplicationErrorCode::SynchronizationChanged,
-                error.to_string(),
-            ),
-            Error::Database(error) => {
+            SyncError::Random(error) => error.into(),
+            SyncError::Invalid(message) => Self::new(ApplicationErrorCode::InvalidRequest, message),
+            SyncError::Changed | SyncError::ActiveRun => {
+                Self::new(ApplicationErrorCode::SyncChanged, error.to_string())
+            }
+            SyncError::Database(error) => {
                 tracing::error!(%error, "sync storage failed");
                 Self::internal("sync storage failed")
             }

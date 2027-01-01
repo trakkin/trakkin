@@ -56,7 +56,7 @@ pub enum ProviderUpdatePolicy {
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AvailableProviderSnapshot {
+pub struct AvailableProvider {
     pub provider_id: String,
     pub versions: Vec<String>,
 }
@@ -80,12 +80,12 @@ pub struct ProviderSourceChecks {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProviderSourceSnapshot {
+pub struct ProviderSource {
     pub id: Uuid,
     pub checks: ProviderSourceChecks,
     pub repository_url: String,
     pub publisher: Option<ProviderPublisher>,
-    pub available_providers: Vec<AvailableProviderSnapshot>,
+    pub available_providers: Vec<AvailableProvider>,
     pub trusted_at: OffsetDateTime,
     pub revoked_at: Option<OffsetDateTime>,
     pub last_checked_at: Option<OffsetDateTime>,
@@ -93,7 +93,7 @@ pub struct ProviderSourceSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProviderUpdateSnapshot {
+pub struct ProviderUpdate {
     pub version: String,
     pub index_digest: String,
     pub discovered_at: OffsetDateTime,
@@ -107,7 +107,7 @@ pub struct PreviousProviderRelease {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProviderSnapshot {
+pub struct Provider {
     pub publisher: Option<String>,
     pub provider_id: String,
     pub source_id: Uuid,
@@ -119,7 +119,7 @@ pub struct ProviderSnapshot {
     pub index_digest: String,
     pub binary_digest: String,
     pub update_policy: ProviderUpdatePolicy,
-    pub available_update: Option<ProviderUpdateSnapshot>,
+    pub available_update: Option<ProviderUpdate>,
     pub previous_release: Option<PreviousProviderRelease>,
     pub last_update_error: Option<String>,
     pub installed_at: OffsetDateTime,
@@ -127,7 +127,7 @@ pub struct ProviderSnapshot {
 }
 
 #[derive(Clone, Debug, sqlx::FromRow)]
-pub struct ProviderInstallationSnapshot {
+pub struct ProviderInstallation {
     pub version: String,
     pub index_digest: String,
     pub publisher: Option<String>,
@@ -144,14 +144,14 @@ pub enum ProviderReleaseCompatibility {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct ProviderMaintainerSnapshot {
+pub struct ProviderMaintainer {
     pub name: String,
     pub email: Option<String>,
     pub url: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProviderReleaseInspectionSnapshot {
+pub struct ProviderReleaseInspection {
     pub publisher: Option<String>,
     pub verification_error: Option<String>,
     pub provider_id: String,
@@ -164,7 +164,7 @@ pub struct ProviderReleaseInspectionSnapshot {
     pub documentation_url: Option<String>,
     pub release_notes_url: Option<String>,
     pub license: Option<String>,
-    pub maintainer: Option<ProviderMaintainerSnapshot>,
+    pub maintainer: Option<ProviderMaintainer>,
     pub distributor: Option<String>,
     pub published_at: Option<OffsetDateTime>,
     pub revision: Option<String>,
@@ -256,53 +256,52 @@ pub trait ProviderRegistryApi: Send + Sync {
     fn provider_history(
         &self,
         provider_id: String,
-    ) -> ProviderApiFuture<'_, Vec<ProviderInstallationSnapshot>>;
+    ) -> ProviderApiFuture<'_, Vec<ProviderInstallation>>;
 
     fn ensure_provider_installed(&self, provider_id: &str) -> ProviderApiFuture<'_, ()>;
 
-    fn list_provider_sources(&self) -> ProviderApiFuture<'_, Vec<ProviderSourceSnapshot>>;
+    fn list_provider_sources(&self) -> ProviderApiFuture<'_, Vec<ProviderSource>>;
 
     fn trust_provider_source(
         &self,
         command: TrustProviderSource,
-    ) -> ProviderApiFuture<'_, ProviderSourceSnapshot>;
+    ) -> ProviderApiFuture<'_, ProviderSource>;
 
     fn change_provider_source_trust(
         &self,
         command: ChangeProviderSourceTrust,
-    ) -> ProviderApiFuture<'_, ProviderSourceSnapshot>;
+    ) -> ProviderApiFuture<'_, ProviderSource>;
 
     fn change_provider_source_checks(
         &self,
         command: ChangeProviderSourceChecks,
-    ) -> ProviderApiFuture<'_, ProviderSourceSnapshot>;
+    ) -> ProviderApiFuture<'_, ProviderSource>;
 
     fn refresh_provider_source(
         &self,
         command: RefreshProviderSource,
-    ) -> ProviderApiFuture<'_, ProviderSourceSnapshot>;
+    ) -> ProviderApiFuture<'_, ProviderSource>;
 
     fn remove_provider_source(&self, command: RemoveProviderSource) -> ProviderApiFuture<'_, ()>;
 
     fn inspect_provider_release(
         &self,
         command: InspectProviderRelease,
-    ) -> ProviderApiFuture<'_, ProviderReleaseInspectionSnapshot>;
+    ) -> ProviderApiFuture<'_, ProviderReleaseInspection>;
 
-    fn list_providers(&self) -> ProviderApiFuture<'_, Vec<ProviderSnapshot>>;
+    fn list_providers(&self) -> ProviderApiFuture<'_, Vec<Provider>>;
 
-    fn install_provider(&self, command: InstallProvider)
-    -> ProviderApiFuture<'_, ProviderSnapshot>;
+    fn install_provider(&self, command: InstallProvider) -> ProviderApiFuture<'_, Provider>;
 
     fn change_provider_release(
         &self,
         command: ChangeProviderRelease,
-    ) -> ProviderApiFuture<'_, ProviderSnapshot>;
+    ) -> ProviderApiFuture<'_, Provider>;
 
     fn change_provider_update_policy(
         &self,
         command: ChangeProviderUpdatePolicy,
-    ) -> ProviderApiFuture<'_, ProviderSnapshot>;
+    ) -> ProviderApiFuture<'_, Provider>;
 
     fn remove_provider(&self, command: RemoveProvider) -> ProviderApiFuture<'_, ()>;
 }

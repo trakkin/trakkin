@@ -1,7 +1,7 @@
 use sqlx::{FromRow, PgConnection, types::Json};
 use uuid::Uuid;
 
-use super::{Error, RunDetail, SyncStore};
+use super::{RunDetail, SyncError, SyncStore};
 use crate::{
     models::sync::{ProposedWrite, RecoveryRequest, RecoveryTarget, Rules},
     storage::catalog::CatalogStore,
@@ -22,7 +22,7 @@ impl SyncStore {
         &self,
         user: Uuid,
         request: RecoveryRequest,
-    ) -> Result<RunDetail, Error> {
+    ) -> Result<RunDetail, SyncError> {
         let catalog = CatalogStore::new(self.0.clone());
         let name = match &request.target {
             RecoveryTarget::Run { id } => {
@@ -40,7 +40,7 @@ SELECT EXISTS(
                 .fetch_one(&self.0)
                 .await?;
                 if !available {
-                    return Err(Error::Invalid(
+                    return Err(SyncError::Invalid(
                         "Choose a settled run in your workspace".into(),
                     ));
                 }
@@ -58,7 +58,7 @@ SELECT EXISTS(
                         .as_ref()
                         .is_some_and(|v| v.is_empty() || v.len() > 50)
                 {
-                    return Err(Error::Invalid(
+                    return Err(SyncError::Invalid(
                         "Choose a saved item version and fields".into(),
                     ));
                 }
@@ -97,7 +97,7 @@ SELECT EXISTS(
         user: Uuid,
         run: Uuid,
         after: Uuid,
-    ) -> Result<Vec<UndoWrite>, Error> {
+    ) -> Result<Vec<UndoWrite>, SyncError> {
         Ok(sqlx::query_as(
             r#"
 SELECT w.id, w.document, w.before_revision, w.after_revision, w.outcome
@@ -123,7 +123,7 @@ pub(super) async fn guard_approval(
     tx: &mut PgConnection,
     run: Uuid,
     writes: Option<&[Uuid]>,
-) -> Result<(), Error> {
+) -> Result<(), SyncError> {
     let catalogs: Vec<String> = sqlx::query_scalar(
         r#"
 SELECT DISTINCT s.catalog FROM sync_writes w
@@ -168,7 +168,7 @@ SELECT EXISTS(
     .fetch_one(&mut *tx)
     .await?;
     if busy {
-        return Err(Error::Invalid(
+        return Err(SyncError::Invalid(
             "A related library is busy. Wait for delivery to finish and review again.".into(),
         ));
     }

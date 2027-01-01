@@ -10,7 +10,7 @@ use serde::Deserialize;
 use sqlx::{Postgres, QueryBuilder};
 use uuid::Uuid;
 
-use super::{CatalogStore, Error};
+use super::{CatalogError, CatalogStore};
 use operator::Operator;
 use predicate::Predicate;
 
@@ -49,7 +49,11 @@ pub(super) struct Filters {
 }
 
 impl CatalogStore {
-    pub async fn filters(&self, user_id: Uuid, source: Uuid) -> Result<Vec<CatalogFilter>, Error> {
+    pub async fn filters(
+        &self,
+        user_id: Uuid,
+        source: Uuid,
+    ) -> Result<Vec<CatalogFilter>, CatalogError> {
         self.owns(user_id, source).await?;
         let attributes: Vec<(String, String)> = sqlx::query_as(
             r#"
@@ -76,24 +80,24 @@ LIMIT 512
 }
 
 impl Filters {
-    pub fn parse(raw: &str) -> Result<Self, Error> {
+    pub fn parse(raw: &str) -> Result<Self, CatalogError> {
         if raw.is_empty() {
             return Ok(Self::default());
         }
         if raw.len() > MAX_BYTES {
-            return Err(Error::Invalid("filter is too long".into()));
+            return Err(CatalogError::Invalid("filter is too long".into()));
         }
-        let selection: Selection =
-            serde_json::from_str(raw).map_err(|_| Error::Invalid("malformed filter".into()))?;
+        let selection: Selection = serde_json::from_str(raw)
+            .map_err(|_| CatalogError::Invalid("malformed filter".into()))?;
         let count = selection.filters.len();
         if !(1..=MAX_FILTERS).contains(&count) {
-            return Err(Error::Invalid(format!(
+            return Err(CatalogError::Invalid(format!(
                 "expected between 1 and {MAX_FILTERS} filters"
             )));
         }
         let values: usize = selection.filters.iter().map(|chip| chip.values.len()).sum();
         if values > MAX_VALUES {
-            return Err(Error::Invalid(format!(
+            return Err(CatalogError::Invalid(format!(
                 "expected up to {MAX_VALUES} filter values"
             )));
         }
@@ -101,15 +105,18 @@ impl Filters {
         let mut predicates = Vec::with_capacity(count);
         for Chip { field, op, values } in selection.filters {
             let field = CatalogFilter::find(&field)
-                .ok_or_else(|| Error::Invalid(format!("unknown filter field: {field}")))?;
+                .ok_or_else(|| CatalogError::Invalid(format!("unknown filter field: {field}")))?;
             if !field.supports(op) {
-                return Err(Error::Invalid(format!(
+                return Err(CatalogError::Invalid(format!(
                     "unsupported operator for {}",
                     field.name
                 )));
             }
             if !op.takes(values.len()) || values.iter().any(|value| !field.accepts(value)) {
-                return Err(Error::Invalid(format!("invalid values for {}", field.name)));
+                return Err(CatalogError::Invalid(format!(
+                    "invalid values for {}",
+                    field.name
+                )));
             }
             predicates.push(Predicate {
                 target: field.target,
@@ -118,7 +125,7 @@ impl Filters {
                 values,
             });
             if !seen.insert(field.name) {
-                return Err(Error::Invalid("duplicate filter field".into()));
+                return Err(CatalogError::Invalid("duplicate filter field".into()));
             }
         }
         Ok(Self {
@@ -182,7 +189,7 @@ mod tests {
             let filter = json!({ "field": field, "op": op, "values": values });
             let input = json!({ "match": "all", "filters": [filter] }).to_string();
             assert!(
-                matches!(Filters::parse(&input), Err(Error::Invalid(_))),
+                matches!(Filters::parse(&input), Err(CatalogError::Invalid(_))),
                 "{input}"
             );
         }

@@ -127,7 +127,7 @@ impl AuthService {
     async fn bootstrap(&self, admin: InitialAdmin) -> Result<(), ApplicationError> {
         let result = match admin {
             InitialAdmin::Password { username, password } => {
-                self.create_owner(&username, password).await
+                self.create_admin(&username, password).await
             }
             InitialAdmin::Oidc { issuer, subject } => {
                 self.setup_external(&issuer, &subject, None).await

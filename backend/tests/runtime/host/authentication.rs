@@ -9,7 +9,7 @@ use openidconnect::{
 use reqwest::{Client, Method, RequestBuilder, Response, redirect::Policy};
 use serde_json::{Value, json};
 use tokio::process::{Child, Command};
-use trakkin::models::auth::OWNER_ID;
+use trakkin::models::auth::ADMIN_ID;
 use url::Url;
 use uuid::Uuid;
 use wiremock::{
@@ -176,7 +176,7 @@ async fn assert_shared(client: &Client, api: &str) {
     assert!(!response.headers().contains_key("set-cookie"));
     let session = response.json::<Value>().await.unwrap();
     assert_eq!(session["authenticationDisabled"], true);
-    assert_eq!(session["user"]["id"], OWNER_ID.to_string());
+    assert_eq!(session["user"]["id"], ADMIN_ID.to_string());
     assert_eq!(session["user"]["admin"], true);
     for field in [
         "password",
@@ -383,7 +383,7 @@ WHERE provider = 'password' AND subject = 'reader'
     .fetch_one(pool)
     .await
     .unwrap();
-    assert_ne!(reader_id, OWNER_ID);
+    assert_ne!(reader_id, ADMIN_ID);
     assert!(hash.starts_with("$argon2id$"));
     let connection = Uuid::new_v4();
     connections::seed(pool, reader_id, connection, "fixture", "disabled").await;
@@ -476,7 +476,7 @@ VALUES ('private', $1, 'test', 'info', 'Books', 'Book notice'),
     for (path, body, status) in [
         ("read", json!(["private", "global"]), 204),
         ("private", json!("read"), 204),
-        ("global", json!("dismiss"), 400),
+        ("global", json!("dismiss"), 404),
     ] {
         let request = post(&format!("notifications/{path}")).json(&body);
         assert_eq!(status_code(request).await, status, "{path}");

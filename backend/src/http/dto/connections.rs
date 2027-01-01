@@ -1,13 +1,12 @@
 use serde::{Deserialize, Serialize};
 use trakkin_provider_sdk::control::{
-    AuthenticationMethod, AuthenticationPrompt, AuthenticationState, ConfigurationField,
-    ConfigurationOption, ConfigurationValueKind, FieldProblem,
+    AuthenticationMethod, AuthenticationProgress, AuthenticationPrompt, AuthenticationState,
+    ConfigurationField, ConfigurationOption, ConfigurationValueKind, FieldProblem,
 };
 use trakkin_web::PublicUrl;
 use utoipa::ToSchema;
 
 use crate::{
-    adapters::contract::{AdapterAuthenticationStep, AdapterSourceAvailability},
     error::ApplicationError,
     http::{
         dto::{
@@ -19,10 +18,9 @@ use crate::{
         },
         error::{FieldProblemResponse, RetryAfterResponse},
     },
-    services::connections::{
-        self as service, ConnectionDeletionImpact, ConnectionDirectoryEntry, ConnectionInspection,
-        ConnectionSourceSummary, ConnectionStatus, ConnectionSummary,
-        StartedConnectionAuthentication,
+    models::connections::{
+        self, Connection, ConnectionDeletionImpact, ConnectionDirectoryEntry, ConnectionInspection,
+        ConnectionLibrary, ConnectionStatus, LibraryAvailability,
     },
 };
 
@@ -372,8 +370,8 @@ pub enum SourceAvailabilityResponse {
     Removed,
 }
 
-impl From<service::ConnectionChecks> for ConnectionChecks {
-    fn from(checks: service::ConnectionChecks) -> Self {
+impl From<connections::ConnectionChecks> for ConnectionChecks {
+    fn from(checks: connections::ConnectionChecks) -> Self {
         Self {
             follow: checks.follow,
             timer: checks.timer,
@@ -381,7 +379,7 @@ impl From<service::ConnectionChecks> for ConnectionChecks {
     }
 }
 
-impl From<ConnectionChecks> for service::ConnectionChecks {
+impl From<ConnectionChecks> for connections::ConnectionChecks {
     fn from(checks: ConnectionChecks) -> Self {
         Self {
             follow: checks.follow,
@@ -394,7 +392,7 @@ impl From<ConnectionDeletionImpact> for ConnectionDeletionImpactResponse {
     fn from(impact: ConnectionDeletionImpact) -> Self {
         Self {
             connection_id: impact.connection_id.to_string(),
-            source_count: Signed64(impact.source_count),
+            source_count: Signed64(impact.library_count),
             discovery_count: Signed64(impact.discovery_count),
             active_discovery_count: Signed64(impact.active_discovery_count),
             authentication_session_count: Signed64(impact.authentication_session_count),
@@ -406,12 +404,12 @@ impl ConnectionInspectionResponse {
     pub fn from_inspection(inspection: ConnectionInspection) -> Self {
         Self {
             fields: inspection
-                .description
+                .fields
                 .into_iter()
                 .map(AdapterConfigurationFieldResponse::from)
                 .collect(),
             field_problems: inspection
-                .validation
+                .problems
                 .into_iter()
                 .map(FieldProblemResponse::from)
                 .collect(),
@@ -434,11 +432,7 @@ impl ConnectionInspectionResponse {
 }
 
 impl AuthenticationStepResponse {
-    pub fn from_started(started: StartedConnectionAuthentication) -> Self {
-        Self::from_step(started.authentication_id, started.step)
-    }
-
-    pub fn from_step(authentication_id: uuid::Uuid, step: AdapterAuthenticationStep) -> Self {
+    pub fn from_step(authentication_id: uuid::Uuid, step: AuthenticationProgress) -> Self {
         use AuthenticationStatusResponse as Status;
 
         let (status, prompt, accounts, retry_after) = match step.state {
@@ -584,9 +578,9 @@ impl From<ConfigurationValueKind> for AdapterValueKindResponse {
 }
 
 impl ConnectionResponse {
-    pub fn from_summary(summary: ConnectionSummary) -> Result<Self, ApplicationError> {
+    pub fn from_summary(summary: Connection) -> Result<Self, ApplicationError> {
         Ok(Self {
-            id: summary.connection_id.to_string(),
+            id: summary.id.to_string(),
             provider_id: summary.provider_id,
             display_name: summary.display_name,
             status: ConnectionStatusResponse::from(summary.status),
@@ -606,16 +600,18 @@ impl ConnectionDirectoryResponse {
         Ok(Self {
             icon: entry
                 .icon
-                .then(|| connection_icon(connection.connection_id, public_url)),
+                .then(|| connection_icon(connection.id, public_url)),
             provider_name: entry.provider_name,
             discovery_error: entry.discovery_error,
-            retry_at: entry.retry_at,
+            retry_at: entry
+                .retry_at
+                .map(|time| (time.unix_timestamp_nanos() / 1_000_000) as i64),
             provider_icon: entry
                 .provider_icon
                 .then(|| provider_icon(&connection.provider_id, public_url)),
             connection: ConnectionResponse::from_summary(connection)?,
             sources: entry
-                .sources
+                .libraries
                 .into_iter()
                 .map(|source| ConnectionSourceResponse::from_summary(source, public_url))
                 .collect(),
@@ -625,18 +621,16 @@ impl ConnectionDirectoryResponse {
 
 impl ConnectionSourceResponse {
     pub(in crate::http) fn from_summary(
-        summary: ConnectionSourceSummary,
+        summary: ConnectionLibrary,
         public_url: &PublicUrl,
     ) -> Self {
         Self {
-            id: summary.source_id.to_string(),
+            id: summary.id.to_string(),
             included: summary.included,
             account_id: summary.account_id.to_string(),
             account_display_name: summary.account_display_name,
             display_name: summary.display_name,
-            icon: summary
-                .icon
-                .then(|| source_icon(summary.source_id, public_url)),
+            icon: summary.icon.then(|| source_icon(summary.id, public_url)),
             kind: TermResponse {
                 namespace: summary.kind.namespace,
                 name: summary.kind.name,
@@ -657,12 +651,12 @@ impl From<ConnectionStatus> for ConnectionStatusResponse {
     }
 }
 
-impl From<AdapterSourceAvailability> for SourceAvailabilityResponse {
-    fn from(availability: AdapterSourceAvailability) -> Self {
+impl From<LibraryAvailability> for SourceAvailabilityResponse {
+    fn from(availability: LibraryAvailability) -> Self {
         match availability {
-            AdapterSourceAvailability::Available => Self::Available,
-            AdapterSourceAvailability::Unavailable => Self::Unavailable,
-            AdapterSourceAvailability::Removed => Self::Removed,
+            LibraryAvailability::Available => Self::Available,
+            LibraryAvailability::Unavailable => Self::Unavailable,
+            LibraryAvailability::Removed => Self::Removed,
         }
     }
 }

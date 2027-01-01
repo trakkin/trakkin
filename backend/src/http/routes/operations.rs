@@ -11,7 +11,7 @@ use trakkin_web::{LIVE_PATH, READY_PATH};
 use crate::{
     http::{error::HttpError, state::HttpState},
     models::auth::User,
-    services::operations::Operations,
+    models::operations::Operations,
 };
 
 #[derive(Serialize)]

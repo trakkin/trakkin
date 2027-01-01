@@ -48,7 +48,7 @@ fn interpret(
     profiles: &BTreeMap<Uuid, Profile>,
 ) -> Result<(), ApplicationError> {
     if request.sources.iter().any(|id| !profiles.contains_key(id)) {
-        return Err(crate::storage::catalog::Error::Unavailable.into());
+        return Err(crate::storage::catalog::CatalogError::Unavailable.into());
     }
     for (source, item) in items {
         let Some(profile) = profiles.get(source) else {

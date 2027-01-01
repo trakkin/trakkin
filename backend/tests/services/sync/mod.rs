@@ -23,11 +23,11 @@ use std::{
 
 use trakkin::{
     adapters::provider::library::{
-        Callback, ChangeSignal, Error, Gateway, ItemPage, ItemResult, Lookup, SourceTarget, Write,
-        WriteOutcome,
+        Callback, ChangeSignal, Gateway, GatewayError as Error, ItemPage, ItemResult, Lookup,
+        SourceTarget, Write, WriteOutcome,
     },
     models::{
-        auth::OWNER_ID,
+        auth::ADMIN_ID,
         catalog::{
             CapabilityProfile, ContentAddress, Extent, Field, FieldProfile, FieldValue, Item,
             ItemValue, ListProfile, MutationContract, Profile, State, Status, WriteEffect,
@@ -41,7 +41,7 @@ use trakkin::{
     storage::{
         activity::{ActivityStore, TimelineFilter},
         catalog::{CatalogStore, ScanStatus},
-        sync::{Error as StoreError, LockMode, RunDetail, RunStatus, RunTrigger, WriteStatus},
+        sync::{LockMode, RunDetail, RunStatus, RunTrigger, SyncError as StoreError, WriteStatus},
     },
 };
 use trakkin_provider_sdk::{
@@ -324,18 +324,18 @@ impl<G: Gateway + 'static> Harness<G> {
     }
 
     async fn save(&self, draft: PolicyDraft) -> Policy {
-        let saved = self.service.save_policy(OWNER_ID, None, draft).await;
+        let saved = self.service.save_policy(ADMIN_ID, None, draft).await;
         saved.unwrap()
     }
 
     async fn plan(&self, policy: &Policy, preview: bool) -> RunDetail {
-        let started = self.service.start(OWNER_ID, policy.id, preview).await;
+        let started = self.service.start(ADMIN_ID, policy.id, preview).await;
         assert!(self.service.plan_next().await.unwrap());
         self.run(started.unwrap().run.id).await
     }
 
     async fn run(&self, id: Uuid) -> RunDetail {
-        self.service.store.run(OWNER_ID, id).await.unwrap()
+        self.service.store.run(ADMIN_ID, id).await.unwrap()
     }
 
     async fn review(
@@ -346,7 +346,7 @@ impl<G: Gateway + 'static> Harness<G> {
     ) -> Result<RunDetail, StoreError> {
         let (store, token) = (&self.service.store, run.run.review_token);
         store
-            .review(OWNER_ID, run.run.id, token, writes, decision)
+            .review(ADMIN_ID, run.run.id, token, writes, decision)
             .await
     }
 

@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use sqlx::types::Json;
 use uuid::Uuid;
 
-use super::{Error, SyncStore, evidence::evidence_current};
+use super::{SyncError, SyncStore, evidence::evidence_current};
 use crate::models::{
     catalog::{Field, Item},
     sync::{ContentEvidence, Lock},
@@ -13,7 +13,7 @@ impl SyncStore {
     pub async fn destination_locks(
         &self,
         sources: &[Uuid],
-    ) -> Result<BTreeMap<(Uuid, String), Vec<Lock>>, Error> {
+    ) -> Result<BTreeMap<(Uuid, String), Vec<Lock>>, SyncError> {
         let rows: Vec<(Uuid, Json<Lock>)> = sqlx::query_as(
             r#"
 SELECT s.id, l.document
@@ -35,7 +35,7 @@ ORDER BY s.id, l.item_key, l.field_key
         Ok(locks)
     }
 
-    pub async fn locks(&self, source: Uuid, key: &str) -> Result<Vec<Lock>, Error> {
+    pub async fn locks(&self, source: Uuid, key: &str) -> Result<Vec<Lock>, SyncError> {
         let rows: Vec<Json<Lock>> = sqlx::query_scalar(
             r#"
 SELECT document
@@ -59,10 +59,10 @@ ORDER BY field_key
         source: Uuid,
         lock: &Lock,
         evidence: &ContentEvidence,
-    ) -> Result<(), Error> {
+    ) -> Result<(), SyncError> {
         let mut tx = self.0.begin().await?;
         if !evidence_current(&mut tx, user_id, evidence, None).await? {
-            return Err(Error::Changed);
+            return Err(SyncError::Changed);
         }
         let Json(item): Json<Item> = sqlx::query_scalar(
             r#"
@@ -75,21 +75,21 @@ FOR UPDATE
         .bind(&lock.item_key)
         .fetch_optional(&mut *tx)
         .await?
-        .ok_or(Error::Changed)?;
+        .ok_or(SyncError::Changed)?;
         if item
             .state
             .as_ref()
             .and_then(|state| state.value(&lock.value.field))
             != Some(&lock.value.value)
         {
-            return Err(Error::Changed);
+            return Err(SyncError::Changed);
         }
         save_lock(&mut tx, source, lock).await?;
         tx.commit().await?;
         Ok(())
     }
 
-    pub async fn unlock(&self, source: Uuid, item: &str, field: &Field) -> Result<(), Error> {
+    pub async fn unlock(&self, source: Uuid, item: &str, field: &Field) -> Result<(), SyncError> {
         sqlx::query(
             r#"
 DELETE

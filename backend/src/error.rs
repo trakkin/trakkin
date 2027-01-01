@@ -1,28 +1,36 @@
+use std::panic::Location;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ApplicationErrorCode {
     ActivityNotFound,
+    AuthenticationNotFound,
+    CheckpointNotFound,
+    ConnectionNotFound,
+    DiscoveryNotFound,
+    ImageNotFound,
+    ItemNotFound,
+    LibraryNotFound,
+    MappingNotFound,
+    MappingSourceNotFound,
+    NotificationNotFound,
+    PolicyNotFound,
+    ProviderNotFound,
+    ProviderSourceNotFound,
+    RunNotFound,
+    UserNotFound,
     SignInRequired,
     AccessDenied,
     InvalidOrigin,
-    LoginRateLimited,
+    SignInRateLimited,
     InvalidRequest,
     InvalidField,
-    ConnectionNotFound,
     ConnectionBusy,
-    SourceSelectionConfirmationRequired,
     ConnectionUnavailable,
-    AuthenticationNotFound,
+    LibrarySelectionConfirmationRequired,
     AuthenticationNotActive,
     AuthenticationSessionUnavailable,
-    ImageNotFound,
-    CatalogPublicationExpired,
-    ProviderNotFound,
+    ImageChanged,
     ProviderAlreadyInstalled,
-    SourceNotFound,
-    CatalogCursorInvalid,
-    CatalogCursorExpired,
-    StreamNotFound,
-    DiscoveryNotFound,
     ProviderInvalidInput,
     ProviderAuthenticationFailed,
     ProviderAuthorizationFailed,
@@ -33,8 +41,7 @@ pub enum ApplicationErrorCode {
     InvalidProviderData,
     ProviderInternal,
     MappingsChanged,
-    SynchronizationChanged,
-    InvalidMappingData,
+    SyncChanged,
     Internal,
 }
 
@@ -72,36 +79,38 @@ struct ApplicationErrorDetails {
     retry: Option<ApplicationRetryAdvice>,
 }
 
-pub trait IntoApplicationError {
-    fn into_application_error(self) -> ApplicationError;
-}
-
 impl ApplicationErrorCode {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::ActivityNotFound => "activity_not_found",
+            Self::AuthenticationNotFound => "authentication_not_found",
+            Self::CheckpointNotFound => "checkpoint_not_found",
+            Self::ConnectionNotFound => "connection_not_found",
+            Self::DiscoveryNotFound => "discovery_not_found",
+            Self::ImageNotFound => "image_not_found",
+            Self::ItemNotFound => "item_not_found",
+            Self::LibraryNotFound => "source_not_found",
+            Self::MappingNotFound => "mapping_not_found",
+            Self::MappingSourceNotFound => "mapping_source_not_found",
+            Self::NotificationNotFound => "notification_not_found",
+            Self::PolicyNotFound => "policy_not_found",
+            Self::ProviderNotFound => "provider_not_found",
+            Self::ProviderSourceNotFound => "provider_source_not_found",
+            Self::RunNotFound => "run_not_found",
+            Self::UserNotFound => "user_not_found",
             Self::SignInRequired => "sign_in_required",
             Self::AccessDenied => "access_denied",
             Self::InvalidOrigin => "invalid_origin",
-            Self::LoginRateLimited => "login_rate_limited",
+            Self::SignInRateLimited => "login_rate_limited",
             Self::InvalidRequest => "invalid_request",
             Self::InvalidField => "invalid_field",
-            Self::ConnectionNotFound => "connection_not_found",
             Self::ConnectionBusy => "connection_busy",
-            Self::SourceSelectionConfirmationRequired => "source_selection_confirmation_required",
             Self::ConnectionUnavailable => "connection_unavailable",
-            Self::AuthenticationNotFound => "authentication_not_found",
+            Self::LibrarySelectionConfirmationRequired => "source_selection_confirmation_required",
             Self::AuthenticationNotActive => "authentication_not_active",
             Self::AuthenticationSessionUnavailable => "authentication_session_unavailable",
-            Self::ImageNotFound => "image_not_found",
-            Self::CatalogPublicationExpired => "catalog_publication_expired",
-            Self::ProviderNotFound => "provider_not_found",
+            Self::ImageChanged => "catalog_publication_expired",
             Self::ProviderAlreadyInstalled => "provider_already_installed",
-            Self::SourceNotFound => "source_not_found",
-            Self::CatalogCursorInvalid => "catalog_cursor_invalid",
-            Self::CatalogCursorExpired => "catalog_cursor_expired",
-            Self::StreamNotFound => "stream_not_found",
-            Self::DiscoveryNotFound => "discovery_not_found",
             Self::ProviderInvalidInput => "provider_invalid_input",
             Self::ProviderAuthenticationFailed => "provider_authentication_failed",
             Self::ProviderAuthorizationFailed => "provider_authorization_failed",
@@ -111,18 +120,10 @@ impl ApplicationErrorCode {
             Self::ProviderUnsupported => "provider_unsupported",
             Self::InvalidProviderData => "invalid_provider_data",
             Self::ProviderInternal => "provider_internal_error",
-            Self::SynchronizationChanged => "synchronization_changed",
             Self::MappingsChanged => "mappings_changed",
-            Self::InvalidMappingData => "invalid_mapping_data",
+            Self::SyncChanged => "synchronization_changed",
             Self::Internal => "internal_error",
         }
-    }
-}
-
-impl From<getrandom::Error> for ApplicationError {
-    fn from(error: getrandom::Error) -> Self {
-        tracing::error!(%error, "secure random generation failed");
-        Self::internal("Secure random generation failed")
     }
 }
 
@@ -136,6 +137,14 @@ impl ApplicationError {
         }
     }
 
+    pub fn invalid(message: impl Into<String>) -> Self {
+        Self::new(ApplicationErrorCode::InvalidRequest, message)
+    }
+
+    pub fn internal(message: impl Into<String>) -> Self {
+        Self::new(ApplicationErrorCode::Internal, message)
+    }
+
     pub fn field(
         code: ApplicationErrorCode,
         message: impl Into<String>,
@@ -143,25 +152,13 @@ impl ApplicationError {
         field_code: impl Into<String>,
         field_message: impl Into<String>,
     ) -> Self {
-        Self {
-            code,
-            message: message.into(),
-            field_problems: vec![ApplicationFieldProblem {
-                path: path.into(),
-                code: field_code.into(),
-                message: field_message.into(),
-            }],
-            details: Box::default(),
-        }
-    }
-
-    pub fn internal(message: impl Into<String>) -> Self {
-        Self {
-            code: ApplicationErrorCode::Internal,
-            message: message.into(),
-            field_problems: Vec::new(),
-            details: Box::default(),
-        }
+        let mut error = Self::new(code, message);
+        error.field_problems.push(ApplicationFieldProblem {
+            path: path.into(),
+            code: field_code.into(),
+            message: field_message.into(),
+        });
+        error
     }
 
     pub fn provider(
@@ -212,8 +209,17 @@ impl ApplicationError {
     }
 }
 
-impl IntoApplicationError for ApplicationError {
-    fn into_application_error(self) -> ApplicationError {
-        self
+impl From<getrandom::Error> for ApplicationError {
+    fn from(error: getrandom::Error) -> Self {
+        tracing::error!(%error, "random generation failed");
+        Self::internal("Trakkin couldn't create a secure random value.")
+    }
+}
+
+impl From<sqlx::Error> for ApplicationError {
+    #[track_caller]
+    fn from(error: sqlx::Error) -> Self {
+        tracing::error!(%error, location = %Location::caller(), "database operation failed");
+        Self::internal("Trakkin couldn't read or save its data. Try again.")
     }
 }

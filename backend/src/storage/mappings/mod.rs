@@ -22,12 +22,12 @@ use trakkin_mappings_language::EVALUATION_REVISION;
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::mappings::{
-        MappingPage, MappingStateSnapshot, QueryMappings, ResolveMappingUnits, ResolvedMappings,
+        MappingPage, MappingState, QueryMappings, ResolveMappingUnits, ResolvedMappings,
     },
 };
 use git::GitCache;
 use neighborhood::MAX_CLAIMS;
-use resolution::{Checkpoints, Component};
+use resolution::{Component, ComponentCache};
 
 const MAXIMUM_BATCH: usize = 1000;
 const MAXIMUM_CONTENT_BYTES: usize = 2 * 1024 * 1024;
@@ -35,7 +35,7 @@ const WRITE_LOCK: i64 = 0x7472616b6d617073;
 const FORMAT: &str = "trakkin:mappings:v1";
 
 pub struct MappingStore {
-    checkpoints: Checkpoints,
+    checkpoints: ComponentCache,
     pool: PgPool,
     git: GitCache,
 }
@@ -57,7 +57,7 @@ impl MappingStore {
         let store = Self {
             pool,
             git: GitCache::open(repositories.to_owned()).await?,
-            checkpoints: Checkpoints::default(),
+            checkpoints: ComponentCache::default(),
         };
         let current: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM mapping_evaluation WHERE evaluator = $1)",
@@ -73,7 +73,7 @@ impl MappingStore {
         Ok(store)
     }
 
-    pub async fn state(&self) -> Result<MappingStateSnapshot, ApplicationError> {
+    pub async fn state(&self) -> Result<MappingState, ApplicationError> {
         let mut transaction = self.begin_read().await?;
         let state = projection::state(&mut transaction).await?;
         transaction.commit().await.map_err(database_error)?;
@@ -123,10 +123,7 @@ impl MappingStore {
     }
 
     async fn begin_read(&self) -> Result<Transaction<'_, Postgres>, ApplicationError> {
-        self.pool
-            .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-            .await
-            .map_err(database_error)
+        super::begin_read(&self.pool).await.map_err(database_error)
     }
 
     async fn begin_write(
@@ -146,7 +143,7 @@ impl MappingStore {
     async fn commit_write(
         &self,
         mut transaction: Transaction<'_, Postgres>,
-    ) -> Result<MappingStateSnapshot, ApplicationError> {
+    ) -> Result<MappingState, ApplicationError> {
         let configuration = load_configuration(&mut transaction).await?;
         let fingerprint = configuration_fingerprint(&configuration)?;
         let policies = configuration

@@ -7,7 +7,7 @@ use crate::{
 
 #[test]
 fn a_stable_installation_ignores_prereleases() {
-    let releases = [AvailableProviderSnapshot {
+    let releases = [AvailableProvider {
         provider_id: "dev.trakkin.fixture".into(),
         versions: vec!["1.1.0-beta.1".into(), "1.0.1".into()],
     }];
@@ -34,7 +34,7 @@ UPDATE providers SET
     .execute(pool)
     .await
     .unwrap();
-    let management = ProbedProviderRegistry::new(fixtures::registry(&database));
+    let management = ProviderService::new(fixtures::registry(&database));
     let automatic = || {
         management.change_provider_update_policy(ChangeProviderUpdatePolicy {
             provider_id: format!("{source}/fixture"),

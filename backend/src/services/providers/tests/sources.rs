@@ -4,7 +4,7 @@ use super::fixtures::{self, Harness};
 use crate::{
     adapters::{provider_oci::ProviderReleasesFuture, sessions::ProcessSessionRegistry},
     models::{
-        auth::OWNER_ID,
+        auth::ADMIN_ID,
         providers::{ChangeProviderSourceTrust, ProviderSourceChecks},
     },
     services::providers::*,
@@ -18,10 +18,7 @@ struct Releases {
 }
 
 impl ProviderArtifactSource for Releases {
-    fn list_releases<'a>(
-        &'a self,
-        _source: &'a ProviderSourceSnapshot,
-    ) -> ProviderReleasesFuture<'a> {
+    fn list_releases<'a>(&'a self, _source: &'a ProviderSource) -> ProviderReleasesFuture<'a> {
         Box::pin(async move {
             self.calls.fetch_add(1, Ordering::SeqCst);
             if self.fail.load(Ordering::SeqCst) {
@@ -38,7 +35,7 @@ async fn each_trusted_source_is_checked_on_its_own_schedule() {
     let mut registry = fixtures::registry(&database);
     registry.artifact_source = Arc::new(Releases::default());
     providers::seed_source(&database.pool, Uuid::new_v4()).await;
-    let manager = ProbedProviderRegistry::new(registry.clone());
+    let manager = ProviderService::new(registry.clone());
     let now = OffsetDateTime::now_utc();
     let after = |minutes| now + time::Duration::minutes(minutes);
     let default = registry.sources().await.unwrap().pop().unwrap();
@@ -129,7 +126,7 @@ INSERT INTO provider_sources (
     .unwrap();
     let releases = Arc::new(Releases::default());
     registry.artifact_source = releases.clone();
-    let management = ProbedProviderRegistry::new(registry.clone());
+    let management = ProviderService::new(registry.clone());
     let due = OffsetDateTime::now_utc() + time::Duration::days(1);
     assert!(!management.refresh_due_source(due).await.unwrap());
     assert_eq!(releases.calls.load(Ordering::SeqCst), 0);
@@ -190,8 +187,8 @@ async fn a_revoked_source_stops_its_providers_but_keeps_them_installed() {
     harness.install("1.0.0", &digest).await;
     let (pool, provider) = (&harness.database.pool, harness.provider_id.as_str());
     let connection = Uuid::new_v4();
-    connections::seed(pool, OWNER_ID, connection, provider, "ready").await;
-    let [first, second] = [(), ()].map(|()| ProcessSessionRegistry::<()>::for_scope(pool.clone()));
+    connections::seed(pool, ADMIN_ID, connection, provider, "ready").await;
+    let [first, second] = [(), ()].map(|()| ProcessSessionRegistry::<()>::new(pool.clone()));
     let assert_usable = async |usable| {
         for sessions in [&first, &second] {
             let artifact = sessions.active_artifact(provider).await.unwrap();

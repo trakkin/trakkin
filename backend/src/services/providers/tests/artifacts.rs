@@ -15,7 +15,7 @@ async fn only_one_registry_changes_installations_at_a_time() {
     let pool = pool.unwrap();
     let [first, second] = ["one", "two"].map(|runtime| {
         let runtime = directory.path().join(runtime);
-        PostgresProviderRegistry::new(pool.clone(), directory.path(), runtime)
+        ProviderStore::new(pool.clone(), directory.path(), runtime)
     });
     let lock = first.acquire_lifecycle_lock().await.unwrap();
     let waiting = second.acquire_lifecycle_lock();

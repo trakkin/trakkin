@@ -1,14 +1,14 @@
 use sqlx::types::Json;
 use uuid::Uuid;
 
-use super::{CatalogStore, Error, advance, check_target};
+use super::{CatalogError, CatalogStore, advance, check_target};
 use crate::{
     adapters::provider::library::Events,
     models::catalog::{CatalogEvent, Event, EventKind, EventPage, SourceTarget},
 };
 
 #[derive(Default, sqlx::FromRow)]
-pub struct HistoryCheckpoint {
+pub struct HistoryCursor {
     revision: i64,
     pub replay_cursor: Option<String>,
     pub cursor: Option<String>,
@@ -19,7 +19,7 @@ impl CatalogStore {
         &self,
         target: &SourceTarget,
         events: &[Event],
-    ) -> Result<(), Error> {
+    ) -> Result<(), CatalogError> {
         let mut tx = self.0.begin().await?;
         Self::apply_events(&mut tx, target, events, &[]).await?;
         tx.commit().await?;
@@ -31,7 +31,7 @@ impl CatalogStore {
         target: &SourceTarget,
         events: &[Event],
         deleted: &[String],
-    ) -> Result<(), Error> {
+    ) -> Result<(), CatalogError> {
         let user_id = check_target(tx, target).await?;
         let mut changed = !deleted.is_empty()
             && sqlx::query(
@@ -48,12 +48,14 @@ WHERE source_id = $1 AND event_key = any($2) AND NOT deleted",
             let time = event
                 .time
                 .sort_timestamp()
-                .ok_or_else(|| Error::Invalid("invalid event time".into()))?;
+                .ok_or_else(|| CatalogError::Invalid("invalid event time".into()))?;
             let event_key = event
                 .id
                 .as_deref()
                 .filter(|key| !key.is_empty())
-                .ok_or_else(|| Error::Invalid("event needs a stable occurrence ID".into()))?;
+                .ok_or_else(|| {
+                    CatalogError::Invalid("event needs a stable occurrence ID".into())
+                })?;
             let inserted: Option<Uuid> = sqlx::query_scalar(
                 r#"
 INSERT INTO catalog_events (
@@ -138,10 +140,10 @@ VALUES (
         Ok(())
     }
 
-    pub async fn history_checkpoint(
+    pub async fn history_cursor(
         &self,
         target: &SourceTarget,
-    ) -> Result<HistoryCheckpoint, Error> {
+    ) -> Result<HistoryCursor, CatalogError> {
         Ok(sqlx::query_as(
             r#"
 SELECT revision, replay_cursor, cursor
@@ -157,16 +159,16 @@ WHERE source_id = $1 AND connection_revision = $2 AND artifact_id = $3
         .unwrap_or_default())
     }
 
-    pub async fn commit_history_page(
+    pub async fn save_history_page(
         &self,
         target: &SourceTarget,
-        checkpoint: HistoryCheckpoint,
+        checkpoint: HistoryCursor,
         page: Events,
-    ) -> Result<HistoryCheckpoint, Error> {
+    ) -> Result<HistoryCursor, CatalogError> {
         if page.cursor.is_some()
             && (page.cursor == checkpoint.cursor || page.replay_cursor.is_some())
         {
-            return Err(Error::Invalid("invalid history cursor".into()));
+            return Err(CatalogError::Invalid("invalid history cursor".into()));
         }
         let replay = if page.cursor.is_some() {
             checkpoint.replay_cursor
@@ -219,7 +221,7 @@ RETURNING revision, replay_cursor, cursor
         .bind(page.cursor)
         .fetch_optional(&mut *tx)
         .await?
-        .ok_or(Error::Changed)?;
+        .ok_or(CatalogError::Changed)?;
         tx.commit().await?;
         Ok(next)
     }
@@ -230,7 +232,7 @@ RETURNING revision, replay_cursor, cursor
         source: Uuid,
         item: &str,
         before: Option<Uuid>,
-    ) -> Result<EventPage, Error> {
+    ) -> Result<EventPage, CatalogError> {
         self.owns(user_id, source).await?;
         let mut rows: Vec<(Uuid, Json<Event>)> = sqlx::query_as(
             r#"
@@ -279,7 +281,7 @@ impl CatalogStore {
         source: Uuid,
         event: &Event,
         tolerance: i64,
-    ) -> Result<bool, Error> {
+    ) -> Result<bool, CatalogError> {
         let Some(time) = event.time.sort_timestamp() else {
             return Ok(false);
         };

@@ -1,7 +1,7 @@
 use sqlx::AssertSqlSafe;
 use trakkin::{
-    services::connections::SourceSelection,
-    storage::connections::{ConnectionMasterKey, PostgresConnectionRepository},
+    models::connections::LibrarySelection,
+    storage::connections::{ConnectionMasterKey, ConnectionStore},
 };
 
 use super::*;
@@ -14,9 +14,9 @@ async fn an_expired_or_cancelled_planner_cannot_finish_a_run() {
     let service = &harness.service;
     let store = &service.store;
     let policy = harness.save(policy(false)).await;
-    let queued = service.start(OWNER_ID, policy.id, true).await.unwrap();
+    let queued = service.start(ADMIN_ID, policy.id, true).await.unwrap();
     assert_eq!(queued.run.status, RunStatus::Queued);
-    assert!(service.start(OWNER_ID, policy.id, false).await.is_err());
+    assert!(service.start(ADMIN_ID, policy.id, false).await.is_err());
     let first = store.claim_plan().await.unwrap().unwrap();
     assert_eq!(first.id, queued.run.id);
     assert!(store.claim_plan().await.unwrap().is_none());
@@ -30,14 +30,14 @@ async fn an_expired_or_cancelled_planner_cannot_finish_a_run() {
     let current = harness.run(first.id).await;
     assert_eq!(current.run.status, RunStatus::Planning);
     assert_eq!(current.run.finding_count, 0);
-    store.cancel(OWNER_ID, first.id).await.unwrap();
+    store.cancel(ADMIN_ID, first.id).await.unwrap();
     fail(&successor).await.unwrap();
     let cancelled = harness.run(successor.id).await;
     assert_eq!(cancelled.run.status, RunStatus::Cancelled);
     assert_eq!(cancelled.run.finding_count, 0);
-    let policies = store.policies(OWNER_ID).await.unwrap();
+    let policies = store.policies(ADMIN_ID).await.unwrap();
     assert!(policies[0].active_run.is_none());
-    service.start(OWNER_ID, policy.id, false).await.unwrap();
+    service.start(ADMIN_ID, policy.id, false).await.unwrap();
 }
 
 #[tokio::test]
@@ -50,13 +50,13 @@ async fn a_due_policy_is_queued_once_by_two_schedulers() {
     let store = &harness.service.store;
     let (one, two) = tokio::join!(store.queue_due(), store.queue_due());
     assert_ne!(one.unwrap(), two.unwrap());
-    let page = store.runs(OWNER_ID, None, None, None).await.unwrap();
+    let page = store.runs(ADMIN_ID, None, None, None).await.unwrap();
     let [run] = page.runs.as_slice() else {
         panic!("expected one scheduled run")
     };
     assert_eq!(run.status, RunStatus::Queued);
     assert_eq!(run.trigger, RunTrigger::PolicySave);
-    let policy = store.policy(OWNER_ID, policy.id).await.unwrap();
+    let policy = store.policy(ADMIN_ID, policy.id).await.unwrap();
     assert!(policy.next_run_at.is_none());
 }
 
@@ -108,12 +108,12 @@ async fn an_offline_source_allows_a_preview_but_no_run_until_it_is_back() {
     *harness.gateway.unavailable.lock().unwrap() = true;
     let descriptions = harness.gateway.descriptions();
     let request = &saved.draft.request;
-    let preview = service.preview_request(OWNER_ID, request).await.unwrap();
+    let preview = service.preview_request(ADMIN_ID, request).await.unwrap();
     assert_eq!(preview.writes.len(), 4);
     assert_eq!(harness.gateway.descriptions(), descriptions);
     assert!(harness.gateway.lookups.lock().unwrap().is_empty());
     let current = Some((saved.id, saved.revision));
-    let changed = service.save_policy(OWNER_ID, current, policy(true)).await;
+    let changed = service.save_policy(ADMIN_ID, current, policy(true)).await;
     assert!(changed.is_err());
 
     let run = harness.plan(&saved, false).await;
@@ -122,7 +122,7 @@ async fn an_offline_source_allows_a_preview_but_no_run_until_it_is_back() {
     assert!(target("verified < requested").await);
     harness.execute(retry_now).await;
     let catalog = &service.catalog.store;
-    catalog.queue(OWNER_ID, SOURCE).await.unwrap();
+    catalog.queue(ADMIN_ID, SOURCE).await.unwrap();
     assert!(!service.store.queue_due().await.unwrap());
     assert!(catalog.claim().await.unwrap().is_some());
     assert!(!service.store.queue_due().await.unwrap());
@@ -150,7 +150,7 @@ async fn a_requested_run_looks_at_the_sources_first() {
     harness
         .execute("UPDATE catalog_scans SET finished_at = current_timestamp - INTERVAL '1 hour'")
         .await;
-    service.start(OWNER_ID, policy.id, true).await.unwrap();
+    service.start(ADMIN_ID, policy.id, true).await.unwrap();
     assert!(!service.plan_next().await.unwrap());
     let scanned = sqlx::query_scalar::<_, Uuid>(
         "SELECT source_id FROM catalog_scans WHERE status = 'queued'",
@@ -179,7 +179,7 @@ async fn an_unmatched_item_is_checked_daily_without_filling_the_history() {
         assert!(harness.service.plan_next().await.unwrap());
         assert!(!store.queue_due().await.unwrap());
     }
-    let page = store.runs(OWNER_ID, Some(policy.id), None, None).await;
+    let page = store.runs(ADMIN_ID, Some(policy.id), None, None).await;
     let runs = page.unwrap().runs;
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].status, RunStatus::Completed);
@@ -212,19 +212,17 @@ async fn excluding_a_library_pauses_its_policies_and_keeps_changes_that_may_have
     let dispatched = store.mark_dispatched(&lease, &[sent.id], &[]).await;
     dispatched.unwrap();
     let pool = harness.database.pool.clone();
-    let connections = PostgresConnectionRepository::new(pool, ConnectionMasterKey::new([7; 32]));
+    let connections = ConnectionStore::new(pool, ConnectionMasterKey::new([7; 32]));
     let connection = catalog::connection_id(DESTINATION);
     for confirmed in [false, true] {
-        let none = SourceSelection {
-            confirm_synchronization_impact: confirmed,
+        let none = LibrarySelection {
+            confirm_sync_impact: confirmed,
             ..Default::default()
         };
-        let saved = connections
-            .select_connection_sources(connection, none)
-            .await;
+        let saved = connections.select_libraries(connection, none).await;
         assert_eq!(saved.is_ok(), confirmed);
     }
-    let policy = store.policy(OWNER_ID, policy.id).await.unwrap();
+    let policy = store.policy(ADMIN_ID, policy.id).await.unwrap();
     assert!(!policy.draft.enabled);
     let result = harness.run(run.run.id).await;
     assert_eq!(result.writes.len(), 4);

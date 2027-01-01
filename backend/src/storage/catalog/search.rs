@@ -1,7 +1,7 @@
 use sqlx::{FromRow, PgConnection, Postgres, QueryBuilder};
 use uuid::Uuid;
 
-use super::{Browse, Error, filters::Filters};
+use super::{Browse, CatalogError, filters::Filters};
 use crate::{models::catalog::Item, storage::contains_pattern};
 
 const MAX_TITLE_BYTES: usize = 2048;
@@ -60,10 +60,12 @@ pub(super) async fn list(
     browse: &Browse,
     after: Option<(Vec<i64>, String)>,
     limit: u32,
-) -> Result<Vec<Row>, Error> {
+) -> Result<Vec<Row>, CatalogError> {
     let title = browse.search.as_deref().unwrap_or_default().trim();
     if title.len() > MAX_TITLE_BYTES || title.contains('\0') {
-        return Err(Error::Invalid("invalid or oversized title search".into()));
+        return Err(CatalogError::Invalid(
+            "invalid or oversized title search".into(),
+        ));
     }
     let filters = Filters::parse(browse.filter.as_deref().unwrap_or_default())?;
     let mut sql = QueryBuilder::new("SELECT media.document, ");
@@ -99,10 +101,10 @@ pub(super) async fn list(
         .map_err(search_error)
 }
 
-fn search_error(error: sqlx::Error) -> Error {
+fn search_error(error: sqlx::Error) -> CatalogError {
     if error.as_database_error().and_then(|e| e.code()).as_deref() == Some("57014") {
-        Error::Invalid("Search took too long. Narrow the search or filters.".into())
+        CatalogError::Invalid("Search took too long. Narrow the search or filters.".into())
     } else {
-        Error::Database(error)
+        CatalogError::Database(error)
     }
 }

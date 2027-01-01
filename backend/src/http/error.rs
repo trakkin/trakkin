@@ -182,10 +182,9 @@ impl HttpError {
     }
 }
 
-impl From<crate::storage::discovery::DiscoveryError> for HttpError {
-    fn from(error: crate::storage::discovery::DiscoveryError) -> Self {
-        use crate::error::IntoApplicationError;
-        Self::from(error.into_application_error())
+impl From<crate::storage::connections::ConnectionError> for HttpError {
+    fn from(error: crate::storage::connections::ConnectionError) -> Self {
+        Self(error.into())
     }
 }
 
@@ -263,36 +262,41 @@ fn status(code: ApplicationErrorCode) -> StatusCode {
         ApplicationErrorCode::AccessDenied | ApplicationErrorCode::InvalidOrigin => {
             StatusCode::FORBIDDEN
         }
-        ApplicationErrorCode::LoginRateLimited => StatusCode::TOO_MANY_REQUESTS,
+        ApplicationErrorCode::SignInRateLimited | ApplicationErrorCode::ProviderRateLimited => {
+            StatusCode::TOO_MANY_REQUESTS
+        }
         ApplicationErrorCode::InvalidRequest
         | ApplicationErrorCode::InvalidField
-        | ApplicationErrorCode::CatalogCursorInvalid
         | ApplicationErrorCode::ProviderInvalidInput => StatusCode::BAD_REQUEST,
         ApplicationErrorCode::ActivityNotFound
-        | ApplicationErrorCode::ConnectionNotFound
-        | ApplicationErrorCode::ProviderNotFound
         | ApplicationErrorCode::AuthenticationNotFound
+        | ApplicationErrorCode::CheckpointNotFound
+        | ApplicationErrorCode::ConnectionNotFound
+        | ApplicationErrorCode::DiscoveryNotFound
         | ApplicationErrorCode::ImageNotFound
-        | ApplicationErrorCode::SourceNotFound
-        | ApplicationErrorCode::StreamNotFound
-        | ApplicationErrorCode::DiscoveryNotFound => StatusCode::NOT_FOUND,
+        | ApplicationErrorCode::ItemNotFound
+        | ApplicationErrorCode::LibraryNotFound
+        | ApplicationErrorCode::MappingNotFound
+        | ApplicationErrorCode::MappingSourceNotFound
+        | ApplicationErrorCode::NotificationNotFound
+        | ApplicationErrorCode::PolicyNotFound
+        | ApplicationErrorCode::ProviderNotFound
+        | ApplicationErrorCode::ProviderSourceNotFound
+        | ApplicationErrorCode::RunNotFound
+        | ApplicationErrorCode::UserNotFound => StatusCode::NOT_FOUND,
         ApplicationErrorCode::ConnectionBusy
-        | ApplicationErrorCode::SourceSelectionConfirmationRequired
         | ApplicationErrorCode::ConnectionUnavailable
+        | ApplicationErrorCode::LibrarySelectionConfirmationRequired
         | ApplicationErrorCode::AuthenticationNotActive
         | ApplicationErrorCode::AuthenticationSessionUnavailable
-        | ApplicationErrorCode::CatalogPublicationExpired
+        | ApplicationErrorCode::ImageChanged
         | ApplicationErrorCode::ProviderAlreadyInstalled
-        | ApplicationErrorCode::CatalogCursorExpired => StatusCode::CONFLICT,
-        ApplicationErrorCode::SynchronizationChanged | ApplicationErrorCode::MappingsChanged => {
-            StatusCode::CONFLICT
-        }
-        ApplicationErrorCode::ProviderConflict => StatusCode::CONFLICT,
-        ApplicationErrorCode::InvalidMappingData
-        | ApplicationErrorCode::ProviderAuthenticationFailed
+        | ApplicationErrorCode::ProviderConflict
+        | ApplicationErrorCode::MappingsChanged
+        | ApplicationErrorCode::SyncChanged => StatusCode::CONFLICT,
+        ApplicationErrorCode::ProviderAuthenticationFailed
         | ApplicationErrorCode::ProviderAuthorizationFailed
         | ApplicationErrorCode::ProviderUnsupported => StatusCode::UNPROCESSABLE_ENTITY,
-        ApplicationErrorCode::ProviderRateLimited => StatusCode::TOO_MANY_REQUESTS,
         ApplicationErrorCode::ProviderUnavailable => StatusCode::SERVICE_UNAVAILABLE,
         ApplicationErrorCode::InvalidProviderData | ApplicationErrorCode::ProviderInternal => {
             StatusCode::BAD_GATEWAY

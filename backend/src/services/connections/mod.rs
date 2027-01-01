@@ -1,340 +1,272 @@
 mod coordinator;
-pub mod discovery;
-mod service;
+mod discovery;
 
 pub use coordinator::ConnectionCoordinator;
-pub use service::ConnectionService;
-
-use std::{collections::HashSet, future::Future, pin::Pin};
+pub use discovery::DiscoveryWorker;
 
 use time::OffsetDateTime;
-use trakkin_provider_sdk::control::Secrets;
 use uuid::Uuid;
 
 use crate::{
-    adapters::contract::{
-        AdapterAuthenticationMethod, AdapterAuthenticationStep, AdapterConfiguration,
-        AdapterConnectionDescription, AdapterConnectionValidation, AdapterSecret,
-        AdapterSecretPatch, AdapterSetting, AdapterSourceAvailability, AdapterTerm,
-        DiscoveredAdapterSources, OpenedAdapterConnection,
+    adapters::sessions::ProcessSessionRegistry,
+    error::{ApplicationError, ApplicationErrorCode},
+    models::{
+        connections::{
+            Connection, ConnectionChecks, ConnectionDeletionImpact, ConnectionDirectoryEntry,
+            ConnectionLibrary, CreateConnection, LibrarySelection, ReconfigureConnection,
+        },
+        cron,
+        providers::ProviderRegistryApi,
     },
-    error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
+    services::providers::ProviderService,
+    storage::connections::ConnectionStore,
 };
 
-pub type ConnectionFuture<'a, T, E> = Pin<Box<dyn Future<Output = Result<T, E>> + Send + 'a>>;
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CreateConnection {
-    pub user_id: Uuid,
-    pub connection_id: Uuid,
-    pub provider_id: String,
-    pub display_name: String,
-    pub settings: Vec<AdapterSetting>,
-    pub secrets: Vec<AdapterSecret>,
-    pub created_at: OffsetDateTime,
+#[derive(Clone)]
+pub struct ConnectionService {
+    store: ConnectionStore,
+    sessions: ProcessSessionRegistry,
+    providers: ProviderService,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct StoredConnection {
-    pub secret_revision: i64,
-    pub connection_id: Uuid,
-    pub provider_id: String,
-    pub status: ConnectionStatus,
-    pub settings: Vec<AdapterSetting>,
-    pub secrets: Vec<AdapterSecret>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ConnectionStatus {
-    Pending,
-    Ready,
-    Unavailable,
-    Disabled,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ConnectionSummary {
-    pub user_id: Uuid,
-    pub connection_id: Uuid,
-    pub provider_id: String,
-    pub display_name: String,
-    pub status: ConnectionStatus,
-    pub checks: ConnectionChecks,
-    pub created_at: OffsetDateTime,
-    pub updated_at: OffsetDateTime,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RenameConnection {
-    pub connection_id: Uuid,
-    pub display_name: String,
-    pub renamed_at: OffsetDateTime,
-}
-
-/// How Trakkin notices changes on its own. With neither, it waits for a request or a webhook.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ConnectionChecks {
-    pub follow: bool,
-    pub timer: Option<String>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ChangeConnectionChecks {
-    pub connection_id: Uuid,
-    pub checks: ConnectionChecks,
-    pub changed_at: OffsetDateTime,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ReconfigureConnection {
-    pub connection_id: Uuid,
-    pub settings: Vec<AdapterSetting>,
-    pub secret_patches: Vec<AdapterSecretPatch>,
-    pub reconfigured_at: OffsetDateTime,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum ConnectionConfigurationError {
-    #[error("connection {0} key is empty")]
-    EmptyKey(&'static str),
-    #[error("connection {0} key is duplicated")]
-    DuplicateKey(&'static str),
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct ConnectionSourceSummary {
-    pub source_id: Uuid,
-    pub included: bool,
-    pub account_id: Uuid,
-    pub account_display_name: String,
-    pub display_name: String,
-    pub icon: bool,
-    pub kind: AdapterTerm,
-    pub availability: AdapterSourceAvailability,
-}
-
-#[derive(Default)]
-pub struct SourceSelection {
-    pub source_ids: Vec<Uuid>,
-    pub confirm_synchronization_impact: bool,
-    pub scan: bool,
-}
-
-pub struct ConnectionDirectoryEntry {
-    pub connection: ConnectionSummary,
-    pub icon: bool,
-    pub provider_name: Option<String>,
-    pub provider_icon: bool,
-    pub discovery_error: Option<String>,
-    pub retry_at: Option<i64>,
-    pub sources: Vec<ConnectionSourceSummary>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ConnectionDeletionImpact {
-    pub connection_id: Uuid,
-    pub source_count: i64,
-    pub discovery_count: i64,
-    pub active_discovery_count: i64,
-    pub authentication_session_count: i64,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct BeginConnectionDeletion {
-    pub connection_id: Uuid,
-    pub forget: bool,
-    pub disabled_at: OffsetDateTime,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct FinishConnectionDeletion {
-    pub connection_id: Uuid,
-    pub forget: bool,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct PublishConnectionSnapshot {
-    pub connection_id: Uuid,
-    pub expected_artifact: Option<Uuid>,
-    pub discovery_id: Option<Uuid>,
-    pub opened: OpenedAdapterConnection,
-    pub discovered: DiscoveredAdapterSources,
-    pub published_at: OffsetDateTime,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct MarkConnectionUnavailable {
-    pub connection_id: Uuid,
-    pub updated_at: OffsetDateTime,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct SaveAuthenticationStep {
-    pub expected_artifact: Option<Uuid>,
-    pub authentication_id: Uuid,
-    pub connection_id: Uuid,
-    pub method: String,
-    pub step: AdapterAuthenticationStep,
-    pub expires_at: OffsetDateTime,
-    pub updated_at: OffsetDateTime,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct StoredAuthenticationSession {
-    pub authentication_id: Uuid,
-    pub connection_id: Uuid,
-    pub provider_authentication_id: String,
-    pub method: String,
-    pub active: bool,
-    pub expires_at: OffsetDateTime,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct MarkAuthenticationCancelled {
-    pub authentication_id: Uuid,
-    pub connection_id: Uuid,
-    pub expected_artifact: Uuid,
-    pub cancelled_at: OffsetDateTime,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct OpenConnection {
-    pub discovery_id: Uuid,
-    pub opened_at: OffsetDateTime,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct InspectConnection {
-    pub connection_id: Uuid,
-    pub process_instance_id: String,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct ConnectionInspection {
-    pub description: AdapterConnectionDescription,
-    pub validation: AdapterConnectionValidation,
-    pub authentication_methods: Vec<AdapterAuthenticationMethod>,
-    pub settings: Vec<AdapterSetting>,
-    pub configured_secret_keys: Vec<String>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct StartConnectionAuthentication {
-    pub authentication_id: Uuid,
-    pub connection_id: Uuid,
-    pub process_instance_id: String,
-    pub method: String,
-    pub values: Vec<AdapterSetting>,
-    pub expires_at: OffsetDateTime,
-    pub started_at: OffsetDateTime,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct StartedConnectionAuthentication {
-    pub authentication_id: Uuid,
-    pub step: AdapterAuthenticationStep,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ContinueConnectionAuthentication {
-    pub authentication_id: Uuid,
-    pub connection_id: Uuid,
-    pub values: Vec<AdapterSetting>,
-    pub expires_at: OffsetDateTime,
-    pub continued_at: OffsetDateTime,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CancelConnectionAuthentication {
-    pub authentication_id: Uuid,
-    pub connection_id: Uuid,
-    pub cancelled_at: OffsetDateTime,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct OpenedConnection {
-    pub connection_id: Uuid,
-    pub account_count: usize,
-    pub source_count: usize,
-    pub replaced_session: bool,
-}
-
-pub trait ConnectionInteraction: Send + Sync {
-    fn inspect_connection(
-        &self,
-        user_id: Uuid,
-        command: InspectConnection,
-    ) -> ConnectionFuture<'_, ConnectionInspection, ApplicationError>;
-
-    fn start_connection_authentication(
-        &self,
-        user_id: Uuid,
-        command: StartConnectionAuthentication,
-    ) -> ConnectionFuture<'_, StartedConnectionAuthentication, ApplicationError>;
-
-    fn continue_connection_authentication(
-        &self,
-        user_id: Uuid,
-        command: ContinueConnectionAuthentication,
-    ) -> ConnectionFuture<'_, AdapterAuthenticationStep, ApplicationError>;
-
-    fn cancel_connection_authentication(
-        &self,
-        user_id: Uuid,
-        command: CancelConnectionAuthentication,
-    ) -> ConnectionFuture<'_, (), ApplicationError>;
-}
-
-impl StoredConnection {
-    pub(crate) fn configuration(&self) -> AdapterConfiguration {
-        AdapterConfiguration {
-            settings: self.settings.clone(),
-            credentials: self.credentials(),
+impl ConnectionService {
+    pub fn new(
+        store: ConnectionStore,
+        sessions: ProcessSessionRegistry,
+        providers: ProviderService,
+    ) -> Self {
+        Self {
+            store,
+            sessions,
+            providers,
         }
     }
 
-    fn credentials(&self) -> Secrets {
-        Secrets {
-            revision: self.secret_revision,
-            values: self.secrets.clone(),
+    pub async fn directory(
+        &self,
+        user_id: Uuid,
+    ) -> Result<Vec<ConnectionDirectoryEntry>, ApplicationError> {
+        Ok(self.store.directory(user_id).await?)
+    }
+
+    pub async fn create(&self, command: CreateConnection) -> Result<Connection, ApplicationError> {
+        command.validate()?;
+        self.providers
+            .ensure_provider_installed(&command.provider_id)
+            .await?;
+        let setting_count = command.settings.len();
+        let secret_count = command.secrets.len();
+        let connection = self.store.create(command).await?;
+        tracing::info!(
+            event.name = "connection.created",
+            connection.id = %connection.id,
+            provider.id = connection.provider_id,
+            setting.count = setting_count,
+            secret.count = secret_count,
+            "connection created"
+        );
+        Ok(connection)
+    }
+
+    pub async fn rename(
+        &self,
+        user_id: Uuid,
+        connection_id: Uuid,
+        display_name: &str,
+    ) -> Result<Connection, ApplicationError> {
+        if display_name.is_empty() {
+            return Err(ApplicationError::invalid(
+                "Enter a name for the connection.",
+            ));
+        }
+        self.store.require_ownership(user_id, connection_id).await?;
+        let connection = self.store.rename(connection_id, display_name).await?;
+        tracing::info!(
+            event.name = "connection.renamed",
+            connection.id = %connection_id,
+            "connection renamed"
+        );
+        Ok(connection)
+    }
+
+    pub async fn update_checks(
+        &self,
+        user_id: Uuid,
+        connection_id: Uuid,
+        checks: ConnectionChecks,
+    ) -> Result<Connection, ApplicationError> {
+        self.store.require_ownership(user_id, connection_id).await?;
+        let next_scan_at = checks
+            .timer
+            .as_deref()
+            .map(|timer| cron::next(timer, OffsetDateTime::now_utc()))
+            .transpose()
+            .map_err(|error| {
+                ApplicationError::field(
+                    ApplicationErrorCode::InvalidField,
+                    "Check the timer.",
+                    "timer",
+                    "invalid_cron",
+                    error.to_string(),
+                )
+            })?;
+        Ok(self
+            .store
+            .update_checks(connection_id, checks, next_scan_at)
+            .await?)
+    }
+
+    pub async fn reconfigure(
+        &self,
+        user_id: Uuid,
+        command: ReconfigureConnection,
+    ) -> Result<Connection, ApplicationError> {
+        command.validate()?;
+        let connection_id = command.connection_id;
+        let setting_count = command.settings.len();
+        let secret_patch_count = command.secret_patches.len();
+        let transition = self.sessions.transition(connection_id).await?;
+        self.store.require_ownership(user_id, connection_id).await?;
+        transition.retire_all().await?;
+        let connection = self.store.reconfigure(command).await?;
+        tracing::info!(
+            event.name = "connection.reconfigured",
+            connection.id = %connection_id,
+            setting.count = setting_count,
+            secret_patch.count = secret_patch_count,
+            "connection reconfigured"
+        );
+        Ok(connection)
+    }
+
+    pub async fn libraries(
+        &self,
+        user_id: Uuid,
+        connection_id: Uuid,
+    ) -> Result<Vec<ConnectionLibrary>, ApplicationError> {
+        self.store.require_ownership(user_id, connection_id).await?;
+        Ok(self.store.libraries(connection_id).await?)
+    }
+
+    pub async fn select_libraries(
+        &self,
+        user_id: Uuid,
+        connection_id: Uuid,
+        selection: LibrarySelection,
+    ) -> Result<Vec<ConnectionLibrary>, ApplicationError> {
+        let _transition = self.sessions.transition(connection_id).await?;
+        self.store.require_ownership(user_id, connection_id).await?;
+        self.store
+            .select_libraries(connection_id, selection)
+            .await?;
+        let libraries = self.store.libraries(connection_id).await?;
+        tracing::info!(
+            event.name = "connection.libraries_selected",
+            connection.id = %connection_id,
+            library.count = libraries.len(),
+            library.included_count = libraries.iter().filter(|library| library.included).count(),
+            "connection libraries selected"
+        );
+        for library in &libraries {
+            tracing::info!(
+                event.name = "connection.library",
+                connection.id = %connection_id,
+                library.id = %library.id,
+                library.included = library.included,
+                library.availability = ?library.availability,
+                "connection library status"
+            );
+        }
+        Ok(libraries)
+    }
+
+    pub async fn deletion_impact(
+        &self,
+        user_id: Uuid,
+        connection_id: Uuid,
+    ) -> Result<ConnectionDeletionImpact, ApplicationError> {
+        self.store.require_ownership(user_id, connection_id).await?;
+        Ok(self.store.deletion_impact(connection_id).await?)
+    }
+
+    /// Disconnects, and with `forget` also deletes the libraries and everything read from them.
+    pub async fn delete(
+        &self,
+        user_id: Uuid,
+        connection_id: Uuid,
+        forget: bool,
+    ) -> Result<ConnectionDeletionImpact, ApplicationError> {
+        let transition = self.sessions.transition(connection_id).await?;
+        self.store.require_ownership(user_id, connection_id).await?;
+        let impact = self.store.begin_deletion(connection_id, forget).await?;
+        transition.retire_all().await?;
+        self.store.finish_deletion(connection_id, forget).await?;
+        tracing::info!(
+            event.name = "connection.disconnected",
+            connection.id = %connection_id,
+            connection.forgotten = forget,
+            library.count = impact.library_count,
+            "connection disconnected"
+        );
+        Ok(impact)
+    }
+
+    /// Stops the providers of connections that were deleted with their user.
+    pub(crate) async fn retire_deleted(&self, connection_ids: Vec<Uuid>) {
+        for connection_id in connection_ids {
+            if let Ok(transition) = self.sessions.transition(connection_id).await
+                && let Err(error) = transition.retire_all().await
+            {
+                tracing::warn!(
+                    connection.id = %connection_id,
+                    %error,
+                    "provider retirement failed after a user was deleted"
+                );
+            }
         }
     }
 }
 
-impl IntoApplicationError for ConnectionConfigurationError {
-    fn into_application_error(self) -> ApplicationError {
-        ApplicationError::new(
-            ApplicationErrorCode::InvalidRequest,
-            "connection configuration is invalid",
-        )
-    }
-}
+#[cfg(all(test, feature = "embedded-database"))]
+mod tests {
+    use std::time::Duration;
 
-pub fn validate_named_values<'a>(
-    values: impl IntoIterator<Item = &'a str>,
-    resource: &'static str,
-) -> Result<(), ConnectionConfigurationError> {
-    let mut seen = HashSet::new();
-    for value in values {
-        if value.is_empty() {
-            return Err(ConnectionConfigurationError::EmptyKey(resource));
-        }
-        if !seen.insert(value) {
-            return Err(ConnectionConfigurationError::DuplicateKey(resource));
-        }
-    }
-    Ok(())
-}
+    use super::*;
+    use crate::{
+        models::{auth::ADMIN_ID, connections::ConnectionStatus},
+        services::providers::ProviderStore,
+        storage::connections::ConnectionMasterKey,
+        testing::{TestDatabase, connections},
+    };
 
-impl ReconfigureConnection {
-    pub fn validate(&self) -> Result<(), ConnectionConfigurationError> {
-        validate_named_values(
-            self.settings.iter().map(|setting| setting.key.as_str()),
-            "setting",
-        )?;
-        validate_named_values(
-            self.secret_patches.iter().map(|patch| patch.key()),
-            "secret patch",
-        )
+    #[tokio::test]
+    async fn reconfiguration_waits_for_admitted_connection_reads() {
+        let database = TestDatabase::create().await;
+        let pool = &database.pool;
+        let connection = Uuid::new_v4();
+        connections::seed(pool, ADMIN_ID, connection, "fixture", "ready").await;
+        let sessions = ProcessSessionRegistry::new(pool.clone());
+        let directory = database.path();
+        let providers = ProviderStore::new(pool.clone(), directory, directory);
+        let service = ConnectionService::new(
+            ConnectionStore::new(pool.clone(), ConnectionMasterKey::new([7; 32])),
+            sessions.clone(),
+            ProviderService::new(providers),
+        );
+        let work = sessions.read(connection).await.unwrap();
+        let command = ReconfigureConnection {
+            connection_id: connection,
+            settings: Vec::new(),
+            secret_patches: Vec::new(),
+        };
+        let reconfigure = service.reconfigure(ADMIN_ID, command);
+        tokio::pin!(reconfigure);
+        let waited = tokio::time::timeout(Duration::from_millis(50), &mut reconfigure).await;
+        assert!(waited.is_err());
+        let current = service.store.connection(connection).await;
+        assert_eq!(current.unwrap().unwrap().status, ConnectionStatus::Ready);
+        assert!(sessions.read(Uuid::new_v4()).await.is_ok());
+        drop(work);
+        assert_eq!(reconfigure.await.unwrap().status, ConnectionStatus::Pending);
     }
 }

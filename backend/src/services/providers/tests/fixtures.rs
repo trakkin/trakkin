@@ -45,16 +45,16 @@ pub(super) struct Releases {
 /// A provider registry with one trusted source, which signs the releases of one provider.
 pub(super) struct Harness {
     pub(super) database: TestDatabase,
-    pub(super) registry: PostgresProviderRegistry,
-    pub(super) management: ProbedProviderRegistry,
+    pub(super) registry: ProviderStore,
+    pub(super) management: ProviderService,
     pub(super) releases: Arc<Releases>,
     pub(super) source_id: Uuid,
     pub(super) provider_id: String,
 }
 
-pub(crate) fn registry(database: &TestDatabase) -> PostgresProviderRegistry {
+pub(crate) fn registry(database: &TestDatabase) -> ProviderStore {
     let root = database.path();
-    PostgresProviderRegistry::new(
+    ProviderStore::new(
         database.pool.clone(),
         root.join("providers"),
         root.join("runtime"),
@@ -142,14 +142,11 @@ impl ProviderArtifactSource for Releases {
         })
     }
 
-    fn list_releases<'a>(
-        &'a self,
-        source: &'a ProviderSourceSnapshot,
-    ) -> ProviderReleasesFuture<'a> {
+    fn list_releases<'a>(&'a self, source: &'a ProviderSource) -> ProviderReleasesFuture<'a> {
         Box::pin(async move {
             self.online()?;
             let tags = self.tags.lock().unwrap();
-            Ok(vec![AvailableProviderSnapshot {
+            Ok(vec![AvailableProvider {
                 provider_id: format!("{}/{KEY}", source.id),
                 versions: tags.keys().rev().map(Version::to_string).collect(),
             }])
@@ -158,7 +155,7 @@ impl ProviderArtifactSource for Releases {
 
     fn inspect<'a>(
         &'a self,
-        _: &'a ProviderSourceSnapshot,
+        _: &'a ProviderSource,
         _: &'a str,
         version: &'a Version,
         _: &'a str,
@@ -183,7 +180,7 @@ impl ProviderArtifactSource for Releases {
 
     fn pull_pinned<'a>(
         &'a self,
-        _: &'a ProviderSourceSnapshot,
+        _: &'a ProviderSource,
         _: &'a str,
         _: &'a Version,
         digest: &'a str,
@@ -228,7 +225,7 @@ VALUES ($1, $2, $3, current_timestamp)
         .unwrap();
         Self {
             database,
-            management: ProbedProviderRegistry::new(registry.clone()),
+            management: ProviderService::new(registry.clone()),
             registry,
             releases,
             source_id,
@@ -248,7 +245,7 @@ VALUES ($1, $2, $3, current_timestamp)
         )
     }
 
-    pub(super) async fn install(&self, version: &str, digest: &str) -> ProviderSnapshot {
+    pub(super) async fn install(&self, version: &str, digest: &str) -> Provider {
         self.management
             .install(InstallProvider {
                 source_id: self.source_id,
@@ -267,7 +264,7 @@ VALUES ($1, $2, $3, current_timestamp)
         &self,
         version: &str,
         digest: &str,
-    ) -> Result<ProviderSnapshot, ApplicationError> {
+    ) -> Result<Provider, ApplicationError> {
         self.management
             .change_release(
                 ChangeProviderRelease {
@@ -290,7 +287,7 @@ VALUES ($1, $2, $3, current_timestamp)
             .unwrap();
     }
 
-    pub(super) async fn refresh(&self) -> ProviderSnapshot {
+    pub(super) async fn refresh(&self) -> Provider {
         self.management
             .refresh(
                 RefreshProviderSource {

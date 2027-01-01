@@ -5,7 +5,7 @@ use sqlx::FromRow;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{CatalogStore, Error};
+use super::{CatalogError, CatalogStore};
 use crate::models::catalog::Item;
 
 #[derive(Debug, FromRow, Serialize, ToSchema)]
@@ -57,7 +57,7 @@ impl CatalogStore {
         source: Uuid,
         before: Option<Uuid>,
         limit: i64,
-    ) -> Result<Vec<Checkpoint>, Error> {
+    ) -> Result<Vec<Checkpoint>, CatalogError> {
         Ok(sqlx::query_as(
             r#"
 SELECT
@@ -92,7 +92,7 @@ ORDER BY h.captured_at DESC, h.id DESC LIMIT $4
         user: Uuid,
         source: Uuid,
         checkpoint: Uuid,
-    ) -> Result<i64, Error> {
+    ) -> Result<i64, CatalogError> {
         sqlx::query_scalar(
             r#"
 SELECT h.revision FROM catalog_checkpoints h
@@ -110,7 +110,7 @@ WHERE
         .bind(checkpoint)
         .fetch_optional(&self.0)
         .await?
-        .ok_or_else(|| Error::Invalid("The checkpoint is incomplete or unavailable".into()))
+        .ok_or_else(|| CatalogError::Invalid("The checkpoint is incomplete or unavailable".into()))
     }
 
     pub async fn versions(
@@ -120,7 +120,7 @@ WHERE
         key: &str,
         before: Option<i64>,
         limit: i64,
-    ) -> Result<Vec<Version>, Error> {
+    ) -> Result<Vec<Version>, CatalogError> {
         Ok(sqlx::query_as(
             r#"
 SELECT * FROM catalog_versions
@@ -146,7 +146,7 @@ ORDER BY valid_from DESC LIMIT $5
         search: &str,
         after: &str,
         limit: i64,
-    ) -> Result<Vec<Version>, Error> {
+    ) -> Result<Vec<Version>, CatalogError> {
         Ok(sqlx::query_as(
             r#"
 SELECT * FROM (
@@ -180,7 +180,7 @@ ORDER BY item_key LIMIT $5
         user: Uuid,
         source: Uuid,
         revision: i64,
-    ) -> Result<CheckpointCounts, Error> {
+    ) -> Result<CheckpointCounts, CatalogError> {
         Ok(sqlx::query_as(
             r#"
 SELECT
@@ -219,7 +219,7 @@ WHERE
         source: Uuid,
         key: &str,
         revision: i64,
-    ) -> Result<CheckpointChange, Error> {
+    ) -> Result<CheckpointChange, CatalogError> {
         sqlx::query_as(
             r#"
 SELECT live.*, saved.document AS saved
@@ -236,7 +236,7 @@ WHERE
         .bind(revision)
         .fetch_optional(&self.0)
         .await?
-        .ok_or_else(|| Error::Invalid("This version is unavailable or expired.".into()))
+        .ok_or_else(|| CatalogError::Invalid("This version is unavailable or expired.".into()))
     }
 
     pub(crate) async fn checkpoint_changes(
@@ -246,7 +246,7 @@ WHERE
         revision: i64,
         after: &str,
         limit: i64,
-    ) -> Result<Vec<CheckpointChange>, Error> {
+    ) -> Result<Vec<CheckpointChange>, CatalogError> {
         Ok(sqlx::query_as(
             r#"
 SELECT live.*, saved.document AS saved
@@ -275,7 +275,7 @@ ORDER BY saved.item_key LIMIT $5
         user: Uuid,
         source: Uuid,
         starts: &BTreeMap<&str, i64>,
-    ) -> Result<BTreeMap<String, Vec<Version>>, Error> {
+    ) -> Result<BTreeMap<String, Vec<Version>>, CatalogError> {
         let rows: Vec<Version> = sqlx::query_as(
             r#"
 SELECT v.* FROM catalog_versions v
@@ -307,7 +307,7 @@ ORDER BY v.item_key, v.valid_from
         user: Uuid,
         source: Uuid,
         starts: &BTreeMap<&str, i64>,
-    ) -> Result<BTreeMap<String, Vec<Version>>, Error> {
+    ) -> Result<BTreeMap<String, Vec<Version>>, CatalogError> {
         let mut current = BTreeMap::new();
         for (key, start) in starts {
             let revision: Option<i64> = sqlx::query_scalar(
@@ -331,7 +331,7 @@ WHERE user_id = $1 AND source_id = $2 AND item_key = $3 AND valid_from <= $4",
         source: Uuid,
         run: Uuid,
         titles: &[&str],
-    ) -> Result<BTreeSet<String>, Error> {
+    ) -> Result<BTreeSet<String>, CatalogError> {
         Ok(sqlx::query_scalar::<_, String>(
             r#"
 SELECT DISTINCT i.parent_key
@@ -356,7 +356,7 @@ WHERE
         .collect())
     }
 
-    pub async fn prune_history(&self, days: i32) -> Result<(), Error> {
+    pub async fn prune_history(&self, days: i32) -> Result<(), CatalogError> {
         let mut tx = self.0.begin().await?;
         sqlx::query(
             r#"

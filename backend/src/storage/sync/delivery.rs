@@ -7,7 +7,7 @@ use sqlx::{FromRow, types::Json};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{Error, RunStatus, SyncStore, WriteStatus};
+use super::{RunStatus, SyncError, SyncStore, WriteStatus};
 use crate::models::{
     catalog::Item,
     sync::{ContentEvidence, Operation, ProposedWrite, Rules, WriteOrigin},
@@ -60,7 +60,7 @@ struct Candidate {
 }
 
 impl SyncStore {
-    pub async fn claim_delivery(&self) -> Result<Option<Delivery>, Error> {
+    pub async fn claim_delivery(&self) -> Result<Option<Delivery>, SyncError> {
         let mut tx = self.0.begin().await?;
         let candidate: Option<Candidate> = sqlx::query_as(
             r#"
@@ -155,7 +155,7 @@ ON CONFLICT DO NOTHING
         &self,
         delivery: &Delivery,
         limit: usize,
-    ) -> Result<Vec<ClaimedWrite>, Error> {
+    ) -> Result<Vec<ClaimedWrite>, SyncError> {
         Ok(sqlx::query_as(
             r#"
 WITH per_item AS (
@@ -210,7 +210,7 @@ RETURNING
         delivery: &Delivery,
         ids: &[Uuid],
         events: &[HistoryReservation<'_>],
-    ) -> Result<Dispatch, Error> {
+    ) -> Result<Dispatch, SyncError> {
         if ids.is_empty() {
             return Ok(Dispatch::default());
         }
@@ -383,7 +383,7 @@ WHERE s.id = $1",
         Ok(dispatch)
     }
 
-    pub async fn release_delivery(&self, delivery: &Delivery) -> Result<(), Error> {
+    pub async fn release_delivery(&self, delivery: &Delivery) -> Result<(), SyncError> {
         sqlx::query("DELETE FROM sync_deliveries WHERE source_id = $1 AND lease = $2")
             .bind(delivery.source_id)
             .bind(delivery.lease)
@@ -392,7 +392,7 @@ WHERE s.id = $1",
         Ok(())
     }
 
-    pub async fn save_receipt(&self, write: &ClaimedWrite, native: &str) -> Result<(), Error> {
+    pub async fn save_receipt(&self, write: &ClaimedWrite, native: &str) -> Result<(), SyncError> {
         let saved = sqlx::query(
             r#"
 UPDATE sync_event_dispatches AS receipt SET native_event_id = $2
@@ -412,12 +412,12 @@ WHERE
         .execute(&self.0)
         .await?;
         if saved.rows_affected() != 1 {
-            return Err(Error::Changed);
+            return Err(SyncError::Changed);
         }
         Ok(())
     }
 
-    pub async fn receipt(&self, write: &ClaimedWrite) -> Result<Option<String>, Error> {
+    pub async fn receipt(&self, write: &ClaimedWrite) -> Result<Option<String>, SyncError> {
         Ok(sqlx::query_scalar(
             "SELECT native_event_id FROM sync_event_dispatches
 WHERE write_id = $1 AND native_event_id IS NOT NULL",
@@ -427,7 +427,7 @@ WHERE write_id = $1 AND native_event_id IS NOT NULL",
         .await?)
     }
 
-    pub async fn same_destination(&self, write: &ClaimedWrite) -> Result<bool, Error> {
+    pub async fn same_destination(&self, write: &ClaimedWrite) -> Result<bool, SyncError> {
         let mut tx = self.0.begin().await?;
         let evidence: Option<Json<ContentEvidence>> =
             sqlx::query_scalar("SELECT content_evidence FROM sync_runs WHERE id = $1")
@@ -464,7 +464,7 @@ WHERE source_id = $1 AND item_key = $2 AND removed_at IS NULL
         }))
     }
 
-    pub async fn has_unconfirmed_write(&self, write: &ClaimedWrite) -> Result<bool, Error> {
+    pub async fn has_unconfirmed_write(&self, write: &ClaimedWrite) -> Result<bool, SyncError> {
         let previous: Vec<Json<ProposedWrite>> = sqlx::query_scalar(
             r#"
 SELECT previous.document
@@ -502,7 +502,7 @@ WHERE
         message: &str,
         delay: Duration,
         rate_limited: bool,
-    ) -> Result<(), Error> {
+    ) -> Result<(), SyncError> {
         let delay = time::Duration::try_from(delay).unwrap_or(time::Duration::minutes(10));
         let next = OffsetDateTime::now_utc() + delay.min(time::Duration::days(365));
         let mut tx = self.0.begin().await?;

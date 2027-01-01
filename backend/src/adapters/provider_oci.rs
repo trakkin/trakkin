@@ -27,8 +27,7 @@ use crate::{
     },
     error::{ApplicationError, ApplicationErrorCode},
     models::providers::{
-        AvailableProviderSnapshot, ProviderIdentity, ProviderReleaseCompatibility,
-        ProviderSourceSnapshot,
+        AvailableProvider, ProviderIdentity, ProviderReleaseCompatibility, ProviderSource,
     },
 };
 
@@ -42,9 +41,8 @@ pub(crate) type ProviderArtifactFuture<'a> =
     Pin<Box<dyn Future<Output = Result<PulledProviderArtifact, ApplicationError>> + Send + 'a>>;
 pub(crate) type ProviderInspectionFuture<'a> =
     Pin<Box<dyn Future<Output = Result<InspectedProviderArtifact, ApplicationError>> + Send + 'a>>;
-pub(crate) type ProviderReleasesFuture<'a> = Pin<
-    Box<dyn Future<Output = Result<Vec<AvailableProviderSnapshot>, ApplicationError>> + Send + 'a>,
->;
+pub(crate) type ProviderReleasesFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<Vec<AvailableProvider>, ApplicationError>> + Send + 'a>>;
 
 pub(crate) type Attestations<'a> =
     Pin<Box<dyn Future<Output = Result<Vec<Vec<u8>>, ApplicationError>> + Send + 'a>>;
@@ -54,14 +52,11 @@ pub(crate) trait ProviderArtifactSource: Send + Sync {
         Box::pin(async { Ok(Vec::new()) })
     }
 
-    fn list_releases<'a>(
-        &'a self,
-        source: &'a ProviderSourceSnapshot,
-    ) -> ProviderReleasesFuture<'a>;
+    fn list_releases<'a>(&'a self, source: &'a ProviderSource) -> ProviderReleasesFuture<'a>;
 
     fn inspect<'a>(
         &'a self,
-        _source: &'a ProviderSourceSnapshot,
+        _source: &'a ProviderSource,
         _provider_id: &'a str,
         _version: &'a Version,
         _platform: &'a str,
@@ -75,7 +70,7 @@ pub(crate) trait ProviderArtifactSource: Send + Sync {
 
     fn pull_pinned<'a>(
         &'a self,
-        _source: &'a ProviderSourceSnapshot,
+        _source: &'a ProviderSource,
         _provider_id: &'a str,
         _version: &'a Version,
         _index_digest: &'a str,
@@ -125,7 +120,7 @@ struct ResolvedProviderArtifact {
 
 #[derive(Clone, Copy)]
 struct ProviderArtifactRequest<'a> {
-    source: &'a ProviderSourceSnapshot,
+    source: &'a ProviderSource,
     provider_id: &'a str,
     version: &'a Version,
     platform: &'a str,
@@ -273,10 +268,7 @@ impl ProviderArtifactSource for OciProviderSource {
         })
     }
 
-    fn list_releases<'a>(
-        &'a self,
-        source: &'a ProviderSourceSnapshot,
-    ) -> ProviderReleasesFuture<'a> {
+    fn list_releases<'a>(&'a self, source: &'a ProviderSource) -> ProviderReleasesFuture<'a> {
         Box::pin(async move {
             let repository = parse_repository_url(&source.repository_url)?;
             let tags = self
@@ -300,7 +292,7 @@ impl ProviderArtifactSource for OciProviderSource {
 
     fn inspect<'a>(
         &'a self,
-        source: &'a ProviderSourceSnapshot,
+        source: &'a ProviderSource,
         provider_id: &'a str,
         version: &'a Version,
         platform: &'a str,
@@ -325,7 +317,7 @@ impl ProviderArtifactSource for OciProviderSource {
 
     fn pull_pinned<'a>(
         &'a self,
-        source: &'a ProviderSourceSnapshot,
+        source: &'a ProviderSource,
         provider_id: &'a str,
         version: &'a Version,
         index_digest: &'a str,
@@ -723,7 +715,7 @@ fn parse_repository_url(value: &str) -> Result<ParsedRepository, ApplicationErro
     crate::adapters::oci::parse_repository_url(value).map_err(invalid_provider)
 }
 
-fn available_providers(tags: impl IntoIterator<Item = String>) -> Vec<AvailableProviderSnapshot> {
+fn available_providers(tags: impl IntoIterator<Item = String>) -> Vec<AvailableProvider> {
     let mut releases = BTreeMap::<String, BTreeSet<Version>>::new();
     for tag in tags {
         if let Some((provider_id, version)) = parse_release_tag(&tag) {
@@ -732,7 +724,7 @@ fn available_providers(tags: impl IntoIterator<Item = String>) -> Vec<AvailableP
     }
     releases
         .into_iter()
-        .map(|(provider_id, versions)| AvailableProviderSnapshot {
+        .map(|(provider_id, versions)| AvailableProvider {
             provider_id,
             versions: versions
                 .into_iter()
@@ -749,7 +741,7 @@ fn provider_release_tag(provider_id: &str, version: &Version) -> Result<String, 
 }
 
 fn tagged_reference(
-    source: &ProviderSourceSnapshot,
+    source: &ProviderSource,
     provider_id: &str,
     version: &Version,
 ) -> Result<Reference, ApplicationError> {

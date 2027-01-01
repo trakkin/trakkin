@@ -2,7 +2,7 @@ use std::fs::File;
 
 use trakkin::{
     runtime::dump,
-    services::operations::OperationsService,
+    storage::operations::OperationsStore,
     storage::{connections::ConnectionMasterKey, database::DatabaseRuntime},
 };
 use trakkin_fixtures::git::GitServer;
@@ -29,12 +29,12 @@ async fn a_restore_cancels_old_plans_but_keeps_changes_that_may_have_been_sent()
     let saved_mappings = followed.store.query(query.clone()).await.unwrap();
 
     sync::scan(&service.catalog, [SOURCE, DESTINATION]).await;
-    let saved = service.save_policy(OWNER_ID, None, policy(true)).await;
+    let saved = service.save_policy(ADMIN_ID, None, policy(true)).await;
     let saved = saved.unwrap();
     let mode = LockMode::UntilSourcesChange;
-    let lock = service.put_lock(OWNER_ID, DESTINATION, "40", mode, progress());
+    let lock = service.put_lock(ADMIN_ID, DESTINATION, "40", mode, progress());
     lock.await.unwrap();
-    let run = service.start(OWNER_ID, saved.id, false).await.unwrap();
+    let run = service.start(ADMIN_ID, saved.id, false).await.unwrap();
     let run = run.run.id;
     assert!(service.plan_next().await.unwrap());
     let store = &service.store;
@@ -43,7 +43,7 @@ async fn a_restore_cancels_old_plans_but_keeps_changes_that_may_have_been_sent()
     let dispatched = store.mark_dispatched(&lease, &[sent.id], &[]).await;
     assert_eq!(dispatched.unwrap().attempts.len(), 1);
     let scans = &service.catalog.store;
-    let scan = scans.queue(OWNER_ID, SOURCE).await.unwrap();
+    let scan = scans.queue(ADMIN_ID, SOURCE).await.unwrap();
     scans.claim().await.unwrap().unwrap();
     let target = scans.target(SOURCE).await.unwrap();
     let partial = Some(ScanStatus::Partial);
@@ -68,8 +68,8 @@ async fn a_restore_cancels_old_plans_but_keeps_changes_that_may_have_been_sent()
     let pool = database.pool();
     let service = sync::open(&pool, root, gateway.clone()).await;
 
-    let operations = OperationsService::new(pool.clone());
-    let mut libraries = operations.libraries(OWNER_ID).await.unwrap().into_iter();
+    let operations = OperationsStore::new(pool.clone());
+    let mut libraries = operations.libraries(ADMIN_ID).await.unwrap().into_iter();
     let destination = libraries.find(|library| library.source_id == DESTINATION);
     let destination = destination.unwrap();
     assert!(destination.restore_pending);
@@ -77,7 +77,7 @@ async fn a_restore_cancels_old_plans_but_keeps_changes_that_may_have_been_sent()
     assert!(destination.oldest_uncertain_at.is_some());
     assert!(destination.oldest_queued_at.is_none());
     let store = &service.store;
-    let result = store.run(OWNER_ID, run).await.unwrap();
+    let result = store.run(ADMIN_ID, run).await.unwrap();
     assert_eq!(result.run.status, RunStatus::Failed);
     assert_eq!(result.writes.len(), 3);
     for write in result.writes {
@@ -88,13 +88,13 @@ async fn a_restore_cancels_old_plans_but_keeps_changes_that_may_have_been_sent()
         };
         assert_eq!((write.status, write.attempts), expected);
     }
-    let paused = store.policy(OWNER_ID, saved.id).await.unwrap();
+    let paused = store.policy(ADMIN_ID, saved.id).await.unwrap();
     assert!(!paused.draft.enabled);
     assert!(store.claim_delivery().await.unwrap().is_none());
     assert_eq!(store.locks(DESTINATION, "40").await.unwrap().len(), 1);
     let scans = &service.catalog.store;
     assert!(scans.target(SOURCE).await.is_err());
-    let scan = scans.latest(OWNER_ID, SOURCE).await.unwrap().unwrap();
+    let scan = scans.latest(ADMIN_ID, SOURCE).await.unwrap().unwrap();
     assert_eq!(scan.status, ScanStatus::Partial);
 
     let store = service.preview.mappings.clone();
@@ -108,13 +108,13 @@ async fn a_restore_cancels_old_plans_but_keeps_changes_that_may_have_been_sent()
         .execute(&pool)
         .await
         .unwrap();
-    let enable = || service.save_policy(OWNER_ID, None, policy(true));
+    let enable = || service.save_policy(ADMIN_ID, None, policy(true));
     assert!(enable().await.is_err());
     let (store, action) = (&service.store, AttemptAction::CheckAgain);
-    let check = store.resolve_attempt(OWNER_ID, run, sent.id, 1, action);
+    let check = store.resolve_attempt(ADMIN_ID, run, sent.id, 1, action);
     check.await.unwrap();
     assert!(service.execute_next().await.unwrap());
-    let recovered = store.run(OWNER_ID, run).await.unwrap();
+    let recovered = store.run(ADMIN_ID, run).await.unwrap();
     assert_eq!(count(&recovered, WriteStatus::Applied), 1);
     assert!(gateway.batches().is_empty());
     sync::scan(&service.catalog, [SOURCE, DESTINATION]).await;

@@ -2,7 +2,7 @@ use sqlx::{FromRow, types::Json};
 use uuid::Uuid;
 
 use super::{
-    Error, SyncStore,
+    SyncError, SyncStore,
     locks::{field_key, save_lock},
 };
 use crate::models::{
@@ -28,7 +28,7 @@ impl SyncStore {
         policy: Uuid,
         source: Uuid,
         destination: Uuid,
-    ) -> Result<Vec<Removal>, Error> {
+    ) -> Result<Vec<Removal>, SyncError> {
         Ok(sqlx::query_as(
             r#"
 SELECT
@@ -126,7 +126,7 @@ WHERE
         source: Uuid,
         destination: Uuid,
         removal: &Removal,
-    ) -> Result<(), Error> {
+    ) -> Result<(), SyncError> {
         let mut tx = self.0.begin().await?;
         let lock: Option<Json<Lock>> = sqlx::query_scalar(
             r#"

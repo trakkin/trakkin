@@ -12,7 +12,7 @@ use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     http::{
         dto::sync::{
-            AttemptAction, Policy, PolicyDraft, Preview, PreviewRequest, RunDetail, WritesPage,
+            AttemptAction, Policy, PolicyDraft, Preview, PreviewRequest, RunDetail, WritePage,
         },
         error::{ApiPath, ApiQuery, ErrorResponse, HttpError, JsonBody},
         state::HttpState,
@@ -21,7 +21,7 @@ use crate::{
         auth::User,
         sync::{RecoveryRequest, ReviewDecision},
     },
-    storage::sync::{FindingItemsPage, FindingsPage, RunStatus, RunsPage},
+    storage::sync::{FindingItemPage, FindingPage, RunPage, RunStatus},
 };
 
 #[derive(Deserialize, ToSchema)]
@@ -330,7 +330,7 @@ pub(super) async fn start(
     description = "Runs appear newest first. Keep the same filters when following a cursor.",
     params(RunsQuery),
     responses(
-        (status = 200, description = "Up to 25 runs in this workspace.", body = RunsPage),
+        (status = 200, description = "Up to 25 runs in this workspace.", body = RunPage),
         (status = 400, description = "The policy ID, status filter or cursor is invalid.", body = ErrorResponse)
     )
 )]
@@ -338,7 +338,7 @@ pub(super) async fn runs(
     State(state): State<HttpState>,
     Extension(user): Extension<User>,
     ApiQuery(query): ApiQuery<RunsQuery>,
-) -> Result<Json<RunsPage>, HttpError> {
+) -> Result<Json<RunPage>, HttpError> {
     Ok(Json(
         state
             .application
@@ -391,7 +391,7 @@ pub(super) async fn run(
         PageQuery
     ),
     responses(
-        (status = 200, description = "Up to 25 proposed writes and their delivery outcomes.", body = WritesPage),
+        (status = 200, description = "Up to 25 proposed writes and their delivery outcomes.", body = WritePage),
         (status = 400, description = "The run ID, group or write cursor is invalid.", body = ErrorResponse)
     )
 )]
@@ -400,7 +400,7 @@ pub(super) async fn run_writes(
     Extension(user): Extension<User>,
     ApiPath(id): ApiPath<Uuid>,
     ApiQuery(query): ApiQuery<PageQuery>,
-) -> Result<Json<WritesPage>, HttpError> {
+) -> Result<Json<WritePage>, HttpError> {
     let group = match (query.destination, query.parent.as_deref()) {
         (Some(destination), Some(parent)) => Some((destination, parent)),
         (None, None) => None,
@@ -412,7 +412,7 @@ pub(super) async fn run_writes(
             .into());
         }
     };
-    Ok(Json(WritesPage::from_page(
+    Ok(Json(WritePage::from_page(
         state
             .application
             .sync
@@ -432,7 +432,7 @@ pub(super) async fn run_writes(
         planning and cancelled runs. Specify a run to inspect an earlier result.",
     params(FindingsQuery),
     responses(
-        (status = 200, description = "Up to 25 groups of related findings.", body = FindingsPage),
+        (status = 200, description = "Up to 25 groups of related findings.", body = FindingPage),
         (status = 400, description = "The run ID or cursor is invalid.", body = ErrorResponse)
     )
 )]
@@ -440,7 +440,7 @@ pub(super) async fn findings(
     State(state): State<HttpState>,
     Extension(user): Extension<User>,
     ApiQuery(query): ApiQuery<FindingsQuery>,
-) -> Result<Json<FindingsPage>, HttpError> {
+) -> Result<Json<FindingPage>, HttpError> {
     Ok(Json(
         state
             .application
@@ -459,7 +459,7 @@ pub(super) async fn findings(
     description = "Use the group ID from the findings list. The cursor is a position within that group.",
     params(("id" = Uuid, Path, description = "Finding group ID."), ItemPageQuery),
     responses(
-        (status = 200, description = "Up to 30 affected items in position order.", body = FindingItemsPage),
+        (status = 200, description = "Up to 30 affected items in position order.", body = FindingItemPage),
         (status = 400, description = "Expected a group UUID and an integer cursor.", body = ErrorResponse)
     )
 )]
@@ -468,7 +468,7 @@ pub(super) async fn finding_items(
     Extension(user): Extension<User>,
     ApiPath(id): ApiPath<Uuid>,
     ApiQuery(query): ApiQuery<ItemPageQuery>,
-) -> Result<Json<FindingItemsPage>, HttpError> {
+) -> Result<Json<FindingItemPage>, HttpError> {
     Ok(Json(
         state
             .application

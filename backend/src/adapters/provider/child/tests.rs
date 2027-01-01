@@ -49,6 +49,14 @@ async fn connect(router: Router) -> ControlClient<ProviderChannel> {
     .unwrap()
 }
 
+async fn read_image(
+    mut client: ImageClient,
+    request: ReadImageRequest,
+) -> Result<Image, ClientError> {
+    let permit = client.reserve().await?;
+    client.read(&permit, request).await
+}
+
 #[tokio::test]
 #[cfg(unix)]
 async fn forced_retirement_kills_and_reaps_the_direct_child() {
@@ -117,21 +125,19 @@ async fn stalled_image_reads_are_bounded_without_blocking_control_requests() {
         .route(&format!("{SERVICE}/ReadImage"), read)
         .fallback(async || unimplemented());
     let mut control = connect(router).await;
-    let reader = ProviderImageClient {
+    let reader = ImageClient {
         client: control.clone(),
         permits: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_IMAGE_READS)),
     };
     let mut downloads = tokio::task::JoinSet::new();
     for _ in 0..MAX_CONCURRENT_IMAGE_READS {
-        let mut reader = reader.clone();
-        downloads.spawn(async move { reader.read_image(message()).await });
+        downloads.spawn(read_image(reader.clone(), message()));
     }
     for _ in 0..MAX_CONCURRENT_IMAGE_READS {
         let arrival = timeout(Duration::from_secs(2), arrivals.recv());
         arrival.await.unwrap().unwrap();
     }
-    let mut queued = reader.clone();
-    let queued_read = queued.read_image(message());
+    let queued_read = read_image(reader.clone(), message());
     tokio::pin!(queued_read);
     assert!(futures_util::poll!(&mut queued_read).is_pending());
     assert!(arrivals.try_recv().is_err());
@@ -156,7 +162,7 @@ fn handshake_identity_matches_resolved_installation() {
         provider_id: "00000000-0000-0000-0000-000000000001/dev.trakkin.fixture".to_owned(),
         published_id: "dev.trakkin.fixture".to_owned(),
         version: "0.0.0".to_owned(),
-        artifact_id: uuid::Uuid::nil(),
+        artifact_id: Uuid::nil(),
         executable: PathBuf::from("bin/provider"),
         working_directory: PathBuf::from("."),
     };
@@ -174,7 +180,7 @@ fn handshake_identity_matches_resolved_installation() {
     handshake.provider_version = "invalid-version".to_owned();
     assert!(matches!(
         validate_handshake(&handshake, &target),
-        Err(AdapterProcessError::InvalidHandshake)
+        Err(ProviderProcessError::InvalidHandshake)
     ));
 }
 
@@ -226,7 +232,7 @@ async fn provider_stderr_keeps_structured_and_text_lines_and_bounds_their_length
             Value::Null,
         ),
     ];
-    let oversized = vec![b'x'; MAXIMUM_PROVIDER_LOG_LINE_BYTES + 1];
+    let oversized = vec![b'x'; MAX_PROVIDER_LOG_LINE_BYTES + 1];
     let mut input = [&oversized[..], b"\n", &oversized, b"\n\r\n   \n"].concat();
     for (line, ..) in &lines {
         input.extend(*line);

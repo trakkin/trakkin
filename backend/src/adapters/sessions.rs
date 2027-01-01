@@ -13,23 +13,22 @@ use tokio::sync::{
 use tokio_util::sync::{CancellationToken, DropGuard};
 use uuid::Uuid;
 
-use crate::{
-    adapters::contract::{AdapterRetirement, AdapterSession},
-    error::{ApplicationError, ApplicationErrorCode, IntoApplicationError},
-};
+use super::provider::{ProviderProcess, ProviderProcessError, Retirement, library::SourceTarget};
+use crate::error::{ApplicationError, ApplicationErrorCode};
 
-const MAXIMUM_CONCURRENT_RETIREMENTS: usize = 4;
+const MAX_CONCURRENT_RETIREMENTS: usize = 4;
 const RETIREMENT_TIMEOUT: Duration = Duration::from_secs(20);
 const ADMISSION_TIMEOUT: Duration = Duration::from_secs(5);
-const MAXIMUM_CONCURRENT_SYNCHRONIZATION_CALLS: usize = 4;
+const MAX_CONCURRENT_SYNC_CALLS: usize = 4;
 
-pub struct ProcessSessionRegistry<S> {
-    state: Arc<Mutex<SessionState<S>>>,
+/// The running provider processes, at most one ready and one signing in for each connection.
+pub struct ProcessSessionRegistry<S = ProviderProcess> {
+    state: Arc<Mutex<Sessions<S>>>,
     shutdown: CancellationToken,
     pool: Option<PgPool>,
 }
 
-struct SessionState<S> {
+struct Sessions<S> {
     ready: HashMap<Uuid, ReadySession<S>>,
     authentication: HashMap<Uuid, AuthenticationSession<S>>,
     access: HashMap<Uuid, Weak<ConnectionAccess>>,
@@ -37,7 +36,7 @@ struct SessionState<S> {
 
 struct ConnectionAccess {
     lifecycle: Arc<RwLock<()>>,
-    synchronization: Arc<Semaphore>,
+    sync_calls: Arc<Semaphore>,
 }
 
 pub(crate) struct ConnectionRead<'a, S> {
@@ -77,7 +76,7 @@ pub(crate) struct ConnectionTransition<'a, S> {
 }
 
 #[derive(Clone, Copy, Debug, thiserror::Error)]
-pub(crate) enum SessionAdmissionError {
+pub enum SessionAdmissionError {
     #[error("connection is unavailable")]
     Unavailable,
     #[error("provider release changed")]
@@ -85,20 +84,8 @@ pub(crate) enum SessionAdmissionError {
 }
 
 #[derive(Clone, Copy, Debug, thiserror::Error)]
-#[error("connection process could not be retired")]
-pub struct ConnectionSessionRetirementError;
-
-impl IntoApplicationError for SessionAdmissionError {
-    fn into_application_error(self) -> ApplicationError {
-        ApplicationError::new(
-            match self {
-                Self::Unavailable => ApplicationErrorCode::ConnectionUnavailable,
-                Self::Changed => ApplicationErrorCode::ProviderConflict,
-            },
-            self.to_string(),
-        )
-    }
-}
+#[error("one or more provider processes could not be stopped")]
+pub struct RetirementError;
 
 impl<S> Clone for ProcessSessionRegistry<S> {
     fn clone(&self) -> Self {
@@ -113,7 +100,7 @@ impl<S> Clone for ProcessSessionRegistry<S> {
 impl<S> Default for ProcessSessionRegistry<S> {
     fn default() -> Self {
         Self {
-            state: Arc::new(Mutex::new(SessionState {
+            state: Arc::new(Mutex::new(Sessions {
                 ready: HashMap::new(),
                 authentication: HashMap::new(),
                 access: HashMap::new(),
@@ -125,14 +112,14 @@ impl<S> Default for ProcessSessionRegistry<S> {
 }
 
 impl<S> ProcessSessionRegistry<S> {
-    pub fn for_scope(pool: PgPool) -> Self {
+    pub fn new(pool: PgPool) -> Self {
         Self {
             pool: Some(pool),
             ..Self::default()
         }
     }
 
-    fn state(&self) -> std::sync::MutexGuard<'_, SessionState<S>> {
+    fn state(&self) -> std::sync::MutexGuard<'_, Sessions<S>> {
         self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -146,7 +133,7 @@ impl<S> ProcessSessionRegistry<S> {
         }
         let access = Arc::new(ConnectionAccess {
             lifecycle: Arc::new(RwLock::new(())),
-            synchronization: Arc::new(Semaphore::new(MAXIMUM_CONCURRENT_SYNCHRONIZATION_CALLS)),
+            sync_calls: Arc::new(Semaphore::new(MAX_CONCURRENT_SYNC_CALLS)),
         });
         state.access.insert(connection, Arc::downgrade(&access));
         access
@@ -159,7 +146,7 @@ impl<S> ProcessSessionRegistry<S> {
         self.admit_read(connection, false).await
     }
 
-    pub(crate) async fn read_synchronization(
+    pub(crate) async fn read_sync(
         &self,
         connection: Uuid,
     ) -> Result<ConnectionRead<'_, S>, SessionAdmissionError> {
@@ -169,18 +156,18 @@ impl<S> ProcessSessionRegistry<S> {
     async fn admit_read(
         &self,
         connection: Uuid,
-        synchronization: bool,
+        sync: bool,
     ) -> Result<ConnectionRead<'_, S>, SessionAdmissionError> {
         let admission = async {
             let access = self.access(connection);
-            let permit = if synchronization {
+            let permit = if sync {
                 Some(
                     access
-                        .synchronization
+                        .sync_calls
                         .clone()
                         .acquire_owned()
                         .await
-                        .expect("synchronization semaphore is never closed"),
+                        .expect("the semaphore is never closed"),
                 )
             } else {
                 None
@@ -307,7 +294,7 @@ WHERE
 impl<S> ConnectionRead<'_, S> {
     pub(crate) async fn ready_library<R>(
         &self,
-        target: &super::provider::library::SourceTarget,
+        target: &SourceTarget,
         borrow: impl FnOnce(&S) -> R,
     ) -> Result<(R, CancellationToken), SessionAdmissionError> {
         let pool = self
@@ -429,7 +416,7 @@ impl<S> ConnectionTransition<'_, S> {
     }
 }
 
-impl<S: AdapterSession> ConnectionTransition<'_, S> {
+impl ConnectionTransition<'_, ProviderProcess> {
     pub(crate) fn authentication(&self) -> Option<AuthenticationBinding> {
         self.registry
             .state()
@@ -443,14 +430,14 @@ impl<S: AdapterSession> ConnectionTransition<'_, S> {
             })
     }
 
-    pub(crate) async fn retire_ready(&self) -> Result<Option<AdapterRetirement>, S::Error> {
+    pub(crate) async fn retire_ready(&self) -> Result<Option<Retirement>, ProviderProcessError> {
         match self.take_ready() {
             Some(session) => session.retire().await.map(Some),
             None => Ok(None),
         }
     }
 
-    pub(crate) async fn retire_authentication(&self) -> Result<(), S::Error> {
+    pub(crate) async fn retire_authentication(&self) -> Result<(), ProviderProcessError> {
         let auth = self
             .registry
             .state()
@@ -462,16 +449,14 @@ impl<S: AdapterSession> ConnectionTransition<'_, S> {
         Ok(())
     }
 
-    pub(crate) async fn retire_all(&self) -> Result<(), ConnectionSessionRetirementError> {
+    pub(crate) async fn retire_all(&self) -> Result<(), RetirementError> {
         let ready = self.retire_ready().await;
         let auth = self.retire_authentication().await;
-        ready
-            .and(auth)
-            .map_err(|_| ConnectionSessionRetirementError)
+        ready.and(auth).map_err(|_| RetirementError)
     }
 }
 
-impl<S: AdapterSession> ProcessSessionRegistry<S> {
+impl ProcessSessionRegistry {
     pub(crate) async fn retire_expired_authentications(&self, now: OffsetDateTime) {
         let expired = self
             .state()
@@ -481,23 +466,37 @@ impl<S: AdapterSession> ProcessSessionRegistry<S> {
                 (auth.expires_at <= now).then_some((*connection, auth.id))
             })
             .collect::<Vec<_>>();
-        stream::iter(expired).for_each_concurrent(MAXIMUM_CONCURRENT_RETIREMENTS, |(connection, id)| async move {
-            let access = self.access(connection);
-            let Ok(_lifecycle) = access.lifecycle.clone().try_write_owned() else { return; };
-            let auth = {
-                let mut state = self.state();
-                match state.authentication.entry(connection) {
-                    Entry::Occupied(slot) if slot.get().id == id && slot.get().expires_at <= now => Some(slot.remove()),
-                    _ => None,
-                }
-            };
-            if let Some(auth) = auth && auth.session.retire().await.is_err() {
-                tracing::warn!(connection.id = %connection, authentication.id = %id, "expired provider authentication could not be retired");
-            }
-        }).await;
+        stream::iter(expired)
+            .for_each_concurrent(MAX_CONCURRENT_RETIREMENTS, |(connection, id)| {
+                self.retire_expired_authentication(connection, id, now)
+            })
+            .await;
     }
 
-    pub async fn retire_all(&self) -> Result<(), ConnectionSessionRetirementError> {
+    async fn retire_expired_authentication(&self, connection: Uuid, id: Uuid, now: OffsetDateTime) {
+        let access = self.access(connection);
+        let Ok(_lifecycle) = access.lifecycle.clone().try_write_owned() else {
+            return;
+        };
+        let expired = match self.state().authentication.entry(connection) {
+            Entry::Occupied(slot) if slot.get().id == id && slot.get().expires_at <= now => {
+                Some(slot.remove())
+            }
+            _ => None,
+        };
+        if let Some(authentication) = expired
+            && let Err(error) = authentication.session.retire().await
+        {
+            tracing::warn!(
+                connection.id = %connection,
+                authentication.id = %id,
+                %error,
+                "provider retirement failed after a sign-in expired"
+            );
+        }
+    }
+
+    pub async fn retire_all(&self) -> Result<(), RetirementError> {
         self.stop_dispatch();
         let mut sessions = {
             let mut state = self.state();
@@ -513,22 +512,37 @@ impl<S: AdapterSession> ProcessSessionRegistry<S> {
                 .into_iter()
         };
         let retirement = stream::iter(&mut sessions)
-            .map(AdapterSession::retire)
-            .buffer_unordered(MAXIMUM_CONCURRENT_RETIREMENTS)
+            .map(ProviderProcess::retire)
+            .buffer_unordered(MAX_CONCURRENT_RETIREMENTS)
             .fold(
                 false,
                 |failed, result| async move { failed || result.is_err() },
             );
         match tokio::time::timeout(RETIREMENT_TIMEOUT, retirement).await {
             Ok(false) => Ok(()),
-            _ => Err(ConnectionSessionRetirementError),
+            _ => Err(RetirementError),
         }
     }
 }
 
-impl IntoApplicationError for ConnectionSessionRetirementError {
-    fn into_application_error(self) -> ApplicationError {
-        ApplicationError::internal(self.to_string())
+impl From<SessionAdmissionError> for ApplicationError {
+    fn from(error: SessionAdmissionError) -> Self {
+        match error {
+            SessionAdmissionError::Unavailable => Self::new(
+                ApplicationErrorCode::ConnectionUnavailable,
+                "This connection is unavailable. Check it in Connections, then try again.",
+            ),
+            SessionAdmissionError::Changed => Self::new(
+                ApplicationErrorCode::ProviderConflict,
+                "The provider changed in the meantime. Try again.",
+            ),
+        }
+    }
+}
+
+impl From<RetirementError> for ApplicationError {
+    fn from(_: RetirementError) -> Self {
+        Self::internal("Trakkin couldn't stop the provider of this connection. Try again.")
     }
 }
 
@@ -537,15 +551,15 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn synchronization_capacity_does_not_block_other_reads_or_connections() {
+    async fn sync_capacity_does_not_block_other_reads_or_connections() {
         let sessions = ProcessSessionRegistry::<()>::default();
         let first = Uuid::from_u128(1);
         let second = Uuid::from_u128(2);
         let mut requests = Vec::new();
-        for _ in 0..MAXIMUM_CONCURRENT_SYNCHRONIZATION_CALLS {
-            requests.push(sessions.read_synchronization(first).await.unwrap());
+        for _ in 0..MAX_CONCURRENT_SYNC_CALLS {
+            requests.push(sessions.read_sync(first).await.unwrap());
         }
-        let waiting = sessions.read_synchronization(first);
+        let waiting = sessions.read_sync(first);
         tokio::pin!(waiting);
         assert!(futures_util::poll!(&mut waiting).is_pending());
         let artwork = sessions.read(first).await.unwrap();

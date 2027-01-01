@@ -1,34 +1,28 @@
-use std::sync::Arc;
-
 use time::{Duration, OffsetDateTime};
 use trakkin::{
-    adapters::{
-        contract::{AdapterSecretPatch, AdapterSetting},
-        sessions::ProcessSessionRegistry,
-    },
+    adapters::sessions::ProcessSessionRegistry,
     error::ApplicationErrorCode,
-    models::auth::OWNER_ID,
+    models::auth::ADMIN_ID,
+    models::connections::{
+        ConnectionChecks, ConnectionStatus, CreateConnection, LibrarySelection, PublishConnection,
+        ReconfigureConnection, SaveAuthentication,
+    },
     services::{
-        connections::{
-            ChangeConnectionChecks, ConnectionChecks, ConnectionService, ConnectionStatus,
-            CreateConnection, MarkAuthenticationCancelled, PublishConnectionSnapshot,
-            ReconfigureConnection, SaveAuthenticationStep, SourceSelection,
-        },
-        providers::{PostgresProviderRegistry, ProbedProviderRegistry},
+        connections::ConnectionService,
+        providers::{ProviderService, ProviderStore},
     },
     storage::{
         catalog::CatalogStore,
-        connections::{
-            ConnectionMasterKey, ConnectionPersistenceError, PostgresConnectionRepository,
-        },
-        discovery::ConnectionDiscoveryStore,
+        connections::{ConnectionError, ConnectionMasterKey, ConnectionStore},
+        discovery::DiscoveryStore,
     },
 };
 use trakkin_provider_sdk::{
     common::ScalarValue,
     control::{
         Account, AuthenticationProgress, AuthenticationPrompt, AuthenticationState,
-        DiscoverLibrariesResult, Key, Library, LibraryAvailability, OpenConnectionResult, Term,
+        ConfigurationValue, DiscoverLibrariesResult, Key, Library, LibraryAvailability,
+        OpenConnectionResult, SecretPatch, Term,
     },
 };
 use uuid::Uuid;
@@ -37,17 +31,17 @@ use crate::support::{catalog, connections, database::TestDatabase, providers};
 
 const CONNECTION: Uuid = catalog::connection_id(catalog::SOURCE);
 
-fn repository(database: &TestDatabase) -> PostgresConnectionRepository {
-    PostgresConnectionRepository::new(database.pool.clone(), ConnectionMasterKey::new([7; 32]))
+fn repository(database: &TestDatabase) -> ConnectionStore {
+    ConnectionStore::new(database.pool.clone(), ConnectionMasterKey::new([7; 32]))
 }
 
 fn service(database: &TestDatabase) -> ConnectionService {
     let (pool, directory) = (database.pool.clone(), database.path());
-    let providers = PostgresProviderRegistry::new(pool, directory, directory);
+    let providers = ProviderStore::new(pool, directory, directory);
     ConnectionService::new(
         repository(database),
         ProcessSessionRegistry::default(),
-        Arc::new(ProbedProviderRegistry::new(providers)),
+        ProviderService::new(providers),
     )
 }
 
@@ -56,19 +50,18 @@ async fn an_invalid_configuration_keeps_the_connection_ready() {
     let database = catalog::seeded_database().await;
     let repository = repository(&database);
     let service = service(&database);
-    let setting = |key: &str| AdapterSetting {
+    let setting = |key: &str| ConfigurationValue {
         key: key.into(),
         value: ScalarValue::Text("another account".into()),
     };
-    let secret = |key: &str| AdapterSecretPatch::Remove { key: key.into() };
+    let secret = |key: &str| SecretPatch::Remove { key: key.into() };
     let reconfigure = |settings, secret_patches| {
         let command = ReconfigureConnection {
             connection_id: CONNECTION,
             settings,
             secret_patches,
-            reconfigured_at: OffsetDateTime::now_utc(),
         };
-        service.reconfigure_connection(OWNER_ID, command)
+        service.reconfigure(ADMIN_ID, command)
     };
     for keys in [&[""][..], &["duplicate", "duplicate"]] {
         let settings = keys.iter().copied().map(setting).collect();
@@ -76,13 +69,13 @@ async fn an_invalid_configuration_keeps_the_connection_ready() {
         for (settings, secrets) in [(settings, Vec::new()), (Vec::new(), secrets)] {
             let error = reconfigure(settings, secrets).await.unwrap_err();
             assert_eq!(error.code, ApplicationErrorCode::InvalidRequest);
-            let current = repository.get_connection_summary(CONNECTION).await;
+            let current = repository.connection(CONNECTION).await;
             assert_eq!(current.unwrap().unwrap().status, ConnectionStatus::Ready);
         }
     }
     let changed = reconfigure(vec![setting("account")], Vec::new()).await;
     assert_eq!(changed.unwrap().status, ConnectionStatus::Pending);
-    let stored = repository.load_connection(CONNECTION).await.unwrap();
+    let stored = repository.stored(CONNECTION).await.unwrap();
     assert_eq!(stored.unwrap().settings, [setting("account")]);
 }
 
@@ -94,23 +87,16 @@ async fn a_rejected_timer_keeps_the_previous_checks() {
         follow: false,
         timer: Some(timer.into()),
     };
-    let change = |user, timer| {
-        let command = ChangeConnectionChecks {
-            connection_id: CONNECTION,
-            checks: checks(timer),
-            changed_at: OffsetDateTime::now_utc(),
-        };
-        service.change_checks(user, command)
-    };
+    let change = |user, timer| service.update_checks(user, CONNECTION, checks(timer));
     let nightly = "0 3 * * *";
-    let changed = change(OWNER_ID, nightly).await.unwrap();
+    let changed = change(ADMIN_ID, nightly).await.unwrap();
     assert_eq!(changed.checks, checks(nightly));
-    let error = change(OWNER_ID, "0 0 30 2 *").await.unwrap_err();
+    let error = change(ADMIN_ID, "0 0 30 2 *").await.unwrap_err();
     assert_eq!(error.code, ApplicationErrorCode::InvalidField);
     assert_eq!(error.field_problems[0].path, "timer");
     assert!(change(Uuid::new_v4(), "0 4 * * *").await.is_err());
     let repository = repository(&database);
-    let stored = repository.get_connection_summary(CONNECTION);
+    let stored = repository.connection(CONNECTION);
     assert_eq!(stored.await.unwrap().unwrap().checks, checks(nightly));
 }
 
@@ -124,21 +110,20 @@ async fn a_provider_sign_in_is_tracked_without_storing_its_prompt() {
         .unwrap();
     let now = OffsetDateTime::now_utc();
     let save = |id, state| {
-        repository.save_authentication_step(SaveAuthenticationStep {
+        repository.save_authentication(SaveAuthentication {
             expected_artifact: Some(artifact),
             authentication_id: id,
             connection_id: CONNECTION,
             method: "fixture/device".into(),
-            step: AuthenticationProgress {
+            progress: AuthenticationProgress {
                 authentication_id: "provider-authentication".into(),
                 state,
             },
             expires_at: now + Duration::minutes(5),
-            updated_at: now,
         })
     };
     let load = async |id| {
-        let session = repository.load_authentication_session(id).await;
+        let session = repository.authentication(id).await;
         session.unwrap().unwrap()
     };
     let first = Uuid::new_v4();
@@ -179,7 +164,7 @@ async fn a_provider_sign_in_is_tracked_without_storing_its_prompt() {
         "provider-authentication"
     );
     assert!(!load(first).await.active);
-    let connection = repository.load_connection(CONNECTION).await.unwrap();
+    let connection = repository.stored(CONNECTION).await.unwrap();
     assert_eq!(connection.unwrap().secret_revision, 0);
 }
 
@@ -194,17 +179,16 @@ async fn a_provider_update_ends_the_sign_ins_that_the_old_release_started() {
         .unwrap();
     let (authentication, now) = (Uuid::new_v4(), OffsetDateTime::now_utc());
     let save = |state| {
-        repository.save_authentication_step(SaveAuthenticationStep {
+        repository.save_authentication(SaveAuthentication {
             expected_artifact: Some(artifact),
             authentication_id: authentication,
             connection_id: CONNECTION,
             method: "fixture/device".into(),
-            step: AuthenticationProgress {
+            progress: AuthenticationProgress {
                 authentication_id: "provider-authentication".into(),
                 state,
             },
             expires_at: now + Duration::minutes(5),
-            updated_at: now,
         })
     };
     let waiting = AuthenticationState::Waiting {
@@ -221,22 +205,15 @@ async fn a_provider_update_ends_the_sign_ins_that_the_old_release_started() {
     let completed = AuthenticationState::Completed {
         accounts: Vec::new(),
     };
-    let cancelled = MarkAuthenticationCancelled {
-        authentication_id: authentication,
-        connection_id: CONNECTION,
-        expected_artifact: artifact,
-        cancelled_at: now,
-    };
     for outdated in [
         save(completed).await,
-        repository.mark_authentication_cancelled(cancelled).await,
+        repository
+            .cancel_authentication(authentication, CONNECTION, artifact)
+            .await,
     ] {
-        assert!(matches!(
-            outdated,
-            Err(ConnectionPersistenceError::ProviderReleaseChanged)
-        ));
+        assert!(matches!(outdated, Err(ConnectionError::ProviderChanged)));
     }
-    let session = repository.load_authentication_session(authentication).await;
+    let session = repository.authentication(authentication).await;
     assert!(session.unwrap().unwrap().active);
 }
 
@@ -254,8 +231,8 @@ fn library(key: &str, name: &str) -> Library {
     }
 }
 
-fn snapshot(libraries: &[Library]) -> PublishConnectionSnapshot {
-    PublishConnectionSnapshot {
+fn snapshot(libraries: &[Library]) -> PublishConnection {
+    PublishConnection {
         connection_id: CONNECTION,
         expected_artifact: None,
         discovery_id: None,
@@ -269,7 +246,6 @@ fn snapshot(libraries: &[Library]) -> PublishConnectionSnapshot {
         discovered: DiscoverLibrariesResult {
             libraries: libraries.into(),
         },
-        published_at: OffsetDateTime::now_utc(),
     }
 }
 
@@ -278,32 +254,31 @@ async fn discovery_keeps_the_choice_of_libraries_and_leaves_new_ones_out() {
     let database = TestDatabase::create().await;
     let repository = repository(&database);
     let create = CreateConnection {
-        user_id: OWNER_ID,
+        user_id: ADMIN_ID,
         connection_id: CONNECTION,
         provider_id: "fixture".into(),
         display_name: "Home Library".into(),
         settings: Vec::new(),
         secrets: Vec::new(),
-        created_at: OffsetDateTime::now_utc(),
     };
-    repository.store_connection(create).await.unwrap();
-    let created = repository.get_connection_summary(CONNECTION).await;
+    repository.create(create).await.unwrap();
+    let created = repository.connection(CONNECTION).await;
     let checks = created.unwrap().unwrap().checks;
     assert!(checks.follow);
     assert!(checks.timer.is_some());
 
-    let publish = |snapshot| repository.publish_connection_snapshot(snapshot);
+    let publish = |snapshot| repository.publish(snapshot);
     let select = async |libraries: &[Uuid], scan| {
-        let selection = SourceSelection {
-            source_ids: libraries.into(),
+        let selection = LibrarySelection {
+            library_ids: libraries.into(),
             scan,
             ..Default::default()
         };
-        let saved = repository.select_connection_sources(CONNECTION, selection);
+        let saved = repository.select_libraries(CONNECTION, selection);
         saved.await.unwrap();
     };
     let libraries = async || {
-        let libraries = repository.list_connection_sources(CONNECTION).await;
+        let libraries = repository.libraries(CONNECTION).await;
         let mut libraries = libraries.unwrap();
         libraries.sort_by(|a, b| a.display_name.cmp(&b.display_name));
         libraries
@@ -311,9 +286,7 @@ async fn discovery_keeps_the_choice_of_libraries_and_leaves_new_ones_out() {
     let included = async || {
         let libraries = libraries().await.into_iter();
         let included = libraries.filter(|library| library.included);
-        included
-            .map(|library| library.source_id)
-            .collect::<Vec<_>>()
+        included.map(|library| library.id).collect::<Vec<_>>()
     };
     let scope = async || {
         sqlx::query_as::<_, (i64, Uuid)>(
@@ -331,7 +304,7 @@ async fn discovery_keeps_the_choice_of_libraries_and_leaves_new_ones_out() {
     let found = libraries().await;
     assert_eq!(found.len(), 1);
     assert!(!found[0].included && !found[0].icon);
-    let anime_id = found[0].source_id;
+    let anime_id = found[0].id;
     select(&[anime_id], false).await;
     let initial_scope = scope().await;
     publish(first).await.unwrap();
@@ -344,17 +317,17 @@ async fn discovery_keeps_the_choice_of_libraries_and_leaves_new_ones_out() {
     second.opened.icon = Some("avatar".into());
     publish(second.clone()).await.unwrap();
     assert_ne!(scope().await.1, initial_scope.1);
-    let connection = repository.directory(OWNER_ID).await.unwrap().remove(0);
+    let connection = repository.directory(ADMIN_ID).await.unwrap().remove(0);
     assert!(connection.icon && !connection.provider_icon);
     let found = libraries().await;
     let [renamed, movies] = found.as_slice() else {
         panic!("expected two libraries")
     };
-    assert_eq!(renamed.source_id, anime_id);
+    assert_eq!(renamed.id, anime_id);
     assert_eq!(renamed.display_name, "Anime renamed");
     assert!(renamed.included && renamed.icon);
     assert!(!movies.included && !movies.icon);
-    let movies_id = movies.source_id;
+    let movies_id = movies.id;
     select(&[], false).await;
     publish(second.clone()).await.unwrap();
     assert!(included().await.is_empty());
@@ -379,7 +352,7 @@ async fn discovery_keeps_the_choice_of_libraries_and_leaves_new_ones_out() {
     assert_eq!(found.len(), 2);
     for library in found {
         assert!(!library.included);
-        assert!(![anime_id, movies_id].contains(&library.source_id));
+        assert!(![anime_id, movies_id].contains(&library.id));
     }
     let removed = sqlx::query_scalar::<_, Uuid>(
         "SELECT id FROM sources WHERE availability = 'removed' ORDER BY display_name",
@@ -393,32 +366,34 @@ async fn discovery_keeps_the_choice_of_libraries_and_leaves_new_ones_out() {
 #[tokio::test]
 async fn only_the_running_discovery_can_publish_what_it_found() {
     let database = TestDatabase::create().await;
-    connections::seed(&database.pool, OWNER_ID, CONNECTION, "fixture", "ready").await;
+    connections::seed(&database.pool, ADMIN_ID, CONNECTION, "fixture", "ready").await;
     let repository = repository(&database);
-    let discoveries = ConnectionDiscoveryStore::new(database.pool.clone());
+    let discoveries = DiscoveryStore::new(database.pool.clone());
     let publish = |discovery| {
         let mut snapshot = snapshot(&[library("anime", "Anime")]);
         snapshot.discovery_id = discovery;
-        repository.publish_connection_snapshot(snapshot)
+        repository.publish(snapshot)
     };
-    let (cancelled, successor) = (Uuid::new_v4(), Uuid::new_v4());
-    for discovery in [cancelled, successor] {
-        let queued = discoveries.enqueue(OWNER_ID, CONNECTION, discovery, None);
-        queued.await.unwrap();
-        let claimed = discoveries.claim().await.unwrap().unwrap();
-        assert_eq!(claimed.id, discovery);
-        if discovery == cancelled {
-            let cancel = discoveries.cancel(OWNER_ID, CONNECTION, cancelled);
-            cancel.await.unwrap();
-        }
-        let lost = publish(Some(cancelled)).await;
-        assert!(matches!(
-            lost,
-            Err(ConnectionPersistenceError::DiscoveryOwnershipLost)
-        ));
-        if discovery == cancelled {
-            discoveries.finish(cancelled, None).await.unwrap();
-        }
-    }
+    let claim = async || {
+        let queued = discoveries.queue(ADMIN_ID, CONNECTION, None).await.unwrap();
+        let claimed = discoveries.claim_next().await.unwrap().unwrap();
+        assert_eq!(claimed.id, queued.id);
+        claimed.id
+    };
+    let cancelled = claim().await;
+    discoveries
+        .cancel(ADMIN_ID, CONNECTION, cancelled)
+        .await
+        .unwrap();
+    assert!(matches!(
+        publish(Some(cancelled)).await,
+        Err(ConnectionError::DiscoveryReplaced)
+    ));
+    discoveries.finish(cancelled, None).await.unwrap();
+    let successor = claim().await;
+    assert!(matches!(
+        publish(Some(cancelled)).await,
+        Err(ConnectionError::DiscoveryReplaced)
+    ));
     publish(Some(successor)).await.unwrap();
 }
