@@ -12,8 +12,8 @@ import {
   provider,
   inspection,
 } from "#tests/e2e/providers/fixtures.ts";
-import { apiError, fallback, json, mockApi, timestamp } from "#tests/support/api.ts";
 import { expect, test } from "#tests/support/app.ts";
+import { apiError, fallback, json, mockApi, timestamp } from "#tests/support/legacy.ts";
 
 test("a failed installation preserves the reviewed release and update settings", async ({ page }) => {
   const install = Promise.withResolvers<void>();

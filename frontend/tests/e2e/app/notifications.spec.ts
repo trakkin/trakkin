@@ -1,6 +1,6 @@
 import type { Notification } from "#/lib/api/generated/client.ts";
-import { fallback, json, mockApi } from "#tests/support/api.ts";
 import { expect, test } from "#tests/support/app.ts";
+import { fallback, json, mockApi } from "#tests/support/legacy.ts";
 
 test("notifications can be read, dismissed and cleared without leaving the page", async ({ page }) => {
   const now = Date.now();

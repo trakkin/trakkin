@@ -1,6 +1,6 @@
-import { connection, connectionId, fallback, json, mockApi, source, sourceId } from "#tests/support/api.ts";
 import { expect, inspector, test, type Page } from "#tests/support/app.ts";
 import { catalogEntry } from "#tests/support/catalog.ts";
+import { connection, connectionId, fallback, json, mockApi, source, sourceId } from "#tests/support/legacy.ts";
 
 const path = `/api/v1/sources/${sourceId}/items`;
 

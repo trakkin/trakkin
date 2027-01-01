@@ -1,7 +1,7 @@
 import type { RunDetail } from "#/lib/api/generated/client.ts";
 import { destination, policy } from "#tests/e2e/synchronization/fixtures.ts";
-import { connection, fallback, json, mockApi, runId, source, sourceId } from "#tests/support/api.ts";
 import { expect, test } from "#tests/support/app.ts";
+import { connection, fallback, json, mockApi, runId, source, sourceId } from "#tests/support/legacy.ts";
 
 test("previews proposed progress and approves the run explicitly", async ({ page, isMobile }) => {
   const preview: RunDetail = {

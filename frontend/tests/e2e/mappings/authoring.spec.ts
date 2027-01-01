@@ -1,8 +1,8 @@
 import type { CheckMappingRequest, MappingEntry, MappingResult } from "#/lib/api/generated/client.ts";
-import { checked, claim, corrected, fingerprint, mappingPage, original, state } from "#tests/e2e/mappings/fixtures.ts";
-import { connection, fallback, json, localMappingSource, mockApi, source, sourceId } from "#tests/support/api.ts";
 import { blockLocalStorage, expect, test } from "#tests/support/app.ts";
 import { noArtwork } from "#tests/support/catalog.ts";
+import { connection, fallback, json, localMappingSource, mockApi, source, sourceId } from "#tests/support/legacy.ts";
+import { checked, claim, corrected, fingerprint, mappingPage, original, state } from "#tests/support/mappings.ts";
 import { inspectMapping, pickEntry } from "#tests/support/mappings.ts";
 
 test("mapping editor uploads multi-mapping documents, checks them as they change and reports save failures", async ({

@@ -1,5 +1,5 @@
-import { administrator, apiError, connection, fallback, json, mockApi, runId, source } from "#tests/support/api.ts";
 import { expect, test } from "#tests/support/app.ts";
+import { administrator, apiError, connection, fallback, json, mockApi, runId, source } from "#tests/support/legacy.ts";
 
 const code = "console-only-code";
 

@@ -1,0 +1,143 @@
+import { apiError, mockApi } from "#tests/support/api.ts";
+import { expect, test } from "#tests/support/app.ts";
+import { connection, discovery, library, libraryId, openConnection, scan } from "#tests/support/connections.ts";
+
+test("scanning a library leaves the others available and reports a failure", async ({ page }) => {
+  const finished = Promise.withResolvers<void>();
+  const requests: string[] = [];
+  await mockApi(page, {
+    "GET /connections": [
+      connection({ sources: [library(), library({ id: "second", displayName: "Second library" })] }),
+    ],
+    "POST /sources/*/scans": async ({ params }) => {
+      requests.push(params[0]);
+      await finished.promise;
+      return scan({ status: "failed" });
+    },
+  });
+  await openConnection(page);
+  const scans = page.getByRole("button", { name: "Scan", exact: true });
+  await scans.first().click();
+  await expect(scans.first()).toBeDisabled();
+  await expect(scans.last()).toBeEnabled();
+  await page.getByRole("button", { name: "Collapse Fixture account" }).first().click();
+  await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
+  await expect(scans.first()).toBeDisabled();
+  finished.resolve();
+  await expect(page.getByRole("alert")).toContainText("The source scan failed");
+  await expect(scans.first()).toBeEnabled();
+  expect(requests).toEqual([libraryId]);
+});
+
+test("only chosen libraries are scanned and the choice survives discovery", async ({ page }) => {
+  let libraries = [
+    library({ displayName: "Anime", included: false }),
+    library({ id: "movies", displayName: "Movies", included: false }),
+  ];
+  let failing = false;
+  const saves: { sourceIds: string[]; scan: boolean }[] = [];
+  await mockApi(page, {
+    "GET /connections": () => [connection({ sources: libraries })],
+    "GET /connections/*/sources": () => libraries,
+    "PUT /connections/*/sources": ({ body: { sourceIds, scan } }) => {
+      if (failing) return apiError(503, "selection_failed", "Source selection could not be saved");
+      saves.push({ sourceIds, scan });
+      libraries = libraries.map((entry) => ({ ...entry, included: sourceIds.includes(entry.id) }));
+      return libraries;
+    },
+    "POST /connections/*/discovery": () => {
+      libraries = [...libraries, library({ id: "shows", displayName: "Television", included: false })];
+      return discovery();
+    },
+    "GET /sources/*/scans/latest": scan(),
+  });
+  await openConnection(page);
+  const section = page.getByRole("region", { name: "Connection sources" });
+  const choice = (name: string) => section.getByRole("checkbox", { name: `Include ${name} (Alex)`, exact: true });
+  const save = section.getByRole("button", { name: "Save", exact: true });
+  await expect(section.getByRole("button", { name: "Scan", exact: true }).first()).toBeDisabled();
+  await choice("Anime").press("Space");
+  await section.getByRole("button", { name: "Save and scan" }).click();
+  await expect(section.getByText("Scanned 1 library.", { exact: false })).toBeVisible();
+  await section.getByRole("button", { name: "Discover", exact: true }).click();
+  await expect(choice("Television")).not.toBeChecked();
+  await expect(choice("Movies")).not.toBeChecked();
+  await expect(choice("Anime")).toBeChecked();
+  await section.getByRole("checkbox", { name: "Select all", exact: true }).click();
+  failing = true;
+  await save.click();
+  await expect(section.getByRole("alert")).toHaveText("Source selection could not be saved");
+  failing = false;
+  await save.click();
+  await expect(save).toBeDisabled();
+  expect(saves).toEqual([
+    { sourceIds: [libraryId], scan: true },
+    { sourceIds: [libraryId, "movies", "shows"], scan: false },
+  ]);
+});
+
+test("excluding a library asks first if it stops policies", async ({ page }) => {
+  let included = true;
+  await mockApi(page, {
+    "GET /connections": () => [connection({ sources: [library({ included })] })],
+    "PUT /connections/*/sources": ({ body }) => {
+      expect(body.sourceIds).toEqual([]);
+      if (!body.confirmSynchronizationImpact)
+        return apiError(409, "source_selection_confirmation_required", "Affected policies: Anime progress.");
+      included = false;
+      return [library({ included })];
+    },
+  });
+  await openConnection(page);
+  const section = page.getByRole("region", { name: "Connection sources" });
+  const choice = section.getByRole("checkbox", { name: "Include Fixture Catalog (Alex)", exact: true });
+  const save = section.getByRole("button", { name: "Save", exact: true });
+  const dialog = page.getByRole("alertdialog");
+  await choice.click();
+  await save.click();
+  await expect(dialog).toContainText("Anime progress");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(save).toBeFocused();
+  expect(included).toBe(true);
+  await save.click();
+  await dialog.getByRole("button", { name: "Save selection" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(choice).not.toBeChecked();
+  expect(included).toBe(false);
+});
+
+test("saving and scanning names the library that couldn't be scanned", async ({ page }) => {
+  await mockApi(page, {
+    "GET /connections": [connection()],
+    "PUT /connections/*/sources": [library()],
+    "GET /sources/*/scans/latest": scan({ status: "failed", error: "Wait 60 seconds before the next request" }),
+  });
+  await openConnection(page);
+  const section = page.getByRole("region", { name: "Connection sources" });
+  await section.getByRole("button", { name: "Save and scan", exact: true }).click();
+  await expect(section.getByRole("alert")).toContainText("Fixture Catalog: Wait 60 seconds before the next request");
+});
+
+test("a running discovery can be cancelled after the page is opened again", async ({ page }) => {
+  const cancelled = Promise.withResolvers<void>();
+  let polling = false;
+  await mockApi(page, {
+    "GET /connections": [connection({ sources: [] })],
+    "GET /connections/*/discovery": async () => {
+      if (!polling) return discovery({ status: "running", terminal: false });
+      await cancelled.promise;
+      return discovery({ status: "cancelled" });
+    },
+    "POST /connections/*/discovery/*/cancellation": () => {
+      cancelled.resolve();
+      return discovery({ status: "cancelled" });
+    },
+  });
+  await openConnection(page, /^Libraries/);
+  const section = page.getByRole("region", { name: "Connection sources" });
+  await expect(section.getByRole("status")).toHaveText("Discovering sources");
+  polling = true;
+  await section.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Source discovery was cancelled.");
+  await expect(section.getByRole("button", { name: "Discover", exact: true })).toBeEnabled();
+});

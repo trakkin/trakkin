@@ -1,7 +1,7 @@
 import type { MappingSourceResponse as MappingSource } from "#/lib/api/generated/client.ts";
-import { fingerprint, state } from "#tests/e2e/mappings/fixtures.ts";
-import { fallback, json, localMappingSource, mockApi } from "#tests/support/api.ts";
 import { expect, test } from "#tests/support/app.ts";
+import { fallback, json, localMappingSource, mockApi } from "#tests/support/legacy.ts";
+import { fingerprint, state } from "#tests/support/mappings.ts";
 
 test("mapping sources contain local mappings and user-managed Git repositories", async ({ page }) => {
   let sources: MappingSource[] = [localMappingSource];

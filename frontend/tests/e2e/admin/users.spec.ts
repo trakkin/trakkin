@@ -1,5 +1,5 @@
-import { administrator, fallback, json, mockApi } from "#tests/support/api.ts";
 import { expect, test } from "#tests/support/app.ts";
+import { administrator, fallback, json, mockApi } from "#tests/support/legacy.ts";
 
 test("account creation checks the repeated password and returns focus to the create button", async ({ page }) => {
   let attempts = 0;

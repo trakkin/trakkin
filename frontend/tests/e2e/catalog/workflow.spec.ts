@@ -1,5 +1,6 @@
 import { utf8Hex } from "#/lib/api/scalars.ts";
-import { claim, fingerprint, mappingPage, original } from "#tests/e2e/mappings/fixtures.ts";
+import { expect, inspector, test } from "#tests/support/app.ts";
+import { catalogEntry, catalogPage, rootCatalog } from "#tests/support/catalog.ts";
 import {
   connection,
   connectionId,
@@ -9,9 +10,8 @@ import {
   refreshScan,
   source,
   sourceId,
-} from "#tests/support/api.ts";
-import { expect, inspector, test } from "#tests/support/app.ts";
-import { catalogEntry, catalogPage, rootCatalog } from "#tests/support/catalog.ts";
+} from "#tests/support/legacy.ts";
+import { claim, fingerprint, mappingPage, original } from "#tests/support/mappings.ts";
 
 const picture = {
   contentType: "image/svg+xml",

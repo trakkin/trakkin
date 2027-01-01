@@ -1,6 +1,6 @@
 import { overview } from "#tests/e2e/admin/fixtures.ts";
-import { apiError, fallback, json, mockApi } from "#tests/support/api.ts";
 import { expect, test } from "#tests/support/app.ts";
+import { apiError, fallback, json, mockApi } from "#tests/support/legacy.ts";
 
 test("updates are checked on request and Logs is available through Quick jump", async ({ page }) => {
   let checks = 0;

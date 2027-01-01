@@ -8,8 +8,8 @@ import {
   secondSource,
   trackingLibrary,
 } from "#tests/e2e/synchronization/fixtures.ts";
-import { apiError, connection, fallback, json, mockApi, source, sourceId } from "#tests/support/api.ts";
 import { expect, test } from "#tests/support/app.ts";
+import { apiError, connection, fallback, json, mockApi, source, sourceId } from "#tests/support/legacy.ts";
 
 test("policy deletion confirms, keeps errors in context and restores keyboard focus", async ({ page }) => {
   let attempts = 0;

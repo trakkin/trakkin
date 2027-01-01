@@ -1,5 +1,5 @@
-import { apiError, fallback, json, mockApi } from "#tests/support/api.ts";
 import { expect, test } from "#tests/support/app.ts";
+import { apiError, fallback, json, mockApi } from "#tests/support/legacy.ts";
 
 test("a sign-out from another tab supersedes a pending session check", async ({ page, context }) => {
   const started = Promise.withResolvers<void>();

@@ -1,113 +1,15 @@
-import { authenticationId, connectionId } from "#tests/support/api.ts";
+import type { AdapterField, AuthenticationStep, ConnectionInspection } from "#/lib/api/connections.ts";
 
-export function deletionImpact() {
-  return {
-    connectionId,
-    sourceCount: "0",
-    discoveryCount: "0",
-    activeDiscoveryCount: "0",
-    authenticationSessionCount: "0",
-  };
-}
+export const authenticationId = "77777777-7777-7777-7777-777777777777";
 
-export function authenticationInspection() {
-  return {
-    fields: [],
-    settings: [],
-    configuredSecretKeys: [],
-    fieldProblems: [],
-    authenticationMethods: [
-      {
-        key: "fixture_prompt",
-        displayName: "Fixture prompt",
-        interactions: [],
-        fields: [adapterField("account_name", "Account name")],
-      },
-    ],
-  };
-}
+export const deletionImpact = {
+  sourceCount: "0",
+  discoveryCount: "0",
+  activeDiscoveryCount: "0",
+  authenticationSessionCount: "0",
+};
 
-export function configuredAuthenticationInspection() {
-  return {
-    fields: [adapterField("service_url", "Service URL")],
-    settings: [],
-    configuredSecretKeys: [],
-    fieldProblems: [],
-    authenticationMethods: [
-      {
-        key: "provider/device",
-        displayName: "Sign in",
-        interactions: [],
-        fields: [],
-      },
-    ],
-  };
-}
-
-export function configurationInspection(revision: string) {
-  return {
-    fields: [
-      {
-        ...adapterField("revision", "Catalog revision"),
-        defaultValue: { kind: "text", value: "v1" },
-        options: [
-          { displayName: "Revision v1", value: { kind: "text", value: "v1" } },
-          { displayName: "Revision v2", value: { kind: "text", value: "v2" } },
-        ],
-      },
-      { ...adapterField("api_token", "API token"), secret: true },
-    ],
-    settings: [{ key: "revision", value: { kind: "text", value: revision } }],
-    configuredSecretKeys: ["api_token"],
-    fieldProblems: [],
-    authenticationMethods: [],
-  };
-}
-
-export function inputRequiredAuthentication() {
-  return {
-    id: authenticationId,
-    status: "inputRequired",
-    accounts: [],
-    error: null,
-    retryAfter: null,
-    prompt: {
-      message: "Enter the fixture verification code.",
-      verificationUrl: "",
-      userCode: "",
-      fields: [adapterField("verification_code", "Verification code")],
-    },
-  };
-}
-
-export function waitingAuthentication() {
-  return {
-    id: authenticationId,
-    status: "waiting",
-    accounts: [],
-    error: null,
-    retryAfter: { seconds: "0", nanoseconds: 0 },
-    prompt: {
-      message: "Complete authentication with the provider.",
-      verificationUrl: "",
-      userCode: "",
-      fields: [],
-    },
-  };
-}
-
-export function completedAuthentication() {
-  return {
-    id: authenticationId,
-    status: "completed",
-    accounts: [{ key: { namespace: "fixture", value: "account/alex" }, displayName: "Alex" }],
-    error: null,
-    retryAfter: null,
-    prompt: null,
-  };
-}
-
-export function adapterField(key: string, displayName: string) {
+export function adapterField(key: string, displayName: string, overrides: Partial<AdapterField> = {}): AdapterField {
   return {
     key,
     displayName,
@@ -118,5 +20,63 @@ export function adapterField(key: string, displayName: string) {
     defaultValue: null,
     options: [],
     optionsOnly: false,
+    ...overrides,
   };
+}
+
+export function inspection(overrides: Partial<ConnectionInspection> = {}): ConnectionInspection {
+  return {
+    fields: [],
+    settings: [],
+    configuredSecretKeys: [],
+    fieldProblems: [],
+    authenticationMethods: [],
+    ...overrides,
+  };
+}
+
+export const signInMethod = {
+  key: "fixture_prompt",
+  displayName: "Fixture prompt",
+  interactions: [],
+  fields: [adapterField("account_name", "Account name")],
+};
+
+export function savedConfiguration(revision: string) {
+  return inspection({
+    fields: [
+      adapterField("revision", "Catalog revision", {
+        options: ["v1", "v2"].map((value) => ({ displayName: `Revision ${value}`, value: { kind: "text", value } })),
+      }),
+      adapterField("api_token", "API token", { secret: true }),
+    ],
+    settings: [{ key: "revision", value: { kind: "text", value: revision } }],
+    configuredSecretKeys: ["api_token"],
+  });
+}
+
+export function signIn(overrides: Partial<AuthenticationStep> = {}): AuthenticationStep {
+  return {
+    id: authenticationId,
+    status: "waiting",
+    accounts: [],
+    retryAfter: { seconds: "0", nanoseconds: 0 },
+    prompt: {
+      message: "Complete authentication with the provider.",
+      verificationUrl: "",
+      userCode: "",
+      fields: [],
+    },
+    ...overrides,
+  };
+}
+
+export function promptedSignIn(...fields: AdapterField[]) {
+  const prompt = { message: "Enter the requested values.", verificationUrl: "", userCode: "", fields };
+  return signIn({ status: "inputRequired", retryAfter: null, prompt });
+}
+
+export function completedSignIn() {
+  const accounts = [{ key: { namespace: "fixture", value: "account/alex" }, displayName: "Alex" }];
+  return signIn({ status: "completed", accounts, retryAfter: null, prompt: null });
 }

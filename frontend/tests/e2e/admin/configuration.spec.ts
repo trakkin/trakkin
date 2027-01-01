@@ -1,6 +1,6 @@
 import { overview } from "#tests/e2e/admin/fixtures.ts";
-import { configuration, fallback, json, mockApi } from "#tests/support/api.ts";
 import { expect, test } from "#tests/support/app.ts";
+import { configuration, fallback, json, mockApi } from "#tests/support/legacy.ts";
 
 test("an administrator can save a public URL and undo a pending change", async ({ page }) => {
   const address = "https://media.example.org/team/reader";

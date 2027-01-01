@@ -1,5 +1,5 @@
-import { fallback, json, mockApi } from "#tests/support/api.ts";
 import { expect, test } from "#tests/support/app.ts";
+import { fallback, json, mockApi } from "#tests/support/legacy.ts";
 
 test("integration tabs and composers follow browser history and reload", async ({ page }) => {
   await mockApi(page, async (route) => {

@@ -1,9 +1,9 @@
 import type { Finding, FindingItem, MappingEntry, Policy, Run } from "#/lib/api/generated/client.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
-import { checked } from "#tests/e2e/mappings/fixtures.ts";
-import { connection, fallback, json, mockApi, runId, source, sourceId, timestamp } from "#tests/support/api.ts";
 import { expect, inspector, test } from "#tests/support/app.ts";
 import { catalogEntry, catalogPage, noArtwork } from "#tests/support/catalog.ts";
+import { connection, fallback, json, mockApi, runId, source, sourceId, timestamp } from "#tests/support/legacy.ts";
+import { checked } from "#tests/support/mappings.ts";
 
 const destination = "22222222-3333-4444-5555-666666666666";
 const policy: Policy = {

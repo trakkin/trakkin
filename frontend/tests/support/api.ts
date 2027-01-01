@@ -1,90 +1,37 @@
-import type { Page, Route } from "@playwright/test";
-import type { ConnectionDiscovery } from "#/lib/api/connections.ts";
-import type {
-  ConnectionResponse,
-  InstanceSettings,
-  MappingSourceResponse as MappingSource,
-  ProviderResponse,
-  Scan,
-} from "#/lib/api/generated/client.ts";
-import { mappingPage, state } from "#tests/e2e/mappings/fixtures.ts";
+import type { BrowserContext, Page, Route } from "@playwright/test";
+import type { InstanceSettings, Session } from "#/lib/api/generated/client.ts";
+import { checked, localSource, mappingPage, sourceList, state } from "#tests/support/mappings.ts";
+import { provider } from "#tests/support/providers.ts";
 
-const providerSourceId = "88888888-8888-4888-8888-888888888888";
+type Call = {
+  body: any;
+  headers: Record<string, string>;
+  params: string[];
+  query: URLSearchParams;
+};
+type Answer = ((call: Call) => unknown) | object | string | number | boolean | null | undefined;
+type Routes = Record<string, Answer>;
+
+class Reply {
+  constructor(readonly response: NonNullable<Parameters<Route["fulfill"]>[0]>) {}
+}
 
 export const administrator = { id: "00000000-0000-0000-0000-000000000001", name: "Alex", admin: true };
-export const connectionId = "22222222-2222-2222-2222-222222222222";
-export const sourceId = "33333333-3333-3333-3333-333333333333";
-export const runId = "44444444-4444-4444-4444-444444444444";
-export const discoveryId = "99999999-9999-4999-8999-999999999999";
-export const authenticationId = "77777777-7777-7777-7777-777777777777";
-export const timestamp = "2030-01-02T03:04:05Z";
-export const localMappingSource = {
-  id: "local",
-  priority: 0,
-  displayName: "Local",
-  kind: "local" as const,
-  enabled: true,
-  url: null,
-  branch: null,
-  intervalMinutes: null,
-  cachedRecords: "2",
-  revision: "a".repeat(40),
-  lastCheckedAt: null,
-  checkStartedAt: null,
-  lastSuccessfulCheckAt: null,
-  lastUpdatedAt: null,
-  nextCheckAt: null,
-  consecutiveFailures: 0,
-  lastError: null,
-} satisfies MappingSource;
-export const activeFixtureProvider = {
-  providerId: `${providerSourceId}/dev.trakkin.fixture`,
-  sourceId: providerSourceId,
-  name: "Fixture",
-  description: "Deterministic provider",
-  version: "1.0.0",
-  platform: "linux/amd64",
-  indexDigest: `sha256:${"a".repeat(64)}`,
-  binaryDigest: `sha256:${"b".repeat(64)}`,
-  updatePolicy: "manual" as const,
-  availableUpdate: null,
-  lastUpdateError: null,
-  installedAt: timestamp,
-  updatedAt: timestamp,
-  icon: null,
-} satisfies ProviderResponse;
 
-export const connection = {
-  id: connectionId,
-  providerId: activeFixtureProvider.providerId,
-  displayName: "Fixture account",
-  status: "ready",
-  checks: { follow: true, timer: "0 0 * * *" },
-  createdAt: timestamp,
-  updatedAt: timestamp,
-} satisfies ConnectionResponse;
+export function session(overrides: Partial<Session> = {}): Session {
+  return {
+    user: administrator,
+    setupRequired: false,
+    authenticationDisabled: false,
+    canDisableAuthentication: false,
+    password: true,
+    oidc: false,
+    ...overrides,
+  };
+}
 
-export const source = {
-  id: sourceId,
-  included: true,
-  accountId: "55555555-5555-5555-5555-555555555555",
-  accountDisplayName: "Alex",
-  displayName: "Fixture Catalog",
-  kind: { namespace: "fixture", name: "media" },
-  availability: "available",
-  icon: null,
-};
-
-export const configuration: InstanceSettings = {
-  activeBindAddress: "127.0.0.1:8725",
-  bindAddress: "127.0.0.1:8725",
-  bindAddressManaged: true,
-  defaultBindAddress: "127.0.0.1:8725",
-  publicUrlManaged: false,
-  publicUrlRequired: false,
-  authManaged: false,
-  embedded: true,
-  options: Object.entries({
+export function instanceSettings(overrides: Partial<InstanceSettings> = {}): InstanceSettings {
+  const options = {
     PASSWORD_ENABLED: "true",
     OIDC_ALLOW_REGISTRATION: "true",
     SESSION_LIFETIME: "24h",
@@ -92,96 +39,111 @@ export const configuration: InstanceSettings = {
     UPDATE_CHECKS_ENABLED: "true",
     UPDATE_CHECK_INTERVAL: "24h",
     RECOVERY_RETENTION_DAYS: "30",
-  }).map(([key, value]) => ({ variable: `TRAKKIN_APP_${key}`, value, defaultValue: value, source: "default" })),
+  };
+  return {
+    activeBindAddress: "127.0.0.1:8725",
+    bindAddress: "127.0.0.1:8725",
+    bindAddressManaged: true,
+    defaultBindAddress: "127.0.0.1:8725",
+    publicUrlManaged: false,
+    publicUrlRequired: false,
+    authManaged: false,
+    embedded: true,
+    options: Object.entries(options).map(([key, value]) => ({
+      variable: `TRAKKIN_APP_${key}`,
+      value,
+      defaultValue: value,
+      source: "default",
+    })),
+    ...overrides,
+  };
+}
+
+const defaults: Routes = {
+  "GET /activity": { events: [], nextCursor: null },
+  "GET /admin/audit": [],
+  "GET /auth/session": session(),
+  "GET /connections": [],
+  "GET /connections/*/discovery": null,
+  "GET /connections/*/inspection": {
+    fields: [],
+    settings: [],
+    configuredSecretKeys: [],
+    fieldProblems: [],
+    authenticationMethods: [],
+  },
+  "GET /connections/*/sources": [],
+  "GET /logs": { entries: [], hasMoreBefore: false, hasMoreAfter: false },
+  "GET /logs/stream": reply({ contentType: "text/event-stream", body: ":ping\n\n" }),
+  "GET /mappings": mappingPage([]),
+  "GET /mappings/entries": [],
+  "GET /mappings/sources": sourceList([localSource]),
+  "GET /mappings/state": state([]),
+  "POST /mappings/check": ({ body }) => checked(body),
+  "GET /notifications": [],
+  "GET /provider-sources": [],
+  "GET /providers": [provider()],
+  "GET /settings/instance": instanceSettings(),
+  "GET /settings/sign-in": { ownerLinked: false, hasPassword: true, managed: false, hasSecret: false },
+  "GET /sources/*/items/filters": [
+    {
+      group: "identifiers",
+      name: "key",
+      label: "Item key",
+      valueType: "text",
+      options: [],
+      operators: [{ name: "eq", label: "is", arity: "one" }],
+    },
+  ],
+  "GET /sources/*/items/*/artwork/*": apiError(404, "image_not_found", "Image not found"),
+  "GET /sources/*/items/*/events": { events: [], nextCursor: null },
+  "GET /sources/*/items/*/locks": [],
+  "GET /sources/*/profile": {
+    callbacks: false,
+    capabilityProfiles: [],
+    listEvents: false,
+    maximumWrites: 0,
+    lookupNamespaces: [],
+    writeEvents: false,
+    firstWatchOnly: false,
+  },
+  "GET /sources/*/scans/latest": null,
+  "GET /sync/findings": { groups: [], nextCursor: null },
+  "GET /sync/policies": [],
+  "GET /sync/runs": { runs: [], nextCursor: null },
 };
 
-export async function mockApi(page: Page, handler: (route: Route) => Promise<unknown>) {
-  await page.route("**/api/v1/**", handler);
+/**
+ * Answers the API from a table of routes such as `"GET /connections/*"`, where `*` stands for one path segment.
+ * An answer is a JSON value, a `reply()`, or a function that returns either. `undefined` means no content.
+ * The first match wins, and the routes of a test come before the defaults.
+ */
+export async function mockApi(target: Page | BrowserContext, routes: Routes = {}) {
+  await target.route("**/api/v1/**", async (route) => {
+    const request = route.request();
+    const { pathname, searchParams } = new URL(request.url());
+    const path = `${request.method()} ${pathname.replace("/api/v1", "")}`;
+    for (const [pattern, answer] of [...Object.entries(routes), ...Object.entries(defaults)]) {
+      const match = new RegExp(`^${pattern.replaceAll("*", "([^/]+)")}$`).exec(path);
+      if (!match) continue;
+      const call: Call = {
+        body: request.postDataJSON(),
+        headers: request.headers(),
+        params: match.slice(1).map(decodeURIComponent),
+        query: searchParams,
+      };
+      const value = typeof answer === "function" ? await answer(call) : answer;
+      if (value instanceof Reply) return route.fulfill(value.response);
+      return route.fulfill(value === undefined ? { status: 204 } : { json: value });
+    }
+    throw new Error(`Unexpected API request: ${path}`);
+  });
 }
 
-export async function json(route: Route, body: unknown, status = 200) {
-  await route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+export function reply(response: Reply["response"]) {
+  return new Reply(response);
 }
 
-export async function fallback(route: Route) {
-  const request = route.request();
-  const url = new URL(request.url());
-  if (request.method() !== "GET") throw new Error(`Unexpected mutation: ${request.method()} ${url.pathname}`);
-  if (url.pathname === "/api/v1/settings/instance") return json(route, configuration);
-  if (url.pathname === "/api/v1/settings/sign-in")
-    return json(route, { ownerLinked: false, hasPassword: true, managed: false, hasSecret: false });
-  if (url.pathname === "/api/v1/admin/audit") return json(route, []);
-  if (url.pathname === "/api/v1/auth/session")
-    return json(route, {
-      user: administrator,
-      setupRequired: false,
-      authenticationDisabled: false,
-      canDisableAuthentication: false,
-      password: true,
-      oidc: false,
-    });
-  if (url.pathname === "/api/v1/notifications" || url.pathname === "/api/v1/connections") return json(route, []);
-  if (url.pathname === "/api/v1/mappings/state") return json(route, state([]));
-  if (url.pathname === "/api/v1/mappings") return json(route, mappingPage([]));
-  if (url.pathname === "/api/v1/mappings/entries") return json(route, []);
-  if (/^\/api\/v1\/sources\/[^/]+\/items\/filters$/.test(url.pathname))
-    return json(route, [
-      {
-        group: "identifiers",
-        name: "key",
-        label: "Item key",
-        valueType: "text",
-        options: [],
-        operators: [{ name: "eq", label: "is", arity: "one" }],
-      },
-    ]);
-  if (/^\/api\/v1\/sources\/[^/]+\/items\/[^/]+\/artwork\/[^/]+$/.test(url.pathname))
-    return apiError(route, 404, "image_not_found", "Image not found");
-  if (/^\/api\/v1\/sources\/[^/]+\/profile$/.test(url.pathname))
-    return json(route, {
-      callbacks: false,
-      capabilityProfiles: [],
-      listEvents: false,
-      maximumWrites: 0,
-      lookupNamespaces: [],
-      writeEvents: false,
-      firstWatchOnly: false,
-    });
-  if (url.pathname === "/api/v1/activity") return json(route, { events: [], nextCursor: null });
-  if (url.pathname === "/api/v1/provider-sources") return json(route, []);
-  if (/^\/api\/v1\/connections\/[^/]+\/discovery$/.test(url.pathname)) return json(route, null);
-  if (url.pathname === "/api/v1/sync/runs") return json(route, { runs: [], nextCursor: null });
-  if (url.pathname === "/api/v1/sync/findings") return json(route, { groups: [], nextCursor: null });
-  if (url.pathname === "/api/v1/sync/policies" || /^\/api\/v1\/sources\/[^/]+\/items\/[^/]+\/locks$/.test(url.pathname))
-    return json(route, []);
-  if (/^\/api\/v1\/sources\/[^/]+\/scans\/latest$/.test(url.pathname)) return json(route, null);
-  if (url.pathname === "/api/v1/mappings/sources") {
-    return json(route, { fingerprint: "e".repeat(64), sources: [localMappingSource] });
-  }
-  if (url.pathname === "/api/v1/providers") {
-    return json(route, [activeFixtureProvider]);
-  }
-  throw new Error(`Unexpected API request: ${request.method()} ${url.pathname}`);
-}
-
-export async function apiError(route: Route, status: number, code: string, message: string) {
-  await json(route, { code, message, fieldProblems: [] }, status);
-}
-
-export function refreshScan(status: Scan["status"] = "complete", nativeSource = sourceId): Scan {
-  return { id: runId, sourceId: nativeSource, status, itemCount: status === "complete" ? 1 : 0 };
-}
-
-export function discovery(status: ConnectionDiscovery["status"], terminal: boolean): ConnectionDiscovery {
-  return {
-    id: discoveryId,
-    connectionId,
-    status,
-    terminal,
-    cancelRequested: false,
-    createdAt: Date.parse(timestamp),
-    startedAt: terminal ? Date.parse(timestamp) : null,
-    finishedAt: terminal ? Date.parse(timestamp) : null,
-    error: null,
-  };
+export function apiError(status: number, code: string, message: string) {
+  return reply({ status, json: { code, message, fieldProblems: [] } });
 }

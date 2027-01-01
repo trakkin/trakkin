@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
-import { fallback, json, mockApi } from "#tests/support/api.ts";
 import { expect, test } from "#tests/support/app.ts";
+import { fallback, json, mockApi } from "#tests/support/legacy.ts";
 
 test("jump to latest appears when reading older logs and keeps messages in view", async ({ page }) => {
   const entries = Array.from({ length: 60 }, (_, i) => ({

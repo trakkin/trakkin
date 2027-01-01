@@ -1,6 +1,6 @@
 import type { Artwork, Entry, Page } from "#/lib/api/generated/client.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
-import { sourceId } from "#tests/support/api.ts";
+import { sourceId } from "#tests/support/legacy.ts";
 
 export const noArtwork: Artwork = { portrait: null, landscape: null, square: null };
 

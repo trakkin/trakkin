@@ -1,9 +1,9 @@
 import type { MappingCatalogItem, MappingResult } from "#/lib/api/generated/client.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
-import { checked, claim, corrected, fingerprint, mappingPage, original, state } from "#tests/e2e/mappings/fixtures.ts";
-import { fallback, json, localMappingSource, mockApi } from "#tests/support/api.ts";
 import { expect, test } from "#tests/support/app.ts";
 import { catalogEntry, noArtwork } from "#tests/support/catalog.ts";
+import { fallback, json, localMappingSource, mockApi } from "#tests/support/legacy.ts";
+import { checked, claim, corrected, fingerprint, mappingPage, original, state } from "#tests/support/mappings.ts";
 import { inspectMapping } from "#tests/support/mappings.ts";
 
 const example: MappingCatalogItem = {

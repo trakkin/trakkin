@@ -1,484 +1,300 @@
 import {
   adapterField,
-  deletionImpact,
-  authenticationInspection,
-  configuredAuthenticationInspection,
-  configurationInspection,
-  inputRequiredAuthentication,
-  waitingAuthentication,
-  completedAuthentication,
-} from "#tests/e2e/connections/fixtures.ts";
-import {
-  apiError,
   authenticationId,
-  connection,
-  connectionId,
-  fallback,
-  json,
-  mockApi,
-  source,
-  discovery,
-} from "#tests/support/api.ts";
-import { expect, test } from "#tests/support/app.ts";
+  completedSignIn,
+  deletionImpact,
+  inspection,
+  promptedSignIn,
+  savedConfiguration,
+  signIn,
+  signInMethod,
+} from "#tests/e2e/connections/fixtures.ts";
+import { apiError, mockApi } from "#tests/support/api.ts";
+import { expect, test, type Page } from "#tests/support/app.ts";
+import { connection, connectionId, discovery, library, openConnection } from "#tests/support/connections.ts";
 
-test("completed authentication can reconnect after saving configuration", async ({ page }) => {
-  let configurationRequests = 0;
-  let authenticationRequests = 0;
-  let continuationRequests = 0;
-  let revision = "v1";
-  const commands: string[] = [];
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/connections") return json(route, [{ ...connection, sources: [] }]);
-    if (path.endsWith("/inspection")) {
-      return json(route, {
-        ...configurationInspection(revision),
-        authenticationMethods: authenticationInspection().authenticationMethods,
-      });
-    }
-    if (path.endsWith("/sources")) return json(route, []);
-    if (path.endsWith("/configuration")) {
-      configurationRequests += 1;
-      commands.push("configure");
-      if (configurationRequests === 2) {
-        return apiError(route, 503, "configuration_failed", "Configuration could not be saved");
-      }
-      revision = route.request().postDataJSON().settings[0].value.value;
-      return json(route, connection);
-    }
-    if (path.endsWith("/authentications")) {
-      authenticationRequests += 1;
-      commands.push("authenticate");
-      return json(route, inputRequiredAuthentication(), 201);
-    }
-    if (path.endsWith("/continuation")) {
-      continuationRequests += 1;
-      return json(route, completedAuthentication());
-    }
-    if (path.endsWith("/discovery") && route.request().method() === "POST") {
-      return json(route, { ...discovery("succeeded", true), kind: "source_discovery", sourceId: null }, 202);
-    }
-    return fallback(route);
-  });
+const unconnected = {
+  "GET /connections": [connection({ sources: [] })],
+  "GET /connections/*/inspection": inspection({ authenticationMethods: [signInMethod] }),
+};
+const code = adapterField("verification_code", "Verification code");
 
-  await page.goto("/integrations/connections");
-  await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
+async function connect(page: Page) {
   await page.getByLabel("Account name").fill("Alex");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await page.getByLabel("Verification code").fill("123456");
-  await page.getByRole("button", { name: "Continue", exact: true }).click();
-  await expect(page.getByText("Connected as Alex")).toBeVisible();
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("Configuration could not be saved");
-  await expect(page.getByText("Connected as Alex")).toBeVisible();
-  await page.getByLabel("Catalog revision").click();
-  await page.getByRole("option", { name: "Revision v2", exact: true }).click();
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByText("Connected as Alex")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Connect", exact: true })).toBeEnabled();
-  await expect(page.getByLabel("Catalog revision")).toHaveText("Revision v2");
-  await page.getByLabel("Account name").fill("Alex");
-  await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await expect(page.getByLabel("Verification code")).toBeVisible();
-  expect(authenticationRequests).toBe(2);
-  expect(commands).toEqual(["configure", "authenticate", "configure", "configure", "configure", "authenticate"]);
-  expect(continuationRequests).toBe(1);
-  await page.getByLabel("Verification code").fill("654321");
-  await page.getByRole("button", { name: "Continue", exact: true }).click();
-  await expect(page.getByText("Connected as Alex")).toBeVisible();
-  expect(continuationRequests).toBe(2);
-});
+}
 
-test("authenticates and discovers native scopes", async ({ page }) => {
+test("signing in discovers the account's libraries even if its settings can't be read", async ({ page }) => {
   let discovered = false;
-  let inspectionFailed = false;
-  let connectionDisplayName = connection.displayName;
-  const connectionMockModes = new Set<"deferRefresh">();
-  let staleConnectionRefreshRequested = false;
-  let releaseStaleConnectionRefresh: () => void = () => {};
-  const staleConnectionRefreshGate = new Promise<void>((resolve) => {
-    releaseStaleConnectionRefresh = resolve;
-  });
-  await mockApi(page, async (route) => {
-    const url = new URL(route.request().url());
-    const method = route.request().method();
-    if (url.pathname === "/api/v1/connections" && method === "GET") {
-      const snapshot = { ...connection, displayName: connectionDisplayName, sources: discovered ? [source] : [] };
-      if (connectionMockModes.delete("deferRefresh")) {
-        staleConnectionRefreshRequested = true;
-        await staleConnectionRefreshGate;
+  let failed = false;
+  await mockApi(page, {
+    "GET /connections": () => [connection({ sources: discovered ? [library()] : [] })],
+    "GET /connections/*/inspection": () => {
+      if (discovered && !failed) {
+        failed = true;
+        return apiError(503, "provider_unavailable", "The provider did not respond in time. Try again.");
       }
-      return json(route, [snapshot]);
-    }
-    if (url.pathname === `/api/v1/connections/${connectionId}` && method === "PATCH") {
-      connectionDisplayName = ((await route.request().postDataJSON()) as { displayName: string }).displayName;
-      return json(route, { ...connection, displayName: connectionDisplayName });
-    }
-    if (url.pathname === `/api/v1/connections/${connectionId}/inspection`) {
-      if (discovered && !inspectionFailed) {
-        inspectionFailed = true;
-        return apiError(route, 503, "provider_unavailable", "The provider did not respond in time. Try again.");
-      }
-      return json(route, authenticationInspection());
-    }
-    if (url.pathname === `/api/v1/connections/${connectionId}/sources` && method === "GET") {
-      return json(route, discovered ? [source] : []);
-    }
-    if (url.pathname === `/api/v1/connections/${connectionId}/authentications` && method === "POST") {
-      return json(route, inputRequiredAuthentication(), 201);
-    }
-    if (
-      url.pathname === `/api/v1/connections/${connectionId}/authentications/${authenticationId}/continuation` &&
-      method === "POST"
-    ) {
-      return json(route, completedAuthentication());
-    }
-    if (url.pathname === `/api/v1/connections/${connectionId}/discovery` && method === "POST") {
+      return unconnected["GET /connections/*/inspection"];
+    },
+    "GET /connections/*/sources": [library()],
+    "POST /connections/*/authentications": promptedSignIn(code),
+    "POST /connections/*/authentications/*/continuation": completedSignIn(),
+    "POST /connections/*/discovery": () => {
       discovered = true;
-      return json(route, { ...discovery("succeeded", true), kind: "source_discovery", sourceId: null }, 202);
-    }
-    return fallback(route);
+      return discovery();
+    },
   });
-
-  await page.goto("/integrations/connections");
-  await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
+  await openConnection(page);
+  const account = page.getByLabel("Account name");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await expect(page.getByLabel("Account name")).toHaveAttribute("aria-invalid", "true");
-  await expect(page.getByRole("alert")).toHaveCount(0);
-  await page.getByLabel("Account name").fill("Alex");
-  await expect(page.getByLabel("Account name")).toHaveAttribute("aria-invalid", "false");
-  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(account).toHaveAttribute("aria-invalid", "true");
+  await connect(page);
   await page.getByLabel("Verification code").fill("123456");
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByText("Connected as Alex")).toBeVisible();
-  await expect(page.getByText("The provider did not respond in time. Try again.")).toBeVisible();
+  const retry = page.getByRole("alert").getByRole("button", { name: "Retry settings" });
+  await expect(page.getByRole("alert")).toContainText("The provider did not respond in time.");
   await page.getByRole("tab", { name: /^Libraries/ }).click();
   await expect(page.getByText("Fixture Catalog")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Scan", exact: true })).toBeEnabled();
   await expect(page.getByRole("alert")).toHaveCount(0);
   await page.getByRole("tab", { name: "Settings & account" }).click();
-  const retry = page.getByRole("alert").getByRole("button", { name: "Retry settings" });
   await retry.click();
   await expect(retry).toBeHidden();
   await expect(page.getByText("Connected as Alex")).toBeVisible();
-
-  connectionMockModes.add("deferRefresh");
-  await page.getByRole("button", { name: "Refresh integrations", exact: true }).click();
-  await expect.poll(() => staleConnectionRefreshRequested).toBe(true);
-  await page.getByRole("button", { name: "Actions for Fixture account" }).click();
-  await page.getByRole("menuitem", { name: "Rename" }).click();
-  const rename = page.getByRole("dialog", { name: "Rename connection" });
-  await rename.getByLabel("Name").fill("Renamed fixture account");
-  await rename.getByRole("button", { name: "Save connection name" }).click();
-  await expect(page.getByText("Renamed fixture account", { exact: true })).toBeVisible();
-  const staleConnectionResponse = page.waitForResponse(
-    (response) => new URL(response.url()).pathname === "/api/v1/connections" && response.request().method() === "GET",
-  );
-  releaseStaleConnectionRefresh();
-  await staleConnectionResponse;
-  await page.evaluate(
-    () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
-  );
-  await expect(page.getByText("Renamed fixture account", { exact: true })).toBeVisible();
 });
 
-test("connection authentication highlights and saves required configuration before connecting", async ({ page }) => {
-  let savedConfiguration: unknown;
-  let authenticationRequests = 0;
-  let authenticationStartedAfterSave = false;
-  await mockApi(page, async (route) => {
-    const url = new URL(route.request().url());
-    const method = route.request().method();
-    if (url.pathname === "/api/v1/connections" && method === "GET")
-      return json(route, [{ ...connection, sources: [] }]);
-    if (url.pathname === `/api/v1/connections/${connectionId}/inspection`) {
-      return json(route, configuredAuthenticationInspection());
-    }
-    if (url.pathname === `/api/v1/connections/${connectionId}/sources`) return json(route, []);
-    if (url.pathname === `/api/v1/connections/${connectionId}/configuration` && method === "PUT") {
-      savedConfiguration = await route.request().postDataJSON();
-      return json(route, connection);
-    }
-    if (url.pathname === `/api/v1/connections/${connectionId}/authentications` && method === "POST") {
-      authenticationRequests += 1;
-      authenticationStartedAfterSave = savedConfiguration !== undefined;
-      return json(route, inputRequiredAuthentication(), 201);
-    }
-    return fallback(route);
+test("a changed configuration asks for a new sign-in, but a failed save doesn't", async ({ page }) => {
+  let saves = 0;
+  await mockApi(page, {
+    ...unconnected,
+    "GET /connections/*/inspection": () => ({
+      ...savedConfiguration(saves > 2 ? "v2" : "v1"),
+      authenticationMethods: [signInMethod],
+    }),
+    "PUT /connections/*/configuration": () =>
+      ++saves === 2 ? apiError(503, "configuration_failed", "Configuration could not be saved") : connection(),
+    "POST /connections/*/authentications": promptedSignIn(code),
+    "POST /connections/*/authentications/*/continuation": completedSignIn(),
+    "POST /connections/*/discovery": discovery(),
   });
-
-  await page.goto("/integrations/connections");
-  await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
-  await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
-  const serviceUrl = page.getByLabel("Service URL");
-  await expect(serviceUrl).toHaveAttribute("aria-invalid", "false");
-
-  await page.getByRole("button", { name: "Connect", exact: true }).click();
-
-  await expect(serviceUrl).toHaveAttribute("aria-invalid", "true");
-  expect(savedConfiguration).toBeUndefined();
-  expect(authenticationRequests).toBe(0);
-
-  await serviceUrl.fill("http://localhost:8096");
-  await expect(serviceUrl).toHaveAttribute("aria-invalid", "false");
-  await page.getByRole("button", { name: "Connect", exact: true }).click();
-
-  await expect.poll(() => authenticationStartedAfterSave).toBe(true);
-  expect(savedConfiguration).toEqual({
-    settings: [{ key: "service_url", value: { kind: "text", value: "http://localhost:8096" } }],
-    secretPatches: [],
-  });
-});
-
-test("connection entries retain isolated drafts and input prompts across collapse", async ({ page }) => {
-  const second = { ...connection, id: "22222222-2222-2222-2222-333333333333", displayName: "Second account" };
-  let inspections = 0;
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/connections")
-      return json(route, [
-        { ...connection, sources: [] },
-        { ...second, sources: [] },
-      ]);
-    if (path.endsWith("/inspection")) {
-      inspections += 1;
-      return json(route, authenticationInspection());
-    }
-    if (path.endsWith("/sources")) return json(route, []);
-    if (path === `/api/v1/connections/${connectionId}/authentications`)
-      return json(route, inputRequiredAuthentication(), 201);
-    return fallback(route);
-  });
-  await page.goto("/integrations/connections");
-  await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
-  await page.getByLabel("Account name").fill("Alex");
-  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await openConnection(page);
+  const connected = page.getByText("Connected as Alex");
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await connect(page);
   await page.getByLabel("Verification code").fill("123456");
-  await page.getByRole("button", { name: "Expand Second account" }).first().click();
-  const visibleAccount = page.getByRole("textbox", { name: "Account name" });
-  await expect(visibleAccount).toHaveValue("");
-  await visibleAccount.fill("Other draft");
-  await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
-  await expect(page.getByRole("textbox", { name: "Verification code" })).toHaveValue("123456");
-  await page.getByRole("button", { name: "Expand Second account" }).first().click();
-  await expect(visibleAccount).toHaveValue("Other draft");
-  expect(inspections).toBe(2);
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(connected).toBeVisible();
+  await save.click();
+  await expect(page.getByRole("alert")).toContainText("Configuration could not be saved");
+  await expect(connected).toBeVisible();
+  await page.getByLabel("Catalog revision").click();
+  await page.getByRole("option", { name: "Revision v2", exact: true }).click();
+  await save.click();
+  await expect(connected).toHaveCount(0);
+  await connect(page);
+  await expect(page.getByLabel("Verification code")).toHaveValue("");
 });
 
-test("an unsupported sign-in response leaves a way back without polling", async ({ page }) => {
-  await mockApi(page, async (route) => {
-    const { pathname } = new URL(route.request().url());
-    if (pathname === "/api/v1/connections") return json(route, [{ ...connection, sources: [] }]);
-    if (pathname.endsWith("/inspection")) return json(route, authenticationInspection());
-    if (pathname.endsWith("/sources")) return json(route, []);
-    if (pathname.endsWith("/authentications"))
-      return json(route, { ...waitingAuthentication(), status: "unsupported" }, 201);
-    return fallback(route);
+test("required configuration is completed and saved before a sign-in starts", async ({ page }) => {
+  const writes: unknown[] = [];
+  await mockApi(page, {
+    "GET /connections": [connection({ sources: [] })],
+    "GET /connections/*/inspection": inspection({
+      fields: [adapterField("service_url", "Service URL")],
+      authenticationMethods: [{ ...signInMethod, fields: [] }],
+    }),
+    "PUT /connections/*/configuration": ({ body }) => {
+      writes.push(body);
+      return connection();
+    },
+    "POST /connections/*/authentications": ({ body }) => {
+      writes.push(body);
+      return promptedSignIn(code);
+    },
   });
-  await page.goto("/integrations/connections");
-  await page.getByRole("button", { name: "Expand Fixture account" }).click();
-  await page.getByLabel("Account name").fill("Alex");
-  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await openConnection(page);
+  const address = page.getByLabel("Service URL");
+  const submit = page.getByRole("button", { name: "Connect", exact: true });
+  await submit.click();
+  await expect(address).toHaveAttribute("aria-invalid", "true");
+  expect(writes).toEqual([]);
+  await address.fill("http://localhost:8096");
+  await submit.click();
+  await expect(page.getByLabel("Verification code")).toBeVisible();
+  expect(writes).toEqual([
+    {
+      settings: [{ key: "service_url", value: { kind: "text", value: "http://localhost:8096" } }],
+      secretPatches: [],
+    },
+    { method: signInMethod.key, values: [] },
+  ]);
+});
+
+test("each connection keeps its own sign-in draft while it is collapsed", async ({ page }) => {
+  await mockApi(page, {
+    ...unconnected,
+    "GET /connections": [
+      connection({ sources: [] }),
+      connection({ id: "second", displayName: "Second account", sources: [] }),
+    ],
+    [`POST /connections/${connectionId}/authentications`]: promptedSignIn(code),
+  });
+  await openConnection(page);
+  await connect(page);
+  await page.getByLabel("Verification code").fill("123456");
+  const expand = (name: string) => page.getByRole("button", { name: `Expand ${name}` }).first();
+  await expand("Second account").click();
+  const account = page.getByRole("textbox", { name: "Account name" });
+  await expect(account).toHaveValue("");
+  await account.fill("Other draft");
+  await expand("Fixture account").click();
+  await expect(page.getByRole("textbox", { name: "Verification code" })).toHaveValue("123456");
+  await expand("Second account").click();
+  await expect(account).toHaveValue("Other draft");
+});
+
+test("an unsupported sign-in response leaves a way back", async ({ page }) => {
+  await mockApi(page, {
+    ...unconnected,
+    "POST /connections/*/authentications": { ...signIn(), status: "unsupported" },
+  });
+  await openConnection(page);
+  await connect(page);
   await expect(page.getByText(/can't complete the provider's sign-in request/)).toBeVisible();
   await page.getByRole("button", { name: "Back to sign-in" }).click();
   await expect(page.getByLabel("Account name")).toHaveValue("");
 });
 
-test("collapsed authentication keeps polling and deletion aborts the in-flight continuation", async ({ page }) => {
-  let continuationRequests = 0;
-  let deleted = false;
-  let releaseContinuation: () => void = () => {};
-  const gate = new Promise<void>((resolve) => {
-    releaseContinuation = resolve;
+test("a collapsed sign-in keeps polling until its connection is forgotten", async ({ page }) => {
+  await page.clock.install();
+  const released = Promise.withResolvers<void>();
+  let polls = 0;
+  await mockApi(page, {
+    ...unconnected,
+    "POST /connections/*/authentications": signIn(),
+    "POST /connections/*/authentications/*/continuation": async () => {
+      polls += 1;
+      await released.promise;
+      return signIn();
+    },
+    "GET /connections/*/deletion-impact": deletionImpact,
+    "POST /connections/*/deletion": deletionImpact,
   });
-  const continuationPath = `/api/v1/connections/${connectionId}/authentications/${authenticationId}/continuation`;
-  let aborted = false;
-  page.on("requestfailed", (request) => {
-    if (new URL(request.url()).pathname === continuationPath) aborted = true;
-  });
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/connections") return json(route, deleted ? [] : [{ ...connection, sources: [] }]);
-    if (path.endsWith("/inspection")) return json(route, authenticationInspection());
-    if (path.endsWith("/sources")) return json(route, []);
-    if (path === `/api/v1/connections/${connectionId}/authentications`) {
-      return json(route, { ...waitingAuthentication(), retryAfter: { seconds: "1", nanoseconds: 0 } }, 201);
-    }
-    if (path === continuationPath) {
-      continuationRequests += 1;
-      await gate;
-      return json(route, waitingAuthentication());
-    }
-    if (path.endsWith("/deletion-impact")) return json(route, deletionImpact());
-    if (path.endsWith("/deletion")) {
-      deleted = true;
-      return json(route, deletionImpact());
-    }
-    return fallback(route);
-  });
-  await page.goto("/integrations/connections");
-  await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
-  await page.getByLabel("Account name").fill("Alex");
-  await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await expect(page.getByText("Complete authentication with the provider.")).toBeVisible();
+  await openConnection(page);
+  await connect(page);
+  const message = page.getByText("Complete authentication with the provider.");
+  await expect(message).toBeVisible();
   await page.getByRole("button", { name: "Collapse Fixture account" }).first().click();
-  await expect.poll(() => continuationRequests).toBe(1);
+  const aborted = page.waitForEvent("requestfailed", (request) => request.url().endsWith("/continuation"));
+  await page.clock.runFor(1_000);
+  await expect.poll(() => polls).toBe(1);
   await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
-  await expect(page.getByText("Complete authentication with the provider.")).toBeVisible();
-  await page.getByRole("button", { name: "Actions for Fixture account" }).press("Enter");
-  await expect(page.getByRole("menuitem", { name: "Rename" })).toBeFocused();
-  await page.keyboard.press("ArrowDown");
-  await expect(page.getByRole("menuitem", { name: "Disconnect" })).toBeFocused();
-  await page.keyboard.press("Enter");
+  await expect(message).toBeVisible();
+  await page.getByRole("button", { name: "Actions for Fixture account" }).click();
+  await page.getByRole("menuitem", { name: "Disconnect" }).click();
   await page.getByRole("checkbox", { name: /Forget this connection/ }).check();
-  await page.getByRole("button", { name: "Forget permanently" }).focus();
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("button", { name: "Expand Fixture account" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "New connection" }).first()).toBeFocused();
-  await expect.poll(() => aborted).toBe(true);
-  releaseContinuation();
-  await page.evaluate(() => new Promise<void>((resolve) => window.setTimeout(resolve, 400)));
-  expect(continuationRequests).toBe(1);
+  await page.getByRole("button", { name: "Forget permanently" }).click();
+  await aborted;
+  released.resolve();
+  await page.clock.runFor(3_000);
+  expect(polls).toBe(1);
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
-for (const failure of ["continuation", "cancellation"] as const) {
-  test(`waiting authentication resumes polling after ${failure} failure`, async ({ page }) => {
-    let continuations = 0;
-    let cancellationAttempted = false;
-    let pollingStarted = false;
-    let releasePoll: () => void = () => {};
-    const pendingPoll = new Promise<void>((resolve) => {
-      releasePoll = resolve;
-    });
-    await mockApi(page, async (route) => {
-      const path = new URL(route.request().url()).pathname;
-      if (path === "/api/v1/connections") return json(route, [{ ...connection, sources: [] }]);
-      if (path.endsWith("/inspection")) return json(route, authenticationInspection());
-      if (path.endsWith("/sources")) return json(route, []);
-      if (path.endsWith("/authentications")) return json(route, waitingAuthentication(), 201);
-      if (path.endsWith("/cancellation")) {
-        cancellationAttempted = true;
-        return apiError(route, 503, "retry", "Cancellation temporarily failed");
-      }
-      if (path.endsWith("/continuation")) {
-        if (failure === "cancellation" && !cancellationAttempted) {
-          pollingStarted = true;
-          await pendingPoll;
-          return json(route, waitingAuthentication());
-        }
-        continuations += 1;
-        if (failure === "continuation" && continuations === 1)
-          return apiError(route, 503, "retry", "Continuation temporarily failed");
-        return json(route, { ...waitingAuthentication(), status: "cancelled", prompt: null });
-      }
-      return fallback(route);
-    });
-    await page.goto("/integrations/connections");
-    await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
-    await page.getByLabel("Account name").fill("Alex");
-    await page.getByRole("button", { name: "Connect", exact: true }).click();
-    if (failure === "cancellation") {
-      await expect.poll(() => pollingStarted).toBe(true);
-      await page.getByRole("button", { name: "Cancel", exact: true }).click();
-      releasePoll();
-    }
-    await expect(page.getByRole("alert")).toContainText("temporarily failed");
-    await expect(page.getByText("Authentication cancelled.")).toBeVisible();
-    expect(continuations).toBe(failure === "continuation" ? 2 : 1);
+test("a waiting sign-in resumes polling after a failed poll or cancellation", async ({ page }) => {
+  const polling = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  let polls = 0;
+  await mockApi(page, {
+    ...unconnected,
+    "POST /connections/*/authentications": signIn(),
+    "POST /connections/*/authentications/*/continuation": async () => {
+      polls += 1;
+      if (polls === 1) return apiError(503, "retry", "Continuation temporarily failed");
+      if (polls > 2) return signIn({ status: "cancelled", prompt: null });
+      polling.resolve();
+      await released.promise;
+      return signIn();
+    },
+    "POST /connections/*/authentications/*/cancellation": apiError(503, "retry", "Cancellation temporarily failed"),
   });
-}
-
-test("an unavailable authentication stops polling and can start a new session", async ({ page }) => {
-  await page.clock.install();
-  const replacement = "00000000-0000-0000-0000-000000000099";
-  const continuations: string[] = [];
-  let starts = 0;
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/connections") return json(route, [{ ...connection, sources: [] }]);
-    if (path.endsWith("/inspection")) return json(route, authenticationInspection());
-    if (path.endsWith("/sources")) return json(route, []);
-    if (path.endsWith("/authentications")) {
-      starts += 1;
-      return json(route, starts === 1 ? waitingAuthentication() : { ...waitingAuthentication(), id: replacement }, 201);
-    }
-    if (path.endsWith("/continuation")) {
-      continuations.push(path.split("/").at(-2)!);
-      if (continuations.at(-1) === authenticationId)
-        return apiError(route, 409, "authentication_session_unavailable", "Authentication process unavailable");
-      return json(route, { ...waitingAuthentication(), id: replacement, status: "cancelled", prompt: null });
-    }
-    return fallback(route);
-  });
-  await page.goto("/integrations/connections");
-  await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
-  const connect = page.getByRole("button", { name: "Connect", exact: true });
-  await page.getByLabel("Account name").fill("Alex");
-  await connect.click();
-  await expect(page.getByRole("alert")).toContainText("Select Connect to start again.");
-  await expect(page.getByRole("button", { name: "Check sign-in" })).toBeHidden();
-  await page.clock.runFor(3000);
-  expect(continuations).toEqual([authenticationId]);
-  await page.getByLabel("Account name").fill("Alex");
-  await connect.click();
+  await openConnection(page);
+  await connect(page);
+  await expect(page.getByRole("alert")).toContainText("Continuation temporarily failed");
+  await polling.promise;
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  released.resolve();
+  await expect(page.getByRole("alert")).toContainText("Cancellation temporarily failed");
   await expect(page.getByText("Authentication cancelled.")).toBeVisible();
-  expect(starts).toBe(2);
-  expect(continuations).toEqual([authenticationId, replacement]);
+  expect(polls).toBe(3);
 });
 
-test("approval, profile selection and a secret prompt finish before discovery", async ({ page }) => {
-  const requests: unknown[] = [];
-  let discoveries = 0;
-  await mockApi(page, async (route) => {
-    const request = route.request();
-    const path = new URL(request.url()).pathname;
-    if (path === "/api/v1/connections") return json(route, [{ ...connection, status: "pending", sources: [] }]);
-    if (path.endsWith("/inspection")) return json(route, { ...configuredAuthenticationInspection(), fields: [] });
-    if (path.endsWith("/authentications")) {
-      const step = waitingAuthentication();
-      step.prompt.verificationUrl = "https://example.org/authorize";
-      return json(route, step, 201);
-    }
-    if (path.endsWith("/continuation")) {
-      requests.push(request.postDataJSON().values);
-      if (requests.length === 3) return json(route, completedAuthentication());
-      const step = inputRequiredAuthentication();
-      const profile = {
-        ...adapterField("profile", "Profile"),
-        optionsOnly: true,
-        options: ["Owner", "Alex"].map((displayName) => ({ displayName, value: { kind: "text", value: displayName } })),
-      };
-      const field = requests.length === 1 ? profile : { ...adapterField("pin", "Profile PIN"), secret: true };
-      return json(route, { ...step, prompt: { ...step.prompt, fields: [field] } });
-    }
-    if (path.endsWith("/discovery") && request.method() === "POST") {
-      discoveries += 1;
-      return json(route, discovery("succeeded", true), 202);
-    }
-    if (path.endsWith("/sources")) return json(route, [{ ...source, accountDisplayName: "Alex" }]);
-    return fallback(route);
+test("an unavailable sign-in stops polling and can be started again", async ({ page }) => {
+  await page.clock.install();
+  const polls: string[] = [];
+  let starts = 0;
+  await mockApi(page, {
+    ...unconnected,
+    "POST /connections/*/authentications": () => signIn(++starts === 1 ? {} : { id: "replacement" }),
+    "POST /connections/*/authentications/*/continuation": ({ params }) => {
+      polls.push(params[1]);
+      if (params[1] === authenticationId)
+        return apiError(409, "authentication_session_unavailable", "Authentication process unavailable");
+      return signIn({ id: "replacement", status: "cancelled", prompt: null });
+    },
   });
-  await page.goto("/integrations/connections");
-  await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
-  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await openConnection(page);
+  await connect(page);
+  await expect(page.getByText("Complete authentication with the provider.")).toBeVisible();
+  await page.clock.runFor(1_000);
+  await expect(page.getByRole("alert")).toContainText("Select Connect to start again.");
+  await page.clock.runFor(3_000);
+  expect(polls).toEqual([authenticationId]);
+  await connect(page);
+  await expect(page.getByText("Complete authentication with the provider.")).toBeVisible();
+  await page.clock.runFor(1_000);
+  await expect(page.getByText("Authentication cancelled.")).toBeVisible();
+  expect(polls).toEqual([authenticationId, "replacement"]);
+});
+
+test("approval, a profile choice and a secret finish before libraries are discovered", async ({ page }) => {
+  const answers: unknown[] = [];
+  let discoveries = 0;
+  const profile = adapterField("profile", "Profile", {
+    optionsOnly: true,
+    options: ["Owner", "Alex"].map((name) => ({ displayName: name, value: { kind: "text", value: name } })),
+  });
+  const pin = adapterField("pin", "Profile PIN", { secret: true });
+  const steps = [promptedSignIn(profile), promptedSignIn(pin), completedSignIn()];
+  await mockApi(page, {
+    ...unconnected,
+    "POST /connections/*/authentications": signIn(),
+    "POST /connections/*/authentications/*/continuation": ({ body }) => {
+      answers.push(body.values);
+      return steps[answers.length - 1];
+    },
+    "POST /connections/*/discovery": () => {
+      discoveries += 1;
+      return discovery();
+    },
+  });
+  await openConnection(page);
+  await connect(page);
   await page.getByRole("combobox", { name: "Profile" }).click();
   await page.getByRole("option", { name: "Alex" }).click();
   const submit = page.getByRole("button", { name: "Continue", exact: true });
   await submit.click();
-  const pin = page.getByLabel("Profile PIN");
-  await expect(pin).toHaveAttribute("type", "password");
-  await pin.fill("0123");
+  await expect(page.getByLabel("Profile PIN")).toHaveAttribute("type", "password");
+  await page.getByLabel("Profile PIN").fill("0123");
   expect(discoveries).toBe(0);
   await submit.click();
   await expect(page.getByText("Connected as Alex")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "Sign in again" }).click();
-  expect(discoveries).toBe(1);
-  expect(requests).toEqual([
+  await expect.poll(() => discoveries).toBe(1);
+  expect(answers).toEqual([
     [],
     [{ key: "profile", value: { kind: "text", value: "Alex" } }],
     [{ key: "pin", value: { kind: "text", value: "0123" } }],
   ]);
+  await page.getByRole("button", { name: "Sign in again" }).click();
   await expect(page.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
 });

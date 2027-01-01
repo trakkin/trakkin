@@ -1,5 +1,7 @@
 import type { Activity, ActivityDetail } from "#/lib/api/generated/client.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
+import { expect, inspector, test } from "#tests/support/app.ts";
+import { catalogEntry, catalogPage, noArtwork, rootCatalog } from "#tests/support/catalog.ts";
 import {
   apiError,
   connection,
@@ -11,9 +13,7 @@ import {
   source,
   sourceId,
   timestamp,
-} from "#tests/support/api.ts";
-import { expect, inspector, test } from "#tests/support/app.ts";
-import { catalogEntry, catalogPage, noArtwork, rootCatalog } from "#tests/support/catalog.ts";
+} from "#tests/support/legacy.ts";
 
 const portrait = `/api/v1/sources/${sourceId}/items/${utf8Hex("show")}/artwork/portrait`;
 const observed: Activity = {

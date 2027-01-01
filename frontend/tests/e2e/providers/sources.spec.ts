@@ -8,8 +8,8 @@ import {
   provider,
   providerId,
 } from "#tests/e2e/providers/fixtures.ts";
-import { fallback, json, mockApi, timestamp } from "#tests/support/api.ts";
 import { expect, test } from "#tests/support/app.ts";
+import { fallback, json, mockApi, timestamp } from "#tests/support/legacy.ts";
 
 test("empty sources offer inline creation and preserve the trust requirement", async ({ page }) => {
   await mockApi(page, async (route) => {
