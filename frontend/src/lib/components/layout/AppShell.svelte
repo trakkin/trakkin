@@ -1,8 +1,9 @@
 <script lang="ts">
 import { page } from "$app/state";
+import LockKeyhole from "@lucide/svelte/icons/lock-keyhole";
 import Search from "@lucide/svelte/icons/search";
 import icon from "@trakkin/brand/main/icon.svg";
-import { IconButton, WorkspaceShell } from "@trakkin/svelte";
+import { EmptyState, IconButton, WorkspaceShell } from "@trakkin/svelte";
 import { joined } from "@trakkin/svelte/format";
 import type { Snippet } from "svelte";
 import AccountControls from "#/lib/components/layout/AccountControls.svelte";
@@ -44,7 +45,7 @@ function shortcutPressed(event: KeyboardEvent) {
 
 <WorkspaceShell
   brand={{ icon, name: "Trakkin" }}
-  formatTitle={(title) => joined("Trakkin", title)}
+  formatTitle={(title) => joined(title, "Trakkin")}
   {navigation}
   pathname={page.url.pathname}
 >
@@ -66,7 +67,7 @@ function shortcutPressed(event: KeyboardEvent) {
       />Quick jump
       <kbd
         aria-hidden="true"
-        class="ml-auto rounded border border-border-subtle px-1.5 font-sans text-meta"
+        class="ml-auto rounded-control border border-border-subtle px-1.5 font-sans text-meta"
       >
         {shortcut}
       </kbd>
@@ -94,14 +95,15 @@ function shortcutPressed(event: KeyboardEvent) {
       icon={Search}
     />
     <NotificationCenter />
-  {/snippet}
-  {#snippet mobileFooter()}
-    {#if !$session?.authenticationDisabled}
-      <AccountControls />
-    {/if}
+    {#if !$session?.authenticationDisabled}<AccountControls compact />{/if}
   {/snippet}
   {#if denied}
-    <p class="p-6 text-label text-text-muted">{denied}</p>
+    <EmptyState
+      fill
+      icon={LockKeyhole}
+      title="Page unavailable"
+      description={denied}
+    />
   {:else}
     {@render children()}
   {/if}

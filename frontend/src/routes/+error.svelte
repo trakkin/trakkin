@@ -4,14 +4,12 @@ import { page } from "$app/state";
 import ArrowLeft from "@lucide/svelte/icons/arrow-left";
 import CircleAlert from "@lucide/svelte/icons/circle-alert";
 import FileQuestion from "@lucide/svelte/icons/file-question";
-import { Button, EmptyState } from "@trakkin/svelte";
+import { Button, EmptyState, PageTitle } from "@trakkin/svelte";
 </script>
 
-<svelte:head>
-  <title>Trakkin &middot; {page.status}</title>
-</svelte:head>
+<PageTitle title={page.status === 404 ? "Page not found" : "Error"} />
 <EmptyState
-  class="h-full overflow-y-auto"
+  fill
   icon={page.status === 404 ? FileQuestion : CircleAlert}
   title={page.status === 404 ? "Page not found" : "Couldn't open this page"}
   description={page.status === 404 ? "Check the address or use Quick jump to find a page." : page.error?.message}
@@ -20,8 +18,9 @@ import { Button, EmptyState } from "@trakkin/svelte";
     <Button
       href={resolve("activity")}
       size="sm"
+      icon={ArrowLeft}
     >
-      <ArrowLeft size={14} />Back to activity
+      Back to activity
     </Button>
   {/snippet}
 </EmptyState>

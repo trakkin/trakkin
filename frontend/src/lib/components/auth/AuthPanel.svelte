@@ -11,7 +11,7 @@ const heading = $props.id();
 
 <section
   aria-labelledby={heading}
-  class="w-full max-w-md space-y-5 rounded-overlay border border-border-strong bg-surface-panel p-5 shadow-xl sm:p-7"
+  class="w-full max-w-md space-y-(--section-gap) rounded-overlay border border-border-strong bg-surface-panel p-5 shadow-xl sm:p-7"
 >
   <header class="space-y-4">
     <div class="flex items-center gap-2.5">

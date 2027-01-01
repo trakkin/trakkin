@@ -1,38 +1,60 @@
 <script lang="ts">
 import { resolve } from "$app/paths";
-import { AccountMenu } from "@trakkin/svelte";
+import CircleUser from "@lucide/svelte/icons/circle-user";
+import { AccountMenu, AlertDialog } from "@trakkin/svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { logout } from "#/lib/api/generated/client.ts";
 import { currentUser, signedOut } from "#/lib/state/session.ts";
 
+type Props = { compact?: boolean };
+
+let { compact = false }: Props = $props();
+
+let busy = $state(false);
 let error = $state("");
-let signingOut = $state(false);
+const name = $derived($currentUser?.name ?? "");
 
 async function signOut() {
-  if (signingOut) return;
-  signingOut = true;
+  if (busy) return;
+  busy = true;
   error = "";
   try {
     await logout();
     signedOut();
     location.replace(resolve("activity"));
   } catch (cause) {
-    signingOut = false;
+    busy = false;
     error = getErrorMessage(cause, "Couldn't sign out.");
   }
 }
 </script>
 
-<AccountMenu
-  name={$currentUser?.name ?? ""}
-  disabled={signingOut}
-  onsignout={signOut}
-/>
-{#if error}
-  <p
-    role="alert"
-    class="mt-2 text-meta text-danger"
+{#snippet avatar()}
+  <CircleUser
+    size={15}
+    aria-hidden="true"
+  />
+{/snippet}
+
+<div class="shrink-0">
+  <AccountMenu
+    {name}
+    {compact}
+    avatar={compact ? avatar : undefined}
+    disabled={busy}
+    onsignout={signOut}
   >
-    {error}
-  </p>
-{/if}
+    {#if compact}<p class="px-2 py-1.5 text-meta wrap-anywhere text-text-muted">{name}</p>{/if}
+  </AccountMenu>
+</div>
+
+<AlertDialog.Root
+  bind:open={
+    () => !!error,
+    (open) => {
+      if (!open) error = "";
+    }
+  }
+>
+  <AlertDialog.Message title="Sign-out failed">{error}</AlertDialog.Message>
+</AlertDialog.Root>

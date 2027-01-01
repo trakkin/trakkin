@@ -88,7 +88,7 @@ async function submit(event: SubmitEvent) {
   {/if}
   <p class="text-label text-text-muted">Sign in with the account you want to use as administrator.</p>
   {#if error}<Notice>{error}</Notice>{/if}
-  <div class="flex justify-between gap-2 pt-1">
+  <div class="flex justify-end gap-2 pt-1">
     <Button
       variant="ghost"
       onclick={onback}

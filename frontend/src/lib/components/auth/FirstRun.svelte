@@ -70,7 +70,7 @@ async function create(credentials: Credentials) {
 </script>
 
 <svelte:head>
-  <title>Set up Trakkin</title>
+  <title>Set up &middot; Trakkin</title>
 </svelte:head>
 
 <AuthPanel

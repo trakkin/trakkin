@@ -8,14 +8,13 @@ import CirclePlus from "@lucide/svelte/icons/circle-plus";
 import CornerDownLeft from "@lucide/svelte/icons/corner-down-left";
 import File from "@lucide/svelte/icons/file";
 import Folder from "@lucide/svelte/icons/folder";
-import GitBranch from "@lucide/svelte/icons/git-branch";
+import GitFork from "@lucide/svelte/icons/git-fork";
 import History from "@lucide/svelte/icons/history";
 import ListChecks from "@lucide/svelte/icons/list-checks";
 import ListTodo from "@lucide/svelte/icons/list-todo";
 import Package from "@lucide/svelte/icons/package";
 import Search from "@lucide/svelte/icons/search";
 import SearchX from "@lucide/svelte/icons/search-x";
-import Server from "@lucide/svelte/icons/server";
 import ShieldCheck from "@lucide/svelte/icons/shield-check";
 import X from "@lucide/svelte/icons/x";
 import {
@@ -65,14 +64,19 @@ const actions: Destination[] = [
     icon: CirclePlus,
     keywords: "git repository",
   },
-  { label: "Create policy", href: resolve("synchronization?create=1"), icon: CirclePlus, keywords: "new sync rule" },
+  {
+    label: "New policy",
+    href: resolve("synchronization?create=1"),
+    icon: CirclePlus,
+    keywords: "add create sync rule",
+  },
 ];
 const views: Destination[] = [
   ...administration.views.slice(1),
   { label: "Connections", href: resolve("integrations/connections"), icon: Cable },
   { label: "Providers", href: resolve("integrations/providers"), icon: Package, keywords: "install releases" },
   { label: "Provider sources", href: resolve("integrations/sources"), icon: ShieldCheck },
-  { label: "Mapping sources", href: resolve("mappings/sources"), icon: GitBranch },
+  { label: "Mapping sources", href: resolve("mappings/sources"), icon: GitFork },
   { label: "Local mappings", href: mappingHref({ source: "local" }), icon: Folder },
   { label: "Run history", href: resolve("synchronization?tab=runs"), icon: History, keywords: "synchronization" },
   {
@@ -103,7 +107,7 @@ const libraries = $derived.by(() => {
       items.push({
         label: connection.displayName,
         detail: providerName,
-        icon: Server,
+        icon: Cable,
         images: iconImages(connection.icon, connection.providerIcon),
         href: catalogHref(connection.id),
       });
@@ -248,9 +252,8 @@ async function select(href: string) {
           size="sm"
           label="Close quick jump"
           onclick={() => (open = false)}
-        >
-          <X size={15} />
-        </IconButton>
+          icon={X}
+        />
       </div>
       <Command.List class="h-[min(24rem,55dvh)] min-h-0 overflow-y-auto p-2">
         <Command.Viewport>
@@ -323,15 +326,11 @@ async function select(href: string) {
         </Command.Viewport>
       </Command.List>
       {#if directoryFailed || searchFailed}
-        <Notice
-          tone="warning"
-          class="mx-2 mb-2"
-        >
+        <Notice class="mx-2 mb-2">
           {directoryFailed ? "Couldn't load libraries." : "Couldn't search some libraries."}
           {#snippet actions()}
             <Button
               size="sm"
-              variant="ghost"
               onclick={() => {
                 revision++;
                 input?.focus();
