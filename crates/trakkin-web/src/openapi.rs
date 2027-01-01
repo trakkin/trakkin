@@ -7,7 +7,7 @@ pub fn export_openapi(document: &impl Serialize) -> io::Result<PathBuf> {
     let (Some(path), None) = (args.next(), args.next()) else {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "usage: export_openapi <output-path>",
+            "Usage: export_openapi <output-path>",
         ));
     };
     let path = PathBuf::from(path);

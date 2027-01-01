@@ -57,10 +57,6 @@ impl PublicUrl {
             .map(|url| url.as_str().trim_end_matches('/'))
     }
 
-    pub fn href(&self, path: &str, params: &[(&str, &str)]) -> String {
-        with_query(self.path(path), params)
-    }
-
     pub fn absolute(&self, path: &str) -> Option<String> {
         Some(format!("{}{path}", self.base()?))
     }
@@ -123,7 +119,7 @@ mod tests {
                 format!("{}/login", base.trim_end_matches('/'))
             );
             assert_eq!(
-                url.href("/entity", &[("q", "a & b")]),
+                with_query(url.path("/entity"), &[("q", "a & b")]),
                 format!("{prefix}/entity?q=a+%26+b")
             );
         }
