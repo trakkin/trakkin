@@ -1,15 +1,20 @@
 ---
 title: "Connections and scans"
-description: "Connect an account, select its libraries and control how often Trakkin checks for changes."
+description: "Connect a service and choose when to scan its libraries."
 ---
 
-A **provider** is the software Trakkin uses to communicate with a service. An administrator installs it once. Each person then creates a **connection** with their own account. You can use the same provider for multiple accounts or servers.
+An administrator installs a **provider** once per service. Each user then creates a **connection** for their own account or server.
 
 ## Install a provider
 
 As an administrator, open **Integrations > Providers**. Select the service, [check the publisher](../maintenance/security.mdx#provider-sources) and install the release.
 
-New installations include the official provider source, `https://ghcr.io/trakkin/trakkin-providers`. If a provider is missing, open **Integrations > Sources**, refresh the source and check the last error. A provider needs a published release for your platform to appear.
+<details>
+<summary>My provider isn't listed</summary>
+
+Open **Integrations > Sources**, refresh the source and check the last error. New installations include `https://ghcr.io/trakkin/trakkin-providers`. A provider needs a published release for your platform to appear.
+
+</details>
 
 ## Connect an account
 
@@ -18,18 +23,28 @@ New installations include the official provider source, `https://ghcr.io/trakkin
 3. Under **Settings & account**, follow the [sign-in instructions for your service](/providers). For a self-hosted service, use an address reachable from the Trakkin server.
 4. Under **Libraries**, select the libraries to include and choose **Save and scan**.
 
-Use **Discover** to refresh the list of available libraries after you add one on the service. Use **Scan all** to refresh the contents of the selected libraries.
+A scan updates your [catalog](./catalog.mdx). To send changes to another service, [create a sync policy](./synchronization.mdx).
+
+<details>
+<summary>When should I use Discover or Scan all?</summary>
+
+**Discover** finds libraries you've added on the service. **Scan all** refreshes the contents of the libraries you've already selected.
+
+</details>
 
 ## Scheduled scans
 
-Open **Check for changes** on the connection. New connections start with a daily scan. The **Timer** controls when Trakkin runs full scans. Schedules use UTC. For example, `0 3 * * *` runs every day at 03:00 UTC. Check the next scan time in the editor before saving.
-
-A scan updates your [catalog](./catalog.mdx). To send changes to another service, [create a sync policy](./synchronization.mdx).
+New connections scan daily. To change the schedule, open **Check for changes** on the connection and set the **Timer**. Schedules use UTC. For example, `0 3 * * *` runs a full scan every day at 03:00 UTC. Check the next scan time before saving.
 
 ## Updates between scans
 
 **Follow changes** is available for services that can report updates between scans. It starts with a full scan and stays active while an automatic policy reads from the library. If the option is disabled, use the timer or scan manually.
 
-Some providers also supply a private webhook URL. Add it to the sending service and check that the service can reach it. Webhooks work independently of the timer. Keep the URL private.
+With the timer and **Follow changes** off, you can still scan a library or run a policy manually.
 
-With both scheduled scans and **Follow changes** off, you can still refresh data by scanning a library or running a policy yourself.
+<details>
+<summary>Use a webhook</summary>
+
+If the connection supplies a webhook URL, add it to the sending service. Check that the service can reach it and keep the URL private. Webhooks work independently of the timer.
+
+</details>

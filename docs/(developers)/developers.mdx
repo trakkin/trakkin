@@ -1,33 +1,36 @@
 ---
 title: "Developer overview"
-description: "Use the HTTP API for a running server or extend Trakkin with providers and mapping rules."
+description: "Choose a starting point for your project."
+full: true
 ---
 
-## Work with a running server
-
-Use the [HTTP API](/api) to access a user's workspace. Start with [authentication](/api/authentication). A client can check the current session with `GET /api/v1/auth/session` and use the session cookie to list connections with `GET /api/v1/connections`.
-
-The [OpenAPI document](/openapi.json) describes the request and response types. To investigate a failed request, find its `X-Request-ID` in the server's diagnostic logs.
-
-## Add a service
-
-A provider runs as a separate process. Trakkin handles scheduling and [synchronization](/#how-trakkin-works). The provider translates between the service's API and Trakkin's provider protocol.
-
 <Cards>
-  <Card title="Provider SDK" href="/provider-sdk">
-    Implement sign-in and library scans, then test the executable.
+  <Card title="Use the HTTP API" icon="Terminal" href="/api">
+    Read a user's catalog or manage sync policies on a running server.
   </Card>
-  <Card title="Provider releases" href="/provider-release">
-    Package the executable and release metadata for each platform.
+  <Card title="Add a service" icon="Plug" href="/provider-sdk">
+    Connect a new service with the Rust SDK or implement the provider protocol in another language.
+  </Card>
+  <Card title="Write a mapping rule" icon="Waypoints" href="/mappings-language">
+    Use the mappings language to match entries across catalogs when the numbering differs.
+  </Card>
+  <Card title="Read a mapping repository" icon="Library" href="/mappings-corpus">
+    Load a collection of rules from Git and compare revisions.
   </Card>
 </Cards>
 
-## Match catalog entries
+## Your first API request
 
-If two services already have providers, a numbering difference can usually be handled with a mapping. For a single correction, use the [mapping editor](/user-guide/mappings#local-corrections). The [mappings language](/mappings-language) describes how to write a rule. For tools that read or generate rules, use the same Rust crates as Trakkin.
+Start with [authentication](/api/authentication). Check the current session with `GET /api/v1/auth/session`, then use the session cookie to list connections with `GET /api/v1/connections`.
 
-| Crate                                                  | Purpose                                                        |
-| ------------------------------------------------------ | -------------------------------------------------------------- |
-| [`trakkin-identifiers`](/identifiers)                  | Parse a reference and preserve the catalog's original key.     |
-| [`trakkin-mappings-language`](/mappings-language/rust) | Parse and evaluate rules that relate titles or ranges.         |
-| [`trakkin-mappings-corpus`](/mappings-corpus)          | Read a Git revision and plan changes to a collection of rules. |
+The [OpenAPI document](/openapi.json) describes the request and response types. If a request fails, look for its `X-Request-ID` in the server's diagnostic logs.
+
+## Provider development
+
+Trakkin handles scheduling and [synchronization](/#how-trakkin-works). A provider runs as a separate process and translates between the service's API and the [provider protocol](/provider-sdk/protocol).
+
+Once you can sign in and scan a library, [test the executable](/provider-sdk/testing) before [packaging a release](/provider-release).
+
+## Mapping tools
+
+For a single correction, use the [mapping editor](/user-guide/mappings#local-corrections). In a Rust application, use [`trakkin-identifiers`](/identifiers) for catalog references and [`trakkin-mappings-language`](/mappings-language/rust) to parse and evaluate rules.

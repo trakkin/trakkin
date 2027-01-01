@@ -1,9 +1,9 @@
 ---
-title: "Matching entries across services"
-description: "Check how Trakkin matches entries across libraries and correct a match on your server."
+title: "Mappings"
+description: "Find out why two entries matched or correct the match on your server."
 ---
 
-A mapping tells Trakkin which entries cover the same content. It can also match part of an entry. For example, two editions of a book may put the same chapters in different volumes.
+A mapping links entries that cover the same material. It can also match a range, such as chapters that appear in different volumes across editions.
 
 ## Check a match
 
@@ -13,15 +13,25 @@ A mapping tells Trakkin which entries cover the same content. It can also match 
 
 ## Local corrections
 
-Administrators can change the mappings used by everyone on the server. Pause affected automatic policies before editing a match.
+<Callout>
+  Only administrators can edit local mappings. Edits affect everyone on this server. Pause any automatic policies that
+  use the match before you change it.
+</Callout>
 
 1. In **Mappings > Records**, open the shared record and choose **Replace mapping**. If no record exists, choose **New mapping**.
 2. Use **Choose an entry** on each side. Select the whole entry or limit the match to a range. You can also write a rule in the [mappings language](/mappings-language) or use **Upload file** when creating a mapping.
 3. Save the record and preview the policy again. Check the first and last items in each range.
 
-To ignore a shared match without replacing it, choose **Exclude mapping**. Use **Restore mapping** to include it again. To undo a local replacement, choose **Revert mapping** where available.
+If the same correction applies to everyone using these catalogs, [submit it to the shared repository](/mappings/contributing).
 
-Local changes stay on your server. If the same correction applies to everyone using the catalogs, [submit it to the shared repository](/mappings/contributing).
+<details>
+<summary>Exclude a match or undo a correction</summary>
+
+- **Exclude mapping** ignores a shared match without replacing it.
+- **Restore mapping** includes an excluded match again.
+- **Revert mapping**, when available, removes a local replacement.
+
+</details>
 
 ## Shared sources
 

@@ -1,13 +1,11 @@
 ---
 title: "Installation"
-description: "Run Trakkin with Docker, on Unraid or directly on Linux."
+description: "We recommend Docker. All installation methods include the web interface and an embedded database."
 ---
-
-We recommend Docker. Trakkin includes the web interface and an embedded PostgreSQL database. It connects to your services over the network, so you don't need to mount your media folders.
 
 <Tabs items={["Docker", "Unraid", "Binary", "Source"]}>
 <Tab value="Docker">
-Save this as `compose.yaml`. The image supports AMD64 and ARM64. The `data` volume keeps your database and master key between updates.
+Save this as `compose.yaml`. The `data` volume keeps your database and master key between updates. You can leave your media folders unmounted.
 
 ```yaml
 services:
@@ -23,14 +21,19 @@ volumes:
   data:
 ```
 
+Start Trakkin and look for **Trakkin setup code** in the logs.
+
 ```sh
 docker compose up -d
 docker compose logs trakkin
 ```
 
-### Image tags
+<details id="image-tags">
+<summary>Choose a Docker image tag</summary>
 
-This guide was built from `{{appTag}}`. The Compose example uses the same tag. To choose another one, change the part after the colon in `image`. Release tags follow semantic versioning with a leading `v`.
+The example uses the same tag as this guide, `{{appTag}}`. The image supports AMD64 and ARM64.
+
+Change the tag after the colon in `image` to choose a different version. Release tags follow semantic versioning with a leading `v`.
 
 | Tag          | What you get on the next pull                            |
 | ------------ | -------------------------------------------------------- |
@@ -41,6 +44,8 @@ This guide was built from `{{appTag}}`. The Compose example uses the same tag. T
 | `main`       | The latest published build of the main branch.           |
 
 The version numbers are examples. For a prerelease, use its exact tag, such as `v0.2.1-rc.1`. Check [GitHub Releases](https://github.com/trakkin/trakkin/releases) for published versions.
+
+</details>
 
 <details>
 <summary>Build from a branch or commit</summary>
@@ -62,7 +67,7 @@ docker compose up -d --build trakkin
 </details>
 </Tab>
 <Tab value="Unraid">
-The official Trakkin listing for Unraid is coming soon.
+The official Trakkin listing for Unraid is coming soon. In the meantime, the Docker tab has instructions for Compose.
 
 {/* TODO: Link the official Unraid listing and document the setup code once the template is published. */}
 
@@ -107,8 +112,13 @@ The build downloads PostgreSQL and embeds it alongside the web interface. Run th
 
 ## Create the first administrator
 
-1. Find **Trakkin setup code** in the server output or container logs. Use the newest code if the server has restarted.
-2. Open [localhost:8725](http://localhost:8725) on the host or use your HTTPS address.
-3. Enter the code and create the administrator account with a password or [OpenID Connect](../user-guide/authentication.mdx#openid-connect).
+1. Open [localhost:8725](http://localhost:8725) on the host, or use your HTTPS address.
+2. Enter the most recent **Trakkin setup code** from the server output or container logs.
+3. Create the administrator account with a password or [OpenID Connect](../user-guide/authentication.mdx#openid-connect).
 
-Next, [connect two accounts and preview your first sync](./first-synchronization.mdx).
+<details>
+<summary>My setup code doesn't work</summary>
+
+The code changes when the server restarts. Use the latest one. Trakkin only accepts the code over HTTPS or on localhost. [Troubleshoot setup](../help/troubleshooting.mdx#setup-code-rejected).
+
+</details>

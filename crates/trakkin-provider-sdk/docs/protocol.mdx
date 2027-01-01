@@ -11,7 +11,8 @@ The [protocol directory](https://github.com/trakkin/trakkin/tree/main/crates/tra
 
 Generate server bindings for `trakkin.control.v1.ControlService` and `trakkin.library.v1.LibraryService`. You'll also need the bootstrap messages for startup.
 
-### Go example
+<details>
+<summary>Generate bindings and build a provider in Go</summary>
 
 Install Buf, `protoc-gen-go` and `protoc-gen-go-grpc`. Save this as `buf.gen.yaml` beside `go.mod`. Replace `example.com/provider` with your module path. Buf supplies the Go import paths so you can leave the shared definitions untouched.
 
@@ -47,6 +48,8 @@ Once you've implemented the services, build the provider for your host. Use `GOA
 go mod tidy
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o provider .
 ```
+
+</details>
 
 ## Start the process
 

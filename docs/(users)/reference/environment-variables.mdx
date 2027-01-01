@@ -1,14 +1,10 @@
 ---
 title: "Environment variables"
-description: "Server settings, first-run options and build inputs for Trakkin."
+description: "Environment variables override settings in Administration > Configuration."
 full: true
 ---
 
-Environment variables take precedence over **Administration > Configuration**. To return control to the app, remove the variable and restart the server. In Docker Compose, run `docker compose up -d` to apply the change.
-
-Durations use a positive whole number and one unit (`s`, `m`, `h`, `d`, `w` or `y`). For example, `30m` means 30 minutes. A default of **Unset** means you can omit the variable.
-
-<div className="environment">
+<EnvironmentTable>
 
 | Variable                                 | Type           | Default                                                  | Description                                                                                                                  |
 | ---------------------------------------- | -------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
@@ -36,4 +32,12 @@ Durations use a positive whole number and one unit (`s`, `m`, `h`, `d`, `w` or `
 | `TRAKKIN_APP_POSTGRESQL_ARCHIVE`         | Path           | Unset                                                    | Build only. Use a local PostgreSQL archive instead of downloading one. Requires the checksum below.                          |
 | `TRAKKIN_APP_POSTGRESQL_ARCHIVE_SHA256`  | Hex string     | Unset                                                    | Build only. SHA-256 checksum of the local PostgreSQL archive.                                                                |
 
-</div>
+</EnvironmentTable>
+
+## Apply a change
+
+Restart the server after changing a variable. For Docker Compose, run `docker compose up -d`. To manage a setting in Trakkin again, remove the variable and restart.
+
+## Durations and defaults
+
+Use a positive whole number followed by one unit (`s`, `m`, `h`, `d`, `w` or `y`). For example, `30m` means 30 minutes. **Unset** means you can omit the variable.

@@ -1,62 +1,61 @@
 ---
 title: "Your first sync"
-description: "Set up a one-way sync and approve a single change before applying it to a whole library."
+description: "Preview one change, approve it and check the result on the other service."
 ---
 
-Choose a title that appears on both services with different progress. In this example, Jellyfin shows eight watched episodes of _Delicious in Dungeon_ and AniList shows five. The policy will update AniList and leave ratings unchanged.
+Pick a title that appears on both services with different progress. We'll use _Delicious in Dungeon_ with eight episodes watched on Jellyfin and five on AniList.
 
 <Steps>
 <Step>
 ## Connect both accounts
 
-An administrator needs to [install the providers](../user-guide/integrations.mdx#install-a-provider) for both services first.
+1. In **Integrations > Providers**, [install the providers](../user-guide/integrations.mdx#install-a-provider) for both services. If you're not an administrator, ask one to install them.
+2. Open **Integrations > Connections > New connection**. Choose a service and [sign in](/providers).
+3. Under **Libraries**, select the library that contains your title and choose **Save and scan**. Repeat for the other account.
 
-1. Open **Integrations > Connections > New connection**. Choose the service and follow its [sign-in instructions](/providers).
-2. Under **Libraries**, select the library that contains your title and choose **Save and scan**.
-3. Repeat for the other service. Wait for both scans to finish.
-
-In **Catalog**, open the title in each library. Check the progress on the source and the value you expect to replace on the destination.
+Once both scans finish, check the progress in **Catalog** for each library.
 
 </Step>
 
 <Step>
-## Create a policy
+## Choose what to sync
 
-Open **Synchronization > New policy** and name the policy. Select the source and destination libraries.
+Open **Synchronization > New policy** and give the policy a name. A policy copies the fields you select in one direction.
 
-| Setting       | Example                                                       |
-| ------------- | ------------------------------------------------------------- |
-| **Read from** | **TV Shows** on the Jellyfin connection named **Living room** |
-| **Write to**  | **Anime** on AniList                                          |
+- **Read from** the library with the progress you want to keep. Here that's **TV Shows** on Jellyfin.
+- **Write to** the library you want to update. Here that's **Anime** on AniList.
 
 <Screenshot
   name="direction"
-  alt="TV Shows selected under Read from and Anime under Write to. Progress is on and Ratings is off."
+  alt="The policy reads TV Shows on Living room and writes to Anime on AniList. Only Progress is selected."
 />
 
-Select only **Progress**. Keep **Stop at the first gap** so the count includes consecutive episodes starting at 1. If episode 6 is missing, progress stays at 5 even if you've watched episode 8.
-
-Leave **Enable automatic runs** off and **Review changes before applying** on. Choose **Create policy**.
+Select only **Progress** so ratings stay as they are. Leave **Enable automatic runs** off and **Review changes before applying** on. Choose **Create policy**.
 
 </Step>
 
 <Step>
 ## Preview and approve one change
 
-Choose **Preview** and expand your title. Check the destination account and the proposed value. In this example, episode progress on AniList increases from 5 to 8.
+Choose **Preview** and expand your title. Check the destination account and the new value. In this example, AniList will go from 5 to 8.
 
 <Screenshot
   name="preview"
-  alt="The expanded Delicious in Dungeon change shows episode progress increasing from 5 to 8 and an Approve button for this entry."
+  alt="The Delicious in Dungeon preview shows the old and new progress with an Approve button for that change."
 />
 
 Choose **Approve** on that change, then check your progress on the destination service.
 
-<Callout type="warn">**Approve all changes** applies the entire preview, including changes to other titles.</Callout>
+<Callout type="warn">**Approve all changes** also applies updates to titles you haven't opened.</Callout>
+
+<details>
+<summary>The preview is empty or the count looks wrong</summary>
+
+Check [Findings](../help/troubleshooting.mdx#empty-preview) and [verify the match](../user-guide/mappings.mdx). With **Stop at the first gap**, progress stays at 5 if episode 6 is missing, even if you've watched episode 8. See [gaps in progress](../user-guide/synchronization.mdx#gaps-in-progress).
+
+</details>
 
 </Step>
 </Steps>
 
-If the preview is empty, check [Findings](../help/troubleshooting.mdx#empty-preview). If the preview points to the wrong entry, [check the mapping](../user-guide/mappings.mdx) before approving anything.
-
-Once you've verified the result, you can [enable automatic runs](../user-guide/synchronization.mdx#automatic-runs) and keep reviewing each change.
+Once the result looks right, you can [enable automatic runs](../user-guide/synchronization.mdx#automatic-runs) and keep reviewing each change.

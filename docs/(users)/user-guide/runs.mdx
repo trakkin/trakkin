@@ -17,15 +17,24 @@ Expand a title and check the destination account. Compare the current value with
 
 For example, use **Skip and lock** to keep a rating you've already set on the destination. You can release a field lock from [Catalog](./catalog.mdx#edit-a-value).
 
-**Approve all changes** includes titles you haven't expanded. The button stays disabled while any library entry removals are pending. Open each one and choose **Review removal** followed by **Confirm removal**, or **Skip** to keep the entry.
+<Callout type="warn">
+  **Approve all changes** includes titles you haven't opened. If a match looks wrong, [correct the
+  mapping](./mappings.mdx) and preview again first.
+</Callout>
 
-If a preview contains an unexpected match, [correct the mapping](./mappings.mdx) and run another preview first.
+<details>
+<summary>Why is Approve all changes disabled?</summary>
+
+Review each pending library removal. Choose **Review removal** followed by **Confirm removal**, or **Skip** to keep the entry.
+
+</details>
 
 ## Findings
 
 Open **Synchronization > Findings** to investigate entries that couldn't be matched or updated. A run can finish with findings even if other titles synced successfully.
 
-For a missing update, check the [source scan and policy settings](../help/troubleshooting.mdx#missing-progress). If a change would affect the wrong item, [compare the numbering on both services](./mappings.mdx#check-a-match).
+- [A change is missing](../help/troubleshooting.mdx#missing-progress)
+- [A change affects the wrong item](./mappings.mdx#check-a-match)
 
 ## Unconfirmed changes
 
@@ -35,6 +44,8 @@ If the destination already shows the change, scan that library again. If you can
 
 ## Undo a run
 
-Open the run in **Run history**. If **Undo changes** is available, expand it and choose **Preview undo**. Trakkin preserves later edits and skips changes it can't verify. To review the removal of entries the run added, select **Include verified additions for separate removal review** before previewing.
+1. Open the run in **Run history** and expand **Undo changes** if available.
+2. To review entries the run added, select **Include verified additions for separate removal review**.
+3. Choose **Preview undo**. Check each reversal before approving it.
 
-Check each proposed reversal before approving it. Activity records, notifications and provider history may remain. To restore specific fields from an earlier version, use [catalog recovery](./catalog.mdx#restore-an-entry).
+Trakkin preserves later edits and skips changes it can't verify. Activity records, notifications and provider history may remain. To restore specific fields from an earlier version, use [catalog recovery](./catalog.mdx#restore-an-entry).

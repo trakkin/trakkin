@@ -1,15 +1,23 @@
 ---
 title: "Sync policies"
-description: "Choose the libraries and fields to sync, resolve differences between sources and control when changes are applied."
+description: "A policy tells Trakkin which values to copy, where to send them and when to run."
 ---
 
-Open **Synchronization > New policy**. Add the libraries with the values to copy under **Read from**. Add the libraries to update under **Write to**.
+Open **Synchronization > New policy**. If you're trying this for the first time, follow [Your first sync](../getting-started/first-synchronization.mdx) to preview one change.
 
-A policy works in one direction. For example, you can send progress from a media server to a tracking service and use a second policy to copy ratings back. The [first sync walkthrough](../getting-started/first-synchronization.mdx) shows how to test one direction.
+## Choose the direction
+
+- **Read from** the libraries that hold the values you want to use.
+- **Write to** the libraries that should receive those values.
+
+Each policy runs one way. To send progress to a tracker and bring ratings back, create a separate policy for each direction.
 
 ## Fields
 
-A field needs a source that can read it and a destination that can write it. Check the [provider guides](/providers) for service-specific limits.
+Select only the fields you want to copy. Each needs a source that can read it and a destination that can write it. Check the [provider guides](/providers) for limits.
+
+<details>
+<summary>Compare the available fields</summary>
 
 | Field                      | What it controls                                                                  |
 | -------------------------- | --------------------------------------------------------------------------------- |
@@ -22,7 +30,24 @@ A field needs a source that can read it and a destination that can write it. Che
 | **Notes**                  | Plain text on private entries.                                                    |
 | **History**                | Individual events, such as completed plays, with their original dates.            |
 
+</details>
+
 For **List membership**, pair the source list with a destination list. Enable **Mirror this list** only if you want Trakkin to propose removals when the source confirms that an item is off the list.
+
+## Write safeguards
+
+- **Fill in missing ratings.** Leave **Replace existing ratings** off to keep the scores you've already set.
+- **Protect a value from being cleared.** Enable **Keep existing values when the source reports a blank**.
+- **Add titles to a tracker.** Enable **Create missing entries**. The tracker needs to recognize the identifier and may assign a default list status. Check the preview before approving.
+
+## Automatic runs
+
+Turn on **Enable automatic runs** to run the policy when you save it and whenever a source or mapping changes. The [scan schedule](./integrations.mdx#scheduled-scans) affects when Trakkin detects changes.
+
+<Callout>
+  Keep **Review changes before applying** on to prepare changes automatically and [approve them yourself](./runs.mdx).
+  Even with review off, removals, note replacements and restarted titles still need approval.
+</Callout>
 
 ## Gaps in progress
 
@@ -47,15 +72,3 @@ Set a rule for each field. You can combine progress from two libraries and still
 | **Require agreement**     | Uses a value only if all sources reporting the field agree.                            |
 
 Drag libraries into priority order under **Read from**. With a keyboard, press Enter on a handle, move it with the arrow keys and press Enter again.
-
-## Write safeguards
-
-Open **Write safeguards** for the selected fields. To fill in missing ratings while keeping existing ones, leave **Replace existing ratings** off. Enable **Keep existing values when the source reports a blank** to protect a rating if someone clears it on the source.
-
-**Create missing entries** allows a destination to add a title it recognizes by identifier. The service may assign a default list status when it creates the entry. Check this in the preview.
-
-## Automatic runs
-
-**Enable automatic runs** starts a run after you save the policy and when a source or mapping changes. The connection's [scan schedule](./integrations.mdx#scheduled-scans) affects when Trakkin detects changes.
-
-**Review changes before applying** controls approval separately. Leave both options on to prepare changes automatically and [review them yourself](./runs.mdx). With review off, removals, note replacements and restarted titles still require approval.
