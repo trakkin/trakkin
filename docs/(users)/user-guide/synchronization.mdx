@@ -12,7 +12,7 @@ Open **Synchronization > New policy**. If you're trying this for the first time,
 
 <Screenshot name="direction" alt="A policy that reads progress from Jellyfin and writes it to AniList." />
 
-Each policy runs one way. To send progress to a tracker and bring ratings back, create a separate policy for each direction.
+Two-way sync requires two policies, one for each direction.
 
 ## Fields
 
@@ -63,7 +63,7 @@ When a destination accepts only a number, choose how to count completed items. S
 
 ## Multiple sources
 
-Set a rule for each field. You can combine progress from two libraries and still give one library priority for ratings.
+When several libraries report different values, Trakkin uses the rule set for each field.
 
 | Rule                      | Result                                                                                 |
 | ------------------------- | -------------------------------------------------------------------------------------- |

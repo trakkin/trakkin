@@ -3,7 +3,7 @@ title: "Your first sync"
 description: "Preview one change, approve it and check the result on the other service."
 ---
 
-Pick a title that appears on both services with different progress. We'll use _Delicious in Dungeon_ with eight episodes watched on Jellyfin and five on AniList.
+Pick a title with different progress on each service. This example uses _Delicious in Dungeon_ (8 episodes watched on Jellyfin, 5 on AniList).
 
 <Steps>
 <Step>
@@ -22,8 +22,8 @@ Once both scans finish, check the progress in **Catalog** for each library.
 
 Open **Synchronization > New policy** and give the policy a name. A policy copies the fields you select in one direction.
 
-- **Read from** the library with the progress you want to keep. Here that's **TV Shows** on Jellyfin.
-- **Write to** the library you want to update. Here that's **Anime** on AniList.
+- **Read from** the library with the correct progress (**TV Shows** on Jellyfin).
+- **Write to** the library to update (**Anime** on AniList).
 
 <Screenshot
   name="direction"
@@ -58,4 +58,4 @@ Check [Findings](../help/troubleshooting.mdx#empty-preview) and [verify the matc
 </Step>
 </Steps>
 
-Once the result looks right, you can [enable automatic runs](../user-guide/synchronization.mdx#automatic-runs) and keep reviewing each change.
+For future changes, see [Automatic runs](../user-guide/synchronization.mdx#automatic-runs).

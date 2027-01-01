@@ -1,13 +1,11 @@
 ---
 title: "Overview"
-description: "Put your media tracking on autopilot. Trakkin keeps progress, ratings and lists in sync across the services you use."
+description: "Put your media tracking on autopilot."
 full: true
 ---
 
 <div className="intro">
   <h1>Put your media tracking <span>on autopilot.</span></h1>
-
-Keep your progress, ratings and lists in sync across services. Trakkin runs on your own server, and you choose what each account shares.
 
 [Install Trakkin](./getting-started/installation.mdx) [Your first sync](./getting-started/first-synchronization.mdx)
 
@@ -20,27 +18,15 @@ Keep your progress, ratings and lists in sync across services. Trakkin runs on y
   alt="Elias's TV Shows library in Trakkin, with posters for Delicious in Dungeon, Severance and eight other shows."
 />
 
-## What Trakkin can do
-
-<Cards>
-  <Card title="Choose what to sync" icon="SlidersHorizontal" href="./user-guide/synchronization.mdx">
-    Send progress to your trackers and bring ratings back to your library. Keep personal notes private.
-  </Card>
-  <Card title="Keep your place across catalogs" icon="Waypoints" href="./user-guide/mappings.mdx">
-    If one catalog splits a title into two parts, Trakkin can work out how far you are into each one.
-  </Card>
-  <Card title="Preview changes" icon="ListChecks" href="./user-guide/runs.mdx">
-    Compare the old and new values for each title. Approve individual changes or let a policy run automatically.
-  </Card>
-  <Card title="Recover an earlier value" icon="History" href="./user-guide/catalog.mdx#restore-an-entry">
-    Restore a lost rating from an earlier scan or preview which changes from a sync run you can undo.
-  </Card>
-</Cards>
-
 ## How Trakkin works
 
-Providers connect Trakkin to your accounts. One sync policy can read from several libraries and update several others. Here, Trakkin combines progress from three media servers and updates the matching entries on each tracker.
+Trakkin matches entries in the source and destination libraries. The sync policy determines which fields to copy.
 
 <SyncFlow sources={["plex", "jellyfin", "emby"]} destinations={["anilist", "myanimelist", "simkl"]} />
 
-Each policy runs in one direction. You can also sync between trackers or use a second policy to bring ratings back to a server. [See what each provider supports](/providers).
+<Cards>
+  <Card title="Sync policies" icon="SlidersHorizontal" href="./user-guide/synchronization.mdx" />
+  <Card title="Mappings" icon="Waypoints" href="./user-guide/mappings.mdx" />
+  <Card title="Sync runs and approvals" icon="ListChecks" href="./user-guide/runs.mdx" />
+  <Card title="Catalog and recovery" icon="History" href="./user-guide/catalog.mdx" />
+</Cards>
