@@ -1,11 +1,10 @@
 <script lang="ts">
 import { Disclosure } from "@trakkin/svelte";
-import { sentenceLabel } from "@trakkin/svelte/format";
+import { formatTimestamp, sentenceLabel } from "@trakkin/svelte/format";
 import type { WriteDetail } from "#/lib/api/generated/client.ts";
 import type { SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
 import MappingReferences from "#/lib/components/mappings/MappingReferences.svelte";
 import { libraryName } from "#/lib/presentation/connections.ts";
-import { formatInstant } from "#/lib/presentation/format.ts";
 import { fieldLabel, valueLabel } from "#/lib/presentation/synchronization.ts";
 
 type Props = { write: WriteDetail; libraries: Map<string, SourceDirectoryEntry> };
@@ -29,7 +28,7 @@ const document = $derived(write.document);
         </p>
         <p>
           <code>{contributor.itemKey}</code>{contributor.changedAt != null
-            ? " \u00b7 " + formatInstant(contributor.changedAt)
+            ? " \u00b7 " + formatTimestamp(contributor.changedAt)
             : ""}
           {#if contributor.matchedVia}&middot; matched via <code>{contributor.matchedVia}</code>{/if}
         </p>

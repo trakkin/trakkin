@@ -207,7 +207,7 @@ const context = (entry?: SourceDirectoryEntry) =>
                   aria-label={`Reorder ${label}`}
                   aria-describedby={keyboardHelp}
                   title={`Reorder ${label}`}
-                  class="flex size-7 shrink-0 touch-none items-center justify-center rounded-control text-text-muted outline-none hover:bg-white/4 hover:text-text-primary focus-visible:ring-2 focus-visible:ring-accent/20"
+                  class="flex size-7 shrink-0 touch-none items-center justify-center rounded-control text-text-muted outline-none hover:bg-white/4 hover:text-text-primary focus-visible:ring-2 focus-visible:ring-accent"
                 >
                   <GripVertical
                     size={16}

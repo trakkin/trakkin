@@ -2,7 +2,7 @@
 import ArrowRight from "@lucide/svelte/icons/arrow-right";
 import CheckCheck from "@lucide/svelte/icons/check-check";
 import GitCompare from "@lucide/svelte/icons/git-compare";
-import { Button, Dialog, Disclosure, EmptyState, LoadingState, Notice, Tabs } from "@trakkin/svelte";
+import { Button, Chip, Dialog, Disclosure, EmptyState, LoadingState, Notice, Tabs } from "@trakkin/svelte";
 import { countLabel, joined, sentenceLabel } from "@trakkin/svelte/format";
 import { refreshWhileVisible } from "@trakkin/svelte/polling";
 import { getAbortSignal, onDestroy } from "svelte";
@@ -163,10 +163,20 @@ function review(decision: Api.ReviewDecision, write?: string) {
         class="mr-auto shrink-0"
       >
         <Tabs.Trigger value="changes">
-          Changes{detail.run.writeCount ? ` (${detail.run.writeCount.toLocaleString()})` : ""}
+          Changes{#if detail.run.writeCount}<Chip
+              size="xs"
+              class="ml-1.5"
+            >
+              {detail.run.writeCount.toLocaleString()}
+            </Chip>{/if}
         </Tabs.Trigger>
         <Tabs.Trigger value="findings">
-          Findings{detail.run.findingCount ? ` (${detail.run.findingCount.toLocaleString()})` : ""}
+          Findings{#if detail.run.findingCount}<Chip
+              size="xs"
+              class="ml-1.5"
+            >
+              {detail.run.findingCount.toLocaleString()}
+            </Chip>{/if}
         </Tabs.Trigger>
         {#if detail.mappingRevision && detail.request}
           <Tabs.Trigger value="rules">Rules</Tabs.Trigger>
@@ -234,10 +244,10 @@ function review(decision: Api.ReviewDecision, write?: string) {
       <Tabs.Content
         flush
         value="findings"
-        class="p-(--dialog-padding)"
+        class="space-y-3 p-(--dialog-padding)"
       >
         {#if reviewable && detail.run.findingCount}
-          <p class="mb-3 text-label text-text-secondary">These findings stay open when you approve changes.</p>
+          <p class="text-label text-text-secondary">These findings stay open when you approve changes.</p>
         {/if}
         <FindingsPanel
           runId={detail.run.id}
@@ -277,10 +287,7 @@ function review(decision: Api.ReviewDecision, write?: string) {
     </div>
   </Tabs.Root>
   {#if error || refreshError}
-    <Notice
-      banner
-      tone="warning"
-    >
+    <Notice banner>
       {error || refreshError}
       {#snippet actions()}
         <Button
@@ -288,7 +295,7 @@ function review(decision: Api.ReviewDecision, write?: string) {
           disabled={busy}
           onclick={() => perform((signal) => Api.run(detail.run.id, { signal }))}
         >
-          Reload run
+          Retry
         </Button>
       {/snippet}
     </Notice>

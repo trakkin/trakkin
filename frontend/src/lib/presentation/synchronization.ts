@@ -1,4 +1,4 @@
-import { countLabel, sentenceLabel } from "@trakkin/svelte/format";
+import { countLabel, formatTimestamp, sentenceLabel } from "@trakkin/svelte/format";
 import type {
   Coordinate,
   Field,
@@ -11,7 +11,6 @@ import type {
   RunStatus,
   RunTrigger,
 } from "#/lib/api/generated/client.ts";
-import { formatInstant } from "#/lib/presentation/format.ts";
 import { formatProgress } from "#/lib/presentation/progress.ts";
 
 export function isPreparing(status: RunStatus) {
@@ -97,7 +96,7 @@ export function valueLabel(value?: ItemValue | null, counter?: ProgressCounter |
     return `${formatProgress(value.value, counter.ticksPerUnit)} ${counter.axis} (${countLabel(value.value, "tick")})`;
   if (value.kind === "flag") return value.value ? "Yes" : "No";
   if (value.kind === "status") return sentenceLabel(value.value);
-  if (value.kind === "instant") return formatInstant(value.value);
+  if (value.kind === "instant") return formatTimestamp(value.value);
   return String(value.value);
 }
 

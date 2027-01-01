@@ -1,14 +1,13 @@
 <script lang="ts">
 import BookOpen from "@lucide/svelte/icons/book-open";
-import GitMerge from "@lucide/svelte/icons/git-merge";
+import RefreshCw from "@lucide/svelte/icons/refresh-cw";
 import { Button, Chip, DetailNavigation, Dialog, LoadingState, MediaArtwork, Notice } from "@trakkin/svelte";
-import { sentenceLabel } from "@trakkin/svelte/format";
+import { formatTimestamp, sentenceLabel } from "@trakkin/svelte/format";
 import { getAbortSignal } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { getActivity, type Activity, type ActivityDetail } from "#/lib/api/generated/client.ts";
 import { activityIconStyle, activityKindLabel, activityStyle } from "#/lib/presentation/activity.ts";
 import { artworkImages } from "#/lib/presentation/artwork.ts";
-import { formatInstant } from "#/lib/presentation/format.ts";
 import { catalogHref, runHref } from "#/lib/presentation/links.ts";
 import { triggerLabel } from "#/lib/presentation/synchronization.ts";
 import ActivityConnection from "#/routes/activity/ActivityConnection.svelte";
@@ -130,7 +129,7 @@ function close() {
               />
               <div class="control-group flex-wrap">
                 <time datetime={day ?? new Date(shown.occurredAt).toISOString()}>
-                  {day ?? formatInstant(shown.occurredAt)}
+                  {day ?? formatTimestamp(shown.occurredAt)}
                 </time>
                 {#if evidence?.kind === "run"}
                   <span>&middot; {triggerLabel(evidence.data.trigger)}</span>
@@ -204,7 +203,7 @@ function close() {
             )}
             <Button
               class="flex-1 whitespace-nowrap"
-              icon={GitMerge}
+              icon={RefreshCw}
               aria-label={review ? "Review synchronization run" : "View synchronization run"}
               variant="primary"
               href={runHref(shown.runId)}

@@ -1,6 +1,6 @@
 <script lang="ts">
 import { resolve } from "$app/paths";
-import { Button } from "@trakkin/svelte";
+import { Button, SectionHeading } from "@trakkin/svelte";
 import { SvelteSet } from "svelte/reactivity";
 import { findingItems, type Finding, type FindingItem, type Policy } from "#/lib/api/generated/client.ts";
 import type { SourceDirectory } from "#/lib/api/source-directory.ts";
@@ -48,7 +48,7 @@ $effect(() => {
 
 <div
   {id}
-  class="space-y-3 border-t border-border-subtle px-3.5 py-3 sm:px-4"
+  class="space-y-3 border-t border-border-subtle p-3"
 >
   {#if finding.kind === "no_destination_match" && $currentUser?.admin}
     <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
@@ -103,17 +103,17 @@ $effect(() => {
 
   {#if results.items.length}
     <div>
-      <div class="flex items-baseline justify-between gap-2 border-b border-border-subtle pb-2">
-        <h3
-          id={`${id}-heading`}
-          class="text-label font-medium text-text-secondary"
-        >
-          Finding details
-        </h3>
-        <p class="text-meta tabular-nums text-text-muted">
-          {results.items.length.toLocaleString()} of {finding.count.toLocaleString()}
-        </p>
-      </div>
+      <SectionHeading
+        id={`${id}-heading`}
+        level={3}
+      >
+        Finding details
+        {#snippet actions()}
+          <span class="text-meta text-text-muted tabular-nums">
+            {results.items.length.toLocaleString()} of {finding.count.toLocaleString()}
+          </span>
+        {/snippet}
+      </SectionHeading>
       <ul
         aria-labelledby={`${id}-heading`}
         class="divide-y divide-border-subtle"

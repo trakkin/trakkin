@@ -7,7 +7,7 @@ import Library from "@lucide/svelte/icons/library";
 import Package from "@lucide/svelte/icons/package";
 import RefreshCw from "@lucide/svelte/icons/refresh-cw";
 import ShieldCheck from "@lucide/svelte/icons/shield-check";
-import { Button, Tabs } from "@trakkin/svelte";
+import { Button, Disclosure, Panel, Tabs } from "@trakkin/svelte";
 import { preference } from "@trakkin/svelte/preferences";
 import { onMount, type Snippet } from "svelte";
 import { listConnections, listProviders, listProviderSources, policies } from "#/lib/api/generated/client.ts";
@@ -30,10 +30,10 @@ const dismissal = preference({
   name: `getting-started:${$currentUser?.id}`,
   valid: (value) => typeof value === "boolean",
 });
+const request = latestRequest();
 let hidden = $state(dismissal.read() ?? false);
 let progress = $state<Progress>();
 let selected = $state("");
-const request = latestRequest();
 const existingSources = $derived(progress?.step === "Source" && progress.configured);
 const secondService = $derived(progress?.step === "Sync" && !progress.connected);
 const unfinishedAccount = $derived(progress?.step === "Account" && progress.started);
@@ -82,7 +82,7 @@ const steps = $derived(
       description: secondService
         ? "A sync copies progress, ratings and lists from one service to another."
         : "Choose where to read from and where to write to. You approve the changes before Trakkin sends them.",
-      action: secondService ? "New connection" : "Create policy",
+      action: secondService ? "New connection" : "New policy",
       href: resolve(secondService ? "integrations/connections?create=1" : "synchronization?create=1"),
     },
   ].slice($currentUser?.admin ? 0 : 2),
@@ -145,9 +145,10 @@ async function nextStep(signal: AbortSignal): Promise<Progress> {
     {@render empty()}
   {/if}
 {:else if progress?.step === "waiting"}
-  <section
+  <Panel
+    role="region"
     aria-label="Get started"
-    class="flex flex-wrap items-center justify-between gap-3 rounded-panel border border-border-subtle bg-surface-panel p-4"
+    class="flex flex-wrap items-center justify-between gap-3 p-4"
   >
     <div>
       <h2 class="text-label font-semibold">No providers installed yet</h2>
@@ -162,11 +163,12 @@ async function nextStep(signal: AbortSignal): Promise<Progress> {
     >
       Not now
     </Button>
-  </section>
+  </Panel>
 {:else if progress}
-  <section
+  <Panel
+    role="region"
     aria-label="Get started"
-    class="@container overflow-hidden rounded-panel border border-border-strong bg-surface-panel shadow-sm"
+    class="@container overflow-hidden"
   >
     <Tabs.Root bind:value={selected}>
       <div
@@ -211,7 +213,7 @@ async function nextStep(signal: AbortSignal): Promise<Progress> {
               <span
                 aria-hidden="true"
                 class={[
-                  "hidden size-4.5 place-items-center rounded-full border text-[10px] tabular-nums @sm:grid group-data-[state=active]/step:border-accent group-data-[state=active]/step:bg-accent group-data-[state=active]/step:text-accent-contrast",
+                  "hidden size-4.5 place-items-center rounded-full border text-meta tabular-nums @sm:grid group-data-[state=active]/step:border-accent group-data-[state=active]/step:bg-accent group-data-[state=active]/step:text-accent-contrast",
                   index < completed
                     ? "border-accent/20 bg-accent/10 text-accent"
                     : "border-border-strong text-text-muted",
@@ -267,8 +269,11 @@ async function nextStep(signal: AbortSignal): Promise<Progress> {
     </Tabs.Root>
     <div class="flex items-center justify-between gap-3 border-t border-border-subtle px-3 py-1.5 @xl:px-4">
       {#if $currentUser?.admin}
-        <details class="text-meta text-text-muted">
-          <summary class="cursor-pointer hover:text-text-primary">About shared sources</summary>
+        <Disclosure
+          compact
+          label="About shared sources"
+          class="text-meta text-text-muted"
+        >
           <p class="my-2">Everyone on this server uses the same provider and mapping sources.</p>
           <div class="flex flex-wrap gap-3 pb-1 text-text-secondary">
             <a
@@ -284,7 +289,7 @@ async function nextStep(signal: AbortSignal): Promise<Progress> {
               Mapping sources
             </a>
           </div>
-        </details>
+        </Disclosure>
       {/if}
       <Button
         class="ml-auto"
@@ -295,5 +300,5 @@ async function nextStep(signal: AbortSignal): Promise<Progress> {
         Not now
       </Button>
     </div>
-  </section>
+  </Panel>
 {/if}

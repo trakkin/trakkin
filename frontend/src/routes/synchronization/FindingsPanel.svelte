@@ -1,14 +1,13 @@
 <script lang="ts">
 import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
-import ChevronDown from "@lucide/svelte/icons/chevron-down";
+import ChevronRight from "@lucide/svelte/icons/chevron-right";
 import ListChecks from "@lucide/svelte/icons/list-checks";
-import { Button, EmptyState } from "@trakkin/svelte";
-import { countLabel, joined } from "@trakkin/svelte/format";
+import { Button, EmptyState, Panel } from "@trakkin/svelte";
+import { countLabel, formatTimestamp, joined } from "@trakkin/svelte/format";
 import { findings, type Finding, type Policy } from "#/lib/api/generated/client.ts";
 import type { SourceDirectory } from "#/lib/api/source-directory.ts";
 import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
 import { libraryName } from "#/lib/presentation/connections.ts";
-import { formatInstant } from "#/lib/presentation/format.ts";
 import { findingLabels } from "#/lib/presentation/synchronization.ts";
 import { PagedResults } from "#/lib/state/paged-results.svelte.ts";
 import FindingGroupDetails from "#/routes/synchronization/FindingGroupDetails.svelte";
@@ -43,75 +42,77 @@ $effect(() => {
 
 <section
   aria-label={runId ? "Run findings" : "Latest findings"}
-  class="min-w-0 space-y-2.5"
+  class="min-w-0 space-y-3"
 >
   {#if results.items.length}
-    <ul
-      aria-label="Finding groups"
-      class="divide-y divide-border-subtle rounded-panel border border-border-subtle"
-    >
-      {#each results.items as finding (finding.id)}
-        {const expanded = $derived(open === finding.id)}
-        {const detailsId = $derived(`${id}-${finding.id}`)}
-        <li class="min-w-0">
-          <div class="flex items-center gap-1 px-1 py-1">
-            <button
-              type="button"
-              aria-expanded={expanded}
-              aria-controls={expanded ? detailsId : undefined}
-              onclick={() => (open = expanded ? undefined : finding.id)}
-              class="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-control px-2 py-2 text-left outline-none hover:bg-surface-raised focus-visible:ring-2 focus-visible:ring-accent/50 sm:gap-3 sm:px-3"
-            >
-              <span class="min-w-0">
-                <span class="block wrap-anywhere text-label font-semibold">{findingLabels[finding.kind]}</span>
-                {#if finding.sourceId || !runId}
-                  <span class="mt-0.5 block wrap-anywhere text-meta text-text-muted">
-                    {joined(
-                      finding.sourceId && libraryName(directory.byId.get(finding.sourceId)),
-                      !runId && finding.runName,
-                      !runId && formatInstant(finding.createdAt),
-                    )}
-                  </span>
-                {/if}
-              </span>
-              <span class="flex shrink-0 items-center gap-2">
-                <span class="text-meta text-text-secondary tabular-nums">
-                  {countLabel(finding.count, finding.kind === "no_destination_match" ? "item" : "finding")}
-                </span>
-                <ChevronDown
-                  size={14}
-                  class={["text-text-muted", expanded && "rotate-180"]}
-                  aria-hidden="true"
-                />
-              </span>
-            </button>
-            {#if onopen}
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-label="Open run"
-                onclick={() => onopen?.(finding.runId)}
+    <Panel>
+      <ul
+        aria-label="Finding groups"
+        class="divide-y divide-border-subtle"
+      >
+        {#each results.items as finding (finding.id)}
+          {const expanded = $derived(open === finding.id)}
+          {const detailsId = $derived(`${id}-${finding.id}`)}
+          <li class="min-w-0">
+            <div class="flex items-center gap-1 px-1 py-1">
+              <button
+                type="button"
+                aria-expanded={expanded}
+                aria-controls={expanded ? detailsId : undefined}
+                onclick={() => (open = expanded ? undefined : finding.id)}
+                class="interactive-row flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-control px-2 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent sm:gap-3"
               >
-                <span class="hidden sm:inline">Open run</span>
-                <ArrowUpRight
-                  size={14}
-                  aria-hidden="true"
-                />
-              </Button>
+                <span class="min-w-0">
+                  <span class="block wrap-anywhere text-label font-semibold">{findingLabels[finding.kind]}</span>
+                  {#if finding.sourceId || !runId}
+                    <span class="mt-0.5 block wrap-anywhere text-meta text-text-muted">
+                      {joined(
+                        finding.sourceId && libraryName(directory.byId.get(finding.sourceId)),
+                        !runId && finding.runName,
+                        !runId && formatTimestamp(finding.createdAt),
+                      )}
+                    </span>
+                  {/if}
+                </span>
+                <span class="flex shrink-0 items-center gap-2">
+                  <span class="text-meta text-text-secondary tabular-nums">
+                    {countLabel(finding.count, finding.kind === "no_destination_match" ? "item" : "finding")}
+                  </span>
+                  <ChevronRight
+                    size={14}
+                    class={["text-text-muted transition-transform", expanded && "rotate-90"]}
+                    aria-hidden="true"
+                  />
+                </span>
+              </button>
+              {#if onopen}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label="Open run"
+                  onclick={() => onopen?.(finding.runId)}
+                >
+                  <span class="hidden sm:inline">Open run</span>
+                  <ArrowUpRight
+                    size={14}
+                    aria-hidden="true"
+                  />
+                </Button>
+              {/if}
+            </div>
+            {#if expanded}
+              <FindingGroupDetails
+                id={detailsId}
+                {finding}
+                {directory}
+                policy={policies.find((policy) => policy.id === finding.policyId)}
+                {onedit}
+              />
             {/if}
-          </div>
-          {#if expanded}
-            <FindingGroupDetails
-              id={detailsId}
-              {finding}
-              {directory}
-              policy={policies.find((policy) => policy.id === finding.policyId)}
-              {onedit}
-            />
-          {/if}
-        </li>
-      {/each}
-    </ul>
+          </li>
+        {/each}
+      </ul>
+    </Panel>
   {:else if !results.loading && !results.error}
     <EmptyState
       compact={!!runId}

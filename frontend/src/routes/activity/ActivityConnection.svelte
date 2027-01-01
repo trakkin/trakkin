@@ -1,5 +1,5 @@
 <script lang="ts">
-import Server from "@lucide/svelte/icons/server";
+import Cable from "@lucide/svelte/icons/cable";
 import { joined } from "@trakkin/svelte/format";
 import type { Activity } from "#/lib/api/generated/client.ts";
 
@@ -26,7 +26,7 @@ const names = $derived([...new Set([event.connectionName, event.sourceName].filt
         onerror={() => (failed = icon)}
       />
     {:else}
-      <Server
+      <Cable
         aria-hidden="true"
         size={13}
         class="shrink-0 text-text-muted"

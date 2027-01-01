@@ -3,9 +3,9 @@ import { goto } from "$app/navigation";
 import { page } from "$app/state";
 import CalendarDays from "@lucide/svelte/icons/calendar-days";
 import ChevronRight from "@lucide/svelte/icons/chevron-right";
+import FunnelX from "@lucide/svelte/icons/funnel-x";
 import History from "@lucide/svelte/icons/history";
-import X from "@lucide/svelte/icons/x";
-import { Chip, EmptyState, IconButton, NoResults, SectionHeading, Select } from "@trakkin/svelte";
+import { Chip, EmptyState, IconButton, NoResults, Panel, SectionHeading, Select } from "@trakkin/svelte";
 import { countLabel, sentenceLabel } from "@trakkin/svelte/format";
 import { runs, RunStatus, type Policy, type Run } from "#/lib/api/generated/client.ts";
 import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
@@ -77,8 +77,8 @@ function filter(policyId?: string, state?: string) {
     />
     {#if (selectedPolicy || status) && history.items.length}
       <IconButton
-        label="Clear run filters"
-        icon={X}
+        label="Clear filters"
+        icon={FunnelX}
         variant="ghost"
         onclick={() => filter()}
       />
@@ -87,7 +87,7 @@ function filter(policyId?: string, state?: string) {
   {#each days as { key, title, date, items } (key)}
     <section
       aria-label={`${title}, ${date}`}
-      class="space-y-1.5"
+      class="space-y-3"
     >
       <SectionHeading
         level={3}
@@ -95,9 +95,7 @@ function filter(policyId?: string, state?: string) {
       >
         {title} <span class="font-normal text-text-muted">{date}</span>
       </SectionHeading>
-      <div
-        class="divide-y divide-border-subtle overflow-hidden rounded-panel border border-border-subtle bg-surface-panel"
-      >
+      <Panel class="divide-y divide-border-subtle overflow-hidden">
         {#each items as run (run.id)}
           <button
             type="button"
@@ -118,6 +116,7 @@ function filter(policyId?: string, state?: string) {
               </span>
             {/if}
             <Chip
+              size="xs"
               class="col-start-2 row-start-1 justify-self-end md:col-start-3 md:justify-self-start"
               tone={runTone(run.status)}
               status
@@ -131,7 +130,7 @@ function filter(policyId?: string, state?: string) {
             />
           </button>
         {/each}
-      </div>
+      </Panel>
     </section>
   {:else}
     {#if !waiting && !history.loading && !history.error}
@@ -143,7 +142,7 @@ function filter(policyId?: string, state?: string) {
       {:else}
         <EmptyState
           icon={History}
-          title="No runs yet"
+          title="No runs"
           description="Preview a policy to see what it would change before you sync."
         />
       {/if}

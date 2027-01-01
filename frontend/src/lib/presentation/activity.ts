@@ -3,7 +3,7 @@ import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
 import Check from "@lucide/svelte/icons/check";
 import CircleAlert from "@lucide/svelte/icons/circle-alert";
 import ClockArrowDown from "@lucide/svelte/icons/clock-arrow-down";
-import GitMerge from "@lucide/svelte/icons/git-merge";
+import RefreshCw from "@lucide/svelte/icons/refresh-cw";
 import ScanLine from "@lucide/svelte/icons/scan-line";
 import ShieldCheck from "@lucide/svelte/icons/shield-check";
 import type { Activity } from "#/lib/api/generated/client.ts";
@@ -42,7 +42,7 @@ export function activityStyle(event: Activity) {
   if (event.status === "applied") return { icon: Check, tone: "success" } as const;
   if (event.kind === "event") return { icon: ClockArrowDown, tone: "info" } as const;
   if (event.kind === "change") return { icon: ArrowDownLeft, tone: "info" } as const;
-  if (event.kind === "run") return { icon: GitMerge, tone: "accent" } as const;
+  if (event.kind === "run") return { icon: RefreshCw, tone: "accent" } as const;
   if (event.kind === "scan") return { icon: ScanLine, tone: "neutral" } as const;
   return { icon: ArrowUpRight, tone: "neutral" } as const;
 }

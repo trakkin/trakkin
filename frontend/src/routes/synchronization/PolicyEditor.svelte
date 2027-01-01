@@ -2,7 +2,6 @@
 import { beforeNavigate, goto } from "$app/navigation";
 import CalendarClock from "@lucide/svelte/icons/calendar-clock";
 import Layers from "@lucide/svelte/icons/layers";
-import Save from "@lucide/svelte/icons/save";
 import Workflow from "@lucide/svelte/icons/workflow";
 import { AlertDialog, Button, Field, Notice, SectionHeading, TextInput } from "@trakkin/svelte";
 import { getAbortSignal, tick, untrack } from "svelte";
@@ -28,11 +27,12 @@ import PolicyRunOptions from "#/routes/synchronization/PolicyRunOptions.svelte";
 type Props = {
   directory: SourceDirectory;
   initial?: PolicyDraft;
+  editing: boolean;
   onsave: (value: PolicyDraft) => Promise<void>;
   oncancel: () => void;
 };
 
-let { directory, initial, onsave, oncancel }: Props = $props();
+let { directory, initial, editing, onsave, oncancel }: Props = $props();
 
 const id = $props.id();
 let draft = $state<PolicyDraft>(
@@ -270,10 +270,10 @@ async function save() {
     void save();
   }}
 >
-  <div class="page-gutter min-h-0 flex-1 space-y-5 overflow-y-auto py-4 sm:py-5">
+  <div class="page-gutter min-h-0 flex-1 space-y-(--section-gap) overflow-y-auto py-(--section-gap)">
     <section
       aria-labelledby={`${id}-route-heading`}
-      class="min-w-0 space-y-2.5"
+      class="min-w-0 space-y-3"
     >
       <SectionHeading
         id={`${id}-route-heading`}
@@ -301,7 +301,7 @@ async function save() {
       data-invalid={dataMissing}
       aria-describedby={dataMissing ? `${id}-data-required` : undefined}
       tabindex="-1"
-      class="min-w-0 space-y-2.5 rounded-control outline-offset-4 data-[invalid=true]:outline data-[invalid=true]:outline-danger/60"
+      class="min-w-0 space-y-3 rounded-control outline-offset-4 data-[invalid=true]:outline data-[invalid=true]:outline-danger/60"
     >
       <SectionHeading
         id={`${id}-data-heading`}
@@ -366,7 +366,7 @@ async function save() {
     </section>
     <section
       aria-labelledby={`${id}-run-heading`}
-      class="min-w-0 space-y-2.5"
+      class="min-w-0 space-y-3"
     >
       <SectionHeading
         id={`${id}-run-heading`}
@@ -396,7 +396,6 @@ async function save() {
         {#snippet actions()}
           <Button
             size="sm"
-            variant="ghost"
             onclick={retry}
           >
             Retry
@@ -438,10 +437,9 @@ async function save() {
       size="sm"
       variant="primary"
       loading={busy}
-      icon={Save}
-      disabled={checking}
+      disabled={checking || (editing && !dirty)}
     >
-      Save policy
+      {editing ? "Save changes" : "Create policy"}
     </Button>
   </footer>
 </form>

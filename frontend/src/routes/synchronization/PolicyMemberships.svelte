@@ -2,7 +2,7 @@
 import ArrowRight from "@lucide/svelte/icons/arrow-right";
 import ListPlus from "@lucide/svelte/icons/list-plus";
 import X from "@lucide/svelte/icons/x";
-import { Button, CheckboxField, IconButton, Notice, Panel, Select } from "@trakkin/svelte";
+import { Button, CheckboxField, IconButton, Notice, Panel, SectionHeading, Select } from "@trakkin/svelte";
 import type { MembershipRoute } from "#/lib/api/generated/client.ts";
 import type { SourceDirectory } from "#/lib/api/source-directory.ts";
 import { libraryName } from "#/lib/presentation/connections.ts";
@@ -46,11 +46,16 @@ function connect() {
 
 {#if routes.length || (inputs.length && outputs.length)}
   <Panel
-    class="space-y-3 p-3.5"
+    class="space-y-3 p-3"
     role="group"
     aria-label="List membership"
   >
-    <div class="flex items-center gap-2 text-label font-semibold"><ListPlus size={16} />List membership</div>
+    <SectionHeading
+      level={3}
+      icon={ListPlus}
+    >
+      List membership
+    </SectionHeading>
     {#each routes as route, index (JSON.stringify([route.destination, route.destinationList]))}
       {const source = $derived(inputs.find((item) => item.id === route.source && item.key === route.sourceList))}
       {const target = $derived(
@@ -61,6 +66,7 @@ function connect() {
           <span>{source?.label ?? route.sourceList}</span><ArrowRight
             class="shrink-0"
             size={14}
+            aria-label="to"
           /><span>{target?.label ?? route.destinationList}</span>
           <IconButton
             class="ml-auto"

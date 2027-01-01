@@ -85,10 +85,7 @@ async function load(refresh = false) {
     {/each}
   </ul>
   {#if error}
-    <Notice
-      tone="warning"
-      banner
-    >
+    <Notice banner>
       {error}
       {#snippet actions()}
         <Button

@@ -53,14 +53,6 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
 </script>
 
 <div class="space-y-4">
-  {#if selections.some(({ kind }) => support[kind].availability === "loading")}
-    <p
-      class="text-meta text-text-muted"
-      role="status"
-    >
-      Checking libraries&hellip;
-    </p>
-  {/if}
   <div class="grid items-start gap-2.5 xl:grid-cols-2">
     {#each selections.filter(({ kind }) => kind !== "membership") as data (data.kind)}
       {const selected = $derived(chosen.find((item) => item.data === data.kind))}

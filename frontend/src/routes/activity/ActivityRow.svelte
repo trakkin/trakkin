@@ -1,7 +1,7 @@
 <script lang="ts">
 import ChevronRight from "@lucide/svelte/icons/chevron-right";
 import { Chip, MediaArtwork } from "@trakkin/svelte";
-import { sentenceLabel } from "@trakkin/svelte/format";
+import { formatTimestamp, sentenceLabel } from "@trakkin/svelte/format";
 import type { Activity } from "#/lib/api/generated/client.ts";
 import { activityIconStyle, activityKindLabel, activityStyle } from "#/lib/presentation/activity.ts";
 import { artworkImages } from "#/lib/presentation/artwork.ts";
@@ -24,9 +24,9 @@ const images = $derived(artworkImages(event.artwork, "portrait"));
   class="group/event grid grid-cols-[2rem_1.25rem_minmax(0,1fr)] items-center gap-1.5 sm:grid-cols-[4.5rem_1.5rem_minmax(0,1fr)] sm:gap-2.5"
 >
   <time
-    class="text-right text-[11px] text-text-muted tabular-nums sm:text-meta"
+    class="text-right text-meta text-text-muted tabular-nums"
     datetime={date.toISOString()}
-    title={date.toLocaleString()}
+    title={formatTimestamp(event.occurredAt)}
   >
     <span class="hidden sm:inline">{date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}</span>
     <span class="sm:hidden">

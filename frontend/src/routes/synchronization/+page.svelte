@@ -20,7 +20,7 @@ import RunHistory from "#/routes/synchronization/RunHistory.svelte";
 type Editor = { policy?: Api.Policy; draft?: Api.PolicyDraft };
 
 const detailsRequest = latestRequest();
-const focus = focusReturn("create-policy");
+const focus = focusReturn("new-policy");
 let directory = $state.raw<SourceDirectory>(emptySourceDirectory);
 let policies = $state<Api.Policy[]>([]);
 let editor = $state<Editor>();
@@ -192,7 +192,7 @@ async function closeRun() {
 </script>
 
 <PageFrame
-  title={editor ? (editor.policy ? "Edit policy" : "Create policy") : "Synchronization"}
+  title={editor ? (editor.policy ? "Edit policy" : "New policy") : "Synchronization"}
   documentTitle="Synchronization"
   refresh={editor ? undefined : { label: "Refresh synchronization", loading, onclick: refresh }}
 >
@@ -216,11 +216,12 @@ async function closeRun() {
         bind:this={form}
         {directory}
         initial={editor.draft}
+        editing={!!editor.policy}
         onsave={save}
         oncancel={() => (editor = undefined)}
       />
     {:else}
-      <div class="page-gutter min-h-0 flex-1 space-y-5 overflow-y-auto py-4 sm:py-5">
+      <div class="page-gutter min-h-0 flex-1 space-y-(--section-gap) overflow-y-auto py-(--section-gap)">
         {#if error}<Notice>{error}</Notice>{/if}
         {#if setupError && !policies.length}
           <UnavailableState

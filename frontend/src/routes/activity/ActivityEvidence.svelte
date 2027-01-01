@@ -4,11 +4,10 @@ import Link2 from "@lucide/svelte/icons/link-2";
 import RefreshCw from "@lucide/svelte/icons/refresh-cw";
 import ScanLine from "@lucide/svelte/icons/scan-line";
 import { Chip, SectionHeading } from "@trakkin/svelte";
-import { countLabel, sentenceLabel } from "@trakkin/svelte/format";
+import { countLabel, formatTimestamp, sentenceLabel } from "@trakkin/svelte/format";
 import type { Activity, ActivityEvidence } from "#/lib/api/generated/client.ts";
 import MappingReferences from "#/lib/components/mappings/MappingReferences.svelte";
 import ValueChanges from "#/lib/components/ValueChanges.svelte";
-import { formatInstant } from "#/lib/presentation/format.ts";
 import { changeLabels, findingLabels, writeChanges } from "#/lib/presentation/synchronization.ts";
 
 type Props = { event: Activity; evidence: ActivityEvidence };
@@ -37,7 +36,7 @@ const changes = $derived.by(() => {
   {const observed = $derived(evidence.kind === "change")}
   <section
     aria-label={observed ? "Observed changes" : "Synchronization changes"}
-    class="space-y-2.5"
+    class="space-y-2"
   >
     <SectionHeading
       level={3}
@@ -50,7 +49,7 @@ const changes = $derived.by(() => {
       {#each evidence.data.events ?? [] as appended}
         <p class="text-label text-text-secondary">
           Append {appended.kind} event &middot;
-          {appended.time.kind === "instant" ? formatInstant(appended.time.value) : appended.time.value}
+          {appended.time.kind === "instant" ? formatTimestamp(appended.time.value) : appended.time.value}
         </p>
       {/each}
       {#if evidence.data.operation === "remove"}
@@ -98,7 +97,7 @@ const changes = $derived.by(() => {
       {/each}
     </div>
     {#if evidence.data.findings.length}
-      <h4 class="pt-2 text-meta font-semibold text-text-muted">Findings</h4>
+      <SectionHeading level={4}>Findings</SectionHeading>
       <ul class="list-disc space-y-1 pl-4 text-label text-text-secondary">
         {#each evidence.data.findings as finding (`${finding.kind}:${finding.sourceId ?? ""}`)}
           <li>
@@ -112,7 +111,10 @@ const changes = $derived.by(() => {
 {/if}
 
 {#if (evidence.kind === "event" || evidence.kind === "write") && evidence.data.references.length}
-  <section aria-label="Related identifiers">
+  <section
+    aria-label="Related identifiers"
+    class="space-y-2"
+  >
     <SectionHeading
       level={3}
       icon={Link2}

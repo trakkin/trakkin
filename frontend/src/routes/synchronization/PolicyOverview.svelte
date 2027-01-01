@@ -2,8 +2,8 @@
 import { resolve } from "$app/paths";
 import { page } from "$app/state";
 import ArrowRight from "@lucide/svelte/icons/arrow-right";
-import ChevronDown from "@lucide/svelte/icons/chevron-down";
-import Clock3 from "@lucide/svelte/icons/clock-3";
+import ChevronRight from "@lucide/svelte/icons/chevron-right";
+import Clock from "@lucide/svelte/icons/clock";
 import Copy from "@lucide/svelte/icons/copy";
 import Eye from "@lucide/svelte/icons/eye";
 import GitMerge from "@lucide/svelte/icons/git-merge";
@@ -13,10 +13,10 @@ import Play from "@lucide/svelte/icons/play";
 import Plus from "@lucide/svelte/icons/plus";
 import Trash from "@lucide/svelte/icons/trash";
 import { Button, Chip, EmptyState, IconButton, LoadingState, Panel, SectionHeading } from "@trakkin/svelte";
+import { formatTimestamp } from "@trakkin/svelte/format";
 import type { Policy } from "#/lib/api/generated/client.ts";
 import type { SourceDirectory } from "#/lib/api/source-directory.ts";
 import { libraryName } from "#/lib/presentation/connections.ts";
-import { formatInstant } from "#/lib/presentation/format.ts";
 import { selections } from "#/lib/presentation/policy.ts";
 
 type Props = {
@@ -46,42 +46,40 @@ function describe(ids: string[]) {
 
 <section
   aria-label="Synchronization policies"
-  class="@container space-y-2.5"
+  class="@container space-y-3"
 >
-  <div class="flex flex-wrap items-center justify-between gap-3 pb-1">
-    <SectionHeading
-      icon={GitMerge}
-      class="flex-1"
-    >
-      {#if policies.length}
-        <button
-          type="button"
-          class="group flex cursor-pointer items-center gap-1.5 rounded-control py-1 outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-accent"
-          aria-expanded={!collapsed}
-          onclick={() => (collapsed = !collapsed)}
-        >
-          Policies
-          <Chip size="inline">{policies.length}</Chip>
-          <ChevronDown
-            size={14}
-            class="text-text-muted transition-transform group-aria-[expanded=false]:-rotate-90"
-            aria-hidden="true"
-          />
-        </button>
-      {:else}
+  <SectionHeading icon={GitMerge}>
+    {#if policies.length}
+      <button
+        type="button"
+        class="group flex cursor-pointer items-center gap-1.5 rounded-control py-1 outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-accent"
+        aria-expanded={!collapsed}
+        onclick={() => (collapsed = !collapsed)}
+      >
         Policies
-      {/if}
-    </SectionHeading>
-    <Button
-      id="create-policy"
-      disabled={!!starting}
-      size="sm"
-      icon={Plus}
-      onclick={oncreate}
-    >
-      Create policy
-    </Button>
-  </div>
+        <Chip size="xs">{policies.length}</Chip>
+        <ChevronRight
+          size={14}
+          class="text-text-muted transition-transform group-aria-expanded:rotate-90"
+          aria-hidden="true"
+        />
+      </button>
+    {:else}
+      Policies
+    {/if}
+    {#snippet actions()}
+      <Button
+        id="new-policy"
+        size="sm"
+        variant="primary"
+        icon={Plus}
+        disabled={!!starting}
+        onclick={oncreate}
+      >
+        New policy
+      </Button>
+    {/snippet}
+  </SectionHeading>
   {#if !collapsed || !policies.length}
     {#each policies as policy (policy.id)}
       {const active = $derived(policy.activeRun)}
@@ -139,7 +137,10 @@ function describe(ids: string[]) {
             </a>
             {#if policy.nextRunAt}
               <span class="inline-flex items-center gap-1">
-                <Clock3 size={12} />Next run {formatInstant(policy.nextRunAt)}
+                <Clock
+                  size={12}
+                  aria-hidden="true"
+                />Next run {formatTimestamp(policy.nextRunAt)}
               </span>
             {/if}
           </p>
@@ -198,6 +199,7 @@ function describe(ids: string[]) {
             <IconButton
               variant="ghost"
               size="sm"
+              class="hover:text-danger focus-visible:text-danger"
               icon={Trash}
               label="Delete policy"
               disabled={!!starting}
@@ -216,7 +218,7 @@ function describe(ids: string[]) {
       {:else}
         <EmptyState
           icon={GitMerge}
-          title="No policies yet"
+          title="No policies"
           description={directory.sources.length < 2
             ? "Select at least two libraries in Connections before creating a policy."
             : "A policy sets which libraries to read from and what to update in each destination."}
@@ -227,7 +229,7 @@ function describe(ids: string[]) {
                 href={resolve("integrations/connections")}
                 size="sm"
               >
-                Manage connections<ArrowRight size={14} />
+                Manage connections
               </Button>
             {/if}
           {/snippet}

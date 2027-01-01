@@ -5,13 +5,12 @@ import Check from "@lucide/svelte/icons/check";
 import ChevronRight from "@lucide/svelte/icons/chevron-right";
 import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
 import { Button, Chip, type ChipTone, Notice } from "@trakkin/svelte";
-import { sentenceLabel } from "@trakkin/svelte/format";
+import { formatTimestamp, sentenceLabel } from "@trakkin/svelte/format";
 import { untrack } from "svelte";
 import type { AttemptAction, ReviewDecision, WriteDetail, WriteStatus } from "#/lib/api/generated/client.ts";
 import type { SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
 import ValueChanges from "#/lib/components/ValueChanges.svelte";
 import { libraryName } from "#/lib/presentation/connections.ts";
-import { formatInstant } from "#/lib/presentation/format.ts";
 import { catalogHref } from "#/lib/presentation/links.ts";
 import { fieldLabel, positionLabel, valueLabel, writeChanges } from "#/lib/presentation/synchronization.ts";
 import RunArtwork from "#/routes/synchronization/RunArtwork.svelte";
@@ -160,7 +159,7 @@ const warnings = $derived.by(() => {
       {/if}
       {#each document.events ?? [] as event}
         <p class="text-label text-text-secondary">
-          Completed {event.time.kind === "instant" ? formatInstant(event.time.value) : event.time.value}
+          Completed {event.time.kind === "instant" ? formatTimestamp(event.time.value) : event.time.value}
         </p>
       {/each}
       {#if write.undated}

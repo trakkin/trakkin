@@ -1,7 +1,7 @@
 <script lang="ts">
 import Activity from "@lucide/svelte/icons/activity";
 import CalendarDays from "@lucide/svelte/icons/calendar-days";
-import ChevronDown from "@lucide/svelte/icons/chevron-down";
+import ChevronRight from "@lucide/svelte/icons/chevron-right";
 import SearchX from "@lucide/svelte/icons/search-x";
 import {
   Button,
@@ -73,7 +73,7 @@ $effect(() => {
     </div>
   </PageToolbar>
 
-  <div class="page-gutter min-h-0 flex-1 space-y-5 overflow-y-auto py-4 sm:py-5">
+  <div class="page-gutter min-h-0 flex-1 space-y-(--section-gap) overflow-y-auto py-(--section-gap)">
     {#if overview && groups.length}<GettingStarted />{/if}
     {#each groups as group, index (group.key)}
       {const expanded = $derived(!collapsed.includes(group.key))}
@@ -102,9 +102,9 @@ $effect(() => {
               aria-hidden="true"
             ></span>
             <span class="tabular-nums">{countLabel(group.items.length, "event")}</span>
-            <ChevronDown
+            <ChevronRight
               size={14}
-              class="transition-transform group-aria-[expanded=false]:-rotate-90"
+              class="transition-transform group-aria-expanded:rotate-90"
               aria-hidden="true"
             />
           </button>
@@ -112,7 +112,7 @@ $effect(() => {
         <ol
           id={`activity-day-${index}`}
           hidden={!expanded}
-          class="mt-2.5 space-y-2"
+          class="mt-3 space-y-2"
         >
           {#each group.items as event (event.id)}
             <ActivityRow
@@ -141,7 +141,7 @@ $effect(() => {
               : overview
                 ? "Scan a library or run a sync policy to see what changed."
                 : "Try another filter or view the full timeline."}
-            title={!overview ? "No matching activity" : filter === "all" ? "No activity yet" : "No highlights yet"}
+            title={!overview ? "No matching activity" : filter === "all" ? "No activity" : "No highlights"}
           >
             {#snippet actions()}
               {#if range}
@@ -169,7 +169,7 @@ $effect(() => {
       <ResultsFooter
         results={timeline}
         loadingLabel="Loading activity&hellip;"
-        moreLabel="Earlier activity"
+        moreLabel="Load older activity"
       />
     {/if}
   </div>
