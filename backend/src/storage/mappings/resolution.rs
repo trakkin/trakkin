@@ -8,7 +8,7 @@ use trakkin_mappings_language::{Meaning, Polarity, resolve};
 
 use super::{
     ApplicationError, MAXIMUM_BATCH, database_error,
-    neighborhood::{self, Group},
+    neighborhood::{self, Group, MAX_CLAIMS},
     records,
 };
 use crate::models::mappings::{ItemMapping, ResolvedMappings};
@@ -63,6 +63,7 @@ impl Component {
         connection: &mut PgConnection,
         references: &[String],
         cache: Option<&Checkpoints>,
+        max_claims: usize,
     ) -> Result<Self, ApplicationError> {
         let mut output = Self::default();
         let mut remaining = references.iter().cloned().collect::<BTreeSet<_>>();
@@ -78,7 +79,8 @@ impl Component {
                 if roots.is_empty() {
                     continue;
                 }
-                let Some(groups) = neighborhood::discover(connection, &roots).await? else {
+                let groups = neighborhood::discover(connection, &roots, max_claims).await?;
+                let Some(groups) = groups else {
                     if roots.len() > 1 {
                         stack.push(roots.split_off(roots.len() / 2));
                         stack.push(roots);
@@ -239,7 +241,7 @@ ORDER BY e.position
             .fetch_one(&mut *connection)
             .await
             .map_err(database_error)?;
-        let component = Self::load(connection, roots, cache).await?;
+        let component = Self::load(connection, roots, cache, MAX_CLAIMS).await?;
         let meanings = component
             .matches
             .into_values()
@@ -274,6 +276,41 @@ ORDER BY e.position
                 })
                 .collect(),
             diagnostics: self.diagnostics,
+        }
+    }
+}
+
+#[cfg(all(test, feature = "embedded-database"))]
+mod tests {
+    use crate::{
+        models::mappings::SaveMapping, storage::mappings::MappingStore, testing::TestDatabase,
+    };
+
+    use super::*;
+
+    #[tokio::test]
+    async fn an_oversized_component_leaves_the_others_resolvable() {
+        let database = TestDatabase::create().await;
+        let directory = database.path().join("mappings");
+        let store = MappingStore::open(database.pool.clone(), &directory).await;
+        let store = store.unwrap();
+        let hub = (1..=4).map(|id| format!("hub://1 <=> a://{id}"));
+        let records = hub.chain(["b://1 <=> c://1".into()]).collect::<Vec<_>>();
+        let command = SaveMapping {
+            expected_fingerprint: store.state().await.unwrap().fingerprint,
+            record: records.join("\n\n"),
+            replaces: None,
+        };
+        store.save(command).await.unwrap();
+
+        let references = ["hub://1", "b://1"].map(String::from);
+        let mut connection = database.pool.acquire().await.unwrap();
+        for (max_claims, oversized) in [(4, false), (3, true)] {
+            let component = Component::load(&mut connection, &references, None, max_claims);
+            let component = component.await.unwrap();
+            assert_eq!(component.matches["b://1"].len(), 1);
+            assert_eq!(component.unavailable.contains("hub://1"), oversized);
+            assert_eq!(component.diagnostics.len(), usize::from(oversized));
         }
     }
 }

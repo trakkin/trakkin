@@ -5,7 +5,7 @@ use sqlx::PgConnection;
 
 use super::{ApplicationError, database_error};
 
-const MAX_CLAIMS: usize = 100_000;
+pub(super) const MAX_CLAIMS: usize = 100_000;
 const MAX_REFERENCES: usize = 100_000;
 const MAX_POSTINGS: usize = 300_000;
 pub(super) const MAX_DOCUMENT_BYTES: i64 = 64 * 1024 * 1024;
@@ -48,6 +48,7 @@ struct Neighbor {
 pub(super) async fn discover(
     connection: &mut PgConnection,
     roots: &[String],
+    max_claims: usize,
 ) -> Result<Option<Vec<Group>>, ApplicationError> {
     let mut pending = roots.to_vec();
     let mut seen = pending.iter().cloned().collect::<BTreeSet<_>>();
@@ -68,11 +69,11 @@ LIMIT $2
 "#,
             )
             .bind(batch)
-            .bind((MAX_CLAIMS + 1) as i64)
+            .bind((max_claims + 1) as i64)
             .fetch_all(&mut *connection)
             .await
             .map_err(database_error)?;
-            if rows.len() > MAX_CLAIMS {
+            if rows.len() > max_claims {
                 return Ok(None);
             }
             for row in rows {
@@ -84,7 +85,7 @@ LIMIT $2
                     continue;
                 }
                 postings += row.roots.len();
-                if claims.len() >= MAX_CLAIMS || postings > MAX_POSTINGS {
+                if claims.len() >= max_claims || postings > MAX_POSTINGS {
                     return Ok(None);
                 }
                 for reference in &row.roots {

@@ -26,6 +26,7 @@ use crate::{
     },
 };
 use git::GitCache;
+use neighborhood::MAX_CLAIMS;
 use resolution::{Checkpoints, Component};
 
 const MAXIMUM_BATCH: usize = 1000;
@@ -114,6 +115,7 @@ impl MappingStore {
             &mut transaction,
             &command.unit_keys,
             Some(&self.checkpoints),
+            MAX_CLAIMS,
         )
         .await?;
         transaction.commit().await.map_err(database_error)?;
