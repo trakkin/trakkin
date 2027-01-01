@@ -18,9 +18,11 @@ rust-embed = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = { workspace = true, optional = true }
+thiserror.workspace = true
 tokio = { workspace = true, features = ["signal", "time"] }
 tower-http = { version = "0.7.1", default-features = false, features = ["set-header"] }
 url.workspace = true
+utoipa.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

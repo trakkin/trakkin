@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     extract::{Request, State},
@@ -7,9 +7,10 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use time::OffsetDateTime;
+use trakkin_web::{MAX_COOKIE_LIFETIME, clear_cookie, set_cookie, token_cookie};
 use uuid::Uuid;
 
-use super::{dto::auth::LoginRedirect, error::HttpError};
+use super::{dto::auth::SignInRedirect, error::HttpError};
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::auth::User,
@@ -17,7 +18,7 @@ use crate::{
 };
 
 pub(super) const SESSION_COOKIE: &str = "trakkin_session";
-const COOKIE_LIMIT: i64 = 400 * 86400;
+const MAX_COOKIE_SECONDS: i64 = MAX_COOKIE_LIFETIME.as_secs() as i64;
 const FLOW_COOKIE: &str = "trakkin_oidc";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -42,7 +43,7 @@ pub(super) async fn authorize(
 ) -> Result<Response, HttpError> {
     let shared = auth.disabled().await?;
     if shared && matches!(access, Access::SignIn | Access::Accounts) {
-        return Err(forbidden("Authentication is disabled on this instance"));
+        return Err(forbidden("Authentication is disabled on this instance."));
     }
     if access == Access::SignIn {
         return Ok(next.run(request).await);
@@ -60,14 +61,19 @@ pub(super) async fn authorize(
         if active
             && session
                 .expires_at
-                .is_none_or(|end| (end - session.issued_at).whole_seconds() > COOKIE_LIMIT)
+                .is_none_or(|end| (end - session.issued_at).whole_seconds() > MAX_COOKIE_SECONDS)
         {
-            let seconds = session.expires_at.map_or(COOKIE_LIMIT, |end| {
+            let seconds = session.expires_at.map_or(MAX_COOKIE_SECONDS, |end| {
                 (end - OffsetDateTime::now_utc())
                     .whole_seconds()
-                    .clamp(1, COOKIE_LIMIT)
+                    .clamp(1, MAX_COOKIE_SECONDS)
             });
-            renewal = Some(set_cookie(&auth, SESSION_COOKIE, token, seconds));
+            renewal = Some(set_cookie(
+                &auth.public_url,
+                SESSION_COOKIE,
+                token,
+                Duration::from_secs(seconds as u64),
+            ));
         }
         session.user
     };
@@ -77,7 +83,7 @@ pub(super) async fn authorize(
         return Err(sign_in_required());
     }
     if matches!(access, Access::Administration | Access::Accounts) && !user.admin {
-        return Err(forbidden("Administrator access is required"));
+        return Err(forbidden("Administrator access is required."));
     }
     request.extensions_mut().insert(user);
     let mut response = next.run(request).await;
@@ -92,50 +98,29 @@ pub(super) async fn authorize(
 pub(super) fn sign_in_required() -> HttpError {
     HttpError(ApplicationError::new(
         ApplicationErrorCode::SignInRequired,
-        "Sign in to continue",
+        "Sign in to continue.",
     ))
 }
 
 pub(super) fn session_token(headers: &HeaderMap) -> Option<&str> {
-    cookie(headers, SESSION_COOKIE)
+    token_cookie(headers, SESSION_COOKIE)
 }
 
 pub(super) fn flow_token(headers: &HeaderMap) -> Option<&str> {
-    cookie(headers, FLOW_COOKIE)
-}
-
-fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(';'))
-        .filter_map(|pair| pair.trim().split_once('='))
-        .find_map(|(key, value)| {
-            (key == name && value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()))
-                .then_some(value)
-        })
-}
-
-fn set_cookie(auth: &AuthService, name: &str, token: &str, seconds: i64) -> HeaderValue {
-    let path = match auth.public_url.prefix() {
-        "" => "/",
-        prefix => prefix,
-    };
-    let secure = if auth.public_url.secure_cookies() {
-        "; Secure"
-    } else {
-        ""
-    };
-    HeaderValue::from_str(&format!(
-        "{name}={token}; Path={path}; HttpOnly; SameSite=Lax; Max-Age={seconds}{secure}"
-    ))
-    .expect("hexadecimal cookie value")
+    token_cookie(headers, FLOW_COOKIE)
 }
 
 pub(super) fn flow_cookie(auth: &AuthService, binding: &str) -> HeaderValue {
-    let seconds = if binding.is_empty() { 0 } else { FLOW_SECONDS };
-    set_cookie(auth, FLOW_COOKIE, binding, i64::from(seconds))
+    if binding.is_empty() {
+        clear_cookie(&auth.public_url, FLOW_COOKIE)
+    } else {
+        set_cookie(
+            &auth.public_url,
+            FLOW_COOKIE,
+            binding,
+            Duration::from_secs(FLOW_SECONDS as u64),
+        )
+    }
 }
 
 pub(super) fn oidc_response(auth: &AuthService, authorization: Authorization) -> Response {
@@ -144,7 +129,7 @@ pub(super) fn oidc_response(auth: &AuthService, authorization: Authorization) ->
             header::SET_COOKIE,
             flow_cookie(auth, &authorization.binding),
         )],
-        axum::Json(LoginRedirect {
+        axum::Json(SignInRedirect {
             url: authorization.url,
         }),
     )
@@ -165,10 +150,10 @@ pub(super) async fn issue(
         .start_session(session_token(headers), user, source)
         .await?;
     Ok(set_cookie(
-        auth,
+        &auth.public_url,
         SESSION_COOKIE,
         &token,
-        lifetime.unwrap_or(COOKIE_LIMIT).min(COOKIE_LIMIT),
+        Duration::from_secs(lifetime.unwrap_or(MAX_COOKIE_SECONDS) as u64),
     ))
 }
 
@@ -177,5 +162,5 @@ pub(super) fn session_response(cookie: HeaderValue) -> Response {
 }
 
 pub(super) fn clear_session(auth: &AuthService) -> Response {
-    session_response(set_cookie(auth, SESSION_COOKIE, "", 0))
+    session_response(clear_cookie(&auth.public_url, SESSION_COOKIE))
 }

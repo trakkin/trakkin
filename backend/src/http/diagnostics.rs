@@ -7,6 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use tower_http::trace::{HttpMakeClassifier, MakeSpan, OnRequest, OnResponse, TraceLayer};
+use trakkin_web::Problem;
 use uuid::Uuid;
 
 use crate::runtime::diagnostics::with_request_id;
@@ -24,7 +25,13 @@ impl<Body> MakeSpan<Body> for HttpEvents {
             .extensions()
             .get::<MatchedPath>()
             .map_or("unmatched", MatchedPath::as_str);
-        tracing::info_span!("http.request", request.id = %request_id, http.route = route, http.request.method = %request.method(), http.response.status_code = tracing::field::Empty)
+        tracing::info_span!(
+            "http.request",
+            request.id = %request_id,
+            http.route = route,
+            http.request.method = %request.method(),
+            http.response.status_code = tracing::field::Empty,
+        )
     }
 }
 
@@ -34,7 +41,7 @@ impl<Body> OnRequest<Body> for HttpEvents {
             *request.method(),
             Method::GET | Method::HEAD | Method::OPTIONS
         ) {
-            tracing::info!(event.name = "http.request.started", "User action received");
+            tracing::info!(event.name = "http.request.started", "user action received");
         }
     }
 }
@@ -49,11 +56,9 @@ impl<Body> OnResponse<Body> for HttpEvents {
         let status = response.status().as_u16();
         span.record("http.response.status_code", u64::from(status));
         let elapsed = latency.as_secs_f64() * 1000.0;
-        let failure = response
-            .extensions()
-            .get::<super::error::HttpFailureContext>();
-        let error_code = failure.map_or("", |failure| failure.code());
-        let error_message = failure.map(|failure| failure.message());
+        let problem = response.extensions().get::<Problem>();
+        let error_code = problem.map_or("", Problem::code);
+        let error_message = problem.map(Problem::message);
         if response.status().is_server_error() {
             tracing::error!(
                 event.name = "http.request.failed",
@@ -61,7 +66,7 @@ impl<Body> OnResponse<Body> for HttpEvents {
                 duration_ms = elapsed,
                 error.code = error_code,
                 error.message = error_message,
-                "Request failed"
+                "request failed"
             );
         } else if response.status().is_client_error() {
             tracing::warn!(
@@ -69,14 +74,14 @@ impl<Body> OnResponse<Body> for HttpEvents {
                 http.response.status_code = status,
                 duration_ms = elapsed,
                 error.code = error_code,
-                "Request rejected"
+                "request rejected"
             );
         } else {
             tracing::debug!(
                 event.name = "http.request.completed",
                 http.response.status_code = status,
                 duration_ms = elapsed,
-                "Request completed"
+                "request completed"
             );
         }
     }

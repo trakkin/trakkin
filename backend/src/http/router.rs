@@ -3,10 +3,12 @@ use std::{path::PathBuf, sync::Arc};
 use axum::{
     Router,
     extract::{Request, State},
-    http::{HeaderValue, Method, StatusCode, header},
+    http::{Method, header, uri::Authority},
     middleware::{self, Next},
     response::Response,
 };
+
+use trakkin_web::{api_fallback, health_routes, no_store, security_headers};
 
 use crate::{
     Application,
@@ -19,15 +21,12 @@ pub fn router(application: Arc<Application>, data_directory: PathBuf) -> Router 
     let public_url = http_state.public_url();
     let app = frontend::mount(routes::router(http_state.clone()), public_url);
     public_url
-        .mount(app)
-        .merge(routes::operations::health())
-        .method_not_allowed_fallback(async || {
-            (
-                StatusCode::METHOD_NOT_ALLOWED,
-                HttpError::method_not_allowed(),
-            )
-        })
-        .layer(middleware::from_fn(no_store))
+        .mount(api_fallback(app))
+        .merge(health_routes(async |state: state::HttpState| {
+            state.application.operations.is_ready().await
+        }))
+        .layer(no_store())
+        .layer(security_headers(&[]))
         .layer(super::diagnostics::layer())
         .layer(middleware::from_fn(super::diagnostics::correlate))
         .with_state(http_state)
@@ -74,8 +73,6 @@ pub(super) async fn check_origin(
 }
 
 fn same_authority(request: &Request, origin: &str) -> bool {
-    use axum::http::uri::Authority;
-
     let Some((scheme, authority)) = origin.split_once("://") else {
         return false;
     };
@@ -111,15 +108,6 @@ fn same_authority(request: &Request, origin: &str) -> bool {
             && origin.host().eq_ignore_ascii_case(target.host())
             && port(&origin).is_some_and(|origin_port| Some(origin_port) == port(&target))
     })
-}
-
-async fn no_store(request: Request, next: Next) -> Response {
-    let mut response = next.run(request).await;
-    response
-        .headers_mut()
-        .entry(header::CACHE_CONTROL)
-        .or_insert(HeaderValue::from_static("no-store"));
-    response
 }
 
 #[cfg(test)]

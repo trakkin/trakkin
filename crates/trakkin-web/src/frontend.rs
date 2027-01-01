@@ -15,22 +15,31 @@ const BASE: &str = "/__TRAKKIN_BASE__";
 pub struct Frontend {
     index: Bytes,
     hash: [u8; 32],
+    reserved: &'static [&'static str],
     load: fn(&str) -> Option<EmbeddedFile>,
 }
 
 impl Frontend {
-    pub fn new(public_url: &PublicUrl, load: fn(&str) -> Option<EmbeddedFile>) -> Option<Self> {
+    pub fn new(
+        public_url: &PublicUrl,
+        reserved: &'static [&'static str],
+        load: fn(&str) -> Option<EmbeddedFile>,
+    ) -> Option<Self> {
         let file = load("index.html")?;
         let template = std::str::from_utf8(&file.data).expect("UTF-8 index.html");
         let index = render(template, public_url.prefix());
         Some(Self {
             hash: Sha256::digest(&index).into(),
             index: index.into(),
+            reserved,
             load,
         })
     }
 
-    pub fn serve(&self, name: &str, method: &Method, headers: &HeaderMap) -> Response {
+    pub fn serve(&self, path: &str, method: &Method, headers: &HeaderMap) -> Response {
+        let Some(name) = self.asset_name(path) else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
         let (data, hash) = if name == "index.html" {
             (self.index.clone(), self.hash)
         } else if let Some(file) = (self.load)(name) {
@@ -39,6 +48,20 @@ impl Frontend {
             return StatusCode::NOT_FOUND.into_response();
         };
         respond(name, method, headers, data, hash)
+    }
+
+    fn asset_name<'a>(&self, path: &'a str) -> Option<&'a str> {
+        let name = path.strip_prefix('/')?;
+        let segment = name.split('/').next()?;
+        if matches!(segment, "api" | "livez" | "readyz") || self.reserved.contains(&segment) {
+            return None;
+        }
+        // The client router owns deep links. Missing assets must never return the HTML shell.
+        if segment == "_app" || name.rsplit('/').next()?.contains('.') {
+            Some(name)
+        } else {
+            Some("index.html")
+        }
     }
 }
 
@@ -97,4 +120,49 @@ fn respond(
         HeaderValue::from_static("nosniff"),
     );
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::to_bytes;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn cached_assets_are_revalidated_by_content() {
+        let asset = |method: Method, headers: &HeaderMap, data: &'static [u8]| {
+            respond(
+                "_app/immutable/chunk.js",
+                &method,
+                headers,
+                Bytes::from_static(data),
+                Sha256::digest(data).into(),
+            )
+        };
+        let original = b"first";
+        let response = asset(Method::GET, &HeaderMap::new(), original);
+        assert_eq!(
+            response.headers()[header::CACHE_CONTROL],
+            "public, max-age=31536000, immutable"
+        );
+        let tag = response.headers()[header::ETAG].clone();
+        let head = asset(Method::HEAD, &HeaderMap::new(), original);
+        assert_eq!(
+            head.headers()[header::CONTENT_LENGTH],
+            original.len().to_string()
+        );
+        assert!(to_bytes(head.into_body(), 0).await.unwrap().is_empty());
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::IF_NONE_MATCH,
+            format!("W/{}", tag.to_str().unwrap()).parse().unwrap(),
+        );
+        let cached = asset(Method::GET, &headers, original);
+        assert_eq!(cached.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(cached.headers()[header::ETAG], tag);
+        assert!(to_bytes(cached.into_body(), 0).await.unwrap().is_empty());
+        let changed = asset(Method::GET, &headers, b"new");
+        assert_eq!(changed.status(), StatusCode::OK);
+        assert_ne!(changed.headers()[header::ETAG], tag);
+    }
 }

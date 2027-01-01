@@ -1,23 +1,10 @@
-use axum::{
-    Extension, Json, Router,
-    extract::State,
-    http::StatusCode,
-    response::{IntoResponse, Response},
-    routing::get,
-};
-use serde::Serialize;
-use trakkin_web::{LIVE_PATH, READY_PATH};
+use axum::{Extension, Json, Router, extract::State, routing::get};
 
 use crate::{
     http::{error::HttpError, state::HttpState},
     models::auth::User,
     models::operations::Operations,
 };
-
-#[derive(Serialize)]
-pub(super) struct ReadinessSnapshot {
-    ready: bool,
-}
 
 #[utoipa::path(
     get, path = "/api/v1/operations",
@@ -52,27 +39,4 @@ pub(super) async fn get_operations(
 
 pub(super) fn router() -> Router<HttpState> {
     Router::new().route("/api/v1/operations", get(get_operations))
-}
-
-pub(in crate::http) fn health() -> Router<HttpState> {
-    Router::new()
-        .route(LIVE_PATH, get(liveness))
-        .route(READY_PATH, get(readiness))
-}
-
-pub(super) async fn liveness() -> StatusCode {
-    StatusCode::OK
-}
-
-pub(super) async fn readiness(State(state): State<HttpState>) -> Response {
-    let ready = state.application.operations.is_ready().await;
-    (
-        if ready {
-            StatusCode::OK
-        } else {
-            StatusCode::SERVICE_UNAVAILABLE
-        },
-        Json(ReadinessSnapshot { ready }),
-    )
-        .into_response()
 }
