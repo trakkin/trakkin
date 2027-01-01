@@ -82,7 +82,11 @@ impl<R: ProviderLaunchResolver> DiscoveryWorker<R> {
             sleep(POLL_INTERVAL).await;
             match until_answered(|| self.store.latest(job.connection_id)).await {
                 Ok(Some(current)) if is_active(&current, job) => {}
-                _ => return,
+                Ok(_) => return,
+                Err(error) => {
+                    tracing::warn!(%error, "checking for discovery cancellation failed");
+                    return;
+                }
             }
         }
     }
