@@ -29,6 +29,7 @@ let saved = $state(false);
 let error = $state("");
 let problem = $state("");
 const checks = $derived(draft ?? connection.checks);
+const schedules = $derived(Object.entries(scans));
 const dirty = $derived(JSON.stringify(checks) !== JSON.stringify(connection.checks));
 
 function edit(value?: ConnectionChecks) {
@@ -103,9 +104,9 @@ async function save(event: SubmitEvent) {
         />
         <span class="min-w-0 flex-1">
           <span class="text-label font-medium">Automatic scanning</span>
-          {#each Object.entries(scans) as [description, names] (description)}
+          {#each schedules as [description, names] (description)}
             <span class="mt-1.5 block text-meta text-text-secondary">
-              {#if Object.keys(scans).length > 1}<strong>{names.join(", ")}.</strong>
+              {#if schedules.length > 1}<strong>{names.join(", ")}.</strong>
               {/if}{description}
             </span>
           {:else}

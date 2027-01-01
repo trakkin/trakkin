@@ -1,6 +1,5 @@
 <script lang="ts">
 import { Button, LoadingState, Notice } from "@trakkin/svelte";
-import { countLabel } from "@trakkin/svelte/format";
 import { getAbortSignal, untrack } from "svelte";
 import {
   getCallbackEndpoint,
@@ -8,8 +7,8 @@ import {
   type ConnectionChecks as Checks,
   type ConnectionDirectoryEntry,
   type ConnectionLibrary,
-  type Profile,
 } from "#/lib/api/generated/client.ts";
+import { scanDescription } from "#/lib/presentation/connections.ts";
 import type { ConnectionSettingsState } from "#/routes/integrations/connections/connection-settings.svelte.ts";
 import ConnectionAuthentication from "#/routes/integrations/connections/ConnectionAuthentication.svelte";
 import ConnectionCallbacks from "#/routes/integrations/connections/ConnectionCallbacks.svelte";
@@ -43,18 +42,6 @@ $effect(() => {
   );
 });
 
-function scanDescription({ scanIntervalSeconds, follow }: Profile) {
-  const seconds = scanIntervalSeconds ?? 86400;
-  const interval =
-    seconds % 3600 === 0
-      ? countLabel(seconds / 3600, "hour")
-      : seconds % 60 === 0
-        ? countLabel(seconds / 60, "minute")
-        : countLabel(seconds, "second");
-  const full = seconds === 86400 ? "Full scan once a day." : `Full scan every ${interval}.`;
-  return follow ? `${full} Between scans, Trakkin ${follow}.` : full;
-}
-
 async function loadSupport(id: string, available: ConnectionLibrary[], signal: AbortSignal) {
   for (const library of available) {
     try {
@@ -68,6 +55,7 @@ async function loadSupport(id: string, available: ConnectionLibrary[], signal: A
         callbackUrl = new URL(path, window.location.href).href;
       }
     } catch {
+      // An unavailable library shouldn't hide the scan options for the others.
       if (signal.aborted) return;
     }
   }

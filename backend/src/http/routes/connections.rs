@@ -220,7 +220,7 @@ pub(super) async fn rename_connection(
     put, path = "/api/v1/connections/{connection_id}/checks",
     tag = "connections",
     summary = "Choose when to check for changes",
-    description = "Applies to all libraries of the connection. A new library is always scanned once.",
+    description = "Applies to selected libraries on this connection. Trakkin scans each library once when you first include it.",
     params(ConnectionPath),
     request_body = ConnectionChecks,
     responses(
@@ -317,12 +317,7 @@ pub(super) async fn list_connection_libraries(
         .connections
         .libraries(user.id, path.connection_id)
         .await?;
-    Ok(Json(
-        libraries
-            .into_iter()
-            .map(|library| ConnectionLibrary::new(library, state.public_url()))
-            .collect(),
-    ))
+    Ok(Json(ConnectionLibrary::list(libraries, state.public_url())))
 }
 
 #[utoipa::path(
@@ -368,12 +363,7 @@ pub(super) async fn select_connection_libraries(
             },
         )
         .await?;
-    Ok(Json(
-        libraries
-            .into_iter()
-            .map(|library| ConnectionLibrary::new(library, state.public_url()))
-            .collect(),
-    ))
+    Ok(Json(ConnectionLibrary::list(libraries, state.public_url())))
 }
 
 #[utoipa::path(

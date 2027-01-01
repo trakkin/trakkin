@@ -42,13 +42,13 @@ pub enum ConnectionStatus {
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, FromRow, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schema(
-    description = "How Trakkin notices changes on its own. With neither, it only checks on request or when a webhook reports a change."
+    description = "Automatic scans and the timer work independently. Manual scans and webhooks work even when both are off."
 )]
 pub struct ConnectionChecks {
     /// Use the provider's change stream and full scan interval. The default interval is one day.
     pub automatic: bool,
+    /// Schedule extra full scans with five UTC cron fields (minute, hour, day of month, month, day of week). Null disables the timer.
     #[serde(deserialize_with = "Option::deserialize")]
-    /// Scan every library at these times. Use five cron fields in UTC: minute, hour, day of month, month and day of week.
     #[schema(required = true, example = "0 6 * * 1-5")]
     pub timer: Option<String>,
 }

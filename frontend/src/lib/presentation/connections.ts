@@ -1,6 +1,6 @@
 import type { ChipTone } from "@trakkin/svelte";
-import { joined, sentenceLabel } from "@trakkin/svelte/format";
-import type { Connection, ConnectionLibrary } from "#/lib/api/generated/client.ts";
+import { countLabel, joined, sentenceLabel } from "@trakkin/svelte/format";
+import type { Connection, ConnectionLibrary, Profile } from "#/lib/api/generated/client.ts";
 import type { LibraryDirectoryEntry } from "#/lib/api/library-directory.ts";
 
 export const connectionStatuses = {
@@ -27,4 +27,18 @@ export function librarySummary(library: ConnectionLibrary) {
     !library.included && "Not included",
     (library.included || library.availability !== "available") && sentenceLabel(library.availability),
   );
+}
+
+export function scanDescription({ scanIntervalSeconds, follow }: Profile) {
+  const full =
+    scanIntervalSeconds && scanIntervalSeconds !== 86_400
+      ? `Full scan every ${scanInterval(scanIntervalSeconds)}.`
+      : "Full scan once a day.";
+  return follow ? `${full} Between scans, Trakkin ${follow}.` : full;
+}
+
+function scanInterval(seconds: number) {
+  if (seconds % 3600 === 0) return countLabel(seconds / 3600, "hour");
+  if (seconds % 60 === 0) return countLabel(seconds / 60, "minute");
+  return countLabel(seconds, "second");
 }

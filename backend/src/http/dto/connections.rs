@@ -510,20 +510,23 @@ impl ConnectionDirectoryEntry {
                 .provider_icon
                 .then(|| provider_icon(&connection.provider_id, public_url)),
             connection: Connection::from(connection),
-            libraries: entry
-                .libraries
-                .into_iter()
-                .map(|library| ConnectionLibrary::new(library, public_url))
-                .collect(),
+            libraries: ConnectionLibrary::list(entry.libraries, public_url),
         }
     }
 }
 
 impl ConnectionLibrary {
-    pub(in crate::http) fn new(
-        summary: connections::ConnectionLibrary,
+    pub(in crate::http) fn list(
+        libraries: Vec<connections::ConnectionLibrary>,
         public_url: &PublicUrl,
-    ) -> Self {
+    ) -> Vec<Self> {
+        libraries
+            .into_iter()
+            .map(|library| Self::new(library, public_url))
+            .collect()
+    }
+
+    fn new(summary: connections::ConnectionLibrary, public_url: &PublicUrl) -> Self {
         Self {
             id: summary.id,
             included: summary.included,
