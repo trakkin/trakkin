@@ -181,14 +181,12 @@ pub struct TrustProviderSource {
     pub publisher: Option<ProviderPublisher>,
     pub source_id: Uuid,
     pub repository_url: String,
-    pub trusted_at: OffsetDateTime,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ChangeProviderSourceTrust {
     pub source_id: Uuid,
     pub trusted: bool,
-    pub changed_at: OffsetDateTime,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -223,7 +221,6 @@ pub struct InstallProvider {
     pub version: String,
     pub index_digest: String,
     pub update_policy: ProviderUpdatePolicy,
-    pub installed_at: OffsetDateTime,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -232,14 +229,12 @@ pub struct ChangeProviderRelease {
     pub artifact_id: Uuid,
     pub version: String,
     pub index_digest: String,
-    pub changed_at: OffsetDateTime,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ChangeProviderUpdatePolicy {
     pub provider_id: String,
     pub update_policy: ProviderUpdatePolicy,
-    pub updated_at: OffsetDateTime,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -34,7 +34,6 @@ async fn each_trusted_source_is_checked_on_its_own_schedule() {
     providers::seed_source(&database.pool, Uuid::new_v4()).await;
     let manager = ProviderService::new(registry.clone());
     let now = OffsetDateTime::now_utc();
-    let after = |minutes| now + time::Duration::minutes(minutes);
     let default = registry.sources().await.unwrap().pop().unwrap();
     assert_eq!(default.interval_minutes, Some(360));
     assert!(default.next_check_at.unwrap() <= now);
@@ -42,20 +41,16 @@ async fn each_trusted_source_is_checked_on_its_own_schedule() {
     let create = |trusted| TrustProviderSource {
         source_id: Uuid::new_v4(),
         repository_url: format!("https://registry.example/{trusted}"),
-        trusted_at: now,
         trust_execution: trusted,
         publisher: None,
         interval_minutes: Some(15),
     };
     let short = manager.trust_provider_source(create(true)).await.unwrap();
     let revoked = manager.trust_provider_source(create(false)).await.unwrap();
+    let first_check = short.last_checked_at.unwrap();
+    let after = |minutes| first_check + time::Duration::minutes(minutes);
     assert_eq!(revoked.next_check_at, None);
-    assert_eq!(
-        short.next_check_at,
-        short
-            .last_checked_at
-            .map(|at| at + time::Duration::minutes(15))
-    );
+    assert_eq!(short.next_check_at, Some(after(15)));
     assert!(!manager.refresh_due_source(after(14)).await.unwrap());
     let (first, second) = tokio::join!(
         manager.refresh_due_source(after(15)),
@@ -78,9 +73,15 @@ async fn each_trusted_source_is_checked_on_its_own_schedule() {
         .change_provider_source_checks(configure(None))
         .await
         .unwrap();
-    assert!(!manager.refresh_due_source(after(359)).await.unwrap());
-    assert!(manager.refresh_due_source(after(360)).await.unwrap());
-    assert!(!manager.refresh_due_source(after(360)).await.unwrap());
+    let default_due = now + time::Duration::hours(6);
+    assert!(
+        !manager
+            .refresh_due_source(default_due - time::Duration::minutes(1))
+            .await
+            .unwrap()
+    );
+    assert!(manager.refresh_due_source(default_due).await.unwrap());
+    assert!(!manager.refresh_due_source(default_due).await.unwrap());
     assert_eq!(
         registry
             .listed_source(revoked.id)
@@ -204,7 +205,6 @@ async fn a_revoked_source_stops_its_providers_but_keeps_them_installed() {
             .change_provider_source_trust(ChangeProviderSourceTrust {
                 source_id: harness.source_id,
                 trusted,
-                changed_at: OffsetDateTime::now_utc(),
             });
         let source = change.await.unwrap();
         assert_eq!(source.revoked_at.is_none(), trusted);

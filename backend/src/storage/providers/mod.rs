@@ -150,7 +150,7 @@ JOIN
 LEFT JOIN
     provider_installations previous
     ON previous.artifact_id = provider.previous_artifact_id
-WHERE $1::TEXT IS NULL OR provider.provider_id = $1
+WHERE $1::text IS NULL OR provider.provider_id = $1
 "#,
         )
         .bind(provider_id)
@@ -269,14 +269,13 @@ WHERE provider.provider_id = $1
                 r#"
 INSERT INTO providers (
     provider_id, source_id, artifact_id, update_policy, updated_at
-) VALUES ($1, $2, $3, $4, $5)
+) VALUES ($1, $2, $3, $4, current_timestamp)
 "#,
             )
             .bind(&command.provider_id)
             .bind(command.source_id)
             .bind(prepared.artifact_id)
             .bind(command.update_policy)
-            .bind(command.installed_at)
             .execute(&mut *tx)
             .await
             .map_err(|error| {
@@ -289,14 +288,8 @@ INSERT INTO providers (
                     ApplicationError::from(error)
                 }
             })?;
-            self.record_installation(
-                &mut tx,
-                &command.provider_id,
-                &prepared,
-                false,
-                command.installed_at,
-            )
-            .await
+            self.record_installation(&mut tx, &command.provider_id, &prepared, false)
+                .await
         }
         .await;
         if let Err(error) = staged {
@@ -364,7 +357,6 @@ ORDER BY connection.id FOR SHARE OF connection
                 &command.provider_id,
                 &prepared,
                 automatic,
-                command.changed_at,
             )
             .await?;
             sqlx::query(
@@ -378,14 +370,13 @@ SET
     available_index_digest = NULL,
     available_discovered_at = NULL,
     last_update_error = NULL,
-    updated_at = $4
+    updated_at = current_timestamp
 WHERE provider_id = $1
 "#,
             )
             .bind(&command.provider_id)
             .bind(prepared.artifact_id)
             .bind(update_policy)
-            .bind(command.changed_at)
             .execute(&mut *tx)
             .await
             .map_err(|error| {
@@ -444,14 +435,13 @@ FROM provider_sources WHERE id = $1 FOR SHARE
         provider_id: &str,
         prepared: &PreparedArtifact,
         automatic: bool,
-        installed_at: OffsetDateTime,
     ) -> Result<(), ApplicationError> {
         sqlx::query(
             r#"
 INSERT INTO provider_installations (
     artifact_id, provider_id, version, platform, index_digest, binary_digest,
     metadata, publisher, automatic, installed_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, current_timestamp)
 "#,
         )
         .bind(prepared.artifact_id)
@@ -463,7 +453,6 @@ INSERT INTO provider_installations (
         .bind(&prepared.artifact.metadata_value)
         .bind(&prepared.publisher)
         .bind(automatic)
-        .bind(installed_at)
         .execute(&mut *tx)
         .await?;
         Ok(())
@@ -476,14 +465,13 @@ INSERT INTO provider_installations (
         let updated = sqlx::query_scalar::<_, String>(
             r#"
 UPDATE providers
-SET update_policy = $2, updated_at = $3
+SET update_policy = $2, updated_at = current_timestamp
 WHERE provider_id = $1
 RETURNING provider_id
 "#,
         )
         .bind(&command.provider_id)
         .bind(command.update_policy)
-        .bind(command.updated_at)
         .fetch_optional(&self.pool)
         .await?;
         if updated.is_none() {

@@ -39,7 +39,6 @@ UPDATE providers SET
         management.change_provider_update_policy(ChangeProviderUpdatePolicy {
             provider_id: format!("{source}/fixture"),
             update_policy: ProviderUpdatePolicy::Automatic,
-            updated_at: OffsetDateTime::now_utc(),
         })
     };
     for publisher in [

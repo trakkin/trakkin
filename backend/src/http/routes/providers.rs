@@ -211,7 +211,6 @@ pub(super) async fn create_provider_source(
             trust_execution: payload.trust_execution,
             publisher: payload.publisher.map(Into::into),
             repository_url: payload.repository_url,
-            trusted_at: OffsetDateTime::now_utc(),
         })
         .await?;
     Ok((
@@ -247,7 +246,6 @@ pub(super) async fn update_provider_source_trust(
         .change_provider_source_trust(ChangeProviderSourceTrust {
             source_id: parse_source_id(&path.source_id)?,
             trusted: body.trusted,
-            changed_at: OffsetDateTime::now_utc(),
         })
         .await?;
     Ok(Json(ProviderSource::from(source)))
@@ -445,7 +443,6 @@ pub(super) async fn install_provider(
             version: payload.version,
             index_digest: payload.index_digest,
             update_policy: payload.update_policy.into(),
-            installed_at: OffsetDateTime::now_utc(),
         })
         .await?;
     Ok((
@@ -500,7 +497,6 @@ pub(super) async fn update_provider_release(
             artifact_id: crate::random_uuid()?,
             version: payload.version,
             index_digest: payload.index_digest,
-            changed_at: OffsetDateTime::now_utc(),
         })
         .await?;
     Ok(Json(Provider::new(provider, state.public_url())))
@@ -533,7 +529,6 @@ pub(super) async fn update_provider_policy(
         .change_provider_update_policy(ChangeProviderUpdatePolicy {
             provider_id: path.provider_id,
             update_policy: payload.update_policy.into(),
-            updated_at: OffsetDateTime::now_utc(),
         })
         .await?;
     Ok(Json(Provider::new(provider, state.public_url())))

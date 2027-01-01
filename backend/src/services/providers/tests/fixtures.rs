@@ -251,7 +251,6 @@ VALUES ($1, $2, $3, current_timestamp)
                 index_digest: digest.into(),
                 artifact_id: Uuid::new_v4(),
                 update_policy: ProviderUpdatePolicy::Manual,
-                installed_at: OffsetDateTime::now_utc(),
             })
             .await
             .unwrap()
@@ -269,7 +268,6 @@ VALUES ($1, $2, $3, current_timestamp)
                     artifact_id: Uuid::new_v4(),
                     version: version.into(),
                     index_digest: digest.into(),
-                    changed_at: OffsetDateTime::now_utc(),
                 },
                 false,
             )

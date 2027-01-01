@@ -5,7 +5,6 @@ use sigstore_verify::{
     crypto::KeyPair,
     types::{PayloadBytes, pae},
 };
-use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::*;
@@ -171,7 +170,6 @@ async fn one_publisher_covers_every_provider_in_its_source_only() {
             publisher: Some(publisher),
             interval_minutes: None,
             trust_execution: true,
-            trusted_at: OffsetDateTime::now_utc(),
         };
         service.trust_source(command).await.unwrap()
     };

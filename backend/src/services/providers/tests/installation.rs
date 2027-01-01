@@ -75,7 +75,6 @@ async fn only_the_approved_origin_and_bytes_can_start_a_probe() {
         version: providers::VERSION.into(),
         index_digest: digest,
         artifact_id: Uuid::new_v4(),
-        installed_at: OffsetDateTime::now_utc(),
         update_policy: ProviderUpdatePolicy::Manual,
     };
     for invalid in [

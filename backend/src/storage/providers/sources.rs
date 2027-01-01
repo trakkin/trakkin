@@ -15,12 +15,6 @@ use crate::{
     },
 };
 
-const COLUMNS: &str = r#"
-id, repository_url, publisher, available_providers, trusted_at, revoked_at,
-restore_quarantined, check_interval_minutes, last_checked_at, next_check_at,
-last_error
-"#;
-
 #[derive(Clone, FromRow)]
 pub(crate) struct SourceRow {
     pub(crate) id: Uuid,
@@ -104,10 +98,9 @@ WHERE id = (SELECT id FROM due) RETURNING id
     }
 
     pub(crate) async fn sources(&self) -> Result<Vec<ProviderSource>, ApplicationError> {
-        let rows =
-            sqlx::query_as::<_, SourceRow>(&format!("SELECT {COLUMNS} FROM provider_sources"))
-                .fetch_all(&self.pool)
-                .await?;
+        let rows = sqlx::query_as::<_, SourceRow>("SELECT * FROM provider_sources")
+            .fetch_all(&self.pool)
+            .await?;
         Ok(rows.into_iter().map(SourceRow::snapshot).collect())
     }
 
@@ -119,35 +112,29 @@ WHERE id = (SELECT id FROM due) RETURNING id
         &self,
         source_id: Uuid,
     ) -> Result<SourceRow, ApplicationError> {
-        sqlx::query_as::<_, SourceRow>(&format!(
-            r#"
-SELECT {COLUMNS} FROM provider_sources
-WHERE id = $1
-"#
-        ))
-        .bind(source_id)
-        .fetch_optional(&self.pool)
-        .await?
-        .ok_or_else(provider_source_not_found)
+        sqlx::query_as::<_, SourceRow>("SELECT * FROM provider_sources WHERE id = $1")
+            .bind(source_id)
+            .fetch_optional(&self.pool)
+            .await?
+            .ok_or_else(provider_source_not_found)
     }
 
     pub(crate) async fn change_source_trust(
         &self,
         command: ChangeProviderSourceTrust,
     ) -> Result<ProviderSource, ApplicationError> {
-        sqlx::query_as::<_, SourceRow>(&format!(
+        sqlx::query_as::<_, SourceRow>(
             r#"
 UPDATE provider_sources SET
     revoked_at = CASE
-        WHEN $2 THEN NULL ELSE coalesce(revoked_at, $3)
+        WHEN $2 THEN NULL ELSE coalesce(revoked_at, current_timestamp)
     END
 WHERE id = $1
-RETURNING {COLUMNS}
-"#
-        ))
+RETURNING *
+"#,
+        )
         .bind(command.source_id)
         .bind(command.trusted)
-        .bind(command.changed_at)
         .fetch_optional(&self.pool)
         .await?
         .map(SourceRow::snapshot)
@@ -159,13 +146,13 @@ RETURNING {COLUMNS}
         command: ChangeProviderSourceChecks,
     ) -> Result<ProviderSource, ApplicationError> {
         validate_interval(command.interval_minutes)?;
-        sqlx::query_as::<_, SourceRow>(&format!(
+        sqlx::query_as::<_, SourceRow>(
             r#"
 UPDATE provider_sources SET check_interval_minutes = $2
 WHERE id = $1
-RETURNING {COLUMNS}
-"#
-        ))
+RETURNING *
+"#,
+        )
         .bind(command.source_id)
         .bind(command.interval_minutes)
         .fetch_optional(&self.pool)
@@ -179,20 +166,22 @@ RETURNING {COLUMNS}
         command: TrustProviderSource,
     ) -> Result<ProviderSource, ApplicationError> {
         validate_interval(command.interval_minutes)?;
-        let row = sqlx::query_as::<_, SourceRow>(&format!(
+        let row = sqlx::query_as::<_, SourceRow>(
             r#"
 INSERT INTO provider_sources (
     id, repository_url, publisher, trusted_at, last_checked_at, revoked_at,
     check_interval_minutes
-) VALUES ($1, $2, $3, $4, $4, $5, $6)
-RETURNING {COLUMNS}
-"#
-        ))
+) VALUES (
+    $1, $2, $3, current_timestamp, current_timestamp,
+    CASE WHEN NOT $4 THEN current_timestamp END, $5
+)
+RETURNING *
+"#,
+        )
         .bind(command.source_id)
         .bind(&command.repository_url)
         .bind(command.publisher.map(Json))
-        .bind(command.trusted_at)
-        .bind((!command.trust_execution).then_some(command.trusted_at))
+        .bind(command.trust_execution)
         .bind(command.interval_minutes)
         .fetch_one(&self.pool)
         .await
@@ -214,7 +203,11 @@ RETURNING {COLUMNS}
         source: &ProviderSource,
     ) -> Result<(), ApplicationError> {
         sqlx::query(
-            "UPDATE provider_sources SET available_providers = $2, last_error = $3 WHERE id = $1",
+            r#"
+UPDATE provider_sources
+SET available_providers = $2, last_error = $3
+WHERE id = $1
+"#,
         )
         .bind(source.id)
         .bind(Json(&source.available_providers))
@@ -275,14 +268,14 @@ RETURNING id
         command: &RefreshProviderSource,
         available_providers: &[AvailableProvider],
     ) -> Result<ProviderSource, ApplicationError> {
-        let row = sqlx::query_as::<_, SourceRow>(&format!(
+        let row = sqlx::query_as::<_, SourceRow>(
             r#"
 UPDATE provider_sources SET
     available_providers = $2, last_checked_at = $3, last_error = NULL
 WHERE id = $1 AND revoked_at IS NOT NULL AND NOT restore_quarantined
-RETURNING {COLUMNS}
-"#
-        ))
+RETURNING *
+"#,
+        )
         .bind(command.source_id)
         .bind(Json(&available_providers))
         .bind(command.checked_at)
@@ -357,7 +350,6 @@ WHERE provider_id = $1 AND artifact_id = $5
                     artifact_id: crate::random_uuid()?,
                     version,
                     index_digest,
-                    changed_at: command.checked_at,
                 });
             }
         }

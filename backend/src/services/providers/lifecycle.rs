@@ -178,7 +178,6 @@ impl ProviderService {
             artifact_id: crate::random_uuid()?,
             version: update.version,
             index_digest: update.index_digest,
-            changed_at: command.updated_at,
         })
         .await?;
         self.store.provider(&provider.provider_id).await

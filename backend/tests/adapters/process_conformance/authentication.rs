@@ -545,7 +545,6 @@ UPDATE providers SET previous_artifact_id = $1 WHERE provider_id = $2
             artifact_id: candidate,
             version: version.into(),
             index_digest: digest.clone(),
-            changed_at: OffsetDateTime::now_utc(),
         });
         let revoke = async {
             for expected in steps {
