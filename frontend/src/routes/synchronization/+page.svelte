@@ -79,7 +79,7 @@ $effect(() => {
       }
     })
     .catch((cause) => {
-      if (!signal.aborted) setupError = getErrorMessage(cause, "Synchronization could not be loaded.");
+      if (!signal.aborted) setupError = getErrorMessage(cause, "Couldn't load synchronization.");
     })
     .finally(() => {
       if (!signal.aborted) loading = false;
@@ -137,7 +137,7 @@ async function remove() {
     removal = undefined;
     refresh();
   } catch (cause) {
-    if (!signal.aborted) deleteError = getErrorMessage(cause, "Could not delete the policy.");
+    if (!signal.aborted) deleteError = getErrorMessage(cause, "Couldn't delete the policy.");
   } finally {
     if (!signal.aborted) deleting = false;
   }
@@ -161,7 +161,7 @@ async function start(policy: Api.Policy, preview: boolean) {
     detail = result;
     revision++;
   } catch (cause) {
-    if (!signal.aborted) error = getErrorMessage(cause, "Could not start the run.");
+    if (!signal.aborted) error = getErrorMessage(cause, "Couldn't start the run.");
   } finally {
     if (!signal.aborted) starting = undefined;
   }
@@ -179,7 +179,7 @@ async function open(id: string) {
     const active = policies.find((policy) => policy.id === result.run.policyId)?.activeRun;
     if (active?.id === id && active.status !== result.run.status) revision++;
   } catch (cause) {
-    if (!signal.aborted) error = getErrorMessage(cause, "Could not open the run.");
+    if (!signal.aborted) error = getErrorMessage(cause, "Couldn't open the run.");
   } finally {
     if (!signal.aborted) loadingRun = false;
   }
@@ -200,7 +200,7 @@ async function closeRun() {
 <PageFrame
   title={editor ? (editor.policy ? "Edit policy" : "Create policy") : "Synchronization"}
   documentTitle="Synchronization"
-  refresh={editor ? undefined : { label: "Refresh synchronization", busy: loading, onclick: refresh }}
+  refresh={editor ? undefined : { label: "Refresh synchronization", loading, onclick: refresh }}
 >
   {#snippet actions()}
     {#if editor}<Button
@@ -229,8 +229,8 @@ async function closeRun() {
         {#if setupError && !policies.length}
           <UnavailableState
             title="Synchronization unavailable"
-            message={setupError}
-            retry={refresh}
+            description={setupError}
+            onretry={refresh}
           />
         {:else}
           {#if setupError}<Notice>{setupError}</Notice>{/if}

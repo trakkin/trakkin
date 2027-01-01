@@ -12,6 +12,7 @@ import { session, setSession, watchSignOut } from "#/lib/state/session.ts";
 type Props = { children: Snippet };
 
 let { children }: Props = $props();
+
 let error = $state("");
 const checks = latestRequest();
 
@@ -22,7 +23,7 @@ async function refresh() {
     const value = await getSession({ signal });
     if (!signal.aborted) setSession(value);
   } catch (cause) {
-    if (!signal.aborted) error = getErrorMessage(cause, "Could not check your session.");
+    if (!signal.aborted) error = getErrorMessage(cause, "Couldn't check your session.");
   }
 }
 
@@ -56,8 +57,8 @@ onMount(() => {
     {#if error}
       <UnavailableState
         title="Session unavailable"
-        message={error}
-        retry={refresh}
+        description={error}
+        onretry={refresh}
       />
     {:else if !$session}
       <LoadingState

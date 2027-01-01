@@ -124,7 +124,6 @@ function connect() {
         />
         <Button
           size="sm"
-          type="button"
           disabled={!input || !output}
           onclick={connect}
         >

@@ -63,7 +63,7 @@ const historyRequest = latestRequest();
 let stopStream: (() => void) | undefined;
 let mounted = false;
 
-let normalizedSearch = $derived(searchQuery.trim().toLocaleLowerCase());
+let normalizedSearch = $derived(searchQuery.trim().toLowerCase());
 let filteredEntries = $derived(
   entries.filter((entry) => {
     if (levelFilter !== "ALL" && entry.level.toUpperCase() !== levelFilter) return false;
@@ -102,8 +102,8 @@ async function downloadDiagnostics() {
     anchor.href = downloadUrl;
     anchor.download = "trakkin.logs.jsonl";
     anchor.click();
-  } catch (error) {
-    if (!controller.signal.aborted) errorMessage = getErrorMessage(error, "Could not download logs.");
+  } catch (cause) {
+    if (!controller.signal.aborted) errorMessage = getErrorMessage(cause, "Couldn't download logs.");
   } finally {
     downloading = false;
     if (downloadController === controller) downloadController = undefined;
@@ -129,8 +129,8 @@ async function refreshLogs() {
     reloading = false;
     await tick();
     if (!signal.aborted && followLatest) scrollToLatest();
-  } catch (error) {
-    if (!signal.aborted) errorMessage = getErrorMessage(error, "Could not load logs.");
+  } catch (cause) {
+    if (!signal.aborted) errorMessage = getErrorMessage(cause, "Couldn't load logs.");
   } finally {
     if (!signal.aborted) {
       loading = false;
@@ -155,8 +155,8 @@ async function loadOlderLogs() {
     hasMoreBefore = result.hasMoreBefore;
     await tick();
     if (!signal.aborted && logViewport) logViewport.scrollTop += logViewport.scrollHeight - previousScrollHeight;
-  } catch (error) {
-    if (!signal.aborted) errorMessage = getErrorMessage(error, "Could not load older logs.");
+  } catch (cause) {
+    if (!signal.aborted) errorMessage = getErrorMessage(cause, "Couldn't load older logs.");
   } finally {
     if (!signal.aborted) loadingOlder = false;
   }
@@ -265,7 +265,7 @@ const streamTones = { live: "success", paused: "neutral", connecting: "info", re
 
 <svelte:window oncopy={copyLogs} />
 
-<AdminFrame refresh={{ label: "Refresh logs", busy: loading || reloading, onclick: refreshLogs }}>
+<AdminFrame refresh={{ label: "Refresh logs", loading: loading || reloading, onclick: refreshLogs }}>
   <SearchToolbar
     label="Log filters"
     searchLabel="Search logs"
@@ -297,8 +297,8 @@ const streamTones = { live: "success", paused: "neutral", connecting: "info", re
     {:else if errorMessage && entries.length === 0}
       <UnavailableState
         title="Logs unavailable"
-        message={errorMessage}
-        retry={refreshLogs}
+        description={errorMessage}
+        onretry={refreshLogs}
       />
     {:else}
       <section
@@ -310,7 +310,7 @@ const streamTones = { live: "success", paused: "neutral", connecting: "info", re
           <div class="flex h-10 shrink-0 items-center justify-center border-b border-border-subtle">
             <Button
               loading={loadingOlder}
-              onclick={() => void loadOlderLogs()}
+              onclick={() => loadOlderLogs()}
               size="sm"
               variant="ghost"
             >

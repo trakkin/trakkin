@@ -11,6 +11,7 @@ type Props = {
 };
 
 let { managed = false, onconnect, onback }: Props = $props();
+
 let issuer = $state("");
 let clientId = $state("");
 let clientSecret = $state("");
@@ -28,7 +29,7 @@ async function submit(event: SubmitEvent) {
     clientSecret = "";
     location.assign(redirect.url);
   } catch (cause) {
-    error = getErrorMessage(cause, "Could not reach your identity provider.");
+    error = getErrorMessage(cause, "Couldn't reach your identity provider.");
     busy = false;
   }
 }

@@ -23,6 +23,7 @@ type Props = {
 };
 
 let { inspection, installed, source, current = false }: Props = $props();
+
 const key = $derived(publishedId(inspection.providerId));
 const name = $derived(providerName(inspection));
 const matches = $derived(current && installed?.indexDigest === inspection.indexDigest);
@@ -217,7 +218,7 @@ const incompatibility = $derived(
         <a
           class="inline-flex items-center gap-1 text-accent hover:underline"
           href={link.href}
-          rel="noreferrer"
+          rel="noopener noreferrer"
           target="_blank"
         >
           {link.label}

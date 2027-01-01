@@ -19,6 +19,7 @@ type Props = {
 };
 
 let { open = $bindable(), account, title, opener, onsaved }: Props = $props();
+
 let busy = $state(false);
 
 async function save(input: Credentials, currentPassword: string) {

@@ -3,7 +3,9 @@ import icon from "@trakkin/brand/main/icon.svg";
 import type { Snippet } from "svelte";
 
 type Props = { title: string; step?: 1 | 2; children: Snippet };
+
 let { title, step, children }: Props = $props();
+
 const heading = $props.id();
 </script>
 

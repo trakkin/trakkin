@@ -199,7 +199,6 @@ const warnings = $derived.by(() => {
       <div class="flex flex-wrap gap-2">
         <Button
           size="sm"
-          variant="secondary"
           disabled={busy}
           onclick={() => onresolve("check_again")}
         >
@@ -305,7 +304,6 @@ const warnings = $derived.by(() => {
               {:else}
                 <Button
                   size="sm"
-                  variant="secondary"
                   disabled={busy}
                   onclick={() => (confirming = true)}
                 >

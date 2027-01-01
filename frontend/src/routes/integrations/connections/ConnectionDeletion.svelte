@@ -13,6 +13,7 @@ type Props = {
 };
 
 let { connection, onclose, ondeleted, onrestorefocus }: Props = $props();
+
 let open = $state(false);
 let impact = $state<ConnectionDeletionImpact>();
 let loading = $state(false);
@@ -40,7 +41,7 @@ $effect(() => {
     })
     .catch((cause: unknown) => {
       if (current === session && !inspectionController.signal.aborted && !controller.signal.aborted) {
-        error = getErrorMessage(cause, "Could not check whether discovery is running.");
+        error = getErrorMessage(cause, "Couldn't check whether discovery is running.");
       }
     })
     .finally(() => {
@@ -65,7 +66,7 @@ async function confirm() {
     if (current === session && !controller.signal.aborted) {
       error = getErrorMessage(
         cause,
-        permanent ? "Could not forget this connection." : "Could not disconnect this account.",
+        permanent ? "Couldn't forget this connection." : "Couldn't disconnect this account.",
       );
     }
   } finally {

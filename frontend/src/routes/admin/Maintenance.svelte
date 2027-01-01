@@ -14,6 +14,7 @@ type Props = {
 };
 
 let { overview, busy, onrefresh }: Props = $props();
+
 let checking = $state(false);
 let failed = $derived(overview.releaseCheckFailed);
 const release = $derived(overview.latestRelease);
@@ -55,7 +56,7 @@ async function check() {
       size="sm"
       icon={failed ? TriangleAlert : undefined}
       variant={failed ? "warning" : "secondary"}
-      title={failed ? "Could not check GitHub for updates. Try again." : undefined}
+      title={failed ? "Couldn't check GitHub for updates. Try again." : undefined}
       aria-live="polite"
       loading={checking}
       disabled={busy}

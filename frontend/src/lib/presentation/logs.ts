@@ -34,7 +34,7 @@ export function messageFor(entry: LogEntry): string {
 }
 
 export function searchableText(entry: LogEntry): string {
-  return `${messageFor(entry)} ${logJson(entry)}`.toLocaleLowerCase();
+  return `${messageFor(entry)} ${logJson(entry)}`.toLowerCase();
 }
 
 export function inlineFields(entry: LogEntry): Array<[string, string]> {

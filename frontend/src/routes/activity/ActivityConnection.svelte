@@ -5,6 +5,7 @@ import type { Activity } from "#/lib/api/generated/client.ts";
 type Props = { event: Activity; detailed?: boolean };
 
 let { event, detailed = false }: Props = $props();
+
 const icon = $derived(event.providerIcon);
 const names = $derived([...new Set([event.connectionName, event.sourceName].filter(Boolean))]);
 let failed = $state<string>();

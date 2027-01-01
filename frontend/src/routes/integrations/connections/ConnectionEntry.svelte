@@ -149,7 +149,7 @@ $effect(() => {
 onDestroy(() => controller.abort());
 
 function report(cause: unknown) {
-  if (!connectionSignal.aborted) error = getErrorMessage(cause, "The connection operation failed");
+  if (!connectionSignal.aborted) error = getErrorMessage(cause, "Couldn't update the connection.");
 }
 
 async function refreshInspection(revision = configurationRevision) {
@@ -167,7 +167,7 @@ async function refreshInspection(revision = configurationRevision) {
     }
     return next;
   } catch (cause) {
-    if (!signal.aborted) settingsError = getErrorMessage(cause, "Connection settings could not be loaded.");
+    if (!signal.aborted) settingsError = getErrorMessage(cause, "Couldn't load connection settings.");
   } finally {
     if (!signal.aborted) loading = false;
   }
@@ -186,7 +186,7 @@ async function load() {
 }
 
 function updateConfiguration(key: string, value: string) {
-  configurationRevision += 1;
+  configurationRevision++;
   configuration = { ...configuration, [key]: value };
   configurationMissing = configurationMissing.filter((candidate) => candidate !== key);
 }
@@ -384,7 +384,7 @@ function cancelDiscovery() {
               <Button
                 size="sm"
                 variant="ghost"
-                onclick={() => void refreshInspection()}
+                onclick={() => refreshInspection()}
               >
                 Retry settings
               </Button>
@@ -504,7 +504,7 @@ function cancelDiscovery() {
                         variant="primary"
                         icon={ExternalLink}
                         href={authentication.prompt.verificationUrl}
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         target="_blank"
                       >
                         Open {providerName || "provider"}

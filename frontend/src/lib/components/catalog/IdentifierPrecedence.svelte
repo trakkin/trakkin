@@ -28,7 +28,7 @@ onMount(async () => {
     preferred = settings.preferred;
     ignored = settings.ignored;
   } catch (cause) {
-    if (!controller.signal.aborted) error = getErrorMessage(cause, "Identifier settings could not be loaded.");
+    if (!controller.signal.aborted) error = getErrorMessage(cause, "Couldn't load identifier settings.");
   }
 });
 onDestroy(() => controller.abort());
@@ -53,7 +53,7 @@ async function save() {
     onsave?.();
     onclose();
   } catch (cause) {
-    if (!controller.signal.aborted) error = getErrorMessage(cause, "Identifier settings could not be saved.");
+    if (!controller.signal.aborted) error = getErrorMessage(cause, "Couldn't save identifier settings.");
   } finally {
     busy = false;
   }

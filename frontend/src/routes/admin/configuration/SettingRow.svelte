@@ -14,6 +14,7 @@ type Props = {
 };
 
 let { label, variable, managed = false, disabledReason, description, children }: Props = $props();
+
 const hint = $derived(managed ? "Set by environment" : disabledReason);
 </script>
 

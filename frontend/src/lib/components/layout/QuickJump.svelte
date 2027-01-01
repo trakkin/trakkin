@@ -329,7 +329,7 @@ async function select(href: string) {
           tone="warning"
           class="mx-2 mb-2"
         >
-          {directoryFailed ? "Libraries could not be loaded." : "Some libraries could not be searched."}
+          {directoryFailed ? "Couldn't load libraries." : "Couldn't search some libraries."}
           {#snippet actions()}
             <Button
               size="sm"

@@ -14,6 +14,7 @@ type Props = {
 };
 
 let { event, selected, oninspect }: Props = $props();
+
 const style = $derived(activityStyle(event));
 const date = $derived(new Date(event.occurredAt));
 const images = $derived(artworkImages(event.artwork, "portrait"));

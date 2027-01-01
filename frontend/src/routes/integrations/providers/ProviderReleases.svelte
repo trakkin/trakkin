@@ -71,7 +71,7 @@ $effect(() => {
       if (!signal.aborted) history = result;
     },
     (error) => {
-      if (!signal.aborted) historyError = getErrorMessage(error, "Provider history could not be loaded.");
+      if (!signal.aborted) historyError = getErrorMessage(error, "Couldn't load the provider's history.");
     },
   );
 });
@@ -153,7 +153,7 @@ async function switchBack() {
         {review.error}
         {#snippet actions()}<Button
             size="sm"
-            onclick={() => void review.inspect()}
+            onclick={() => review.inspect()}
           >
             Retry inspection
           </Button>{/snippet}

@@ -35,7 +35,7 @@ async function load() {
     await tick();
     if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
   } catch (cause) {
-    error = getErrorMessage(cause, "Could not load configuration.");
+    error = getErrorMessage(cause, "Couldn't load configuration.");
   } finally {
     busy = false;
   }
@@ -58,11 +58,11 @@ async function saveOptions(options: SettingChange[]) {
 onMount(() => void load());
 </script>
 
-<AdminFrame refresh={{ label: "Refresh configuration", busy, onclick: load }}>
+<AdminFrame refresh={{ label: "Refresh configuration", loading: busy, onclick: load }}>
   {#if error}<UnavailableState
       title="Configuration unavailable"
-      message={error}
-      retry={load}
+      description={error}
+      onretry={load}
     />
   {:else if !settings}<LoadingState label="Loading configuration&hellip;" />
   {:else}

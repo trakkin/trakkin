@@ -48,7 +48,7 @@ async function save(event: SubmitEvent) {
     await onsave(name.trim());
     onclose();
   } catch (cause) {
-    error = getErrorMessage(cause, "The name could not be saved.");
+    error = getErrorMessage(cause, "Couldn't save the name.");
   } finally {
     busy = false;
   }

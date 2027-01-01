@@ -11,7 +11,7 @@ import { Button, EmptyState } from "@trakkin/svelte";
 <EmptyState
   class="h-full overflow-y-auto"
   icon={page.status === 404 ? FileQuestion : CircleAlert}
-  title={page.status === 404 ? "Page not found" : "Could not open this page"}
+  title={page.status === 404 ? "Page not found" : "Couldn't open this page"}
   description={page.status === 404 ? "Check the address or use Quick jump to find a page." : page.error?.message}
 >
   {#snippet actions()}<Button

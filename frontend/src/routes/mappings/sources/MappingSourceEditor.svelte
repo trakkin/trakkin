@@ -97,7 +97,7 @@ async function save(event: SubmitEvent): Promise<void> {
     );
     open = false;
   } catch (cause) {
-    error = getErrorMessage(cause, "The mapping source could not be saved");
+    error = getErrorMessage(cause, "Couldn't save the mapping source.");
     if (cause instanceof ApiRequestError && cause.code === "mappings_changed") {
       const refreshed = await onreload();
       if (refreshed) expectedFingerprint = refreshed;

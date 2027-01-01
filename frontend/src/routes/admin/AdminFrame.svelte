@@ -8,6 +8,7 @@ import { session } from "#/lib/state/session.ts";
 type Props = Pick<ComponentProps<typeof PageFrame>, "children" | "refresh">;
 
 let { children, refresh }: Props = $props();
+
 const views = $derived(administration.filter(({ href }) => !accessIssue(href, $session)));
 const current = $derived(views.find(({ href }) => href === page.url.pathname));
 </script>

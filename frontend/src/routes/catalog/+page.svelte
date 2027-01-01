@@ -30,7 +30,7 @@ async function refresh() {
     const snapshot = await loadSourceDirectory(signal);
     if (!signal.aborted) data = snapshot;
   } catch (cause) {
-    if (!signal.aborted) errorMessage = getErrorMessage(cause, "Catalog could not be loaded");
+    if (!signal.aborted) errorMessage = getErrorMessage(cause, "Couldn't load the catalog.");
   } finally {
     if (!signal.aborted) loading = false;
   }
@@ -39,7 +39,7 @@ async function refresh() {
 
 <PageFrame
   title="Catalog"
-  refresh={{ label: "Refresh Catalog", busy: loading, disabled: !data, onclick: refresh }}
+  refresh={{ label: "Refresh Catalog", loading, disabled: !data, onclick: refresh }}
 >
   {#snippet actions()}
     {#if data && data.sources.length > 1}
@@ -108,8 +108,8 @@ async function refresh() {
   {:else if !data}
     <UnavailableState
       title="Catalog unavailable"
-      message={errorMessage}
-      retry={refresh}
+      description={errorMessage}
+      onretry={refresh}
     />
   {:else}
     {#if errorMessage}<Notice

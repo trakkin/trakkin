@@ -24,6 +24,7 @@ const scanStates = {
 };
 
 let { name, scan, busy, disabled, onscan }: Props = $props();
+
 const status = $derived(
   scan?.retryAt ? { label: "Retry scheduled", color: "text-warning" } : scanStates[scan?.status ?? "queued"],
 );

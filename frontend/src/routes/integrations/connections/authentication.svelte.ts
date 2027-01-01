@@ -23,7 +23,7 @@ export function authenticationSession({ connectionId, signal, saving, onMessage,
   const polling = authenticationPolling(signal, () => void advance(true));
 
   function resetDrafts() {
-    revision += 1;
+    revision++;
     drafts = {};
     missing = [];
   }
@@ -36,7 +36,7 @@ export function authenticationSession({ connectionId, signal, saving, onMessage,
   }
 
   function update(key: string, value: string) {
-    revision += 1;
+    revision++;
     drafts = { ...drafts, [key]: value };
     missing = missing.filter((candidate) => candidate !== key);
   }
@@ -68,7 +68,7 @@ export function authenticationSession({ connectionId, signal, saving, onMessage,
       onMessage("This sign-in session is no longer available. Select Connect to start again.");
       return;
     }
-    onMessage(getErrorMessage(cause, "The connection operation failed"));
+    onMessage(getErrorMessage(cause, "Couldn't update the connection."));
     if (current) polling.schedule(current);
   }
 

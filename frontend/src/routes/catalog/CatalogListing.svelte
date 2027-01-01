@@ -24,6 +24,7 @@ type Props = {
 };
 
 let { rows, view, layout, selected, onopen, onbrowse }: Props = $props();
+
 const grid = $derived(view === "grid");
 const media = $derived(rows[0]?.type === "entry");
 const hasLocations = $derived(rows.some((row) => row.type === "entry" && row.location));

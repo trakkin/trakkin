@@ -21,7 +21,7 @@ let { open = $bindable(false), draft, editing = false, source, onsave }: Props =
 let allLibraries = $state.raw<MappingEditorSource>(mappingEditorSource);
 let uploaded = $state<MappingDraft>();
 let pending = $state<"upload" | "save">();
-let failure = $state("");
+let error = $state("");
 let fileInput = $state<HTMLInputElement>();
 
 $effect(() => {
@@ -29,7 +29,7 @@ $effect(() => {
   untrack(() => {
     uploaded = undefined;
     pending = undefined;
-    failure = "";
+    error = "";
   });
 });
 
@@ -49,16 +49,16 @@ async function upload() {
   const file = fileInput.files?.[0];
   fileInput.value = "";
   if (!file || pending) return;
-  failure = "";
+  error = "";
   if (file.size > 2 * 1024 * 1024) {
-    failure = "Mapping files must not exceed 2 MiB.";
+    error = "Mapping files must not exceed 2 MiB.";
     return;
   }
   pending = "upload";
   try {
     uploaded = { text: await file.text(), form: null, entries: {} };
   } catch (cause) {
-    failure = getErrorMessage(cause, "The mapping file could not be read.");
+    error = getErrorMessage(cause, "Couldn't read the mapping file.");
   } finally {
     pending = undefined;
   }
@@ -67,12 +67,12 @@ async function upload() {
 async function save(record: string) {
   if (pending) return;
   pending = "save";
-  failure = "";
+  error = "";
   try {
     await onsave(record);
     open = false;
   } catch (cause) {
-    failure = getErrorMessage(cause, "Could not save this mapping.");
+    error = getErrorMessage(cause, "Couldn't save this mapping.");
   } finally {
     pending = undefined;
   }
@@ -87,7 +87,7 @@ async function save(record: string) {
   draft={uploaded ?? draft}
   multiple={!editing}
   busy={pending === "save"}
-  {failure}
+  {error}
 >
   {#snippet actions()}
     {#if !editing}

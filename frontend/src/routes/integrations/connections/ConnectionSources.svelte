@@ -68,7 +68,7 @@ async function save(scan: boolean, trigger: HTMLButtonElement) {
       pending = { ids, scan, impact: cause.message };
       confirmationOpen = true;
     } else {
-      error = getErrorMessage(cause, "Source selection could not be saved");
+      error = getErrorMessage(cause, "Couldn't save the library selection.");
     }
   } finally {
     if (!controller.signal.aborted) busy = false;
@@ -101,12 +101,12 @@ async function followScans(selected: ConnectionSource[], signal: AbortSignal) {
     notice = `Selection saved. Scanning in the background (${index} of ${selected.length} finished).`;
     try {
       const queued = await latestScan(source.id, { signal });
-      if (!queued) throw new Error("Could not find the queued scan.");
+      if (!queued) throw new Error("Couldn't find the queued scan.");
       const result = await waitForScan(queued, signal);
       requireCompletedScan(result);
     } catch (cause) {
       if (signal.aborted) return;
-      failures.push(`${source.displayName}: ${getErrorMessage(cause, "Scan did not complete")}`);
+      failures.push(`${source.displayName}: ${getErrorMessage(cause, "the scan failed")}`);
     }
   }
   if (signal.aborted) return;
@@ -115,7 +115,7 @@ async function followScans(selected: ConnectionSource[], signal: AbortSignal) {
     : selected.length
       ? `Selection saved. Scanned ${countLabel(selected.length, "library", "libraries")}.`
       : "Selection saved. No selected libraries are available to scan.";
-  if (failures.length) error = `Could not scan: ${failures.join(", ")}.`;
+  if (failures.length) error = `Couldn't scan: ${failures.join(", ")}.`;
 }
 
 async function confirm() {
@@ -125,7 +125,7 @@ async function confirm() {
   try {
     await persist(pending.ids, pending.scan, true);
   } catch (cause) {
-    if (!controller.signal.aborted) error = getErrorMessage(cause, "Source selection could not be saved");
+    if (!controller.signal.aborted) error = getErrorMessage(cause, "Couldn't save the library selection.");
   } finally {
     if (!controller.signal.aborted) busy = false;
   }

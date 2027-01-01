@@ -25,6 +25,7 @@ let {
   onback,
   busy = $bindable(false),
 }: Props = $props();
+
 const minimumLength = 8;
 const hint = $props.id();
 let confirmInput = $state<HTMLInputElement>();
@@ -52,7 +53,7 @@ async function submit(event: SubmitEvent) {
   try {
     await onsave({ username: accountName ?? username.trim(), password }, currentPassword);
   } catch (cause) {
-    error = getErrorMessage(cause, "Could not save your password.");
+    error = getErrorMessage(cause, "Couldn't save your password.");
   } finally {
     busy = false;
   }

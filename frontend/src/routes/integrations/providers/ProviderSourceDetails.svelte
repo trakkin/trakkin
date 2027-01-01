@@ -14,6 +14,7 @@ type Props = {
 };
 
 let { source, installed, pending, onsave }: Props = $props();
+
 let draft = $state<ProviderSourceChecks>();
 let error = $state("");
 let saved = $state(false);

@@ -46,7 +46,7 @@ $effect(() => {
       if (!signal.aborted) readError = "";
     })
     .catch((cause) => {
-      if (!signal.aborted) readError = getErrorMessage(cause, "Notifications could not be marked as read");
+      if (!signal.aborted) readError = getErrorMessage(cause, "Couldn't mark notifications as read.");
     });
 });
 
@@ -66,7 +66,7 @@ async function act(id: string, action: NoticeAction) {
     if (action === "read" && !notices.some((notice) => !notice.readAt)) readError = "";
     await restorePanelFocus();
   } catch (cause) {
-    if (!signal.aborted) actionError = getErrorMessage(cause, "Notification could not be updated");
+    if (!signal.aborted) actionError = getErrorMessage(cause, "Couldn't update the notification.");
   } finally {
     if (!signal.aborted) pending = new Set([...pending].filter((noticeId) => noticeId !== id));
   }
@@ -83,7 +83,7 @@ async function clearAll() {
     readError = "";
     await restorePanelFocus();
   } catch (cause) {
-    if (!signal.aborted) actionError = getErrorMessage(cause, "Notifications could not be cleared");
+    if (!signal.aborted) actionError = getErrorMessage(cause, "Couldn't clear notifications.");
   } finally {
     if (!signal.aborted) clearing = false;
   }

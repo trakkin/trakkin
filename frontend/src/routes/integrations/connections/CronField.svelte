@@ -55,7 +55,6 @@ function apply(value: string) {
           {title}
         </h3>
         <Button
-          type="button"
           size="sm"
           variant="ghost"
           aria-pressed={value === "*"}
@@ -69,7 +68,6 @@ function apply(value: string) {
           {#each field.choices as label, index (label)}
             {const option = $derived(String(index + field.min))}
             <Button
-              type="button"
               size="sm"
               variant={value === option ? "primary" : "ghost"}
               aria-pressed={value === option}

@@ -166,7 +166,7 @@ function describe(ids: string[]) {
               class="@max-sm:[&>svg]:hidden"
               disabled={!!starting}
               loading={starting?.id === policy.id && starting.preview}
-              onclick={() => void onstart(policy, true)}
+              onclick={() => onstart(policy, true)}
             >
               Preview
             </Button>
@@ -177,7 +177,7 @@ function describe(ids: string[]) {
               variant="primary"
               disabled={!!starting}
               loading={starting?.id === policy.id && !starting.preview}
-              onclick={() => void onstart(policy, false)}
+              onclick={() => onstart(policy, false)}
             >
               Run sync
             </Button>

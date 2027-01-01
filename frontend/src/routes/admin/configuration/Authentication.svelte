@@ -15,6 +15,7 @@ import SettingGrid from "#/routes/admin/configuration/SettingGrid.svelte";
 import SettingRow from "#/routes/admin/configuration/SettingRow.svelte";
 
 let { settings, busy, onsave }: SectionProps = $props();
+
 let methods = $state<SignInSettings>();
 let error = $state("");
 const passwords = $derived(setting(settings.options, "PASSWORD_ENABLED").value === "true");
@@ -24,7 +25,7 @@ async function load() {
   try {
     methods = await signInSettings();
   } catch (cause) {
-    error = getErrorMessage(cause, "Could not load sign-in methods.");
+    error = getErrorMessage(cause, "Couldn't load sign-in methods.");
   }
 }
 
@@ -59,8 +60,8 @@ onMount(() => {
     <Notice tone="warning">Anyone who can reach this server has administrator access.</Notice>
   {:else if error}<UnavailableState
       title="Sign-in settings unavailable"
-      message={error}
-      retry={load}
+      description={error}
+      onretry={load}
     />
   {:else if !methods}<LoadingState label="Loading sign-in methods&hellip;" />
   {:else}

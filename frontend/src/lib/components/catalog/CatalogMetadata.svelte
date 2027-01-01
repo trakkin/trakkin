@@ -2,7 +2,9 @@
 import type { ItemMetadata } from "#/lib/api/generated/client.ts";
 
 type Props = { metadata: ItemMetadata };
+
 let { metadata }: Props = $props();
+
 const fields = $derived(Object.entries(metadata).sort(([, a], [, b]) => a.label.localeCompare(b.label)));
 </script>
 
@@ -19,7 +21,7 @@ const fields = $derived(Object.entries(metadata).sort(([, a], [, b]) => a.label.
               <a
                 class="text-accent hover:underline"
                 href={url.href}
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 target="_blank"
               >
                 {url.href}

@@ -12,6 +12,7 @@ import SettingRow from "#/routes/admin/configuration/SettingRow.svelte";
 type Props = { settings: SignInSettings; canDisconnect: boolean };
 
 let { settings, canDisconnect }: Props = $props();
+
 let issuer = $derived(settings.issuer ?? "");
 let clientId = $derived(settings.clientId ?? "");
 let clientSecret = $state("");
@@ -20,7 +21,7 @@ let busy = $state(false);
 let confirming = $state(false);
 let error = $state(
   page.url.searchParams.get("signin") === "failed"
-    ? "Could not verify your sign-in. Your settings haven't changed."
+    ? "Couldn't verify your sign-in. Your settings haven't changed."
     : "",
 );
 let disconnectError = $state("");
@@ -52,7 +53,7 @@ async function verify(event: SubmitEvent) {
     clientSecret = "";
     location.assign(result.url);
   } catch (cause) {
-    error = getErrorMessage(cause, "Could not reach your identity provider.");
+    error = getErrorMessage(cause, "Couldn't reach your identity provider.");
     busy = false;
   }
 }
@@ -64,7 +65,7 @@ async function disconnect() {
     await disconnectOidc();
     location.reload();
   } catch (cause) {
-    disconnectError = getErrorMessage(cause, "Could not disconnect your provider.");
+    disconnectError = getErrorMessage(cause, "Couldn't disconnect your provider.");
     busy = false;
   }
 }

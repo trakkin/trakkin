@@ -46,6 +46,7 @@ import { type CatalogViewMode, catalogViewPreference, isCatalogViewMode } from "
 type Props = { data: SourceDirectory; onreload: () => Promise<void> };
 
 let { data, onreload }: Props = $props();
+
 const location = $derived(readCatalogLocation(page.url));
 const connectionId = $derived(location.connection);
 const sourceId = $derived(location.source);
@@ -206,7 +207,7 @@ async function loadPage(start: number, turn = false) {
   } catch (cause) {
     if (!signal.aborted) {
       invalidSearch = !!(filters.search || filters.filter) && cause instanceof ApiRequestError && cause.status === 400;
-      errorMessage = getErrorMessage(cause, "Catalog could not be loaded");
+      errorMessage = getErrorMessage(cause, "Couldn't load the catalog.");
     }
   } finally {
     if (!signal.aborted) {
@@ -440,7 +441,7 @@ function changeView(value: string) {
             filter={appliedFilter}
             onfilter={(filter) => void navigate({ filter, search: query, entry: "" })}
             oninput={(text) => (query = text)}
-            onsubmit={() => void submitSearch(query)}
+            onsubmit={() => submitSearch(query)}
           />
         {/key}
         <FilterSwitch
@@ -484,9 +485,8 @@ function changeView(value: string) {
         {:else if !currentPage && errorMessage}
           <UnavailableState
             title={invalidSearch ? "Check your search and filters" : "Catalog unavailable"}
-            message={errorMessage}
-            retryLabel={invalidSearch ? "Clear search" : "Retry"}
-            retry={invalidSearch ? clearSearch : () => void loadPage(0)}
+            description={errorMessage}
+            onretry={invalidSearch ? clearSearch : () => void loadPage(0)}
           />
         {:else if !rows.length && (options.search || options.filter)}
           <NoResults

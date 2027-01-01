@@ -5,7 +5,9 @@ import type { ItemIdentifier } from "#/lib/api/generated/client.ts";
 import { mappingHref } from "#/lib/api/mappings.ts";
 
 type Props = { references: (string | ItemIdentifier)[]; ordered?: boolean };
+
 let { references, ordered = false }: Props = $props();
+
 const identifiers = $derived(
   references.map((value) => (typeof value === "string" ? { address: value, root: value, mapped: false } : value)),
 );

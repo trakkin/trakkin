@@ -76,7 +76,7 @@ async function load() {
   try {
     users = await listUsers();
   } catch (cause) {
-    error = getErrorMessage(cause, "Could not load accounts.");
+    error = getErrorMessage(cause, "Couldn't load accounts.");
   } finally {
     loading = false;
   }
@@ -131,7 +131,7 @@ async function confirm() {
     confirming = false;
     await load();
   } catch (cause) {
-    actionError = getErrorMessage(cause, "Could not update the account.");
+    actionError = getErrorMessage(cause, "Couldn't update the account.");
   } finally {
     busy = false;
   }
@@ -140,12 +140,12 @@ async function confirm() {
 onMount(() => void load());
 </script>
 
-<AdminFrame refresh={{ label: "Refresh users", busy: loading, onclick: load }}>
+<AdminFrame refresh={{ label: "Refresh users", loading, onclick: load }}>
   {#if error}
     <UnavailableState
       title="Accounts unavailable"
-      message={error}
-      retry={load}
+      description={error}
+      onretry={load}
     />
   {:else if !users}
     <LoadingState label="Loading accounts&hellip;" />

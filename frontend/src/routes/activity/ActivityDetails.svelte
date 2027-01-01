@@ -26,6 +26,7 @@ type Props = {
 };
 
 let { event, position, total, onselect, onclose }: Props = $props();
+
 let returnId: string | undefined;
 let detail = $state<ActivityDetail>();
 let loading = $state(false);
@@ -55,7 +56,7 @@ $effect(() => {
       if (!signal.aborted) detail = value;
     })
     .catch((cause) => {
-      if (!signal.aborted) error = getErrorMessage(cause, "Activity details could not be loaded.");
+      if (!signal.aborted) error = getErrorMessage(cause, "Couldn't load the details.");
     })
     .finally(() => {
       if (!signal.aborted) loading = false;

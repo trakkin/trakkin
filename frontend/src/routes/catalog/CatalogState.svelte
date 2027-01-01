@@ -18,6 +18,7 @@ import { editText, editValue, stateRows, type StateRow } from "#/routes/catalog/
 type Props = { sourceId: string; inspection: Api.Item; onchanged: () => Promise<void> };
 
 let { sourceId, inspection, onchanged }: Props = $props();
+
 let profile = $state.raw<Api.Profile>();
 let locks = $state.raw<Api.Lock[]>([]);
 let editing = $state.raw<StateRow>();
@@ -52,7 +53,7 @@ $effect(() => {
     },
     (cause) => {
       if (!signal.aborted)
-        accessError = getErrorMessage(cause, "Could not check which fields you can edit or which are locked.");
+        accessError = getErrorMessage(cause, "Couldn't check which fields you can edit or which are locked.");
     },
   );
 });
@@ -97,7 +98,7 @@ async function save() {
     editing = undefined;
     await onchanged();
   } catch (cause) {
-    if (!signal.aborted) error = getErrorMessage(cause, "Could not save the edit.");
+    if (!signal.aborted) error = getErrorMessage(cause, "Couldn't save the edit.");
   } finally {
     saving = false;
   }
@@ -112,7 +113,7 @@ async function release(row: StateRow) {
     await Api.removeLock(sourceId, key, row.field, { signal });
     if (!signal.aborted) locks = locks.filter((lock) => fieldKey(lock.value.field) !== row.id);
   } catch (cause) {
-    if (!signal.aborted) error = getErrorMessage(cause, "Could not release the lock.");
+    if (!signal.aborted) error = getErrorMessage(cause, "Couldn't release the lock.");
   } finally {
     saving = false;
   }
@@ -253,7 +254,7 @@ async function release(row: StateRow) {
               value={lock}
               disabled={saving}
               items={[
-                { value: "none", label: "Do not lock" },
+                { value: "none", label: "Don't lock" },
                 { value: "permanent", label: "Lock permanently" },
                 { value: "until_sources_change", label: "Lock until sources change" },
               ]}
@@ -270,7 +271,6 @@ async function release(row: StateRow) {
                 Save edit
               </Button>
               <Button
-                type="button"
                 size="sm"
                 variant="ghost"
                 disabled={saving}

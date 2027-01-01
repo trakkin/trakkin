@@ -16,7 +16,7 @@ export type ReconfigureConnectionInput = Api.ReconfigureConnectionRequest;
 
 export class DiscoveryFailure extends Error {
   constructor(readonly discovery: ConnectionDiscovery) {
-    super(discovery.error ?? "Sources could not be discovered.");
+    super(discovery.error ?? "Couldn't find the libraries.");
   }
 }
 

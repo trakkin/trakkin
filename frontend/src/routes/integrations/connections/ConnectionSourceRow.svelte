@@ -21,6 +21,7 @@ type Props = {
 };
 
 let { source, connectionId, selected, disabled, onselect }: Props = $props();
+
 let scanning = $state(false);
 let ordering = $state(false);
 let error = $state("");
@@ -36,7 +37,7 @@ async function scan() {
     const result = await waitForScan(await startScan(source.id, { signal }), signal);
     requireCompletedScan(result);
   } catch (cause) {
-    if (!controller.signal.aborted) error = getErrorMessage(cause, "The source scan failed");
+    if (!controller.signal.aborted) error = getErrorMessage(cause, "The scan failed.");
   } finally {
     if (!controller.signal.aborted) scanning = false;
   }

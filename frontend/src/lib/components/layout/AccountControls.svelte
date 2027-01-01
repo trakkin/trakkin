@@ -18,7 +18,7 @@ async function signOut() {
     location.replace(resolve("activity"));
   } catch (cause) {
     signingOut = false;
-    error = getErrorMessage(cause, "Could not sign out.");
+    error = getErrorMessage(cause, "Couldn't sign out.");
   }
 }
 </script>

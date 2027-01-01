@@ -28,6 +28,7 @@ type Props = {
 };
 
 let { open, oncreated, onclose, selectedProvider = "" }: Props = $props();
+
 let providers = $state<ProviderChoice[]>([]);
 let loadingProviders = $state(true);
 let providerError = $state("");
@@ -89,7 +90,7 @@ async function loadProviders(signal: AbortSignal) {
       providers = providerChoices(installed, repositories);
     }
   } catch (cause) {
-    if (!signal.aborted) providerError = getErrorMessage(cause, "Provider choices could not be loaded");
+    if (!signal.aborted) providerError = getErrorMessage(cause, "Couldn't load providers.");
   } finally {
     if (!signal.aborted) loadingProviders = false;
   }
@@ -150,7 +151,7 @@ async function submit(event: SubmitEvent) {
     }
   } catch (cause) {
     if (!signal.aborted && session === submittedSession)
-      error = getErrorMessage(cause, "The connection could not be created");
+      error = getErrorMessage(cause, "Couldn't create the connection.");
   } finally {
     if (session === submittedSession) busy = false;
   }
@@ -237,7 +238,7 @@ async function submit(event: SubmitEvent) {
             {release.error}
             {#snippet actions()}<Button
                 size="sm"
-                onclick={() => void release.inspect()}
+                onclick={() => release.inspect()}
               >
                 Retry inspection
               </Button>{/snippet}

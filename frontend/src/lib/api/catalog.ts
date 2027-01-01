@@ -40,5 +40,5 @@ export async function waitForScan(scan: Api.Scan, signal: AbortSignal, onProgres
 }
 
 export function requireCompletedScan(scan: Api.Scan) {
-  if (scan.status !== "complete" && scan.status !== "partial") throw new Error(scan.error || "The source scan failed.");
+  if (scan.status !== "complete" && scan.status !== "partial") throw new Error(scan.error || "The scan failed.");
 }

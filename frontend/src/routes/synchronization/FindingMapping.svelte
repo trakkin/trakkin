@@ -39,7 +39,7 @@ async function prepare(next: FindingItem, signal: AbortSignal) {
     open = true;
   } catch (cause) {
     if (signal.aborted) return;
-    failure = getErrorMessage(cause, "Could not start a mapping for this item.");
+    failure = getErrorMessage(cause, "Couldn't start a mapping for this item.");
     item = undefined;
   }
 }

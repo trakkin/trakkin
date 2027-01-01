@@ -194,7 +194,7 @@ export function dataSupport(
         "unsupported",
         data === "progress"
           ? "A total count doesn't say which items you completed."
-          : "Source and destination fields do not match.",
+          : "Source and destination fields don't match.",
       );
   }
   if (sources.loading || destinations.loading) return format("loading");

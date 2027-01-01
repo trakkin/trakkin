@@ -4,7 +4,9 @@ import { CopyButton, Disclosure } from "@trakkin/svelte";
 import type { Activity, ActivityEvidence } from "#/lib/api/generated/client.ts";
 
 type Props = { event: Activity; evidence?: ActivityEvidence | null };
+
 let { event, evidence }: Props = $props();
+
 let open = $state(false);
 const fields = $derived([
   ["Activity ID", event.id],

@@ -62,7 +62,7 @@ async function load(before?: number) {
     entries = before ? [...entries, ...events] : events;
     more = events.length === 100;
   } catch (cause) {
-    if (!signal.aborted) error = getErrorMessage(cause, "Could not load audit history.");
+    if (!signal.aborted) error = getErrorMessage(cause, "Couldn't load audit history.");
   } finally {
     if (!signal.aborted) busy = false;
   }
@@ -78,7 +78,7 @@ $effect(() => {
 });
 </script>
 
-<AdminFrame refresh={{ label: "Refresh audit history", busy, onclick: () => void load() }}>
+<AdminFrame refresh={{ label: "Refresh audit history", loading: busy, onclick: () => void load() }}>
   <SearchToolbar
     label="Audit filters"
     searchLabel="Search audit history"
@@ -102,8 +102,8 @@ $effect(() => {
   </SearchToolbar>
   {#if !entries.length && error}<UnavailableState
       title="Audit history unavailable"
-      message={error}
-      retry={() => void load()}
+      description={error}
+      onretry={() => load()}
     />
   {:else if !entries.length && busy}<LoadingState label="Loading audit history&hellip;" />
   {:else if !entries.length && filtered}<NoResults
@@ -172,7 +172,7 @@ $effect(() => {
       {#if error}<Notice>{error}</Notice>{/if}
       {#if more}<Button
           loading={busy}
-          onclick={() => void load(entries.at(-1)?.id)}
+          onclick={() => load(entries.at(-1)?.id)}
         >
           Load older actions
         </Button>{/if}

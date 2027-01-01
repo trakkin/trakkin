@@ -12,6 +12,7 @@ type Props = {
 };
 
 let { label, position, total, disabled = false, onselect }: Props = $props();
+
 let controls = $state<HTMLDivElement>();
 
 function move(offset: number) {

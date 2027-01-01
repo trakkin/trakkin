@@ -71,7 +71,7 @@ const upstream = $derived(claim.sources.some((source) => source !== "local"));
           {#await getCatalogItem(item.sourceId, item.itemKey, getAbortSignal()) then { metadata }}
             <CatalogMetadata {metadata} />
           {:catch}
-            <p>Could not load item metadata.</p>
+            <p>Couldn't load item metadata.</p>
           {/await}
         </div>
       {:else}

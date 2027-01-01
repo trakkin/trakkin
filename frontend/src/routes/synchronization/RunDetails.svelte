@@ -26,6 +26,7 @@ type Props = {
 };
 
 let { detail, directory, policies, onedit, onupdate }: Props = $props();
+
 let busy = $state(false);
 let revision = $state(0);
 let error = $state("");
@@ -90,7 +91,7 @@ $effect(() => {
       onupdate(current);
     },
     () => {
-      refreshError = "Could not refresh this run. Trakkin will try again.";
+      refreshError = "Couldn't refresh this run. Trakkin will try again.";
     },
   );
   return () => request.abort();
@@ -109,7 +110,7 @@ async function perform(action: (signal: AbortSignal) => Promise<Api.RunDetail>) 
       onupdate(updated);
     }
   } catch (cause) {
-    if (!signal.aborted) error = getErrorMessage(cause, "Could not update the run.");
+    if (!signal.aborted) error = getErrorMessage(cause, "Couldn't update the run.");
   } finally {
     if (!signal.aborted) busy = false;
   }
@@ -306,7 +307,7 @@ function review(decision: Api.ReviewDecision, write?: string) {
       {#snippet actions()}<Button
           size="sm"
           disabled={busy}
-          onclick={() => void perform((signal) => Api.run(detail.run.id, { signal }))}
+          onclick={() => perform((signal) => Api.run(detail.run.id, { signal }))}
         >
           Reload run
         </Button>{/snippet}
@@ -351,7 +352,7 @@ function review(decision: Api.ReviewDecision, write?: string) {
           class="max-sm:flex-1"
           icon={CheckCheck}
           disabled={busy || impact?.pending === 0 || !!impact?.entryRemovals}
-          onclick={() => void review({ action: "approve" })}
+          onclick={() => review({ action: "approve" })}
         >
           Approve all changes
         </Button>

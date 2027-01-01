@@ -39,7 +39,7 @@ export const notificationState = readable<NotificationState>(emptyState, (set) =
         }
       } catch (cause) {
         if (!current.signal.aborted && request === sequence)
-          set({ notices, error: getErrorMessage(cause, "Notifications could not be loaded") });
+          set({ notices, error: getErrorMessage(cause, "Couldn't load notifications.") });
       }
     }
 

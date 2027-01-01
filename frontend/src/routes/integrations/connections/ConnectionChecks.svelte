@@ -58,7 +58,7 @@ async function save(event: SubmitEvent) {
     const rejected =
       cause instanceof ApiRequestError ? cause.fieldProblems.find(({ path }) => path === "timer") : undefined;
     if (rejected) await reject(rejected.message);
-    else error = getErrorMessage(cause, "Could not save when to check for changes.");
+    else error = getErrorMessage(cause, "Couldn't save when to check for changes.");
   } finally {
     saving = false;
   }

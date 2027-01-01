@@ -12,7 +12,8 @@ import { formatInstant } from "#/lib/presentation/format.ts";
 type Props = { sourceId: string; item: Item };
 
 let { sourceId, item }: Props = $props();
-const history = new PagedResults<CatalogEvent, string>("History could not be loaded.");
+
+const history = new PagedResults<CatalogEvent, string>("Couldn't load history.");
 
 $effect(() => {
   const source = sourceId;

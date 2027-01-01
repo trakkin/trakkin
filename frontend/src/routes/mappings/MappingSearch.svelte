@@ -16,6 +16,7 @@ type Props = {
 };
 
 let { sources, filters, children }: Props = $props();
+
 const appliedText = $derived(page.url.searchParams.get("q") ?? "");
 let text = $derived(appliedText);
 

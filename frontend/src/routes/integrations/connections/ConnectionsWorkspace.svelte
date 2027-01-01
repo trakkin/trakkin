@@ -23,6 +23,7 @@ import ConnectionEntry from "#/routes/integrations/connections/ConnectionEntry.s
 type Props = { onLoadingChange?: (loading: boolean) => void };
 
 let { onLoadingChange }: Props = $props();
+
 let entries = $state<ConnectionDirectoryEntry[]>([]);
 let expandedId = $state("");
 let renaming = $state<Connection>();
@@ -38,13 +39,13 @@ const statusItems = [
   { value: "all", label: "All connections" },
   ...Object.entries(connectionStatuses).map(([value, { label }]) => ({ value, label })),
 ];
-const needle = $derived(search.trim().toLocaleLowerCase());
+const needle = $derived(search.trim().toLowerCase());
 const visibleEntries = $derived(
   entries.filter(
     ({ displayName, providerId, providerName, status, sources }) =>
       (statusFilter === "all" || status === statusFilter) &&
       `${displayName} ${providerId} ${providerName ?? ""} ${sources.flatMap((source) => [source.accountDisplayName, source.displayName]).join(" ")}`
-        .toLocaleLowerCase()
+        .toLowerCase()
         .includes(needle),
   ),
 );
@@ -78,7 +79,7 @@ onMount(() => {
   );
 });
 onDestroy(() => {
-  sequence += 1;
+  sequence++;
   controller.abort();
 });
 
@@ -94,7 +95,7 @@ async function loadDirectory() {
     loaded = true;
   } catch (cause) {
     if (!controller.signal.aborted && current === sequence)
-      error = getErrorMessage(cause, "Connections could not be loaded");
+      error = getErrorMessage(cause, "Couldn't load connections.");
   } finally {
     if (!controller.signal.aborted && current === sequence) loading = false;
   }
@@ -116,7 +117,7 @@ async function closeComposer() {
 }
 
 function created(connection: ConnectionDirectoryEntry, reveal: boolean) {
-  revision += 1;
+  revision++;
   entries = [...entries.filter((entry) => entry.id !== connection.id), connection];
   if (reveal) {
     expandedId = connection.id;
@@ -127,7 +128,7 @@ function created(connection: ConnectionDirectoryEntry, reveal: boolean) {
 }
 
 function updateEntry(id: string, update: (entry: ConnectionDirectoryEntry) => ConnectionDirectoryEntry) {
-  revision += 1;
+  revision++;
   entries = entries.map((entry) => (entry.id === id ? update(entry) : entry));
 }
 
@@ -148,7 +149,7 @@ async function rename(displayName: string) {
 }
 
 function deleted(id: string, forget: boolean) {
-  revision += 1;
+  revision++;
   if (forget) entries = entries.filter((entry) => entry.id !== id);
   else void refresh();
   if (expandedId === id) expandedId = "";
@@ -212,8 +213,8 @@ function entryAction(connection: Connection, action: "rename" | "delete", trigge
       {#if error}
         <UnavailableState
           title="Connections unavailable"
-          message={error}
-          retry={loadDirectory}
+          description={error}
+          onretry={loadDirectory}
         />
       {/if}
       {#if loading && !loaded}

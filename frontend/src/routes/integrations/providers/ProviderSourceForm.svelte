@@ -128,8 +128,6 @@ async function addSource(browseOnly = false) {
       </Button>
       <Button
         size="sm"
-        type="button"
-        variant="secondary"
         disabled={pending || !repositoryUrl.trim()}
         onclick={() => addSource(true)}
       >

@@ -8,6 +8,7 @@ import ProviderWorkspace from "#/routes/integrations/providers/ProviderWorkspace
 import type { PageProps as Props } from "./$types";
 
 let { data }: Props = $props();
+
 let workspace = $state<{ refresh: () => Promise<void> }>();
 let refreshing = $state(true);
 
@@ -20,7 +21,7 @@ function selectTab(tab: string) {
   title="Integrations"
   refresh={{
     label: "Refresh integrations",
-    busy: refreshing,
+    loading: refreshing,
     disabled: !workspace,
     onclick: () => workspace?.refresh(),
   }}

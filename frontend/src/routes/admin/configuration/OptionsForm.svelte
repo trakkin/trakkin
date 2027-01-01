@@ -26,6 +26,7 @@ type Props = {
 };
 
 let { children, options, fields, busy, onsave }: Props = $props();
+
 let drafts = $state<Record<string, string>>({});
 let saved = $state(false);
 let saving = $state(false);
@@ -61,7 +62,7 @@ async function save(event: SubmitEvent) {
     drafts = {};
     saved = true;
   } catch (cause) {
-    error = getErrorMessage(cause, "Could not save configuration.");
+    error = getErrorMessage(cause, "Couldn't save configuration.");
   } finally {
     saving = false;
   }

@@ -123,8 +123,8 @@ async function loadState(): Promise<void> {
     if (signal.aborted) return;
     mappingState = next;
     mappingSources = sources.sources;
-  } catch (error) {
-    if (!signal.aborted) errorMessage = message(error);
+  } catch (cause) {
+    if (!signal.aborted) errorMessage = message(cause);
   } finally {
     if (!signal.aborted) loading = false;
   }
@@ -144,10 +144,10 @@ async function loadPage(params: QueryMappingsParams): Promise<void> {
       pages = [page];
       selected = page.items.find(({ claimId }) => claimId === selected?.claimId);
     }
-  } catch (error) {
+  } catch (cause) {
     if (signal.aborted) return;
     if (!params.cursor) selected = undefined;
-    handleQueryError(error);
+    handleQueryError(cause);
   } finally {
     if (!signal.aborted) queryLoading = false;
   }
@@ -169,11 +169,11 @@ async function nextPage(): Promise<void> {
   await loadPage({ ...query, expectedFingerprint: page.fingerprint, cursor: page.nextCursor });
 }
 
-function handleQueryError(error: unknown): void {
-  if (error instanceof ApiRequestError && error.code === "mappings_changed") {
+function handleQueryError(cause: unknown): void {
+  if (cause instanceof ApiRequestError && cause.code === "mappings_changed") {
     void loadState();
   } else {
-    queryError = message(error);
+    queryError = message(cause);
   }
 }
 
@@ -195,8 +195,8 @@ async function closeDetails() {
   trigger?.focus();
 }
 
-function message(error: unknown): string {
-  return getErrorMessage(error, "Mappings are unavailable");
+function message(cause: unknown): string {
+  return getErrorMessage(cause, "Couldn't load mappings.");
 }
 
 function rememberFocus(): void {
@@ -220,8 +220,8 @@ async function prepareEditor(query: MappingEditorQuery, signal: AbortSignal): Pr
     editing = claim;
     editorDraft = draft;
     editorOpen = true;
-  } catch (error) {
-    if (!signal.aborted) editorUnavailable = getErrorMessage(error, "This mapping is unavailable");
+  } catch (cause) {
+    if (!signal.aborted) editorUnavailable = getErrorMessage(cause, "Couldn't load this mapping.");
   }
 }
 
@@ -252,12 +252,12 @@ async function submitEditor(record: string): Promise<void> {
       },
       { signal: lifecycle.signal },
     );
-  } catch (error) {
-    if (error instanceof ApiRequestError && error.code === "mappings_changed") {
+  } catch (cause) {
+    if (cause instanceof ApiRequestError && cause.code === "mappings_changed") {
       await loadState();
       editorFingerprint = mappingState?.fingerprint ?? editorFingerprint;
     }
-    throw error;
+    throw cause;
   } finally {
     busy = false;
   }
@@ -273,8 +273,8 @@ async function changeDecision(claim: MappingResult): Promise<void> {
       { expectedFingerprint: mappingState.fingerprint, rejected: !claim.rejected },
       { signal: lifecycle.signal },
     );
-  } catch (error) {
-    handleQueryError(error);
+  } catch (cause) {
+    handleQueryError(cause);
   } finally {
     busy = false;
   }
@@ -301,9 +301,9 @@ async function removeMapping(): Promise<void> {
       { signal: lifecycle.signal },
     );
     removeOpen = false;
-  } catch (error) {
-    removeError = message(error);
-    if (error instanceof ApiRequestError && error.code === "mappings_changed") void loadState();
+  } catch (cause) {
+    removeError = message(cause);
+    if (cause instanceof ApiRequestError && cause.code === "mappings_changed") void loadState();
   } finally {
     busy = false;
   }
@@ -312,7 +312,7 @@ async function removeMapping(): Promise<void> {
 
 <PageFrame
   title="Mappings"
-  refresh={{ label: "Refresh mappings", busy: loading, disabled: busy, onclick: loadState }}
+  refresh={{ label: "Refresh mappings", loading, disabled: busy, onclick: loadState }}
 >
   {#if $currentUser?.admin}<MappingNavigation />{/if}
   {#if errorMessage && mappingState}<Notice banner>{errorMessage}</Notice>{/if}
@@ -321,8 +321,8 @@ async function removeMapping(): Promise<void> {
   {:else if !mappingState}
     <UnavailableState
       title="Mappings unavailable"
-      message={errorMessage}
-      retry={loadState}
+      description={errorMessage}
+      onretry={loadState}
     />
   {:else}
     <MappingSearch
@@ -344,8 +344,8 @@ async function removeMapping(): Promise<void> {
     {:else if queryError && !currentPage?.items.length}
       <UnavailableState
         title="Mappings unavailable"
-        message={queryError}
-        retry={loadState}
+        description={queryError}
+        onretry={loadState}
       />
     {:else if !currentPage?.items.length && mappingState.records !== "0"}
       <NoResults
@@ -448,7 +448,7 @@ async function removeMapping(): Promise<void> {
     {busy}
     onclose={closeDetails}
     onedit={() => openMappingEditor({ edit: claim.claimId })}
-    ondecision={() => void changeDecision(claim)}
+    ondecision={() => changeDecision(claim)}
     onremove={(action) => confirmRemove(claim, action)}
   >
     {#snippet navigation()}

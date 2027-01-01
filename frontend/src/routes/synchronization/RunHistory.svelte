@@ -15,11 +15,12 @@ import { runTone, triggerLabel } from "#/lib/presentation/synchronization.ts";
 type Props = { policies: Policy[]; loading: boolean; revision: number; onopen: (id: string) => void };
 
 let { policies, loading, revision, onopen }: Props = $props();
+
 const policy = $derived(page.url.searchParams.get("policy"));
 const selectedPolicy = $derived(policies.find(({ id }) => id === policy)?.id);
 const status = $derived(Object.values(RunStatus).find((value) => value === page.url.searchParams.get("status")));
 const waiting = $derived(!!policy && !selectedPolicy && loading);
-const history = new PagedResults<Run, string>("Could not load runs.");
+const history = new PagedResults<Run, string>("Couldn't load runs.");
 const days = $derived.by(() => {
   const result = new Map<string, Run[]>();
   for (const run of history.items) {

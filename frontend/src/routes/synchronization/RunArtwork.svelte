@@ -6,6 +6,7 @@ import { artworkImages } from "#/lib/presentation/artwork.ts";
 type Props = { artwork: Artwork; title: string; nested?: boolean };
 
 let { artwork, title, nested = false }: Props = $props();
+
 const shape = $derived.by(() => {
   if (nested && artwork.landscape) return "landscape";
   if (artwork.portrait) return "portrait";

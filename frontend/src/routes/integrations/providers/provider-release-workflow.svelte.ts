@@ -70,11 +70,11 @@ export function providerReleaseWorkflow(
       const release = await inspectProviderRelease(sourceId, providerId, version, { signal });
       if (signal.aborted) return;
       if (release.providerId !== providerId || release.version !== version)
-        throw new Error("The inspected release does not match the selected provider and version.");
+        throw new Error("The inspected release doesn't match the selected provider and version.");
       inspection = release;
       if (verified) policy = "automatic";
     } catch (cause) {
-      if (!signal.aborted) error = getErrorMessage(cause, "Provider release could not be inspected");
+      if (!signal.aborted) error = getErrorMessage(cause, "Couldn't inspect the release.");
     } finally {
       if (!signal.aborted) loading = false;
     }

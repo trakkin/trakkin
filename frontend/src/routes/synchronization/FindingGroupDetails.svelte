@@ -22,7 +22,8 @@ type Props = {
 };
 
 let { id, finding, directory, policy, onedit }: Props = $props();
-const results = new PagedResults<FindingItem, number>("Could not load affected items.");
+
+const results = new PagedResults<FindingItem, number>("Couldn't load affected items.");
 let mapping = $state.raw<FindingItem>();
 const mapped = new SvelteSet<number>();
 const library = $derived(directory.sources.find(({ source }) => source.id === finding.sourceId));
@@ -57,7 +58,6 @@ $effect(() => {
       </p>
       <Button
         size="sm"
-        variant="secondary"
         href={resolve("mappings/sources")}
       >
         Mapping sources
@@ -72,7 +72,6 @@ $effect(() => {
     {/if}
     <Button
       size="sm"
-      variant="secondary"
       onclick={() => onedit(policy)}
     >
       Edit policy
@@ -80,7 +79,6 @@ $effect(() => {
   {:else if finding.kind === "destination_unavailable" || finding.kind === "lookup_failed"}
     <Button
       size="sm"
-      variant="secondary"
       href={resolve("integrations/connections")}
     >
       Manage connections
@@ -91,7 +89,6 @@ $effect(() => {
     </p>
     <Button
       size="sm"
-      variant="secondary"
       href={resolve("mappings")}
     >
       Review mappings
@@ -140,7 +137,6 @@ $effect(() => {
                   {#if $currentUser?.admin && destinations.length && mappingUrl && item.reference && isSimpleReference(item.reference)}
                     <Button
                       size="sm"
-                      variant="secondary"
                       onclick={() => (mapping = item)}
                     >
                       Map item

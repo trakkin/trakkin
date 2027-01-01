@@ -42,7 +42,7 @@ $effect(() => {
       if (!signal.aborted) fields = result;
     },
     (error) => {
-      if (!signal.aborted) loadError = getErrorMessage(error, "Could not load filter hints.");
+      if (!signal.aborted) loadError = getErrorMessage(error, "Couldn't load filter hints.");
     },
   );
 });

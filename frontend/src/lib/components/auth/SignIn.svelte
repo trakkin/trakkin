@@ -9,6 +9,7 @@ import { setSession } from "#/lib/state/session.ts";
 type Props = { methods: Pick<Session, "oidc" | "password"> };
 
 let { methods }: Props = $props();
+
 let username = $state("");
 let password = $state("");
 let pending = $state<"password" | "oidc">();
@@ -26,10 +27,10 @@ async function signIn(method: "password" | "oidc") {
     }
     await login({ username: username.trim(), password });
     const result = await getSession();
-    if (!result.user) throw new Error("Your session could not be saved. Check that cookies are allowed and use HTTPS.");
+    if (!result.user) throw new Error("Couldn't save your session. Check that cookies are allowed and use HTTPS.");
     setSession(result);
   } catch (cause) {
-    error = getErrorMessage(cause, "Could not sign in.");
+    error = getErrorMessage(cause, "Couldn't sign in.");
   } finally {
     password = "";
     pending = undefined;

@@ -47,8 +47,8 @@ export function catalogScan({
     }
     untrack(() => {
       void check(signal)
-        .catch((error: unknown) => {
-          if (!signal.aborted) report(getErrorMessage(error, "Could not read scan status"));
+        .catch((cause: unknown) => {
+          if (!signal.aborted) report(getErrorMessage(cause, "Couldn't check the scan."));
         })
         .finally(() => {
           if (!signal.aborted) refreshWhileVisible(signal, () => (activeScan(scan) ? 1_500 : 15_000), check);
@@ -69,8 +69,8 @@ export function catalogScan({
       });
       requireCompletedScan(final);
       if (!signal.aborted) await reload();
-    } catch (error) {
-      if (!signal.aborted) report(getErrorMessage(error, "Catalog scan failed"));
+    } catch (cause) {
+      if (!signal.aborted) report(getErrorMessage(cause, "The scan failed."));
     } finally {
       if (!signal.aborted) busy = false;
     }

@@ -17,8 +17,12 @@ export type MappingFilters = Pick<QueryMappingsParams, "catalogOnly" | "endpoint
 export const mappingEditorSource: MappingEditorSource = {
   search: async (search, signal, sourceId) =>
     (await request(mappingEntries({ search, sourceId }, { signal }))).map(editorEntry),
-  positions: (reference, target, cursor, signal) =>
-    request(mappingPositions({ reference, target, cursor: cursor ?? undefined }, { signal })),
+  positions: async (reference, target, cursor, signal) => {
+    const { next, ...page } = await request(
+      mappingPositions({ reference, target, cursor: cursor ?? undefined }, { signal }),
+    );
+    return { ...page, nextCursor: next };
+  },
   check: async (input, signal) => {
     const checked = await request(checkMapping(input, { signal }));
     const entries = Object.entries(checked.entries).map(([key, entry]) => [key, editorEntry(entry)]);
@@ -76,6 +80,6 @@ async function request<T>(response: Promise<T>) {
   try {
     return await response;
   } catch (cause) {
-    throw new Error(getErrorMessage(cause, "Mappings are unavailable"), { cause });
+    throw new Error(getErrorMessage(cause, "Couldn't load mappings."), { cause });
   }
 }

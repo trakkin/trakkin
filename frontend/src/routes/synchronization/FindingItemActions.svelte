@@ -7,6 +7,7 @@ import { DropdownMenu, IconButton } from "@trakkin/svelte";
 type Props = { itemUrl?: string; mappingUrl?: string; title: string };
 
 let { itemUrl, mappingUrl, title }: Props = $props();
+
 const links = $derived([
   ...(itemUrl ? [{ href: itemUrl, label: "Open item", icon: BookOpen }] : []),
   ...(mappingUrl ? [{ href: mappingUrl, label: "Find mappings", icon: GitMerge }] : []),

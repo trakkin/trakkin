@@ -50,7 +50,7 @@ async function refresh(changed = false) {
     item = current;
     if (changed) onchanged(current);
   } catch (cause) {
-    if (!signal.aborted) error = getErrorMessage(cause, "State could not be refreshed.");
+    if (!signal.aborted) error = getErrorMessage(cause, "Couldn't refresh this entry.");
   } finally {
     if (!signal.aborted) loading = false;
   }

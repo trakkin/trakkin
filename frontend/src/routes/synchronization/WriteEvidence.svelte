@@ -8,7 +8,9 @@ import { formatInstant } from "#/lib/presentation/format.ts";
 import { fieldLabel, valueLabel } from "#/lib/presentation/synchronization.ts";
 
 type Props = { write: WriteDetail; libraries: Map<string, SourceDirectoryEntry> };
+
 let { write, libraries }: Props = $props();
+
 const document = $derived(write.document);
 </script>
 

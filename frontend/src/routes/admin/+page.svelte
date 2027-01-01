@@ -26,7 +26,7 @@ async function load() {
   try {
     [overview, recent] = await Promise.all([serverOverview(), auditHistory({ limit: 5 }).catch(() => undefined)]);
   } catch (cause) {
-    error = getErrorMessage(cause, "Could not load server status.");
+    error = getErrorMessage(cause, "Couldn't load server status.");
   } finally {
     busy = false;
   }
@@ -35,11 +35,11 @@ async function load() {
 onMount(() => void load());
 </script>
 
-<AdminFrame refresh={{ label: "Refresh overview", busy, onclick: load }}>
+<AdminFrame refresh={{ label: "Refresh overview", loading: busy, onclick: load }}>
   {#if error}<UnavailableState
       title="Overview unavailable"
-      message={error}
-      retry={load}
+      description={error}
+      onretry={load}
     />
   {:else if !overview}<LoadingState label="Loading overview&hellip;" />
   {:else}

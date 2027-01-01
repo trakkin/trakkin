@@ -57,6 +57,7 @@ type Props = { view?: "providers" | "sources"; onLoadingChange?: (loading: boole
 type RemovalTarget = { kind: "provider"; provider: Provider } | { kind: "source"; source: ProviderSource };
 
 let { view = "providers", onLoadingChange }: Props = $props();
+
 let sources = $state<ProviderSource[]>([]);
 let providers = $state<Provider[]>([]);
 let pending = $state<Record<string, boolean>>({});
@@ -110,8 +111,8 @@ let availableProviders = $derived(
     .sort((left, right) => left.name.localeCompare(right.name)),
 );
 
-const needle = $derived(search.trim().toLocaleLowerCase());
-const sourceNeedle = $derived(sourceSearch.trim().toLocaleLowerCase());
+const needle = $derived(search.trim().toLowerCase());
+const sourceNeedle = $derived(sourceSearch.trim().toLowerCase());
 const visibleSources = $derived(
   sources.filter(
     (source) =>
@@ -120,7 +121,7 @@ const visibleSources = $derived(
         (sourceStatusFilter === "revoked" && Boolean(source.revokedAt)) ||
         (sourceStatusFilter === "issues" && Boolean(source.lastError))) &&
       `${source.repositoryUrl} ${source.availableProviders.map((provider) => provider.providerId).join(" ")}`
-        .toLocaleLowerCase()
+        .toLowerCase()
         .includes(sourceNeedle),
   ),
 );
@@ -134,7 +135,7 @@ const visibleProviders = $derived(
       statusFilter !== "available" &&
       (statusFilter !== "updates" || provider.availableUpdate) &&
       `${provider.name ?? ""} ${provider.providerId} ${sourceLabel(sourcesById.get(provider.sourceId))}`
-        .toLocaleLowerCase()
+        .toLowerCase()
         .includes(needle),
   ),
 );
@@ -142,7 +143,7 @@ const visibleAvailableProviders = $derived(
   availableProviders.filter(
     (entry) =>
       (statusFilter === "all" || statusFilter === "available") &&
-      `${entry.name} ${entry.providerId} ${sourceLabel(entry.source)}`.toLocaleLowerCase().includes(needle),
+      `${entry.name} ${entry.providerId} ${sourceLabel(entry.source)}`.toLowerCase().includes(needle),
   ),
 );
 
@@ -166,9 +167,9 @@ async function loadProviders() {
     providers = nextProviders;
     loaded = true;
     release.synchronize();
-  } catch (error) {
-    if (!signal.aborted && !(error instanceof Error && error.name === "AbortError"))
-      errorMessage = getErrorMessage(error, "Providers could not be loaded");
+  } catch (cause) {
+    if (!signal.aborted && !(cause instanceof Error && cause.name === "AbortError"))
+      errorMessage = getErrorMessage(cause, "Couldn't load providers.");
   } finally {
     if (!signal.aborted) loading = false;
   }
@@ -308,9 +309,9 @@ async function runMutation(
     if (signal.aborted) return false;
     await loadProviders();
     return !signal.aborted;
-  } catch (error) {
-    if (signal.aborted || (error instanceof Error && error.name === "AbortError")) return false;
-    const message = getErrorMessage(error, "Provider operation failed");
+  } catch (cause) {
+    if (signal.aborted || (cause instanceof Error && cause.name === "AbortError")) return false;
+    const message = getErrorMessage(cause, "Couldn't update the provider.");
     await loadProviders();
     if (signal.aborted) return false;
     if (onError) onError(message);
@@ -384,8 +385,8 @@ function removalDescription(): string {
       {#if !loaded && errorMessage}
         <UnavailableState
           title="Providers unavailable"
-          message={errorMessage}
-          retry={loadProviders}
+          description={errorMessage}
+          onretry={loadProviders}
         />
       {:else if errorMessage}
         <Notice
@@ -458,7 +459,6 @@ function removalDescription(): string {
                 <Button
                   onclick={toggleSourceForm}
                   size="sm"
-                  variant="secondary"
                 >
                   <Plus size={14} />Add source
                 </Button>
@@ -512,7 +512,7 @@ function removalDescription(): string {
                     />
                     <RefreshButton
                       size="sm"
-                      busy={!!pending[`source:${source.id}`]}
+                      loading={!!pending[`source:${source.id}`]}
                       disabled={!!pending[`source:${source.id}:remove`]}
                       label={`Refresh ${source.repositoryUrl}`}
                       onclick={() => refreshSource(source)}
@@ -583,7 +583,6 @@ function removalDescription(): string {
                 <Button
                   onclick={toggleSourceForm}
                   size="sm"
-                  variant="secondary"
                 >
                   <ShieldCheck
                     aria-hidden="true"

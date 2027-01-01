@@ -47,7 +47,7 @@ const statuses = [
   { value: "disabled", label: "Not in use" },
   { value: "issues", label: "Needs attention" },
 ];
-const needle = $derived(search.trim().toLocaleLowerCase());
+const needle = $derived(search.trim().toLowerCase());
 const filtered = $derived(!!needle || statusFilter !== "all");
 const visibleSources = $derived(
   filtered
@@ -57,7 +57,7 @@ const visibleSources = $derived(
             (statusFilter === "enabled" && source.enabled) ||
             (statusFilter === "disabled" && !source.enabled) ||
             (statusFilter === "issues" && source.enabled && !!source.lastError)) &&
-          [source.displayName, source.url, source.branch, source.kind].join(" ").toLocaleLowerCase().includes(needle),
+          [source.displayName, source.url, source.branch, source.kind].join(" ").toLowerCase().includes(needle),
       )
     : sources,
 );
@@ -103,8 +103,8 @@ function clearFilters() {
   statusFilter = "all";
 }
 
-function message(error: unknown): string {
-  return getErrorMessage(error, "Mapping sources are unavailable");
+function message(cause: unknown): string {
+  return getErrorMessage(cause, "Couldn't load mapping sources.");
 }
 async function load(silent = false, poll?: AbortSignal): Promise<string | undefined> {
   if (silent && loading) return;
@@ -121,8 +121,8 @@ async function load(silent = false, poll?: AbortSignal): Promise<string | undefi
     sources = snapshot.sources;
     loadError = "";
     return snapshot.fingerprint;
-  } catch (error) {
-    if (!signal.aborted) loadError = message(error);
+  } catch (cause) {
+    if (!signal.aborted) loadError = message(cause);
   } finally {
     if (!current.aborted) loading = undefined;
   }
@@ -139,10 +139,10 @@ function beginMutation(): void {
   errorMessage = "";
 }
 
-async function reportFailure(error: unknown): Promise<void> {
+async function reportFailure(cause: unknown): Promise<void> {
   if (lifecycle.signal.aborted) return;
-  if (error instanceof ApiRequestError && error.code === "mappings_changed") await load();
-  errorMessage = message(error);
+  if (cause instanceof ApiRequestError && cause.code === "mappings_changed") await load();
+  errorMessage = message(cause);
 }
 
 function rememberFocus(): void {
@@ -185,9 +185,9 @@ async function toggle(source: MappingSource, checked: boolean): Promise<void> {
       { signal: lifecycle.signal },
     );
     await load();
-  } catch (error) {
+  } catch (cause) {
     sources = sources.map((candidate) => (candidate.id === source.id ? source : candidate));
-    await reportFailure(error);
+    await reportFailure(cause);
   } finally {
     busy = false;
   }
@@ -199,8 +199,8 @@ async function refresh(source: MappingSource): Promise<void> {
   try {
     await refreshMappingSource(source.id, { expectedFingerprint: fingerprint }, { signal: lifecycle.signal });
     await load();
-  } catch (error) {
-    await reportFailure(error);
+  } catch (cause) {
+    await reportFailure(cause);
   } finally {
     busy = false;
   }
@@ -219,8 +219,8 @@ async function exportLocal(): Promise<void> {
     anchor.href = exportUrl;
     anchor.download = "local.trk";
     anchor.click();
-  } catch (error) {
-    if (!lifecycle.signal.aborted) errorMessage = getErrorMessage(error, "Local mappings could not be exported");
+  } catch (cause) {
+    if (!lifecycle.signal.aborted) errorMessage = getErrorMessage(cause, "Couldn't export local mappings.");
   } finally {
     busy = false;
   }
@@ -236,9 +236,9 @@ async function reorder(order: MappingSource[]) {
       { signal: lifecycle.signal },
     );
     await load();
-  } catch (error) {
+  } catch (cause) {
     sources = previous;
-    await reportFailure(error);
+    await reportFailure(cause);
   } finally {
     busy = false;
   }
@@ -267,9 +267,9 @@ async function remove(): Promise<void> {
     await load();
     busy = false;
     removeOpen = false;
-  } catch (error) {
-    removeError = message(error);
-    if (error instanceof ApiRequestError && error.code === "mappings_changed") {
+  } catch (cause) {
+    removeError = message(cause);
+    if (cause instanceof ApiRequestError && cause.code === "mappings_changed") {
       await load(true);
       removeFingerprint = fingerprint;
     }
@@ -284,7 +284,7 @@ async function remove(): Promise<void> {
   documentTitle="Mapping sources"
   refresh={{
     label: "Reload sources",
-    busy: loading === "manual",
+    loading: loading === "manual",
     disabled: busy || dragging,
     onclick: () => void load(),
   }}
@@ -405,8 +405,8 @@ async function remove(): Promise<void> {
   {:else}
     <UnavailableState
       title="Sources unavailable"
-      message={loadError || errorMessage}
-      retry={() => void load()}
+      description={loadError || errorMessage}
+      onretry={() => load()}
     />
   {/if}
 </PageFrame>

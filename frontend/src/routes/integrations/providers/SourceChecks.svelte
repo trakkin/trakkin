@@ -8,6 +8,7 @@ type Props = {
 };
 
 let { checks = $bindable(), disabled }: Props = $props();
+
 const id = $props.id();
 </script>
 

@@ -22,7 +22,8 @@ type Props = {
 };
 
 let { runId, revision = 0, directory, policies, onopen, onedit }: Props = $props();
-const results = new PagedResults<Finding, string>("Could not load findings.");
+
+const results = new PagedResults<Finding, string>("Couldn't load findings.");
 const names = $derived(
   new Map([...directory.sources, ...directory.unavailable].map(({ source }) => [source.id, source.displayName])),
 );

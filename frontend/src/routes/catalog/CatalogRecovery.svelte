@@ -13,8 +13,9 @@ import { fieldKey, fieldLabel, valueLabel } from "#/lib/presentation/synchroniza
 import { sessionRequest } from "#/lib/state/session.ts";
 
 let { sourceId, itemKey, available = true }: { sourceId: string; itemKey?: string; available?: boolean } = $props();
-const checkpoints = new PagedResults<Api.Checkpoint, string>("Could not load library checkpoints.");
-const versions = new PagedResults<Api.ItemVersion, string>("Could not load item history.");
+
+const checkpoints = new PagedResults<Api.Checkpoint, string>("Couldn't load library checkpoints.");
+const versions = new PagedResults<Api.ItemVersion, string>("Couldn't load item history.");
 let open = $state(false);
 let tab = $state("checkpoints");
 let search = $state("");
@@ -70,7 +71,7 @@ $effect(() => {
       if (!signal.aborted) locked = locks.some((lock) => lock.value.field.kind === "tracking");
     },
     (cause) => {
-      if (!signal.aborted) lockError = getErrorMessage(cause, "Could not check the entry lock.");
+      if (!signal.aborted) lockError = getErrorMessage(cause, "Couldn't check the entry lock.");
     },
   );
 });
@@ -84,7 +85,7 @@ async function release() {
     await Api.removeLock(sourceId, utf8Hex(removedKey), { kind: "tracking" }, { signal });
     if (!signal.aborted) locked = false;
   } catch (cause) {
-    if (!signal.aborted) lockError = getErrorMessage(cause, "Could not release the entry lock.");
+    if (!signal.aborted) lockError = getErrorMessage(cause, "Couldn't release the entry lock.");
   } finally {
     unlocking = false;
   }
@@ -106,7 +107,6 @@ function close() {
 
 <Button
   size="sm"
-  variant="secondary"
   icon={History}
   onclick={() => (open = true)}
   aria-label={itemKey ? "Version history" : "Recovery"}
@@ -150,9 +150,8 @@ function close() {
           </p>
           <Button
             size="sm"
-            variant="secondary"
             loading={unlocking}
-            onclick={() => void release()}
+            onclick={() => release()}
           >
             Unlock entry
           </Button>
@@ -281,7 +280,7 @@ function close() {
           {page.error}
           {#snippet actions()}<Button
               size="sm"
-              onclick={() => void page.load()}
+              onclick={() => page.load()}
             >
               Retry
             </Button>{/snippet}
@@ -289,8 +288,7 @@ function close() {
       {:else if !page.items.length}<p class="text-label text-text-muted">No saved history found.</p>
       {:else if page.cursor}<Button
           size="sm"
-          variant="secondary"
-          onclick={() => void page.load()}
+          onclick={() => page.load()}
         >
           Load more
         </Button>

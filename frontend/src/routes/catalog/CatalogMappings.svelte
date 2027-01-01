@@ -25,13 +25,14 @@ const batchSize = 10;
 type Props = { item: Item; sourceId: string; sourceName: string };
 
 let { item, sourceId, sourceName }: Props = $props();
+
 let identifiers = $state<ItemIdentifiers>();
 let failure = $state("");
 let ordering = $state(false);
 const endpoints = $derived([
   ...new Set([...(identifiers?.own ?? []), ...(identifiers?.alternates ?? [])].map(({ root }) => root)),
 ]);
-const results = new PagedResults<MappingResult, Cursor>("Mappings could not be loaded.");
+const results = new PagedResults<MappingResult, Cursor>("Couldn't load mappings.");
 const mappings = $derived([...new Map(results.items.map((mapping) => [mapping.claimId, mapping])).values()]);
 let revision = $state(0);
 
@@ -43,7 +44,7 @@ $effect(() => {
   getItemIdentifiers(sourceId, item.key, controller.signal).then(
     (value) => (identifiers = value),
     (cause) => {
-      if (!controller.signal.aborted) failure = getErrorMessage(cause, "Identifiers could not be loaded.");
+      if (!controller.signal.aborted) failure = getErrorMessage(cause, "Couldn't load identifiers.");
     },
   );
   return () => controller.abort();

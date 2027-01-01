@@ -67,9 +67,8 @@ function submit(event: SubmitEvent) {
         {:else if release.error}
           <UnavailableState
             title="Release unavailable"
-            message={release.error}
-            retryLabel="Retry inspection"
-            retry={() => void release.inspect()}
+            description={release.error}
+            onretry={() => release.inspect()}
           />
         {:else if release.inspection}
           <div class="space-y-3 p-4 sm:px-5">

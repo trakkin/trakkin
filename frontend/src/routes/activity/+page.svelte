@@ -29,7 +29,7 @@ let range = $state.raw<DateRange>();
 let revision = $state(0);
 let selected = $state<string>();
 let collapsed = $state<string[]>([]);
-const timeline = new PagedResults<ActivityEvent, string>("Activity could not be loaded.");
+const timeline = new PagedResults<ActivityEvent, string>("Couldn't load activity.");
 const groups = $derived(activityGroups(timeline.items));
 const visible = $derived(
   collapsed.length
@@ -57,7 +57,7 @@ $effect(() => {
 
 <PageFrame
   title="Activity"
-  refresh={{ label: "Refresh activity", busy: timeline.loading, onclick: () => revision++ }}
+  refresh={{ label: "Refresh activity", loading: timeline.loading, onclick: () => revision++ }}
 >
   <PageToolbar label="Activity filters">
     <div class="flex min-w-0 items-center justify-between gap-2">
@@ -126,8 +126,8 @@ $effect(() => {
       {#if timeline.loading}<LoadingState label="Loading activity&hellip;" />
       {:else if timeline.error}<UnavailableState
           title="Activity unavailable"
-          message={timeline.error}
-          retry={() => revision++}
+          description={timeline.error}
+          onretry={() => revision++}
         />
       {:else}
         {#snippet empty()}

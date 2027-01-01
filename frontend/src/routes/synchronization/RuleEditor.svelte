@@ -258,7 +258,7 @@ async function save() {
       },
     });
   } catch (cause) {
-    error = getErrorMessage(cause, "Could not save the policy.");
+    error = getErrorMessage(cause, "Couldn't save the policy.");
   } finally {
     busy = false;
   }
@@ -425,7 +425,6 @@ async function save() {
       {:else}Automatic writes{/if}
     </span>
     <Button
-      type="button"
       size="sm"
       variant="ghost"
       disabled={busy}

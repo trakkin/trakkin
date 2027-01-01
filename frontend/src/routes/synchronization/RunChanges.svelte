@@ -25,6 +25,7 @@ type Props = {
 };
 
 let { detail, revision, group, destination, busy, children }: Props = $props();
+
 let open = $state(false);
 let extra = $state.raw<WritesPage>();
 let loadedRevision = $state<number>();
@@ -65,7 +66,7 @@ async function load(refresh = false) {
   } catch (cause) {
     if (!signal.aborted) {
       if (refresh) extra = undefined;
-      error = getErrorMessage(cause, "Could not load changes.");
+      error = getErrorMessage(cause, "Couldn't load changes.");
     }
   } finally {
     if (!signal.aborted) paging = false;
@@ -91,7 +92,7 @@ async function load(refresh = false) {
       {error}
       {#snippet actions()}<Button
           size="sm"
-          onclick={() => void load(!extra)}
+          onclick={() => load(!extra)}
         >
           Retry
         </Button>{/snippet}
@@ -102,7 +103,7 @@ async function load(refresh = false) {
       disabled={busy}
       class="mx-(--dialog-padding) my-2"
       loading={paging}
-      onclick={() => void load()}
+      onclick={() => load()}
     >
       Load more changes
     </Button>

@@ -8,6 +8,7 @@ import { recover, type Protection, type RecoveryTarget } from "#/lib/api/generat
 import { sessionRequest } from "#/lib/state/session.ts";
 
 let { target, disabled = false }: { target: RecoveryTarget; disabled?: boolean } = $props();
+
 let protection = $state<Protection>("until_sources_change");
 let includeRemovals = $state(false);
 let busy = $state(false);
@@ -22,7 +23,7 @@ async function preview() {
     const { run } = await recover({ target, protection, includeRemovals }, { signal });
     if (!signal.aborted) await goto(resolve("synchronization") + "?run=" + run.id);
   } catch (cause) {
-    if (!signal.aborted) error = getErrorMessage(cause, "Could not start the comparison.");
+    if (!signal.aborted) error = getErrorMessage(cause, "Couldn't start the comparison.");
   } finally {
     busy = false;
   }
@@ -41,7 +42,7 @@ async function preview() {
     items={[
       { value: "until_sources_change", label: "Lock until sources change" },
       { value: "permanent", label: "Lock permanently" },
-      { value: "none", label: "Do not lock" },
+      { value: "none", label: "Don't lock" },
     ]}
     onValueChange={(value) => (protection = value as Protection)}
   />
@@ -60,7 +61,7 @@ async function preview() {
     icon={History}
     loading={busy}
     {disabled}
-    onclick={() => void preview()}
+    onclick={() => preview()}
   >
     {target.kind === "run"
       ? "Preview undo"

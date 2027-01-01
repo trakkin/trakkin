@@ -31,6 +31,7 @@ let {
   busy,
   onsave,
 }: Props = $props();
+
 let draft = $derived(value ?? "");
 let saving = $state(false);
 let saved = $state(false);
@@ -57,7 +58,7 @@ async function submit(event: SubmitEvent) {
     draft = (await onsave(draft || null)) ?? "";
     saved = true;
   } catch (cause) {
-    error = getErrorMessage(cause, "Could not save this setting.");
+    error = getErrorMessage(cause, "Couldn't save this setting.");
   } finally {
     saving = false;
   }

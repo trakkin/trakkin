@@ -23,6 +23,7 @@ type Props = {
 };
 
 let { managed, canDisableAuthentication, oncomplete }: Props = $props();
+
 let confirming = $state(false);
 let disableError = $state("");
 let step = $state<"code" | "password" | "oidc">("code");
@@ -40,7 +41,7 @@ async function verify(event: SubmitEvent) {
     await verifySetup({ code });
     step = "password";
   } catch (cause) {
-    error = getErrorMessage(cause, "Could not verify the setup code.");
+    error = getErrorMessage(cause, "Couldn't verify the setup code.");
   } finally {
     busy = false;
   }
@@ -55,7 +56,7 @@ async function disableAuthentication() {
     code = "";
     await oncomplete();
   } catch (cause) {
-    disableError = getErrorMessage(cause, "Could not finish setup.");
+    disableError = getErrorMessage(cause, "Couldn't finish setup.");
   } finally {
     busy = false;
   }
