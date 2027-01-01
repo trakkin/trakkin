@@ -28,6 +28,8 @@ pub struct Application {
     pub images: std::sync::Arc<dyn services::images::ImageInteraction>,
     pub providers: models::providers::SharedProviderRegistry,
     pub mappings: std::sync::Arc<storage::mappings::MappingStore>,
+    /// Turns true when the host stops, so that open streams can end.
+    pub shutdown: tokio::sync::watch::Receiver<bool>,
 }
 
 pub(crate) fn random_uuid() -> Result<uuid::Uuid, getrandom::Error> {

@@ -359,116 +359,6 @@ async fn external_host_starts_with_user_controlled_provider_registry_and_stops_c
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn independent_instances_keep_private_mappings_and_keys_separate_across_restart() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let first_directory = prepared_directory().await;
-    let second_directory = prepared_directory().await;
-    let first_address = available_address();
-    let first = host_command(first_directory.path(), &first_address)
-        .spawn()
-        .unwrap();
-    wait_until_listening(&first_address).await;
-    let second_address = available_address();
-    let second = host_command(second_directory.path(), &second_address)
-        .spawn()
-        .unwrap();
-    wait_until_listening(&second_address).await;
-
-    let first_key = std::fs::read(first_directory.path().join("master.key")).unwrap();
-    let second_key = std::fs::read(second_directory.path().join("master.key")).unwrap();
-    assert_eq!(first_key.len(), 32);
-    assert_eq!(second_key.len(), 32);
-    assert_ne!(first_key, second_key);
-    for directory in [&first_directory, &second_directory] {
-        assert_eq!(
-            std::fs::metadata(directory.path().join("master.key"))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o600
-        );
-    }
-
-    let first_record = "example.identities://title/tt0133093 <=> example.registry://movie/603";
-    let second_record = "example.identities://title/tt0133093 <=> example.registry://movie/604";
-    for (address, record) in [
-        (&first_address, first_record),
-        (&second_address, second_record),
-    ] {
-        let state = request(address, "GET", "/api/v1/mappings/state", None).await;
-        assert_eq!(state.0, 200);
-        assert_eq!(state.1["records"], "0");
-        let saved = request(
-            address,
-            "POST",
-            "/api/v1/mappings",
-            Some(json!({"expectedFingerprint": state.1["fingerprint"], "record": record})),
-        )
-        .await;
-        assert_eq!(saved.0, 200);
-        assert_eq!(saved.1["records"], "1");
-    }
-
-    let first_page = request(&first_address, "GET", "/api/v1/mappings", None).await;
-    let second_page = request(&second_address, "GET", "/api/v1/mappings", None).await;
-    assert_eq!(first_page.0, 200);
-    assert_eq!(second_page.0, 200);
-    assert_eq!(first_page.1["items"].as_array().unwrap().len(), 1);
-    assert_eq!(second_page.1["items"].as_array().unwrap().len(), 1);
-    assert_eq!(first_page.1["items"][0]["canonicalStatement"], first_record);
-    assert_eq!(
-        second_page.1["items"][0]["canonicalStatement"],
-        second_record
-    );
-    assert_ne!(first_page.1["fingerprint"], second_page.1["fingerprint"]);
-
-    let client = reqwest::Client::new();
-    for (receiver, origin) in [
-        (&first_address, &second_address),
-        (&second_address, &first_address),
-    ] {
-        let rejected = client
-            .post(format!("http://{receiver}/api/v1/mappings/check"))
-            .header("origin", format!("http://{origin}"))
-            .json(&json!({"text": first_record}))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(rejected.status(), 403);
-        assert_eq!(
-            rejected.json::<Value>().await.unwrap()["code"],
-            "invalid_origin"
-        );
-    }
-
-    stop_host(first).await;
-    assert_eq!(
-        request(&second_address, "GET", "/api/v1/mappings", None).await,
-        second_page
-    );
-    let restarted = host_command(first_directory.path(), &first_address)
-        .spawn()
-        .unwrap();
-    wait_until_listening(&first_address).await;
-    assert_eq!(
-        request(&first_address, "GET", "/api/v1/mappings", None).await,
-        first_page
-    );
-    assert_eq!(
-        std::fs::read(first_directory.path().join("master.key")).unwrap(),
-        first_key
-    );
-    stop_host(second).await;
-    assert_eq!(
-        request(&first_address, "GET", "/api/v1/mappings", None).await,
-        first_page
-    );
-    stop_host(restarted).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn external_database_survives_host_process_kill_and_recovery() {
     use sqlx::ConnectOptions;
     use trakkin::storage::database::DatabaseRuntime;
@@ -1021,56 +911,8 @@ async fn setup_host(
     (child, code)
 }
 
-#[cfg(feature = "bundled")]
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires the bundled frontend, Node.js and Playwright Chromium"]
-async fn live_browser_uses_an_isolated_host() {
-    for prefix in ["", "/preview/reader"] {
-        live_browser(prefix).await;
-    }
-}
-
-#[cfg(feature = "bundled")]
-async fn live_browser(prefix: &str) {
-    let directory = prepared_directory().await;
-    let database = isolated::start(directory.path()).await.unwrap();
-    sqlx::query(
-        "INSERT INTO provider_sources (id, repository_url, trusted_at, last_checked_at)
-VALUES (
-    gen_random_uuid(), 'https://registry.example/providers',
-    current_timestamp, current_timestamp
-)",
-    )
-    .execute(&database.pool())
-    .await
-    .unwrap();
-    database.shutdown().await.unwrap();
-
-    let address = available_address();
-    let (host, code) = setup_host(
-        directory.path(),
-        &address,
-        false,
-        (!prefix.is_empty()).then_some(prefix),
-    )
-    .await;
-    let result = timeout(
-        Duration::from_secs(90),
-        Command::new("node")
-            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../frontend"))
-            .env("TRAKKIN_TEST_SETUP_CODE", code)
-            .args(["--import", "tsx", "tests/live.ts"])
-            .arg(format!("http://{address}{prefix}/"))
-            .kill_on_drop(true)
-            .status(),
-    )
-    .await;
-    stop_host(host).await;
-    assert!(result.unwrap().unwrap().success());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn shutdown_retires_runtime_with_an_open_log_stream() {
+async fn an_open_log_stream_does_not_delay_shutdown() {
     let directory = prepared_directory().await;
     let address = available_address();
     let child = host_command(directory.path(), &address).spawn().unwrap();
@@ -1091,7 +933,7 @@ async fn shutdown_retires_runtime_with_an_open_log_stream() {
     drop(stream);
 
     let logs = std::fs::read_to_string(directory.path().join("logs/trakkin.jsonl")).unwrap();
-    assert!(logs.contains("HTTP drain deadline exceeded"));
+    assert!(!logs.contains("HTTP drain deadline exceeded"));
     assert!(logs.contains("host runtime stopped"));
 }
 

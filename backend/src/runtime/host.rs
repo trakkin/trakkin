@@ -211,6 +211,7 @@ impl Host {
         let sync_store = crate::storage::sync::SyncStore::new(pool.clone());
         let sync =
             crate::services::sync::SyncService::new(catalog.clone(), mappings.clone(), sync_store);
+        let (shutdown_sender, shutdown_receiver) = watch::channel(false);
         let mut application = Application {
             activity: crate::storage::activity::ActivityStore::new(pool.clone()),
             auth: Arc::new(auth),
@@ -233,8 +234,8 @@ impl Host {
             images: Arc::new(ImageService::new(images, sessions.clone())),
             providers,
             mappings: mappings.clone(),
+            shutdown: shutdown_receiver.clone(),
         };
-        let (shutdown_sender, shutdown_receiver) = watch::channel(false);
         let mut workers = RuntimeWorkers::default();
         for _ in 0..DISCOVERY_WORKERS {
             let discovery = DiscoveryWorker::new(

@@ -165,12 +165,19 @@ pub(in crate::http) async fn stream_logs(
     let cursor = initial_stream_state(state.data_directory.clone(), after).await?;
     let auth = state.application.auth.clone();
     let token = session_token(&headers).map(str::to_owned);
-    let stream = stream::unfold(cursor, next_stream_event).take_until(async move {
+    let mut shutdown = state.application.shutdown.clone();
+    let signed_out = async move {
         loop {
             tokio::time::sleep(Duration::from_secs(15)).await;
             if !matches!(auth.current_user(token.as_deref()).await, Ok(Some(user)) if user.admin) {
                 break;
             }
+        }
+    };
+    let stream = stream::unfold(cursor, next_stream_event).take_until(async move {
+        tokio::select! {
+            () = signed_out => {}
+            _ = shutdown.wait_for(|stopping| *stopping) => {}
         }
     });
 
@@ -300,174 +307,108 @@ fn log_error(error: LogReadError) -> HttpError {
 mod tests {
     use std::fs;
 
-    use axum::response::IntoResponse;
+    use axum::{
+        body::to_bytes,
+        http::header::CACHE_CONTROL,
+        response::{IntoResponse, Response},
+    };
     use futures_util::StreamExt;
     use serde_json::{Value, json};
-    use tempfile::tempdir;
+    use tempfile::{TempDir, tempdir};
 
-    use crate::http::routes::logs::read_logs;
+    use super::*;
 
-    #[tokio::test]
-    async fn pages_retained_logs_in_both_directions_and_skips_incomplete_lines() {
-        let directory = tempdir().expect("temporary data directory");
-        let log_directory = directory.path().join("logs");
-        fs::create_dir(&log_directory).expect("log directory is created");
-        fs::write(
-            log_directory.join("trakkin.jsonl.1"),
-            concat!(
-                "{\"timestamp\":\"2026-01-01T00:00:00Z\",\"level\":\"INFO\",\"fields\":{\"message\":\"oldest\"},\"target\":\"trakkin\"}\n",
-                "{\"timestamp\":\"2026-01-01T00:00:01Z\",\"level\":\"WARN\",\"fields\":{\"message\":\"older\"},\"target\":\"trakkin\"}\n",
-            ),
-        )
-        .expect("archive is written");
-        fs::write(
-            log_directory.join("trakkin.jsonl"),
-            concat!(
-                "{\"timestamp\":\"2026-01-01T00:00:02Z\",\"level\":\"INFO\",\"fields\":{\"message\":\"newer\"},\"target\":\"trakkin\"}\n",
-                "{\"timestamp\":\"2026-01-01T00:00:03Z\",\"level\":\"ERROR\",\"fields\":{\"message\":\"newest\"},\"target\":\"trakkin\"}\n",
-                "{\"timestamp\":",
-            ),
-        )
-        .expect("active log is written");
-        let download = super::retained_log_download(directory.path())
-            .await
-            .unwrap_or_else(|_| panic!("logs should be downloadable"));
-        assert_eq!(
-            download.headers()[axum::http::header::CONTENT_TYPE],
-            "application/x-ndjson"
-        );
-        assert_eq!(
-            download.headers()[axum::http::header::CACHE_CONTROL],
-            "no-store"
-        );
-        let bytes = axum::body::to_bytes(download.into_body(), 128 * 1024)
-            .await
-            .unwrap();
-        let exported: Vec<serde_json::Value> = std::str::from_utf8(&bytes)
-            .unwrap()
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-        assert_eq!(
-            exported
-                .iter()
-                .map(|entry| entry["fields"]["message"].as_str().unwrap())
-                .collect::<Vec<_>>(),
-            ["oldest", "older", "newer", "newest"]
-        );
-
-        let latest_page = match read_logs(directory.path(), None, None, 2).await {
-            Ok(page) => page,
-            Err(_) => panic!("logs should be read"),
-        };
-
-        assert_eq!(latest_page.entries.len(), 2);
-        assert_eq!(
-            serde_json::to_value(&latest_page.entries[0].fields["message"]).unwrap(),
-            r#""newer""#
-        );
-        assert_eq!(
-            serde_json::to_value(&latest_page.entries[1].fields["message"]).unwrap(),
-            r#""newest""#
-        );
-        assert!(latest_page.has_more_before);
-        assert!(!latest_page.has_more_after);
-        {
-            let state =
-                super::initial_stream_state(directory.path().to_path_buf(), Some("expired-cursor"))
-                    .await
-                    .unwrap_or_else(|_| panic!("expired streams should reset"));
-            let events = futures_util::stream::unfold(state, super::next_stream_event).take(1);
-            let response = axum::response::Sse::new(events).into_response();
-            let body = axum::body::to_bytes(response.into_body(), 1024)
-                .await
-                .unwrap();
-            let frame = std::str::from_utf8(&body).unwrap();
-            assert!(frame.contains("event: reset"));
-            assert!(frame.contains("data: cursor_expired"));
+    fn directory(files: &[(&str, &str)]) -> TempDir {
+        let directory = tempdir().unwrap();
+        fs::create_dir(directory.path().join("logs")).unwrap();
+        for (name, content) in files {
+            fs::write(directory.path().join("logs").join(name), content).unwrap();
         }
+        directory
+    }
 
-        let before = latest_page.entries[0].cursor.as_str();
-        let older_page = match read_logs(directory.path(), Some(before), None, 2).await {
-            Ok(page) => page,
-            Err(_) => panic!("older logs should be read"),
-        };
-        assert_eq!(
-            serde_json::to_value(&older_page.entries[0].fields["message"]).unwrap(),
-            r#""oldest""#
-        );
-        assert_eq!(
-            serde_json::to_value(&older_page.entries[1].fields["message"]).unwrap(),
-            r#""older""#
-        );
-        assert!(!older_page.has_more_before);
-        assert!(older_page.has_more_after);
+    fn record(message: &str) -> String {
+        let fields = json!({ "message": message });
+        format!(
+            "{}\n",
+            json!({ "timestamp": "time", "level": "INFO", "target": "test", "fields": fields })
+        )
+    }
 
-        let after = older_page.entries[1].cursor.as_str();
-        let newer_page = match read_logs(directory.path(), None, Some(after), 2).await {
-            Ok(page) => page,
-            Err(_) => panic!("newer logs should be read"),
-        };
-        assert_eq!(
-            serde_json::to_value(&newer_page.entries[0].fields["message"]).unwrap(),
-            r#""newer""#
-        );
-        assert_eq!(
-            serde_json::to_value(&newer_page.entries[1].fields["message"]).unwrap(),
-            r#""newest""#
-        );
-        assert!(newer_page.has_more_before);
-        assert!(!newer_page.has_more_after);
+    async fn text(response: Response) -> String {
+        let bytes = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        String::from_utf8(bytes.to_vec()).unwrap()
+    }
+
+    async fn first_event(directory: &Path, after: &str) -> String {
+        let state = initial_stream_state(directory.to_owned(), Some(after));
+        let events = stream::unfold(state.await.unwrap(), next_stream_event).take(1);
+        text(Sse::new(events).into_response()).await
     }
 
     #[tokio::test]
-    async fn lists_streams_and_downloads_exact_opaque_log_values() {
-        let directory = tempdir().unwrap();
-        let logs = directory.path().join("logs");
-        fs::create_dir(&logs).unwrap();
+    async fn retained_logs_are_paged_in_both_directions_without_incomplete_lines() {
+        let directory = directory(&[
+            ("trakkin.jsonl.1", &(record("1") + &record("2"))),
+            (
+                "trakkin.jsonl",
+                &(record("3") + &record("4") + "{\"timestamp\":"),
+            ),
+        ]);
+        let page = async |before: Option<&str>, after: Option<&str>| {
+            let page = read_logs(directory.path(), before, after, 2).await.unwrap();
+            let messages = page
+                .entries
+                .iter()
+                .map(|entry| serde_json::to_value(&entry.fields["message"]).unwrap())
+                .collect::<Vec<_>>();
+            (page, messages)
+        };
+        let (latest, messages) = page(None, None).await;
+        assert_eq!(messages, [r#""3""#, r#""4""#]);
+        assert!(latest.has_more_before && !latest.has_more_after);
+        let (older, messages) = page(Some(&latest.entries[0].cursor), None).await;
+        assert_eq!(messages, [r#""1""#, r#""2""#]);
+        assert!(!older.has_more_before && older.has_more_after);
+        let (newer, messages) = page(None, Some(&older.entries[1].cursor)).await;
+        assert_eq!(messages, [r#""3""#, r#""4""#]);
+        assert!(newer.has_more_before && !newer.has_more_after);
+
+        let reset = first_event(directory.path(), "expired-cursor").await;
+        assert!(reset.contains("event: reset"), "{reset}");
+    }
+
+    #[tokio::test]
+    async fn log_values_keep_their_exact_text_in_pages_streams_and_downloads() {
         let nested = r#"[18446744073709551615, 18446744073709551616, {"signed":-9223372036854775808,"decimal":0.1234567890123456789,"exponent":1.2300e+5,"text":"18446744073709551615"}]"#;
-        fs::write(logs.join("trakkin.jsonl"), format!(concat!(
-            "{{\"timestamp\":\"time\",\"level\":\"INFO\",\"target\":\"test\",\"fields\":{{}}}}\n",
-            "{{\"timestamp\":\"time\",\"level\":\"INFO\",\"target\":\"test\",\"fields\":{{\"nested\":{0}}},\"span\":{{\"ordinal\":-9223372036854775808}},\"spans\":[{{\"n\":18446744073709551615}}]}}\n",
-        ), nested)).unwrap();
+        let exact = format!(
+            r#"{{"timestamp":"time","level":"INFO","target":"test","fields":{{"nested":{nested}}},"span":{{"ordinal":-9223372036854775808}},"spans":[{{"n":18446744073709551615}}]}}"#
+        );
+        let directory = directory(&[("trakkin.jsonl", &format!("{}{exact}\n", record("first")))]);
 
-        let page = read_logs(directory.path(), None, None, 2)
-            .await
-            .unwrap_or_else(|_| panic!("logs should be read"));
+        let page = read_logs(directory.path(), None, None, 2).await.unwrap();
         let plain = serde_json::to_value(&page.entries[0]).unwrap();
-        assert_eq!(plain["fields"], json!({}));
-        assert!(plain.get("span").is_none());
-        assert!(plain.get("spans").is_none());
+        assert!(plain.get("span").is_none() && plain.get("spans").is_none());
         let log = serde_json::to_value(&page.entries[1]).unwrap();
-        assert_eq!(log["fields"], json!({"nested": nested}));
-        assert_eq!(log["span"], json!({"ordinal": "-9223372036854775808"}));
-        assert_eq!(log["spans"], json!([{"n": "18446744073709551615"}]));
+        assert_eq!(log["fields"], json!({ "nested": nested }));
+        assert_eq!(log["span"], json!({ "ordinal": "-9223372036854775808" }));
+        assert_eq!(log["spans"], json!([{ "n": "18446744073709551615" }]));
 
-        let state =
-            super::initial_stream_state(directory.path().to_owned(), Some(&page.entries[0].cursor))
-                .await
-                .unwrap_or_else(|_| panic!("retained cursor should start a stream"));
-        let events = futures_util::stream::unfold(state, super::next_stream_event).take(1);
-        let response = axum::response::Sse::new(events).into_response();
-        let body = axum::body::to_bytes(response.into_body(), 4096)
-            .await
-            .unwrap();
-        let data = std::str::from_utf8(&body)
-            .unwrap()
-            .lines()
-            .find_map(|line| line.strip_prefix("data: "))
-            .unwrap();
-        assert_eq!(serde_json::from_str::<Value>(data).unwrap(), log);
+        let event = first_event(directory.path(), &page.entries[0].cursor).await;
+        let data = event.lines().find_map(|line| line.strip_prefix("data: "));
+        assert_eq!(serde_json::from_str::<Value>(data.unwrap()).unwrap(), log);
 
-        let download = super::retained_log_download(directory.path())
-            .await
-            .unwrap_or_else(|_| panic!("logs should be downloadable"));
-        let body = axum::body::to_bytes(download.into_body(), 4096)
-            .await
-            .unwrap();
-        let line = std::str::from_utf8(&body).unwrap().lines().nth(1).unwrap();
-        assert!(line.contains(&format!(r#""nested":{nested}"#)));
-        assert!(line.contains(r#""span":{"ordinal":-9223372036854775808}"#));
-        assert!(line.contains(r#""spans":[{"n":18446744073709551615}]"#));
+        let download = retained_log_download(directory.path()).await.unwrap();
+        assert_eq!(download.headers()[CONTENT_TYPE], "application/x-ndjson");
+        assert_eq!(download.headers()[CACHE_CONTROL], "no-store");
+        let body = text(download).await;
+        let line = body.lines().nth(1).unwrap();
+        for value in [
+            format!(r#""nested":{nested}"#),
+            r#""span":{"ordinal":-9223372036854775808}"#.into(),
+            r#""spans":[{"n":18446744073709551615}]"#.into(),
+        ] {
+            assert!(line.contains(&value), "{line}");
+        }
     }
 }

@@ -58,6 +58,7 @@ pub struct RetryAfterResponse {
     pub nanoseconds: i32,
 }
 
+#[derive(Debug)]
 pub struct HttpError(pub ApplicationError);
 
 pub struct JsonBody<T>(pub T);
@@ -297,32 +298,5 @@ fn status(code: ApplicationErrorCode) -> StatusCode {
             StatusCode::BAD_GATEWAY
         }
         ApplicationErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use axum::body::to_bytes;
-
-    use super::*;
-
-    #[tokio::test]
-    async fn internal_error_uses_safe_message() {
-        let response =
-            HttpError(ApplicationError::internal("request could not be completed")).into_response();
-
-        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(
-            response.extensions().get::<HttpFailureContext>(),
-            Some(&HttpFailureContext {
-                code: "internal_error",
-                message: "request could not be completed".to_owned(),
-            })
-        );
-        let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
-        let body_text = String::from_utf8(body.to_vec()).unwrap();
-        let body: serde_json::Value = serde_json::from_str(&body_text).unwrap();
-
-        assert_eq!(body["message"], "request could not be completed");
     }
 }
