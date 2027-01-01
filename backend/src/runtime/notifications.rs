@@ -1,104 +1,62 @@
-use sqlx::{PgPool, Row, types::Json};
+use std::collections::BTreeSet;
+
+use sqlx::PgPool;
 
 use crate::{
-    models::notifications::NewNotification, models::providers::ProviderDisplay,
+    error::ApplicationError, models::notifications::NewNotification,
     storage::notifications::NotificationStore,
 };
 
-pub(super) async fn refresh(pool: &PgPool) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let notifier = NotificationStore::new(pool.clone());
-    let mut active = std::collections::BTreeSet::new();
+pub(super) async fn refresh(pool: &PgPool) -> Result<(), ApplicationError> {
+    let notifications = NotificationStore::new(pool.clone());
+    let health = notifications.health().await?;
+    let mut unresolved: BTreeSet<_> = health.unresolved.into_iter().collect();
     let mut publish = Vec::new();
-    for row in sqlx::query(
-        "SELECT id, display_name, last_error
-FROM mapping_sources
-WHERE enabled AND last_error IS NOT NULL
-",
-    )
-    .fetch_all(pool)
-    .await?
-    {
+    for source in health.mapping_sources {
         publish.push(NewNotification {
-            id: format!("mapping-source:{}", row.get::<String, _>("id")),
+            id: format!("mapping-source:{}", source.id),
             user_id: None,
             kind: "health".into(),
             severity: "warning".into(),
-            title: format!("Could not refresh {}", row.get::<String, _>("display_name")),
-            message: row.get("last_error"),
+            title: format!("Could not refresh {}", source.display_name),
+            message: source.last_error,
             href: Some("/mappings/sources".into()),
         });
     }
-    for row in sqlx::query(
-        "SELECT id, repository_url, last_error
-FROM provider_sources
-WHERE revoked_at IS NULL AND last_error IS NOT NULL
-",
-    )
-    .fetch_all(pool)
-    .await?
-    {
+    for source in health.provider_sources {
         publish.push(NewNotification {
-            id: format!("provider-source:{}", row.get::<uuid::Uuid, _>("id")),
+            id: format!("provider-source:{}", source.id),
             user_id: None,
             kind: "health".into(),
             severity: "warning".into(),
             title: "Provider source check failed".into(),
-            message: format!(
-                "{}: {}",
-                row.get::<String, _>("repository_url"),
-                row.get::<String, _>("last_error")
-            ),
+            message: format!("{}: {}", source.repository_url, source.last_error),
             href: Some("/integrations/sources".into()),
         });
     }
-    for row in sqlx::query(
-        "SELECT c.id, c.user_id, c.display_name
-FROM connections c
-LEFT JOIN connection_discoveries d ON d.connection_id = c.id
-WHERE
-    c.status = 'unavailable' AND d.retry_at IS NULL
-    AND coalesce(d.status, 'failed') NOT IN ('queued', 'running')
-",
-    )
-    .fetch_all(pool)
-    .await?
-    {
+    for connection in health.connections {
         publish.push(NewNotification {
-            id: format!("connection:{}", row.get::<uuid::Uuid, _>("id")),
-            user_id: Some(row.get("user_id")),
+            id: format!("connection:{}", connection.id),
+            user_id: Some(connection.user_id),
             kind: "health".into(),
             severity: "warning".into(),
-            title: format!("{} is unavailable", row.get::<String, _>("display_name")),
+            title: format!("{} is unavailable", connection.display_name),
             message: "Check this account in Connections. Trakkin has kept your pending changes."
                 .into(),
             href: Some("/integrations/connections".into()),
         });
     }
-    for row in sqlx::query(
-        "SELECT
-    p.provider_id,
-    i.metadata,
-    p.available_version,
-    p.last_update_error
-FROM providers p
-JOIN provider_installations i ON i.artifact_id = p.artifact_id
-WHERE p.available_version IS NOT NULL OR p.last_update_error IS NOT NULL
-",
-    )
-    .fetch_all(pool)
-    .await?
-    {
-        let Json(metadata): Json<ProviderDisplay> = row.try_get("metadata")?;
-        let error: Option<String> = row.get("last_update_error");
-        let version: Option<String> = row.get("available_version");
+    for provider in health.providers {
+        let error = provider.last_update_error;
+        let version = provider.available_version;
         publish.push(NewNotification {
-            id: format!("provider-available:{}", row.get::<String, _>("provider_id")),
+            id: format!("provider-available:{}", provider.provider_id),
             user_id: None,
             kind: "health".into(),
             severity: if error.is_some() { "warning" } else { "info" }.into(),
             title: format!(
                 "{} {}",
-                metadata.name.unwrap_or_else(|| row.get("provider_id")),
+                provider.metadata.name.unwrap_or(provider.provider_id),
                 if error.is_some() {
                     "needs attention"
                 } else {
@@ -114,55 +72,25 @@ WHERE p.available_version IS NOT NULL OR p.last_update_error IS NOT NULL
             href: Some("/integrations/providers".into()),
         });
     }
-    for row in sqlx::query(
-        "SELECT policy.id, policy.user_id, policy.name
-         FROM sync_policies policy
-         JOIN LATERAL (
-             SELECT status
-             FROM sync_runs
-             WHERE policy_id = policy.id
-             ORDER BY created_at DESC, id DESC
-             LIMIT 1
-         ) latest ON TRUE
-         WHERE latest.status = 'failed'",
-    )
-    .fetch_all(pool)
-    .await?
-    {
+    for policy in health.policies {
         publish.push(NewNotification {
-            id: format!("synchronization:{}", row.get::<uuid::Uuid, _>("id")),
-            user_id: Some(row.get("user_id")),
+            id: format!("synchronization:{}", policy.id),
+            user_id: Some(policy.user_id),
             kind: "health".into(),
             severity: "warning".into(),
-            title: format!("Sync failed: {}", row.get::<String, _>("name")),
+            title: format!("Sync failed: {}", policy.name),
             message: "Open Activity to see which changes went through before you try again.".into(),
             href: Some("/activity".into()),
         });
     }
-    for row in sqlx::query(
-        "SELECT
-    run.id,
-    policy.id AS policy_id,
-    policy.user_id,
-    policy.name,
-    count(*) AS changes
-FROM sync_runs run
-JOIN sync_policies policy ON policy.id = run.policy_id
-JOIN sync_writes w ON w.run_id = run.id AND w.status = 'review'
-WHERE run.status = 'awaiting_review'
-GROUP BY run.id, policy.id
-",
-    )
-    .fetch_all(pool)
-    .await?
-    {
-        let changes: i64 = row.get("changes");
+    for review in health.reviews {
+        let changes = review.changes;
         publish.push(NewNotification {
-            id: format!("review:{}", row.get::<uuid::Uuid, _>("policy_id")),
-            user_id: Some(row.get("user_id")),
+            id: format!("review:{}", review.policy_id),
+            user_id: Some(review.user_id),
             kind: "health".into(),
             severity: "info".into(),
-            title: format!("Review waiting: {}", row.get::<String, _>("name")),
+            title: format!("Review waiting: {}", review.name),
             message: format!(
                 "{changes} {} for your approval. This policy won't sync until you decide.",
                 if changes == 1 {
@@ -171,69 +99,42 @@ GROUP BY run.id, policy.id
                     "changes are waiting"
                 }
             ),
-            href: Some(format!(
-                "/synchronization?run={}",
-                row.get::<uuid::Uuid, _>("id")
-            )),
+            href: Some(format!("/synchronization?run={}", review.id)),
         });
     }
-    for notice in publish {
-        active.insert(notice.id.clone());
-        notifier
-            .publish(notice)
-            .await
-            .map_err(|error| error.message)?;
+    for notification in publish {
+        unresolved.remove(&notification.id);
+        notifications.publish(notification).await?;
     }
-    for row in sqlx::query(
-        "SELECT id FROM notifications WHERE kind = 'health' AND resolved_at IS NULL
-",
-    )
-    .fetch_all(pool)
-    .await?
-    {
-        let id: String = row.get("id");
-        if !active.contains(&id) {
-            notifier.resolve(&id).await.map_err(|error| error.message)?;
-        }
+    for id in unresolved {
+        notifications.resolve(&id).await?;
     }
-    for row in sqlx::query(
-        "SELECT
-    i.provider_id,
-    i.artifact_id,
-    i.version,
-    i.metadata
-FROM providers p
-JOIN provider_installations i ON i.artifact_id = p.artifact_id
-WHERE i.automatic
-",
-    )
-    .fetch_all(pool)
-    .await?
-    {
-        let Json(metadata): Json<ProviderDisplay> = row.try_get("metadata")?;
-        notifier
+    for installation in health.installations {
+        notifications
             .publish(NewNotification {
                 id: format!(
                     "provider-updated:{}:{}",
-                    row.get::<String, _>("provider_id"),
-                    row.get::<uuid::Uuid, _>("artifact_id")
+                    installation.provider_id, installation.artifact_id
                 ),
                 user_id: None,
                 kind: "provider_update".into(),
                 severity: "info".into(),
                 title: format!(
                     "{} updated",
-                    metadata.name.unwrap_or_else(|| row.get("provider_id"))
+                    installation
+                        .metadata
+                        .name
+                        .unwrap_or(installation.provider_id)
                 ),
-                message: format!("Version {} is installed.", row.get::<String, _>("version")),
+                message: format!("Version {} is installed.", installation.version),
                 href: Some(
-                    metadata
+                    installation
+                        .metadata
                         .release_notes
                         .unwrap_or_else(|| "/integrations/providers".into()),
                 ),
             })
-            .await
-            .map_err(|error| error.message)?;
+            .await?;
     }
     Ok(())
 }

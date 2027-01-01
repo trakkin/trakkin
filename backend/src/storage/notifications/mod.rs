@@ -1,3 +1,5 @@
+mod health;
+
 use sqlx::PgPool;
 
 use crate::{
@@ -22,7 +24,10 @@ impl NotificationStore {
     pub async fn notifications(&self, user: &User) -> Result<Vec<Notification>, ApplicationError> {
         Ok(sqlx::query_as(
             r#"
-SELECT * FROM notifications
+SELECT
+    id, kind, severity, title, message, href, created_at, updated_at,
+    read_at, dismissed_at, resolved_at
+FROM notifications
 WHERE
     (user_id = $1 OR (user_id IS NULL AND $2))
     AND dismissed_at IS NULL
