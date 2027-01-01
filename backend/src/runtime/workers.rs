@@ -4,7 +4,7 @@ use thiserror::Error;
 use tokio::{
     sync::watch,
     task::{AbortHandle, Id, JoinError, JoinSet},
-    time::timeout,
+    time::{MissedTickBehavior, interval, timeout},
 };
 
 #[derive(Default)]
@@ -28,6 +28,53 @@ struct IdleWait {
 }
 
 impl RuntimeWorkers {
+    pub(super) fn run<S, Work, Error>(
+        &mut self,
+        name: &'static str,
+        shutdown: &watch::Receiver<bool>,
+        service: &S,
+        cycle: impl Fn(S) -> Work + Send + 'static,
+    ) where
+        S: Clone + Send + 'static,
+        Work: Future<Output = Result<bool, Error>> + Send + 'static,
+        Error: Display + Send + 'static,
+    {
+        let service = service.clone();
+        self.spawn(
+            name,
+            run_worker(name, shutdown.clone(), move || cycle(service.clone())),
+        );
+    }
+
+    pub(super) fn run_every<Work, Error>(
+        &mut self,
+        name: &'static str,
+        period: Duration,
+        shutdown: &watch::Receiver<bool>,
+        cycle: impl FnOnce() -> Work + Clone + Send + 'static,
+    ) where
+        Work: Future<Output = Result<(), Error>> + Send + 'static,
+        Error: Display + Send + 'static,
+    {
+        let mut shutdown = shutdown.clone();
+        self.spawn(name, async move {
+            let mut schedule = interval(period);
+            schedule.set_missed_tick_behavior(MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = shutdown.wait_for(|stopped| *stopped) => return,
+                    _ = schedule.tick() => {}
+                }
+                // A scheduled check may need to release a database claim on shutdown.
+                let check = cycle.clone();
+                if let Err(error) = check().await {
+                    tracing::warn!(worker = name, %error, "worker cycle failed");
+                }
+            }
+        });
+    }
+
     pub(super) fn spawn(
         &mut self,
         name: &'static str,
@@ -69,7 +116,7 @@ impl RuntimeWorkers {
         if graceful.is_err() {
             tracing::warn!(
                 workers = self.tasks.len(),
-                "workers exceeded the shutdown deadline; aborting"
+                "aborting workers after the shutdown deadline"
             );
             self.tasks.abort_all();
             while let Some(exit) = self.tasks.join_next_with_id().await {
@@ -135,7 +182,7 @@ impl IdleWait {
     }
 }
 
-pub(super) async fn run_worker<Cycle, Work, Error>(
+async fn run_worker<Cycle, Work, Error>(
     worker: &'static str,
     mut shutdown: watch::Receiver<bool>,
     mut cycle: Cycle,
@@ -150,14 +197,11 @@ pub(super) async fn run_worker<Cycle, Work, Error>(
             return;
         }
         let worked = tokio::select! {
-            changed = shutdown.changed() => {
-                if changed.is_err() || *shutdown.borrow() { return; }
-                continue;
-            }
+            _ = shutdown.wait_for(|stopped| *stopped) => return,
             result = cycle() => match result {
                 Ok(worked) => worked,
                 Err(error) => {
-                    tracing::error!(worker, error = %error, "worker cycle failed");
+                    tracing::error!(worker, %error, "worker cycle failed");
                     false
                 }
             },
@@ -247,6 +291,27 @@ mod tests {
         sender.send(true).unwrap();
         running.await.unwrap();
         assert!(dropped.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn scheduled_work_gets_to_finish_when_shutdown_starts_mid_cycle() {
+        let (stop, shutdown) = watch::channel(false);
+        let finished = Arc::new(AtomicBool::new(false));
+        let completed = finished.clone();
+        let mut workers = RuntimeWorkers::default();
+        workers.run_every(
+            "test",
+            Duration::from_secs(60),
+            &shutdown,
+            move || async move {
+                stop.send(true).unwrap();
+                tokio::task::yield_now().await;
+                completed.store(true, Ordering::SeqCst);
+                Ok::<_, &str>(())
+            },
+        );
+        assert!(workers.finish(Duration::from_secs(1)).await.is_none());
+        assert!(finished.load(Ordering::SeqCst));
     }
 
     #[tokio::test]

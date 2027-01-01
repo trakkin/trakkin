@@ -1,26 +1,11 @@
 use sqlx::{PgPool, Row, types::Json};
-use tokio::sync::watch;
 
 use crate::{
     models::notifications::NewNotification, models::providers::ProviderDisplay,
     storage::notifications::NotificationStore,
 };
 
-pub(super) async fn run(pool: PgPool, mut shutdown: watch::Receiver<bool>) {
-    while !*shutdown.borrow() {
-        if let Err(error) = refresh(&pool).await {
-            tracing::warn!(%error, "health notices could not be refreshed");
-        }
-        tokio::select! {
-            result = shutdown.changed() => {
-                if result.is_err() { return; }
-            }
-            _ = tokio::time::sleep(std::time::Duration::from_secs(15)) => {}
-        }
-    }
-}
-
-async fn refresh(pool: &PgPool) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+pub(super) async fn refresh(pool: &PgPool) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let notifier = NotificationStore::new(pool.clone());
     let mut active = std::collections::BTreeSet::new();
     let mut publish = Vec::new();

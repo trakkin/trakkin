@@ -20,6 +20,7 @@ struct DueSource {
     consecutive_failures: i32,
 }
 
+#[derive(Clone)]
 pub struct MappingUpdates {
     store: Arc<MappingStore>,
 }
@@ -29,11 +30,7 @@ impl MappingUpdates {
         Self { store }
     }
 
-    pub async fn poll_due(&self, now: OffsetDateTime) -> Result<(), ApplicationError> {
-        self.poll(now, None).await
-    }
-
-    async fn poll(
+    pub async fn poll_due(
         &self,
         now: OffsetDateTime,
         shutdown: Option<&watch::Receiver<bool>>,
@@ -111,24 +108,27 @@ RETURNING
         if let Some(mut shutdown) = shutdown {
             tokio::select! {
                 biased;
-                _ = async { let _ = shutdown.wait_for(|stopped| *stopped).await; } => {
-                    sqlx::query(
-                        "UPDATE mapping_sources SET check_started_at = NULL
-WHERE id = $1 AND generation = $2
-",
-                    )
-                    .bind(&source.id)
-                    .bind(source.generation)
-                    .execute(&self.store.pool)
-                    .await
-                    .map_err(database_error)?;
-                    Ok(())
-                }
-                result = self.check(&source, now) => result,
+                _ = shutdown.wait_for(|stopped| *stopped) => {}
+                result = self.check(&source, now) => return result,
             }
+            self.release_claim(&source).await
         } else {
             self.check(&source, now).await
         }
+    }
+
+    async fn release_claim(&self, source: &DueSource) -> Result<(), ApplicationError> {
+        sqlx::query(
+            "UPDATE mapping_sources SET check_started_at = NULL
+WHERE id = $1 AND generation = $2
+",
+        )
+        .bind(&source.id)
+        .bind(source.generation)
+        .execute(&self.store.pool)
+        .await
+        .map_err(database_error)?;
+        Ok(())
     }
 
     async fn check(&self, source: &DueSource, now: OffsetDateTime) -> Result<(), ApplicationError> {
@@ -151,21 +151,6 @@ WHERE id = $1 AND generation = $2
             Err(error) => Some(error),
         };
         self.store.finish_check(source, now, failure).await
-    }
-
-    pub async fn run(self, mut shutdown: watch::Receiver<bool>) {
-        let mut interval = tokio::time::interval(Duration::from_secs(1));
-        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        while !*shutdown.borrow() {
-            tokio::select! {
-                result = shutdown.changed() => { if result.is_err() || *shutdown.borrow() { return; } }
-                _ = interval.tick() => {
-                    if let Err(error) = self.poll(OffsetDateTime::now_utc(), Some(&shutdown)).await {
-                        tracing::warn!(error = %error, "mapping update scheduling failed");
-                    }
-                }
-            }
-        }
     }
 }
 

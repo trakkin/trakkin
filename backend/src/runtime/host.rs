@@ -7,23 +7,26 @@ use time::OffsetDateTime;
 use tokio::sync::watch;
 use trakkin_web::PublicUrl;
 
-use super::workers::{RuntimeWorkers, run_worker};
+use super::{notifications, workers::RuntimeWorkers};
 use crate::{
     Application,
     adapters::{
-        provider::{ProviderLauncher, ProviderProcess},
+        provider::{ProviderLauncher, ProviderProcess, library::ProcessGateway},
         sessions::{ProcessSessionRegistry, RetirementError},
     },
     error::ApplicationError,
     models::connections::ConnectionStatus,
     services::{
         auth::{AuthConfig, AuthService},
+        catalog::CatalogService,
         connections::{ConnectionCoordinator, ConnectionService, DiscoveryWorker},
         images::ImageService,
         instance::InstanceService,
-        providers::{ProviderService, ProviderStore},
+        providers::ProviderService,
+        sync::SyncService,
     },
     storage::{
+        activity::ActivityStore,
         auth::AuthStore,
         catalog::CatalogStore,
         connections::{ConnectionError, ConnectionMasterKey, ConnectionStore},
@@ -31,6 +34,10 @@ use crate::{
         discovery::DiscoveryStore,
         images::ImageStore,
         mappings::{MappingStore, MappingUpdates},
+        notifications::NotificationStore,
+        operations::OperationsStore,
+        providers::ProviderStore,
+        sync::SyncStore,
     },
 };
 
@@ -145,7 +152,7 @@ impl Host {
             }),
             Err(error) => {
                 let _ = self.shutdown().await.inspect_err(|error| {
-                    tracing::error!(%error, "database cleanup after startup failure failed");
+                    tracing::error!(%error, "database cleanup failed during startup");
                 });
                 Err(error)
             }
@@ -177,7 +184,6 @@ impl Host {
                 .await
                 .map_err(HostError::Mappings)?,
         );
-        let mapping_updates = MappingUpdates::new(mappings.clone());
         let provider_registry = ProviderStore::new(
             pool.clone(),
             data_directory.join("providers"),
@@ -187,163 +193,48 @@ impl Host {
             .reconcile()
             .await
             .map_err(HostError::ProviderRegistry)?;
-        let connection_repository = ConnectionStore::new(pool.clone(), connection_master_key);
-        let sessions = ProcessSessionRegistry::<ProviderProcess>::new(pool.clone());
+        let connections = ConnectionStore::new(pool.clone(), connection_master_key);
+        self.queue_connection_recovery(&connections).await?;
+        let sessions = ProcessSessionRegistry::new(pool.clone());
         let launcher = ProviderLauncher::new(provider_registry.clone());
-        self.queue_connection_recovery(&connection_repository)
-            .await?;
-        let provider_management =
-            ProviderService::new(provider_registry).with_connections(connection_repository.clone());
-        let images = ImageStore::new(pool.clone());
-        let providers = Arc::new(provider_management.clone());
+        let providers =
+            Arc::new(ProviderService::new(provider_registry).with_connections(connections.clone()));
         let catalog_store = CatalogStore::new(pool.clone());
-        catalog_store.recover().await?;
-        let catalog = crate::services::catalog::CatalogService {
-            store: catalog_store.clone(),
-            gateway: Arc::new(crate::adapters::provider::library::ProcessGateway::new(
-                sessions.clone(),
-            )),
+        catalog_store.requeue_interrupted().await?;
+        let catalog = CatalogService {
+            store: catalog_store,
+            gateway: Arc::new(ProcessGateway::new(sessions.clone())),
         };
-        let sync_store = crate::storage::sync::SyncStore::new(pool.clone());
-        let sync =
-            crate::services::sync::SyncService::new(catalog.clone(), mappings.clone(), sync_store);
-        let (shutdown_sender, shutdown_receiver) = watch::channel(false);
+        let (shutdown_sender, shutdown) = watch::channel(false);
         let mut application = Application {
-            activity: crate::storage::activity::ActivityStore::new(pool.clone()),
+            activity: ActivityStore::new(pool.clone()),
             auth: Arc::new(auth),
             instance,
-            notifications: crate::storage::notifications::NotificationStore::new(pool.clone()),
-            operations: crate::storage::operations::OperationsStore::new(pool.clone()),
-            sync: sync.clone(),
-            catalog: catalog.clone(),
+            notifications: NotificationStore::new(pool.clone()),
+            operations: OperationsStore::new(pool.clone()),
+            sync: SyncService::new(
+                catalog.clone(),
+                mappings.clone(),
+                SyncStore::new(pool.clone()),
+            ),
+            catalog,
             discovery: Arc::new(self.discovery.clone()),
             connections: Arc::new(ConnectionService::new(
-                connection_repository.clone(),
+                connections.clone(),
                 sessions.clone(),
-                provider_management.clone(),
+                (*providers).clone(),
             )),
             connection_interaction: Arc::new(ConnectionCoordinator::new(
-                connection_repository.clone(),
-                launcher.clone(),
+                connections,
+                launcher,
                 sessions.clone(),
             )),
-            images: Arc::new(ImageService::new(images, sessions.clone())),
-            providers,
-            mappings: mappings.clone(),
-            shutdown: shutdown_receiver.clone(),
+            images: Arc::new(ImageService::new(ImageStore::new(pool), sessions.clone())),
+            providers: providers.clone(),
+            mappings,
+            shutdown,
         };
-        let mut workers = RuntimeWorkers::default();
-        for _ in 0..DISCOVERY_WORKERS {
-            let discovery = DiscoveryWorker::new(
-                self.discovery.clone(),
-                ConnectionCoordinator::new(
-                    connection_repository.clone(),
-                    launcher.clone(),
-                    sessions.clone(),
-                ),
-            );
-            let shutdown = shutdown_receiver.clone();
-            workers.spawn("discovery", async move {
-                run_worker("discovery", shutdown, || discovery.discover_next()).await;
-            });
-        }
-        workers.spawn("provider sessions", {
-            let sessions = sessions.clone();
-            let discovery = self.discovery.clone();
-            let shutdown = shutdown_receiver.clone();
-            async move {
-                run_worker("provider sessions", shutdown, || async {
-                    sessions
-                        .retire_expired_authentications(OffsetDateTime::now_utc())
-                        .await;
-                    for (connection, retired) in sessions.matching_sessions(ProviderProcess::exited) {
-                        let Ok(transition) = sessions.transition(connection).await else { break };
-                        if !retired.is_cancelled() && transition.authentication().is_none()
-                            && discovery.queue_reconnect(connection).await? {
-                            drop(transition.take_ready());
-                            tracing::warn!(%connection, "Provider stopped unexpectedly; reconnect scheduled");
-                        }
-                    }
-                    Ok::<_, crate::storage::connections::ConnectionError>(false)
-                })
-                .await;
-            }
-        });
-        workers.spawn("provider updates", {
-            let shutdown = shutdown_receiver.clone();
-            async move {
-                run_worker("provider updates", shutdown, || {
-                    provider_management.refresh_due_source(OffsetDateTime::now_utc())
-                })
-                .await;
-            }
-        });
-        workers.spawn("application updates", {
-            let instance = application.instance.clone();
-            let shutdown = shutdown_receiver.clone();
-            async move { instance.check_releases(shutdown).await }
-        });
-        workers.spawn(
-            "mapping updates",
-            mapping_updates.run(shutdown_receiver.clone()),
-        );
-        workers.spawn(
-            "notices",
-            super::notifications::run(pool.clone(), shutdown_receiver.clone()),
-        );
-        workers.spawn("sync schedule", {
-            let sync = sync.clone();
-            let shutdown = shutdown_receiver.clone();
-            async move {
-                run_worker("sync schedule", shutdown, || sync.schedule_next()).await;
-            }
-        });
-        workers.spawn("sync planning", {
-            let sync = sync.clone();
-            let shutdown = shutdown_receiver.clone();
-            async move {
-                run_worker("sync planning", shutdown, || sync.plan_next()).await;
-            }
-        });
-        workers.spawn("sync delivery", {
-            let shutdown = shutdown_receiver.clone();
-            async move {
-                run_worker("sync delivery", shutdown, || sync.execute_next()).await;
-            }
-        });
-        workers.spawn(
-            "catalog following",
-            catalog.clone().run_following(shutdown_receiver.clone()),
-        );
-        let history = catalog.store.clone();
-        let preferences = application.instance.preferences.subscribe();
-        let mut shutdown = shutdown_receiver.clone();
-        workers.spawn("catalog retention", async move {
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(3600));
-            loop {
-                tokio::select! {
-                    _ = shutdown.changed() => break,
-                    _ = interval.tick() => {
-                        let days = preferences.borrow().recovery_days;
-                        if let Err(error) = history.prune_history(days).await {
-                            tracing::error!(%error, "catalog history cleanup failed");
-                        }
-                    }
-                }
-            }
-        });
-        let scans = catalog.store.clone();
-        let shutdown = shutdown_receiver.clone();
-        workers.spawn("catalog schedule", async move {
-            run_worker("catalog schedule", shutdown, || scans.schedule_scans()).await;
-        });
-        for _ in 0..SCAN_WORKERS {
-            let catalog = catalog.clone();
-            let shutdown = shutdown_receiver.clone();
-            workers.spawn("catalog scans", async move {
-                run_worker("catalog scans", shutdown, || catalog.scan_next()).await;
-            });
-        }
+        let mut workers = self.start_workers(&application, &sessions, providers);
         application.instance.workers = std::mem::take(&mut workers.handles);
         Ok(HostRuntime {
             application: Arc::new(application),
@@ -353,11 +244,109 @@ impl Host {
         })
     }
 
-    async fn queue_connection_recovery(
+    fn start_workers(
         &self,
-        repository: &ConnectionStore,
-    ) -> Result<(), HostError> {
-        let connections = repository
+        application: &Application,
+        sessions: &ProcessSessionRegistry,
+        providers: Arc<ProviderService>,
+    ) -> RuntimeWorkers {
+        let shutdown = &application.shutdown;
+        let mut workers = RuntimeWorkers::default();
+        let discovery = Arc::new(DiscoveryWorker::new(
+            self.discovery.clone(),
+            (*application.connection_interaction).clone(),
+        ));
+        for _ in 0..DISCOVERY_WORKERS {
+            workers.run("discovery", shutdown, &discovery, async |worker| {
+                worker.discover_next().await
+            });
+        }
+        let registry = (sessions.clone(), self.discovery.clone());
+        workers.run(
+            "provider sessions",
+            shutdown,
+            &registry,
+            async |(sessions, discovery)| check_sessions(&sessions, &discovery).await,
+        );
+        workers.run(
+            "provider updates",
+            shutdown,
+            &providers,
+            async |providers| {
+                providers
+                    .refresh_due_source(OffsetDateTime::now_utc())
+                    .await
+            },
+        );
+        let instance = application.instance.clone();
+        let stopping = shutdown.clone();
+        workers.spawn("application updates", async move {
+            instance.check_releases(stopping).await
+        });
+
+        let updates = MappingUpdates::new(application.mappings.clone());
+        let stopping = shutdown.clone();
+        workers.run_every(
+            "mapping updates",
+            Duration::from_secs(1),
+            shutdown,
+            move || async move {
+                updates
+                    .poll_due(OffsetDateTime::now_utc(), Some(&stopping))
+                    .await
+            },
+        );
+        let pool = self.database.pool();
+        workers.run_every(
+            "notifications",
+            Duration::from_secs(15),
+            shutdown,
+            move || async move { notifications::refresh(&pool).await },
+        );
+
+        let sync = &application.sync;
+        workers.run("sync schedule", shutdown, sync, async |sync| {
+            sync.schedule_next().await
+        });
+        workers.run("sync planning", shutdown, sync, async |sync| {
+            sync.plan_next().await
+        });
+        workers.run("sync delivery", shutdown, sync, async |sync| {
+            sync.execute_next().await
+        });
+
+        let catalog = &application.catalog;
+        workers.spawn(
+            "catalog following",
+            catalog.clone().run_following(shutdown.clone()),
+        );
+        let history = catalog.store.clone();
+        let preferences = application.instance.preferences.subscribe();
+        workers.run_every(
+            "catalog retention",
+            Duration::from_secs(3600),
+            shutdown,
+            move || async move {
+                let days = preferences.borrow().recovery_days;
+                history.prune_history(days).await
+            },
+        );
+        workers.run(
+            "catalog schedule",
+            shutdown,
+            &catalog.store,
+            async |store| store.schedule_scans().await,
+        );
+        for _ in 0..SCAN_WORKERS {
+            workers.run("catalog scans", shutdown, catalog, async |catalog| {
+                catalog.scan_next().await
+            });
+        }
+        workers
+    }
+
+    async fn queue_connection_recovery(&self, store: &ConnectionStore) -> Result<(), HostError> {
+        let connections = store
             .connections()
             .await
             .map_err(HostError::ConnectionRecovery)?;
@@ -371,7 +360,11 @@ impl Host {
                 .queue(connection.user_id, connection_id, None)
                 .await
             {
-                tracing::warn!(%connection_id, %error, "could not queue connection recovery");
+                tracing::warn!(
+                    connection.id = %connection_id,
+                    %error,
+                    "queueing connection recovery failed"
+                );
             }
         }
         Ok(())
@@ -389,7 +382,7 @@ impl Host {
         let discovery = DiscoveryStore::new(database.pool());
         if let Err(error) = discovery.requeue_interrupted().await {
             let _ = database.shutdown().await.inspect_err(|error| {
-                tracing::error!(%error, "database cleanup after startup failure failed");
+                tracing::error!(%error, "database cleanup failed during startup");
             });
             return Err(error.into());
         }
@@ -431,7 +424,7 @@ impl RunningHost {
             .requeue_interrupted()
             .await
             .inspect_err(|error| {
-                tracing::error!(%error, "interrupted discoveries could not be requeued");
+                tracing::error!(%error, "requeueing interrupted discoveries failed");
             });
         let retirement = self
             .runtime
@@ -439,7 +432,7 @@ impl RunningHost {
             .retire_all()
             .await
             .inspect_err(|error| {
-                tracing::error!(%error, "provider sessions could not be retired");
+                tracing::error!(%error, "provider session retirement failed");
             });
         let database = self.host.shutdown().await.inspect_err(|error| {
             tracing::error!(%error, "database shutdown failed");
@@ -453,6 +446,31 @@ impl RunningHost {
         tracing::info!(worker_count, session_count, "host runtime stopped");
         Ok(())
     }
+}
+
+async fn check_sessions(
+    sessions: &ProcessSessionRegistry,
+    discovery: &DiscoveryStore,
+) -> Result<bool, ConnectionError> {
+    sessions
+        .retire_expired_authentications(OffsetDateTime::now_utc())
+        .await;
+    for (connection_id, retired) in sessions.matching_sessions(ProviderProcess::exited) {
+        let Ok(transition) = sessions.transition(connection_id).await else {
+            break;
+        };
+        if !retired.is_cancelled()
+            && transition.authentication().is_none()
+            && discovery.queue_reconnect(connection_id).await?
+        {
+            drop(transition.take_ready());
+            tracing::warn!(
+                connection.id = %connection_id,
+                "provider stopped unexpectedly, reconnect scheduled"
+            );
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(all(test, unix, feature = "embedded-database"))]
