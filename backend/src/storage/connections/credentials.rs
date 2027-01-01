@@ -1,6 +1,6 @@
 use time::OffsetDateTime;
 use tokio::sync::broadcast;
-use trakkin_provider_sdk::control::{CredentialsUpdate, Session, model::Secrets};
+use trakkin_provider_sdk::control::{CredentialsUpdate, Secrets, Session};
 use uuid::Uuid;
 
 use super::{

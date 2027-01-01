@@ -9,7 +9,7 @@ mod transport;
 pub use error::AdapterProcessError;
 pub use session::{AdapterImageReader, AdapterProcess, ProviderLibraryClient};
 
-use trakkin_provider_sdk::control::model::Health;
+use trakkin_provider_sdk::control::Health;
 
 use crate::{
     adapters::contract::{
@@ -126,7 +126,7 @@ where
             let discovered = process.discover_sources().await?.map_err(|_| {
                 AdapterProcessError::InvalidResponse("candidate cannot discover existing sources")
             })?;
-            for source in &discovered.sources {
+            for source in &discovered.libraries {
                 process
                     .library_client()
                     .describe(source.key.clone(), crate::random_uuid()?.to_string())

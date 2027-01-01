@@ -3,7 +3,7 @@ use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc};
 use serde::{Deserialize, Serialize, de::IgnoredAny};
 use thiserror::Error;
 use time::OffsetDateTime;
-use trakkin_provider_release::valid_provider_key;
+use trakkin_provider_release::valid_provider_id;
 use uuid::Uuid;
 
 #[derive(Deserialize)]
@@ -340,9 +340,7 @@ impl ProviderIdentity {
     pub fn parse(value: &str) -> Result<Self, ProviderIdentityError> {
         let (source, published_id) = value.split_once('/').ok_or(ProviderIdentityError)?;
         let source_id = Uuid::parse_str(source).map_err(|_| ProviderIdentityError)?;
-        if source_id.is_nil()
-            || source_id.to_string() != source
-            || !valid_provider_key(published_id)
+        if source_id.is_nil() || source_id.to_string() != source || !valid_provider_id(published_id)
         {
             return Err(ProviderIdentityError);
         }

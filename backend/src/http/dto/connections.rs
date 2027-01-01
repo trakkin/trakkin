@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use trakkin_provider_sdk::control::model::{
+use trakkin_provider_sdk::control::{
     AuthenticationMethod, AuthenticationPrompt, AuthenticationState, ConfigurationField,
     ConfigurationOption, ConfigurationValueKind, FieldProblem,
 };

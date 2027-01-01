@@ -2,7 +2,7 @@ pub use crate::models::catalog::SourceTarget;
 
 use std::collections::BTreeMap;
 
-use trakkin_provider_sdk::library as wire;
+use trakkin_provider_sdk::{ClientError, library as wire};
 
 use super::AdapterProcess;
 use crate::{
@@ -83,7 +83,7 @@ pub enum Error {
     #[error(transparent)]
     Random(#[from] getrandom::Error),
     #[error("provider call failed: {0}")]
-    Call(#[from] wire::ClientError),
+    Call(#[from] ClientError),
     #[error("provider session unavailable: {0}")]
     Admission(String),
     #[error("invalid library response: {0}")]
@@ -123,15 +123,15 @@ pub trait Gateway: Send + Sync {
         _: Option<i64>,
         _: Option<String>,
     ) -> Result<Events, Error> {
-        Err(wire::ClientError::Provider(wire::Failure::unsupported()).into())
+        Err(ClientError::Provider(wire::Failure::unsupported()).into())
     }
 
     async fn get_event(&self, _: &SourceTarget, _: &str, _: &str) -> Result<Event, Error> {
-        Err(wire::ClientError::Provider(wire::Failure::unsupported()).into())
+        Err(ClientError::Provider(wire::Failure::unsupported()).into())
     }
 
     async fn follow(&self, _: &SourceTarget) -> Result<Signals, Error> {
-        Err(wire::ClientError::Provider(wire::Failure::unsupported()).into())
+        Err(ClientError::Provider(wire::Failure::unsupported()).into())
     }
 
     async fn callback(
@@ -139,7 +139,7 @@ pub trait Gateway: Send + Sync {
         _: &SourceTarget,
         _: Callback,
     ) -> Result<(u16, Vec<ChangeSignal>), Error> {
-        Err(wire::ClientError::Provider(wire::Failure::unsupported()).into())
+        Err(ClientError::Provider(wire::Failure::unsupported()).into())
     }
 }
 
@@ -154,7 +154,7 @@ impl From<SessionAdmissionError> for Error {
 impl Error {
     pub fn retry_after(&self) -> Option<std::time::Duration> {
         match self {
-            Self::Call(wire::ClientError::Provider(failure)) => failure.retry.delay(),
+            Self::Call(ClientError::Provider(failure)) => failure.retry.delay(),
             _ => None,
         }
     }
@@ -406,10 +406,10 @@ impl Gateway for ProcessGateway {
         let (mut client, retired) = access
             .ready_library(target, AdapterProcess::library_client)
             .await?;
-        let stream = client.follow(key(target), None).await?;
+        let stream = client.follow(key(target), request_id()?, None).await?;
         Ok(stream
             .map(|response| {
-                let response = response.map_err(wire::ClientError::Transport)?;
+                let response = response.map_err(ClientError::Transport)?;
                 signal(
                     response
                         .signal
@@ -427,16 +427,19 @@ impl Gateway for ProcessGateway {
     ) -> Result<(u16, Vec<ChangeSignal>), Error> {
         let (_access, mut client) = self.admit(target).await?;
         let response = client
-            .callback(wire::CallbackRequest {
-                method: "POST".into(),
-                path: "/callback".into(),
-                headers: vec![wire::CallbackHeader {
-                    name: "content-type".into(),
-                    value: callback.media_type,
-                }],
-                body: callback.body,
-                ..Default::default()
-            })
+            .callback(
+                request_id()?,
+                wire::CallbackRequest {
+                    method: "POST".into(),
+                    path: "/callback".into(),
+                    headers: vec![wire::CallbackHeader {
+                        name: "content-type".into(),
+                        value: callback.media_type,
+                    }],
+                    body: callback.body,
+                    ..Default::default()
+                },
+            )
             .await?;
         let status = u16::try_from(response.status)
             .ok()
@@ -795,7 +798,7 @@ fn event(event: wire::Event) -> Result<Event, Error> {
         Ok(wire::EventKind::Started) => EventKind::Started,
         Ok(wire::EventKind::Progressed) => EventKind::Progressed,
         Ok(wire::EventKind::Completed) => EventKind::Completed,
-        _ => return Err(wire::ClientError::Provider(wire::Failure::unsupported()).into()),
+        _ => return Err(ClientError::Provider(wire::Failure::unsupported()).into()),
     };
     let time = match event.time.and_then(|moment| moment.kind) {
         Some(wire::moment::Kind::Instant(time)) => Moment::Instant(milliseconds(time)?),
@@ -822,12 +825,12 @@ fn signal(signal: wire::Signal) -> Result<ChangeSignal, Error> {
     signal
         .validate()
         .map_err(|_| Error::Invalid("invalid catalog signal"))?;
-    let source = signal
-        .source
-        .ok_or(Error::Invalid("missing signal source"))?;
+    let library = signal
+        .library
+        .ok_or(Error::Invalid("missing signal library"))?;
     Ok(ChangeSignal {
-        namespace: source.namespace,
-        key: source.value,
+        namespace: library.namespace,
+        key: library.value,
         items: signal.items,
         events: signal
             .events

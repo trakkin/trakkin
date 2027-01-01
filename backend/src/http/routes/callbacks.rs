@@ -6,6 +6,7 @@ use axum::{
     routing::{get, post},
 };
 use serde::Serialize;
+use trakkin_provider_sdk::library::MAX_CALLBACK_BODY_BYTES;
 use uuid::Uuid;
 
 use crate::{
@@ -85,7 +86,7 @@ async fn callback(
     else {
         return Ok(StatusCode::BAD_REQUEST);
     };
-    let Ok(body) = to_bytes(request.into_body(), 3 * 1024 * 1024).await else {
+    let Ok(body) = to_bytes(request.into_body(), MAX_CALLBACK_BODY_BYTES).await else {
         return Ok(StatusCode::PAYLOAD_TOO_LARGE);
     };
     let status = state

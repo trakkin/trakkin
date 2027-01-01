@@ -7,7 +7,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use trakkin_provider_sdk::control::model::{ConfigurationValue, ScalarValue};
+use trakkin_provider_sdk::control::{ConfigurationValue, ScalarValue};
 use url::form_urlencoded;
 use wiremock::{
     Mock, MockServer, Request, Respond, ResponseTemplate,

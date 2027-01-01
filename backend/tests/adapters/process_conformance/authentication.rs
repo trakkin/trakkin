@@ -39,7 +39,7 @@ use trakkin::{
         discovery::ConnectionDiscoveryStore,
     },
 };
-use trakkin_provider_sdk::control::model::{ConfigurationValue, ScalarValue};
+use trakkin_provider_sdk::control::{ConfigurationValue, ScalarValue};
 use uuid::Uuid;
 
 use super::PROVIDER;

@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use trakkin_provider_sdk::control::ClientError;
+use trakkin_provider_sdk::ClientError;
 
 use crate::{
     adapters::contract::AdapterCallError,

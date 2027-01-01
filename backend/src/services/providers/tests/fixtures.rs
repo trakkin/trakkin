@@ -11,7 +11,7 @@ use std::{
 use sigstore_verify::crypto::KeyPair;
 use sqlx::types::Json;
 use trakkin_provider_sdk::{
-    control::{self, ControlResult, ProviderControl, model},
+    control::{self, ControlProvider},
     library::LibraryProvider,
     read_launch_request, serve_provider,
 };
@@ -61,26 +61,26 @@ pub(crate) fn registry(database: &TestDatabase) -> PostgresProviderRegistry {
     )
 }
 
-#[control::async_trait]
-impl<const INDEX: usize> ProviderControl for Fixture<INDEX> {
+#[trakkin_provider_sdk::async_trait]
+impl<const INDEX: usize> ControlProvider for Fixture<INDEX> {
     const PROVIDER_ID: &'static str = KEY;
     const PROVIDER_VERSION: &'static str = VERSIONS[INDEX];
 
     async fn validate_connection(
         &self,
-        _: model::ConnectionConfiguration,
-    ) -> ControlResult<Vec<model::FieldProblem>> {
+        _: control::ConnectionConfiguration,
+    ) -> control::Result<Vec<control::FieldProblem>> {
         Ok(Vec::new())
     }
 
     async fn open_connection(
         &self,
-        _: model::ConnectionConfiguration,
-    ) -> ControlResult<model::OpenConnectionResult> {
+        _: control::ConnectionConfiguration,
+    ) -> control::Result<control::OpenConnectionResult> {
         Err(trakkin_provider_sdk::library::Failure::unsupported())
     }
 
-    async fn discover_sources(&self) -> ControlResult<model::DiscoverSourcesResult> {
+    async fn discover_libraries(&self) -> control::Result<control::DiscoverLibrariesResult> {
         Err(trakkin_provider_sdk::library::Failure::unsupported())
     }
 }

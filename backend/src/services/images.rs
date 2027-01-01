@@ -1,6 +1,6 @@
 use std::{future::Future, pin::Pin};
 
-use trakkin_provider_sdk::control::MAXIMUM_IMAGE_BYTES;
+use trakkin_provider_sdk::control::MAX_IMAGE_BYTES;
 use uuid::Uuid;
 
 use crate::{
@@ -134,7 +134,7 @@ impl ImageService {
             .map_err(ImageServiceError::Admission)?;
         let command = ReadAdapterImage {
             image: target.image.clone(),
-            maximum_bytes: MAXIMUM_IMAGE_BYTES,
+            maximum_bytes: MAX_IMAGE_BYTES,
         };
         let image = tokio::select! {
             biased;

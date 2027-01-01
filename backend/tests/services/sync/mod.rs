@@ -44,7 +44,10 @@ use trakkin::{
         sync::{Error as StoreError, LockMode, RunDetail, RunStatus, RunTrigger, WriteStatus},
     },
 };
-use trakkin_provider_sdk::library::{ClientError, Failure, FailureKind};
+use trakkin_provider_sdk::{
+    ClientError,
+    library::{Failure, FailureKind},
+};
 use uuid::Uuid;
 
 use crate::support::{

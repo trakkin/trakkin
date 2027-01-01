@@ -7,10 +7,10 @@ use tokio::{
     time::timeout,
 };
 use trakkin_provider_sdk::{
-    BOOTSTRAP_VERSION, LaunchRequest, LaunchToken, MAXIMUM_BOOTSTRAP_MESSAGE_BYTES,
+    BOOTSTRAP_VERSION, ClientError, LaunchRequest, LaunchToken, MAX_BOOTSTRAP_MESSAGE_BYTES,
     control::{
-        Client as ControlClient, ClientError, MAXIMUM_CONCURRENT_IMAGE_READS, Session,
-        model::{Handshake, Image, ReadImageRequest},
+        Client as ControlClient, Handshake, Image, MAX_CONCURRENT_IMAGE_READS, ReadImageRequest,
+        Session,
     },
     library::Client as LibraryClient,
     parse_ready_message,
@@ -162,7 +162,7 @@ impl ProviderProcess {
             identity,
             stderr_task: Some(stderr_task),
             image_permits: std::sync::Arc::new(tokio::sync::Semaphore::new(
-                MAXIMUM_CONCURRENT_IMAGE_READS,
+                MAX_CONCURRENT_IMAGE_READS,
             )),
         })
     }
@@ -321,7 +321,7 @@ async fn initialize_child(
         .stdout
         .take()
         .ok_or(AdapterProcessError::MissingChildPipe("stdout"))?;
-    let mut reader = BufReader::new(stdout).take(MAXIMUM_BOOTSTRAP_MESSAGE_BYTES + 1);
+    let mut reader = BufReader::new(stdout).take(MAX_BOOTSTRAP_MESSAGE_BYTES + 1);
     let mut line = String::new();
     let bytes = timeout(READY_TIMEOUT, reader.read_line(&mut line))
         .await
@@ -329,7 +329,7 @@ async fn initialize_child(
     if bytes == 0 {
         return Err(AdapterProcessError::MissingReadyMessage);
     }
-    if bytes as u64 > MAXIMUM_BOOTSTRAP_MESSAGE_BYTES || !line.ends_with('\n') {
+    if bytes as u64 > MAX_BOOTSTRAP_MESSAGE_BYTES || !line.ends_with('\n') {
         return Err(AdapterProcessError::ReadyMessageTooLarge);
     }
     let (_, address) = parse_ready_message(line.as_bytes(), launch)

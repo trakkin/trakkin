@@ -161,8 +161,8 @@ WHERE
         .ok_or(ImageAccessError::NotFound)?;
         Ok(ImageTarget {
             access: row.access,
-            image: AdapterImageReference::SourceIcon {
-                source: AdapterKey::new(row.provider_key_namespace, row.provider_key_value),
+            image: AdapterImageReference::LibraryIcon {
+                library: AdapterKey::new(row.provider_key_namespace, row.provider_key_value),
                 key: row.icon,
             },
         })
@@ -213,7 +213,7 @@ WHERE
         Ok(ImageTarget {
             access: row.access,
             image: AdapterImageReference::ItemArtwork {
-                source: AdapterKey::new(row.provider_key_namespace, row.provider_key_value),
+                library: AdapterKey::new(row.provider_key_namespace, row.provider_key_value),
                 item: item_key.into(),
                 key: key.ok_or(ImageAccessError::NotFound)?,
             },

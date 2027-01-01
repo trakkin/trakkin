@@ -107,15 +107,15 @@ SET metadata = '{"icon": "data:image/png;base64,iVBORw0KGgo="}'
         ),
         (
             images.source_icon(OWNER_ID, catalog::SOURCE).await,
-            AdapterImageReference::SourceIcon {
-                source: key.clone(),
+            AdapterImageReference::LibraryIcon {
+                library: key.clone(),
                 key: "composite".into(),
             },
         ),
         (
             artwork(OWNER_ID, ArtworkShape::Square).await,
             AdapterImageReference::ItemArtwork {
-                source: key,
+                library: key,
                 item: "album".into(),
                 key: "cover".into(),
             },

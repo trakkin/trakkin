@@ -195,7 +195,7 @@ WHERE provider.provider_id = $1
             .map_err(|error| error.to_string())?;
         let identity = ProviderIdentity::parse(provider_id).map_err(|error| error.to_string())?;
         metadata
-            .validate(&identity.published_id, &version, &self.platform)
+            .validate_release(&identity.published_id, &version, &self.platform)
             .and_then(|()| metadata.compatibility(true).require_compatible())
             .map_err(|error| error.message)
     }

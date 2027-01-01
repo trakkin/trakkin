@@ -1,5 +1,5 @@
 use time::OffsetDateTime;
-use trakkin_provider_sdk::control::model::{AuthenticationState, Health};
+use trakkin_provider_sdk::control::{AuthenticationState, Health};
 use uuid::Uuid;
 
 use super::{
@@ -489,7 +489,7 @@ impl<L: AdapterLauncher> ConnectionCoordinator<L> {
                 let result = OpenedConnection {
                     connection_id,
                     account_count: opened.accounts.len(),
-                    source_count: discovered.sources.len(),
+                    source_count: discovered.libraries.len(),
                     replaced_session,
                 };
                 self.require_artifact(&stored.provider_id, artifact).await?;

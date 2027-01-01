@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use sqlx::FromRow;
-use trakkin_provider_sdk::control::model::{Key, SourceAvailability};
+use trakkin_provider_sdk::control::{Key, LibraryAvailability};
 use uuid::Uuid;
 
 use super::{ConnectionPersistenceError, PostgresConnectionRepository, lock_active_connection};
@@ -156,7 +156,7 @@ WHERE connection_id = $1
                 )
             })
             .collect::<HashMap<_, _>>();
-        for source in command.discovered.sources {
+        for source in command.discovered.libraries {
             let source_key = source.key;
             let source_kind = source.kind;
             let account_id = account_ids
@@ -169,9 +169,9 @@ WHERE connection_id = $1
                 source_key.value.clone(),
             );
             let (availability, removed_at) = match source.availability {
-                SourceAvailability::Available => ("available", None),
-                SourceAvailability::Unavailable => ("unavailable", None),
-                SourceAvailability::Removed => ("removed", Some(command.published_at)),
+                LibraryAvailability::Available => ("available", None),
+                LibraryAvailability::Unavailable => ("unavailable", None),
+                LibraryAvailability::Removed => ("removed", Some(command.published_at)),
             };
             let source_id = match existing_source_ids.remove(&source_provider_key) {
                 Some((id, previous, namespace, name)) => {
@@ -273,7 +273,7 @@ fn validate_snapshot(
         }
     }
     let mut source_keys = HashSet::new();
-    for source in &command.discovered.sources {
+    for source in &command.discovered.libraries {
         if !source_keys.insert(&source.key) {
             return Err(ConnectionPersistenceError::DuplicateProviderKey("source"));
         }

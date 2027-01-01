@@ -3,7 +3,7 @@ mod following;
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use futures_util::StreamExt;
-use trakkin_provider_sdk::library::MAXIMUM_PAGE_SIZE;
+use trakkin_provider_sdk::library::MAX_PAGE_SIZE;
 use uuid::Uuid;
 
 use crate::{
@@ -68,7 +68,7 @@ impl CatalogService {
                     ));
                 }
             };
-            if page.items.len() > MAXIMUM_PAGE_SIZE as usize
+            if page.items.len() > MAX_PAGE_SIZE as usize
                 || page.items.iter().any(|item| !keys.insert(item.key.clone()))
             {
                 return Err(ApplicationError::new(
@@ -149,7 +149,7 @@ impl CatalogService {
         loop {
             let error = match self
                 .gateway
-                .list_items(target, cursor.clone(), MAXIMUM_PAGE_SIZE)
+                .list_items(target, cursor.clone(), MAX_PAGE_SIZE)
                 .await
             {
                 Ok(page) => return Ok(page),
@@ -365,7 +365,7 @@ impl CatalogService {
 }
 
 pub(crate) fn provider_error(error: crate::adapters::provider::library::Error) -> ApplicationError {
-    use trakkin_provider_sdk::library::ClientError;
+    use trakkin_provider_sdk::{ClientError, common::Failure};
 
     use crate::{
         adapters::provider::{AdapterProcessError, library::Error},
@@ -373,6 +373,10 @@ pub(crate) fn provider_error(error: crate::adapters::provider::library::Error) -
     };
     match error {
         Error::Random(error) => error.into(),
+        Error::Call(ClientError::Request(error)) => {
+            Failure::invalid(error.to_string()).into_application_error()
+        }
+        Error::Call(ClientError::Response(error)) => Failure::from(error).into_application_error(),
         Error::Call(ClientError::Provider(failure)) => failure.into_application_error(),
         Error::Call(ClientError::Transport(status)) => {
             AdapterProcessError::Rpc(status).into_application_error()

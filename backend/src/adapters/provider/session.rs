@@ -1,6 +1,6 @@
-use trakkin_provider_sdk::control::{
+use trakkin_provider_sdk::{
     ClientError,
-    model::{Health, Key},
+    control::{Health, Key},
 };
 
 use super::{
@@ -180,10 +180,10 @@ impl AdapterSession for AdapterProcess {
             return Err(AdapterProcessError::ConnectionNotOpen);
         }
         outcome(
-            "DiscoverSources",
+            "DiscoverLibraries",
             self.process
                 .client()
-                .discover_sources(&self.account_keys)
+                .discover_libraries(&self.account_keys)
                 .await,
         )
     }

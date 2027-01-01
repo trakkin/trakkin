@@ -10,7 +10,7 @@ use http_body_util::{BodyExt, Full};
 use serde_json::{Value, json};
 use tonic::{codegen::Bytes, transport::Channel};
 use tracing::instrument::WithSubscriber;
-use trakkin_provider_sdk::control::model::ImageReference;
+use trakkin_provider_sdk::control::ImageReference;
 
 use super::{super::transport::instrument_channel, *};
 use crate::testing::capture_logs;
@@ -119,14 +119,14 @@ async fn stalled_image_reads_are_bounded_without_blocking_control_requests() {
     let mut control = connect(router).await;
     let reader = ProviderImageClient {
         client: control.clone(),
-        permits: Arc::new(tokio::sync::Semaphore::new(MAXIMUM_CONCURRENT_IMAGE_READS)),
+        permits: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_IMAGE_READS)),
     };
     let mut downloads = tokio::task::JoinSet::new();
-    for _ in 0..MAXIMUM_CONCURRENT_IMAGE_READS {
+    for _ in 0..MAX_CONCURRENT_IMAGE_READS {
         let mut reader = reader.clone();
         downloads.spawn(async move { reader.read_image(message()).await });
     }
-    for _ in 0..MAXIMUM_CONCURRENT_IMAGE_READS {
+    for _ in 0..MAX_CONCURRENT_IMAGE_READS {
         let arrival = timeout(Duration::from_secs(2), arrivals.recv());
         arrival.await.unwrap().unwrap();
     }
@@ -139,14 +139,14 @@ async fn stalled_image_reads_are_bounded_without_blocking_control_requests() {
     assert!(
         matches!(health.unwrap(), Err(ClientError::Transport(status)) if status.code() == tonic::Code::Unimplemented)
     );
-    release.add_permits(MAXIMUM_CONCURRENT_IMAGE_READS + 1);
+    release.add_permits(MAX_CONCURRENT_IMAGE_READS + 1);
     while let Some(result) = downloads.join_next().await {
         assert!(result.unwrap().is_err());
     }
     assert!(queued_read.await.is_err());
     assert_eq!(
         reader.permits.available_permits(),
-        MAXIMUM_CONCURRENT_IMAGE_READS
+        MAX_CONCURRENT_IMAGE_READS
     );
 }
 

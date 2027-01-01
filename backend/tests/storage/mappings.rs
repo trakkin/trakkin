@@ -12,7 +12,7 @@ use trakkin::{
     },
     storage::{catalog::CatalogStore, mappings::MappingStore},
 };
-use trakkin_fixtures::git::claim_id;
+use trakkin_fixtures::git::assertion_id;
 use trakkin_mappings_language::{Severity, StatementForm, parse, parse_record};
 use trakkin_provider_sdk::common::ScalarValue;
 use uuid::Uuid;
@@ -82,7 +82,7 @@ async fn a_second_instance_reads_every_change_without_the_writer_lock() {
         .save(SaveMapping {
             expected_fingerprint: noted.fingerprint,
             record: "a://1 <=> b://2".into(),
-            replaces: Some(claim_id(original)),
+            replaces: Some(assertion_id(original)),
         })
         .await
         .unwrap();
@@ -90,7 +90,7 @@ async fn a_second_instance_reads_every_change_without_the_writer_lock() {
     let deleted = writer
         .delete(TargetMapping {
             expected_fingerprint: corrected.fingerprint,
-            claim_id: claim_id("a://1 <=> b://2"),
+            claim_id: assertion_id("a://1 <=> b://2"),
         })
         .await
         .unwrap();
@@ -463,7 +463,7 @@ async fn an_export_holds_local_mappings_but_not_exclusions() {
     let saved = save(store, local).await;
     let exclude = DecideMapping {
         expected_fingerprint: saved.fingerprint,
-        claim_id: claim_id("a://1 <=> b://1"),
+        claim_id: assertion_id("a://1 <=> b://1"),
         rejected: true,
     };
     store.decide(exclude).await.unwrap();
@@ -504,14 +504,14 @@ async fn merging_and_splitting_components_agrees_with_a_fresh_lookup() {
         } else {
             let command = TargetMapping {
                 expected_fingerprint: store.state().await.unwrap().fingerprint,
-                claim_id: claim_id(bridge),
+                claim_id: assertion_id(bridge),
             };
             store.delete(command).await.unwrap();
         }
         let incremental = store.resolve_units(command()).await.unwrap();
         let fresh = mappings::open(&database).await;
         assert_eq!(incremental, fresh.resolve_units(command()).await.unwrap());
-        assert_eq!(incremental.units[4].claim_ids, [claim_id(unrelated)]);
+        assert_eq!(incremental.units[4].claim_ids, [assertion_id(unrelated)]);
         let content = store.resolve_content(&["a://1".into()]).await.unwrap();
         assert_eq!(content.meanings.len(), connected);
     }
@@ -552,13 +552,16 @@ UPDATE mapping_shards SET content = convert_to('not a mapping', 'UTF8')
 WHERE source_id = 'local' AND path = $1
 "#,
     )
-    .bind(claim_id("a://1 <=> c://1"))
+    .bind(assertion_id("a://1 <=> c://1"))
     .execute(&database.pool)
     .await
     .unwrap();
     let resolved = store.resolve_units(request()).await.unwrap();
     assert!(resolved.units[0].claim_ids.is_empty());
-    assert_eq!(resolved.units[1].claim_ids, [claim_id("d://1 <=> e://1")]);
+    assert_eq!(
+        resolved.units[1].claim_ids,
+        [assertion_id("d://1 <=> e://1")]
+    );
     assert_eq!(resolved.diagnostics.len(), 1);
     assert!(resolved.diagnostics[0].contains("a://1"));
 }

@@ -8,7 +8,7 @@ use trakkin::{
     },
     storage::mappings::{MappingStore, MappingUpdates},
 };
-use trakkin_fixtures::git::{GitServer, claim_id};
+use trakkin_fixtures::git::{GitServer, assertion_id};
 
 use crate::support::{
     database::TestDatabase,
@@ -23,7 +23,7 @@ const CORRECTION: &str = "a://1 <=> b://2";
 async fn reject(store: &MappingStore, statement: &str) {
     let command = DecideMapping {
         expected_fingerprint: store.state().await.unwrap().fingerprint,
-        claim_id: claim_id(statement),
+        claim_id: assertion_id(statement),
         rejected: true,
     };
     store.decide(command).await.unwrap();
@@ -166,7 +166,7 @@ async fn a_failed_import_keeps_the_last_good_commit_and_local_exclusions() {
     );
     let revert = TargetMapping {
         expected_fingerprint: store.state().await.unwrap().fingerprint,
-        claim_id: claim_id(ORIGINAL),
+        claim_id: assertion_id(ORIGINAL),
     };
     let after = store.revert(revert).await.unwrap();
     assert_eq!((after.active, after.rejected), (2, 0));
@@ -187,7 +187,7 @@ async fn a_lost_cache_can_move_forward_but_rewritten_history_needs_a_new_source(
     followed.check_after(2).await;
     assert_eq!(followed.state().await.revision.as_ref(), Some(&forward));
     let accepted = store.query(mapping_query()).await.unwrap();
-    assert_eq!(accepted.items[0].claim_id, claim_id(CORRECTION));
+    assert_eq!(accepted.items[0].claim_id, assertion_id(CORRECTION));
 
     followed.server.rewind(&original).await;
     for (minutes, clears_cache) in [(3, false), (10, true)] {
@@ -314,7 +314,7 @@ async fn an_import_after_a_restart_equals_a_first_import_with_the_same_local_cha
         "a://1", "b://1", "a://2", "b://2", "a://3", "a://4", "b://5",
     ];
     let expected = claims(&fresh, references).await;
-    assert_eq!(expected[0], [claim_id("a://1 <=> b://5")]);
+    assert_eq!(expected[0], [assertion_id("a://1 <=> b://5")]);
     assert_eq!(claims(&restarted, references).await, expected);
 }
 
@@ -381,7 +381,7 @@ async fn a_source_that_moves_to_another_repository_replaces_its_mappings() {
 async fn a_mapping_keeps_its_meaning_between_shards_and_cannot_be_in_two() {
     let manifest = "version = 1\ninstance = \"fixture\"\nlicenses = [\"CC0-1.0\"]\n[namespaces]\na = {}\nb = {}\n";
     let record = "a://1 <=> b://1\n";
-    let radix = &claim_id(record)["v1:".len()..][..1];
+    let radix = &assertion_id(record)["v1:".len()..][..1];
     let first = "mappings/a+b/12/3.trk".to_owned();
     let split = format!("mappings/a+b/12/3{radix}.trk");
     let duplicate = "mappings/a+b/45/6.trk".to_owned();
@@ -399,7 +399,7 @@ async fn a_mapping_keeps_its_meaning_between_shards_and_cannot_be_in_two() {
     publish(&[&first]).await;
     followed.check_after(0).await;
     let before = followed.store.query(mapping_query()).await.unwrap();
-    assert_eq!(before.items[0].claim_id, claim_id(record));
+    assert_eq!(before.items[0].claim_id, assertion_id(record));
     let meaning = followed.store.state().await.unwrap().evaluation_revision;
 
     let relocated = publish(&[&split]).await;

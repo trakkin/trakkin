@@ -132,7 +132,7 @@ struct ProviderArtifactRequest<'a> {
 }
 
 pub(crate) trait ArtifactMetadata {
-    fn validate(
+    fn validate_release(
         &self,
         expected_provider_id: &str,
         expected_version: &Version,
@@ -171,13 +171,13 @@ impl ProviderReleaseCompatibility {
 }
 
 impl ArtifactMetadata for ProviderMetadata {
-    fn validate(
+    fn validate_release(
         &self,
         expected_provider_id: &str,
         expected_version: &Version,
         artifact_platform: &str,
     ) -> Result<(), ApplicationError> {
-        self.validate_document().map_err(invalid_provider)?;
+        self.validate().map_err(invalid_provider)?;
         if self.id != expected_provider_id {
             return Err(invalid_provider(
                 "provider metadata identity does not match the requested provider",
@@ -499,7 +499,7 @@ impl OciProviderSource {
             serde_json::from_slice::<Value>(&metadata_bytes).map_err(invalid_provider)?;
         let metadata = serde_json::from_value::<ProviderMetadata>(metadata_value.clone())
             .map_err(invalid_provider)?;
-        metadata.validate(request.provider_id, request.version, &artifact_platform)?;
+        metadata.validate_release(request.provider_id, request.version, &artifact_platform)?;
         let compatibility = metadata.compatibility(platform_available);
         if !allow_incompatible {
             compatibility.require_compatible()?;

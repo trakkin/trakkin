@@ -26,7 +26,7 @@ fn a_release_must_match_its_tag_platform_and_protocol() {
             false,
         ),
     ] {
-        let result = metadata.validate(id, version, platform);
+        let result = metadata.validate_release(id, version, platform);
         assert_eq!(result.is_ok(), valid, "{id} {version} {platform}");
     }
     assert_eq!(metadata.compatibility(false), UnsupportedPlatform);

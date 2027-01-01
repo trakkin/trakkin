@@ -734,7 +734,7 @@ impl SyncService {
                 ),
             )
         };
-        use trakkin_provider_sdk::library::{ClientError, FailureKind};
+        use trakkin_provider_sdk::{ClientError, common::FailureKind};
 
         use crate::adapters::provider::library::Error;
         match self

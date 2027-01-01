@@ -26,9 +26,9 @@ use trakkin::{
 };
 use trakkin_provider_sdk::{
     common::ScalarValue,
-    control::model::{
-        AccountSnapshot, AuthenticationProgress, AuthenticationPrompt, AuthenticationState,
-        DiscoverSourcesResult, Key, OpenConnectionResult, SourceAvailability, SourceSnapshot, Term,
+    control::{
+        Account, AuthenticationProgress, AuthenticationPrompt, AuthenticationState,
+        DiscoverLibrariesResult, Key, Library, LibraryAvailability, OpenConnectionResult, Term,
     },
 };
 use uuid::Uuid;
@@ -161,7 +161,7 @@ async fn a_provider_sign_in_is_tracked_without_storing_its_prompt() {
     assert!(!stored.to_string().contains("TRANSIENT-CODE"));
 
     let completed = AuthenticationState::Completed {
-        accounts: vec![AccountSnapshot {
+        accounts: vec![Account {
             key: Key::new("fixture", "account"),
             display_name: "Account".into(),
         }],
@@ -240,8 +240,8 @@ async fn a_provider_update_ends_the_sign_ins_that_the_old_release_started() {
     assert!(session.unwrap().unwrap().active);
 }
 
-fn library(key: &str, name: &str) -> SourceSnapshot {
-    SourceSnapshot {
+fn library(key: &str, name: &str) -> Library {
+    Library {
         key: Key::new("fixture", key),
         account_key: Key::new("fixture", "account"),
         display_name: name.into(),
@@ -250,24 +250,24 @@ fn library(key: &str, name: &str) -> SourceSnapshot {
             namespace: "fixture".into(),
             name: "library".into(),
         },
-        availability: SourceAvailability::Available,
+        availability: LibraryAvailability::Available,
     }
 }
 
-fn snapshot(libraries: &[SourceSnapshot]) -> PublishConnectionSnapshot {
+fn snapshot(libraries: &[Library]) -> PublishConnectionSnapshot {
     PublishConnectionSnapshot {
         connection_id: CONNECTION,
         expected_artifact: None,
         discovery_id: None,
         opened: OpenConnectionResult {
-            accounts: vec![AccountSnapshot {
+            accounts: vec![Account {
                 key: libraries[0].account_key.clone(),
                 display_name: "Alex".into(),
             }],
             icon: None,
         },
-        discovered: DiscoverSourcesResult {
-            sources: libraries.into(),
+        discovered: DiscoverLibrariesResult {
+            libraries: libraries.into(),
         },
         published_at: OffsetDateTime::now_utc(),
     }
@@ -370,7 +370,7 @@ async fn discovery_keeps_the_choice_of_libraries_and_leaves_new_ones_out() {
     assert!(included().await.contains(&movies_id));
 
     // Another account has its own libraries, even if they have the same keys.
-    let rebound = both.map(|library| SourceSnapshot {
+    let rebound = both.map(|library| Library {
         account_key: Key::new("fixture", "new-account"),
         ..library
     });

@@ -8,7 +8,7 @@ pub use service::ConnectionService;
 use std::{collections::HashSet, future::Future, pin::Pin};
 
 use time::OffsetDateTime;
-use trakkin_provider_sdk::control::model::Secrets;
+use trakkin_provider_sdk::control::Secrets;
 use uuid::Uuid;
 
 use crate::{

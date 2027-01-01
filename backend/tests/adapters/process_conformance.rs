@@ -9,7 +9,8 @@ use tokio::{
     process::Command,
 };
 use trakkin_provider_sdk::{
-    control::{self, ControlResult, ProviderControl, model},
+    ClientError, async_trait,
+    control::{self, ControlProvider},
     library, read_launch_request, serve_provider,
     testing::Provider,
 };
@@ -19,10 +20,10 @@ const PROVIDER: &str = "dev.trakkin.process-test";
 struct Fixture {
     validation_disabled: bool,
     candidate: bool,
-    credentials: std::sync::OnceLock<model::Credentials>,
+    credentials: std::sync::OnceLock<control::Credentials>,
 }
 
-async fn race_refresh(credentials: model::Credentials, observer: bool) {
+async fn race_refresh(credentials: control::Credentials, observer: bool) {
     let mut socket = tokio::net::UnixStream::connect("refresh-race")
         .await
         .unwrap();
@@ -32,7 +33,7 @@ async fn race_refresh(credentials: model::Credentials, observer: bool) {
             async {
                 socket.write_all(&[1]).await.unwrap();
                 socket.read_u8().await.unwrap();
-                Ok::<_, library::Failure>(vec![model::SecretPatch::Set {
+                Ok::<_, library::Failure>(vec![control::SecretPatch::Set {
                     key: "credential".into(),
                     value: b"refreshed".to_vec(),
                 }])
@@ -71,7 +72,7 @@ fn rate_limit() -> library::Failure {
     failure
 }
 
-#[tonic::async_trait]
+#[async_trait]
 impl library::LibraryProvider for Fixture {
     async fn describe(&self, _: library::Key) -> library::Result<library::Profile> {
         Err(rate_limit())
@@ -79,12 +80,12 @@ impl library::LibraryProvider for Fixture {
 
     async fn list_items(
         &self,
-        source: library::Key,
+        library: library::Key,
         cursor: Option<String>,
         _: u32,
     ) -> library::Result<library::ItemPage> {
-        if source != library::Key::new("fixture", "library") {
-            return Err(library::Failure::invalid("unexpected source"));
+        if library != library::Key::new("fixture", "library") {
+            return Err(library::Failure::invalid("unexpected library"));
         }
         let credentials = self.credentials.get().unwrap();
         if cursor.as_deref() == Some("race") {
@@ -92,7 +93,7 @@ impl library::LibraryProvider for Fixture {
         } else if cursor.as_deref() == Some("refresh") {
             credentials
                 .refresh_with(credentials.current().revision, |_| async {
-                    Ok::<_, library::Failure>(vec![model::SecretPatch::Set {
+                    Ok::<_, library::Failure>(vec![control::SecretPatch::Set {
                         key: "credential".into(),
                         value: b"refreshed".to_vec(),
                     }])
@@ -118,15 +119,15 @@ impl library::LibraryProvider for Fixture {
     }
 }
 
-#[control::async_trait]
-impl ProviderControl for Fixture {
+#[async_trait]
+impl ControlProvider for Fixture {
     const PROVIDER_ID: &'static str = PROVIDER;
     const PROVIDER_VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
     async fn validate_connection(
         &self,
-        configuration: model::ConnectionConfiguration,
-    ) -> ControlResult<Vec<model::FieldProblem>> {
+        configuration: control::ConnectionConfiguration,
+    ) -> control::Result<Vec<control::FieldProblem>> {
         if self.candidate {
             assert!(!configuration.credentials.current().values.is_empty());
             candidate_boundary("validated").await;
@@ -139,8 +140,8 @@ impl ProviderControl for Fixture {
 
     async fn start_authentication(
         &self,
-        request: model::StartAuthenticationRequest,
-    ) -> ControlResult<model::AuthenticationProgress> {
+        request: control::StartAuthenticationRequest,
+    ) -> control::Result<control::AuthenticationProgress> {
         if request.method == "race" {
             tokio::spawn(race_refresh(request.credentials, true));
         }
@@ -149,8 +150,8 @@ impl ProviderControl for Fixture {
 
     async fn continue_authentication(
         &self,
-        request: model::ContinueAuthenticationRequest,
-    ) -> ControlResult<model::AuthenticationProgress> {
+        request: control::ContinueAuthenticationRequest,
+    ) -> control::Result<control::AuthenticationProgress> {
         let progress = waiting_authentication();
         if request.authentication_id != progress.authentication_id {
             return Err(library::Failure::invalid("wrong authentication process"));
@@ -160,14 +161,16 @@ impl ProviderControl for Fixture {
             Some("complete") => {
                 request
                     .credentials
-                    .update(vec![model::SecretPatch::Set {
+                    .update(vec![control::SecretPatch::Set {
                         key: "credential".into(),
                         value: b"replacement".to_vec(),
                     }])
                     .await?;
-                Ok(model::AuthenticationProgress {
+                Ok(control::AuthenticationProgress {
                     authentication_id: progress.authentication_id,
-                    state: model::AuthenticationState::Completed { accounts: vec![] },
+                    state: control::AuthenticationState::Completed {
+                        accounts: Vec::new(),
+                    },
                 })
             }
             Some("interrupt") => {
@@ -182,10 +185,10 @@ impl ProviderControl for Fixture {
 
     async fn cancel_authentication(
         &self,
-        model::CancelAuthenticationRequest {
+        control::CancelAuthenticationRequest {
             authentication_id, ..
-        }: model::CancelAuthenticationRequest,
-    ) -> ControlResult<()> {
+        }: control::CancelAuthenticationRequest,
+    ) -> control::Result<()> {
         if authentication_id != waiting_authentication().authentication_id {
             return Err(library::Failure::invalid("wrong authentication process"));
         }
@@ -194,57 +197,60 @@ impl ProviderControl for Fixture {
 
     async fn open_connection(
         &self,
-        config: model::ConnectionConfiguration,
-    ) -> ControlResult<model::OpenConnectionResult> {
+        config: control::ConnectionConfiguration,
+    ) -> control::Result<control::OpenConnectionResult> {
         self.credentials.set(config.credentials).unwrap();
         if self.candidate {
             self.credentials
                 .get()
                 .unwrap()
-                .update(vec![model::SecretPatch::Set {
+                .update(vec![control::SecretPatch::Set {
                     key: "credential".into(),
                     value: b"candidate".to_vec(),
                 }])
                 .await?;
             candidate_boundary("opened").await;
         }
-        Ok(model::OpenConnectionResult {
-            accounts: vec![model::AccountSnapshot {
-                key: model::Key::new("fixture", "account"),
+        Ok(control::OpenConnectionResult {
+            accounts: vec![control::Account {
+                key: control::Key::new("fixture", "account"),
                 display_name: "Account".into(),
             }],
             icon: None,
         })
     }
 
-    async fn discover_sources(&self) -> ControlResult<model::DiscoverSourcesResult> {
-        Ok(model::DiscoverSourcesResult {
-            sources: vec![model::SourceSnapshot {
-                key: model::Key::new("fixture", "library"),
-                account_key: model::Key::new("fixture", "account"),
+    async fn discover_libraries(&self) -> control::Result<control::DiscoverLibrariesResult> {
+        Ok(control::DiscoverLibrariesResult {
+            libraries: vec![control::Library {
+                key: control::Key::new("fixture", "library"),
+                account_key: control::Key::new("fixture", "account"),
                 display_name: "Library".into(),
-                kind: model::Term {
+                kind: control::Term {
                     namespace: "fixture".into(),
                     name: "library".into(),
                 },
-                availability: model::SourceAvailability::Available,
+                availability: control::LibraryAvailability::Available,
                 icon: None,
             }],
         })
     }
 
-    async fn read_image(&self, request: model::ReadImageRequest) -> ControlResult<model::Image> {
-        Ok(model::Image {
+    async fn read_image(
+        &self,
+        request: control::ReadImageRequest,
+    ) -> control::Result<control::Image> {
+        Ok(control::Image {
             content: vec![42; request.maximum_bytes as usize],
             content_type: "image/png".into(),
         })
     }
 }
 
-fn waiting_authentication() -> model::AuthenticationProgress {
-    model::AuthenticationProgress {
+fn waiting_authentication() -> control::AuthenticationProgress {
+    control::AuthenticationProgress {
         authentication_id: format!("fixture-authentication-{}", std::process::id()),
-        state: model::AuthenticationState::Waiting {
+        state: control::AuthenticationState::Waiting {
             prompt: None,
             retry_after: None,
         },
@@ -311,35 +317,35 @@ async fn exercise_process() {
     .unwrap();
     let control = &mut provider.control;
     let opened = control
-        .open_connection(model::ConnectionConfiguration::default())
+        .open_connection(control::ConnectionConfiguration::default())
         .await
         .unwrap();
     let discovered = control
-        .discover_sources(&[opened.accounts[0].key.clone()])
+        .discover_libraries(&[opened.accounts[0].key.clone()])
         .await
         .unwrap();
     assert_eq!(
-        discovered.sources[0].key,
-        model::Key::new("fixture", "library")
+        discovered.libraries[0].key,
+        control::Key::new("fixture", "library")
     );
 
     let image = control
-        .read_image(model::ReadImageRequest {
-            image: model::ImageReference::ConnectionIcon("large".into()),
-            maximum_bytes: control::MAXIMUM_IMAGE_BYTES,
+        .read_image(control::ReadImageRequest {
+            image: control::ImageReference::ConnectionIcon("large".into()),
+            maximum_bytes: control::MAX_IMAGE_BYTES,
         })
         .await
         .unwrap();
-    assert_eq!(image.content.len() as u64, control::MAXIMUM_IMAGE_BYTES);
+    assert_eq!(image.content.len() as u64, control::MAX_IMAGE_BYTES);
 
-    let library = &mut provider.library;
-    let source = library::Key::new("fixture", "library");
+    let client = &mut provider.library;
+    let library = library::Key::new("fixture", "library");
     assert!(matches!(
-        library.describe(source.clone(), "describe").await,
-        Err(library::ClientError::Provider(failure)) if failure == rate_limit()
+        client.describe(library.clone(), "describe").await,
+        Err(ClientError::Provider(failure)) if failure == rate_limit()
     ));
     let (page, ()) = tokio::join!(
-        library.list_items(source, "list", Some("refresh".into()), 1),
+        client.list_items(library, "list", Some("refresh".into()), 1),
         async {
             let update = provider.session.next_update().await.unwrap().unwrap();
             assert_eq!(update.base_revision, 0);

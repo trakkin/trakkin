@@ -1,19 +1,19 @@
 pub use trakkin_provider_sdk::{
     common::Failure as AdapterCallError,
-    control::model::{
+    control::{
         AuthenticationMethod as AdapterAuthenticationMethod,
         AuthenticationProgress as AdapterAuthenticationStep, ConfigurationValue as AdapterSetting,
-        DiscoverSourcesResult as DiscoveredAdapterSources, FailureKind as AdapterFailureCategory,
+        DiscoverLibrariesResult as DiscoveredAdapterSources, FailureKind as AdapterFailureCategory,
         FieldProblem as AdapterFieldProblem, Image as AdapterImage,
         ImageReference as AdapterImageReference, Key as AdapterKey,
+        LibraryAvailability as AdapterSourceAvailability,
         OpenConnectionResult as OpenedAdapterConnection, ReadImageRequest as ReadAdapterImage,
-        SecretPatch as AdapterSecretPatch, SecretValue as AdapterSecret,
-        SourceAvailability as AdapterSourceAvailability, Term as AdapterTerm,
+        SecretPatch as AdapterSecretPatch, SecretValue as AdapterSecret, Term as AdapterTerm,
     },
 };
 
 use futures_util::future::BoxFuture;
-use trakkin_provider_sdk::control::model;
+use trakkin_provider_sdk::control;
 
 use crate::error::{
     ApplicationError, ApplicationErrorCode, ApplicationFieldProblem, ApplicationRetryAdvice,
@@ -22,13 +22,13 @@ use crate::error::{
 
 pub type AdapterOperationResult<T> = Result<T, AdapterCallError>;
 
-pub type AdapterConfiguration = model::ConnectionConfiguration<model::Secrets>;
-pub type AdapterConnectionDescription = Vec<model::ConfigurationField>;
+pub type AdapterConfiguration = control::ConnectionConfiguration<control::Secrets>;
+pub type AdapterConnectionDescription = Vec<control::ConfigurationField>;
 pub type AdapterConnectionValidation = Vec<AdapterFieldProblem>;
 
-pub type StartAdapterAuthentication = model::StartAuthenticationRequest<model::Secrets>;
-pub type ContinueAdapterAuthentication = model::ContinueAuthenticationRequest<model::Secrets>;
-pub type CancelAdapterAuthentication = model::CancelAuthenticationRequest<model::Secrets>;
+pub type StartAdapterAuthentication = control::StartAuthenticationRequest<control::Secrets>;
+pub type ContinueAdapterAuthentication = control::ContinueAuthenticationRequest<control::Secrets>;
+pub type CancelAdapterAuthentication = control::CancelAuthenticationRequest<control::Secrets>;
 
 pub struct AdapterConnectionSchema {
     pub description: AdapterConnectionDescription,
@@ -67,11 +67,11 @@ pub trait AdapterSession {
 
     fn identity(&self) -> &AdapterIdentity;
 
-    fn take_session(&mut self) -> trakkin_provider_sdk::control::Session;
+    fn take_session(&mut self) -> control::Session;
 
     fn artifact_id(&self) -> Option<uuid::Uuid>;
 
-    async fn health(&mut self) -> Result<model::Health, Self::Error>;
+    async fn health(&mut self) -> Result<control::Health, Self::Error>;
 
     fn connection_schema(
         &self,
