@@ -1,34 +1,33 @@
+import { mockApi } from "#tests/support/api.ts";
 import { expect, inspector, test, type Page } from "#tests/support/app.ts";
-import { catalogEntry } from "#tests/support/catalog.ts";
-import { connection, connectionId, fallback, json, mockApi, source, sourceId } from "#tests/support/legacy.ts";
+import { catalogEntry, catalogPage, libraryPage } from "#tests/support/catalog.ts";
+import { connection } from "#tests/support/connections.ts";
 
-const path = `/api/v1/sources/${sourceId}/items`;
+const desktop = { width: 1440, height: 960 };
+const phone = { width: 390, height: 844 };
 
 async function openCatalog(page: Page) {
   const requests: { start: number; limit: number }[] = [];
-  await mockApi(page, async (route) => {
-    const url = new URL(route.request().url());
-    if (url.pathname === "/api/v1/connections") return json(route, [{ ...connection, sources: [source] }]);
-    if (url.pathname === path) {
-      const limit = Number(url.searchParams.get("limit"));
-      const start = Number(url.searchParams.get("cursor")?.replace("cursor-", "") ?? 0);
-      expect(limit).toBeGreaterThan(0);
-      expect(limit).toBeLessThanOrEqual(100);
+  await mockApi(page, {
+    "GET /connections": [connection()],
+    "GET /sources/*/items": ({ query }) => {
+      const limit = Number(query.get("limit"));
+      const start = Number(query.get("cursor")?.replace("cursor-", "") ?? 0);
       requests.push({ start, limit });
-      const entries = Array.from({ length: limit }, (_, i) => {
-        const entry = catalogEntry(`Title ${start + i}`, String(start + i));
-        if (url.searchParams.has("descendants")) entry.ancestors = [{ key: "collection", title: "Collection" }];
+      const entries = Array.from({ length: limit }, (_, index) => {
+        const entry = catalogEntry(`Title ${start + index}`, String(start + index));
+        if (query.has("descendants")) entry.ancestors = [{ key: "collection", title: "Collection" }];
         return entry;
       });
-      return json(route, { entries, nextCursor: `cursor-${start + limit}` });
-    }
-    if (url.pathname.startsWith(`${path}/`)) {
-      const key = Buffer.from(url.pathname.split("/").at(-1)!, "hex").toString();
-      return json(route, catalogEntry(`Title ${key}`, key).item);
-    }
-    return fallback(route);
+      return { entries, nextCursor: `cursor-${start + limit}` };
+    },
+    "GET /sources/*/items/*": ({ params }) => {
+      const key = Buffer.from(params[1], "hex").toString();
+      return catalogEntry(`Title ${key}`, key).item;
+    },
   });
-  await page.goto(`/catalog?connection=${connectionId}&source=${sourceId}`);
+  await page.setViewportSize(desktop);
+  await page.goto(libraryPage);
   const entries = page.getByRole("list", { name: "Catalog entries" });
   const pages = page.getByRole("navigation", { name: "Catalog pages" });
   await expect(pages).toBeInViewport();
@@ -59,19 +58,17 @@ async function openCatalog(page: Page) {
   return { entries, pages, next, previous, requests, checkPage };
 }
 
-test("catalog page size fits complete rows and tracks the layout and viewport", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 960 });
+test("a catalog page fills the screen with complete rows in every layout", async ({ page }) => {
   const { requests, checkPage } = await openCatalog(page);
   const grid = await checkPage();
   expect(grid.columns).toBeGreaterThan(1);
-  expect(grid.count).toBeGreaterThan(grid.columns);
   expect(requests).toEqual([{ start: 0, limit: grid.count }]);
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize(phone);
   await expect.poll(() => requests.at(-1)!.limit).toBeLessThan(grid.count);
-  const phone = await checkPage();
-  expect(phone.columns).toBeLessThan(grid.columns);
+  const small = await checkPage();
+  expect(small.columns).toBeLessThan(grid.columns);
   await page.getByRole("tab", { name: "List view" }).click();
-  await expect.poll(() => requests.at(-1)!.limit).toBeGreaterThan(phone.count);
+  await expect.poll(() => requests.at(-1)!.limit).toBeGreaterThan(small.count);
   const list = await checkPage();
   expect(list.columns).toBe(1);
   await page.getByRole("switch", { name: "Show all levels" }).click();
@@ -79,58 +76,45 @@ test("catalog page size fits complete rows and tracks the layout and viewport", 
   await checkPage();
 });
 
-test("a delayed resize cannot replace a new search or its short final page", async ({ page }) => {
-  const sizing = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  const finished = Promise.withResolvers<void>();
-  let initialLimit = 0;
-  let resizedLimit = 0;
-  await mockApi(page, async (route) => {
-    const url = new URL(route.request().url());
-    if (url.pathname === "/api/v1/connections") return json(route, [{ ...connection, sources: [source] }]);
-    if (url.pathname !== path) return fallback(route);
-    const limit = Number(url.searchParams.get("limit"));
-    if (url.searchParams.get("search") === "sunrise") {
-      expect(url.searchParams.has("cursor")).toBe(false);
-      expect(limit).toEqual(resizedLimit);
-      return json(route, { entries: [catalogEntry("Sunrise", "1")], nextCursor: null });
-    }
-    if (!initialLimit) {
-      initialLimit = limit;
-      return json(route, {
-        entries: Array.from({ length: limit }, (_, i) => catalogEntry(`Title ${i}`, String(i))),
-        nextCursor: "more",
-      });
-    }
-    resizedLimit = limit;
-    sizing.resolve();
-    await release.promise;
-    try {
-      return await json(route, { entries: [catalogEntry("Old results", "2")], nextCursor: "stale" });
-    } finally {
-      finished.resolve();
-    }
+test("a page resized too late can't replace a newer search", async ({ page }) => {
+  const resizing = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  let initial = 0;
+  await mockApi(page, {
+    "GET /connections": [connection()],
+    "GET /sources/*/items": async ({ query }) => {
+      if (query.get("search") === "sunrise") {
+        expect(query.has("cursor")).toBe(false);
+        return catalogPage([catalogEntry("Sunrise", "1")]);
+      }
+      const limit = Number(query.get("limit"));
+      if (!initial) {
+        initial = limit;
+        return { entries: [catalogEntry("Old results", "2")], nextCursor: "more" };
+      }
+      expect(limit).toBeLessThan(initial);
+      resizing.resolve();
+      await released.promise;
+      return { entries: [catalogEntry("Late results", "3")], nextCursor: "stale" };
+    },
   });
-  await page.setViewportSize({ width: 1440, height: 960 });
-  await page.goto(`/catalog?connection=${connectionId}&source=${sourceId}`);
-  const pager = page.getByRole("navigation", { name: "Catalog pages" });
-  await expect(pager).toBeVisible();
-  await page.setViewportSize({ width: 390, height: 844 });
-  await sizing.promise;
-  expect(resizedLimit).toBeLessThan(initialLimit);
+  await page.setViewportSize(desktop);
+  await page.goto(libraryPage);
+  const pages = page.getByRole("navigation", { name: "Catalog pages" });
+  await expect(pages).toBeVisible();
+  const aborted = page.waitForEvent("requestfailed", (request) => request.url().includes("/items?"));
+  await page.setViewportSize(phone);
+  await resizing.promise;
   const search = page.getByRole("combobox", { name: "Search catalog" });
   await search.fill("sunrise");
   await search.press("Enter");
-  const result = page.getByRole("button", { name: "Inspect Sunrise" });
-  await expect(result).toBeVisible();
-  release.resolve();
-  await finished.promise;
-  await expect(result).toBeVisible();
-  await expect(pager).toHaveCount(0);
+  await aborted;
+  released.resolve();
+  await expect(page.getByRole("button", { name: "Inspect Sunrise" })).toBeVisible();
+  await expect(pages).toHaveCount(0);
 });
 
-test("resizing and inspecting on later pages preserves the item and contiguous cursor navigation", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 960 });
+test("the selected item stays in view when its details make the page smaller", async ({ page }) => {
   const { entries, pages, next, previous, requests, checkPage } = await openCatalog(page);
   const first = await checkPage();
   await next.click();

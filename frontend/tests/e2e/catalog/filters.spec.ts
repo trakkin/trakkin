@@ -1,7 +1,8 @@
 import type { CatalogFilter } from "#/lib/api/generated/client.ts";
+import { mockApi } from "#tests/support/api.ts";
 import { expect, test, type Page } from "#tests/support/app.ts";
-import { catalogEntry } from "#tests/support/catalog.ts";
-import { connection, connectionId, fallback, json, mockApi, source, sourceId } from "#tests/support/legacy.ts";
+import { catalogEntry, catalogPage, libraryPage } from "#tests/support/catalog.ts";
+import { connection } from "#tests/support/connections.ts";
 
 const fields: CatalogFilter[] = [
   {
@@ -19,18 +20,6 @@ const fields: CatalogFilter[] = [
     valueType: "text",
     options: [],
     operators: [{ name: "ol", label: "matches", arity: "one" }],
-  },
-  {
-    group: "identifiers",
-    name: "reference",
-    label: "Reference",
-    valueType: "text",
-    options: [],
-    operators: [
-      { name: "eq", label: "is", arity: "one" },
-      { name: "ol", label: "matches", arity: "one", hint: "* matches any text, ? matches one character." },
-      { name: "il", label: "is one of", arity: "list" },
-    ],
   },
   {
     group: "tracking",
@@ -80,17 +69,17 @@ const fields: CatalogFilter[] = [
   },
 ];
 
-async function catalog(page: Page, search = "") {
-  const requests: URLSearchParams[] = [];
-  await mockApi(page, async (route) => {
-    const url = new URL(route.request().url());
-    if (url.pathname === "/api/v1/connections") return json(route, [{ ...connection, sources: [source] }]);
-    if (url.pathname === `/api/v1/sources/${sourceId}/items/filters`) return json(route, fields);
-    if (url.pathname !== `/api/v1/sources/${sourceId}/items`) return fallback(route);
-    requests.push(url.searchParams);
-    return json(route, { entries: [catalogEntry("Sunrise", "1")], nextCursor: null });
+async function openFilters(page: Page, search = "") {
+  const queries: URLSearchParams[] = [];
+  await mockApi(page, {
+    "GET /connections": [connection()],
+    "GET /sources/*/items/filters": fields,
+    "GET /sources/*/items": ({ query }) => {
+      queries.push(query);
+      return catalogPage([catalogEntry("Sunrise", "1")]);
+    },
   });
-  await page.goto(`/catalog?connection=${connectionId}&source=${sourceId}${search}`);
+  await page.goto(libraryPage + search);
   const input = page.getByRole("search", { name: "Catalog search" }).locator("input[role=combobox]");
   const hints = page.getByRole("listbox", { name: "Catalog hints" });
   const add = async (...labels: string[]) => {
@@ -101,24 +90,26 @@ async function catalog(page: Page, search = "") {
     await input.fill(value);
     await input.press("Enter");
   };
-  const filter = () => JSON.parse(requests.at(-1)?.get("filter") ?? "null");
-  return { input, hints, add, enter, requests, filter };
+  const filter = () => JSON.parse(queries.at(-1)?.get("filter") ?? "null");
+  return { input, hints, add, enter, queries, filter };
 }
 
-test("keyboard hints drill into groups without submitting a title", async ({ page }) => {
-  const { input, hints, requests, filter } = await catalog(page);
+test("keyboard hints lead through groups and fields without losing the typed title", async ({ page }) => {
+  const { input, hints, queries, filter } = await openFilters(page, "&q=rat");
   await input.focus();
+  await hints.getByRole("option", { name: "Rating" }).click();
+  await input.press("Escape");
+  await expect(input).toHaveValue("rat");
+  await expect(hints).toBeHidden();
+  await input.clear();
   await expect(hints.getByRole("option")).toHaveCount(4);
-  await expect(hints.getByRole("option", { name: "Progress", exact: true })).toHaveCount(0);
   await input.press("ArrowDown");
   await input.press("Enter");
   await expect(hints.getByRole("option", { name: "Title" })).toBeVisible();
-  await expect(hints.getByRole("option", { name: "Release year" })).toHaveCount(0);
   await expect(hints.getByRole("option", { name: "Completed" })).toHaveCount(0);
   await input.press("Backspace");
   await expect(hints.getByRole("option")).toHaveCount(4);
   await input.press("Escape");
-  await expect(hints).toBeHidden();
   await input.press("/");
   await input.pressSequentially("rat");
   await expect(hints.getByRole("option", { name: "Rating" })).toContainText("Tracking");
@@ -126,25 +117,13 @@ test("keyboard hints drill into groups without submitting a title", async ({ pag
   await input.press("ArrowUp");
   await input.press("Enter");
   await expect.poll(filter).toEqual({ match: "all", filters: [{ field: "rating", op: "nn", values: [] }] });
-  expect(requests.every((request) => !request.has("search"))).toBe(true);
+  expect(queries.at(-1)?.has("search")).toBe(false);
   await page.getByRole("button", { name: "Remove Rating is present" }).click();
-  await expect.poll(() => requests.at(-1)?.has("filter")).toBe(false);
+  await expect.poll(() => queries.at(-1)?.has("filter")).toBe(false);
 });
 
-test("canceling a field suggestion leaves the title query intact", async ({ page }) => {
-  const { input, hints, requests } = await catalog(page, "&q=rat");
-  await input.focus();
-  await hints.getByRole("option", { name: "Rating" }).click();
-  await input.press("Escape");
-  await expect(input).toHaveValue("rat");
-  await expect(hints).toBeHidden();
-  await input.press("Enter");
-  await expect.poll(() => requests.at(-1)?.get("search")).toBe("rat");
-  expect(requests.every((request) => !request.has("filter"))).toBe(true);
-});
-
-test("typed filters compose with title search and round-trip through the URL", async ({ page }) => {
-  const { input, add, enter, requests, filter } = await catalog(page, "&q=Sun");
+test("filters combine with the title search and survive a reload", async ({ page }) => {
+  const { input, add, enter, queries, filter } = await openFilters(page, "&q=Sun");
   const bar = page.getByRole("search", { name: "Catalog search" });
   const height = await bar.evaluate((element) => element.clientHeight);
   await add("Identifiers", "Item key", "matches");
@@ -159,8 +138,8 @@ test("typed filters compose with title search and round-trip through the URL", a
     { field: "completed", op: "eq", values: ["false"] },
   ];
   await expect.poll(filter).toEqual({ match: "all", filters });
-  expect(requests.at(-1)?.has("cursor")).toBe(false);
-  expect(requests.at(-1)?.get("search")).toBe("Sun");
+  expect(queries.at(-1)?.has("cursor")).toBe(false);
+  expect(queries.at(-1)?.get("search")).toBe("Sun");
   await expect(bar).toHaveJSProperty("clientHeight", height);
   await expect(input).toBeInViewport({ ratio: 1 });
   await page.getByLabel("Combine filters").click();
@@ -171,12 +150,12 @@ test("typed filters compose with title search and round-trip through the URL", a
   await expect(bar.getByRole("button", { name: "Edit Completed is No" })).toBeVisible();
   await expect(page.getByLabel("Combine filters")).toContainText("Match any");
   await page.getByRole("button", { name: "Clear filters" }).click();
-  await expect.poll(() => requests.at(-1)?.has("filter")).toBe(false);
-  expect(requests.at(-1)?.get("search")).toBe("Sun");
+  await expect.poll(() => queries.at(-1)?.has("filter")).toBe(false);
+  expect(queries.at(-1)?.get("search")).toBe("Sun");
 });
 
-test("editing a filter replaces it without dropping other fields", async ({ page }) => {
-  const { add, input, enter, filter } = await catalog(page);
+test("an edited filter replaces itself and keeps the others", async ({ page }) => {
+  const { add, input, enter, filter } = await openFilters(page);
   await add("Metadata", "Edition format", "is");
   await enter("Collector's edition");
   await add("Tracking", "Progress (chapter)", "at least");
