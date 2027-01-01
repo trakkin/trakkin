@@ -54,25 +54,3 @@ impl Interceptor for LaunchTokenInterceptor {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use tonic::Code;
-
-    use super::*;
-
-    #[test]
-    fn launch_token_client_and_server_helpers_fail_closed() {
-        let token = LaunchToken::new("secret-token").unwrap();
-        let mut request = Request::new(());
-        token.apply(&mut request);
-        assert!(request.metadata().contains_key(LAUNCH_TOKEN_HEADER));
-        assert!(token.interceptor().call(request).is_ok());
-
-        let mut interceptor = token.interceptor();
-        assert_eq!(
-            interceptor.call(Request::new(())).unwrap_err().code(),
-            Code::Unauthenticated
-        );
-    }
-}

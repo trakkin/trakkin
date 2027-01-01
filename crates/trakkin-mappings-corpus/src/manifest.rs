@@ -371,8 +371,14 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unusable_descriptions_and_agreements() {
+    fn rejects_unusable_folders_descriptions_and_agreements() {
         for header in [
+            "shards = ''",
+            "shards = '/data'",
+            "shards = '../data'",
+            "shards = 'data/../x'",
+            "shards = '.git'",
+            "shards = 'manifest.toml/x'",
             "description = ''",
             "agreement = { title = ' ', url = 'https://example.invalid/CLA.md' }",
             "agreement = { title = 'Terms' }",

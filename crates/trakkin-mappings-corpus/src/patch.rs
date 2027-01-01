@@ -328,3 +328,6 @@ fn partition(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

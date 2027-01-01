@@ -14,7 +14,7 @@ pub mod upstream;
 
 pub use openapi::assert_openapi;
 pub use scenarios::{Options, Scenario, Size, Universe};
-pub use universe::{Change, ChangeKind, Entry, Page};
+pub use universe::{Change, ChangeKind, Entry, Page, history};
 
 use std::fmt;
 

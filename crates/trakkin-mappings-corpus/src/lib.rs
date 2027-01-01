@@ -7,8 +7,6 @@ mod manifest;
 mod patch;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
-#[cfg(test)]
-mod tests;
 
 pub use corpus::{Assertion, Candidate, Changes, Corpus, Evaluated, ShardChange, Snapshot};
 pub use corpus::{CompactEdits, CompactRevision, MetadataEdit, indexed_references};

@@ -339,32 +339,3 @@ pub(super) fn decode_image_request(
         maximum_bytes: value.maximum_bytes,
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::common::{FailureKind, FieldProblem};
-
-    #[test]
-    fn control_outcome_keeps_the_shared_failure_metadata() {
-        let mut failure = Failure::coded(
-            FailureKind::InvalidInput,
-            "invalid_library",
-            "Invalid library",
-        )
-        .with_retry_after(Duration::new(1, 234));
-        failure.field_problems.push(FieldProblem {
-            path: "library".into(),
-            code: "missing".into(),
-            message: "A library is required".into(),
-        });
-        let response = encode_outcome::<wire::DescribeConnectionResponse, ()>(
-            Err(failure.clone()),
-            |_| unreachable!(),
-        )
-        .unwrap();
-        let response =
-            wire::DescribeConnectionResponse::decode(response.encode_to_vec().as_slice()).unwrap();
-        assert_eq!(decode_outcome(response, |_| Ok(())).unwrap(), Err(failure));
-    }
-}

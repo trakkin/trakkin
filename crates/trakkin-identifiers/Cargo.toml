@@ -8,6 +8,11 @@ description = "Identifiers for Trakkin"
 repository.workspace = true
 license.workspace = true
 publish = true
+autotests = false
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"
 
 [dependencies]
 hex.workspace = true

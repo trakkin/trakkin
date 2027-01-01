@@ -409,20 +409,3 @@ pub async fn serve() -> anyhow::Result<()> {
     serve_provider(&launch, adapter, io::stdout()).await?;
     Ok(())
 }
-
-#[test]
-fn history_pages_filter_before_limiting_and_resume_at_the_next_event() {
-    let since = Some(trakkin_provider_sdk::Timestamp {
-        seconds: 1_735_689_600 + 3 * 86_400,
-        nanos: 1,
-    });
-    let first = catalog::history(SERVICE, None, 2, since).unwrap();
-    assert_eq!(first.events.len(), 2);
-    assert_eq!(first.events[0].item.as_deref(), Some("4"));
-    assert_eq!(first.events[1].item.as_deref(), Some("5"));
-    let last = catalog::history(SERVICE, first.cursor.as_deref(), 2, since).unwrap();
-    assert_eq!(last.events.len(), 1);
-    assert_eq!(last.events[0].item.as_deref(), Some("6"));
-    assert!(last.cursor.is_none());
-    assert!(catalog::history(SERVICE, Some("not a cursor"), 1, None).is_err());
-}

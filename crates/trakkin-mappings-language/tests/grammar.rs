@@ -1,9 +1,10 @@
 use trakkin_mappings_language::{
-    Argument, Code, Digest, Limits, check_unique_assertions, parse, parse_with_limits,
+    Argument, Code, Digest, Limits, MAXIMUM_NATIVE_REF_BYTES, check_unique_assertions, parse,
+    parse_with_limits,
 };
 
 #[test]
-fn authored_identity_goldens() {
+fn assertion_ids_never_change() {
     let cases = [
         (
             "example.a://media/100 <=> example.c://anime/200",
@@ -60,7 +61,7 @@ fn canonicalization_distinguishes_authored_order_targets_and_direction() {
 }
 
 #[test]
-fn multiline_round_trip_and_exact_stored_revisions() {
+fn multiline_records_round_trip_and_keep_exact_revisions() {
     let physical = "  #  Preserve this exact rationale  \r\n#[source \"citation:source\"]\r\n\"a://é 001::X\" :: Chapter(view={\"*\", \"A..B\"}, section=-2..)\r\n  => a://é001::X";
     let source = format!("\r\n{physical}\r\n\r\na://a => b://b\na://c => b://c\n");
     let parsed = parse(&source).unwrap();
@@ -214,4 +215,39 @@ fn annotations_are_structured_and_never_continue_a_statement() {
     ] {
         assert!(parse(invalid).is_err(), "{invalid:?}");
     }
+}
+
+#[test]
+fn canonical_documents_keep_their_exact_text() {
+    let source = "\
+# A reviewed subsection of an ongoing sequence.
+a://root :: episode(episode=1..) => b://b :: episode(episode=3..)
+
+source-a://extended => {source-b://theatrical}
+
+# These adaptations share a title but contain different material.
+example.a://media/104 !<=> {example.d://tv/304}
+";
+    let document = parse(source).unwrap();
+    assert_eq!(document.format(), source);
+    check_unique_assertions(document.records()).unwrap();
+}
+
+#[test]
+fn quoted_references_survive_editing_without_reinterpreting_mapping_syntax() {
+    let opaque = " a,b [c] <d> \"quoted\" \\ # @ ";
+    let value = format!("a.example://{opaque}");
+    let source = format!("{} => b://1", serde_json::to_string(&value).unwrap());
+    let canonical = parse(&source).unwrap().records()[0].authored_statement();
+    let document = parse(&canonical).unwrap();
+    let reference = &document.records()[0].statement().left.selections[0].root;
+    assert_eq!(reference.opaque(), opaque);
+    assert!(parse(r#""a://x\ny" => b://1"#).is_err());
+}
+
+#[test]
+fn escaped_references_are_measured_after_decoding() {
+    let opaque = "\\u00e9".repeat((MAXIMUM_NATIVE_REF_BYTES - "a://".len()) / 2);
+    assert!(parse(&format!("\"a://{opaque}\" => b://1")).is_ok());
+    assert!(parse(&format!("\"a://{opaque}x\" => b://1")).is_err());
 }

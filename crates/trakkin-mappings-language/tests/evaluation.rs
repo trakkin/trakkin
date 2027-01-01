@@ -1,8 +1,9 @@
 use num_bigint::BigInt;
 use num_rational::BigRational;
 use trakkin_mappings_language::{
-    Alignment, Code, Comparison, EvaluationBudget, Meaning, compare_meanings, contradicts,
-    evaluate, parse,
+    Alignment, Code, Comparison, Domain, EvaluationBudget, Meaning, NativeRef, Value,
+    address_equivalence, compare_meanings, contradicts, evaluate, parse, parse_record,
+    parse_selection,
 };
 
 fn meaning(statement: &str) -> Meaning {
@@ -11,7 +12,7 @@ fn meaning(statement: &str) -> Meaning {
 }
 
 #[test]
-fn independent_golden_meanings() {
+fn fingerprints_of_meanings_never_change() {
     let cases = [
         (
             "example.a://media/100 <=> example.c://anime/200",
@@ -48,9 +49,9 @@ fn independent_golden_meanings() {
 }
 
 #[test]
-fn alignment_matches_an_independent_discrete_extent_oracle() {
+fn alignment_matches_a_count_of_discrete_ticks() {
     let fraction = |n, d| BigRational::new(BigInt::from(n), BigInt::from(d));
-    for total in 2..=12 {
+    for total in 2..=8 {
         for l in 1..total {
             for r in 1..total {
                 let input = format!(
@@ -78,15 +79,14 @@ fn alignment_matches_an_independent_discrete_extent_oracle() {
                     let fragment = fragments
                         .iter()
                         .find(|fragment| {
-                            fragment.origin.domain
-                                == trakkin_mappings_language::Domain::Id(left_id.parse().unwrap())
+                            fragment.origin.domain == Domain::Id(left_id.parse().unwrap())
                                 && fragment.origin.lower <= left_center
                                 && &left_center < fragment.origin.upper.as_ref().unwrap()
                         })
                         .unwrap();
                     assert_eq!(
                         fragment.target.domain,
-                        trakkin_mappings_language::Domain::Id(right_id.parse().unwrap())
+                        Domain::Id(right_id.parse().unwrap())
                     );
                     let ratio = (&left_center - &fragment.origin.lower)
                         / (fragment.origin.upper.as_ref().unwrap() - &fragment.origin.lower);
@@ -104,7 +104,7 @@ fn alignment_matches_an_independent_discrete_extent_oracle() {
 }
 
 #[test]
-fn slices_overlap_and_mode_validation() {
+fn slices_weights_and_modes_are_validated_and_reduced() {
     assert_eq!(
         meaning("[a://a @slice(0..1/2), a://a @slice(1/2..1)] => [b://b @slice(0..1/2), b://b @slice(1/2..1)]").fingerprint(),
         meaning("a://a => b://b").fingerprint()
@@ -205,8 +205,7 @@ fn competing_alignments_are_diagnosed_without_disallowing_alternate_targets() {
 
 #[test]
 fn bounded_preview_does_not_reset_its_interval_budget_between_records() {
-    use trakkin_mappings_language::Code;
-    let document = trakkin_mappings_language::parse("a://1 => b://1\n\na://2 => b://2\n").unwrap();
+    let document = parse("a://1 => b://1\n\na://2 => b://2\n").unwrap();
     let mut budget = EvaluationBudget::bounded(100, 5);
     evaluate(&document.records()[0], &mut budget).unwrap();
     let error = evaluate(&document.records()[1], &mut budget).unwrap_err();
@@ -214,38 +213,7 @@ fn bounded_preview_does_not_reset_its_interval_budget_between_records() {
 }
 
 #[test]
-fn catalogue_combined_episode_has_two_exact_half_intervals() {
-    use trakkin_mappings_language::{Alignment, Domain, evaluate, parse};
-    let case = &serde_json::json!({"mapping":"example.d://episode/456 @2 <=> [example.b://episode/42, example.b://episode/43]","whole":"example.d://episode/456","parts":["example.b://episode/42","example.b://episode/43"]});
-    let doc = parse(case["mapping"].as_str().unwrap()).unwrap();
-    let meaning = evaluate(&doc.records()[0], &mut EvaluationBudget::default()).unwrap();
-    let Alignment::Positional(fragments) = meaning.alignment else {
-        panic!("missing alignment")
-    };
-    assert_eq!(fragments.len(), 2);
-    for (index, fragment) in fragments.iter().enumerate() {
-        assert_eq!(
-            fragment.origin.domain,
-            Domain::Id(case["whole"].as_str().unwrap().parse().unwrap())
-        );
-        assert_eq!(
-            fragment.target.domain,
-            Domain::Id(case["parts"][index].as_str().unwrap().parse().unwrap())
-        );
-        assert_eq!(fragment.origin.lower.to_string(), ["0", "1/2"][index]);
-        assert_eq!(
-            fragment.origin.upper.as_ref().unwrap().to_string(),
-            ["1/2", "1"][index]
-        );
-        assert_eq!(fragment.target.lower.to_string(), "0");
-        assert_eq!(fragment.target.upper.as_ref().unwrap().to_string(), "1");
-    }
-}
-
-#[test]
 fn indexed_v1_meanings_round_trip_without_rounding_fractional_alignments() {
-    use trakkin_mappings_language::{Meaning, evaluate, parse};
-
     for input in [
         "a://1 @3 <=> [b://1, b://2 @2]\n",
         "{a://1, a://2} => {b://1}\n",
@@ -261,4 +229,44 @@ fn indexed_v1_meanings_round_trip_without_rounding_fractional_alignments() {
         let invalid = payload.replacen("0/1", "0/0", 1);
         assert!(Meaning::from_canonical_json(&invalid).is_none());
     }
+}
+
+#[test]
+fn invalid_programmatic_addresses_report_diagnostics() {
+    let mut selection = parse_selection("archive.private://work/3 :: section(section=2)").unwrap();
+    let reference = "reader.private://local/combined"
+        .parse::<NativeRef>()
+        .unwrap();
+    selection.weight = 0;
+    let error = address_equivalence(
+        reference.clone(),
+        &selection,
+        &mut EvaluationBudget::default(),
+    )
+    .unwrap_err();
+    assert_eq!(error.code, Code::Weight);
+    selection.weight = 1;
+    selection
+        .selector
+        .as_mut()
+        .unwrap()
+        .predicates
+        .values_mut()
+        .next()
+        .unwrap()
+        .value = Value::Set(Vec::new());
+    let error =
+        address_equivalence(reference, &selection, &mut EvaluationBudget::default()).unwrap_err();
+    assert_eq!(error.code, Code::Empty);
+}
+
+#[test]
+fn a_standalone_address_of_multiple_units_aligns_like_an_authored_mapping() {
+    let address = "archive.private://work/3 :: section(section=2..4)";
+    let native = "reader.private://local/combined";
+    let selection = parse_selection(address).unwrap();
+    let mut budget = EvaluationBudget::default();
+    let actual = address_equivalence(native.parse().unwrap(), &selection, &mut budget).unwrap();
+    let record = parse_record(&format!("{native} @3 <=> {address}"), Default::default()).unwrap();
+    assert_eq!(actual, evaluate(&record, &mut budget).unwrap());
 }

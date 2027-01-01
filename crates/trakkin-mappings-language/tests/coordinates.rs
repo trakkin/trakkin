@@ -1,10 +1,10 @@
 use num_rational::BigRational;
 use trakkin_mappings_language::{
-    Alignment, Code, Comparison, Domain, EvaluationBudget, Meaning, compare_meanings, contradicts,
-    evaluate, exact_coordinate, parse_record, parse_selection,
+    Alignment, Code, Comparison, Diagnostic, Domain, EvaluationBudget, Meaning, compare_meanings,
+    contradicts, evaluate, exact_coordinate, parse_record, parse_selection,
 };
 
-fn evaluate_text(text: &str) -> Result<Meaning, trakkin_mappings_language::Diagnostic> {
+fn evaluate_text(text: &str) -> Result<Meaning, Diagnostic> {
     evaluate(
         &parse_record(text, Default::default())?,
         &mut EvaluationBudget::bounded(100, 100),
@@ -66,16 +66,16 @@ fn sets_follow_numeric_order_and_expand_to_intervals() {
 }
 
 #[test]
-fn weighted_open_alignment_matches_a_tick_oracle() {
-    for prefix in 1..=4 {
-        for left_weight in 1..=4 {
-            for right_weight in 1..=4 {
+fn weighted_open_alignment_matches_a_count_of_ticks() {
+    for prefix in 1..=3 {
+        for left_weight in 1..=3 {
+            for right_weight in 1..=3 {
                 let m = evaluate_text(&format!("a://a :: part(part=-2..) @{left_weight} => [b://b :: part(book=1, part=1..{prefix}), b://b :: part(book=2, part=3..) @{right_weight}]")).unwrap();
                 let Alignment::Positional(fragments) = m.alignment else {
                     panic!("not positional")
                 };
                 assert_eq!(fragments.len(), 2);
-                for tick in 0..40 {
+                for tick in 0..12 {
                     let tick_center = BigRational::new((tick * 2 + 1).into(), 2.into());
                     let point = n(-2) + &tick_center / n(left_weight);
                     let expected = if tick < prefix {

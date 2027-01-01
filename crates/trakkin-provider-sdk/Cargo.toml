@@ -10,15 +10,17 @@ license.workspace = true
 publish = true
 keywords = ["trakkin", "provider", "sdk"]
 categories = ["network-programming", "api-bindings"]
+autotests = false
 
 [[bin]]
 name = "trakkin-provider-conformance"
 path = "src/bin/conformance.rs"
 required-features = ["testing"]
+test = false
 
-[[example]]
-name = "release_fixture"
-path = "tests/fixtures/release_fixture.rs"
+[[test]]
+name = "integration"
+path = "tests/main.rs"
 
 [dependencies]
 futures-util.workspace = true

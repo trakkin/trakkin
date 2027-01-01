@@ -87,12 +87,12 @@ mod tests {
     #[test]
     fn healthcheck_uses_loopback_for_unspecified_bind_addresses() {
         assert_eq!(
-            healthcheck_address("0.0.0.0:8888".parse().expect("IPv4 bind address")),
-            "127.0.0.1:8888".parse().expect("IPv4 health address")
+            healthcheck_address("0.0.0.0:8888".parse().unwrap()),
+            "127.0.0.1:8888".parse().unwrap()
         );
         assert_eq!(
-            healthcheck_address("[::]:8888".parse().expect("IPv6 bind address")),
-            "[::1]:8888".parse().expect("IPv6 health address")
+            healthcheck_address("[::]:8888".parse().unwrap()),
+            "[::1]:8888".parse().unwrap()
         );
     }
 

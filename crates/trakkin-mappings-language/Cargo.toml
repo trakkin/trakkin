@@ -8,6 +8,11 @@ description = "Mappings language for Trakkin"
 repository.workspace = true
 license.workspace = true
 publish = true
+autotests = false
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"
 
 [dependencies]
 num-bigint = "0.4.8"

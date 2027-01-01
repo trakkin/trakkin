@@ -127,8 +127,7 @@ fn removal_requires_a_revision_and_cannot_be_combined_with_other_effects() {
 }
 
 #[test]
-fn membership_requires_a_list_and_an_explicit_boolean() {
-    let key = field::Kind::Membership("queue".into());
+fn a_membership_field_requires_its_list() {
     let mut caps = Profile {
         capability_profiles: vec![CapabilityProfile {
             id: "book".into(),
@@ -148,39 +147,30 @@ fn membership_requires_a_list_and_an_explicit_boolean() {
     profile(&caps).unwrap();
     caps.capability_profiles[0].fields[0].list = None;
     assert!(profile(&caps).is_err());
-    let field = Some(Field::new(key));
-    assert!(field_value(&field, &None, true).is_err());
-    field_value(
-        &field,
-        &Some(Value {
-            kind: Some(value::Kind::Flag(false)),
-        }),
-        false,
-    )
-    .unwrap();
 }
 
 #[test]
-fn notes_distinguish_text_from_clear() {
-    let field = Some(Field::new(field::Kind::Note(())));
-    field_value(&field, &None, true).unwrap();
-    for (text, valid) in [("a\nb", true), ("", false), ("a\0b", false)] {
-        let value = Some(Value {
-            kind: Some(value::Kind::Text(text.into())),
-        });
-        assert_eq!(field_value(&field, &value, false).is_ok(), valid);
+fn values_are_typed_and_only_some_fields_can_be_cleared() {
+    use field::Kind::{Membership, Note, Rating};
+    use value::Kind::{Flag, Text};
+
+    let queue = || Membership("queue".into());
+    let value = |kind| Some(Value { kind });
+    for (field, value, clears, valid) in [
+        (queue(), value(Some(Flag(false))), false, true),
+        (queue(), None, true, false),
+        (Note(()), None, true, true),
+        (Note(()), value(Some(Text("a\nb".into()))), false, true),
+        (Note(()), value(Some(Text(String::new()))), false, false),
+        (Note(()), value(Some(Text("a\0b".into()))), false, false),
+        (Rating(()), None, true, true),
+        (Rating(()), None, false, false),
+        (Rating(()), value(None), true, false),
+        (Rating(()), value(None), false, false),
+    ] {
+        let accepted = field_value(&Some(Field::new(field.clone())), &value, clears).is_ok();
+        assert_eq!(accepted, valid, "{field:?} {value:?} {clears}");
     }
-}
-
-#[test]
-fn omissions_are_neither_empty_observations_nor_clear_commands() {
-    let rating = field::Kind::Rating(());
-    let key = Some(Field::new(rating));
-    assert!(field_value(&key, &None, false).is_err());
-    assert!(field_value(&key, &None, true).is_ok());
-    let invalid = Some(Value { kind: None });
-    assert!(field_value(&key, &invalid, true).is_err());
-    assert!(field_value(&key, &invalid, false).is_err());
 }
 
 #[test]

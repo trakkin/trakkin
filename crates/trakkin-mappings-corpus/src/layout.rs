@@ -212,3 +212,34 @@ fn directory(record: &Record) -> String {
         .collect::<Vec<_>>()
         .join("+")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::MANIFEST;
+
+    #[test]
+    fn shards_only_live_in_folders_of_declared_namespaces() {
+        let classify = |folder: &str, path: &str| {
+            let text = MANIFEST.replace("licenses", &format!("shards = {folder:?}\nlicenses"));
+            let manifest = Manifest::parse(text.as_bytes()).unwrap();
+            manifest.layout().classify(path).ok()
+        };
+        for (folder, path) in [("mappings", "mappings/a+b/12/3.trk"), (".", "a+b/12/3.trk")] {
+            assert_eq!(classify(folder, path), Some(PathKind::Shard), "{path}");
+        }
+        for path in ["README.md", "docs/guide.md"] {
+            assert_eq!(classify("mappings", path), Some(PathKind::Other), "{path}");
+        }
+        for path in [
+            "mappings/a+bb/12/3.trk",
+            "mappings/b+a/12/3.trk",
+            "mappings/a+b/notes.md",
+            "notes.trk",
+            "a+b/12/3.trk",
+            "docs/12/3.trk",
+        ] {
+            assert_eq!(classify("mappings", path), None, "{path}");
+        }
+    }
+}

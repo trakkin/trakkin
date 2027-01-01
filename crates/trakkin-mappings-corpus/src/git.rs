@@ -713,3 +713,30 @@ fn nul(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
         .split(|byte| *byte == 0)
         .filter(|entry| !entry.is_empty())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_branch_requires_an_explicit_transport_and_ref() {
+        let branch = "refs/heads/main";
+        let dev = GitTransport::HttpsOrLoopbackHttp;
+        for url in [
+            "file:///tmp/repository",
+            "http://localhost/repo",
+            "http://192.0.2.1/repo",
+            "https://user:pass@example.invalid/repo",
+            "https://example.invalid/repo?branch=main",
+            "https://example.invalid/repo#ref",
+        ] {
+            assert!(
+                RemoteBranch::new(url, branch, dev).is_err(),
+                "accepted {url}"
+            );
+        }
+        assert!(RemoteBranch::new("http://[::1]/repo", branch, dev).is_ok());
+        assert!(RemoteBranch::new("http://[::1]/repo", branch, GitTransport::HttpsOnly).is_err());
+        assert!(RemoteBranch::new("https://example.invalid/repo", "main", dev).is_err());
+    }
+}

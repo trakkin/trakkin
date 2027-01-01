@@ -252,50 +252,34 @@ impl Universe {
     }
 }
 
+/// A page of the demo history as entry IDs with the time each was finished, and the first ID of
+/// the next page.
+pub fn history(first: u32, limit: usize, since: Option<i64>) -> (Vec<(u32, i64)>, Option<u32>) {
+    let mut events = (first..=6)
+        .map(|id| (id, 1_735_689_600 + 86_400 * i64::from(id)))
+        .filter(|(_, time)| since.is_none_or(|since| *time >= since))
+        .collect::<Vec<_>>();
+    let next = events.get(limit).map(|(id, _)| *id);
+    events.truncate(limit);
+    (events, next)
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::{
-        Options, SECOND_PART,
-        Service::{AnimeTracker, TvTracker},
-        Size,
-    };
+    use super::*;
 
     #[test]
-    fn size_presets_do_not_materialize_the_catalog() {
-        let world = Options {
-            size: Some(Size::Massive),
-            ..Default::default()
-        }
-        .universe(None)
-        .unwrap();
-        assert_eq!(world.pairs(), 5_000_000);
-        assert!(!world.entry(AnimeTracker, world.pairs()).unwrap().tracked);
-        assert!(world.entry(AnimeTracker, world.pairs() + 1).is_none());
-        assert!(
-            !world
-                .entry(AnimeTracker, world.tracked() + 1)
-                .unwrap()
-                .tracked
-        );
-    }
-
-    #[test]
-    fn stable_world_with_real_differences() {
-        let world = Options::default().universe(None).unwrap();
-        assert_eq!(world.entry(TvTracker, 1).unwrap().progress, 15);
-        assert_eq!(world.item_id(AnimeTracker, world.tracked()), SECOND_PART);
-        assert_eq!(world.entry(AnimeTracker, 3).unwrap().scale, 100);
-        assert!(!world.entry(AnimeTracker, 4).unwrap().tracked);
-        assert_eq!(
-            world.title(902),
-            Options::default().universe(None).unwrap().title(902)
-        );
-        let other = Options {
-            seed: Some(43),
-            ..Default::default()
-        }
-        .universe(None)
-        .unwrap();
-        assert_ne!(world.color(902), other.color(902));
+    fn history_pages_are_filtered_before_they_are_cut() {
+        let ids = |first, since| {
+            let (events, next) = history(first, 2, since);
+            (
+                events.into_iter().map(|(id, _)| id).collect::<Vec<_>>(),
+                next,
+            )
+        };
+        let since = Some(1_735_689_601 + 3 * 86_400);
+        assert_eq!(ids(1, None), (vec![1, 2], Some(3)));
+        assert_eq!(ids(1, since), (vec![4, 5], Some(6)));
+        assert_eq!(ids(6, since), (vec![6], None));
     }
 }

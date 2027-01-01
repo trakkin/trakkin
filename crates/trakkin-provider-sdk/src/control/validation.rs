@@ -359,42 +359,6 @@ mod tests {
     }
 
     #[test]
-    fn images_are_small_enough_and_in_a_known_format() {
-        let valid = Image {
-            content: vec![0, 128, 255],
-            content_type: "image/png".into(),
-        };
-        assert_eq!(image(&valid, 3), Ok(()));
-        assert_eq!(
-            image(&valid, 2),
-            Err(ValidationError::ImageTooLarge {
-                actual: 3,
-                maximum: 2
-            })
-        );
-        assert_eq!(
-            image(
-                &Image {
-                    content: Vec::new(),
-                    ..valid.clone()
-                },
-                3
-            ),
-            Err(ValidationError::Empty("image content"))
-        );
-        assert_eq!(
-            image(
-                &Image {
-                    content_type: "image/svg+xml".into(),
-                    ..valid
-                },
-                3
-            ),
-            Err(ValidationError::ImageContentType)
-        );
-    }
-
-    #[test]
     fn icons_are_absent_or_have_a_key() {
         let mut result = OpenConnectionResult::default();
         assert_eq!(open_connection_result(&result), Ok(()));

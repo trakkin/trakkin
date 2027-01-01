@@ -9,6 +9,11 @@ repository.workspace = true
 license.workspace = true
 publish = true
 
+[[bin]]
+name = "trakkin-corpus"
+path = "src/bin/trakkin-corpus.rs"
+test = false
+
 [dependencies]
 fs2 = "0.4.3"
 imbl = "7.1.0"

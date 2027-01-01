@@ -226,13 +226,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn provider_ids_reject_empty_components() {
-        assert!(valid_provider_key("dev.trakkin.fixture"));
-        assert!(!valid_provider_key("dev..fixture"));
-        assert!(!valid_provider_key("Dev.trakkin.fixture"));
-    }
-
-    #[test]
     fn release_tags_fit_the_registry_limit_and_exclude_platform_tags() {
         let version = Version::new(1, 0, 0);
         let longest = "a".repeat(121);

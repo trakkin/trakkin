@@ -223,28 +223,25 @@ pub fn history(
         .ok()
         .filter(|id| (1..=6).contains(id) && limit > 0)
         .ok_or_else(|| Failure::invalid("Invalid history page"))?;
-    let mut page = EventPage::default();
-    for id in first..=6 {
-        let seconds = 1_735_689_600 + 86_400 * i64::from(id);
-        if since.is_some_and(|date| (date.seconds, date.nanos) > (seconds, 0)) {
-            continue;
-        }
-        if page.events.len() == limit as usize {
-            page.cursor = Some(id.to_string());
-            break;
-        }
-        page.events.push(Event {
-            id: Some(format!("history-{id}")),
-            item: Some(id.to_string()),
-            references: vec![service.reference(id)],
-            kind: EventKind::Completed.into(),
-            time: Some(Moment {
-                kind: Some(moment::Kind::Instant(Timestamp { seconds, nanos: 0 })),
-            }),
-            progress: None,
-        });
-    }
-    Ok(page)
+    let since = since.map(|time| time.seconds + i64::from(time.nanos > 0));
+    let (events, next) = trakkin_fixtures::history(first, limit as usize, since);
+    Ok(EventPage {
+        events: events
+            .into_iter()
+            .map(|(id, seconds)| Event {
+                id: Some(format!("history-{id}")),
+                item: Some(id.to_string()),
+                references: vec![service.reference(id)],
+                kind: EventKind::Completed.into(),
+                time: Some(Moment {
+                    kind: Some(moment::Kind::Instant(Timestamp { seconds, nanos: 0 })),
+                }),
+                progress: None,
+            })
+            .collect(),
+        cursor: next.map(|id| id.to_string()),
+        ..Default::default()
+    })
 }
 
 pub fn change(service: Service, write: &Write) -> Result<Change> {

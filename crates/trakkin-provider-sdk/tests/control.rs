@@ -60,14 +60,14 @@ impl Drop for NotifyOnDrop<'_> {
 }
 
 #[control::async_trait]
-impl trakkin_provider_sdk::library::LibraryProvider for Fixture {
+impl library::LibraryProvider for Fixture {
     async fn list_items(
         &self,
         source: Key,
         cursor: Option<String>,
         limit: u32,
-    ) -> ControlResult<trakkin_provider_sdk::library::ItemPage> {
-        use trakkin_provider_sdk::library::{Item, ItemPage, Observation, State, field, value};
+    ) -> ControlResult<library::ItemPage> {
+        use library::{Item, ItemPage, Observation, State, field, value};
         assert_eq!(source, Key::new("fixture", "source"));
         assert!(cursor.is_none());
         assert_eq!(limit, 20);
@@ -370,6 +370,10 @@ impl Running {
 
     fn client(&self) -> Client {
         Client::new(self.channel.clone(), self.token.clone(), TIMEOUT).unwrap()
+    }
+
+    fn library(&self) -> library::Client<Channel> {
+        library::Client::new(self.channel.clone(), self.token.clone(), TIMEOUT)
     }
 
     async fn open_credentials(&self) -> (Client, control::Session, Credentials) {
@@ -788,11 +792,7 @@ async fn dropping_control_client_call_cancels_dispatched_provider_future() {
 #[tokio::test]
 async fn library_reads_share_the_provider_connection() {
     let running = Running::start().await;
-    let mut client = trakkin_provider_sdk::library::Client::new(
-        running.channel.clone(),
-        running.token.clone(),
-        TIMEOUT,
-    );
+    let mut client = running.library();
     let source = Key::new("fixture", "source");
     let page = client
         .list_items(source.clone(), "list", None, 20)
@@ -805,15 +805,19 @@ async fn library_reads_share_the_provider_connection() {
     );
     assert!(page.items[0].state.as_ref().unwrap().tracked);
     assert!(matches!(
-        client.list_items(source, "invalid", None, 0).await,
+        client.list_items(source.clone(), "invalid", None, 0).await,
         Err(library::ClientError::Provider(error)) if error.kind == FailureKind::InvalidInput
+    ));
+    assert!(matches!(
+        client.describe(source, "not implemented").await,
+        Err(library::ClientError::Provider(error)) if error.kind == FailureKind::Unsupported
     ));
 }
 
 #[tokio::test]
 async fn library_rejects_duplicate_write_fields_and_missing_results() {
     let running = Running::start().await;
-    let mut client = library::Client::new(running.channel.clone(), running.token.clone(), TIMEOUT);
+    let mut client = running.library();
     let source = Key::new("fixture", "source");
     let progress = |axis: &str| {
         library::FieldValue::new(
@@ -867,11 +871,11 @@ async fn serve_provider_shutdown_cancels_pending_image_reads() {
         tokio::spawn(async move { image_client.read_image(image_request("blocked")).await });
     tokio::time::timeout(TIMEOUT, running.state.image_started.notified())
         .await
-        .expect("image read was not dispatched");
+        .unwrap();
     running.client().shutdown(None).await.unwrap();
     tokio::time::timeout(TIMEOUT, running.state.image_dropped.notified())
         .await
-        .expect("shutdown did not drop the pending image read");
+        .unwrap();
     assert!(matches!(
         tokio::time::timeout(TIMEOUT, image).await.unwrap().unwrap(),
         Err(ClientError::Transport(error)) if error.code() == Code::Cancelled

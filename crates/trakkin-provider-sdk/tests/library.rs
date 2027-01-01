@@ -48,6 +48,30 @@ fn item(key: &str) -> Item {
 }
 
 #[tokio::test]
+async fn a_provider_can_report_observations_without_a_builtin_channel() {
+    let achievements = Observation::new(
+        field::Kind::NamedCount("example.arcade://stats/achievements".into()),
+        value::Kind::Count(13),
+    );
+    let mut game = item("1");
+    game.capability_profile = "game".into();
+    game.state = Some(State {
+        fields: vec![achievements.clone()],
+        ..Default::default()
+    });
+    let mut client = client(ListItemsResponse {
+        outcome: Some(list_items_response::Outcome::Result(ItemPage {
+            items: vec![game],
+            cursor: None,
+            complete: true,
+        })),
+    });
+    let page = client.list_items(source(), "scan", None, 1).await.unwrap();
+    let state = page.items[0].state.as_ref().unwrap();
+    assert_eq!(state.fields, [achievements]);
+}
+
+#[tokio::test]
 async fn receipt_checks_require_the_requested_native_occurrence_and_item() {
     for (item, native, accepted) in [
         ("item", "activity", true),
@@ -59,7 +83,7 @@ async fn receipt_checks_require_the_requested_native_occurrence_and_item() {
             id: Some(native.into()),
             kind: EventKind::Completed as i32,
             time: Some(Moment {
-                kind: Some(moment::Kind::Instant(trakkin_provider_sdk::Timestamp {
+                kind: Some(moment::Kind::Instant(Timestamp {
                     seconds: 1700000000,
                     nanos: 0,
                 })),
@@ -151,7 +175,7 @@ async fn partial_batch_keeps_only_unique_confirmations() {
     let writes = ["a", "b", "c", "d"]
         .into_iter()
         .map(|key| Write {
-            operation: trakkin_provider_sdk::library::Operation::Update as i32,
+            operation: Operation::Update as i32,
             operation_id: format!("fixture-{key}").into_bytes(),
             item: key.into(),
             fields: vec![FieldValue::new(

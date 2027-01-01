@@ -169,31 +169,3 @@ pub fn correct(root: &Path) -> Result<()> {
     write_shard(&path, &text)?;
     commit(root, "data(demo): change Lost in Transit mapping")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn clean_corpus_and_correction_are_reproducible() {
-        let tmp = tempfile::tempdir().unwrap();
-        let world = crate::Options {
-            size: Some(crate::Size::Tiny),
-            ..Default::default()
-        }
-        .universe(None)
-        .unwrap();
-        let root = tmp.path().join("repo");
-        generate(&root, &world, false).unwrap();
-        let mut corpus = checkout(&root).unwrap();
-        let first = corpus.refresh().unwrap();
-        correct(&root).unwrap();
-        assert_eq!(corpus.refresh().unwrap().len(), first.len() + 2);
-        let other = tmp.path().join("second");
-        generate(&other, &world, false).unwrap();
-        assert_eq!(
-            checkout(&other).unwrap().refresh().unwrap().commit(),
-            first.commit()
-        );
-    }
-}
