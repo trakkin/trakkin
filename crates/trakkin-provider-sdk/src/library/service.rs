@@ -1,10 +1,7 @@
-use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
+use std::{future::Future, pin::Pin, sync::Arc};
 
 use futures_util::StreamExt;
-use tokio::{
-    task_local,
-    time::{Instant, timeout_at},
-};
+use tokio::time::{Instant, timeout_at};
 use tokio_stream::Stream;
 use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status as RpcStatus};
@@ -18,13 +15,9 @@ use super::{
 };
 use crate::{
     codec::{RpcResult, required, respond},
-    common::ValidationError,
+    common::{DEADLINE, ValidationError},
     wire::trakkin::common::v1 as wire,
 };
-
-task_local! {
-    static DEADLINE: Instant;
-}
 
 pub struct Service<T> {
     provider: Arc<T>,
@@ -203,31 +196,14 @@ impl<T: LibraryProvider> LibraryService for Service<T> {
         let deadline = deadline(request.context.clone()).map_err(status)?;
         validation::callback_request(&request)
             .map_err(|error| RpcStatus::resource_exhausted(error.to_string()))?;
-        let response = timeout_at(deadline, self.provider.callback(request))
+        let call = DEADLINE.scope(deadline, self.provider.callback(request));
+        let response = timeout_at(deadline, call)
             .await
             .map_err(|_| RpcStatus::deadline_exceeded("callback timed out"))?
             .map_err(status)?;
         validation::callback_response(&response).map_err(|error| status(error.into()))?;
         Ok(Response::new(response))
     }
-}
-
-/// The time left to answer the current call, or nothing outside of one.
-pub fn remaining_budget() -> Option<Duration> {
-    DEADLINE
-        .try_with(|deadline| deadline.saturating_duration_since(Instant::now()))
-        .ok()
-}
-
-/// Call this before each write to a service, so the last one isn't cut off and left uncertain.
-pub fn require_budget(minimum: Duration) -> Result<()> {
-    if remaining_budget().is_some_and(|remaining| remaining < minimum) {
-        return Err(Failure::new(
-            FailureKind::Unavailable,
-            "There wasn't enough time left for another change.",
-        ));
-    }
-    Ok(())
 }
 
 async fn with_deadline<T, R>(

@@ -15,7 +15,7 @@ use tokio::{
 use tonic::{Code, Request, transport::Channel};
 use trakkin_provider_sdk::{
     BOOTSTRAP_VERSION, ClientError, LaunchRequest, LaunchToken, ServeError, async_trait,
-    common::ValidationError,
+    common::{ValidationError, remaining_budget},
     control::{self, *},
     library::{self, LibraryProvider},
     parse_ready_message, serve_provider,
@@ -28,6 +28,7 @@ const INSTANCE: &str = "control-fixture";
 #[derive(Default)]
 struct State {
     credentials: Mutex<Option<Credentials>>,
+    budgets: Mutex<Vec<Duration>>,
     start_calls: AtomicUsize,
     started: Notify,
     cancelled: Notify,
@@ -50,6 +51,12 @@ struct Running {
     token: LaunchToken,
     state: Arc<State>,
     task: JoinHandle<std::result::Result<(), ServeError>>,
+}
+
+impl State {
+    fn record_budget(&self) {
+        self.budgets.lock().unwrap().extend(remaining_budget());
+    }
 }
 
 impl Drop for NotifyOnDrop<'_> {
@@ -171,6 +178,7 @@ impl ControlProvider for Fixture {
         &self,
         request: StartAuthenticationRequest,
     ) -> Result<AuthenticationProgress> {
+        self.0.record_budget();
         self.0.start_calls.fetch_add(1, Ordering::SeqCst);
         match request.method.as_str() {
             "blocked" => {
@@ -251,6 +259,7 @@ impl ControlProvider for Fixture {
         &self,
         configuration: ConnectionConfiguration,
     ) -> Result<OpenConnectionResult> {
+        self.0.record_budget();
         *self.0.credentials.lock().unwrap() = Some(configuration.credentials);
         Ok(OpenConnectionResult {
             accounts: vec![Account {
@@ -262,6 +271,7 @@ impl ControlProvider for Fixture {
     }
 
     async fn discover_libraries(&self) -> Result<DiscoverLibrariesResult> {
+        self.0.record_budget();
         Ok(DiscoverLibrariesResult {
             libraries: vec![Library {
                 key: Key::new("fixture", "library"),
@@ -278,6 +288,7 @@ impl ControlProvider for Fixture {
     }
 
     async fn read_image(&self, request: ReadImageRequest) -> Result<Image> {
+        self.0.record_budget();
         let ImageReference::ItemArtwork { library, item, key } = request.image else {
             panic!("the fixture only has item artwork");
         };
@@ -524,6 +535,30 @@ async fn provider_control_shares_bootstrap_and_typed_boundaries() {
         *running.state.grace_period.lock().unwrap(),
         Some(Duration::new(2, 7))
     );
+}
+
+#[tokio::test]
+async fn control_calls_know_how_much_time_is_left() {
+    let running = Running::start().await;
+    let (mut client, _session, _) = running.open_credentials().await;
+    client.discover_libraries(&[account_key()]).await.unwrap();
+    client.read_image(image_request("cover")).await.unwrap();
+    client
+        .start_authentication(StartAuthenticationRequest {
+            credentials: Secrets::default(),
+            method: "enter".into(),
+            values: vec![ConfigurationValue {
+                key: "value".into(),
+                value: ScalarValue::Integer(i64::MAX),
+            }],
+        })
+        .await
+        .unwrap();
+    let budgets = running.state.budgets.lock().unwrap();
+    assert_eq!(budgets.len(), 4);
+    for left in budgets.iter() {
+        assert!(*left <= TIMEOUT && *left > TIMEOUT / 2, "{left:?}");
+    }
 }
 
 #[tokio::test]

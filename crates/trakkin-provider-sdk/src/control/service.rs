@@ -1,9 +1,13 @@
-use std::sync::{
-    Arc, OnceLock,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    future::Future,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
 };
 
-use tokio::sync::Semaphore;
+use tokio::{sync::Semaphore, time::Instant};
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status, Streaming};
@@ -19,7 +23,7 @@ use super::{
 use crate::{
     PROTOCOL_VERSION,
     codec::{RpcResult, Wire, decode_many, encode_many, respond},
-    common::{ValidationError, checked, text},
+    common::{DEADLINE, ValidationError, checked, text},
 };
 
 pub struct Service<T> {
@@ -122,34 +126,36 @@ impl<T: ControlProvider> ControlService for Service<T> {
         Ok(Response::new(messages))
     }
 
-    async fn health(&self, _: Request<wire::HealthRequest>) -> RpcResult<wire::HealthResponse> {
-        Ok(Response::new(encode_health(self.provider.health().await)))
+    async fn health(
+        &self,
+        request: Request<wire::HealthRequest>,
+    ) -> RpcResult<wire::HealthResponse> {
+        let health = within(deadline(&request), self.provider.health()).await;
+        Ok(Response::new(encode_health(health)))
     }
 
     async fn describe_connection(
         &self,
-        _: Request<wire::DescribeConnectionRequest>,
+        request: Request<wire::DescribeConnectionRequest>,
     ) -> RpcResult<wire::DescribeConnectionResponse> {
-        respond(
-            self.provider
-                .describe_connection()
-                .await
-                .and_then(|fields| {
-                    let fields = encode_many(fields);
-                    validation::configuration_fields(&fields)?;
-                    Ok(wire::DescribeConnectionResult { fields })
-                }),
-        )
+        let fields = within(deadline(&request), self.provider.describe_connection()).await;
+        respond(fields.and_then(|fields| {
+            let fields = encode_many(fields);
+            validation::configuration_fields(&fields)?;
+            Ok(wire::DescribeConnectionResult { fields })
+        }))
     }
 
     async fn validate_connection(
         &self,
         request: Request<wire::ValidateConnectionRequest>,
     ) -> RpcResult<wire::ValidateConnectionResponse> {
+        let deadline = deadline(&request);
         let request = request.into_inner();
         let configuration =
             self.configuration(request.settings, request.revision, request.secrets)?;
-        let problems = self.provider.validate_connection(configuration).await;
+        let validation = self.provider.validate_connection(configuration);
+        let problems = within(deadline, validation).await;
         respond(problems.and_then(|problems| {
             problems.iter().try_for_each(FieldProblem::validate)?;
             Ok(wire::ValidateConnectionResult {
@@ -160,9 +166,10 @@ impl<T: ControlProvider> ControlService for Service<T> {
 
     async fn list_authentication_methods(
         &self,
-        _: Request<wire::ListAuthenticationMethodsRequest>,
+        request: Request<wire::ListAuthenticationMethodsRequest>,
     ) -> RpcResult<wire::ListAuthenticationMethodsResponse> {
-        let methods = self.provider.list_authentication_methods().await;
+        let listing = self.provider.list_authentication_methods();
+        let methods = within(deadline(&request), listing).await;
         respond(methods.and_then(|methods| {
             let methods = encode_many(methods);
             validation::authentication_methods(&methods)?;
@@ -174,6 +181,7 @@ impl<T: ControlProvider> ControlService for Service<T> {
         &self,
         request: Request<wire::StartAuthenticationRequest>,
     ) -> RpcResult<wire::StartAuthenticationResponse> {
+        let deadline = deadline(&request);
         let request = request.into_inner();
         validation::start_authentication_request(&request).map_err(rejected)?;
         let request = StartAuthenticationRequest {
@@ -181,7 +189,7 @@ impl<T: ControlProvider> ControlService for Service<T> {
             values: decode_many(request.values).map_err(rejected)?,
             credentials: self.credentials(request.revision, request.secrets)?,
         };
-        let progress = self.provider.start_authentication(request).await;
+        let progress = within(deadline, self.provider.start_authentication(request)).await;
         respond(progress.and_then(|progress| Ok(encode_authentication(progress, None)?)))
     }
 
@@ -189,6 +197,7 @@ impl<T: ControlProvider> ControlService for Service<T> {
         &self,
         request: Request<wire::ContinueAuthenticationRequest>,
     ) -> RpcResult<wire::ContinueAuthenticationResponse> {
+        let deadline = deadline(&request);
         let request = request.into_inner();
         validation::continue_authentication_request(&request).map_err(rejected)?;
         let request = ContinueAuthenticationRequest {
@@ -197,7 +206,7 @@ impl<T: ControlProvider> ControlService for Service<T> {
             credentials: self.credentials(request.revision, request.secrets)?,
         };
         let id = request.authentication_id.clone();
-        let progress = self.provider.continue_authentication(request).await;
+        let progress = within(deadline, self.provider.continue_authentication(request)).await;
         respond(progress.and_then(|progress| Ok(encode_authentication(progress, Some(&id))?)))
     }
 
@@ -205,23 +214,25 @@ impl<T: ControlProvider> ControlService for Service<T> {
         &self,
         request: Request<wire::CancelAuthenticationRequest>,
     ) -> RpcResult<wire::CancelAuthenticationResponse> {
+        let deadline = deadline(&request);
         let request = request.into_inner();
         validation::authentication_id(&request.authentication_id).map_err(rejected)?;
         let request = CancelAuthenticationRequest {
             authentication_id: request.authentication_id,
             credentials: self.credentials(request.revision, request.secrets)?,
         };
-        respond(self.provider.cancel_authentication(request).await)
+        respond(within(deadline, self.provider.cancel_authentication(request)).await)
     }
 
     async fn open_connection(
         &self,
         request: Request<wire::OpenConnectionRequest>,
     ) -> RpcResult<wire::OpenConnectionResponse> {
+        let deadline = deadline(&request);
         let request = request.into_inner();
         let configuration =
             self.configuration(request.settings, request.revision, request.secrets)?;
-        let opened = self.provider.open_connection(configuration).await;
+        let opened = within(deadline, self.provider.open_connection(configuration)).await;
         respond(opened.and_then(|opened| {
             Ok(checked(
                 opened.into_wire(),
@@ -232,9 +243,9 @@ impl<T: ControlProvider> ControlService for Service<T> {
 
     async fn discover_libraries(
         &self,
-        _: Request<wire::DiscoverLibrariesRequest>,
+        request: Request<wire::DiscoverLibrariesRequest>,
     ) -> RpcResult<wire::DiscoverLibrariesResponse> {
-        let discovered = self.provider.discover_libraries().await;
+        let discovered = within(deadline(&request), self.provider.discover_libraries()).await;
         respond(discovered.and_then(|discovered| {
             Ok(checked(
                 discovered.into_wire(),
@@ -247,6 +258,7 @@ impl<T: ControlProvider> ControlService for Service<T> {
         &self,
         request: Request<wire::ReadImageRequest>,
     ) -> RpcResult<wire::ReadImageResponse> {
+        let deadline = deadline(&request);
         let request = decode_image_request(request.into_inner()).map_err(rejected)?;
         let maximum_bytes = request.maximum_bytes;
         let image = self
@@ -257,7 +269,7 @@ impl<T: ControlProvider> ControlService for Service<T> {
                     .acquire()
                     .await
                     .expect("image semaphore is never closed");
-                self.provider.read_image(request).await
+                within(deadline, self.provider.read_image(request)).await
             })
             .await
             .ok_or_else(|| Status::cancelled("provider is shutting down"))?;
@@ -285,6 +297,58 @@ impl<T: ControlProvider> ControlService for Service<T> {
     }
 }
 
+/// When the caller stops waiting, from the standard header that gRPC clients send.
+fn deadline<T>(request: &Request<T>) -> Option<Instant> {
+    let timeout = request.metadata().get("grpc-timeout")?.to_str().ok()?;
+    Instant::now().checked_add(parse_timeout(timeout)?)
+}
+
+fn parse_timeout(timeout: &str) -> Option<Duration> {
+    let (value, unit) = timeout.split_at_checked(timeout.len().checked_sub(1)?)?;
+    let unit = match unit {
+        "H" => Duration::from_secs(60 * 60),
+        "M" => Duration::from_secs(60),
+        "S" => Duration::from_secs(1),
+        "m" => Duration::from_millis(1),
+        "u" => Duration::from_micros(1),
+        "n" => Duration::from_nanos(1),
+        _ => return None,
+    };
+    unit.checked_mul(value.parse().ok()?)
+}
+
+/// Tells a provider's call how long it may take. Tonic itself ends it at the deadline.
+async fn within<T>(deadline: Option<Instant>, call: impl Future<Output = T>) -> T {
+    match deadline {
+        Some(deadline) => DEADLINE.scope(deadline, call).await,
+        None => call.await,
+    }
+}
+
 fn rejected(error: ValidationError) -> Status {
     Status::invalid_argument(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_callers_timeout_can_be_in_any_unit() {
+        for (timeout, expected) in [
+            ("2H", Some(Duration::from_secs(7_200))),
+            ("3M", Some(Duration::from_secs(180))),
+            ("4S", Some(Duration::from_secs(4))),
+            ("5000m", Some(Duration::from_secs(5))),
+            ("6000000u", Some(Duration::from_secs(6))),
+            ("70000000n", Some(Duration::from_millis(70))),
+            ("", None),
+            ("S", None),
+            ("5", None),
+            ("5x", None),
+            ("-5S", None),
+        ] {
+            assert_eq!(parse_timeout(timeout), expected, "{timeout}");
+        }
+    }
 }

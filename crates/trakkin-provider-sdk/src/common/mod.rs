@@ -1,3 +1,4 @@
+mod budget;
 mod context;
 mod date;
 mod error;
@@ -6,6 +7,8 @@ mod scalar;
 pub(crate) mod time;
 mod validation;
 
+pub(crate) use budget::DEADLINE;
+pub use budget::{remaining_budget, require_budget};
 pub use context::Context;
 pub use date::CalendarDate;
 pub use error::{Failure, FailureKind, FailureRetryAdvice, FieldProblem, Result};
