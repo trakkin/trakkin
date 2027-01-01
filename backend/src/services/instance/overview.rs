@@ -4,11 +4,11 @@ use serde::Serialize;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
-use super::{DEFAULT_BIND, InstanceService, Network, Release, VERSION};
+use super::{DEFAULT_BIND, InstanceService, Release, VERSION};
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-#[schema(description = "Server health and storage in bytes. Times are in Unix seconds.")]
+#[schema(description = "Server health and storage in bytes. Release checks use Unix milliseconds.")]
 pub(crate) struct Overview {
     version: &'static str,
     uptime_seconds: i64,
@@ -23,17 +23,6 @@ pub(crate) struct Overview {
     attention: Vec<String>,
     workers: usize,
     running_workers: usize,
-}
-
-#[derive(sqlx::FromRow, Default)]
-struct Maintenance {
-    #[sqlx(flatten)]
-    network: Network,
-    database_bytes: Option<i64>,
-    attention: Vec<String>,
-    release_version: Option<String>,
-    release_checked_at: Option<OffsetDateTime>,
-    release_check_failed: bool,
 }
 
 impl InstanceService {
@@ -54,24 +43,7 @@ impl InstanceService {
         };
         #[cfg(not(unix))]
         let storage: Option<(u64, u64)> = None;
-        let maintenance = sqlx::query_as::<_, Maintenance>(
-            "SELECT
-    public_url,
-    bind_address,
-    pg_database_size(current_database()) AS database_bytes,
-    array(
-        SELECT title FROM notifications
-        WHERE
-            user_id IS NULL AND resolved_at IS NULL AND dismissed_at IS NULL
-            AND severity IN ('warning', 'error')
-        ORDER BY updated_at DESC LIMIT 8
-    ) AS attention,
-    release_version,
-    release_checked_at,
-    release_check_failed
-FROM instance_settings WHERE singleton",
-        )
-        .fetch_one(&self.pool);
+        let maintenance = crate::storage::instance::maintenance(&self.pool);
         let status = tokio::time::timeout(Duration::from_secs(3), maintenance)
             .await
             .ok()
@@ -99,7 +71,9 @@ FROM instance_settings WHERE singleton",
                 .release_version
                 .as_deref()
                 .and_then(|v| Release::from_version(v).ok()),
-            release_checked_at: status.release_checked_at.map(|v| v.unix_timestamp()),
+            release_checked_at: status
+                .release_checked_at
+                .map(|v| v.unix_timestamp_nanos().div_euclid(1_000_000) as i64),
             release_check_failed: status.release_check_failed,
             attention: status.attention,
             pending_restart,

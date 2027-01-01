@@ -1,16 +1,19 @@
 use std::net::{Ipv4Addr, SocketAddr};
 
 use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
 use trakkin_web::PublicUrl;
 use utoipa::ToSchema;
 
-use super::{
-    DEFAULT_BIND, InstanceService, invalid, managed,
-    preferences::{Setting, SettingChange},
-    unavailable,
+use super::{DEFAULT_BIND, InstanceService, invalid, managed, preferences::SettingChange};
+use crate::{
+    error::ApplicationError,
+    models::instance::Setting,
+    services::auth::AuthService,
+    storage::{
+        audit,
+        instance::{self, Network},
+    },
 };
-use crate::{error::ApplicationError, services::auth::AuthService, storage::audit};
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -38,21 +41,6 @@ pub(crate) enum UpdateInstanceSettings {
     PublicUrl(Option<String>),
     BindAddress(Option<String>),
     Options(Vec<SettingChange>),
-}
-
-#[derive(sqlx::FromRow, Default)]
-pub(super) struct Network {
-    pub(super) public_url: Option<String>,
-    pub(super) bind_address: Option<String>,
-}
-
-impl Network {
-    pub(super) async fn load(pool: &PgPool) -> Result<Self, ApplicationError> {
-        sqlx::query_as("SELECT public_url, bind_address FROM instance_settings WHERE singleton")
-            .fetch_one(pool)
-            .await
-            .map_err(unavailable)
-    }
 }
 
 pub(super) fn validate_url(
@@ -107,7 +95,7 @@ impl InstanceService {
     }
 
     pub(crate) async fn get(&self) -> Result<InstanceSettings, ApplicationError> {
-        Ok(self.settings(Network::load(&self.pool).await?))
+        Ok(self.settings(instance::network(&self.pool).await?))
     }
 
     pub(crate) async fn update(
@@ -117,18 +105,12 @@ impl InstanceService {
         auth: &AuthService,
     ) -> Result<InstanceSettings, ApplicationError> {
         let _guard = self.changes.lock().await;
-        let mut tx = self.pool.begin().await.map_err(unavailable)?;
-        let mut saved: Network = sqlx::query_as(
-            "SELECT public_url, bind_address FROM instance_settings
-WHERE singleton FOR UPDATE",
-        )
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(unavailable)?;
+        let mut tx = self.pool.begin().await?;
+        let mut saved = instance::lock_network(&mut tx).await?;
         let (field, value, action, variable) = match input {
             UpdateInstanceSettings::Options(changes) => {
                 let preferences = self.change_options(&mut tx, actor, auth, changes).await?;
-                tx.commit().await.map_err(unavailable)?;
+                tx.commit().await?;
                 self.preferences.send_replace(preferences);
                 return Ok(self.settings(saved));
             }
@@ -168,17 +150,9 @@ WHERE singleton FOR UPDATE",
             )
             .await?;
             *field = value;
-            sqlx::query(
-                "UPDATE instance_settings SET public_url = $1, bind_address = $2
-WHERE singleton",
-            )
-            .bind(&saved.public_url)
-            .bind(&saved.bind_address)
-            .execute(&mut *tx)
-            .await
-            .map_err(unavailable)?;
+            instance::save_network(&mut tx, &saved).await?;
         }
-        tx.commit().await.map_err(unavailable)?;
+        tx.commit().await?;
         Ok(self.settings(saved))
     }
 }

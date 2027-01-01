@@ -15,7 +15,7 @@ use super::{
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::auth::{ADMIN_ID, OidcSettings, User},
-    services::instance::Preferences,
+    models::instance::Preferences,
 };
 
 const OIDC_KEY: &str = "trakkin:oidc";

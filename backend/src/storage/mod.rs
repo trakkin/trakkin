@@ -6,6 +6,7 @@ pub mod connections;
 pub mod database;
 pub mod discovery;
 pub mod images;
+pub(crate) mod instance;
 pub mod mappings;
 pub mod notifications;
 pub mod operations;

@@ -7,9 +7,9 @@ use time::OffsetDateTime;
 use tokio::sync::watch;
 use utoipa::ToSchema;
 
-use super::{InstanceService, VERSION, unavailable};
+use super::{InstanceService, VERSION};
 use crate::{
-    error::ApplicationError, models::notifications::NewNotification,
+    error::ApplicationError, models::notifications::NewNotification, storage::instance,
     storage::notifications::NotificationStore,
 };
 
@@ -53,45 +53,45 @@ impl InstanceService {
         result
     }
 
+    async fn refresh_release_notification(&self) -> Result<(), ApplicationError> {
+        if let Some(version) = instance::release_version(&self.pool).await? {
+            let release = Release::from_version(&version)?;
+            notify(&self.pool, &release).await?;
+        }
+        Ok(())
+    }
+
     pub(crate) async fn check_releases(&self, mut shutdown: watch::Receiver<bool>) {
         let mut changes = self.preferences.subscribe();
-        if let Ok(Some(version)) = sqlx::query_scalar::<_, Option<String>>(
-            "SELECT release_version FROM instance_settings WHERE singleton",
-        )
-        .fetch_one(&self.pool)
-        .await
-            && let Ok(release) = Release::from_version(&version)
-        {
-            let _ = notify(&self.pool, &release).await;
+        if let Err(error) = self.refresh_release_notification().await {
+            tracing::warn!(%error, "refreshing the release notification failed");
         }
         while !*shutdown.borrow() {
             let interval = changes.borrow_and_update().update_interval;
             let delay = if let Some(interval) = interval {
-                match sqlx::query_scalar::<_, Option<OffsetDateTime>>(
-                    "SELECT release_checked_at FROM instance_settings WHERE singleton",
-                )
-                .fetch_one(&self.pool)
-                .await
-                {
+                match instance::last_check(&self.pool).await {
                     Ok(Some(last)) => (last.unix_timestamp() + interval
                         - OffsetDateTime::now_utc().unix_timestamp())
                     .max(0) as u64,
                     Ok(None) => 0,
-                    Err(_) => 60,
+                    Err(error) => {
+                        tracing::warn!(%error, "loading the last update check failed");
+                        60
+                    }
                 }
             } else {
                 0
             };
             tokio::select! {
-                _ = shutdown.changed() => return,
+                _ = shutdown.wait_for(|stopped| *stopped) => return,
                 _ = changes.changed() => continue,
                 _ = tokio::time::sleep(Duration::from_secs(delay)), if interval.is_some() => {}
             }
             if let Err(error) = self.check_release().await {
-                tracing::warn!(%error, "Application update check failed");
+                tracing::warn!(%error, "application update check failed");
             }
             tokio::select! {
-                _ = shutdown.changed() => return,
+                _ = shutdown.wait_for(|stopped| *stopped) => return,
                 _ = changes.changed() => {},
                 _ = tokio::time::sleep(Duration::from_secs(5)) => {}
             }
@@ -131,17 +131,7 @@ fn parse_release(bytes: &[u8], current: &Version) -> Result<Release, Application
 }
 
 async fn save_check(pool: &PgPool, release: Option<&Release>) -> Result<(), ApplicationError> {
-    sqlx::query(
-        "UPDATE instance_settings SET
-    release_checked_at = current_timestamp,
-    release_version = coalesce($1, release_version),
-    release_check_failed = $1 IS NULL
-WHERE singleton",
-    )
-    .bind(release.map(|r| &r.version))
-    .execute(pool)
-    .await
-    .map_err(unavailable)?;
+    instance::save_check(pool, release.map(|r| r.version.as_str())).await?;
     if let Some(release) = release {
         notify(pool, release).await?;
     }
@@ -149,12 +139,12 @@ WHERE singleton",
 }
 
 async fn notify(pool: &PgPool, release: &Release) -> Result<(), ApplicationError> {
-    let notices = NotificationStore::new(pool.clone());
+    let notifications = NotificationStore::new(pool.clone());
     let id = "trakkin-release".to_owned();
     if !release.update_available {
-        return notices.resolve(&id).await;
+        return notifications.resolve(&id).await;
     }
-    notices
+    notifications
         .publish(NewNotification {
             id,
             user_id: None,
@@ -192,38 +182,50 @@ mod tests {
     async fn release_checks_preserve_dismissals_and_resolve_after_an_upgrade() {
         let database = TestDatabase::create().await;
         let pool = database.pool.clone();
-        let notices = NotificationStore::new(pool.clone());
-        let owner = User::shared();
+        let notifications = NotificationStore::new(pool.clone());
+        let admin = User::shared();
         let release = Release {
             version: "2.0.0".into(),
             update_available: true,
         };
         save_check(&pool, Some(&release)).await.unwrap();
         assert_eq!(
-            notices.notifications(&owner).await.unwrap()[0].id,
+            notifications.notifications(&admin).await.unwrap()[0].id,
             "trakkin-release"
         );
         let member = User {
             admin: false,
-            ..owner.clone()
+            ..admin.clone()
         };
-        assert!(notices.notifications(&member).await.unwrap().is_empty());
-        notices.clear(&owner).await.unwrap();
+        assert!(
+            notifications
+                .notifications(&member)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        notifications.clear(&admin).await.unwrap();
         save_check(&pool, None).await.unwrap();
         save_check(&pool, Some(&release)).await.unwrap();
-        assert!(notices.notifications(&owner).await.unwrap().is_empty());
+        assert!(
+            notifications
+                .notifications(&admin)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         let mut release = Release {
             version: "2.1.0".into(),
             update_available: true,
         };
         save_check(&pool, Some(&release)).await.unwrap();
-        let items = notices.notifications(&owner).await.unwrap();
+        let items = notifications.notifications(&admin).await.unwrap();
         assert_eq!(items.len(), 1);
         assert!(items[0].message.contains("2.1.0"));
         release.update_available = false;
         save_check(&pool, Some(&release)).await.unwrap();
         assert!(
-            notices.notifications(&owner).await.unwrap()[0]
+            notifications.notifications(&admin).await.unwrap()[0]
                 .resolved_at
                 .is_some()
         );

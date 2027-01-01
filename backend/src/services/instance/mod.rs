@@ -15,12 +15,14 @@ use trakkin_web::PublicUrl;
 
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
-    storage::audit::{self, AuditEvent},
+    models::instance::Preferences,
+    storage::{
+        audit::{self, AuditEvent},
+        instance,
+    },
 };
 
 pub(crate) use overview::Overview;
-pub(crate) use preferences::Preferences;
-use settings::Network;
 pub(crate) use settings::{InstanceSettings, UpdateInstanceSettings};
 pub(crate) use updates::Release;
 
@@ -52,12 +54,8 @@ fn invalid(message: &str) -> ApplicationError {
 fn managed(variable: &str) -> ApplicationError {
     ApplicationError::new(
         ApplicationErrorCode::AccessDenied,
-        format!("Managed by {variable}"),
+        format!("{variable} controls this setting."),
     )
-}
-
-fn unavailable(_: sqlx::Error) -> ApplicationError {
-    ApplicationError::internal("Instance settings are unavailable")
 }
 
 impl InstanceService {
@@ -69,7 +67,7 @@ impl InstanceService {
         embedded: bool,
         started_at: OffsetDateTime,
     ) -> Result<Self, ApplicationError> {
-        let saved = Network::load(&pool).await?;
+        let saved = instance::network(&pool).await?;
         let url_managed = public_url.configured().is_some();
         let public_url = if url_managed {
             public_url
@@ -111,7 +109,7 @@ impl InstanceService {
     }
 
     pub(crate) async fn record(&self, event: audit::Event<'_>) -> Result<(), ApplicationError> {
-        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
-        event.insert(&mut conn, None, None).await
+        let mut connection = self.pool.acquire().await?;
+        event.insert(&mut connection, None, None).await
     }
 }

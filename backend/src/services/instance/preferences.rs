@@ -1,14 +1,20 @@
 use std::{collections::BTreeMap, env};
 
-use serde::{Deserialize, Serialize};
-use sqlx::{PgConnection, PgPool, types::Json};
+use serde::Deserialize;
+use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use tokio::sync::watch;
 use utoipa::ToSchema;
 
-use super::{InstanceService, invalid, managed, unavailable};
+use super::{InstanceService, invalid, managed};
 use crate::{
-    error::ApplicationError, models::auth::ADMIN_ID, services::auth::AuthService, storage::audit,
+    error::ApplicationError,
+    models::{
+        auth::ADMIN_ID,
+        instance::{Preferences, Setting, SettingSource, Values},
+    },
+    services::auth::AuthService,
+    storage::{audit, instance},
 };
 
 const DEFAULTS: &[(&str, &str)] = &[
@@ -21,29 +27,6 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("RECOVERY_RETENTION_DAYS", "30"),
 ];
 
-type Values = BTreeMap<String, String>;
-
-#[derive(Clone, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-#[schema(
-    description = "A configuration field with its environment variable, effective value and source."
-)]
-pub(crate) struct Setting {
-    variable: String,
-    default_value: String,
-    value: String,
-    source: SettingSource,
-}
-
-#[derive(Clone, Copy, Serialize, ToSchema, PartialEq)]
-#[serde(rename_all = "camelCase")]
-#[schema(description = "The environment overrides application settings and defaults.")]
-enum SettingSource {
-    Default,
-    Application,
-    Environment,
-}
-
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 #[schema(
@@ -52,17 +35,6 @@ enum SettingSource {
 pub(crate) struct SettingChange {
     variable: String,
     value: Option<String>,
-}
-
-#[derive(Clone)]
-pub(crate) struct Preferences {
-    pub password_enabled: bool,
-    pub allow_registration: bool,
-    pub lifetime: Option<i64>,
-    pub idle: Option<i64>,
-    pub update_interval: Option<i64>,
-    pub recovery_days: i32,
-    pub settings: Vec<Setting>,
 }
 
 fn seconds(value: &str) -> Option<i64> {
@@ -83,11 +55,7 @@ fn seconds(value: &str) -> Option<i64> {
 
 impl Preferences {
     pub async fn load(pool: &PgPool) -> Result<watch::Sender<Self>, ApplicationError> {
-        let values: Json<Values> =
-            sqlx::query_scalar("SELECT options FROM instance_settings WHERE singleton")
-                .fetch_one(pool)
-                .await
-                .map_err(unavailable)?;
+        let values = instance::options(pool).await?;
         Ok(watch::channel(Self::parse(&values)?).0)
     }
 
@@ -159,11 +127,7 @@ impl InstanceService {
         auth: &AuthService,
         changes: Vec<SettingChange>,
     ) -> Result<Preferences, ApplicationError> {
-        let Json(mut saved): Json<Values> =
-            sqlx::query_scalar("SELECT options FROM instance_settings WHERE singleton")
-                .fetch_one(&mut *connection)
-                .await
-                .map_err(unavailable)?;
+        let mut saved = instance::options(&mut *connection).await?;
         let before = Preferences::parse(&saved)?;
         let mut auth_changed = false;
         for change in changes {
@@ -217,11 +181,7 @@ impl InstanceService {
                 .await?;
             }
         }
-        sqlx::query("UPDATE instance_settings SET options = $1 WHERE singleton")
-            .bind(Json(saved))
-            .execute(&mut *connection)
-            .await
-            .map_err(unavailable)?;
+        instance::save_options(connection, &saved).await?;
         Ok(after)
     }
 }
