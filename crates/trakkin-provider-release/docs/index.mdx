@@ -1,13 +1,11 @@
 ---
-title: "Package a provider"
-description: "Give Trakkin enough information to choose the right executable before it starts your provider."
+title: "Release metadata and packaging"
+description: "Describe a provider release and publish platform-specific executables under one OCI index."
 ---
 
-Suppose your provider runs on a laptop and a Raspberry Pi. You can publish a single release for both machines. Each gets its own binary and the same metadata.
+## Provider manifest
 
-## Describe the release
-
-Start with `provider.toml` in the provider directory. Here's a minimal example for two Linux builds.
+The official publisher reads `provider.toml` from the provider directory. This example describes a single release for two Linux architectures.
 
 ```toml
 schema = "trakkin.provider/v1"
@@ -17,12 +15,30 @@ platforms = ["linux/amd64", "linux/arm64"]
 protocol = "1.0"
 ```
 
-Keep `id` stable across releases. Bump `version` when you ship a new build. The `protocol` field tells Trakkin which versions of the [provider protocol](/provider-sdk) the executable can speak. Fixing a sign-in bug usually changes only `version`.
+| Field       | Purpose                                                               |
+| ----------- | --------------------------------------------------------------------- |
+| `schema`    | Selects the metadata format.                                          |
+| `id`        | Identifies the provider across releases. Keep it stable.              |
+| `version`   | Identifies this build and must match the running adapter.             |
+| `platforms` | Lists the operating system and architecture of each executable.       |
+| `protocol`  | Specifies the compatible [provider protocol](/provider-sdk) versions. |
 
-## Check the package
+A fix to sign-in can change the provider version while retaining the same protocol requirement.
 
-The official publisher turns the TOML into `provider.json`. If you're writing your own publisher, check that file against the [metadata schema](/schemas/provider-v1.schema.json). In Rust, deserialize it as `trakkin_provider_release::ProviderMetadata` and call `validate()`. Deserialization alone won't catch a duplicate platform.
+## Validation
 
-Each platform's OCI manifest contains the executable and `provider.json`. Put those manifests in one OCI index. Tag the index with the provider ID, `_v` and the release version. For the example above, that's `org.example.tracker_v0.2.0`.
+The publisher converts the manifest to `provider.json`. For a custom publisher, check the JSON against the [metadata schema](/schemas/provider-v1.schema.json).
 
-Use `trakkin_provider_release::release_tag` to construct the tag. It returns `None` if the tag would exceed 128 characters or the version includes build metadata such as `+local`.
+In Rust, deserialize into `trakkin_provider_release::ProviderMetadata` and call `validate()`. Validation checks for duplicate platforms and oversized tags, among other constraints. Call `tags()` to validate the metadata and obtain the registry tags and media types together.
+
+## OCI layout
+
+Create one manifest per platform containing the executable and `provider.json`. Put those manifests in one OCI index. The example above produces the following tags.
+
+| Target        | Tag                                               |
+| ------------- | ------------------------------------------------- |
+| Release index | `org.example.tracker_v0.2.0`                      |
+| Linux AMD64   | `org.example.tracker_platform_linux-amd64_v0.2.0` |
+| Linux ARM64   | `org.example.tracker_platform_linux-arm64_v0.2.0` |
+
+Use `release_tag` and `platform_tag` to construct individual tags. Both return `None` for invalid inputs, including versions with build metadata such as `+local` or tags longer than 128 characters.

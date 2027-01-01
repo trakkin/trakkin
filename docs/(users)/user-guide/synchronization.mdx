@@ -1,45 +1,61 @@
 ---
-title: "Choose what to sync"
-description: "A policy says which libraries to read, which ones to change and how to resolve disagreements."
+title: "Sync policies"
+description: "Choose the libraries and fields to sync, resolve differences between sources and control when changes are applied."
 ---
 
-For a [first sync](../getting-started/first-synchronization.mdx), keep it one-way. Adding a library under **Write to** doesn't make it a source. If you want ratings to travel the other way, make a separate policy for ratings. That way both services can have a say without competing over the same field.
+Open **Synchronization > New policy**. Add the libraries with the values to copy under **Read from**. Add the libraries to update under **Write to**.
 
-## Pick the fields
+A policy works in one direction. For example, you can send progress from a media server to a tracking service and use a second policy to copy ratings back. The [first sync walkthrough](../getting-started/first-synchronization.mdx) shows how to test one direction.
 
-The available choices depend on both ends. A provider that can read a rating may have no way to set one. If a control is missing, check the [provider guides](/providers) before changing the mapping.
+## Fields
 
-- **Progress** can mean a set of completed items or a total. Watching episodes 1, 2 and 4 doesn't mean you've watched through episode 4. Check **Findings** when a destination only accepts a count.
-- **Ratings** are converted to the destination's scale. A five-star scale can't preserve every distinction in a score out of 100.
-- **List status** describes where you are with a title. **List membership** puts it on a particular list. Pair the lists explicitly. If you enable **Mirror this list**, Trakkin can propose removals when the source confirms an item is off the list.
-- **History** adds dated plays. Choose it only if you want those events, even when the destination already knows a title is complete.
+A field needs a source that can read it and a destination that can write it. Check the [provider guides](/providers) for service-specific limits.
 
-**Create missing entries** lets a compatible destination add an identifiable title it doesn't have yet. The service may give a new entry its own default status. Check the first few additions in a preview.
+| Field                      | What it controls                                                                  |
+| -------------------------- | --------------------------------------------------------------------------------- |
+| **Progress**               | Completed items or a count of episodes, chapters or volumes.                      |
+| **Ratings**                | Scores converted to the destination's scale. A narrower scale can lose precision. |
+| **List status**            | The current state of a title, such as watching or completed.                      |
+| **List membership**        | Which titles belong to a paired list, such as favorites.                          |
+| **Start and finish dates** | Dates associated with the title.                                                  |
+| **Times completed**        | How many times you've finished the title.                                         |
+| **Notes**                  | Plain text on private entries.                                                    |
+| **History**                | Individual completed plays with their original dates.                             |
 
-## When two sources disagree
+For **List membership**, pair the source list with a destination list. Enable **Mirror this list** only if you want Trakkin to propose removals when the source confirms that an item is off the list.
 
-Choose a rule for each field. For example, you might want to combine episodes watched on two servers but always take your rating from one account.
+## Gaps in progress
 
-| Rule                  | What happens                                                                               |
-| --------------------- | ------------------------------------------------------------------------------------------ |
-| Combine progress      | Counts the same completed item once. For totals in the same unit, takes the highest total. |
-| Follow source order   | Takes the first source that reports the field. Zero and an explicit blank count.           |
-| Use the latest change | Compares reported change times. Missing or tied times fall back to source order.           |
-| Use the highest value | Keeps the largest reported value.                                                          |
-| Require agreement     | Uses a value only when the sources reporting it agree.                                     |
+When a destination accepts only a number, choose how to convert individual episodes into a count. For example, if you've watched episodes 1, 2 and 4, the policy can report three different values.
 
-Drag libraries into priority order under **Read from**. With the keyboard, press Enter on a handle, move with the arrow keys and press Enter again.
+| Setting                    | Result | Reason                                    |
+| -------------------------- | ------ | ----------------------------------------- |
+| **Stop at the first gap**  | 2      | Episode 3 is the first unwatched episode. |
+| **Use the highest number** | 4      | Episode 4 is the furthest you've reached. |
+| **Count completed items**  | 3      | You've watched three episodes in total.   |
 
-Look through **Write safeguards**. In particular, decide whether existing ratings may be replaced and what an explicit blank should do. A source with no opinion about your score is quite different from one where you've just cleared it.
+## Multiple sources
 
-## Run without babysitting it
+Set a rule for each field. You can combine the episodes watched on two servers and still give one server priority for ratings.
 
-**Enable automatic runs** runs the policy after saving and when a source or mapping changes. The connection's [change checks](./integrations.mdx) determine when Trakkin hears about new activity.
+| Rule                      | Result                                                                                 |
+| ------------------------- | -------------------------------------------------------------------------------------- |
+| **Combine progress**      | Counts each completed item once. For totals in the same unit, uses the highest total.  |
+| **Follow source order**   | Uses the first source that reports the field, including zero or an explicit blank.     |
+| **Use the latest change** | Uses the most recent reported change. Missing or tied times fall back to source order. |
+| **Use the highest value** | Selects the largest reported value.                                                    |
+| **Require agreement**     | Uses a value only if all sources reporting the field agree.                            |
 
-**Review changes before applying** is independent. Leave it on and automatic runs will prepare changes for you. With review off, removals, replaced notes and restarted titles still need your attention.
+Drag libraries into priority order under **Read from**. With a keyboard, press Enter on a handle, move it with the arrow keys and press Enter again.
 
-## Read a run
+## Write safeguards
 
-In **Synchronization**, open **Run history** and select a run. Expand a title and look under **How Trakkin chose these values**. Check the destination and the old value before you approve. Use **Skip** for a change you don't want. Read any lock option carefully if you'd like to keep that decision until the source changes.
+Open **Write safeguards** for the selected fields. To fill in missing ratings while keeping existing ones, leave **Replace existing ratings** off. Enable **Keep existing values when the source reports a blank** to protect a rating if someone clears it on the source.
 
-**Findings** explains what couldn't be matched or safely written. If a write is uncertain, check the destination before you retry. A timeout can happen after the service has saved a change. That's particularly easy to miss with a dated play, where a second attempt could add another event.
+**Create missing entries** allows a destination to add a title it recognizes by identifier. The service may assign a default list status when it creates the entry. Check this in the preview.
+
+## Automatic runs
+
+**Enable automatic runs** starts a run after you save the policy and when a source or mapping changes. The connection's [scan schedule](./integrations.mdx#scheduled-scans) affects when Trakkin detects changes.
+
+**Review changes before applying** controls approval separately. Leave both options on to prepare changes automatically and [review them yourself](./runs.mdx). With review off, removals, note replacements and restarted titles still require approval.

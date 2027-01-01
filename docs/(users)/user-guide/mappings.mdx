@@ -1,27 +1,30 @@
 ---
-title: "Fix a mismatched title"
-description: "Tell Trakkin which entries refer to the same thing, even when services divide them differently."
+title: "Title and episode mappings"
+description: "Check how Trakkin matches entries across libraries and correct a match on your server."
 ---
 
-One service calls it season 2. Another gives it a new title and starts counting episodes at 1 again. The question for Trakkin is which _part_ of the first entry matches the second.
+A mapping identifies the entries or parts of entries that cover the same content. For example, one catalog may list 24 episodes in a single season while another lists two series of 12. A mapping can link episode 13 to episode 1 of the second series.
 
-## Check the evidence first
+## Check a match
 
-Open each entry in **Catalog** and compare its identifiers. Check the year and episode order. A remake, a special and a second season can all share the very same name.
+1. Open the entry in **Catalog** and select its **Mappings** tab. Compare its identifiers with the destination entry. Check the release year and the order of specials.
+2. Look up the identifiers under **Mappings > Records**. Inspect the source of each result and the episode or chapter range it covers.
+3. Compare the record with the [official mappings](/mappings). If a correction has already been published, ask an administrator to refresh the source.
 
-Under **Mappings > Records**, look up the identifiers and check the source of each result. A new installation follows the [official print and video repositories](/mappings). Under **Mappings > Sources**, check that the last refresh succeeded before writing a rule that's already available upstream.
+## Local corrections
 
-## Try a local correction
+Administrators can change the mappings used by everyone on the server. Pause affected automatic policies before editing a match.
 
-1. Pause automatic runs that might act on the change. Open the existing mapping to edit it, or choose **New mapping**.
-2. Use **Choose an entry** to pick each side from your catalog. If only one season matches, select that season. A rule for the whole series could match more than you intend.
-3. Check the generated record. You can also paste a [mapping rule](/mappings-language/language) or upload a `.trk` file in the editor.
-4. Save, then preview the policy again. Check the first and last episode of the affected range.
+1. In **Mappings > Records**, open the shared record and choose **Replace mapping**. If no record exists, choose **New mapping**.
+2. Use **Choose an entry** on each side. Limit the selection to the matching season or range. You can also enter a [mapping rule](/mappings-language/language) directly or use **Upload file** when creating a mapping.
+3. Save the record and preview the policy again. Check the first and last episodes of the affected range.
 
-Editing a shared record saves a local mapping alongside it. The public repository stays untouched. If the correction belongs in the shared data, [submit it on the mapping site](/mappings/contributing).
+To ignore a shared match without replacing it, choose **Exclude mapping**. Use **Restore mapping** to include it again. To undo a local replacement, choose **Revert mapping** where available.
 
-## Which source wins?
+Local changes stay on your server. If the same correction applies to everyone using the catalogs, [submit it to the shared repository](/mappings/contributing).
 
-Open **Mappings > Sources** to see priority, highest first. Clear any filters to reorder sources. A change here can affect many matches. Try a local correction first if only one series is wrong.
+## Shared sources
 
-A shared source follows a branch of a Git repository. Both official repositories use `v1` and start with a six-hour check interval. Removing a source removes its imported mappings and leaves local edits in place. You can export those edits as `local.trk`.
+In **Mappings > Sources**, administrators can check refresh results and drag sources into priority order, highest first. Clear any filters before reordering. Priority changes can affect matches across multiple libraries.
+
+New installations follow the `v1` branch of the official [print](/mappings/repositories/print) and [video](/mappings/repositories/video) repositories. The default check interval is six hours. Removing a source removes its imported mappings and preserves your local edits. You can export local edits as `local.trk`.

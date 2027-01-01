@@ -1,0 +1,40 @@
+---
+title: "Sync runs and approvals"
+description: "Inspect a proposed change, approve it or keep the current value on the destination."
+---
+
+Choose **Preview** on a policy to see what it would change. To inspect an earlier run, open **Synchronization > Run history** and select the run.
+
+## Review a change
+
+Expand a title and check the destination account. Compare the current value with the proposed value. **How Trakkin chose these values** shows which sources contributed to the decision.
+
+| Action            | Effect                                                                                   |
+| ----------------- | ---------------------------------------------------------------------------------------- |
+| **Approve**       | Sends the selected change to the destination.                                            |
+| **Skip**          | Leaves the destination unchanged for this run. A later run can propose the change again. |
+| **Skip and lock** | Keeps the current values for the affected fields until the sources change.               |
+
+For example, use **Skip and lock** to keep a rating you've already set on the destination. You can release a field lock from [Catalog](./catalog.mdx#edit-a-value).
+
+**Approve all changes** includes titles you haven't expanded. The button stays disabled while any library entry removals are pending. Open each one and choose **Review removal** followed by **Confirm removal**, or **Skip** to keep the entry.
+
+If a preview contains an unexpected match, [correct the mapping](./mappings.mdx) and run another preview first.
+
+## Findings
+
+Open **Synchronization > Findings** to investigate entries that couldn't be matched or updated. A run can finish with findings even if other titles synced successfully.
+
+For a missing update, check the [source scan and policy settings](../help/troubleshooting.mdx#missing-progress). If a change would affect the wrong episode, compare the episode order on both services.
+
+## Unconfirmed changes
+
+If a service times out after receiving an update, Trakkin may be unable to confirm the result. Check the destination before retrying, particularly for watch history. Sending a play twice can create a duplicate event.
+
+If the destination already shows the change, scan that library again. If you can't verify the result, pause automatic runs for the policy and [collect the run details](../help/community.mdx).
+
+## Undo a run
+
+Open the run in **Run history**. If **Undo changes** is available, expand it and choose **Preview undo**. Trakkin preserves later edits and skips changes it can't verify. To review the removal of entries the run added, select **Include verified additions for separate removal review** before previewing.
+
+Check each proposed reversal before approving it. Activity records, notifications and provider history may remain. To restore specific fields from an earlier version, use [catalog recovery](./catalog.mdx#restore-an-entry).

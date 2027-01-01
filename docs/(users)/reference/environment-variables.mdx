@@ -1,9 +1,18 @@
 ---
 title: "Environment variables"
-description: "Use these settings to manage an installation from Compose or a service manager."
+description: "Configure the Trakkin server from Docker Compose or a service manager."
 ---
 
-For settings also available in **Administration > Configuration**, an environment value takes precedence over the saved value. Remove the variable and recreate the container to return control to the app. An empty string isn't the same as an unset variable.
+Environment variables override values saved in **Administration > Configuration**. To edit a setting in Trakkin again, remove the variable and recreate the container. Leaving it empty still sets a value.
+
+For example, add this block to the `trakkin` service in `compose.yaml` and run `docker compose up -d` to expire idle sessions after 30 minutes.
+
+```yaml
+environment:
+  TRAKKIN_APP_IDLE_TIMEOUT: 30m
+```
+
+Durations take a positive integer followed by one unit, such as `30m`, `24h` or `7d`. Both session timeouts also accept `never`.
 
 ## Network and storage
 
@@ -30,7 +39,9 @@ For settings also available in **Administration > Configuration**, an environmen
 | `TRAKKIN_APP_SESSION_LIFETIME`        | `24h`. Maximum session age.                                                                              |
 | `TRAKKIN_APP_IDLE_TIMEOUT`            | `never`. Expire an idle session after this duration.                                                     |
 
-To provision the **first administrator**, choose one method. These variables don't reset an existing account.
+## Initial administrator
+
+Choose one method before first startup. These variables have no effect on an existing account.
 
 - Set `TRAKKIN_APP_INITIAL_ADMIN_PASSWORD` and optionally `TRAKKIN_APP_INITIAL_ADMIN_USERNAME` (default `admin`).
 - Configure the issuer and client above, then set `TRAKKIN_APP_INITIAL_ADMIN_OIDC_SUBJECT` to the administrator's `sub` claim.
@@ -42,5 +53,3 @@ To provision the **first administrator**, choose one method. These variables don
 | `TRAKKIN_APP_UPDATE_CHECKS_ENABLED`   | `true`. Check for new server versions.                        |
 | `TRAKKIN_APP_UPDATE_CHECK_INTERVAL`   | `24h`, at least one minute.                                   |
 | `TRAKKIN_APP_RECOVERY_RETENTION_DAYS` | `30`. Positive whole number of days to keep recovery history. |
-
-Durations take a positive integer followed by one unit, such as `30m`, `24h` or `7d`. Both session timeouts also accept `never`.

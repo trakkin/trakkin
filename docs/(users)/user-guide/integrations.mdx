@@ -1,32 +1,35 @@
 ---
-title: "Connect a service"
-description: "Install a provider once on the server. Each person then connects their own account."
+title: "Connections and scans"
+description: "Connect an account, select its libraries and control how often Trakkin checks for changes."
 ---
+
+A **provider** is the software Trakkin uses to communicate with a service. An administrator installs it once. Each person then creates a **connection** with their own account. You can use the same provider for multiple accounts or servers.
 
 ## Install a provider
 
-Open **Integrations > Providers**. Pick your service and inspect the publisher and release before you install it. If you don't have installation controls, ask your Trakkin administrator.
+As an administrator, open **Integrations > Providers**. Select the service, [check the publisher](../maintenance/security.mdx#provider-sources) and install the release.
 
-A fresh install already knows the official source, `https://ghcr.io/trakkin/trakkin-providers`. If the list is empty, open **Integrations > Sources**, refresh the source and check its last error. A service won't appear until it has a published provider for your platform.
+New installations include the official provider source, `https://ghcr.io/trakkin/trakkin-providers`. If a provider is missing, open **Integrations > Sources**, refresh the source and check the last error. A provider needs a published release for your platform to appear.
 
-A source supplies programs that run on your server. You can browse a third-party source before trusting it. [Check the publisher](../maintenance/security.mdx) before you let Trakkin run anything from it.
+## Connect an account
 
-## Connect your account
+1. Open **Integrations > Connections > New connection** and choose a provider.
+2. Name the connection so you can identify the account later, especially if two accounts have libraries with the same name.
+3. Under **Settings & account**, follow the [sign-in instructions for your service](/providers). For a self-hosted service, use a [server address](../getting-started/configuration.mdx#service-addresses) reachable from Trakkin.
+4. Under **Libraries**, select the libraries to include and choose **Save and scan**.
 
-1. Open **Integrations > Connections** and choose **New connection**. Pick a provider.
-2. Give the connection a useful name. "Plex at home" beats "Plex 2" when you're deciding where to send a year's worth of watch history.
-3. Under **Settings & account**, follow the [sign-in steps for your service](/providers). For a self-hosted service, use an address reachable from Trakkin.
-4. Under **Libraries**, choose **Discover** if the list is empty. Check the account beside each library, select the ones you want, then choose **Save and scan**.
+Use **Discover** to refresh the list of available libraries after you add one on the service. Use **Scan all** to refresh the contents of the selected libraries.
 
-Discovery asks which libraries are available. A scan reads the entries in the libraries you've selected. You can discover a new server library without immediately importing its contents.
+## Scheduled scans
 
-## How soon will a change show up?
+Open **Check for changes** on the connection. New connections start with a daily scan. The **Timer** controls when Trakkin runs full scans. Schedules use UTC. For example, `0 3 * * *` runs every day at 03:00 UTC. Check the next scan time in the editor before saving.
 
-Open **Check for changes** on the connection. A new connection starts with a daily scan. There are two separate controls.
+A scan updates your [catalog](./catalog.mdx). To send changes to another service, [create a sync policy](./synchronization.mdx).
 
-- **Timer** schedules full scans. Times are in UTC. For example, `0 3 * * *` means every day at 03:00 UTC. Check the next scan shown by the editor.
-- **Follow changes** looks for updates between scans on services that support it. This runs while an automatic policy reads from the library. Trakkin starts with a full scan to catch up.
+## Updates between scans
 
-A provider may also give you a private webhook URL. Add it to the service that sends the events. Incoming webhooks work independently of the timer. Treat the URL like a secret.
+**Follow changes** is available for services that can report updates between scans. It starts with a full scan and stays active while an automatic policy reads from the library. If the option is disabled, use the timer or scan manually.
 
-If you switch off both checks, you can still scan a library or run a policy yourself. A scan updates your [catalog](./catalog.mdx). A [policy](./synchronization.mdx) decides whether that update should go anywhere else.
+Some providers also supply a private webhook URL. Add it to the sending service and check that the service can reach it. Webhooks work independently of the timer. Keep the URL private.
+
+With both scheduled scans and **Follow changes** off, you can still refresh data by scanning a library or running a policy yourself.

@@ -1,15 +1,15 @@
 ---
-title: "Write a provider"
-description: "A provider is an executable that speaks Trakkin's protocol and knows how to talk to one service."
+title: "Provider development"
+description: "Use the Rust SDK to expose a service's accounts and libraries to Trakkin."
 ---
 
-Start with the [AniList provider](https://github.com/trakkin/trakkin-providers/tree/main/providers/anilist) for a list service or [Jellyfin](https://github.com/trakkin/trakkin-providers/tree/main/providers/jellyfin) for a media server. Each provider has its own Cargo workspace. You can build one on its own.
+A provider is an executable that implements two traits from `trakkin-provider-sdk`. `ControlProvider` manages connections. `LibraryProvider` handles the items and activity in a selected library.
 
-The SDK speaks protocol `1.0.0`. During the handshake, the app and provider check that their protocol major versions agree. Your provider has its own release number.
+For a working example, see [AniList](https://github.com/trakkin/trakkin-providers/tree/main/providers/anilist) for a tracking service or [Jellyfin](https://github.com/trakkin/trakkin-providers/tree/main/providers/jellyfin) for a media server. Each official provider builds in its own Cargo workspace.
 
-## Get a process running
+## Process startup
 
-The Rust crate `trakkin-provider-sdk` supplies the protocol types and a server. Enable its `process` feature for the executable. Here's the entry point for AniList.
+Enable the SDK's `process` feature and pass an adapter constructor to `run_provider`. The AniList executable uses this entry point.
 
 ```rust
 use std::process::ExitCode;
@@ -23,16 +23,32 @@ async fn main() -> ExitCode {
 }
 ```
 
-`run_provider` reads the launch request from standard input and sends a ready message on standard output. Send logs to standard error. A single `println!` before the ready message can break startup.
+The SDK reads a launch request from standard input and writes a ready message to standard output. Send logs to standard error. Any output before the ready message can prevent Trakkin from starting the provider.
 
-## Give the app something to read
+Set `PROVIDER_ID` and `PROVIDER_VERSION` on `ControlProvider` to match [`provider.toml`](/provider-release). The SDK speaks protocol `1.0.0`. The handshake checks protocol major versions independently of the provider's release number.
 
-Implement the SDK's `ControlProvider` for sign-in, opening a connection and discovering libraries. Use a stable key for each library. A user should be able to rename "Movies" to "Films" without losing the association.
+## Connection setup
 
-`LibraryProvider` handles the contents of a library. Start with one kind of item. For each entry, keep the service's own key separate from [references to other catalogs](/identifiers). A Plex server's local key won't identify that episode on someone else's server.
+Implement the control methods in the order a user sets up a connection.
 
-Describe the fields the library actually supports. A service might let you read a date but never set it. Leave writing disabled for that field. Before enabling an operation, [test it against a fixture](./testing.mdx).
+| Method                        | Responsibility                                                       |
+| ----------------------------- | -------------------------------------------------------------------- |
+| `describe_connection`         | Declare settings such as the service URL.                            |
+| `validate_connection`         | Return problems associated with individual fields.                   |
+| `list_authentication_methods` | Describe the sign-in choices and the inputs for each method.         |
+| `open_connection`             | Establish a session from the supplied configuration and credentials. |
+| `discover_libraries`          | Return the libraries visible to the connected account.               |
 
-## Identify the executable
+For interactive sign-in, implement `start_authentication`, `continue_authentication` and `cancel_authentication`. Use a stable library key so a rename from Movies to Films preserves the user's policy.
 
-Use your own provider ID in `provider.toml`. The ID and version must match what the running adapter reports in its handshake. See the [official example](https://github.com/trakkin/trakkin-providers/blob/main/providers/anilist/provider.toml) for the platform names and protocol version. When the adapter is ready, [package a release](/provider-release).
+## Library scans
+
+Start with `LibraryProvider::describe` and `list_items`. Describe the fields the service supports, including which ones it can write. For example, a provider may be able to read a finish date even if the service has no API to change it.
+
+Return stable item keys across scan pages. Use [catalog references](/identifiers) to identify the same content on other services. Implement `get_items` for direct reads by key and `lookup` for supported external references.
+
+## Writes and events
+
+Enable writes only for fields your adapter can update. A rating change should preserve unrelated fields such as progress. Declare side effects when the upstream service changes other values automatically.
+
+Individual plays belong in `list_events`. A total play count alone doesn't provide the timestamp or identity of each event. [Test the adapter](./testing.mdx) before publishing a release.

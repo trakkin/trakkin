@@ -1,9 +1,9 @@
 ---
-title: "Install with Docker"
-description: "Run one container with a persistent volume. Trakkin includes its own PostgreSQL server."
+title: "Docker installation"
+description: "Run Trakkin and its included PostgreSQL server in one container with Docker Compose."
 ---
 
-You'll need Docker with Compose on a machine that can run Linux containers on AMD64 or ARM64. Your media stays where it is. Trakkin talks to your services over the network, so you don't need to mount your movies or books.
+Use a host that can run Linux containers on AMD64 or ARM64. Trakkin connects to your services over the network. It doesn't need access to your media files.
 
 ## Start the server
 
@@ -23,29 +23,36 @@ volumes:
   data:
 ```
 
-This example follows successful builds of `main`. For a stable install, use a [published version](https://github.com/trakkin/trakkin/releases) once one is available. [Choosing an image tag](../maintenance/updating.mdx) explains what moves when you pull.
+This example uses the development image. To install a specific release, replace `main` with a [published image tag](../maintenance/updating.mdx#image-tags).
 
 ```sh
 docker compose up -d
 docker compose logs trakkin
 ```
 
-Look for **Trakkin setup code**. On the first start Trakkin unpacks PostgreSQL and sets up the database. Give it a moment. If you've restarted since copying the code, read the latest log entry.
+On first startup, Trakkin initializes PostgreSQL. Wait for **Trakkin setup code** in the logs. Use the most recent code if the container has restarted.
 
-## Open Trakkin
+## Administrator setup
 
-Go to [http://localhost:8725](http://localhost:8725) on the Docker host. Enter the code and create the first administrator account. A password is the quickest way to start. You can also [set up single sign-on](../user-guide/authentication.mdx) during setup or later.
+Open [http://localhost:8725](http://localhost:8725) on the Docker host. Enter the setup code and create the first administrator account. You can use a password or [configure single sign-on](../user-guide/authentication.mdx).
 
-Running Docker on a server in the cupboard? The port above is only available on that machine. From your computer, open a tunnel, substituting your SSH login and server name.
+### Setup from another computer
+
+The setup screen requires localhost or HTTPS. The Compose file above publishes the port only on the Docker host. To access it remotely, open an SSH tunnel from your computer. Substitute your SSH username and server address.
 
 ```sh
 ssh -N -L 8725:127.0.0.1:8725 you@your-server
 ```
 
-Keep that terminal open and visit the same localhost address on your computer. For regular remote access, [configure HTTPS](./configuration.mdx). The setup screen requires localhost or HTTPS.
+Keep that terminal open and visit the same localhost address on your computer. For regular remote access, [configure HTTPS](./configuration.mdx).
 
-## Keep the volume
+## Persistent storage
 
-The `data` volume holds the database and the key that protects saved credentials. Recreating the container is fine. Removing the volume with `docker compose down -v` erases that data. Keep the Compose project name stable when moving the file, or Compose may create an empty volume.
+The `data` volume stores the database and the master key for saved credentials. Recreating the container keeps this volume. If you move the Compose file, keep the same project name so Compose can find the existing volume.
 
-Open **Activity** and follow the setup guide, or [walk through a first sync](./first-synchronization.mdx).
+<Callout type="warn">
+  `docker compose down -v` removes the volume and its contents. [Back up the database and
+  key](../maintenance/backup-and-restore.mdx) before removing a volume.
+</Callout>
+
+After signing in, open **Activity** for a setup checklist or follow [Your first sync](./first-synchronization.mdx).

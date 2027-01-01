@@ -1,16 +1,20 @@
 ---
-title: "Trace a change"
-description: "Start with Activity when you know something happened but don't know which policy did it."
+title: "Activity and logs"
+description: "Use the workspace timeline to trace a change and the server logs to investigate errors."
 ---
 
-Open the event closest to the time the value changed. Check the connection, the library and the related identifiers. If two accounts have a library called "TV", the account name is usually the quickest clue.
+Open **Activity** and find the event closest to the time the value changed. Check the connection and library, especially when several accounts have a library with the same name.
 
-- A **scan** tells you what arrived in the [catalog](./catalog.mdx). It can finish successfully without sending anything to another account.
-- A **run** belongs to a [policy](./synchronization.mdx). Open its changes to see which destination was involved and whether anything still needs approval.
-- A shared source update can change how titles match, even on a day when you didn't watch anything.
+| Event          | Where to look next                                                                             |
+| -------------- | ---------------------------------------------------------------------------------------------- |
+| Library scan   | Open the entry in [Catalog](./catalog.mdx) to see the value Trakkin received from the service. |
+| Sync run       | Open [Run history](./runs.mdx) to check the destination, approval and delivery of each change. |
+| Mapping update | Inspect the [mapping record](./mappings.mdx) if a title started matching a different entry.    |
 
-## When you need more detail
+A successful scan confirms that Trakkin read the library. To verify a change on another account, check the corresponding run.
 
-An administrator can open **Administration > Audit** to check changes to the server, or **Administration > Logs** to see runtime messages. Filter around the event time. Pause **Live updates** if the line you need keeps moving.
+## Server logs
 
-For a problem you can reproduce, note the time, perform the action once and use **Download diagnostic logs**. Review the file before [sharing an excerpt](../help/community.mdx). Remove private URLs, account details and credentials.
+Administrators can use **Administration > Audit** to review changes to the server and **Administration > Logs** to inspect runtime messages. Filter around the event time. Pause **Live updates** to keep the relevant lines in view.
+
+If you can reproduce an error, note the time and perform the action once. Choose **Download diagnostic logs** and review the file before [sharing an excerpt](../help/community.mdx). Remove private URLs, account details and credentials.

@@ -10,6 +10,7 @@
     "provider-release",
     "mappings-language",
     "mappings-corpus",
+    "documentation",
     "api",
     "..."
   ]

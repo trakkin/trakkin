@@ -1,30 +1,37 @@
 ---
-title: "Troubleshoot a sync"
-description: "Find the first place where the value is wrong. Start at the service and work toward the destination."
+title: "Troubleshooting"
+description: "Diagnose setup errors, missing libraries and unexpected sync results."
 ---
 
-## I can't get through setup
+## Setup code rejected
 
-Read the newest setup code with `docker compose logs --tail=100 trakkin`. If you're opening a plain HTTP address on your LAN, use [the localhost tunnel](../getting-started/installation.mdx) or HTTPS. If a familiar server is asking for a new administrator, check the data volume first.
+Use the newest code from `docker compose logs --tail=100 trakkin`. Open Trakkin over HTTPS or through a [localhost tunnel](../getting-started/installation.mdx#setup-from-another-computer). Plain HTTP on a LAN address won't work for setup.
 
-## I signed in but my library is missing
+If a previously configured server asks you to create an administrator, check the volume mounted at `/config` before continuing.
 
-In **Integrations > Connections**, confirm the service account and run **Discover**. Select the library and choose **Save and scan**. If discovery fails, check the address from the server's point of view. [Provider guides](/providers) cover service-specific sign-in and library requirements.
+## Missing library
 
-## I just watched an episode and nothing happened
+Open **Integrations > Connections**, check the account and choose **Discover**. Select the library and choose **Save and scan**. If discovery fails, verify that the Trakkin host can reach the [server address](../getting-started/configuration.mdx#service-addresses) and that the account can access the library. Check the [provider guide](/providers) for sign-in requirements.
 
-Open the source library in **Catalog**. If the episode isn't marked watched, scan the library. If that fixes it, check the connection's [timer and change settings](../user-guide/integrations.mdx). Following changes needs a supported service and an automatic policy reading that library.
+## Missing progress
 
-If the catalog is already right, preview the policy. Is the library under **Read from**? Is **Progress** selected? A run waiting for review won't send changes until you approve them.
+Follow one title from the source to the destination. Stop at the first place the expected value is missing.
 
-## The preview is empty
+| Check                                                        | Next step                                                                                                          |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| The source service shows the wrong value.                    | Verify the user or profile and correct the value on the service.                                                   |
+| The service is correct but **Catalog** shows an older value. | Scan the source library. If that works, check the [scan schedule](../user-guide/integrations.mdx#scheduled-scans). |
+| **Catalog** is current but there's no run.                   | Check **Read from**, **Progress** and **Enable automatic runs** on the policy. Try **Preview**.                    |
+| The run is waiting for review.                               | [Inspect the change](../user-guide/runs.mdx) and approve it if it's correct.                                       |
 
-Check whether the destination already has the value. Then check **Findings**. Look for a missing [mapping](../user-guide/mappings.mdx), a gap in completed episodes or a safeguard protecting the destination. If the title isn't on the destination list yet, see whether **Create missing entries** is available.
+## Empty preview
 
-## The right episode went to the wrong season
+Check whether the destination already has the proposed value. Open **Synchronization > Findings** and look for an unmatched title, a gap in completed episodes or a safeguard protecting the destination. For a title missing from the destination list, check whether **Create missing entries** is available.
 
-Pause automatic runs and compare both services' episode order. Check for specials counted as regular episodes. Fix the mapping, then preview again. A corrected mapping won't necessarily undo a write that's already happened. Check the affected entry at the destination and look for a [saved version](../user-guide/catalog.mdx).
+## Wrong season or episode
 
-## The service timed out during a write
+Pause automatic runs and compare episode order on the two services. Check where each service places specials. [Correct the mapping](../user-guide/mappings.mdx) and preview again. If Trakkin already wrote the change, review [undo options](../user-guide/runs.mdx#undo-a-run) for that run.
 
-Look at the actual destination before retrying. If the change arrived, scan again. If you still can't tell, keep automatic runs off for that policy and [collect the run details](./community.mdx).
+## Timeout during an update
+
+Check the destination before retrying. If the change arrived, scan the destination library again. If the result is still unclear, pause automatic runs for the policy and [report the problem](./community.mdx).

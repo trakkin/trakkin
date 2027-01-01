@@ -1,19 +1,48 @@
 ---
-title: "When do you need a mapping?"
-description: "An identifier tells you which entry to open. A mapping tells you how much of it belongs to another entry."
+title: "Mapping documents"
+description: "Use trakkin-mappings-language to parse, format and evaluate mapping rules in .trk files."
 ---
 
-Say you finish a twelve-episode show. The tracking service gives its sequel a new page. Your media server puts all twenty-four episodes in a single season. Linking the two titles alone would leave Trakkin guessing which page to update after episode 13.
+A document contains records separated by blank lines. Each record has a statement and may include comments or annotations. A statement relates two selections of catalog content.
 
-| Episode on the server | Entry on the tracker | Episode on the tracker |
-| --------------------- | -------------------- | ---------------------- |
-| 1                     | First part           | 1                      |
-| 12                    | First part           | 12                     |
-| 13                    | Sequel               | 1                      |
-| 24                    | Sequel               | 12                     |
+```text
+example.anime-tracker://movie/41 <=> example.tv-tracker://movie/51
+```
 
-[Write the two ranges](./language.mdx) if you need a rule you can test and share. For a one-off edit, [use the app's mapping editor](/user-guide/mappings). You can also [send a correction to the official repositories](/mappings/contributing).
+Each side of this statement is a [catalog reference](/identifiers). The `<=>` operator says that the two entries cover the same content. To match only part of an entry, add a [selector](./language.mdx) with an episode or chapter range.
 
-## Where the rules live
+## Operators
 
-A document is a plain text `.trk` file. A corpus is a [Git repository of those documents](/mappings-corpus) with a manifest. Your server can follow a branch and refresh its local copy as new changes land.
+| Operator | Meaning                                                                        |
+| -------- | ------------------------------------------------------------------------------ |
+| `<=>`    | The selections are equivalent.                                                 |
+| `=>`     | Completing the left side also completes the right. The reverse is unspecified. |
+| `!<=>`   | Reject equivalence between the selections.                                     |
+| `!=>`    | Completing the left side doesn't count toward the right.                       |
+
+A one-way rule is useful when the left entry includes everything on the right plus extra material. For example, finishing an entire collection can count as finishing a film it contains. Watching the film alone leaves the collection incomplete.
+
+A rejection needs a comment explaining the decision. Use it for a verified mismatch, such as two catalog entries that share a title but refer to different videos.
+
+```text
+# The second entry is a trailer for the film.
+example.anime-tracker://movie/41 !<=> example.tv-tracker://movie/52
+```
+
+## Parsing and evaluation
+
+The Rust API separates syntax from meaning. `parse` returns a document with source spans. `evaluate` resolves a record into the positions and relationships it describes. Share one evaluation budget across the document to bound the total work.
+
+```rust
+use trakkin_mappings_language::{Diagnostic, EvaluationBudget, Meaning, evaluate, parse};
+
+fn meanings(source: &str) -> Result<Vec<Meaning>, Diagnostic> {
+    let document = parse(source)?;
+    let mut budget = EvaluationBudget::default();
+    document.records().iter().map(|record| evaluate(record, &mut budget)).collect()
+}
+```
+
+Use `Document::format` to write a formatted document. Use `Record::assertion_id` to identify the canonical statement and `Record::revision` to detect edits to the record, including its comments.
+
+For collections shared through Git, the [corpus crate](/mappings-corpus) handles the manifest and file layout.

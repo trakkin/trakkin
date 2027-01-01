@@ -1,9 +1,9 @@
 ---
-title: "Follow a sync"
-description: "A scan can succeed even when nothing reaches the other service."
+title: "Synchronization engine"
+description: "How Trakkin turns provider data into a set of changes and verifies the result of each write."
 ---
 
-Take the jump from episode 5 to episode 8 in [your first sync](<../../(users)/getting-started/first-synchronization.mdx>). A media server can report eight separate plays. A list service may have room for just one number.
+The [first sync example](/getting-started/first-synchronization) updates a list from five episodes to eight. The source reports individual watched episodes. The destination stores one number. The engine needs to determine which episodes belong to the list entry before it can calculate that number.
 
 <Diagram
   chart={`graph TD
@@ -13,15 +13,25 @@ Take the jump from episode 5 to episode 8 in [your first sync](<../../(users)/ge
   C --> E[Apply policy rules]
   E --> F[Proposed changes]
   F -->|Approved| G[Destination provider]`}
-  alt="Scans populate the catalog. Mappings identify corresponding positions. The policy selects changes and the destination provider writes approved values."
+  alt="Scans populate the catalog. The engine matches positions using mapping records, applies policy rules and sends approved changes to the destination."
 />
 
-## Locate the discrepancy
+## Scan and match
 
-**Wrong source data.** Start with the account and library returned by the provider. Check the identifiers on a single episode and its parent. An empty field and an explicit request to clear that field have different consequences. Preserve that distinction when translating an API response.
+The [provider](/provider-sdk) supplies stable item keys, external references and the state it can read for the account. Preserve the difference between an unreported field and an explicit blank. Only the latter can indicate that a user cleared a value.
 
-**Right show, wrong episode.** Inspect the rule's positions and episode order. A mapping can pair the entire first season with one list entry. It can also split a season across two entries, each with its own episode 1.
+The engine uses [catalog references](/identifiers) and [mapping rules](/mappings-language) to identify corresponding positions. If a season spans two list entries, each destination has its own episode 1. A correct match at the series level can still leave individual episodes unresolved.
 
-**Right episodes, wrong count.** Look at the policy. If episode 6 is missing, stopping at the first gap yields 5. Taking the highest episode yields 8. Neither result requires another scan.
+## Plan changes
 
-**Right preview, wrong destination.** Check the write result before replaying a request. Setting progress to 8 twice can look harmless. Appending the same watch event twice leaves a duplicate in the user's history.
+The planner applies the policy's field rules to the matched items. For a destination that stores a total, the policy specifies how to handle gaps. If the source reports episodes 1 through 5 and 7 through 8, the contiguous count is 5 and the highest position is 8.
+
+The engine compares the result with the destination's current state and applies write safeguards. Inspect the run's findings for positions that couldn't be matched or changes the provider can't make.
+
+## Deliver and verify
+
+Approved changes go to the destination provider. A service can save a change even if the response never reaches Trakkin. When implementing a provider, distinguish a definite rejection from an uncertain result so the engine can check the destination before retrying.
+
+For a progress update, the destination may already show 8. For a history write, check the event itself. The episode's watched flag alone can't establish whether a specific play was recorded.
+
+The [sync service](https://github.com/trakkin/trakkin/tree/main/backend/src/services/sync) contains the planner, delivery and recovery code.

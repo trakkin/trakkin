@@ -1,16 +1,20 @@
 ---
-title: "Test a provider"
-description: "Check the executable and its manifest together before debugging a live account."
+title: "Provider testing"
+description: "Check the executable against its manifest, then test service behavior with a local fixture."
 ---
 
-With the app and official providers checked out side by side, build a known provider first. Run these commands from `trakkin-providers`.
+## Conformance check
+
+The SDK includes a checker that launches a provider without a service account. It compares the handshake with the manifest and verifies that the provider rejects a write to an unopened connection.
+
+For a working example, check out [trakkin](https://github.com/trakkin/trakkin) and [trakkin-providers](https://github.com/trakkin/trakkin-providers) side by side. Build and test the AniList provider from `trakkin-providers`.
 
 ```sh
 mise run //anilist:build
 mise run //anilist:test
 ```
 
-Then run the SDK's conformance check from `trakkin`.
+From the `trakkin` checkout, pass the executable and its manifest to the checker.
 
 ```sh
 mise exec -- cargo run --locked --manifest-path crates/Cargo.toml \
@@ -19,10 +23,16 @@ mise exec -- cargo run --locked --manifest-path crates/Cargo.toml \
   ../trakkin-providers/providers/anilist/provider.toml
 ```
 
-Substitute your executable and manifest to check your provider. The checker starts the process, verifies its identity and exercises requests against an unopened library. It doesn't need a real account.
+Replace the last two paths to check your provider. If startup fails, check whether the provider writes logs to standard output before the ready message. For an identity error, compare the running adapter's ID and version with the supplied manifest.
 
-## What to test with a fixture
+## Service fixtures
 
-Use a local stand-in for the upstream API. Try returning two pages of entries with the same display title and different IDs. A scan should return both. Then change just one item's progress and inspect the outgoing request. Does it also overwrite the rating?
+Use a local server to reproduce responses from the upstream API. The [AniList tests](https://github.com/trakkin/trakkin-providers/tree/main/providers/anilist/tests) show how to exercise the adapter without personal credentials.
 
-The official [AniList tests](https://github.com/trakkin/trakkin-providers/tree/main/providers/anilist/tests) show how to exercise the adapter against recorded examples. Keep access tokens out of fixtures, including URLs and response headers.
+| Scenario                                                            | Expected behavior                                                               |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Two scan pages contain different IDs with the same display title.   | Both entries appear with distinct keys.                                         |
+| A user updates only progress.                                       | The request preserves the existing rating and notes.                            |
+| A service saves a play and closes the connection before responding. | The adapter reports uncertainty so Trakkin can verify the play before retrying. |
+
+Remove tokens from fixture URLs and headers as well as response bodies.

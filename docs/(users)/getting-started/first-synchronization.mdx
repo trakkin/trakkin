@@ -1,59 +1,62 @@
 ---
 title: "Your first sync"
-description: "Update one list from a media server and check the result before you approve it."
+description: "Set up a one-way sync and approve a single change before applying it to a whole library."
 ---
 
-In this example, we've watched eight episodes of _Delicious in Dungeon_ on Jellyfin. AniList says five. We want to bring AniList up to date and leave our ratings alone. Pick a show you know well and follow along with your own accounts.
+Choose a title that appears on both services with different progress. In this example, Jellyfin shows eight watched episodes of _Delicious in Dungeon_ and AniList shows five. The policy will update AniList and leave ratings unchanged.
 
 <Steps>
 <Step>
-## Connect both services
+## Connect both accounts
 
-An administrator installs the [providers](/providers) for both services under **Integrations > Providers**. You only need to do this once per server.
+An administrator needs to [install the providers](../user-guide/integrations.mdx#install-a-provider) for both services first.
 
-Under **Connections**, choose **New connection** and sign in. Open **Libraries**, select the library you want and choose **Save and scan**. Repeat for the second account.
+1. Open **Integrations > Connections > New connection**. Choose the service and follow its [sign-in instructions](/providers).
+2. Under **Libraries**, select the library that contains your title and choose **Save and scan**.
+3. Repeat for the other service. Wait for both scans to finish.
 
-Find the show in **Catalog**. Check the season and the last episode you watched. If either looks wrong, [check the scan](../user-guide/catalog.mdx) before going any further.
+In **Catalog**, open the title in each library. Check that the source shows the episodes you watched and the destination shows the value you expect to replace.
 
 </Step>
 
 <Step>
-## Set the direction
+## Create a policy
 
-Open **Synchronization > New policy**. A policy is the set of instructions Trakkin will follow each time you run it.
+Open **Synchronization > New policy** and name the policy. Select the source and destination libraries.
 
-- Under **Read from**, pick the library you watch from. Ours is **TV Shows** on the **Living room** server.
-- Under **Write to**, pick the list to update. We're using **Anime** on AniList.
+| Setting       | Example                                                       |
+| ------------- | ------------------------------------------------------------- |
+| **Read from** | **TV Shows** on the Jellyfin connection named **Living room** |
+| **Write to**  | **Anime** on AniList                                          |
 
 <Screenshot
   name="direction"
   alt="TV Shows selected under Read from and Anime under Write to. Progress is on and Ratings is off."
 />
 
-Select **Progress** and leave **Ratings** off. Keep **Stop at the first gap**. That way, skipping straight from episode 5 to episode 8 won't mark 6 and 7 as watched.
+Select only **Progress**. Keep **Stop at the first gap** so the count includes consecutive episodes starting at 1. If episode 6 is missing, progress stays at 5 even if you've watched episode 8.
 
-Give the policy a name you'll recognize, like "Living room to my anime list". Leave **Enable automatic runs** off and **Review changes before applying** on. Choose **Create policy**.
+Leave **Enable automatic runs** off and **Review changes before applying** on. Choose **Create policy**.
 
 </Step>
 
 <Step>
-## Check the preview
+## Preview and approve one change
 
-Choose **Preview** and open the row for your show. Check the account at the receiving end. For _Delicious in Dungeon_, we should see episode progress going from 5 to 8 on AniList.
+Choose **Preview** and expand your title. Check the destination account and the proposed value. In this example, episode progress on AniList increases from 5 to 8.
 
 <Screenshot
   name="preview"
-  alt="The expanded Delicious in Dungeon change shows episode progress increasing from 5 to 8, with a separate Approve button for this entry."
+  alt="The expanded Delicious in Dungeon change shows episode progress increasing from 5 to 8 and an Approve button for this entry."
 />
 
-<Callout type="warn">
-  The preview covers the libraries you selected. **Approve all changes** includes other titles, even ones you haven't
-  opened. Use **Approve** on the individual change to try just that one.
-</Callout>
+Choose **Approve** on that change, then check the new episode count on the destination service.
 
-If the preview pairs the wrong season, leave it unapproved. [Correct the mapping](../user-guide/mappings.mdx) and preview again. If you see no changes, check **Findings** for clues.
+<Callout type="warn">**Approve all changes** applies the entire preview, including changes to other titles.</Callout>
 
 </Step>
 </Steps>
 
-Check the episode count on the destination service. When you're happy with the result, you can [turn on automatic runs](../user-guide/synchronization.mdx) and still review every batch.
+If the preview is empty, check [Findings](../help/troubleshooting.mdx#empty-preview). If the wrong season appears, [check the mapping](../user-guide/mappings.mdx) before approving anything.
+
+Once you've verified the result, you can [enable automatic runs](../user-guide/synchronization.mdx#automatic-runs) and keep reviewing each change.

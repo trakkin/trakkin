@@ -1,4 +1,4 @@
 {
   "title": "Using Trakkin",
-  "pages": ["integrations", "catalog", "synchronization", "mappings", "activity", "authentication"]
+  "pages": ["integrations", "catalog", "synchronization", "runs", "mappings", "activity"]
 }

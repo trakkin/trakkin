@@ -1,43 +1,33 @@
 ---
-title: "Develop with Trakkin"
-description: "Where to start depends on what you want to connect."
+title: "Developer overview"
+description: "Use the HTTP API for a running server or extend Trakkin with providers and mapping rules."
 ---
 
-If a show appears under the wrong season, try a [mapping rule](/mappings-language/language) first. If the service doesn't appear in Trakkin at all, you'll need a [provider](/provider-sdk).
+## Work with a running server
+
+Use the [HTTP API](/api) to access a user's workspace. Start with [authentication](/api/authentication). A client can check the current session with `GET /api/v1/auth/session` and use the session cookie to list connections with `GET /api/v1/connections`.
+
+The [OpenAPI document](/openapi.json) describes the request and response types. To investigate a failed request, find its `X-Request-ID` in the server's diagnostic logs.
+
+## Add a service
+
+A provider runs as a separate process. Trakkin handles scheduling and [synchronization](./architecture/synchronization-engine.mdx). The provider translates between the service's API and Trakkin's provider protocol.
 
 <Cards>
-  <Card title="Follow a sync" href="./architecture/synchronization-engine.mdx">
-    Trace a watched episode from a scan to a proposed change.
-  </Card>
-  <Card title="Read the HTTP API" href="/api">
-    Look up an operation or download the OpenAPI document.
-  </Card>
-</Cards>
-
-## Shared crates
-
-<Cards>
-  <Card title="Identifiers" href="/identifiers">
-    Keep track of which catalog issued an ID.
-  </Card>
   <Card title="Provider SDK" href="/provider-sdk">
-    Get an adapter running and test it with a fixture.
+    Implement sign-in and library scans, then test the executable.
   </Card>
-  <Card title="Provider Releases" href="/provider-release">
-    Package the executable for each platform you support.
-  </Card>
-  <Card title="Mappings Language" href="/mappings-language">
-    Match one long season to two shorter ones.
-  </Card>
-  <Card title="Mappings Corpus" href="/mappings-corpus">
-    Share a collection of rules through a Git repository.
+  <Card title="Provider releases" href="/provider-release">
+    Package the executable and release metadata for each platform.
   </Card>
 </Cards>
 
-## Work on the docs
+## Match catalog entries
 
-Edit the guide beside the code it describes. The app's pages live in `trakkin/docs`. Each public Rust crate has its own `docs` directory alongside `Cargo.toml`. For example, the mapping rule above lives in `trakkin/crates/trakkin-mappings-language/docs`.
+If two services already have providers, a numbering difference can usually be handled with a mapping. For a single correction, use the [mapping editor](/user-guide/mappings#local-corrections). For tools that read or generate mappings, use the same Rust crates as Trakkin.
 
-To preview the site, clone [trakkin-docs](https://github.com/trakkin/trakkin-docs) alongside [trakkin](https://github.com/trakkin/trakkin). Add [trakkin-providers](https://github.com/trakkin/trakkin-providers) and [trakkin-mappings](https://github.com/trakkin/trakkin-mappings) for their guides. In `trakkin-docs`, run `mise install`, `mise run setup` and `mise run dev`. The first run compiles the API exporter. Restart the task after editing a guide to pick up a fresh copy.
-
-For screenshots, run `mise run docs:capture` in the app or mappings checkout after setting up its frontend. Restart the docs task. The examples live under `frontend/tests/docs` in each repository. Edit those examples when the UI changes.
+| Crate                                             | Purpose                                                        |
+| ------------------------------------------------- | -------------------------------------------------------------- |
+| [`trakkin-identifiers`](/identifiers)             | Parse a reference and preserve the catalog's original key.     |
+| [`trakkin-mappings-language`](/mappings-language) | Parse and evaluate rules that relate titles or ranges.         |
+| [`trakkin-mappings-corpus`](/mappings-corpus)     | Read a Git revision and plan changes to a collection of rules. |

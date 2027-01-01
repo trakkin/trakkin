@@ -1,42 +1,44 @@
 ---
-title: "What can I do with Trakkin?"
-description: "Keep your watch and reading progress in sync across the services you already use."
+title: "Trakkin overview"
+description: "Trakkin is a self-hosted app that syncs watch and reading progress across media servers and tracking services."
 ---
 
-You watched episode 8 on Jellyfin. Your anime list still says 5. You could fix the number yourself, and do it again tomorrow after episode 9.
-
-Or you could tell Trakkin where you watch the show and which list to update. It runs on your server. You choose what goes across, right down to keeping your carefully considered two-star rating to yourself.
+You can update an anime list from episodes you watch on Jellyfin, copy movie ratings between accounts or keep two manga lists in sync. Each sync policy specifies where to read from and which fields to change. You can preview the changes before Trakkin sends them.
 
 <Screenshot
   name="catalog"
   alt="The TV Shows library in Trakkin's Catalog, with posters for Delicious in Dungeon, Severance and other shows."
-  caption="Open Catalog to see what your server picked up on its last scan."
+  caption="Catalog shows the entries Trakkin found in a library on its last scan."
 />
 
-## Try it with two accounts
+## Getting started
 
-[Install Trakkin](./getting-started/installation.mdx) and create your administrator account. Pick two [supported services](/providers) with a title in common. For [your first sync](./getting-started/first-synchronization.mdx), you'll get to see exactly what Trakkin would change before anything goes out.
+<Cards>
+  <Card title="Install Trakkin" href="./getting-started/installation.mdx">
+    Start the server with Docker Compose and create the administrator account.
+  </Card>
+  <Card title="Set up your first sync" href="./getting-started/first-synchronization.mdx">
+    Connect two accounts and approve a progress update for one title.
+  </Card>
+</Cards>
+
+## How synchronization works
+
+A [provider](/providers) connects Trakkin to a service. A **connection** gives that provider access to one account. Select the libraries to scan and Trakkin saves a copy of their tracking data in your [catalog](./user-guide/catalog.mdx). Your media files stay on the original server.
+
+A [sync policy](./user-guide/synchronization.mdx) reads the catalog and proposes changes to the destination. For example, a policy can update episode progress on AniList while keeping the ratings you entered there.
 
 <Diagram
   chart={`graph LR
-  A[Jellyfin] -->|8 episodes| B[Preview]
-  B -->|You approve| C[AniList]`}
-  alt="Jellyfin reports eight watched episodes. You check the preview and approve the update to AniList."
+  A[Jellyfin] -->|8 episodes watched| B[Preview]
+  B -->|Approve progress update| C[AniList]`}
+  alt="Jellyfin reports eight watched episodes. Approving the preview updates progress on AniList."
 />
 
-## Already running?
+When services number episodes or chapters differently, [mappings](./user-guide/mappings.mdx) identify the parts that correspond. If a title is missing from a preview, [check the scan and the match](./help/troubleshooting.mdx#empty-preview).
 
-<Cards>
-  <Card title="Where did episode 8 go?" href="./help/troubleshooting.mdx">
-    Trace a missing update from the last scan to the destination.
-  </Card>
-  <Card title="Two seasons or two series?" href="./user-guide/mappings.mdx">
-    Fix a match when the catalogs disagree.
-  </Card>
-  <Card title="Moving servers?" href="./maintenance/backup-and-restore.mdx">
-    Keep your connections working after the move.
-  </Card>
-  <Card title="Missing a service?" href="/provider-sdk">
-    See how to write a provider.
-  </Card>
-</Cards>
+## Other guides
+
+- Check [official providers](/providers) for sign-in steps and supported fields.
+- Search the [official mappings](/mappings) or submit a correction to a shared catalog.
+- Use the [developer guide](/developers) to work with the HTTP API, build a provider or write mapping rules.

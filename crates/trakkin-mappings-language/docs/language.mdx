@@ -1,9 +1,18 @@
 ---
-title: "Write a mapping rule"
-description: "Use two ranges to split a season without losing the episode numbers."
+title: "Selectors and ranges"
+description: "Map a 24-episode season to two 12-episode entries with separate numbering."
 ---
 
-Save this example as `series.trk`. These are sample catalogs, so you can check the document without signing in to a service.
+A bare reference selects a whole entry. Append `::` and a selector to narrow the match. In this example, the TV catalog uses the official order for season 2 and the anime catalog starts a new entry halfway through the season.
+
+| TV catalog                       | Anime catalog     | Corresponding episodes |
+| -------------------------------- | ----------------- | ---------------------- |
+| Season 2, episodes 1 through 12  | Series `20000002` | 1 through 12           |
+| Season 2, episodes 13 through 24 | Series `20000003` | 1 through 12           |
+
+## Define the ranges
+
+Save the two records in `series.trk`. The example uses fictional namespaces, so you can run the language checks without a catalog database.
 
 ```text
 example.anime-tracker://series/20000002 :: episode(episode=1..12) <=> example.tv-tracker://series/20000001 :: episode(episode=1..12, order=official, season=2)
@@ -11,15 +20,11 @@ example.anime-tracker://series/20000002 :: episode(episode=1..12) <=> example.tv
 example.anime-tracker://series/20000003 :: episode(episode=1..12) <=> example.tv-tracker://series/20000001 :: episode(episode=13..24, order=official, season=2)
 ```
 
-## Read the second rule
+The `episode` selector on the right specifies a season, order and inclusive range. Each range contains 12 positions. The second rule pairs episode 13 with episode 1 of series `20000003`, episode 14 with episode 2, and so on through episode 24.
 
-The part before `://` names the catalog's namespace. The rest of the reference identifies a series there. A bare reference addresses the whole entry. The `::` narrows it to a selection.
+## Check the document
 
-On the right we select episodes 13 through 24 in the official order of season 2. On the left we select episodes 1 through 12 of the sequel. Both ends of each range count. The `<=>` pairs the positions in order, so episode 14 matches episode 2.
-
-## Check the file
-
-Use the [mapping CLI](/mappings/maintenance/cli) from the directory containing `series.trk`.
+Run the [mapping CLI](/mappings/maintenance/cli) from the directory containing `series.trk`.
 
 ```sh
 trakkin-mappings language check series.trk
@@ -27,6 +32,6 @@ trakkin-mappings language fmt series.trk > formatted.trk
 trakkin-mappings language evaluate formatted.trk
 ```
 
-The first command should report two assertions and no findings. The formatter puts the selectors in a consistent order. The last command shows how the engine interpreted the rules, including the identity of each assertion.
+The check should report `assertion_count` of 2 and an empty `findings` array. The formatter writes to standard output. The evaluation prints JSON with each assertion's identity and meaning.
 
-A clean check can't tell you whether the sequel really starts at episode 13. Check the episodes on both sides of that boundary before sharing a correction.
+Before submitting a range, verify episodes 12 and 13 in the source catalogs. A syntax check can't detect a split that starts one episode too early.

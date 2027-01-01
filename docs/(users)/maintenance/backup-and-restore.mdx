@@ -1,46 +1,63 @@
 ---
-title: "Back up and restore Trakkin"
-description: "Keep the database dump and the master key that was in use when you made it."
+title: "Backup and restore"
+description: "Back up the database and its matching master key to recover a server or move it to a new host."
 ---
 
-If you only want yesterday's rating back, try [catalog recovery](../user-guide/catalog.mdx) first. Restoring the database rolls back the whole instance, including other people's accounts. It can't undo a change already sent to a service.
+Restoring a database rolls back all workspaces on the server. Changes already sent to other services remain there. To repair a specific update, use [Undo changes](../user-guide/runs.mdx#undo-a-run) or [catalog recovery](../user-guide/catalog.mdx).
+
+These commands use the [Docker Compose installation](../getting-started/installation.mdx). If you manage your own database, follow the [external PostgreSQL instructions](#external-postgresql).
 
 ## Back up the included database
 
-From the directory containing your Compose file, pick a fresh location for the backup. These commands use the service name from the [installation guide](../getting-started/installation.mdx).
+Run the commands from your Compose directory. Choose new filenames for each backup. Redirecting the output overwrites any file with the same name.
 
 ```sh
 umask 077
 docker compose exec -T trakkin trakkin dump > trakkin.dump
 ```
 
-Check that the command succeeded. Shell redirection can leave an empty file behind even on failure. The first `trakkin` is the Compose service. The second is the program inside it. `-T` keeps the terminal out of the binary data.
+Check that the command succeeded and the archive contains data. Keep `-T` so the terminal cannot alter the binary output.
 
-The dump is a compressed PostgreSQL archive. **It isn't encrypted and doesn't include the master key.** Store it somewhere private, off the server. Copy the key to secure storage separately.
+<Callout type="warn">
+  The dump is an unencrypted PostgreSQL archive. Keep it in private storage off the server. Store the corresponding
+  master key separately.
+</Callout>
+
+## Save the master key
+
+If Trakkin manages the key, copy it from the data volume.
 
 ```sh
 docker compose exec -T trakkin cat /config/master.key > master.key
 ```
 
-If you set `TRAKKIN_APP_MASTER_KEY`, save that value instead. Keep your Compose file and any externally supplied settings too. A key you rotate next month won't unlock this month's dump.
+If you set `TRAKKIN_APP_MASTER_KEY`, save that value instead. Save your Compose file and any externally supplied settings with the backup. After [key rotation](./security.mdx#master-key-rotation), retain the previous key for as long as you keep dumps that depend on it.
 
-## Test a restore
+## Restore the included database
 
-Use a separate Compose project with an empty volume for a rehearsal. Keep the original server's volume out of that project. Use the same image version and avoid starting a second live server with the same accounts.
+To test a backup, use a separate Compose project with an empty volume. Use the same image version and avoid starting a second live server with the same accounts.
 
-**A successful restore replaces the target database.** Stop Trakkin first. If the target already has the matching key, skip the key copy. For a fresh volume, put the saved file in place before restoring.
+**A restore replaces the target database.** Check the Compose project and volume, then stop Trakkin.
 
 ```sh
 docker compose stop trakkin
+```
+
+On a fresh volume, copy the saved key before restoring. Skip this step if the correct key is already in place or you supply the key through the environment.
+
+```sh
 docker compose run --rm -T --entrypoint sh trakkin -c 'umask 077; set -C; cat > /config/master.key' < master.key
+```
+
+The copy refuses to overwrite an existing file. If it fails, check the volume and key before continuing. Once the matching key is available, restore the archive.
+
+```sh
 docker compose run --rm -T trakkin restore - < trakkin.dump
 ```
 
-The key command refuses to overwrite an existing file. If it fails, check the volume and key before continuing. If you manage the key through the environment, supply the original value instead of copying a file.
-
 Read the restore report. Trakkin removes credentials it can't open, which can include OpenID Connect credentials. If that was unexpected, put the right key in place and repeat the restore from the original dump.
 
-## Bring the restored server online
+## After a restore
 
 1. Run `docker compose up -d` and sign in again. Old sessions have been cleared.
 2. Refresh **Integrations > Sources**, check provider installations and reconnect accounts as needed. Replace old webhook URLs at the sending services.
@@ -51,4 +68,4 @@ Read the restore report. Trakkin removes credentials it can't open, which can in
 
 Use [pg_dump](https://www.postgresql.org/docs/current/app-pgdump.html) and [pg_restore](https://www.postgresql.org/docs/current/app-pgrestore.html) with your database server. Keep the matching master key just as you would for the included database.
 
-With the app stopped and `TRAKKIN_APP_DATABASE_URL` pointing at the restored database, run `docker compose run --rm -T trakkin restore` **without a file**. This performs the session and credential cleanup. Then follow the same restart checks.
+With the app stopped and `TRAKKIN_APP_DATABASE_URL` pointing at the restored database, run `docker compose run --rm -T trakkin restore` **without a file**. This performs the session and credential cleanup. Then follow the [restart checks](#after-a-restore).

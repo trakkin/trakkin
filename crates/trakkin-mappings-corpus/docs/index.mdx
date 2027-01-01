@@ -1,13 +1,13 @@
 ---
-title: "Host a mapping repository"
-description: "A shared source starts with a Git branch and a manifest at its root."
+title: "Mapping repositories"
+description: "Create a Git repository of mapping documents and validate changes with trakkin-mappings-corpus."
 ---
 
-For a private correction on one server, [save a local rule](/user-guide/mappings). A repository is useful when several people need the same fixes.
+A **corpus** is a collection of [mapping documents](/mappings-language) with a manifest and a defined file layout. Trakkin can follow a branch of the repository directly. For a correction that applies to one server, use a [local mapping](/user-guide/mappings#local-corrections).
 
-## Start a corpus
+## Repository manifest
 
-Create a Git repository. Put `manifest.toml` at the root. This minimal example uses the fictional catalogs from the [language guide](/mappings-language/language).
+Create `manifest.toml` at the root of a Git repository. This example uses two fictional catalogs.
 
 ```toml
 version = 1
@@ -19,18 +19,49 @@ licenses = ["CC0-1.0"]
 "example.tv-tracker" = {}
 ```
 
-Pick an instance name you can keep and a license appropriate for your data. Quote dotted namespace names so TOML reads each as a single key. The manifest's `version` describes the file format. The Git branch is a separate choice.
+Choose a stable instance name and a license appropriate for your data. Quote each dotted namespace so TOML treats it as a single key. The format version and the Git branch are independent.
 
-Commit the manifest. From the checkout, check the branch you've committed to.
+Commit the manifest on `main` and run the [mapping CLI](/mappings/maintenance/cli) from the checkout.
 
 ```sh
 trakkin-mappings corpus check --corpus . --branch main
 ```
 
-## Add records
+An empty corpus reports zero assertions. The check reads the committed revision, so changes in the working directory have no effect.
 
-The default root for mapping files is `mappings/`. Files are grouped by the namespaces in a record and split into smaller files called shards. A valid standalone `.trk` file can fail the corpus check if you drop it in an arbitrary directory.
+## Plan a change
 
-Use `trakkin-mappings corpus plan` to preview a patch and inspect the paths and contents it proposes. The command leaves the checkout alone. After committing the changes, run `corpus check` again. It reads the Git revision, so uncommitted edits won't appear in the result.
+The default layout groups records under `mappings/` by namespace and splits each group into files called shards. Use `corpus plan` to determine the path and contents for a new record. Save this patch as `addition.json`.
 
-Publish the branch to a Git server your Trakkin instance can reach. Under **Mappings > Sources**, add the repository URL and select that branch. After the first refresh, look up a known record to check which source supplied it.
+```json
+{
+  "edits": [
+    {
+      "action": "add",
+      "text": "example.anime-tracker://movie/41 <=> example.tv-tracker://movie/51"
+    }
+  ]
+}
+```
+
+```sh
+trakkin-mappings corpus plan --corpus . --branch main addition.json
+```
+
+The plan lists the affected files and records without modifying the checkout. Apply the proposed file contents, commit the changes and run `corpus check` again. The example should now report one assertion.
+
+## Read a revision in Rust
+
+The CLI accepts a short branch name such as `main`. Pass the full Git reference, `refs/heads/main`, to the Rust API.
+
+```rust
+use trakkin_mappings_corpus::{Corpus, GitRepository};
+
+let git = GitRepository::open(".")?;
+let mut corpus = Corpus::local(git, "refs/heads/main", "example-video")?;
+let snapshot = corpus.refresh()?;
+```
+
+Use `Corpus::local` when the expected instance is known. `Corpus::local_inferred` reads that identity from the manifest. A successful refresh makes the validated snapshot available through `visible()`.
+
+To share the corpus, publish the branch to a Git server and add its URL and branch under **Mappings > Sources** in Trakkin.

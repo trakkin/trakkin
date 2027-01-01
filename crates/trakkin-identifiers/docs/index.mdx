@@ -1,9 +1,11 @@
 ---
-title: "Identify a catalog entry"
-description: "Two catalogs can both have a series numbered 42. Which one did your provider find?"
+title: "Catalog references"
+description: "Use trakkin-identifiers to preserve a catalog's identity and the exact key it assigned to an entry."
 ---
 
-Keep the catalog's name with the key it gave you. A `NativeRef` from `trakkin-identifiers` has a namespace before `://` and the catalog's own key after it.
+## Native references
+
+A `NativeRef` combines a namespace and an opaque key separated by `://`. The namespace identifies the catalog that issued the key. The same key can refer to unrelated titles in different catalogs.
 
 ```rust
 use trakkin_identifiers::NativeRef;
@@ -13,14 +15,18 @@ assert_eq!(series.namespace(), "example.tv-tracker");
 assert_eq!(series.opaque(), "series/0042");
 ```
 
-The leading zeros matter. Unless the catalog says otherwise, `series/0042` and `series/42` are different keys. Treat the part after `://` as opaque. Running it through a URL parser can change it.
+Keep the key exactly as the catalog supplies it. Converting `0042` to an integer would change the reference to `series/42`. A URL parser may also normalize parts of the key.
 
-## Choose a namespace
+## Validation rules
 
-If you're writing a [provider](/provider-sdk), check which namespaces the [mapping repository](/mappings-corpus) already uses. Two providers reporting the same catalog entry should produce exactly the same reference.
+| Part           | Requirement                                                                                                                       |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Namespace      | Starts with a lowercase ASCII letter. Subsequent characters can be lowercase ASCII letters, digits, dots, underscores or hyphens. |
+| Key            | Contains at least one character and no control characters.                                                                        |
+| Full reference | At most 4,096 bytes, including the namespace and separator.                                                                       |
 
-For a new namespace, start with a lowercase ASCII letter. The rest can contain lowercase ASCII letters, digits, dots, underscores and hyphens. The key must contain at least one character and no control characters. The entire reference must fit in 4,096 bytes.
+## Provider item keys
 
-## What if the season numbers disagree?
+A provider uses the service's own item key to read or update an entry. That key may be unique only within a library. For matching across services, report a reference in a namespace recognized by the [mapping corpus](/mappings-corpus).
 
-Keep the reference for the series. Put the season and episode numbers in a [mapping rule](/mappings-language/language). That way one series can match several entries elsewhere without a new ID for every episode.
+If a catalog identifies a whole series, keep the series reference and express season and episode positions in a [selector](/mappings-language/language). This lets one reference participate in several mappings.

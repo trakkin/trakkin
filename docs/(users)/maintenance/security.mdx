@@ -1,25 +1,27 @@
 ---
-title: "Protect your server"
-description: "Decide who can reach Trakkin and whose code can run with access to your accounts."
+title: "Server security"
+description: "Restrict access to the server and verify the software that handles your service credentials."
 ---
 
-## Before sharing access
+## Network access
 
 Use [HTTPS](../getting-started/configuration.mdx) and give each person a [separate login](../user-guide/authentication.mdx). Keep the setup code out of screenshots. A server with sign-in disabled gives anyone who reaches it administrator access.
 
 If you publish Trakkin through a proxy, check that users can't bypass the proxy by connecting to the container's port directly. Review [Docker's port publishing behavior](https://docs.docker.com/engine/network/port-publishing/) before changing the example port mapping.
 
-## Before installing a provider
+## Provider sources
 
-A provider can make network requests and use credentials for its connections. Adding a source lets you inspect its offerings. Trusting it lets Trakkin run its programs.
+A provider can make network requests and use credentials for its connections. You can browse a source before you trust it. Trusting the source allows Trakkin to run its providers.
 
 For a third-party source, get the signing key or the expected certificate identity and issuer from the publisher through a channel you trust. Compare them with the release details. A manual approval covers the displayed digest only. If a familiar version suddenly has a different digest, stop and check with the publisher.
 
 Mapping repositories contain data. They don't install a provider, but a bad match can still send progress to the wrong title. Check a preview after changing sources.
 
-## If a credential leaks
+## Exposed credentials
 
-Revoke it at the service that issued it, reconnect in Trakkin and check activity on both sides. Rotating Trakkin's master key changes how stored credentials are protected. It won't invalidate a token someone already copied.
+Revoke the credential at the service that issued it. Reconnect the account in Trakkin and review activity on both services. Rotating Trakkin's master key changes how stored credentials are protected. It won't invalidate a token someone already copied.
+
+## Master key rotation
 
 If you use the included database and Trakkin manages the key file, [make a backup](./backup-and-restore.mdx) before rotating the key.
 
