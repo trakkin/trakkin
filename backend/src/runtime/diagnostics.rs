@@ -10,7 +10,7 @@ use tracing_subscriber::{
 };
 use uuid::Uuid;
 
-use super::logs::{LOG_FILENAME, MAXIMUM_LOG_FILE_BYTES, RETAINED_LOG_ARCHIVES};
+use super::logs::{LOG_FILENAME, MAX_LOG_FILE_BYTES, RETAINED_LOG_ARCHIVES};
 
 tokio::task_local! {
     static REQUEST_ID: Option<Uuid>;
@@ -19,11 +19,8 @@ tokio::task_local! {
 pub fn initialize(data_directory: &Path) -> io::Result<WorkerGuard> {
     let log_directory = data_directory.join("logs");
     fs::create_dir_all(&log_directory)?;
-    let appender = rolling_file_appender(
-        &log_directory,
-        MAXIMUM_LOG_FILE_BYTES,
-        RETAINED_LOG_ARCHIVES,
-    )?;
+    let appender =
+        rolling_file_appender(&log_directory, MAX_LOG_FILE_BYTES, RETAINED_LOG_ARCHIVES)?;
     let (writer, guard) = tracing_appender::non_blocking(appender);
     let level = std::env::var("TRAKKIN_APP_LOG_LEVEL").unwrap_or_else(|_| "info".into());
     tracing_subscriber::registry()
@@ -34,7 +31,6 @@ pub fn initialize(data_directory: &Path) -> io::Result<WorkerGuard> {
         .map_err(io::Error::other)?;
     install_panic_hook();
     tracing::info!(
-        event.name = "runtime.logging_initialized",
         application.version = env!("CARGO_PKG_VERSION"),
         process.id = std::process::id(),
         runtime.os = std::env::consts::OS,
@@ -42,9 +38,9 @@ pub fn initialize(data_directory: &Path) -> io::Result<WorkerGuard> {
         runtime.timezone_offset = %chrono::Local::now().offset(),
         logging.level = %level,
         logging.format = "jsonl",
-        logging.maximum_file_bytes = MAXIMUM_LOG_FILE_BYTES,
+        logging.maximum_file_bytes = MAX_LOG_FILE_BYTES,
         logging.retained_archives = RETAINED_LOG_ARCHIVES,
-        "Diagnostic logging initialized"
+        "diagnostic logging initialized"
     );
     Ok(guard)
 }
@@ -129,13 +125,13 @@ mod tests {
         for (level, verbose) in [("info", false), ("debug", true)] {
             let (dispatch, logs) = capture_logs(level);
             tracing::dispatcher::with_default(&dispatch, || {
-                tracing::info!(target: "trakkin::worker", "Task completed");
-                tracing::debug!(target: "trakkin::worker", "Technical detail");
+                tracing::info!(target: "trakkin::worker", "task completed");
+                tracing::debug!(target: "trakkin::worker", "technical detail");
                 tracing::debug!(target: "sqlx::query", "private-query-values");
             });
             let logs = logs.text();
-            assert!(logs.contains("Task completed"));
-            assert_eq!(logs.contains("Technical detail"), verbose);
+            assert!(logs.contains("task completed"));
+            assert_eq!(logs.contains("technical detail"), verbose);
             assert!(!logs.contains("private-query-values"));
         }
         assert!(log_filter("trace,sqlx=trace").is_err());

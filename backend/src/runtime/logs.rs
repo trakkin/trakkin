@@ -12,11 +12,11 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncSeekExt, BufReader},
 };
 
-pub const MAXIMUM_LOG_FILE_BYTES: u64 = 8 * 1024 * 1024;
+pub const MAX_LOG_FILE_BYTES: u64 = 8 * 1024 * 1024;
 pub const RETAINED_LOG_ARCHIVES: usize = 7;
 pub const LOG_FILENAME: &str = "trakkin.jsonl";
-const MAXIMUM_RECORD_BYTES: usize = 1024 * 1024;
-const MAXIMUM_TAIL_RECORDS: usize = 1_000;
+const MAX_RECORD_BYTES: usize = 1024 * 1024;
+const MAX_TAIL_RECORDS: usize = 1_000;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct LogRecord {
@@ -99,7 +99,7 @@ impl LogReader {
                     .map_or(available.len(), |index| index + 1);
                 complete = available[consumed - 1] == b'\n';
                 if !oversized {
-                    if line.len().saturating_add(consumed) > MAXIMUM_RECORD_BYTES {
+                    if line.len().saturating_add(consumed) > MAX_RECORD_BYTES {
                         oversized = true;
                         line.clear();
                     } else {
@@ -285,7 +285,7 @@ impl LogStore {
         loop {
             while let Some(record) = reader.next().await? {
                 records.push(record);
-                if records.len() == MAXIMUM_TAIL_RECORDS {
+                if records.len() == MAX_TAIL_RECORDS {
                     return Ok(LogTail::Entries(records));
                 }
             }
@@ -357,8 +357,7 @@ mod tests {
         file.write_all(b"\n").unwrap();
         let completed = tail(&store, newest).await.unwrap();
         assert_eq!(completed.len(), 1);
-        file.write_all(&vec![b'x'; MAXIMUM_RECORD_BYTES + 1])
-            .unwrap();
+        file.write_all(&vec![b'x'; MAX_RECORD_BYTES + 1]).unwrap();
         file.write_all(b"\n").unwrap();
         file.write_all(event).unwrap();
         let recovered = tail(&store, &completed[0].cursor).await.unwrap();
@@ -366,11 +365,11 @@ mod tests {
         fs::remove_file(archive).unwrap();
         assert!(tail(&store, &initial[0].cursor).await.is_none());
 
-        fs::write(&path, event.repeat(MAXIMUM_TAIL_RECORDS + 3)).unwrap();
-        let all = store.page(None, None, MAXIMUM_TAIL_RECORDS + 3).await;
+        fs::write(&path, event.repeat(MAX_TAIL_RECORDS + 3)).unwrap();
+        let all = store.page(None, None, MAX_TAIL_RECORDS + 3).await;
         let all = all.unwrap().entries;
         let batch = tail(&store, &all[0].cursor).await.unwrap();
-        assert_eq!(batch.len(), MAXIMUM_TAIL_RECORDS);
+        assert_eq!(batch.len(), MAX_TAIL_RECORDS);
         let last = &batch.last().unwrap().cursor;
         let remainder = tail(&store, last).await.unwrap();
         assert_eq!(remainder.len(), 2);

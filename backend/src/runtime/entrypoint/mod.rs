@@ -80,11 +80,11 @@ async fn run() -> Result<(), MainError> {
     );
     let result = run_configured(configuration).await;
     match &result {
-        Ok(()) => info!("Trakkin stopped"),
+        Ok(()) => info!("application stopped"),
         Err(error) => error!(
             error.stage = error.stage(),
-            error.message = %error,
-            "Trakkin stopped with an error"
+            %error,
+            "application failed"
         ),
     }
     result
@@ -118,14 +118,18 @@ async fn run_configured(configuration: Configuration) -> Result<(), MainError> {
     {
         Ok(bound) => bound,
         Err(error) => {
-            error!(startup.stage = "listener_bind", "Trakkin startup failed");
+            error!(startup.stage = "listener_bind", %error, "application startup failed");
             let _ = host.shutdown().await.inspect_err(|error| {
-                tracing::error!(%error, "database cleanup after startup failure failed");
+                tracing::error!(%error, "database cleanup failed during startup");
             });
             return Err(error);
         }
     };
-    info!(bind.address = %instance.bind_address, startup.stage = "listener_bound", "HTTP listener bound");
+    info!(
+        bind.address = %instance.bind_address,
+        startup.stage = "listener_bound",
+        "bound HTTP listener"
+    );
     let mut runtime = host
         .into_runtime(
             &configuration.data_directory,
@@ -135,14 +139,15 @@ async fn run_configured(configuration: Configuration) -> Result<(), MainError> {
             instance,
         )
         .await
-        .inspect_err(|_| {
+        .inspect_err(|error| {
             error!(
                 startup.stage = "runtime_initialize",
-                "Trakkin startup failed"
+                %error,
+                "application startup failed"
             );
         })?;
     let router = http::router(runtime.application(), configuration.data_directory);
-    info!(startup.stage = "server_started", "HTTP server started");
+    info!(startup.stage = "server_started", "started HTTP server");
     let (server, worker_failure) = {
         let (stop_server, server_shutdown) = oneshot::channel();
         let mut server = pin!(
@@ -161,12 +166,15 @@ async fn run_configured(configuration: Configuration) -> Result<(), MainError> {
                 }
             } => {
                 if let Some(error) = &failure {
-                    error!(%error, "stopping host after a background worker failed");
+                    error!(%error, "background worker failed");
                 }
                 runtime.begin_shutdown();
                 let _ = stop_server.send(());
                 let drained = timeout(HTTP_SHUTDOWN_GRACE_PERIOD, server).await.unwrap_or_else(|_| {
-                    warn!(shutdown.stage = "http_server", "HTTP drain deadline exceeded");
+                    warn!(
+                        shutdown.stage = "http_server",
+                        "deadline for draining HTTP connections exceeded"
+                    );
                     Ok(())
                 });
                 (drained, failure)
@@ -174,14 +182,11 @@ async fn run_configured(configuration: Configuration) -> Result<(), MainError> {
         }
     };
     let shutdown = runtime.shutdown().await;
-    if server.is_err() {
-        error!(
-            shutdown.stage = "http_server",
-            "HTTP server stopped with an error"
-        );
+    if let Err(error) = &server {
+        error!(shutdown.stage = "http_server", %error, "serving HTTP failed");
     }
-    if shutdown.is_err() {
-        error!(shutdown.stage = "host_runtime", "host shutdown failed");
+    if let Err(error) = &shutdown {
+        error!(shutdown.stage = "host_runtime", %error, "host shutdown failed");
     }
     if let Some(error) = worker_failure {
         return Err(HostError::from(error).into());
@@ -202,7 +207,8 @@ pub(super) async fn shutdown_signal() {
                     _ = terminate.recv() => {}
                 }
             }
-            Err(_) => {
+            Err(error) => {
+                warn!(%error, "listening for SIGTERM failed");
                 let _ = tokio::signal::ctrl_c().await;
             }
         }
