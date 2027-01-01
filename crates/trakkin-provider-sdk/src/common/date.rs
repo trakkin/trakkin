@@ -1,20 +1,20 @@
 pub use crate::wire::trakkin::common::v1::CalendarDate;
 
-use super::Failure;
+use super::ValidationError;
 
 impl CalendarDate {
-    pub fn new(year: i32, month: i32, day: i32) -> Result<Self, Failure> {
+    pub fn new(year: i32, month: i32, day: i32) -> Result<Self, ValidationError> {
         let date = Self { year, month, day };
         date.validate()?;
         Ok(date)
     }
 
-    pub fn validate(&self) -> Result<(), Failure> {
+    pub fn validate(&self) -> Result<(), ValidationError> {
         self.calendar().map(|_| ())
     }
 
-    fn calendar(&self) -> Result<time::Date, Failure> {
-        let invalid = || Failure::invalid("a complete, valid Gregorian date is required");
+    fn calendar(&self) -> Result<time::Date, ValidationError> {
+        let invalid = || ValidationError::Invalid("calendar date");
         if !(1..=9999).contains(&self.year) {
             return Err(invalid());
         }

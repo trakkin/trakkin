@@ -3,135 +3,56 @@ use std::time::Duration;
 use prost::Message;
 
 use super::{
-    ControlResult, Failure, common_wire,
-    model::{self, AuthenticationState, Health, ImageReference},
-    validation::{self, ValidationError},
-    wire::{self, AuthenticationStatus, HealthStatus, read_image_request},
+    AuthenticationProgress, AuthenticationState, Failure, Health, ImageReference, ReadImageRequest,
+    validation,
+    wire::{self, AuthenticationStatus, HealthStatus, read_image_request::Image},
 };
-use crate::{codec::Wire, common::time};
+use crate::{
+    codec::{Wire, decode_many, encode_many},
+    common::{
+        MAX_MESSAGE_BYTES, ValidationError, checked, require,
+        time::{MAX_DURATION_SECONDS, nonnegative_duration},
+    },
+};
 
-pub(super) const MAXIMUM_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
-
-pub(super) trait Outcome: Message {
-    type Payload;
-
-    fn pack(result: Result<Self::Payload, common_wire::Failure>) -> Self;
-
-    fn unpack(self) -> Result<Result<Self::Payload, common_wire::Failure>, ValidationError>;
+crate::codec::outcomes! {
+    wire::{DescribeConnectionResponse, describe_connection_response}
+        => wire::DescribeConnectionResult;
+    wire::{ValidateConnectionResponse, validate_connection_response}
+        => wire::ValidateConnectionResult;
+    wire::{ListAuthenticationMethodsResponse, list_authentication_methods_response}
+        => wire::ListAuthenticationMethodsResult;
+    wire::{StartAuthenticationResponse, start_authentication_response}
+        => wire::AuthenticationProgress;
+    wire::{ContinueAuthenticationResponse, continue_authentication_response}
+        => wire::AuthenticationProgress;
+    wire::{CancelAuthenticationResponse, cancel_authentication_response} => ();
+    wire::{OpenConnectionResponse, open_connection_response} => wire::OpenConnectionResult;
+    wire::{DiscoverLibrariesResponse, discover_libraries_response}
+        => wire::DiscoverLibrariesResult;
+    wire::{ReadImageResponse, read_image_response} => wire::Image;
 }
 
-pub(super) fn check_message_size(
-    message: &impl Message,
-    maximum: usize,
-) -> Result<(), ValidationError> {
-    if message.encoded_len() > maximum {
-        Err(ValidationError::Invalid("control message byte budget"))
-    } else {
-        Ok(())
-    }
-}
-
-pub(super) fn decode<M: Wire>(value: M::Proto) -> Result<M, ValidationError> {
-    M::from_wire(value).map_err(|_| ValidationError::Invalid("control model"))
-}
-
-pub(super) fn decode_many<M: Wire>(values: Vec<M::Proto>) -> Result<Vec<M>, ValidationError> {
-    values.into_iter().map(decode).collect()
-}
-
-pub(super) fn encode_many<M: Wire>(values: Vec<M>) -> Vec<M::Proto> {
-    values.into_iter().map(Wire::into_wire).collect()
-}
-
-macro_rules! outcomes {
-    ($($response:ident, $module:ident => $payload:ty;)*) => {$(
-        impl Outcome for wire::$response {
-            type Payload = $payload;
-
-            fn pack(result: Result<Self::Payload, common_wire::Failure>) -> Self {
-                use wire::$module::Outcome;
-                Self { outcome: Some(match result {
-                    Ok(value) => Outcome::Result(value),
-                    Err(error) => Outcome::Failure(error),
-                }) }
-            }
-
-            fn unpack(self) -> Result<Result<Self::Payload, common_wire::Failure>, ValidationError> {
-                use wire::$module::Outcome;
-                match self.outcome {
-                    Some(Outcome::Result(value)) => Ok(Ok(value)),
-                    Some(Outcome::Failure(error)) => Ok(Err(error)),
-                    None => Err(ValidationError::Missing("control outcome")),
-                }
-            }
-        }
-    )*};
-}
-
-outcomes! {
-    DescribeConnectionResponse, describe_connection_response => wire::DescribeConnectionResult;
-    ValidateConnectionResponse, validate_connection_response => wire::ValidateConnectionResult;
-    ListAuthenticationMethodsResponse, list_authentication_methods_response => wire::ListAuthenticationMethodsResult;
-    StartAuthenticationResponse, start_authentication_response => wire::AuthenticationProgress;
-    ContinueAuthenticationResponse, continue_authentication_response => wire::AuthenticationProgress;
-    CancelAuthenticationResponse, cancel_authentication_response => ();
-    OpenConnectionResponse, open_connection_response => wire::OpenConnectionResult;
-    DiscoverSourcesResponse, discover_sources_response => wire::DiscoverSourcesResult;
-    ReadImageResponse, read_image_response => wire::Image;
-}
-
-pub(super) fn encode_outcome<R: Outcome, T>(
-    value: ControlResult<T>,
-    encode: impl FnOnce(T) -> Result<R::Payload, ValidationError>,
-) -> Result<R, ValidationError> {
-    Ok(R::pack(match value {
-        Ok(value) => Ok(encode(value)?),
-        Err(failure) => Err(encode_failure(failure)?),
-    }))
-}
-
-pub(super) fn decode_outcome<R: Outcome, T>(
-    value: R,
-    decode: impl FnOnce(R::Payload) -> Result<T, ValidationError>,
-) -> Result<ControlResult<T>, ValidationError> {
-    Ok(match value.unpack()? {
-        Ok(value) => Ok(decode(value)?),
-        Err(failure) => Err(decode_failure(failure)?),
-    })
-}
-
-fn encode_failure(failure: Failure) -> Result<common_wire::Failure, ValidationError> {
-    failure
-        .validate()
-        .map_err(|_| ValidationError::Invalid("operation failure"))?;
-    Ok(failure.into_wire())
-}
-
-fn decode_failure(failure: common_wire::Failure) -> Result<Failure, ValidationError> {
-    Failure::from_wire(failure).map_err(|_| ValidationError::Invalid("operation failure"))
-}
-
-pub(super) fn checked<T>(
-    value: T,
-    validate: impl FnOnce(&T) -> Result<(), ValidationError>,
-) -> Result<T, ValidationError> {
-    validate(&value)?;
-    Ok(value)
+pub(super) fn check_message_size(message: &impl Message) -> Result<(), ValidationError> {
+    require(
+        message.encoded_len() <= MAX_MESSAGE_BYTES,
+        "size of a control message",
+    )
 }
 
 pub(super) fn decode_duration(
     value: &prost_types::Duration,
-    field: &'static str,
+    name: &'static str,
 ) -> Result<Duration, ValidationError> {
-    time::nonnegative_duration(value).ok_or(ValidationError::Invalid(field))
+    nonnegative_duration(value).ok_or(ValidationError::Invalid(name))
 }
 
 pub(super) fn encode_duration(
     value: Duration,
-    field: &'static str,
+    name: &'static str,
 ) -> Result<prost_types::Duration, ValidationError> {
-    if value.as_secs() > time::MAX_DURATION_SECONDS {
-        return Err(ValidationError::Invalid(field));
+    if value.as_secs() > MAX_DURATION_SECONDS {
+        return Err(ValidationError::Invalid(name));
     }
     Ok(prost_types::Duration {
         seconds: value.as_secs() as i64,
@@ -139,55 +60,49 @@ pub(super) fn encode_duration(
     })
 }
 
-pub(super) fn encode_health(value: Health) -> Result<wire::HealthResponse, ValidationError> {
-    let (status, error) = match value {
+pub(super) fn encode_health(health: Health) -> wire::HealthResponse {
+    let (status, failure) = match health {
         Health::Ready => (HealthStatus::Ready, None),
-        Health::Degraded(failure) => (HealthStatus::Degraded, Some(encode_failure(failure)?)),
-        Health::NotReady(failure) => (HealthStatus::NotReady, Some(encode_failure(failure)?)),
+        Health::Degraded(failure) => (HealthStatus::Degraded, Some(failure)),
+        Health::NotReady(failure) => (HealthStatus::NotReady, Some(failure)),
     };
-    Ok(wire::HealthResponse {
+    wire::HealthResponse {
         status: status as i32,
-        failure: error,
-    })
+        failure: failure.map(Wire::into_wire),
+    }
 }
 
-pub(super) fn decode_health(value: wire::HealthResponse) -> Result<Health, ValidationError> {
-    let Ok(status) = HealthStatus::try_from(value.status) else {
+pub(super) fn decode_health(response: wire::HealthResponse) -> Result<Health, ValidationError> {
+    let Ok(status) = HealthStatus::try_from(response.status) else {
         return Ok(Health::NotReady(Failure::unsupported()));
     };
-    match (status, value.failure) {
+    let failure = response.failure.map(Failure::from_wire).transpose()?;
+    match (status, failure) {
         (HealthStatus::Ready, None) => Ok(Health::Ready),
-        (HealthStatus::Ready, Some(_)) => Err(ValidationError::ErrorWithPayload),
-        (HealthStatus::Degraded, Some(failure)) => Ok(Health::Degraded(decode_failure(failure)?)),
-        (HealthStatus::NotReady, Some(failure)) => Ok(Health::NotReady(decode_failure(failure)?)),
+        (HealthStatus::Ready, Some(_)) => {
+            Err(ValidationError::Unexpected("failure of a ready provider"))
+        }
+        (HealthStatus::Degraded, Some(failure)) => Ok(Health::Degraded(failure)),
+        (HealthStatus::NotReady, Some(failure)) => Ok(Health::NotReady(failure)),
         (HealthStatus::Degraded | HealthStatus::NotReady, None) => {
-            Err(ValidationError::Missing("health error"))
+            Err(ValidationError::Missing("reason a provider isn't ready"))
         }
         (HealthStatus::Unspecified, _) => Err(ValidationError::Invalid("health status")),
     }
 }
 
-pub(super) fn start_authentication_request(
-    value: &wire::StartAuthenticationRequest,
-) -> Result<(), ValidationError> {
-    validation::non_empty_text(&value.method, "authentication method")?;
-    validation::configuration_values(&value.values)
-}
-
-pub(super) fn continue_authentication_request(
-    value: &wire::ContinueAuthenticationRequest,
-) -> Result<(), ValidationError> {
-    validation::non_empty_text(&value.authentication_id, "authentication ID")?;
-    validation::configuration_values(&value.values)
-}
-
 pub(super) fn encode_authentication(
-    progress: model::AuthenticationProgress,
+    progress: AuthenticationProgress,
     expected_id: Option<&str>,
 ) -> Result<wire::AuthenticationProgress, ValidationError> {
     let mut value = wire::AuthenticationProgress {
         authentication_id: progress.authentication_id,
         ..Default::default()
+    };
+    let encode_delay = |delay: Option<Duration>| {
+        delay
+            .map(|delay| encode_duration(delay, "retry delay of a sign-in"))
+            .transpose()
     };
     value.status = match progress.state {
         AuthenticationState::Waiting {
@@ -195,9 +110,7 @@ pub(super) fn encode_authentication(
             retry_after,
         } => {
             value.prompt = prompt.map(Wire::into_wire);
-            value.retry_after = retry_after
-                .map(|delay| encode_duration(delay, "authentication retry delay"))
-                .transpose()?;
+            value.retry_after = encode_delay(retry_after)?;
             AuthenticationStatus::Waiting
         }
         AuthenticationState::InputRequired {
@@ -205,9 +118,7 @@ pub(super) fn encode_authentication(
             retry_after,
         } => {
             value.prompt = Some(prompt.into_wire());
-            value.retry_after = retry_after
-                .map(|delay| encode_duration(delay, "authentication retry delay"))
-                .transpose()?;
+            value.retry_after = encode_delay(retry_after)?;
             AuthenticationStatus::InputRequired
         }
         AuthenticationState::Completed { accounts } => {
@@ -218,49 +129,30 @@ pub(super) fn encode_authentication(
         AuthenticationState::Expired => AuthenticationStatus::Expired,
         AuthenticationState::Unsupported => AuthenticationStatus::Unsupported,
     } as i32;
-    checked(value, |value| validate_authentication(value, expected_id))
-}
-
-pub(super) fn known_fields(fields: &[wire::ConfigurationField]) -> bool {
-    fields
-        .iter()
-        .all(|field| wire::ConfigurationValueKind::try_from(field.value_kind).is_ok())
+    checked(value, |value| {
+        validation::authentication_progress(value, expected_id)
+    })
 }
 
 pub(super) fn decode_authentication(
     value: wire::AuthenticationProgress,
     expected_id: Option<&str>,
-) -> Result<model::AuthenticationProgress, ValidationError> {
-    let mut value = value;
-    if AuthenticationStatus::try_from(value.status).is_err()
-        || value
-            .prompt
-            .as_ref()
-            .is_some_and(|prompt| !known_fields(&prompt.fields))
-    {
-        value = wire::AuthenticationProgress {
-            authentication_id: value.authentication_id,
-            status: AuthenticationStatus::Unsupported as i32,
-            ..Default::default()
-        };
-    }
-    validate_authentication(&value, expected_id)?;
+) -> Result<AuthenticationProgress, ValidationError> {
+    validation::authentication_progress(&value, expected_id)?;
+    let status = value.status();
+    let prompt = value.prompt.map(Wire::from_wire).transpose()?;
     let retry_after = value
         .retry_after
         .as_ref()
-        .map(|delay| decode_duration(delay, "authentication retry delay"))
+        .map(|delay| decode_duration(delay, "retry delay of a sign-in"))
         .transpose()?;
-    let state = match value.status() {
+    let state = match status {
         AuthenticationStatus::Waiting => AuthenticationState::Waiting {
-            prompt: value.prompt.map(decode).transpose()?,
+            prompt,
             retry_after,
         },
         AuthenticationStatus::InputRequired => AuthenticationState::InputRequired {
-            prompt: decode(
-                value
-                    .prompt
-                    .ok_or(ValidationError::Missing("authentication prompt"))?,
-            )?,
+            prompt: prompt.ok_or(ValidationError::Missing("sign-in prompt"))?,
             retry_after,
         },
         AuthenticationStatus::Completed => AuthenticationState::Completed {
@@ -270,72 +162,57 @@ pub(super) fn decode_authentication(
         AuthenticationStatus::Expired => AuthenticationState::Expired,
         AuthenticationStatus::Unsupported => AuthenticationState::Unsupported,
         AuthenticationStatus::Unspecified => {
-            return Err(ValidationError::Invalid("authentication status"));
+            return Err(ValidationError::Invalid("sign-in status"));
         }
     };
-    Ok(model::AuthenticationProgress {
+    Ok(AuthenticationProgress {
         authentication_id: value.authentication_id,
         state,
     })
 }
 
-fn validate_authentication(
-    value: &wire::AuthenticationProgress,
-    expected_id: Option<&str>,
-) -> Result<(), ValidationError> {
-    validation::authentication_progress(value)?;
-    if expected_id.is_some_and(|id| id != value.authentication_id) {
-        return Err(ValidationError::Invalid("authentication ID mismatch"));
-    }
-    Ok(())
-}
-
 pub(super) fn encode_image_request(
-    value: model::ReadImageRequest,
+    request: ReadImageRequest,
 ) -> Result<wire::ReadImageRequest, ValidationError> {
-    use read_image_request::Image;
-    let image = match value.image {
+    let image = match request.image {
         ImageReference::ConnectionIcon(key) => Image::ConnectionIcon(key),
-        ImageReference::SourceIcon { source, key } => Image::SourceIcon(wire::SourceIcon {
-            source: Some(source),
+        ImageReference::LibraryIcon { library, key } => Image::LibraryIcon(wire::LibraryIcon {
+            library: Some(library),
             key,
         }),
-        ImageReference::ItemArtwork { source, item, key } => {
+        ImageReference::ItemArtwork { library, item, key } => {
             Image::ItemArtwork(wire::ItemArtwork {
-                source: Some(source),
+                library: Some(library),
                 item,
                 key,
             })
         }
     };
-    checked(
-        wire::ReadImageRequest {
-            image: Some(image),
-            maximum_bytes: value.maximum_bytes,
-        },
-        validation::image_request,
-    )
+    let request = wire::ReadImageRequest {
+        image: Some(image),
+        maximum_bytes: request.maximum_bytes,
+    };
+    checked(request, validation::image_request)
 }
 
 pub(super) fn decode_image_request(
-    value: wire::ReadImageRequest,
-) -> Result<model::ReadImageRequest, ValidationError> {
-    use read_image_request::Image;
-    validation::image_request(&value)?;
-    let image = match value.image.expect("validated image") {
+    request: wire::ReadImageRequest,
+) -> Result<ReadImageRequest, ValidationError> {
+    validation::image_request(&request)?;
+    let image = match request.image.expect("validated image") {
         Image::ConnectionIcon(key) => ImageReference::ConnectionIcon(key),
-        Image::SourceIcon(icon) => ImageReference::SourceIcon {
-            source: icon.source.expect("validated source key"),
+        Image::LibraryIcon(icon) => ImageReference::LibraryIcon {
+            library: icon.library.expect("validated library key"),
             key: icon.key,
         },
         Image::ItemArtwork(artwork) => ImageReference::ItemArtwork {
-            source: artwork.source.expect("validated source key"),
+            library: artwork.library.expect("validated library key"),
             item: artwork.item,
             key: artwork.key,
         },
     };
-    Ok(model::ReadImageRequest {
+    Ok(ReadImageRequest {
         image,
-        maximum_bytes: value.maximum_bytes,
+        maximum_bytes: request.maximum_bytes,
     })
 }

@@ -1,72 +1,81 @@
-pub use super::credentials::{Credentials, CredentialsError, Revision, Secrets};
-pub use crate::common::{FailureKind, FieldProblem, Key, ScalarValue};
-pub use wire::Term;
+pub use super::wire::Term;
+pub use crate::common::{
+    Failure, FailureKind, FailureRetryAdvice, FieldProblem, Key, Result, ScalarValue,
+};
 
-use std::time::Duration;
+use std::{fmt, time::Duration};
 
 use semver::Version;
 
 use super::{
-    Failure,
-    validation::ValidationError,
+    Credentials, validation,
     wire::{self, secret_patch::Patch},
 };
-use crate::codec::Wire;
+use crate::{
+    codec::{Wire, missing},
+    common::ValidationError,
+};
 
 crate::codec::identity!(Term);
 
-macro_rules! record {
-    ($(#[$attr:meta])* $name:ident { $($field:ident: $ty:ty => $codec:ident,)* }) => {
-        #[derive(Clone, Eq, PartialEq)]
-        $(#[$attr])*
-        pub struct $name { $(pub $field: $ty,)* }
-
-        crate::codec::record!($name, wire::$name { $($field: $codec,)* });
-    };
-}
-
 crate::codec::protocol_enum! {
     wire::ConfigurationValueKind;
+
     #[derive(serde::Deserialize, serde::Serialize)]
     #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
     #[serde(rename_all = "snake_case")]
-    pub enum ConfigurationValueKind { Text, Integer, Decimal, Boolean, Timestamp, Bytes }
+    pub enum ConfigurationValueKind {
+        Text,
+        Integer,
+        Decimal,
+        Boolean,
+        Timestamp,
+        Bytes,
+    }
 }
 
-record! {
+crate::codec::model! {
+    wire::ConfigurationOption;
+
     #[derive(Debug)]
-    ConfigurationOption {
-        value: ScalarValue => message,
-        display_name: String => same,
+    pub struct ConfigurationOption {
+        pub value: ScalarValue => message,
+        pub display_name: String => same,
     }
 }
 
-record! {
+crate::codec::model! {
+    wire::ConfigurationField;
+
     #[derive(Debug)]
-    ConfigurationField {
-        key: String => same,
-        display_name: String => same,
-        value_kind: ConfigurationValueKind => scalar,
-        required: bool => same,
-        secret: bool => same,
-        options: Vec<ConfigurationOption> => many,
-        default_value: Option<ScalarValue> => optional,
-        placeholder: String => same,
-        options_only: bool => same,
+    pub struct ConfigurationField {
+        pub key: String => same,
+        pub display_name: String => same,
+        pub value_kind: ConfigurationValueKind => scalar,
+        pub required: bool => same,
+        pub secret: bool => same,
+        pub options: Vec<ConfigurationOption> => many,
+        pub options_only: bool => same,
+        pub default_value: Option<ScalarValue> => optional,
+        pub placeholder: String => same,
     }
 }
 
-record! {
-    ConfigurationValue {
-        key: String => same,
-        value: ScalarValue => message,
+crate::codec::model! {
+    wire::ConfigurationValue;
+
+    pub struct ConfigurationValue {
+        pub key: String => same,
+        pub value: ScalarValue => message,
     }
 }
 
-record! {
-    SecretValue {
-        key: String => same,
-        value: Vec<u8> => same,
+crate::codec::model! {
+    wire::SecretValue;
+
+    pub struct SecretValue {
+        pub key: String => same,
+        pub value: Vec<u8> => same,
     }
 }
 
@@ -82,29 +91,35 @@ pub struct ConnectionConfiguration<C = Credentials> {
     pub credentials: C,
 }
 
-record! {
+crate::codec::model! {
+    wire::Account;
+
     #[derive(Debug)]
-    AccountSnapshot {
-        key: Key => message,
-        display_name: String => same,
+    pub struct Account {
+        pub key: Key => message,
+        pub display_name: String => same,
     }
 }
 
-record! {
+crate::codec::model! {
+    wire::OpenConnectionResult;
+
     #[derive(Debug)]
-    OpenConnectionResult {
-        accounts: Vec<AccountSnapshot> => many,
-        icon: Option<String> => same,
+    pub struct OpenConnectionResult {
+        pub accounts: Vec<Account> => many,
+        pub icon: Option<String> => same,
     }
 }
 
-record! {
+crate::codec::model! {
+    wire::AuthenticationMethod;
+
     #[derive(Debug)]
-    AuthenticationMethod {
-        key: String => same,
-        display_name: String => same,
-        interactions: Vec<Term> => many,
-        fields: Vec<ConfigurationField> => many,
+    pub struct AuthenticationMethod {
+        pub key: String => same,
+        pub display_name: String => same,
+        pub interactions: Vec<Term> => many,
+        pub fields: Vec<ConfigurationField> => many,
     }
 }
 
@@ -116,25 +131,27 @@ pub struct StartAuthenticationRequest<C = Credentials> {
 }
 
 #[derive(Clone, Debug)]
-pub struct CancelAuthenticationRequest<C = Credentials> {
-    pub authentication_id: String,
-    pub credentials: C,
-}
-
-#[derive(Clone, Debug)]
 pub struct ContinueAuthenticationRequest<C = Credentials> {
     pub authentication_id: String,
     pub values: Vec<ConfigurationValue>,
     pub credentials: C,
 }
 
-record! {
+#[derive(Clone, Debug)]
+pub struct CancelAuthenticationRequest<C = Credentials> {
+    pub authentication_id: String,
+    pub credentials: C,
+}
+
+crate::codec::model! {
+    wire::AuthenticationPrompt;
+
     #[derive(Default)]
-    AuthenticationPrompt {
-        message: String => same,
-        verification_url: String => same,
-        user_code: String => same,
-        fields: Vec<ConfigurationField> => many,
+    pub struct AuthenticationPrompt {
+        pub message: String => same,
+        pub verification_url: String => same,
+        pub user_code: String => same,
+        pub fields: Vec<ConfigurationField> => many,
     }
 }
 
@@ -155,7 +172,7 @@ pub enum AuthenticationState {
         retry_after: Option<Duration>,
     },
     Completed {
-        accounts: Vec<AccountSnapshot>,
+        accounts: Vec<Account>,
     },
     Cancelled,
     Expired,
@@ -163,41 +180,50 @@ pub enum AuthenticationState {
 }
 
 crate::codec::protocol_enum! {
-    wire::SourceAvailability;
+    wire::LibraryAvailability;
+
     #[derive(serde::Deserialize, serde::Serialize)]
     #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
     #[serde(rename_all = "snake_case")]
-    pub enum SourceAvailability { Available, Unavailable, Removed }
-}
-
-record! {
-    #[derive(Debug)]
-    SourceSnapshot {
-        key: Key => message,
-        account_key: Key => message,
-        display_name: String => same,
-        kind: Term => message,
-        availability: SourceAvailability => scalar,
-        icon: Option<String> => same,
+    pub enum LibraryAvailability {
+        Available,
+        Unavailable,
+        Removed,
     }
 }
 
-record! {
+crate::codec::model! {
+    wire::Library;
+
     #[derive(Debug)]
-    DiscoverSourcesResult {
-        sources: Vec<SourceSnapshot> => many,
+    pub struct Library {
+        pub key: Key => message,
+        pub account_key: Key => message,
+        pub display_name: String => same,
+        pub icon: Option<String> => same,
+        pub kind: Term => message,
+        pub availability: LibraryAvailability => scalar,
+    }
+}
+
+crate::codec::model! {
+    wire::DiscoverLibrariesResult;
+
+    #[derive(Debug)]
+    pub struct DiscoverLibrariesResult {
+        pub libraries: Vec<Library> => many,
     }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ImageReference {
     ConnectionIcon(String),
-    SourceIcon {
-        source: Key,
+    LibraryIcon {
+        library: Key,
         key: String,
     },
     ItemArtwork {
-        source: Key,
+        library: Key,
         item: String,
         key: String,
     },
@@ -209,11 +235,13 @@ pub struct ReadImageRequest {
     pub maximum_bytes: u64,
 }
 
-record! {
+crate::codec::model! {
+    wire::Image;
+
     #[derive(Debug)]
-    Image {
-        content: Vec<u8> => same,
-        content_type: String => same,
+    pub struct Image {
+        pub content: Vec<u8> => same,
+        pub content_type: String => same,
     }
 }
 
@@ -245,9 +273,9 @@ impl ConfigurationField {
             required: false,
             secret: false,
             options: Vec::new(),
+            options_only: false,
             default_value: None,
             placeholder: String::new(),
-            options_only: false,
         }
     }
 }
@@ -257,64 +285,6 @@ impl SecretPatch {
         match self {
             Self::Set { key, .. } | Self::Remove { key } => key,
         }
-    }
-}
-
-impl Wire for SecretPatch {
-    type Proto = wire::SecretPatch;
-
-    fn into_wire(self) -> Self::Proto {
-        let (key, patch) = match self {
-            Self::Set { key, value } => (key, Patch::Set(value)),
-            Self::Remove { key } => (key, Patch::Remove(wire::RemoveSecret {})),
-        };
-        Self::Proto {
-            key,
-            patch: Some(patch),
-        }
-    }
-
-    fn from_wire(value: Self::Proto) -> Result<Self, crate::common::Failure> {
-        let key = value.key;
-        Ok(match value.patch.ok_or_else(crate::codec::missing)? {
-            Patch::Set(value) => Self::Set { key, value },
-            Patch::Remove(_) => Self::Remove { key },
-        })
-    }
-}
-
-impl std::fmt::Debug for SecretPatch {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Set { key, .. } => f
-                .debug_struct("Set")
-                .field("key", key)
-                .finish_non_exhaustive(),
-            Self::Remove { key } => f.debug_struct("Remove").field("key", key).finish(),
-        }
-    }
-}
-
-impl std::fmt::Debug for ConfigurationValue {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ConfigurationValue")
-            .field("key", &self.key)
-            .finish_non_exhaustive()
-    }
-}
-
-impl std::fmt::Debug for SecretValue {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SecretValue")
-            .field("key", &self.key)
-            .finish_non_exhaustive()
-    }
-}
-
-impl std::fmt::Debug for AuthenticationPrompt {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AuthenticationPrompt")
-            .finish_non_exhaustive()
     }
 }
 
@@ -335,11 +305,69 @@ impl AuthenticationState {
     }
 }
 
-impl DiscoverSourcesResult {
-    pub fn validate_accounts(&self, account_keys: &[Key]) -> Result<(), ValidationError> {
-        super::validation::source_accounts(
-            account_keys,
-            self.sources.iter().map(|source| &source.account_key),
-        )
+impl DiscoverLibrariesResult {
+    pub fn validate_accounts(
+        &self,
+        account_keys: &[Key],
+    ) -> std::result::Result<(), ValidationError> {
+        validation::library_accounts(&self.libraries, account_keys)
+    }
+}
+
+impl Wire for SecretPatch {
+    type Proto = wire::SecretPatch;
+
+    fn into_wire(self) -> Self::Proto {
+        let (key, patch) = match self {
+            Self::Set { key, value } => (key, Patch::Set(value)),
+            Self::Remove { key } => (key, Patch::Remove(wire::RemoveSecret {})),
+        };
+        Self::Proto {
+            key,
+            patch: Some(patch),
+        }
+    }
+
+    fn from_wire(value: Self::Proto) -> std::result::Result<Self, ValidationError> {
+        let key = value.key;
+        Ok(match value.patch.ok_or_else(missing)? {
+            Patch::Set(value) => Self::Set { key, value },
+            Patch::Remove(_) => Self::Remove { key },
+        })
+    }
+}
+
+impl fmt::Debug for SecretPatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Set { key, .. } => f
+                .debug_struct("Set")
+                .field("key", key)
+                .finish_non_exhaustive(),
+            Self::Remove { key } => f.debug_struct("Remove").field("key", key).finish(),
+        }
+    }
+}
+
+impl fmt::Debug for ConfigurationValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ConfigurationValue")
+            .field("key", &self.key)
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for SecretValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SecretValue")
+            .field("key", &self.key)
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for AuthenticationPrompt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AuthenticationPrompt")
+            .finish_non_exhaustive()
     }
 }

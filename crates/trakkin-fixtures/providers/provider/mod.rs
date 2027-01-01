@@ -1,11 +1,12 @@
 mod catalog;
 
-use std::{collections::BTreeMap, io, sync::OnceLock, time::Duration};
+use std::{collections::BTreeMap, fmt, io, sync::OnceLock, time::Duration};
 
 use reqwest::{Client, StatusCode};
 use trakkin_fixtures::{Entry, MAINTAINER, Page, Service, art};
 use trakkin_provider_sdk::{
-    control::{ProviderControl, async_trait, model as control},
+    Timestamp, async_trait,
+    control::{self, ControlProvider},
     library::*,
     read_launch_request, serve_provider,
 };
@@ -26,47 +27,24 @@ struct Adapter {
     session: OnceLock<Session>,
 }
 
-fn unavailable(_: impl std::fmt::Display) -> Failure {
-    Failure::new(FailureKind::Unavailable, "The simulated service is offline")
-}
-
-fn credentials(config: &control::ConnectionConfiguration) -> Option<Session> {
-    let port = config.settings.iter().find(|s| s.key == "port")?;
-    let control::ScalarValue::Text(port) = &port.value else {
-        return None;
-    };
-    let port = port.parse::<u16>().ok().filter(|&v| v > 0)?;
-    let secret = config
-        .credentials
-        .current()
-        .values
-        .into_iter()
-        .find(|s| s.key == "token" && !s.value.is_empty())?;
-    let token = String::from_utf8(secret.value).ok()?;
-    Some(Session {
-        base: format!("http://127.0.0.1:{port}"),
-        token,
-    })
-}
-
 impl Adapter {
     fn key(value: &str) -> Key {
         Key::new(SERVICE.id(), value)
     }
 
-    fn account() -> control::AccountSnapshot {
-        control::AccountSnapshot {
+    fn account() -> control::Account {
+        control::Account {
             key: Self::key("reader"),
             display_name: MAINTAINER.into(),
         }
     }
 
-    fn check(&self, source: &Key) -> Result<()> {
-        if source != &Self::key("library") {
-            return Err(Failure::invalid("Unknown demo library"));
+    fn check(&self, library: &Key) -> Result<()> {
+        if library != &Self::key("library") {
+            return Err(Failure::invalid("This demo library doesn't exist."));
         }
         self.session.get().ok_or_else(|| {
-            Failure::new(FailureKind::Authentication, "Open the connection first")
+            Failure::new(FailureKind::Authentication, "Open the connection first.")
         })?;
         Ok(())
     }
@@ -120,7 +98,7 @@ impl Adapter {
         if status != StatusCode::CONFLICT && !status.is_success() {
             return Err(Failure::new(
                 FailureKind::Unavailable,
-                "Simulated write failed",
+                "The simulated write failed.",
             ));
         }
         let Ok(entry) = response.json::<Entry>().await else {
@@ -142,7 +120,7 @@ impl Adapter {
 }
 
 #[async_trait]
-impl ProviderControl for Adapter {
+impl ControlProvider for Adapter {
     const PROVIDER_ID: &'static str = SERVICE.id();
     const PROVIDER_VERSION: &'static str = VERSION;
 
@@ -163,7 +141,7 @@ impl ProviderControl for Adapter {
         config: control::ConnectionConfiguration,
     ) -> Result<Vec<control::FieldProblem>> {
         Ok(if credentials(&config).is_some() {
-            vec![]
+            Vec::new()
         } else {
             vec![control::FieldProblem {
                 path: "port".into(),
@@ -177,8 +155,9 @@ impl ProviderControl for Adapter {
         &self,
         config: control::ConnectionConfiguration,
     ) -> Result<control::OpenConnectionResult> {
-        let session = credentials(&config)
-            .ok_or_else(|| Failure::invalid("Missing local service credentials"))?;
+        let session = credentials(&config).ok_or_else(|| {
+            Failure::invalid("The port or the token of the demo service is missing.")
+        })?;
         let response = self
             .request(&session, "open")
             .send()
@@ -187,22 +166,22 @@ impl ProviderControl for Adapter {
         if response.status() == StatusCode::UNAUTHORIZED {
             return Err(Failure::new(
                 FailureKind::Authentication,
-                "Invalid demo token",
+                "The demo token is invalid.",
             ));
         }
         response.error_for_status().map_err(unavailable)?;
         self.session
             .set(session)
-            .map_err(|_| Failure::invalid("Already open"))?;
+            .map_err(|_| Failure::invalid("The connection is already open."))?;
         Ok(control::OpenConnectionResult {
             accounts: vec![Self::account()],
             icon: None,
         })
     }
 
-    async fn discover_sources(&self) -> Result<control::DiscoverSourcesResult> {
-        Ok(control::DiscoverSourcesResult {
-            sources: vec![control::SourceSnapshot {
+    async fn discover_libraries(&self) -> Result<control::DiscoverLibrariesResult> {
+        Ok(control::DiscoverLibrariesResult {
+            libraries: vec![control::Library {
                 key: Self::key("library"),
                 account_key: Self::account().key,
                 display_name: match SERVICE {
@@ -217,7 +196,7 @@ impl ProviderControl for Adapter {
                     namespace: "demo".into(),
                     name: SERVICE.kind().into(),
                 },
-                availability: control::SourceAvailability::Available,
+                availability: control::LibraryAvailability::Available,
                 icon: None,
             }],
         })
@@ -243,23 +222,23 @@ impl ProviderControl for Adapter {
 
 #[async_trait]
 impl LibraryProvider for Adapter {
-    async fn describe(&self, source: Key) -> Result<Profile> {
-        self.check(&source)?;
+    async fn describe(&self, library: Key) -> Result<Profile> {
+        self.check(&library)?;
         Ok(catalog::profile(SERVICE))
     }
 
     async fn list_items(
         &self,
-        source: Key,
+        library: Key,
         cursor: Option<String>,
         limit: u32,
     ) -> Result<ItemPage> {
-        self.check(&source)?;
+        self.check(&library)?;
         let offset = cursor
             .as_deref()
             .unwrap_or("0")
             .parse::<u32>()
-            .map_err(|_| Failure::invalid("Invalid cursor"))?;
+            .map_err(|_| Failure::invalid("The cursor is invalid."))?;
         let page: Page = self.post("list", (offset, limit)).await?;
         Ok(ItemPage {
             items: page
@@ -272,8 +251,8 @@ impl LibraryProvider for Adapter {
         })
     }
 
-    async fn get_items(&self, source: Key, keys: Vec<String>) -> Result<Items> {
-        self.check(&source)?;
+    async fn get_items(&self, library: Key, keys: Vec<String>) -> Result<Items> {
+        self.check(&library)?;
         let rows: Vec<Option<Entry>> = self.post("read", &keys).await?;
         Ok(Items {
             items: keys
@@ -287,16 +266,16 @@ impl LibraryProvider for Adapter {
         })
     }
 
-    async fn lookup(&self, source: Key, refs: Vec<String>) -> Result<Matches> {
-        self.check(&source)?;
+    async fn lookup(&self, library: Key, references: Vec<String>) -> Result<Matches> {
+        self.check(&library)?;
         let prefix = format!("{}://{}/", SERVICE.id(), SERVICE.kind());
-        let ids = refs
+        let ids = references
             .iter()
             .map(|s| s.strip_prefix(&prefix).unwrap_or(""))
             .collect::<Vec<_>>();
         let rows: Vec<Option<Entry>> = self.post("read", ids).await?;
         Ok(Matches {
-            matches: refs
+            matches: references
                 .into_iter()
                 .zip(rows)
                 .map(|(reference, row)| {
@@ -309,8 +288,8 @@ impl LibraryProvider for Adapter {
         })
     }
 
-    async fn write(&self, source: Key, writes: Vec<Write>) -> Result<Writes> {
-        self.check(&source)?;
+    async fn write(&self, library: Key, writes: Vec<Write>) -> Result<Writes> {
+        self.check(&library)?;
         let mut results = Vec::new();
         for write in writes {
             results.push(
@@ -324,21 +303,21 @@ impl LibraryProvider for Adapter {
 
     async fn list_events(
         &self,
-        source: Key,
+        library: Key,
         cursor: Option<String>,
         limit: u32,
-        since: Option<trakkin_provider_sdk::Timestamp>,
+        since: Option<Timestamp>,
         replay_cursor: Option<String>,
     ) -> Result<EventPage> {
-        self.check(&source)?;
+        self.check(&library)?;
         if replay_cursor.is_some() {
             return Err(Failure::unsupported());
         }
         catalog::history(SERVICE, cursor.as_deref(), limit, since)
     }
 
-    async fn follow(&self, source: Key, _: Option<String>) -> Result<SignalStream> {
-        self.check(&source)?;
+    async fn follow(&self, library: Key, _: Option<String>) -> Result<SignalStream> {
+        self.check(&library)?;
         if catalog::profile(SERVICE).follow.is_none() {
             return Err(Failure::unsupported());
         }
@@ -367,7 +346,7 @@ impl LibraryProvider for Adapter {
                         .collect::<Vec<_>>();
                     if previous.is_none() || !items.is_empty() {
                         let signal = Signal {
-                            source: Some(Self::key("library")),
+                            library: Some(Self::key("library")),
                             rescan: previous.is_none(),
                             items,
                             ..Default::default()
@@ -381,11 +360,11 @@ impl LibraryProvider for Adapter {
 
     async fn callback(&self, request: CallbackRequest) -> Result<CallbackResponse> {
         let ids: Vec<String> = serde_json::from_slice(&request.body)
-            .map_err(|_| Failure::invalid("Expected a JSON array of item IDs"))?;
+            .map_err(|_| Failure::invalid("The callback must carry a JSON array of item IDs."))?;
         Ok(CallbackResponse {
             status: 204,
             signals: vec![Signal {
-                source: Some(Self::key("library")),
+                library: Some(Self::key("library")),
                 rescan: ids.is_empty(),
                 items: ids,
                 ..Default::default()
@@ -408,4 +387,30 @@ pub async fn serve() -> anyhow::Result<()> {
     };
     serve_provider(&launch, adapter, io::stdout()).await?;
     Ok(())
+}
+
+fn unavailable(_: impl fmt::Display) -> Failure {
+    Failure::new(
+        FailureKind::Unavailable,
+        "The simulated service is offline.",
+    )
+}
+
+fn credentials(config: &control::ConnectionConfiguration) -> Option<Session> {
+    let port = config.settings.iter().find(|s| s.key == "port")?;
+    let control::ScalarValue::Text(port) = &port.value else {
+        return None;
+    };
+    let port = port.parse::<u16>().ok().filter(|&v| v > 0)?;
+    let secret = config
+        .credentials
+        .current()
+        .values
+        .into_iter()
+        .find(|s| s.key == "token" && !s.value.is_empty())?;
+    let token = String::from_utf8(secret.value).ok()?;
+    Some(Session {
+        base: format!("http://127.0.0.1:{port}"),
+        token,
+    })
 }

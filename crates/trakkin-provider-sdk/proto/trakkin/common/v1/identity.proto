@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package trakkin.common.v1;
 
+// A provider key. Compare both the namespace and the value when matching keys.
 message Key {
   string namespace = 1;
   string value = 2;

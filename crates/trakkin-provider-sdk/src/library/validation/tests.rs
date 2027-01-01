@@ -1,4 +1,5 @@
 use super::*;
+use crate::library::{Artwork, FieldValue, ListProfile, Observation, State};
 
 fn book(key: &str) -> Item {
     Item {
@@ -71,7 +72,7 @@ fn counters_require_one_positive_scale_per_field() {
         .push(ContentAddress::counter("example://1", "unit", "progress"));
     assert!(item(&entry).is_err());
     entry.addresses.pop();
-    let Some(content_address::Location::Counter(counter)) = &mut entry.addresses[0].location else {
+    let Some(Location::Counter(counter)) = &mut entry.addresses[0].location else {
         panic!()
     };
     counter.ticks_per_unit = 0;

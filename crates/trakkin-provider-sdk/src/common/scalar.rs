@@ -1,29 +1,30 @@
 pub use crate::wire::trakkin::common::v1::scalar::Value as ScalarValue;
 
-impl From<ScalarValue> for crate::wire::trakkin::common::v1::Scalar {
+use super::ValidationError;
+use crate::{codec::Wire, wire::trakkin::common::v1::Scalar};
+
+impl From<ScalarValue> for Scalar {
     fn from(value: ScalarValue) -> Self {
         Self { value: Some(value) }
     }
 }
 
-impl TryFrom<crate::wire::trakkin::common::v1::Scalar> for ScalarValue {
-    type Error = super::Failure;
+impl TryFrom<Scalar> for ScalarValue {
+    type Error = ValidationError;
 
-    fn try_from(value: crate::wire::trakkin::common::v1::Scalar) -> Result<Self, Self::Error> {
-        value
-            .value
-            .ok_or_else(|| super::Failure::invalid("missing scalar value"))
+    fn try_from(scalar: Scalar) -> Result<Self, Self::Error> {
+        scalar.value.ok_or(ValidationError::Missing("scalar value"))
     }
 }
 
-impl crate::codec::Wire for ScalarValue {
-    type Proto = crate::wire::trakkin::common::v1::Scalar;
+impl Wire for ScalarValue {
+    type Proto = Scalar;
 
     fn into_wire(self) -> Self::Proto {
         self.into()
     }
 
-    fn from_wire(value: Self::Proto) -> Result<Self, super::Failure> {
+    fn from_wire(value: Self::Proto) -> Result<Self, ValidationError> {
         value.try_into()
     }
 }
@@ -46,7 +47,6 @@ mod tests {
     use prost::Message;
 
     use super::*;
-    use crate::wire::trakkin::common::v1::Scalar;
 
     #[test]
     fn scalars_preserve_presence_precision_and_bytes_in_protobuf_and_json() {

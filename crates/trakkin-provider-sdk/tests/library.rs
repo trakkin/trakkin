@@ -3,7 +3,7 @@ use std::{convert::Infallible, time::Duration};
 use http::{Request, Response};
 use http_body_util::Full;
 use prost::{Message, bytes::Bytes};
-use trakkin_provider_sdk::{LaunchToken, Timestamp, library::*};
+use trakkin_provider_sdk::{ClientError, LaunchToken, Timestamp, library::*};
 
 fn client(
     message: impl Message,
@@ -35,7 +35,7 @@ fn client(
     )
 }
 
-fn source() -> Key {
+fn library() -> Key {
     Key::new("fixture", "catalog")
 }
 
@@ -66,7 +66,7 @@ async fn a_provider_can_report_observations_without_a_builtin_channel() {
             complete: true,
         })),
     });
-    let page = client.list_items(source(), "scan", None, 1).await.unwrap();
+    let page = client.list_items(library(), "scan", None, 1).await.unwrap();
     let state = page.items[0].state.as_ref().unwrap();
     assert_eq!(state.fields, [achievements]);
 }
@@ -96,7 +96,7 @@ async fn receipt_checks_require_the_requested_native_occurrence_and_item() {
         let mut client = client(response);
         assert_eq!(
             client
-                .get_event(source(), "check", "item".into(), "activity".into())
+                .get_event(library(), "check", "item".into(), "activity".into())
                 .await
                 .is_ok(),
             accepted
@@ -140,18 +140,12 @@ async fn reads_require_one_result_for_each_requested_key() {
             outcome: Some(get_items_response::Outcome::Result(Items { items })),
         });
         let result = client
-            .get_items(source(), "probe", vec!["a".into(), "b".into()])
+            .get_items(library(), "probe", vec!["a".into(), "b".into()])
             .await;
         if valid {
             assert_eq!(result.unwrap().items[1], b);
         } else {
-            assert!(matches!(
-                result,
-                Err(ClientError::Provider(Failure {
-                    kind: FailureKind::InvalidData,
-                    ..
-                }))
-            ));
+            assert!(matches!(result, Err(ClientError::Response(_))));
         }
     }
 }
@@ -186,7 +180,7 @@ async fn partial_batch_keeps_only_unique_confirmations() {
         })
         .collect();
     let results = client
-        .write(source(), "dispatch", writes)
+        .write(library(), "dispatch", writes)
         .await
         .unwrap()
         .results;
@@ -237,35 +231,38 @@ async fn fields_from_a_newer_provider_are_skipped_without_losing_the_rest() {
         ],
         ..Default::default()
     });
-    let mut library = client(GetItemsResponse {
+    let mut client = client(GetItemsResponse {
         outcome: Some(get_items_response::Outcome::Result(Items {
             items: vec![ItemResult::outcome("a".into(), Ok(Some(found)))],
         })),
     });
-    let items = library
-        .get_items(source(), "probe", vec!["a".into()])
+    let items = client
+        .get_items(library(), "probe", vec!["a".into()])
         .await
         .unwrap();
     let Some(item_result::Outcome::Found(found)) = &items.items[0].outcome else {
         panic!("the item was lost")
     };
     assert_eq!(found.state.as_ref().unwrap().fields, [known]);
+}
 
+#[tokio::test]
+async fn capabilities_from_a_newer_provider_are_skipped_without_losing_the_rest() {
     let field = |kind| FieldProfile {
         field: Some(Field { kind }),
         note_limit: Some(10),
         ..Default::default()
     };
-    let mut library = client(DescribeResponse {
+    let mut client = client(DescribeResponse {
         outcome: Some(describe_response::Outcome::Result(Profile {
             capability_profiles: vec![CapabilityProfile {
                 id: "book".into(),
-                fields: vec![field(Some(note())), field(None)],
+                fields: vec![field(Some(field::Kind::Note(()))), field(None)],
                 ..Default::default()
             }],
             ..Default::default()
         })),
     });
-    let profile = library.describe(source(), "probe").await.unwrap();
+    let profile = client.describe(library(), "probe").await.unwrap();
     assert_eq!(profile.capability_profiles[0].fields.len(), 1);
 }

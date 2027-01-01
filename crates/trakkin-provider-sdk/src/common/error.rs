@@ -2,16 +2,24 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::time;
+use super::{
+    ValidationError, text,
+    time::{MAX_DURATION_SECONDS, nonnegative_duration},
+};
 use crate::{
-    codec::Wire,
+    codec::{Wire, decode_many, encode_many, missing},
     wire::trakkin::common::v1::{self as wire, failure::Retry},
 };
+
+const MAX_FAILURE_MESSAGE_BYTES: usize = 2048;
+const MAX_FIELD_PROBLEMS: usize = 64;
+
+pub type Result<T> = std::result::Result<T, Failure>;
 
 crate::codec::protocol_enum! {
     wire::FailureKind;
 
-    #[derive(serde::Deserialize, serde::Serialize)]
+    #[derive(Deserialize, Serialize)]
     #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
     #[serde(rename_all = "snake_case")]
     pub enum FailureKind {
@@ -30,7 +38,7 @@ crate::codec::protocol_enum! {
 crate::codec::model! {
     wire::FieldProblem;
 
-    #[derive(serde::Deserialize, serde::Serialize)]
+    #[derive(Debug, Deserialize, Serialize)]
     #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
     #[serde(rename_all = "camelCase", deny_unknown_fields)]
     pub struct FieldProblem {
@@ -77,6 +85,14 @@ impl FailureKind {
     }
 }
 
+impl FieldProblem {
+    pub fn validate(&self) -> std::result::Result<(), ValidationError> {
+        text(&self.path, "path of a field problem")?;
+        text(&self.code, "code of a field problem")?;
+        text(&self.message, "message of a field problem")
+    }
+}
+
 impl FailureRetryAdvice {
     pub fn retry_after(delay: Duration) -> Self {
         if delay.is_zero() {
@@ -98,7 +114,7 @@ impl FailureRetryAdvice {
             Self::RetryAfter {
                 seconds,
                 nanoseconds,
-            } if seconds <= time::MAX_DURATION_SECONDS && nanoseconds < 1_000_000_000 => {
+            } if seconds <= MAX_DURATION_SECONDS && nanoseconds < 1_000_000_000 => {
                 let delay = Duration::new(seconds, nanoseconds);
                 (!delay.is_zero()).then_some(delay)
             }
@@ -108,24 +124,6 @@ impl FailureRetryAdvice {
 }
 
 impl Failure {
-    pub fn validate(&self) -> Result<(), Failure> {
-        if !valid_text(&self.code) || !valid_text(&self.message) || self.message.len() > 2048 {
-            return Err(Self::invalid("invalid provider failure code or message"));
-        }
-        if matches!(self.retry, FailureRetryAdvice::RetryAfter { .. })
-            && self.retry.delay().is_none()
-        {
-            return Err(Self::invalid("invalid provider retry delay"));
-        }
-        if self.field_problems.len() > 64 {
-            return Err(Self::invalid("too many provider field problems"));
-        }
-        for problem in &self.field_problems {
-            validate_field_problem(&problem.path, &problem.code, &problem.message)?;
-        }
-        Ok(())
-    }
-
     pub fn new(kind: FailureKind, message: impl Into<String>) -> Self {
         Self::coded(kind, kind.code(), message)
     }
@@ -144,6 +142,17 @@ impl Failure {
         }
     }
 
+    pub fn unsupported() -> Self {
+        Self::new(
+            FailureKind::Unsupported,
+            "The provider doesn't support this.",
+        )
+    }
+
+    pub fn invalid(message: impl Into<String>) -> Self {
+        Self::new(FailureKind::InvalidInput, message)
+    }
+
     pub fn with_retry_after(mut self, delay: Duration) -> Self {
         self.retry = FailureRetryAdvice::retry_after(delay);
         self
@@ -155,18 +164,30 @@ impl Failure {
             .map(|delay| delay.as_nanos().div_ceil(1_000_000) as u64)
     }
 
-    pub fn unsupported() -> Self {
-        Self::new(FailureKind::Unsupported, "operation is not supported")
-    }
-
-    pub fn invalid(message: impl Into<String>) -> Self {
-        Self::new(FailureKind::InvalidInput, message)
+    pub fn validate(&self) -> std::result::Result<(), ValidationError> {
+        text(&self.code, "failure code")?;
+        text(&self.message, "failure message")?;
+        if self.message.len() > MAX_FAILURE_MESSAGE_BYTES {
+            return Err(ValidationError::Invalid("failure message"));
+        }
+        if matches!(self.retry, FailureRetryAdvice::RetryAfter { .. })
+            && self.retry.delay().is_none()
+        {
+            return Err(ValidationError::Invalid("retry delay"));
+        }
+        if self.field_problems.len() > MAX_FIELD_PROBLEMS {
+            return Err(ValidationError::Invalid("number of field problems"));
+        }
+        self.field_problems
+            .iter()
+            .try_for_each(FieldProblem::validate)
     }
 }
 
 impl TryFrom<wire::Failure> for Failure {
-    type Error = Failure;
-    fn try_from(value: wire::Failure) -> Result<Self, Failure> {
+    type Error = ValidationError;
+
+    fn try_from(value: wire::Failure) -> std::result::Result<Self, Self::Error> {
         Self::from_wire(value)
     }
 }
@@ -191,50 +212,35 @@ impl Wire for Failure {
             code: self.code,
             message: self.message,
             retry: Some(retry),
-            field_problems: self
-                .field_problems
-                .into_iter()
-                .map(Wire::into_wire)
-                .collect(),
+            field_problems: encode_many(self.field_problems),
         }
     }
 
-    fn from_wire(value: Self::Proto) -> Result<Self, Failure> {
-        let retry = match value.retry.ok_or_else(crate::codec::missing)? {
+    fn from_wire(value: Self::Proto) -> std::result::Result<Self, ValidationError> {
+        let retry = match value.retry.ok_or_else(missing)? {
             Retry::NotRetryable(()) => FailureRetryAdvice::NotRetryable,
             Retry::Retryable(()) => FailureRetryAdvice::Retryable,
             Retry::RetryAfter(delay) => {
-                let delay = time::nonnegative_duration(&delay)
+                let delay = nonnegative_duration(&delay)
                     .filter(|delay| !delay.is_zero())
-                    .ok_or_else(|| Self::invalid("invalid provider retry delay"))?;
+                    .ok_or(ValidationError::Invalid("retry delay"))?;
                 FailureRetryAdvice::retry_after(delay)
             }
         };
+        let kind = match wire::FailureKind::try_from(value.kind) {
+            Ok(_) => FailureKind::from_wire(value.kind)?,
+            Err(_) => FailureKind::Unsupported,
+        };
         let failure = Self {
-            kind: if wire::FailureKind::try_from(value.kind).is_err() {
-                FailureKind::Unsupported
-            } else {
-                FailureKind::from_wire(value.kind)?
-            },
+            kind,
             code: value.code,
             message: value.message,
             retry,
-            field_problems: crate::codec::collect(value.field_problems)?,
+            field_problems: decode_many(value.field_problems)?,
         };
         failure.validate()?;
         Ok(failure)
     }
-}
-
-fn valid_text(value: &str) -> bool {
-    !value.is_empty() && !value.chars().any(char::is_control)
-}
-
-pub(crate) fn validate_field_problem(path: &str, code: &str, message: &str) -> Result<(), Failure> {
-    if !valid_text(path) || !valid_text(code) || !valid_text(message) {
-        return Err(Failure::invalid("invalid provider field problem"));
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -287,7 +293,7 @@ mod tests {
                 nanos: 1_000_000_000,
             })),
             Some(Retry::RetryAfter(prost_types::Duration {
-                seconds: time::MAX_DURATION_SECONDS as i64 + 1,
+                seconds: MAX_DURATION_SECONDS as i64 + 1,
                 nanos: 0,
             })),
         ] {

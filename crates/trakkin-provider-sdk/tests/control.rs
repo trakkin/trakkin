@@ -14,12 +14,11 @@ use tokio::{
 };
 use tonic::{Code, Request, transport::Channel};
 use trakkin_provider_sdk::{
-    BOOTSTRAP_VERSION, LaunchRequest, LaunchToken, ServeError,
-    control::{
-        self, Client, ClientError, ControlResult, Failure, FailureRetryAdvice, ProviderControl,
-        ValidationError, model::*,
-    },
-    library, parse_ready_message, serve_provider,
+    BOOTSTRAP_VERSION, ClientError, LaunchRequest, LaunchToken, ServeError, async_trait,
+    common::ValidationError,
+    control::{self, *},
+    library::{self, LibraryProvider},
+    parse_ready_message, serve_provider,
     wire::trakkin::control::v1 as control_wire,
 };
 
@@ -50,7 +49,7 @@ struct Running {
     channel: Channel,
     token: LaunchToken,
     state: Arc<State>,
-    task: JoinHandle<Result<(), ServeError>>,
+    task: JoinHandle<std::result::Result<(), ServeError>>,
 }
 
 impl Drop for NotifyOnDrop<'_> {
@@ -59,16 +58,16 @@ impl Drop for NotifyOnDrop<'_> {
     }
 }
 
-#[control::async_trait]
-impl library::LibraryProvider for Fixture {
+#[async_trait]
+impl LibraryProvider for Fixture {
     async fn list_items(
         &self,
-        source: Key,
+        library: Key,
         cursor: Option<String>,
         limit: u32,
-    ) -> ControlResult<library::ItemPage> {
+    ) -> Result<library::ItemPage> {
         use library::{Item, ItemPage, Observation, State, field, value};
-        assert_eq!(source, Key::new("fixture", "source"));
+        assert_eq!(library, Key::new("fixture", "library"));
         assert!(cursor.is_none());
         assert_eq!(limit, 20);
         Ok(ItemPage {
@@ -92,12 +91,8 @@ impl library::LibraryProvider for Fixture {
         })
     }
 
-    async fn write(
-        &self,
-        source: Key,
-        writes: Vec<library::Write>,
-    ) -> ControlResult<library::Writes> {
-        assert_eq!(source, Key::new("fixture", "source"));
+    async fn write(&self, library: Key, writes: Vec<library::Write>) -> Result<library::Writes> {
+        assert_eq!(library, Key::new("fixture", "library"));
         assert_eq!(
             writes[0].fields[0].field.as_ref().unwrap().kind,
             Some(library::field::Kind::Progress("chapter".into()))
@@ -117,7 +112,7 @@ fn account_key() -> Key {
 fn image_request(key: &str) -> ReadImageRequest {
     ReadImageRequest {
         image: ImageReference::ItemArtwork {
-            source: Key::new("fixture", "source"),
+            library: Key::new("fixture", "library"),
             item: "item".into(),
             key: key.into(),
         },
@@ -139,8 +134,8 @@ fn failure() -> Failure {
     }
 }
 
-#[control::async_trait]
-impl ProviderControl for Fixture {
+#[async_trait]
+impl ControlProvider for Fixture {
     const PROVIDER_ID: &'static str = "fixture";
     const PROVIDER_VERSION: &'static str = "0.0.0";
 
@@ -151,7 +146,7 @@ impl ProviderControl for Fixture {
     async fn validate_connection(
         &self,
         configuration: ConnectionConfiguration,
-    ) -> ControlResult<Vec<FieldProblem>> {
+    ) -> Result<Vec<FieldProblem>> {
         assert_eq!(
             configuration.credentials.current().values[0].value,
             vec![0, 128, 255]
@@ -159,7 +154,7 @@ impl ProviderControl for Fixture {
         Ok(failure().field_problems)
     }
 
-    async fn list_authentication_methods(&self) -> ControlResult<Vec<AuthenticationMethod>> {
+    async fn list_authentication_methods(&self) -> Result<Vec<AuthenticationMethod>> {
         Ok(vec![AuthenticationMethod {
             key: "enter".into(),
             display_name: "Enter credentials".into(),
@@ -175,7 +170,7 @@ impl ProviderControl for Fixture {
     async fn start_authentication(
         &self,
         request: StartAuthenticationRequest,
-    ) -> ControlResult<AuthenticationProgress> {
+    ) -> Result<AuthenticationProgress> {
         self.0.start_calls.fetch_add(1, Ordering::SeqCst);
         match request.method.as_str() {
             "blocked" => {
@@ -203,7 +198,7 @@ impl ProviderControl for Fixture {
     async fn continue_authentication(
         &self,
         request: ContinueAuthenticationRequest,
-    ) -> ControlResult<AuthenticationProgress> {
+    ) -> Result<AuthenticationProgress> {
         let mut authentication_id = request.authentication_id;
         let state = match authentication_id.as_str() {
             "mismatch" => {
@@ -228,7 +223,7 @@ impl ProviderControl for Fixture {
                 AuthenticationState::Completed {
                     accounts: self
                         .open_connection(ConnectionConfiguration {
-                            settings: vec![],
+                            settings: Vec::new(),
                             credentials: request.credentials,
                         })
                         .await?
@@ -247,7 +242,7 @@ impl ProviderControl for Fixture {
         CancelAuthenticationRequest {
             authentication_id, ..
         }: CancelAuthenticationRequest,
-    ) -> ControlResult<()> {
+    ) -> Result<()> {
         assert_eq!(authentication_id, "id");
         Ok(())
     }
@@ -255,10 +250,10 @@ impl ProviderControl for Fixture {
     async fn open_connection(
         &self,
         configuration: ConnectionConfiguration,
-    ) -> ControlResult<OpenConnectionResult> {
+    ) -> Result<OpenConnectionResult> {
         *self.0.credentials.lock().unwrap() = Some(configuration.credentials);
         Ok(OpenConnectionResult {
-            accounts: vec![AccountSnapshot {
+            accounts: vec![Account {
                 key: account_key(),
                 display_name: "Fixture account".into(),
             }],
@@ -266,27 +261,27 @@ impl ProviderControl for Fixture {
         })
     }
 
-    async fn discover_sources(&self) -> ControlResult<DiscoverSourcesResult> {
-        Ok(DiscoverSourcesResult {
-            sources: vec![SourceSnapshot {
-                key: Key::new("fixture", "source"),
+    async fn discover_libraries(&self) -> Result<DiscoverLibrariesResult> {
+        Ok(DiscoverLibrariesResult {
+            libraries: vec![Library {
+                key: Key::new("fixture", "library"),
                 account_key: account_key(),
-                display_name: "Fixture source".into(),
+                display_name: "Fixture library".into(),
                 kind: Term {
                     namespace: "fixture".into(),
                     name: "library".into(),
                 },
-                availability: SourceAvailability::Unavailable,
+                availability: LibraryAvailability::Unavailable,
                 icon: None,
             }],
         })
     }
 
-    async fn read_image(&self, request: ReadImageRequest) -> ControlResult<Image> {
-        let ImageReference::ItemArtwork { source, item, key } = request.image else {
+    async fn read_image(&self, request: ReadImageRequest) -> Result<Image> {
+        let ImageReference::ItemArtwork { library, item, key } = request.image else {
             panic!("the fixture only has item artwork");
         };
-        assert_eq!(source, Key::new("fixture", "source"));
+        assert_eq!(library, Key::new("fixture", "library"));
         assert_eq!(item, "item");
         if key == "blocked" {
             let _dropped = NotifyOnDrop(&self.0.image_dropped);
@@ -640,7 +635,7 @@ async fn control_rejects_bad_requests_results_and_images() {
     let malformed = raw
         .start_authentication(running.request(control_wire::StartAuthenticationRequest {
             revision: 0,
-            secrets: vec![],
+            secrets: Vec::new(),
             method: "enter".into(),
             values: vec![control_wire::ConfigurationValue {
                 key: "value".into(),
@@ -679,7 +674,7 @@ async fn control_rejects_bad_requests_results_and_images() {
     ));
     let invalid = Secrets {
         revision: -1,
-        values: vec![],
+        values: Vec::new(),
     };
     assert!(matches!(
         client
@@ -694,7 +689,7 @@ async fn control_rejects_bad_requests_results_and_images() {
         client
             .open_connection(ConnectionConfiguration {
                 credentials: invalid,
-                settings: vec![]
+                settings: Vec::new()
             })
             .await,
         Err(ClientError::Request(_))
@@ -724,7 +719,7 @@ async fn control_rejects_bad_requests_results_and_images() {
         })
         .await;
     assert!(
-        matches!(mismatched, Err(ClientError::Transport(error)) if error.code() == Code::DataLoss)
+        matches!(mismatched, Err(ClientError::Provider(error)) if error.kind == FailureKind::InvalidData)
     );
 
     let account = client
@@ -733,14 +728,14 @@ async fn control_rejects_bad_requests_results_and_images() {
         .unwrap()
         .accounts
         .remove(0);
-    let discovered = client.discover_sources(&[account.key]).await.unwrap();
+    let discovered = client.discover_libraries(&[account.key]).await.unwrap();
     assert_eq!(
-        discovered.sources[0].availability,
-        SourceAvailability::Unavailable
+        discovered.libraries[0].availability,
+        LibraryAvailability::Unavailable
     );
     assert!(matches!(
         client
-            .discover_sources(&[Key::new("fixture", "other")])
+            .discover_libraries(&[Key::new("fixture", "other")])
             .await,
         Err(ClientError::Response(ValidationError::UnknownAccount))
     ));
@@ -793,9 +788,9 @@ async fn dropping_control_client_call_cancels_dispatched_provider_future() {
 async fn library_reads_share_the_provider_connection() {
     let running = Running::start().await;
     let mut client = running.library();
-    let source = Key::new("fixture", "source");
+    let library = Key::new("fixture", "library");
     let page = client
-        .list_items(source.clone(), "list", None, 20)
+        .list_items(library.clone(), "list", None, 20)
         .await
         .unwrap();
     assert!(page.complete);
@@ -805,12 +800,12 @@ async fn library_reads_share_the_provider_connection() {
     );
     assert!(page.items[0].state.as_ref().unwrap().tracked);
     assert!(matches!(
-        client.list_items(source.clone(), "invalid", None, 0).await,
-        Err(library::ClientError::Provider(error)) if error.kind == FailureKind::InvalidInput
+        client.list_items(library.clone(), "invalid", None, 0).await,
+        Err(ClientError::Request(_))
     ));
     assert!(matches!(
-        client.describe(source, "not implemented").await,
-        Err(library::ClientError::Provider(error)) if error.kind == FailureKind::Unsupported
+        client.describe(library, "not implemented").await,
+        Err(ClientError::Provider(error)) if error.kind == FailureKind::Unsupported
     ));
 }
 
@@ -818,7 +813,7 @@ async fn library_reads_share_the_provider_connection() {
 async fn library_rejects_duplicate_write_fields_and_missing_results() {
     let running = Running::start().await;
     let mut client = running.library();
-    let source = Key::new("fixture", "source");
+    let library = Key::new("fixture", "library");
     let progress = |axis: &str| {
         library::FieldValue::new(
             library::field::Kind::Progress(axis.into()),
@@ -833,12 +828,14 @@ async fn library_rejects_duplicate_write_fields_and_missing_results() {
         ..Default::default()
     };
     assert!(matches!(
-        client.write(source.clone(), "duplicate", vec![write("chapter")]).await,
-        Err(library::ClientError::Provider(error)) if error.kind == FailureKind::InvalidInput
+        client
+            .write(library.clone(), "duplicate", vec![write("chapter")])
+            .await,
+        Err(ClientError::Request(_))
     ));
     assert!(matches!(
-        client.write(source, "distinct", vec![write("volume")]).await,
-        Err(library::ClientError::Provider(error)) if error.kind == FailureKind::InvalidData
+        client.write(library, "distinct", vec![write("volume")]).await,
+        Err(ClientError::Provider(error)) if error.kind == FailureKind::InvalidData
     ));
 }
 
@@ -846,7 +843,7 @@ async fn library_rejects_duplicate_write_fields_and_missing_results() {
 async fn dropping_an_artwork_request_releases_capacity_without_closing_the_connection() {
     let running = Running::start().await;
     let mut reads = tokio::task::JoinSet::new();
-    for _ in 0..control::MAXIMUM_CONCURRENT_IMAGE_READS {
+    for _ in 0..control::MAX_CONCURRENT_IMAGE_READS {
         let mut client = running.client();
         reads.spawn(async move { client.read_image(image_request("blocked")).await });
         tokio::time::timeout(TIMEOUT, running.state.image_started.notified())

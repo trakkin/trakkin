@@ -14,8 +14,11 @@ use tonic::{
 
 use super::{InvalidLaunchToken, LaunchToken};
 use crate::{
-    bootstrap::*,
-    control::{MAXIMUM_RESPONSE_BYTES, ProviderControl, Service},
+    bootstrap::{
+        BOOTSTRAP_VERSION, LaunchMessageError, LaunchRequest, ReadyMessage, write_ready_message,
+    },
+    common::MAX_MESSAGE_BYTES,
+    control::{self, ControlProvider, MAX_RESPONSE_BYTES},
     library::{
         self, LibraryProvider,
         library_service_server::{self, LibraryServiceServer},
@@ -40,41 +43,13 @@ pub enum ServeError {
     Transport(#[from] tonic::transport::Error),
 }
 
-fn rpc_route(path: &str) -> (&'static str, &str) {
-    SERVICES
-        .into_iter()
-        .find_map(|service| {
-            let method = path
-                .strip_prefix('/')?
-                .strip_prefix(service)?
-                .strip_prefix('/')?;
-            (!method.is_empty() && !method.contains('/')).then_some((service, method))
-        })
-        .unwrap_or(("Unknown", "Unknown"))
-}
-
-fn shutting_down_status() -> Status {
-    Status::unavailable("provider is shutting down")
-}
-
-fn admission(token: &LaunchToken, shutdown: CancellationToken) -> impl Interceptor + Clone + use<> {
-    let mut authenticate = token.interceptor();
-    move |request: Request<()>| {
-        let request = authenticate.call(request)?;
-        if shutdown.is_cancelled() {
-            return Err(shutting_down_status());
-        }
-        Ok(request)
-    }
-}
-
 pub async fn serve_provider<T, W>(
     launch: &LaunchRequest,
     provider: T,
     mut ready_writer: W,
 ) -> Result<(), ServeError>
 where
-    T: ProviderControl + LibraryProvider,
+    T: ControlProvider + LibraryProvider,
     W: Write,
 {
     let bind_address = launch.validate()?;
@@ -105,24 +80,52 @@ where
             )
         })
         .add_service(InterceptedService::new(
-            ControlServiceServer::new(Service::with_shutdown(
+            ControlServiceServer::new(control::Service::with_shutdown(
                 Arc::clone(&provider),
                 &launch.process_instance_id,
                 stopping.clone(),
             ))
-            .max_encoding_message_size(MAXIMUM_RESPONSE_BYTES),
+            .max_encoding_message_size(MAX_RESPONSE_BYTES),
             admission.clone(),
         ))
         .add_service(InterceptedService::new(
             LibraryServiceServer::new(library::Service::with_shutdown(provider, stopping.clone()))
-                .max_encoding_message_size(library::MAXIMUM_MESSAGE_BYTES)
-                .max_decoding_message_size(library::MAXIMUM_MESSAGE_BYTES),
+                .max_encoding_message_size(MAX_MESSAGE_BYTES)
+                .max_decoding_message_size(MAX_MESSAGE_BYTES),
             admission,
         ))
         .serve_with_incoming_shutdown(TcpListenerStream::new(listener), stopping.cancelled_owned())
         .await?;
 
     Ok(())
+}
+
+fn rpc_route(path: &str) -> (&'static str, &str) {
+    SERVICES
+        .into_iter()
+        .find_map(|service| {
+            let method = path
+                .strip_prefix('/')?
+                .strip_prefix(service)?
+                .strip_prefix('/')?;
+            (!method.is_empty() && !method.contains('/')).then_some((service, method))
+        })
+        .unwrap_or(("Unknown", "Unknown"))
+}
+
+fn shutting_down_status() -> Status {
+    Status::unavailable("provider is shutting down")
+}
+
+fn admission(token: &LaunchToken, shutdown: CancellationToken) -> impl Interceptor + Clone + use<> {
+    let mut authenticate = token.interceptor();
+    move |request: Request<()>| {
+        let request = authenticate.call(request)?;
+        if shutdown.is_cancelled() {
+            return Err(shutting_down_status());
+        }
+        Ok(request)
+    }
 }
 
 #[cfg(test)]

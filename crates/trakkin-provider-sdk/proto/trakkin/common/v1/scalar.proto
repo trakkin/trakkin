@@ -3,6 +3,7 @@ syntax = "proto3";
 package trakkin.common.v1;
 
 message Scalar {
+  // A provider metadata value. Decimals are strings, bytes hexadecimal, timestamps Unix milliseconds.
   oneof value {
     bool boolean = 1;
     sint64 integer = 2;

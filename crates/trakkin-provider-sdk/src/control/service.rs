@@ -1,0 +1,290 @@
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
+
+use tokio::sync::Semaphore;
+use tokio_stream::wrappers::ReceiverStream;
+use tokio_util::sync::CancellationToken;
+use tonic::{Request, Response, Status, Streaming};
+
+use super::{
+    CancelAuthenticationRequest, ConnectionConfiguration, ContinueAuthenticationRequest,
+    ControlProvider, Credentials, FieldProblem, MAX_CONCURRENT_IMAGE_READS, Secrets,
+    StartAuthenticationRequest,
+    codec::{decode_duration, decode_image_request, encode_authentication, encode_health},
+    validation,
+    wire::{self, control_service_server::ControlService},
+};
+use crate::{
+    PROTOCOL_VERSION,
+    codec::{RpcResult, Wire, decode_many, encode_many, respond},
+    common::{ValidationError, checked, text},
+};
+
+pub struct Service<T> {
+    provider: Arc<T>,
+    process_instance_id: String,
+    shutdown: CancellationToken,
+    handshaken: AtomicBool,
+    credentials: OnceLock<Credentials>,
+    image_reads: Semaphore,
+}
+
+impl<T> Service<T> {
+    pub fn new(provider: Arc<T>, process_instance_id: impl Into<String>) -> Self {
+        Self::with_shutdown(provider, process_instance_id, CancellationToken::new())
+    }
+
+    pub(crate) fn with_shutdown(
+        provider: Arc<T>,
+        process_instance_id: impl Into<String>,
+        shutdown: CancellationToken,
+    ) -> Self {
+        Self {
+            provider,
+            process_instance_id: process_instance_id.into(),
+            shutdown,
+            handshaken: AtomicBool::new(false),
+            credentials: OnceLock::new(),
+            image_reads: Semaphore::new(MAX_CONCURRENT_IMAGE_READS),
+        }
+    }
+
+    fn configuration(
+        &self,
+        settings: Vec<wire::ConfigurationValue>,
+        revision: i64,
+        secrets: Vec<wire::SecretValue>,
+    ) -> Result<ConnectionConfiguration, Status> {
+        validation::configuration_values(&settings).map_err(rejected)?;
+        Ok(ConnectionConfiguration {
+            settings: decode_many(settings).map_err(rejected)?,
+            credentials: self.credentials(revision, secrets)?,
+        })
+    }
+
+    fn credentials(
+        &self,
+        revision: i64,
+        secrets: Vec<wire::SecretValue>,
+    ) -> Result<Credentials, Status> {
+        let credentials = self
+            .credentials
+            .get()
+            .ok_or_else(|| Status::failed_precondition("session required"))?;
+        credentials.install(Secrets::decode(revision, secrets).map_err(rejected)?);
+        Ok(credentials.clone())
+    }
+}
+
+#[tonic::async_trait]
+impl<T: ControlProvider> ControlService for Service<T> {
+    type SessionStream = ReceiverStream<Result<wire::ProviderMessage, Status>>;
+
+    async fn handshake(
+        &self,
+        request: Request<wire::HandshakeRequest>,
+    ) -> RpcResult<wire::HandshakeResponse> {
+        let request = request.into_inner();
+        if request.process_instance_id != self.process_instance_id {
+            return Err(Status::failed_precondition("bootstrap instance mismatch"));
+        }
+        validation::protocol_version(&request.protocol_version)
+            .map_err(|error| Status::failed_precondition(error.to_string()))?;
+        for (value, name) in [
+            (T::PROVIDER_ID, "provider ID"),
+            (T::PROVIDER_VERSION, "provider version"),
+        ] {
+            text(value, name).map_err(|error| Status::data_loss(error.to_string()))?;
+        }
+        self.handshaken.store(true, Ordering::Relaxed);
+        Ok(Response::new(wire::HandshakeResponse {
+            provider_id: T::PROVIDER_ID.into(),
+            provider_version: T::PROVIDER_VERSION.into(),
+            process_instance_id: self.process_instance_id.clone(),
+            protocol_version: PROTOCOL_VERSION.to_string(),
+        }))
+    }
+
+    async fn session(
+        &self,
+        request: Request<Streaming<wire::HostMessage>>,
+    ) -> RpcResult<Self::SessionStream> {
+        if !self.handshaken.load(Ordering::Relaxed) {
+            return Err(Status::failed_precondition("handshake required"));
+        }
+        let (credentials, messages) =
+            Credentials::connect(request.into_inner(), self.shutdown.clone());
+        self.credentials
+            .set(credentials)
+            .map_err(|_| Status::already_exists("session already open"))?;
+        Ok(Response::new(messages))
+    }
+
+    async fn health(&self, _: Request<wire::HealthRequest>) -> RpcResult<wire::HealthResponse> {
+        Ok(Response::new(encode_health(self.provider.health().await)))
+    }
+
+    async fn describe_connection(
+        &self,
+        _: Request<wire::DescribeConnectionRequest>,
+    ) -> RpcResult<wire::DescribeConnectionResponse> {
+        respond(
+            self.provider
+                .describe_connection()
+                .await
+                .and_then(|fields| {
+                    let fields = encode_many(fields);
+                    validation::configuration_fields(&fields)?;
+                    Ok(wire::DescribeConnectionResult { fields })
+                }),
+        )
+    }
+
+    async fn validate_connection(
+        &self,
+        request: Request<wire::ValidateConnectionRequest>,
+    ) -> RpcResult<wire::ValidateConnectionResponse> {
+        let request = request.into_inner();
+        let configuration =
+            self.configuration(request.settings, request.revision, request.secrets)?;
+        let problems = self.provider.validate_connection(configuration).await;
+        respond(problems.and_then(|problems| {
+            problems.iter().try_for_each(FieldProblem::validate)?;
+            Ok(wire::ValidateConnectionResult {
+                field_problems: encode_many(problems),
+            })
+        }))
+    }
+
+    async fn list_authentication_methods(
+        &self,
+        _: Request<wire::ListAuthenticationMethodsRequest>,
+    ) -> RpcResult<wire::ListAuthenticationMethodsResponse> {
+        let methods = self.provider.list_authentication_methods().await;
+        respond(methods.and_then(|methods| {
+            let methods = encode_many(methods);
+            validation::authentication_methods(&methods)?;
+            Ok(wire::ListAuthenticationMethodsResult { methods })
+        }))
+    }
+
+    async fn start_authentication(
+        &self,
+        request: Request<wire::StartAuthenticationRequest>,
+    ) -> RpcResult<wire::StartAuthenticationResponse> {
+        let request = request.into_inner();
+        validation::start_authentication_request(&request).map_err(rejected)?;
+        let request = StartAuthenticationRequest {
+            method: request.method,
+            values: decode_many(request.values).map_err(rejected)?,
+            credentials: self.credentials(request.revision, request.secrets)?,
+        };
+        let progress = self.provider.start_authentication(request).await;
+        respond(progress.and_then(|progress| Ok(encode_authentication(progress, None)?)))
+    }
+
+    async fn continue_authentication(
+        &self,
+        request: Request<wire::ContinueAuthenticationRequest>,
+    ) -> RpcResult<wire::ContinueAuthenticationResponse> {
+        let request = request.into_inner();
+        validation::continue_authentication_request(&request).map_err(rejected)?;
+        let request = ContinueAuthenticationRequest {
+            authentication_id: request.authentication_id,
+            values: decode_many(request.values).map_err(rejected)?,
+            credentials: self.credentials(request.revision, request.secrets)?,
+        };
+        let id = request.authentication_id.clone();
+        let progress = self.provider.continue_authentication(request).await;
+        respond(progress.and_then(|progress| Ok(encode_authentication(progress, Some(&id))?)))
+    }
+
+    async fn cancel_authentication(
+        &self,
+        request: Request<wire::CancelAuthenticationRequest>,
+    ) -> RpcResult<wire::CancelAuthenticationResponse> {
+        let request = request.into_inner();
+        validation::authentication_id(&request.authentication_id).map_err(rejected)?;
+        let request = CancelAuthenticationRequest {
+            authentication_id: request.authentication_id,
+            credentials: self.credentials(request.revision, request.secrets)?,
+        };
+        respond(self.provider.cancel_authentication(request).await)
+    }
+
+    async fn open_connection(
+        &self,
+        request: Request<wire::OpenConnectionRequest>,
+    ) -> RpcResult<wire::OpenConnectionResponse> {
+        let request = request.into_inner();
+        let configuration =
+            self.configuration(request.settings, request.revision, request.secrets)?;
+        let opened = self.provider.open_connection(configuration).await;
+        respond(opened.and_then(|opened| {
+            Ok(checked(
+                opened.into_wire(),
+                validation::open_connection_result,
+            )?)
+        }))
+    }
+
+    async fn discover_libraries(
+        &self,
+        _: Request<wire::DiscoverLibrariesRequest>,
+    ) -> RpcResult<wire::DiscoverLibrariesResponse> {
+        let discovered = self.provider.discover_libraries().await;
+        respond(discovered.and_then(|discovered| {
+            Ok(checked(
+                discovered.into_wire(),
+                validation::discover_libraries_result,
+            )?)
+        }))
+    }
+
+    async fn read_image(
+        &self,
+        request: Request<wire::ReadImageRequest>,
+    ) -> RpcResult<wire::ReadImageResponse> {
+        let request = decode_image_request(request.into_inner()).map_err(rejected)?;
+        let maximum_bytes = request.maximum_bytes;
+        let image = self
+            .shutdown
+            .run_until_cancelled(async {
+                let _permit = self
+                    .image_reads
+                    .acquire()
+                    .await
+                    .expect("image semaphore is never closed");
+                self.provider.read_image(request).await
+            })
+            .await
+            .ok_or_else(|| Status::cancelled("provider is shutting down"))?;
+        respond(image.and_then(|image| {
+            Ok(checked(image.into_wire(), |image| {
+                validation::image(image, maximum_bytes)
+            })?)
+        }))
+    }
+
+    async fn shutdown(
+        &self,
+        request: Request<wire::ShutdownRequest>,
+    ) -> RpcResult<wire::ShutdownResponse> {
+        let grace_period = request
+            .into_inner()
+            .grace_period
+            .as_ref()
+            .map(|period| decode_duration(period, "grace period"))
+            .transpose()
+            .map_err(rejected)?;
+        self.shutdown.cancel();
+        self.provider.shutdown(grace_period).await;
+        Ok(Response::new(wire::ShutdownResponse {}))
+    }
+}
+
+fn rejected(error: ValidationError) -> Status {
+    Status::invalid_argument(error.to_string())
+}

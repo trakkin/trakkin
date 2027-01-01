@@ -1,10 +1,18 @@
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use super::Failure;
+use super::ValidationError;
 
 const MIN_TIMESTAMP_SECONDS: i64 = -62_135_596_800;
 const MAX_TIMESTAMP_SECONDS: i64 = 253_402_300_799;
 pub(crate) const MAX_DURATION_SECONDS: u64 = 315_576_000_000;
+
+pub fn now_milliseconds() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .min(i64::MAX as u128) as i64
+}
 
 pub(crate) fn timestamp(milliseconds: i64) -> prost_types::Timestamp {
     prost_types::Timestamp {
@@ -13,12 +21,14 @@ pub(crate) fn timestamp(milliseconds: i64) -> prost_types::Timestamp {
     }
 }
 
-pub(crate) fn timestamp_milliseconds(value: prost_types::Timestamp) -> Result<i64, Failure> {
+pub(crate) fn timestamp_milliseconds(
+    value: prost_types::Timestamp,
+) -> Result<i64, ValidationError> {
     if !(MIN_TIMESTAMP_SECONDS..=MAX_TIMESTAMP_SECONDS).contains(&value.seconds)
         || !(0..1_000_000_000).contains(&value.nanos)
         || value.nanos % 1_000_000 != 0
     {
-        return Err(Failure::invalid("invalid or sub-millisecond timestamp"));
+        return Err(ValidationError::Invalid("timestamp in milliseconds"));
     }
     Ok(value.seconds * 1000 + i64::from(value.nanos / 1_000_000))
 }
@@ -31,7 +41,7 @@ pub(crate) fn nonnegative_duration(value: &prost_types::Duration) -> Option<Dura
     Some(Duration::new(seconds, value.nanos as u32))
 }
 
-pub(crate) fn validate_timestamp(milliseconds: i64) -> Result<(), Failure> {
+pub(crate) fn validate_timestamp(milliseconds: i64) -> Result<(), ValidationError> {
     timestamp_milliseconds(timestamp(milliseconds)).map(|_| ())
 }
 

@@ -1,502 +1,577 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use super::*;
-use crate::{Namespace, NativeRef, codec::Wire, common::time};
+use super::{
+    CallbackHeader, CallbackRequest, CallbackResponse, CapabilityProfile, Channel, ContentAddress,
+    Event, EventKind, EventPage, Failure, FailureKind, Field, FieldProfile, Item, ItemPage, Items,
+    Key, MAX_CALLBACK_BODY_BYTES, MAX_PAGE_SIZE, Matches, Moment, Operation, Profile,
+    ProgressCounter, Signal, Status, Value, Write, WriteResult, Writes, canonical_rating,
+    content_address::Location, field, item_result, moment, value, write_result,
+};
+use crate::{
+    Namespace, NativeRef, Timestamp,
+    codec::Wire,
+    common::{MAX_KEY_BYTES, ValidationError, key, require, time::timestamp_milliseconds, unique},
+};
 
-pub(super) fn page_request(cursor: Option<&str>, limit: u32) -> Result<()> {
-    if !(1..=MAXIMUM_PAGE_SIZE).contains(&limit) {
-        return Err(Failure::invalid("invalid library page bounds"));
-    }
-    validate_cursor(cursor)
-}
+const MAX_ADDRESSES: usize = 64;
+const MAX_CALLBACK_HEADERS: usize = 128;
+const MAX_CURSOR_BYTES: usize = 16 * 1024;
+const MAX_OPERATION_ID_BYTES: usize = 128;
+const MAX_SELECTION_BYTES: usize = 4096;
+const MAX_WRITE_FIELDS: usize = 50;
 
-pub(super) fn validate_cursor(cursor: Option<&str>) -> Result<()> {
-    if cursor.is_some_and(|cursor| cursor.is_empty() || cursor.len() > 16 * 1024) {
-        return Err(Failure::invalid("invalid library page bounds"));
+pub(super) fn profile(profile: &Profile) -> Result<(), ValidationError> {
+    let writable = profile.maximum_writes > 0;
+    if writable && profile.mutation.is_none() {
+        return Err(ValidationError::Missing("description of how writes behave"));
     }
-    Ok(())
-}
-
-pub(super) fn keys(keys: &[String]) -> Result<()> {
-    if !valid_batch(keys) || keys.iter().any(|key| !valid_key(key)) {
-        return Err(Failure::invalid("invalid item key batch"));
-    }
-    Ok(())
-}
-
-pub(super) fn references(references: &[String]) -> Result<()> {
-    if !valid_batch(references) || references.iter().any(|value| !NativeRef::is_valid(value)) {
-        return Err(Failure::invalid("invalid reference batch"));
-    }
-    Ok(())
-}
-
-pub(super) fn profile(profile: &Profile) -> Result<()> {
-    let mut ids = HashSet::new();
-    if profile.maximum_writes > 0 && profile.mutation.is_none() {
-        return Err(data("writable profiles require a mutation contract"));
-    }
-    if profile.maximum_writes > MAXIMUM_PAGE_SIZE
-        || profile.capability_profiles.len() > MAXIMUM_PAGE_SIZE as usize
-    {
-        return Err(data("invalid provider limits"));
-    }
-    let mut operations = HashSet::new();
-    let valid_channel = |value: i32| value != Channel::Unspecified as i32;
+    require(
+        profile.maximum_writes <= MAX_PAGE_SIZE && (writable || !profile.write_events),
+        "limit of writes",
+    )?;
     for effect in &profile.write_effects {
-        if !valid_channel(effect.write)
-            || !operations.insert(effect.write)
-            || effect.affects.iter().any(|value| !valid_channel(*value))
-        {
-            return Err(data("invalid or duplicate write effect"));
-        }
+        let known = std::iter::once(&effect.write)
+            .chain(&effect.affects)
+            .all(|channel| *channel != Channel::Unspecified as i32);
+        require(known, "write effect")?;
     }
+    unique(
+        profile.write_effects.iter().map(|effect| effect.write),
+        "write effect",
+    )?;
     for namespaces in [&profile.lookup_namespaces, &profile.identity_namespaces] {
-        let mut seen = HashSet::new();
-        if namespaces
+        require(
+            namespaces.iter().all(|name| Namespace::is_valid(name)),
+            "namespace",
+        )?;
+        unique(namespaces, "namespace")?;
+    }
+    require(
+        profile.capability_profiles.len() <= MAX_PAGE_SIZE as usize,
+        "number of capability profiles",
+    )?;
+    unique(
+        profile
+            .capability_profiles
             .iter()
-            .any(|name| !Namespace::is_valid(name) || !seen.insert(name))
-        {
-            return Err(data("invalid or duplicate profile namespace"));
-        }
-    }
-    if profile.write_events && profile.maximum_writes == 0 {
-        return Err(data("event writes require a positive write limit"));
-    }
-    for capabilities in &profile.capability_profiles {
-        if !valid_key(&capabilities.id) || !ids.insert(&capabilities.id) {
-            return Err(data("invalid or duplicate capability profile ID"));
-        }
-        let mut fields = HashSet::new();
-        for field in &capabilities.fields {
-            let Some(key) = field.field.as_ref().and_then(|f| f.kind.as_ref()) else {
-                return Err(data("missing field kind"));
-            };
-            if !fields.insert(key)
-                || field.clearable && !field.writable
-                || field.writable && profile.maximum_writes == 0
-                || matches!(key,field::Kind::Progress(axis) if !valid_key(axis))
-                || matches!(key, field::Kind::NamedFlag(name) | field::Kind::NamedCount(name) if field.writable || !NativeRef::is_valid(name))
-            {
-                return Err(data("invalid field capability"));
-            }
-            match (key, &field.list) {
-                (field::Kind::Membership(id), Some(list))
-                    if valid_key(id)
-                        && valid_key(&list.label)
-                        && list.semantic.as_deref().is_none_or(valid_key)
-                        && !field.clearable
-                        && (!list.removable || profile.maximum_writes > 0) => {}
-                (field::Kind::Membership(_), _) | (_, Some(_)) => {
-                    return Err(data("invalid list capability"));
-                }
-                _ => {}
-            }
-            if field
-                .note_limit
-                .is_some_and(|limit| limit == 0 || !matches!(key, field::Kind::Note(())))
-            {
-                return Err(data("invalid note limit"));
-            }
-            if matches!(key, field::Kind::Rating(())) != field.scale.is_some()
-                || field.scale.as_ref().is_some_and(|s| !s.valid())
-            {
-                return Err(data("invalid rating scale"));
-            }
-        }
-    }
-    Ok(())
+            .map(|profile| &profile.id),
+        "ID of a capability profile",
+    )?;
+    profile
+        .capability_profiles
+        .iter()
+        .try_for_each(|profile| capability_profile(profile, writable))
 }
 
-pub(super) fn item_page(page: &ItemPage, limit: u32, previous: Option<&str>) -> Result<()> {
-    if page.items.len() > limit as usize
-        || page.cursor.is_some() && (page.complete || page.cursor.as_deref() == previous)
-    {
-        return Err(data("invalid library page"));
+pub(super) fn page_request(cursor: Option<&str>, limit: u32) -> Result<(), ValidationError> {
+    require((1..=MAX_PAGE_SIZE).contains(&limit), "page size")?;
+    self::cursor(cursor)
+}
+
+pub(super) fn item_page(
+    page: &ItemPage,
+    limit: u32,
+    previous: Option<&str>,
+) -> Result<(), ValidationError> {
+    require(page.items.len() <= limit as usize, "number of items")?;
+    next_cursor(page.cursor.as_deref(), previous)?;
+    if page.complete && page.cursor.is_some() {
+        return Err(ValidationError::Unexpected("cursor after the last page"));
     }
-    validate_cursor(page.cursor.as_deref()).map_err(|_| data("invalid response cursor"))?;
     items(&page.items)
 }
 
-pub(super) fn item_results(keys: &[String], result: &Items) -> Result<()> {
-    let mut keys: BTreeSet<_> = keys.iter().collect();
-    for result in &result.items {
-        if !keys.remove(&result.key) {
-            return Err(data("unexpected item key"));
+pub(super) fn keys(keys: &[String]) -> Result<(), ValidationError> {
+    require(
+        is_valid_batch(keys) && keys.iter().all(|key| is_valid_key(key)),
+        "list of item keys",
+    )
+}
+
+pub(super) fn item_results(items: &Items, keys: &[String]) -> Result<(), ValidationError> {
+    let mut missing: BTreeSet<_> = keys.iter().collect();
+    for result in &items.items {
+        if !missing.remove(&result.key) {
+            return Err(ValidationError::Unexpected("result for an item"));
         }
         match &result.outcome {
-            Some(item_result::Outcome::Found(value)) if value.key == result.key => item(value)?,
-            Some(item_result::Outcome::Absent(())) => (),
+            Some(item_result::Outcome::Found(found)) => {
+                require(found.key == result.key, "key of an item")?;
+                item(found)?;
+            }
+            Some(item_result::Outcome::Absent(())) => {}
             Some(item_result::Outcome::Unavailable(failure)) => {
-                Failure::from_wire(failure.clone()).map_err(|_| data("invalid item failure"))?;
+                Failure::from_wire(failure.clone())?;
             }
-            _ => return Err(data("invalid item outcome")),
+            None => return Err(ValidationError::Missing("result for an item")),
         }
     }
-    if !keys.is_empty() {
-        return Err(data("missing item result"));
+    if !missing.is_empty() {
+        return Err(ValidationError::Missing("result for an item"));
     }
     Ok(())
 }
 
-pub(super) fn matches(references: &[String], result: &Matches) -> Result<()> {
-    let mut references: BTreeSet<_> = references.iter().collect();
-    for result in &result.matches {
-        if !references.remove(&result.reference) {
-            return Err(data("unexpected lookup reference"));
+pub(super) fn references(references: &[String]) -> Result<(), ValidationError> {
+    require(
+        is_valid_batch(references) && references.iter().all(|value| NativeRef::is_valid(value)),
+        "list of references",
+    )
+}
+
+pub(super) fn matches(matches: &Matches, references: &[String]) -> Result<(), ValidationError> {
+    let mut missing: BTreeSet<_> = references.iter().collect();
+    for found in &matches.matches {
+        if !missing.remove(&found.reference) {
+            return Err(ValidationError::Unexpected("match of a reference"));
         }
-        if let Some(failure) = &result.failure {
-            if !result.items.is_empty() {
-                return Err(data("ambiguous lookup outcome"));
-            }
-            Failure::from_wire(failure.clone()).map_err(|_| data("invalid lookup failure"))?;
+        if let Some(failure) = &found.failure {
+            require(found.items.is_empty(), "match of a reference")?;
+            Failure::from_wire(failure.clone())?;
         }
-        items(&result.items)?;
+        items(&found.items)?;
     }
-    if !references.is_empty() {
-        return Err(data("missing lookup result"));
+    if !missing.is_empty() {
+        return Err(ValidationError::Missing("match of a reference"));
     }
     Ok(())
 }
 
-pub(super) fn writes(writes: &[Write]) -> Result<Vec<String>> {
+pub(super) fn event_page_request(
+    cursor: Option<&str>,
+    limit: u32,
+    since: Option<Timestamp>,
+    replay_cursor: Option<&str>,
+) -> Result<(), ValidationError> {
+    page_request(cursor, limit)?;
+    since.map(timestamp_milliseconds).transpose()?;
+    self::cursor(replay_cursor)
+}
+
+pub(super) fn event_page(
+    page: &EventPage,
+    limit: u32,
+    previous: Option<&str>,
+) -> Result<(), ValidationError> {
+    require(
+        page.events.len() + page.deleted_ids.len() <= limit as usize,
+        "number of events",
+    )?;
+    next_cursor(page.cursor.as_deref(), previous)?;
+    cursor(page.replay_cursor.as_deref())?;
+    if page.cursor.is_some() && page.replay_cursor.is_some() {
+        return Err(ValidationError::Unexpected(
+            "replay cursor before the last page",
+        ));
+    }
+    let mut ids: Vec<_> = page.deleted_ids.iter().collect();
+    for observed in &page.events {
+        event(observed)?;
+        ids.push(
+            observed
+                .id
+                .as_ref()
+                .ok_or(ValidationError::Missing("ID of an event"))?,
+        );
+    }
+    require(ids.iter().all(|id| is_valid_key(id)), "ID of an event")?;
+    unique(ids, "ID of an event")
+}
+
+pub(super) fn event_request(item: &str, native_id: &str) -> Result<(), ValidationError> {
+    require(is_valid_key(item), "item of an event")?;
+    require(is_valid_key(native_id), "ID of an event")
+}
+
+pub(super) fn requested_event(
+    event: &Event,
+    item: &str,
+    native_id: &str,
+) -> Result<(), ValidationError> {
+    self::event(event)?;
+    if event.item.as_deref() != Some(item) || event.id.as_deref() != Some(native_id) {
+        return Err(ValidationError::Unexpected("event"));
+    }
+    Ok(())
+}
+
+/// Returns the items to change, for the check of the results.
+pub(super) fn writes(writes: &[Write]) -> Result<Vec<String>, ValidationError> {
     let item_keys: Vec<_> = writes.iter().map(|write| write.item.clone()).collect();
     keys(&item_keys)?;
-    let mut operations = HashSet::new();
-    for write in writes {
-        if write.operation_id.is_empty()
-            || write.operation_id.len() > 128
-            || !operations.insert(&write.operation_id)
-            || match write.operation() {
-                Operation::Update => write.fields.is_empty() || write.event.is_some(),
-                Operation::Create => write.fields.is_empty() != write.event.is_some(),
-                Operation::AppendEvent => !write.fields.is_empty() || write.event.is_none(),
-                Operation::Remove => {
-                    !write.fields.is_empty()
-                        || write.event.is_some()
-                        || write
-                            .expected_revision
-                            .as_ref()
-                            .is_none_or(String::is_empty)
-                }
-                Operation::Unspecified => true,
-            }
-            || write.fields.len() > 50
-        {
-            return Err(Failure::invalid("invalid write size"));
-        }
-        if let Some(appended) = &write.event {
-            event(appended).map_err(|_| Failure::invalid("invalid write event"))?;
-            if appended.item.as_ref() != Some(&write.item)
-                || !appended.id.as_ref().is_some_and(|id| valid_key(id))
-            {
-                return Err(Failure::invalid(
-                    "write event needs an ID and the write item",
-                ));
-            }
-        }
-        let mut fields = HashSet::new();
-        for value in &write.fields {
-            let key = field_value(&value.field, &value.value, value.clear)
-                .map_err(|_| Failure::invalid("invalid write field value"))?;
-            if matches!(key, field::Kind::NamedFlag(_) | field::Kind::NamedCount(_)) {
-                return Err(Failure::invalid("named fields have no write semantics"));
-            }
-            if !fields.insert(key) {
-                return Err(Failure::invalid("duplicate write field"));
-            }
-        }
-    }
+    unique(
+        writes.iter().map(|write| &write.operation_id),
+        "operation ID of a write",
+    )?;
+    writes.iter().try_for_each(write)?;
     Ok(item_keys)
 }
 
-pub(super) fn write_results(keys: &[String], writes: &mut Writes) -> Result<()> {
-    use write_result::Outcome;
-    let mut pending: std::collections::BTreeMap<_, Option<WriteResult>> =
-        keys.iter().map(|key| (key.as_str(), None)).collect();
-    let mut seen = HashSet::new();
-    for result in writes.results.drain(..) {
-        let Some(slot) = pending.get_mut(result.item.as_str()) else {
-            continue;
-        };
-        if !seen.insert(result.item.clone()) {
-            *slot = None;
-            continue;
-        }
-        let valid = match &result.outcome {
-            Some(
-                Outcome::Applied(value) | Outcome::Unchanged(value) | Outcome::Conflicted(value),
-            ) => value.key == result.item && item(value).is_ok(),
-            Some(Outcome::Rejected(failure) | Outcome::Uncertain(failure)) => {
-                Failure::from_wire(failure.clone()).is_ok()
+/// Returns one result for each item, and an uncertain one where the provider's answer isn't clear.
+pub(super) fn write_results(writes: Writes, keys: Vec<String>) -> Result<Writes, ValidationError> {
+    let mut clear: BTreeMap<_, Vec<WriteResult>> = BTreeMap::new();
+    for result in writes.results {
+        clear.entry(result.item.clone()).or_default().push(result);
+    }
+    let mut attributed = false;
+    let results = keys
+        .into_iter()
+        .map(|key| match clear.remove(&key).as_deref_mut() {
+            Some([result]) if is_valid_result(result) => {
+                attributed = true;
+                std::mem::take(result)
             }
-            None => false,
-        };
-        if valid
-            && result.native_event_id.as_deref().is_none_or(|id| {
-                valid_key(id)
-                    && matches!(
-                        &result.outcome,
-                        Some(Outcome::Applied(_) | Outcome::Uncertain(_))
-                    )
-            })
-        {
-            *slot = Some(result);
-        }
+            _ => WriteResult::uncertain(
+                key,
+                Failure::new(
+                    FailureKind::InvalidData,
+                    "The provider didn't say whether it saved the change.",
+                ),
+            ),
+        })
+        .collect();
+    if !attributed {
+        return Err(ValidationError::Missing("result of a write"));
     }
-    if pending.values().all(Option::is_none) {
-        return Err(data("no attributable write results"));
-    }
-    for key in keys {
-        writes
-            .results
-            .push(pending.remove(key.as_str()).flatten().unwrap_or_else(|| {
-                WriteResult::uncertain(key.clone(), data("missing or ambiguous write result"))
-            }));
-    }
-    Ok(())
+    Ok(Writes { results })
 }
 
-fn items(items: &[Item]) -> Result<()> {
-    let mut keys = BTreeSet::new();
-    for value in items {
-        if !keys.insert(&value.key) {
-            return Err(data("duplicate item key"));
-        }
-        item(value)?;
-    }
-    Ok(())
+pub(super) fn cursor(cursor: Option<&str>) -> Result<(), ValidationError> {
+    require(
+        cursor.is_none_or(|cursor| (1..=MAX_CURSOR_BYTES).contains(&cursor.len())),
+        "cursor",
+    )
 }
 
-fn item(item: &Item) -> Result<()> {
+pub(super) fn signal(signal: &Signal) -> Result<(), ValidationError> {
+    key(signal.library.as_ref(), "library of a signal")?;
+    cursor(signal.cursor.as_deref())?;
+    require(
+        signal.items.len() <= MAX_PAGE_SIZE as usize
+            && signal.items.iter().all(|key| is_valid_key(key)),
+        "list of item keys",
+    )?;
+    unique(&signal.items, "key of an item")?;
+    require(
+        signal.events.len() <= MAX_PAGE_SIZE as usize,
+        "number of events",
+    )?;
+    signal.events.iter().try_for_each(event)
+}
+
+pub(super) fn followed_signal(
+    signal: &Signal,
+    library: Option<&Key>,
+) -> Result<(), ValidationError> {
+    if signal.library.as_ref() != library {
+        return Err(ValidationError::Unexpected("library of a signal"));
+    }
+    self::signal(signal)
+}
+
+pub(super) fn callback_request(request: &CallbackRequest) -> Result<(), ValidationError> {
+    callback_content(&request.headers, &request.body)
+}
+
+pub(super) fn callback_response(response: &CallbackResponse) -> Result<(), ValidationError> {
+    require(
+        (200..=599).contains(&response.status),
+        "status of a callback",
+    )?;
+    callback_content(&response.headers, &response.body)?;
+    require(
+        response.signals.len() <= MAX_PAGE_SIZE as usize,
+        "number of signals",
+    )?;
+    response.signals.iter().try_for_each(signal)
+}
+
+fn capability_profile(profile: &CapabilityProfile, writable: bool) -> Result<(), ValidationError> {
+    require(is_valid_key(&profile.id), "ID of a capability profile")?;
+    for field in &profile.fields {
+        field_profile(field, writable)?;
+    }
+    unique(
+        profile.fields.iter().map(|field| &field.field),
+        "field of a capability profile",
+    )
+}
+
+fn field_profile(profile: &FieldProfile, writable: bool) -> Result<(), ValidationError> {
+    use field::Kind;
+
+    let kind = field_kind(&profile.field)?;
+    let named = matches!(kind, Kind::NamedFlag(_) | Kind::NamedCount(_));
+    require(
+        (writable && !named || !profile.writable) && (profile.writable || !profile.clearable),
+        "field of a capability profile",
+    )?;
+    let valid_list = match (kind, &profile.list) {
+        (Kind::Membership(_), Some(list)) => {
+            is_valid_key(&list.label)
+                && list.semantic.as_deref().is_none_or(is_valid_key)
+                && !profile.clearable
+                && (writable || !list.removable)
+        }
+        (Kind::Membership(_), None) => false,
+        (_, list) => list.is_none(),
+    };
+    require(valid_list, "list of a field")?;
+    require(
+        profile
+            .note_limit
+            .is_none_or(|limit| limit > 0 && matches!(kind, Kind::Note(()))),
+        "note limit",
+    )?;
+    let valid_scale = match (kind, &profile.scale) {
+        (Kind::Rating(()), Some(scale)) => scale.is_valid(),
+        (Kind::Rating(()), None) => false,
+        (_, scale) => scale.is_none(),
+    };
+    require(valid_scale, "rating scale")
+}
+
+fn next_cursor(cursor: Option<&str>, previous: Option<&str>) -> Result<(), ValidationError> {
+    self::cursor(cursor)?;
+    require(cursor.is_none() || cursor != previous, "next cursor")
+}
+
+fn items(items: &[Item]) -> Result<(), ValidationError> {
+    unique(items.iter().map(|item| &item.key), "key of an item")?;
+    items.iter().try_for_each(item)
+}
+
+fn item(item: &Item) -> Result<(), ValidationError> {
+    require(is_valid_key(&item.key), "key of an item")?;
+    require(
+        item.parent
+            .as_ref()
+            .is_none_or(|parent| is_valid_key(parent) && parent != &item.key),
+        "parent of an item",
+    )?;
+    require(
+        is_valid_key(&item.capability_profile),
+        "capability profile of an item",
+    )?;
     let mut counters = HashSet::new();
     let mut alternates = HashSet::new();
-    if !valid_key(&item.key)
-        || item
-            .parent
-            .as_ref()
-            .is_some_and(|key| !valid_key(key) || key == &item.key)
-        || !valid_key(&item.capability_profile)
-        || item.addresses.len() > 64
-        || item
-            .addresses
-            .iter()
-            .any(|address| match &address.location {
-                Some(content_address::Location::Counter(counter)) => {
-                    !valid_counter(counter) || !counters.insert(&counter.field)
-                }
-                _ => !equivalent(address),
-            })
-        || item.alternates.len() > 64
-        || item
-            .alternates
-            .iter()
-            .any(|address| match &address.location {
-                Some(content_address::Location::Counter(counter)) => {
-                    !valid_counter(counter)
-                        || !counters.contains(&counter.field)
-                        || !alternates.insert((&counter.reference, &counter.field))
-                }
-                _ => !equivalent(address),
-            })
-    {
-        return Err(data("invalid item identity"));
-    }
-    if let Some(artwork) = &item.artwork
-        && [&artwork.portrait, &artwork.landscape, &artwork.square]
-            .into_iter()
-            .flatten()
-            .any(|key| !valid_key(key))
-    {
-        return Err(data("invalid item artwork"));
+    require(
+        are_valid_addresses(&item.addresses, |counter| counters.insert(&counter.field))
+            && are_valid_addresses(&item.alternates, |counter| {
+                counters.contains(&counter.field)
+                    && alternates.insert((&counter.reference, &counter.field))
+            }),
+        "address of an item",
+    )?;
+    if let Some(artwork) = &item.artwork {
+        let keys = [&artwork.portrait, &artwork.landscape, &artwork.square];
+        require(
+            keys.into_iter().flatten().all(|key| is_valid_key(key)),
+            "artwork of an item",
+        )?;
     }
     if let Some(state) = &item.state {
         let mut fields = HashSet::new();
         for value in &state.fields {
-            if value
-                .changed_at
-                .is_some_and(|time| time::timestamp_milliseconds(time).is_err())
-            {
-                return Err(data("invalid observation timestamp"));
-            }
-            if !fields.insert(field_value(
-                &value.field,
-                &value.value,
-                value.confirmed_empty,
-            )?) {
-                return Err(data("duplicate item field"));
+            value.changed_at.map(timestamp_milliseconds).transpose()?;
+            let field = field_value(&value.field, &value.value, value.confirmed_empty)?;
+            if !fields.insert(field) {
+                return Err(ValidationError::Duplicate("field of an item"));
             }
         }
     }
     Ok(())
 }
 
-fn equivalent(address: &ContentAddress) -> bool {
-    match &address.location {
-        Some(content_address::Location::Reference(reference)) => NativeRef::is_valid(reference),
-        Some(content_address::Location::Selection(selection)) => {
-            !selection.trim().is_empty() && selection.len() <= 4096
-        }
-        _ => false,
-    }
+fn event(event: &Event) -> Result<(), ValidationError> {
+    require(
+        event.id.as_deref().is_none_or(is_valid_key),
+        "ID of an event",
+    )?;
+    require(
+        event.item.as_deref().is_none_or(is_valid_key)
+            && (event.item.is_some() || !event.references.is_empty()),
+        "item of an event",
+    )?;
+    require(
+        event
+            .references
+            .iter()
+            .all(|value| NativeRef::is_valid(value)),
+        "reference of an event",
+    )?;
+    require(
+        event.kind != EventKind::Unspecified as i32,
+        "kind of an event",
+    )?;
+    require(
+        event.time.as_ref().is_some_and(is_valid_moment),
+        "time of an event",
+    )
 }
 
-fn valid_counter(counter: &CounterAddress) -> bool {
-    NativeRef::is_valid(&counter.reference)
-        && valid_key(&counter.axis)
-        && valid_key(&counter.field)
-        && counter.ticks_per_unit > 0
+fn write(write: &Write) -> Result<(), ValidationError> {
+    require(
+        (1..=MAX_OPERATION_ID_BYTES).contains(&write.operation_id.len()),
+        "operation ID of a write",
+    )?;
+    let revision = write.expected_revision.as_deref().unwrap_or_default();
+    let (has_fields, has_event) = (!write.fields.is_empty(), write.event.is_some());
+    let valid = match write.operation() {
+        Operation::Update => has_fields && !has_event,
+        Operation::Create => has_fields != has_event,
+        Operation::AppendEvent => !has_fields && has_event,
+        Operation::Remove => !has_fields && !has_event && !revision.is_empty(),
+        Operation::Unspecified => false,
+    };
+    require(valid && write.fields.len() <= MAX_WRITE_FIELDS, "write")?;
+    if let Some(appended) = &write.event {
+        event(appended)?;
+        require(
+            appended.id.is_some() && appended.item.as_ref() == Some(&write.item),
+            "event of a write",
+        )?;
+    }
+    let mut fields = HashSet::new();
+    for value in &write.fields {
+        let field = field_value(&value.field, &value.value, value.clear)?;
+        require(
+            !matches!(
+                field,
+                field::Kind::NamedFlag(_) | field::Kind::NamedCount(_)
+            ),
+            "field of a write",
+        )?;
+        if !fields.insert(field) {
+            return Err(ValidationError::Duplicate("field of a write"));
+        }
+    }
+    Ok(())
+}
+
+fn is_valid_result(result: &WriteResult) -> bool {
+    use write_result::Outcome;
+
+    let valid = match &result.outcome {
+        Some(Outcome::Applied(found) | Outcome::Unchanged(found) | Outcome::Conflicted(found)) => {
+            found.key == result.item && item(found).is_ok()
+        }
+        Some(Outcome::Rejected(failure) | Outcome::Uncertain(failure)) => {
+            Failure::from_wire(failure.clone()).is_ok()
+        }
+        None => false,
+    };
+    let may_have_event = matches!(
+        &result.outcome,
+        Some(Outcome::Applied(_) | Outcome::Uncertain(_))
+    );
+    valid
+        && result
+            .native_event_id
+            .as_deref()
+            .is_none_or(|id| may_have_event && is_valid_key(id))
+}
+
+fn field_kind(field: &Option<Field>) -> Result<&field::Kind, ValidationError> {
+    use field::Kind;
+
+    let kind = field
+        .as_ref()
+        .and_then(|field| field.kind.as_ref())
+        .ok_or(ValidationError::Missing("kind of a field"))?;
+    let valid = match kind {
+        Kind::Progress(axis) => is_valid_key(axis),
+        Kind::Membership(list) => is_valid_key(list),
+        Kind::NamedFlag(name) | Kind::NamedCount(name) => NativeRef::is_valid(name),
+        _ => true,
+    };
+    require(valid, "kind of a field")?;
+    Ok(kind)
 }
 
 fn field_value<'a>(
     field: &'a Option<Field>,
     value: &Option<Value>,
     empty: bool,
-) -> Result<&'a field::Kind> {
-    use field::Kind as Field;
-    use value::Kind as Value;
-    let field = field
-        .as_ref()
-        .and_then(|field| field.kind.as_ref())
-        .ok_or_else(|| data("missing field"))?;
-    let accepts: fn(&value::Kind) -> bool = match field {
-        Field::NamedFlag(name) | Field::NamedCount(name) if !NativeRef::is_valid(name) => {
-            return Err(data("invalid field reference"));
+) -> Result<&'a field::Kind, ValidationError> {
+    let field = field_kind(field)?;
+    let valid = match value {
+        Some(value) => {
+            !empty
+                && value
+                    .kind
+                    .as_ref()
+                    .is_some_and(|value| is_valid_value(field, value))
         }
-        Field::Membership(id) if empty || !valid_key(id) => return Err(data("invalid membership")),
-        Field::Note(()) => {
-            |value| matches!(value, Value::Text(text) if !text.is_empty() && !text.contains('\0'))
-        }
-        Field::Membership(_) | Field::NamedFlag(_) | Field::Completed(()) => {
-            |value| matches!(value, Value::Flag(_))
-        }
-        Field::NamedCount(_) | Field::Completions(()) => |value| matches!(value, Value::Count(_)),
-        Field::Progress(axis) if !axis.is_empty() => |value| matches!(value, Value::Count(_)),
-        Field::Progress(_) => return Err(data("empty progress axis")),
-        Field::Status(()) => {
-            |value| matches!(value, Value::Status(status) if *status != Status::Unspecified as i32)
-        }
-        Field::Rating(()) => {
-            |value| matches!(value, Value::Rating(rating) if canonical_rating(rating).is_some())
-        }
-        Field::Started(()) | Field::Finished(()) => valid_moment,
+        None => empty && !matches!(field, field::Kind::Membership(_)),
     };
-    if value.is_none() != empty
-        || value
-            .as_ref()
-            .is_some_and(|value| !value.kind.as_ref().is_some_and(accepts))
-    {
-        return Err(data("field value does not match its type"));
-    }
+    require(valid, "value of a field")?;
     Ok(field)
 }
 
-fn valid_moment(value: &value::Kind) -> bool {
-    let value::Kind::Moment(moment) = value else {
-        return false;
-    };
-    match moment.kind.as_ref() {
-        Some(moment::Kind::Instant(value)) => time::timestamp_milliseconds(*value).is_ok(),
-        Some(moment::Kind::Date(value)) => value.validate().is_ok(),
+fn is_valid_value(field: &field::Kind, value: &value::Kind) -> bool {
+    use field::Kind as Field;
+    use value::Kind as Value;
+
+    match (field, value) {
+        (Field::Completed(()) | Field::NamedFlag(_) | Field::Membership(_), Value::Flag(_))
+        | (Field::Completions(()) | Field::Progress(_) | Field::NamedCount(_), Value::Count(_)) => {
+            true
+        }
+        (Field::Status(()), Value::Status(status)) => *status != Status::Unspecified as i32,
+        (Field::Rating(()), Value::Rating(rating)) => canonical_rating(rating).is_some(),
+        (Field::Started(()) | Field::Finished(()), Value::Moment(moment)) => {
+            is_valid_moment(moment)
+        }
+        (Field::Note(()), Value::Text(text)) => !text.is_empty() && !text.contains('\0'),
+        _ => false,
+    }
+}
+
+fn is_valid_moment(moment: &Moment) -> bool {
+    match &moment.kind {
+        Some(moment::Kind::Instant(time)) => timestamp_milliseconds(*time).is_ok(),
+        Some(moment::Kind::Date(date)) => date.validate().is_ok(),
         None => false,
     }
 }
 
-fn valid_key(key: &str) -> bool {
-    !key.is_empty() && key.len() <= 4096 && !key.chars().any(char::is_control)
+fn are_valid_addresses<'a>(
+    addresses: &'a [ContentAddress],
+    mut accepts: impl FnMut(&'a ProgressCounter) -> bool,
+) -> bool {
+    addresses.len() <= MAX_ADDRESSES
+        && addresses.iter().all(|address| match &address.location {
+            Some(Location::Reference(reference)) => NativeRef::is_valid(reference),
+            Some(Location::Selection(selection)) => {
+                !selection.trim().is_empty() && selection.len() <= MAX_SELECTION_BYTES
+            }
+            Some(Location::Counter(counter)) => {
+                NativeRef::is_valid(&counter.reference)
+                    && is_valid_key(&counter.axis)
+                    && is_valid_key(&counter.field)
+                    && counter.ticks_per_unit > 0
+                    && accepts(counter)
+            }
+            None => false,
+        })
 }
 
-fn valid_batch(values: &[String]) -> bool {
-    !values.is_empty()
-        && values.len() <= MAXIMUM_PAGE_SIZE as usize
+fn is_valid_key(key: &str) -> bool {
+    !key.is_empty() && key.len() <= MAX_KEY_BYTES && !key.chars().any(char::is_control)
+}
+
+fn is_valid_batch(values: &[String]) -> bool {
+    (1..=MAX_PAGE_SIZE as usize).contains(&values.len())
         && values.iter().collect::<BTreeSet<_>>().len() == values.len()
 }
 
-fn data(message: &str) -> Failure {
-    Failure::new(FailureKind::InvalidData, message)
-}
-
-pub(super) fn receipt_request(item: &str, native_id: &str) -> Result<()> {
-    if !valid_key(item) || !valid_key(native_id) {
-        return Err(Failure::invalid("invalid event receipt"));
-    }
-    Ok(())
-}
-
-pub(super) fn receipt(item: &str, native_id: &str, observed: &Event) -> Result<()> {
-    event(observed)?;
-    if observed.item.as_deref() != Some(item) || observed.id.as_deref() != Some(native_id) {
-        return Err(data(
-            "event receipt does not match the requested occurrence",
-        ));
-    }
-    Ok(())
-}
-
-pub(super) fn event_page(page: &EventPage, previous: Option<&str>, limit: u32) -> Result<()> {
-    validate_cursor(page.cursor.as_deref())?;
-    validate_cursor(page.replay_cursor.as_deref())?;
-    if page.events.len() + page.deleted_ids.len() > limit as usize
-        || page.cursor.is_some()
-            && (page.cursor.as_deref() == previous || page.replay_cursor.is_some())
-    {
-        return Err(data("invalid event pagination"));
-    }
-    let mut ids = HashSet::new();
-    for id in &page.deleted_ids {
-        if !valid_key(id) || !ids.insert(id) {
-            return Err(data("invalid event deletion"));
-        }
-    }
-    for observed in &page.events {
-        event(observed)?;
-        if !observed.id.as_ref().is_some_and(|id| ids.insert(id)) {
-            return Err(data("history requires distinct occurrence IDs"));
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn event(event: &Event) -> Result<()> {
-    if event.id.as_ref().is_some_and(|id| !valid_key(id))
-        || event.item.as_ref().is_some_and(|item| !valid_key(item))
-        || event.item.is_none() && event.references.is_empty()
-        || event
-            .references
-            .iter()
-            .any(|value| !NativeRef::is_valid(value))
-        || event.kind == EventKind::Unspecified as i32
-        || event
-            .time
-            .as_ref()
-            .is_none_or(|moment| !valid_moment(&value::Kind::Moment(*moment)))
-    {
-        return Err(data("invalid history event"));
-    }
-    Ok(())
-}
-
-impl Signal {
-    pub fn validate(&self) -> Result<()> {
-        signal(self)
-    }
-}
-
-pub(super) fn signal(signal: &Signal) -> Result<()> {
-    signal
-        .source
-        .as_ref()
-        .ok_or_else(|| data("missing signal source"))?
-        .validate()?;
-    validate_cursor(signal.cursor.as_deref())?;
-    if signal.items.len() > MAXIMUM_PAGE_SIZE as usize
-        || signal.items.iter().collect::<HashSet<_>>().len() != signal.items.len()
-        || signal.events.len() > MAXIMUM_PAGE_SIZE as usize
-        || signal.items.iter().any(|key| !valid_key(key))
-    {
-        return Err(data("invalid signal contents"));
-    }
-    signal.events.iter().try_for_each(event)
+fn callback_content(headers: &[CallbackHeader], body: &[u8]) -> Result<(), ValidationError> {
+    require(
+        headers.len() <= MAX_CALLBACK_HEADERS,
+        "number of callback headers",
+    )?;
+    require(body.len() <= MAX_CALLBACK_BODY_BYTES, "size of a callback")
 }
 
 #[cfg(test)]

@@ -8,7 +8,7 @@ use std::{
 use crate::runtime::{InvalidLaunchToken, LaunchToken};
 
 pub const BOOTSTRAP_VERSION: u32 = 1;
-pub const MAXIMUM_BOOTSTRAP_MESSAGE_BYTES: u64 = 16 * 1024;
+pub const MAX_BOOTSTRAP_MESSAGE_BYTES: u64 = 16 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LaunchMessageError {
@@ -81,7 +81,7 @@ impl ReadyMessage {
 pub fn read_launch_request(reader: impl BufRead) -> Result<LaunchRequest, LaunchMessageError> {
     let mut line = String::new();
     if reader
-        .take(MAXIMUM_BOOTSTRAP_MESSAGE_BYTES + 1)
+        .take(MAX_BOOTSTRAP_MESSAGE_BYTES + 1)
         .read_line(&mut line)?
         == 0
     {
@@ -117,7 +117,7 @@ pub fn write_ready_message(
 }
 
 fn check_message_size(bytes: usize) -> Result<(), LaunchMessageError> {
-    if bytes as u64 > MAXIMUM_BOOTSTRAP_MESSAGE_BYTES {
+    if bytes as u64 > MAX_BOOTSTRAP_MESSAGE_BYTES {
         return Err(LaunchMessageError::MessageTooLarge);
     }
     Ok(())
@@ -151,16 +151,14 @@ fn loopback_address(address: &str) -> Result<SocketAddr, LaunchMessageError> {
 mod tests {
     use std::io::Cursor;
 
-    use super::{
-        BOOTSTRAP_VERSION, LaunchRequest, ReadyMessage, read_launch_request, write_ready_message,
-    };
+    use super::*;
 
     fn launch() -> LaunchRequest {
         LaunchRequest {
             bootstrap_version: BOOTSTRAP_VERSION,
-            process_instance_id: "process-1".to_owned(),
-            bind_address: "127.0.0.1:0".to_owned(),
-            launch_token: "secret-token".to_owned(),
+            process_instance_id: "process-1".into(),
+            bind_address: "127.0.0.1:0".into(),
+            launch_token: "secret-token".into(),
         }
     }
 
@@ -182,9 +180,9 @@ mod tests {
 
         let ready = ReadyMessage {
             bootstrap_version: BOOTSTRAP_VERSION,
-            process_instance_id: "process-1".to_owned(),
-            address: "127.0.0.1:1234".to_owned(),
-            launch_token: "secret-token".to_owned(),
+            process_instance_id: "process-1".into(),
+            address: "127.0.0.1:1234".into(),
+            launch_token: "secret-token".into(),
         };
         let mut output = Vec::new();
         write_ready_message(&mut output, &ready).unwrap();
@@ -194,7 +192,7 @@ mod tests {
         );
 
         let mut invalid = launch;
-        invalid.bind_address = "0.0.0.0:0".to_owned();
+        invalid.bind_address = "0.0.0.0:0".into();
         assert!(invalid.validate().is_err());
     }
 
@@ -209,7 +207,7 @@ mod tests {
             let launch_json = serde_json::to_vec(&wrong_launch).unwrap();
             assert!(matches!(
                 read_launch_request(Cursor::new(launch_json)),
-                Err(super::LaunchMessageError::UnsupportedVersion(found)) if found == version
+                Err(LaunchMessageError::UnsupportedVersion(found)) if found == version
             ));
             let wrong_ready = ReadyMessage {
                 bootstrap_version: version,
@@ -219,8 +217,8 @@ mod tests {
             };
             let ready_json = serde_json::to_vec(&wrong_ready).unwrap();
             assert!(matches!(
-                super::parse_ready_message(&ready_json, &launch),
-                Err(super::LaunchMessageError::UnsupportedVersion(found)) if found == version
+                parse_ready_message(&ready_json, &launch),
+                Err(LaunchMessageError::UnsupportedVersion(found)) if found == version
             ));
         }
     }
@@ -234,7 +232,7 @@ mod tests {
             address: "127.0.0.1:1234".into(),
             launch_token: launch.launch_token.clone(),
         };
-        super::parse_ready_message(&serde_json::to_vec(&ready).unwrap(), &launch).unwrap();
+        parse_ready_message(&serde_json::to_vec(&ready).unwrap(), &launch).unwrap();
         ready.process_instance_id = "another-process".into();
         assert!(ready.validate_for(&launch).is_err());
         ready.process_instance_id = launch.process_instance_id.clone();
@@ -245,17 +243,17 @@ mod tests {
             ready.address = address.into();
             assert!(ready.validate_for(&launch).is_err());
         }
-        let oversized = vec![b' '; super::MAXIMUM_BOOTSTRAP_MESSAGE_BYTES as usize + 1];
+        let oversized = vec![b' '; MAX_BOOTSTRAP_MESSAGE_BYTES as usize + 1];
         assert!(matches!(
             read_launch_request(Cursor::new(&oversized)),
-            Err(super::LaunchMessageError::MessageTooLarge)
+            Err(LaunchMessageError::MessageTooLarge)
         ));
         assert!(matches!(
-            super::parse_ready_message(&oversized, &launch),
-            Err(super::LaunchMessageError::MessageTooLarge)
+            parse_ready_message(&oversized, &launch),
+            Err(LaunchMessageError::MessageTooLarge)
         ));
         ready.address = "127.0.0.1:1234".into();
-        ready.process_instance_id = "x".repeat(super::MAXIMUM_BOOTSTRAP_MESSAGE_BYTES as usize);
+        ready.process_instance_id = "x".repeat(MAX_BOOTSTRAP_MESSAGE_BYTES as usize);
         let mut output = Vec::new();
         assert!(write_ready_message(&mut output, &ready).is_err());
         assert!(output.is_empty());

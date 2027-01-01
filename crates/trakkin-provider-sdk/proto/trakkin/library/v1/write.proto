@@ -24,12 +24,12 @@ enum Operation {
 }
 
 message Write {
-  string item = 1;
-  repeated FieldValue fields = 2;
-  Operation operation = 3;
+  bytes operation_id = 1;
+  Operation operation = 2;
+  string item = 3;
   optional string expected_revision = 4;
-  optional Event event = 5;
-  bytes operation_id = 6;
+  repeated FieldValue fields = 5;
+  optional Event event = 6;
 }
 
 message WriteResult {
@@ -50,7 +50,7 @@ message Writes {
 
 message WriteRequest {
   trakkin.common.v1.Context context = 1;
-  trakkin.common.v1.Key source = 2;
+  trakkin.common.v1.Key library = 2;
   repeated Write writes = 3;
 }
 

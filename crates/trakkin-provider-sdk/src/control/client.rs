@@ -1,30 +1,34 @@
-use std::{future::Future, time::Duration};
+use std::time::Duration;
 
 use prost::Message;
+use tokio::sync::mpsc;
+use tokio_stream::wrappers::ReceiverStream;
 use tonic::{
-    Request, Response, Status,
+    Request,
+    body::Body as RequestBody,
+    client::GrpcService,
     codegen::{Body, Bytes, StdError},
     transport::Channel,
 };
 
 use super::{
-    ControlResult, Failure, MAXIMUM_RESPONSE_BYTES, codec::*, model::*, validation,
-    validation::ValidationError, wire,
+    AuthenticationMethod, AuthenticationProgress, CancelAuthenticationRequest, ConfigurationField,
+    ConfigurationValue, ConnectionConfiguration, ContinueAuthenticationRequest,
+    DiscoverLibrariesResult, FieldProblem, Handshake, Health, Image, Key, MAX_RESPONSE_BYTES,
+    OpenConnectionResult, ReadImageRequest, Secrets, Session, StartAuthenticationRequest,
+    codec::{
+        check_message_size, decode_authentication, decode_health, encode_duration,
+        encode_image_request,
+    },
+    validation,
+    wire::{self, control_service_client::ControlServiceClient},
 };
-use crate::{LaunchToken, PROTOCOL_VERSION};
-use wire::control_service_client::ControlServiceClient;
-
-#[derive(Debug, thiserror::Error)]
-pub enum ClientError {
-    #[error("invalid control request: {0}")]
-    Request(ValidationError),
-    #[error("invalid control response: {0}")]
-    Response(ValidationError),
-    #[error(transparent)]
-    Provider(#[from] Failure),
-    #[error(transparent)]
-    Transport(#[from] Status),
-}
+use crate::{
+    ClientError, LaunchToken, PROTOCOL_VERSION,
+    client::{accept, authorized, await_response},
+    codec::{Wire, decode_many, encode_many},
+    common::{MAX_MESSAGE_BYTES, ValidationError, key, text, time::MAX_DURATION_SECONDS},
+};
 
 #[derive(Clone)]
 pub struct Client<T = Channel> {
@@ -33,69 +37,45 @@ pub struct Client<T = Channel> {
     timeout: Duration,
 }
 
-async fn await_response<T>(
-    timeout: Duration,
-    rpc: impl Future<Output = Result<Response<T>, Status>>,
-) -> Result<T, Status> {
-    let response = tokio::time::timeout(timeout, rpc)
-        .await
-        .map_err(|_| Status::deadline_exceeded("provider control deadline elapsed"))??;
-    Ok(response.into_inner())
-}
-
 macro_rules! call {
-    ($self:ident, $method:ident, $message:expr) => {
-        call!($self, $method, $message, MAXIMUM_MESSAGE_BYTES)
-    };
-    ($self:ident, $method:ident, $message:expr, $limit:expr) => {{
-        let request = $self.request($message)?;
-        let response = await_response($self.timeout, $self.client.$method(request)).await?;
-        check_message_size(&response, $limit).map_err(ClientError::Response)?;
+    ($self:ident, $method:ident, $message:expr) => {{
+        let response = call!($self, unbounded $method, $message);
+        check_message_size(&response).map_err(ClientError::Response)?;
         response
     }};
-}
-
-fn encode_secrets(credentials: Secrets) -> Result<Vec<wire::SecretValue>, ClientError> {
-    let secrets = encode_many(credentials.values);
-    validation::secrets(credentials.revision, &secrets).map_err(ClientError::Request)?;
-    Ok(secrets)
-}
-
-fn finish<T>(result: Result<ControlResult<T>, ValidationError>) -> Result<T, ClientError> {
-    Ok(result.map_err(ClientError::Response)??)
+    ($self:ident, unbounded $method:ident, $message:expr) => {{
+        let request = $self.request($message)?;
+        await_response($self.timeout, $self.client.$method(request)).await?
+    }};
 }
 
 impl<T> Client<T>
 where
-    T: tonic::client::GrpcService<tonic::body::Body>,
+    T: GrpcService<RequestBody>,
     T::Error: Into<StdError>,
     T::ResponseBody: Body<Data = Bytes> + Send + 'static,
     <T::ResponseBody as Body>::Error: Into<StdError> + Send,
 {
     pub fn new(channel: T, token: LaunchToken, timeout: Duration) -> Result<Self, ValidationError> {
-        if timeout.is_zero() || timeout.as_secs() > crate::common::time::MAX_DURATION_SECONDS {
-            return Err(ValidationError::Invalid("control RPC timeout"));
+        if timeout.is_zero() || timeout.as_secs() > MAX_DURATION_SECONDS {
+            return Err(ValidationError::Invalid("request timeout"));
         }
         Ok(Self {
             client: ControlServiceClient::new(channel)
-                .max_decoding_message_size(MAXIMUM_RESPONSE_BYTES)
-                .max_encoding_message_size(MAXIMUM_MESSAGE_BYTES),
+                .max_decoding_message_size(MAX_RESPONSE_BYTES)
+                .max_encoding_message_size(MAX_MESSAGE_BYTES),
             token,
             timeout,
         })
     }
 
     fn request<M: Message>(&self, message: M) -> Result<Request<M>, ClientError> {
-        check_message_size(&message, MAXIMUM_MESSAGE_BYTES).map_err(ClientError::Request)?;
-        let mut request = Request::new(message);
-        self.token.apply(&mut request);
-        request.set_timeout(self.timeout);
-        Ok(request)
+        check_message_size(&message).map_err(ClientError::Request)?;
+        Ok(authorized(message, &self.token, self.timeout))
     }
 
     pub async fn handshake(&mut self, process_instance_id: &str) -> Result<Handshake, ClientError> {
-        validation::non_empty_text(process_instance_id, "process instance ID")
-            .map_err(ClientError::Request)?;
+        text(process_instance_id, "process instance ID").map_err(ClientError::Request)?;
         let response = call!(
             self,
             handshake,
@@ -104,31 +84,15 @@ where
                 protocol_version: PROTOCOL_VERSION.to_string(),
             }
         );
-        let protocol_version = validation::protocol_version(&response.protocol_version)
-            .map_err(ClientError::Response)?;
-        if response.process_instance_id != process_instance_id {
-            return Err(ClientError::Response(ValidationError::Invalid(
-                "handshake process instance ID",
-            )));
-        }
-        validation::non_empty_text(&response.provider_id, "provider ID")
-            .map_err(ClientError::Response)?;
-        validation::non_empty_text(&response.provider_version, "provider version")
-            .map_err(ClientError::Response)?;
-        Ok(Handshake {
-            provider_id: response.provider_id,
-            provider_version: response.provider_version,
-            process_instance_id: response.process_instance_id,
-            protocol_version,
-        })
+        decode_handshake(response, process_instance_id).map_err(ClientError::Response)
     }
 
-    pub async fn session(&mut self) -> Result<super::Session, ClientError> {
-        let (outgoing, messages) = tokio::sync::mpsc::channel(8);
-        let mut request = Request::new(tokio_stream::wrappers::ReceiverStream::new(messages));
+    pub async fn session(&mut self) -> Result<Session, ClientError> {
+        let (outgoing, messages) = mpsc::channel(8);
+        let mut request = Request::new(ReceiverStream::new(messages));
         self.token.apply(&mut request);
         let incoming = await_response(self.timeout, self.client.session(request)).await?;
-        Ok(super::Session { outgoing, incoming })
+        Ok(Session { outgoing, incoming })
     }
 
     pub async fn health(&mut self) -> Result<Health, ClientError> {
@@ -142,36 +106,30 @@ where
             describe_connection,
             wire::DescribeConnectionRequest {}
         );
-        finish(decode_outcome(response, |mut value| {
-            value
-                .fields
-                .retain(|field| wire::ConfigurationValueKind::try_from(field.value_kind).is_ok());
-            validation::configuration_fields(&value.fields)?;
-            decode_many(value.fields)
-        }))
+        accept(response, |description| {
+            validation::configuration_fields(&description.fields)?;
+            decode_many(description.fields)
+        })
     }
 
     pub async fn validate_connection(
         &mut self,
         configuration: ConnectionConfiguration<Secrets>,
     ) -> Result<Vec<FieldProblem>, ClientError> {
-        let settings = encode_many(configuration.settings);
-        validation::configuration_values(&settings).map_err(ClientError::Request)?;
-        let revision = configuration.credentials.revision;
-        let secrets = encode_secrets(configuration.credentials)?;
         let response = call!(
             self,
             validate_connection,
             wire::ValidateConnectionRequest {
-                settings,
-                secrets,
-                revision
+                settings: encode_values(configuration.settings)?,
+                revision: configuration.credentials.revision,
+                secrets: encode_secrets(configuration.credentials)?,
             }
         );
-        finish(decode_outcome(response, |value| {
-            validation::field_problems(&value.field_problems)?;
-            decode_many(value.field_problems)
-        }))
+        accept(response, |validated| {
+            let problems: Vec<FieldProblem> = decode_many(validated.field_problems)?;
+            problems.iter().try_for_each(FieldProblem::validate)?;
+            Ok(problems)
+        })
     }
 
     pub async fn list_authentication_methods(
@@ -182,134 +140,115 @@ where
             list_authentication_methods,
             wire::ListAuthenticationMethodsRequest {}
         );
-        finish(decode_outcome(response, |mut value| {
-            value.methods.retain(|method| known_fields(&method.fields));
-            validation::authentication_methods(&value.methods)?;
-            decode_many(value.methods)
-        }))
+        accept(response, |listed| {
+            validation::authentication_methods(&listed.methods)?;
+            decode_many(listed.methods)
+        })
     }
 
     pub async fn start_authentication(
         &mut self,
         request: StartAuthenticationRequest<Secrets>,
     ) -> Result<AuthenticationProgress, ClientError> {
-        let message = checked(
-            wire::StartAuthenticationRequest {
-                method: request.method,
-                values: encode_many(request.values),
-                revision: request.credentials.revision,
-                secrets: encode_secrets(request.credentials)?,
-            },
-            start_authentication_request,
-        )
-        .map_err(ClientError::Request)?;
-        let response = call!(self, start_authentication, message);
-        finish(decode_outcome(response, |value| {
-            decode_authentication(value, None)
-        }))
+        let request = wire::StartAuthenticationRequest {
+            method: request.method,
+            values: encode_many(request.values),
+            revision: request.credentials.revision,
+            secrets: encode_secrets(request.credentials)?,
+        };
+        validation::start_authentication_request(&request).map_err(ClientError::Request)?;
+        let response = call!(self, start_authentication, request);
+        accept(response, |progress| decode_authentication(progress, None))
     }
 
     pub async fn continue_authentication(
         &mut self,
         request: ContinueAuthenticationRequest<Secrets>,
     ) -> Result<AuthenticationProgress, ClientError> {
-        let authentication_id = request.authentication_id.clone();
-        let message = checked(
-            wire::ContinueAuthenticationRequest {
-                authentication_id: request.authentication_id,
-                values: encode_many(request.values),
-                revision: request.credentials.revision,
-                secrets: encode_secrets(request.credentials)?,
-            },
-            continue_authentication_request,
-        )
-        .map_err(ClientError::Request)?;
-        let response = call!(self, continue_authentication, message);
-        finish(decode_outcome(response, |value| {
-            decode_authentication(value, Some(&authentication_id))
-        }))
+        let request = wire::ContinueAuthenticationRequest {
+            authentication_id: request.authentication_id,
+            values: encode_many(request.values),
+            revision: request.credentials.revision,
+            secrets: encode_secrets(request.credentials)?,
+        };
+        validation::continue_authentication_request(&request).map_err(ClientError::Request)?;
+        let id = request.authentication_id.clone();
+        let response = call!(self, continue_authentication, request);
+        accept(response, |progress| {
+            decode_authentication(progress, Some(&id))
+        })
     }
 
     pub async fn cancel_authentication(
         &mut self,
-        command: CancelAuthenticationRequest<Secrets>,
+        request: CancelAuthenticationRequest<Secrets>,
     ) -> Result<(), ClientError> {
-        validation::non_empty_text(&command.authentication_id, "authentication ID")
-            .map_err(ClientError::Request)?;
+        validation::authentication_id(&request.authentication_id).map_err(ClientError::Request)?;
         let response = call!(
             self,
             cancel_authentication,
             wire::CancelAuthenticationRequest {
-                authentication_id: command.authentication_id,
-                revision: command.credentials.revision,
-                secrets: encode_secrets(command.credentials)?,
+                authentication_id: request.authentication_id,
+                revision: request.credentials.revision,
+                secrets: encode_secrets(request.credentials)?,
             }
         );
-        finish(decode_outcome(response, Ok))
+        accept(response, Ok)
     }
 
     pub async fn open_connection(
         &mut self,
         configuration: ConnectionConfiguration<Secrets>,
     ) -> Result<OpenConnectionResult, ClientError> {
-        let settings = encode_many(configuration.settings);
-        validation::configuration_values(&settings).map_err(ClientError::Request)?;
-        let revision = configuration.credentials.revision;
-        let secrets = encode_secrets(configuration.credentials)?;
         let response = call!(
             self,
             open_connection,
             wire::OpenConnectionRequest {
-                settings,
-                secrets,
-                revision
+                settings: encode_values(configuration.settings)?,
+                revision: configuration.credentials.revision,
+                secrets: encode_secrets(configuration.credentials)?,
             }
         );
-        finish(decode_outcome(response, |value| {
-            validation::open_connection_result(&value)?;
-            decode(value)
-        }))
+        accept(response, |opened| {
+            validation::open_connection_result(&opened)?;
+            Wire::from_wire(opened)
+        })
     }
 
-    pub async fn discover_sources(
+    pub async fn discover_libraries(
         &mut self,
         account_keys: &[Key],
-    ) -> Result<DiscoverSourcesResult, ClientError> {
+    ) -> Result<DiscoverLibrariesResult, ClientError> {
         if account_keys.is_empty() {
             return Err(ClientError::Request(ValidationError::Empty(
-                "open account keys",
+                "list of accounts",
             )));
         }
-        for key in account_keys {
-            validation::key(key, "open account key").map_err(ClientError::Request)?;
+        for account in account_keys {
+            key(Some(account), "key of an account").map_err(ClientError::Request)?;
         }
-        let response = call!(self, discover_sources, wire::DiscoverSourcesRequest {});
-        finish(decode_outcome(response, |mut value| {
-            for source in &mut value.sources {
-                if wire::SourceAvailability::try_from(source.availability).is_err() {
-                    source.availability = wire::SourceAvailability::Unavailable as i32;
-                }
-            }
-            validation::discover_sources_result(&value)?;
-            let result: DiscoverSourcesResult = decode(value)?;
-            result.validate_accounts(account_keys)?;
-            Ok(result)
-        }))
+        let response = call!(self, discover_libraries, wire::DiscoverLibrariesRequest {});
+        accept(response, |discovered| {
+            validation::discover_libraries_result(&discovered)?;
+            let discovered = DiscoverLibrariesResult::from_wire(discovered)?;
+            discovered.validate_accounts(account_keys)?;
+            Ok(discovered)
+        })
     }
 
     pub async fn read_image(&mut self, request: ReadImageRequest) -> Result<Image, ClientError> {
         let maximum_bytes = request.maximum_bytes;
-        let message = encode_image_request(request).map_err(ClientError::Request)?;
-        let response = call!(self, read_image, message, MAXIMUM_RESPONSE_BYTES);
-        finish(decode_outcome(response, |value| {
-            validation::image(&value, maximum_bytes)?;
-            decode(value)
-        }))
+        let request = encode_image_request(request).map_err(ClientError::Request)?;
+        let response = call!(self, unbounded read_image, request);
+        accept(response, |image| {
+            validation::image(&image, maximum_bytes)?;
+            Wire::from_wire(image)
+        })
     }
 
     pub async fn shutdown(&mut self, grace_period: Option<Duration>) -> Result<(), ClientError> {
         let grace_period = grace_period
-            .map(|value| encode_duration(value, "shutdown grace period"))
+            .map(|period| encode_duration(period, "grace period"))
             .transpose()
             .map_err(ClientError::Request)?;
         call!(self, shutdown, wire::ShutdownRequest { grace_period });
@@ -317,35 +256,64 @@ where
     }
 }
 
+fn encode_values(
+    values: Vec<ConfigurationValue>,
+) -> Result<Vec<wire::ConfigurationValue>, ClientError> {
+    let values = encode_many(values);
+    validation::configuration_values(&values).map_err(ClientError::Request)?;
+    Ok(values)
+}
+
+fn encode_secrets(credentials: Secrets) -> Result<Vec<wire::SecretValue>, ClientError> {
+    let secrets = encode_many(credentials.values);
+    validation::secrets(credentials.revision, &secrets).map_err(ClientError::Request)?;
+    Ok(secrets)
+}
+
+fn decode_handshake(
+    response: wire::HandshakeResponse,
+    process_instance_id: &str,
+) -> Result<Handshake, ValidationError> {
+    let protocol_version = validation::protocol_version(&response.protocol_version)?;
+    if response.process_instance_id != process_instance_id {
+        return Err(ValidationError::Unexpected("process instance ID"));
+    }
+    text(&response.provider_id, "provider ID")?;
+    text(&response.provider_version, "provider version")?;
+    Ok(Handshake {
+        provider_id: response.provider_id,
+        provider_version: response.provider_version,
+        process_instance_id: response.process_instance_id,
+        protocol_version,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[tokio::test]
-    async fn a_pending_control_rpc_expires_as_a_transport_failure() {
-        let result = await_response(
-            Duration::from_millis(1),
-            std::future::pending::<Result<Response<()>, Status>>(),
-        )
-        .await;
-        assert_eq!(result.unwrap_err().code(), tonic::Code::DeadlineExceeded);
-    }
+    use crate::control::AuthenticationState;
 
     #[test]
-    fn malformed_wire_authentication_is_not_a_provider_rejection() {
-        use wire::{AuthenticationStatus as State, start_authentication_response::Outcome};
+    fn a_malformed_sign_in_is_not_a_provider_rejection() {
+        use wire::{AuthenticationStatus as Status, start_authentication_response::Outcome};
+
+        let respond = |outcome| {
+            accept(wire::StartAuthenticationResponse { outcome }, |progress| {
+                decode_authentication(progress, None)
+            })
+        };
         let pending = wire::AuthenticationProgress {
             authentication_id: "attempt".into(),
-            status: State::InputRequired as i32,
+            status: Status::InputRequired as i32,
             prompt: Some(wire::AuthenticationPrompt::default()),
             ..Default::default()
         };
         let cancelled = wire::AuthenticationProgress {
             authentication_id: pending.authentication_id.clone(),
-            status: State::Cancelled as i32,
+            status: Status::Cancelled as i32,
             ..Default::default()
         };
-        for value in [
+        for progress in [
             wire::AuthenticationProgress {
                 prompt: None,
                 ..pending.clone()
@@ -355,44 +323,30 @@ mod tests {
                     seconds: 0,
                     nanos: -1,
                 }),
-                ..pending
+                ..pending.clone()
             },
             wire::AuthenticationProgress {
-                status: State::Unspecified as i32,
+                status: Status::Unspecified as i32,
                 ..cancelled.clone()
             },
             wire::AuthenticationProgress {
                 prompt: Some(wire::AuthenticationPrompt::default()),
-                ..cancelled
+                ..cancelled.clone()
             },
         ] {
             assert!(matches!(
-                finish(decode_outcome(
-                    wire::StartAuthenticationResponse {
-                        outcome: Some(Outcome::Result(value))
-                    },
-                    |value| decode_authentication(value, None)
-                )),
+                respond(Some(Outcome::Result(progress))),
                 Err(ClientError::Response(_))
             ));
+        }
+        for outcome in [None, Some(Outcome::Failure(Default::default()))] {
+            assert!(matches!(respond(outcome), Err(ClientError::Response(_))));
         }
         let unknown = wire::AuthenticationProgress {
             status: i32::MAX,
-            authentication_id: "attempt".into(),
-            ..Default::default()
+            ..cancelled
         };
-        assert_eq!(
-            decode_authentication(unknown, None).unwrap().state,
-            AuthenticationState::Unsupported
-        );
-        for outcome in [None, Some(Outcome::Failure(Default::default()))] {
-            assert!(matches!(
-                finish(decode_outcome(
-                    wire::StartAuthenticationResponse { outcome },
-                    |value| decode_authentication(value, None)
-                )),
-                Err(ClientError::Response(_))
-            ));
-        }
+        let progress = respond(Some(Outcome::Result(unknown))).unwrap();
+        assert_eq!(progress.state, AuthenticationState::Unsupported);
     }
 }

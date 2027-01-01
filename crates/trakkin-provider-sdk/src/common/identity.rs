@@ -1,6 +1,8 @@
 pub use crate::wire::trakkin::common::v1::Key;
 
-use super::Failure;
+use super::{MAX_KEY_BYTES, ValidationError};
+
+const MAX_NAMESPACE_BYTES: usize = 128;
 
 crate::codec::identity!(Key);
 
@@ -12,13 +14,12 @@ impl Key {
         }
     }
 
-    pub fn validate(&self) -> Result<(), Failure> {
-        if self.namespace.is_empty()
-            || self.namespace.len() > 128
-            || self.value.is_empty()
-            || self.value.len() > 4096
-        {
-            return Err(Failure::invalid("invalid native identity"));
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if self.namespace.is_empty() || self.value.is_empty() {
+            return Err(ValidationError::Empty("key"));
+        }
+        if self.namespace.len() > MAX_NAMESPACE_BYTES || self.value.len() > MAX_KEY_BYTES {
+            return Err(ValidationError::Invalid("key"));
         }
         Ok(())
     }

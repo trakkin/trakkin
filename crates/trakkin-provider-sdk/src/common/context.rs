@@ -1,9 +1,13 @@
-use super::{Failure, now_milliseconds};
+use std::time::Duration;
+
+use super::{ValidationError, now_milliseconds, time::validate_timestamp};
+
+const MAX_REQUEST_ID_BYTES: usize = 128;
 
 crate::codec::model! {
     crate::wire::trakkin::common::v1::Context;
 
-    #[derive(Default)]
+    #[derive(Debug, Default)]
     pub struct Context {
         pub request_id: String => same,
         pub deadline_milliseconds: i64 => timestamp as deadline,
@@ -13,18 +17,16 @@ crate::codec::model! {
 impl Context {
     pub fn with_timeout(
         request_id: impl Into<String>,
-        timeout: std::time::Duration,
-    ) -> Result<Self, Failure> {
+        timeout: Duration,
+    ) -> Result<Self, ValidationError> {
+        let invalid = || ValidationError::Invalid("request timeout");
         if timeout.is_zero() || !timeout.subsec_nanos().is_multiple_of(1_000_000) {
-            return Err(Failure::invalid(
-                "timeout must be a positive whole number of milliseconds",
-            ));
+            return Err(invalid());
         }
-        let milliseconds = i64::try_from(timeout.as_millis())
-            .map_err(|_| Failure::invalid("timeout is out of range"))?;
+        let milliseconds = i64::try_from(timeout.as_millis()).map_err(|_| invalid())?;
         let deadline_milliseconds = now_milliseconds()
             .checked_add(milliseconds)
-            .ok_or_else(|| Failure::invalid("deadline is out of range"))?;
+            .ok_or_else(invalid)?;
         let context = Self {
             request_id: request_id.into(),
             deadline_milliseconds,
@@ -33,28 +35,27 @@ impl Context {
         Ok(context)
     }
 
-    pub fn validate(&self) -> Result<(), Failure> {
+    pub fn validate(&self) -> Result<(), ValidationError> {
         self.remaining().map(|_| ())
     }
 
-    pub fn remaining(&self) -> Result<std::time::Duration, Failure> {
-        super::time::validate_timestamp(self.deadline_milliseconds)?;
+    pub fn remaining(&self) -> Result<Duration, ValidationError> {
+        if self.request_id.is_empty() || self.request_id.len() > MAX_REQUEST_ID_BYTES {
+            return Err(ValidationError::Invalid("request ID"));
+        }
+        validate_timestamp(self.deadline_milliseconds)?;
         let milliseconds = self
             .deadline_milliseconds
             .saturating_sub(now_milliseconds());
-        if self.request_id.is_empty() || self.request_id.len() > 128 || milliseconds <= 0 {
-            return Err(Failure::invalid(
-                "missing request identity or expired deadline",
-            ));
+        if milliseconds <= 0 {
+            return Err(ValidationError::Invalid("request deadline"));
         }
-        Ok(std::time::Duration::from_millis(milliseconds as u64))
+        Ok(Duration::from_millis(milliseconds as u64))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
 
     #[test]

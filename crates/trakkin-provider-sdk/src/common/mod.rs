@@ -4,18 +4,16 @@ mod error;
 mod identity;
 mod scalar;
 pub(crate) mod time;
+mod validation;
 
 pub use context::Context;
 pub use date::CalendarDate;
-pub use error::*;
-pub use identity::*;
+pub use error::{Failure, FailureKind, FailureRetryAdvice, FieldProblem, Result};
+pub use identity::Key;
 pub use scalar::ScalarValue;
 pub(crate) use scalar::hex_bytes;
+pub use time::now_milliseconds;
+pub use validation::ValidationError;
+pub(crate) use validation::{MAX_KEY_BYTES, checked, key, require, text, unique};
 
-pub fn now_milliseconds() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis()
-        .min(i64::MAX as u128) as i64
-}
+pub const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;

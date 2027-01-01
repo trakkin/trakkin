@@ -3,16 +3,6 @@ use std::num::NonZeroU32;
 use trakkin_fixtures::{Change, ChangeKind, Entry, Service};
 use trakkin_provider_sdk::{Timestamp, common::ScalarValue, library::*};
 
-fn list(service: Service) -> (&'static str, &'static str) {
-    match service {
-        Service::TvTracker => ("watchlist", "Watchlist"),
-        Service::AnimeTracker => ("weekend", "Weekend"),
-        Service::BookTracker => ("reading", "Reading list"),
-        Service::GameTracker => ("backlog", "Backlog"),
-        Service::MediaServer => ("library", "Library"),
-    }
-}
-
 pub fn profile(service: Service) -> Profile {
     let writable = service != Service::MediaServer;
     let kinds = if writable {
@@ -222,7 +212,7 @@ pub fn history(
         .parse::<u32>()
         .ok()
         .filter(|id| (1..=6).contains(id) && limit > 0)
-        .ok_or_else(|| Failure::invalid("Invalid history page"))?;
+        .ok_or_else(|| Failure::invalid("The history page is invalid."))?;
     let since = since.map(|time| time.seconds + i64::from(time.nanos > 0));
     let (events, next) = trakkin_fixtures::history(first, limit as usize, since);
     Ok(EventPage {
@@ -248,7 +238,7 @@ pub fn change(service: Service, write: &Write) -> Result<Change> {
     if service == Service::MediaServer || write.event.is_some() {
         return Err(Failure::unsupported());
     }
-    let invalid = || Failure::invalid("Invalid demo change");
+    let invalid = || Failure::invalid("The demo change is invalid.");
     let mut change = Change {
         id: write.item.parse().map_err(|_| invalid())?,
         expected: write
@@ -303,4 +293,14 @@ pub fn change(service: Service, write: &Write) -> Result<Change> {
         }
     }
     Ok(change)
+}
+
+fn list(service: Service) -> (&'static str, &'static str) {
+    match service {
+        Service::TvTracker => ("watchlist", "Watchlist"),
+        Service::AnimeTracker => ("weekend", "Weekend"),
+        Service::BookTracker => ("reading", "Reading list"),
+        Service::GameTracker => ("backlog", "Backlog"),
+        Service::MediaServer => ("library", "Library"),
+    }
 }

@@ -8,13 +8,11 @@ use tokio::{
 use tonic::{Code, Request, transport::Channel};
 
 use crate::{
-    BOOTSTRAP_VERSION, LaunchRequest, LaunchToken, MAXIMUM_BOOTSTRAP_MESSAGE_BYTES,
+    BOOTSTRAP_VERSION, ClientError, LaunchRequest, LaunchToken, MAX_BOOTSTRAP_MESSAGE_BYTES,
     PROTOCOL_VERSION, Version,
     codec::Wire,
-    control::{
-        self,
-        model::{Handshake, Health, Secrets},
-    },
+    common::Key,
+    control::{self, Handshake, Health, Secrets},
     library::{self, library_service_client::LibraryServiceClient, list_items_response::Outcome},
     parse_ready_message,
     wire::trakkin::control::v1::{HandshakeRequest, control_service_client::ControlServiceClient},
@@ -57,7 +55,7 @@ impl Provider {
         child.stdin.take().unwrap().write_all(&message).await?;
         let mut line = Vec::new();
         BufReader::new(child.stdout.take().unwrap())
-            .take(MAXIMUM_BOOTSTRAP_MESSAGE_BYTES + 1)
+            .take(MAX_BOOTSTRAP_MESSAGE_BYTES + 1)
             .read_until(b'\n', &mut line)
             .await?;
         let (_, address) = parse_ready_message(&line, &launch)?;
@@ -114,9 +112,9 @@ impl Provider {
 
 async fn check_page_bounds(channel: Channel, token: &LaunchToken) -> Result<()> {
     let mut raw = LibraryServiceClient::new(channel);
-    for limit in [0, library::MAXIMUM_PAGE_SIZE + 1] {
+    for limit in [0, library::MAX_PAGE_SIZE + 1] {
         let mut request = Request::new(library::ListItemsRequest {
-            source: Some(library::Key::new("fixture", "unopened")),
+            library: Some(Key::new("fixture", "unopened")),
             context: Some(library::Context::with_timeout("invalid-page", TIMEOUT)?.into_wire()),
             cursor: None,
             limit,
@@ -141,12 +139,12 @@ pub async fn check(command: &mut Command, expected_id: &str, expected_version: &
         .session
         .changed(Secrets {
             revision: 1,
-            values: vec![],
+            values: Vec::new(),
         })
         .await?;
-    let source = library::Key::new("fixture", "unopened");
-    match provider.library.describe(source.clone(), "describe").await {
-        Ok(_) | Err(library::ClientError::Provider(_)) => (),
+    let library = Key::new("fixture", "unopened");
+    match provider.library.describe(library.clone(), "describe").await {
+        Ok(_) | Err(ClientError::Provider(_)) => {}
         Err(error) => return Err(error.into()),
     }
     let write = library::Write {
@@ -159,12 +157,8 @@ pub async fn check(command: &mut Command, expected_id: &str, expected_version: &
         )],
         ..Default::default()
     };
-    match provider
-        .library
-        .write(source, "unopened", vec![write])
-        .await
-    {
-        Err(library::ClientError::Provider(_)) => (),
+    match provider.library.write(library, "write", vec![write]).await {
+        Err(ClientError::Provider(_)) => {}
         Ok(writes)
             if matches!(
                 writes.results.as_slice(),

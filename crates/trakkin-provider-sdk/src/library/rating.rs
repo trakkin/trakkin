@@ -29,7 +29,7 @@ impl RatingScale {
             .then_some((min, max, step))
     }
 
-    pub fn valid(&self) -> bool {
+    pub fn is_valid(&self) -> bool {
         self.bounds().is_some()
     }
 
@@ -91,6 +91,6 @@ mod tests {
             step: "0".into(),
             ..ten.clone()
         };
-        assert!(!bad.valid());
+        assert!(!bad.is_valid());
     }
 }

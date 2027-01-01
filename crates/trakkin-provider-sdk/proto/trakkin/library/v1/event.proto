@@ -31,14 +31,14 @@ message Event {
 
 message EventPage {
   repeated Event events = 1;
-  optional string cursor = 2;
-  optional string replay_cursor = 3;
-  repeated string deleted_ids = 4;
+  repeated string deleted_ids = 2;
+  optional string cursor = 3;
+  optional string replay_cursor = 4;
 }
 
 message GetEventRequest {
   trakkin.common.v1.Context context = 1;
-  trakkin.common.v1.Key source = 2;
+  trakkin.common.v1.Key library = 2;
   string item = 3;
   string native_id = 4;
 }
@@ -52,7 +52,7 @@ message GetEventResponse {
 
 message ListEventsRequest {
   trakkin.common.v1.Context context = 1;
-  trakkin.common.v1.Key source = 2;
+  trakkin.common.v1.Key library = 2;
   optional string cursor = 3;
   uint32 limit = 4;
   google.protobuf.Timestamp since = 5;

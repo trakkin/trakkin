@@ -7,7 +7,7 @@ import "trakkin/common/v1/identity.proto";
 import "trakkin/library/v1/event.proto";
 
 message Signal {
-  trakkin.common.v1.Key source = 1;
+  trakkin.common.v1.Key library = 1;
   repeated string items = 2;
   repeated Event events = 3;
   // Asks for a scan of the whole library.
@@ -18,7 +18,7 @@ message Signal {
 
 message FollowRequest {
   trakkin.common.v1.Context context = 1;
-  trakkin.common.v1.Key source = 2;
+  trakkin.common.v1.Key library = 2;
   optional string cursor = 3;
 }
 

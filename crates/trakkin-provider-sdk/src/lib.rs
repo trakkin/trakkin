@@ -1,4 +1,5 @@
 pub mod bootstrap;
+mod client;
 mod codec;
 pub mod common;
 pub mod control;
@@ -12,12 +13,14 @@ pub mod wire;
 
 pub use prost_types::{Duration, Timestamp};
 pub use semver::Version;
+pub use tonic::async_trait;
 pub use trakkin_identifiers::{Namespace, NativeRef};
 
 pub use bootstrap::{
-    BOOTSTRAP_VERSION, LaunchMessageError, LaunchRequest, MAXIMUM_BOOTSTRAP_MESSAGE_BYTES,
+    BOOTSTRAP_VERSION, LaunchMessageError, LaunchRequest, MAX_BOOTSTRAP_MESSAGE_BYTES,
     ReadyMessage, parse_ready_message, read_launch_request, write_ready_message,
 };
+pub use client::ClientError;
 #[cfg(feature = "process")]
 pub use runtime::run_provider;
 pub use runtime::{

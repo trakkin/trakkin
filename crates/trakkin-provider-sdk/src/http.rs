@@ -5,7 +5,7 @@ use reqwest::{
     header::{CONTENT_TYPE, HeaderMap, RETRY_AFTER},
 };
 
-use crate::control::{IMAGE_CONTENT_TYPES, model::Image};
+use crate::control::{IMAGE_CONTENT_TYPES, Image};
 
 pub async fn bounded_body<E: From<reqwest::Error>>(
     mut response: Response,

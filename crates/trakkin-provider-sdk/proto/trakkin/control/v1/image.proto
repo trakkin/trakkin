@@ -5,13 +5,13 @@ package trakkin.control.v1;
 import "trakkin/common/v1/error.proto";
 import "trakkin/common/v1/identity.proto";
 
-message SourceIcon {
-  trakkin.common.v1.Key source = 1;
+message LibraryIcon {
+  trakkin.common.v1.Key library = 1;
   string key = 2;
 }
 
 message ItemArtwork {
-  trakkin.common.v1.Key source = 1;
+  trakkin.common.v1.Key library = 1;
   string item = 2;
   string key = 3;
 }
@@ -19,7 +19,7 @@ message ItemArtwork {
 message ReadImageRequest {
   oneof image {
     string connection_icon = 1;
-    SourceIcon source_icon = 2;
+    LibraryIcon library_icon = 2;
     ItemArtwork item_artwork = 3;
   }
   uint64 maximum_bytes = 4;

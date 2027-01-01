@@ -6,12 +6,15 @@ use tokio_util::sync::CancellationToken;
 use tonic::Status;
 
 use super::{
-    Failure,
-    codec::*,
-    model::{SecretPatch, SecretValue},
-    validation, wire,
+    Failure, FailureKind, SecretPatch, SecretValue,
+    codec::check_message_size,
+    validation,
+    wire::{self, host_message::Message as Host, provider_message::Message as Provider},
 };
-use wire::{host_message::Message as Host, provider_message::Message as Provider};
+use crate::{
+    codec::{decode_many, encode_many},
+    common::ValidationError,
+};
 
 pub type Revision = i64;
 
@@ -31,12 +34,6 @@ pub enum CredentialsError {
     Disconnected,
 }
 
-struct Update {
-    base: Secrets,
-    patches: Vec<SecretPatch>,
-    reply: oneshot::Sender<Result<Revision, CredentialsError>>,
-}
-
 /// A process-wide view of a connection's host-owned credentials. Clone this
 /// handle into clients rather than caching tokens in a provider session.
 #[derive(Clone, Debug)]
@@ -44,6 +41,12 @@ pub struct Credentials {
     state: Arc<RwLock<Option<Secrets>>>,
     updates: mpsc::Sender<Update>,
     refresh: Arc<Mutex<()>>,
+}
+
+struct Update {
+    base: Secrets,
+    patches: Vec<SecretPatch>,
+    reply: oneshot::Sender<Result<Revision, CredentialsError>>,
 }
 
 pub struct CredentialsUpdate {
@@ -61,7 +64,7 @@ impl Secrets {
     pub(super) fn decode(
         revision: Revision,
         values: Vec<wire::SecretValue>,
-    ) -> Result<Self, validation::ValidationError> {
+    ) -> Result<Self, ValidationError> {
         validation::secrets(revision, &values)?;
         Ok(Self {
             revision,
@@ -83,8 +86,8 @@ impl Secrets {
 impl From<CredentialsError> for Failure {
     fn from(_: CredentialsError) -> Self {
         Failure::new(
-            super::model::FailureKind::Unavailable,
-            "The host could not save the credentials.",
+            FailureKind::Unavailable,
+            "Trakkin couldn't save the credentials.",
         )
     }
 }
@@ -217,66 +220,97 @@ impl Credentials {
     }
 
     pub(super) fn connect(
-        input: tonic::Streaming<wire::HostMessage>,
+        incoming: tonic::Streaming<wire::HostMessage>,
         shutdown: CancellationToken,
     ) -> (Self, ReceiverStream<Result<wire::ProviderMessage, Status>>) {
-        let (credentials, requests) = Self::channel();
-        let (tx, rx) = mpsc::channel(1);
+        let (credentials, updates) = Self::channel();
+        let (outgoing, messages) = mpsc::channel(1);
         let handle = credentials.clone();
         tokio::spawn(async move {
             tokio::select! {
-                _ = shutdown.cancelled() => (),
-                _ = tx.closed() => (),
-                _ = handle.run(requests, input, &tx) => (),
+                _ = shutdown.cancelled() => {}
+                _ = outgoing.closed() => {}
+                _ = handle.run(updates, incoming, &outgoing) => {}
             }
         });
-        (credentials, ReceiverStream::new(rx))
+        (credentials, ReceiverStream::new(messages))
     }
 
     async fn run(
         &self,
-        mut requests: mpsc::Receiver<Update>,
-        mut input: impl Stream<Item = Result<wire::HostMessage, Status>> + Unpin,
-        tx: &mpsc::Sender<Result<wire::ProviderMessage, Status>>,
+        mut updates: mpsc::Receiver<Update>,
+        mut incoming: impl Stream<Item = Result<wire::HostMessage, Status>> + Unpin,
+        outgoing: &mpsc::Sender<Result<wire::ProviderMessage, Status>>,
     ) -> Option<()> {
-        let mut id = 0;
-        let mut pending: Option<Update> = None;
+        let mut request_id = 0;
+        let mut pending = None;
         loop {
             tokio::select! {
-                update = requests.recv(), if pending.is_none() => {
+                update = updates.recv(), if pending.is_none() => {
                     let update = update?;
-                    id += 1;
-                    let message = wire::ProviderMessage { message: Some(Provider::CredentialsUpdate(wire::CredentialsUpdate {
-                        request_id: id, base_revision: update.base.revision, patches: encode_many(update.patches.clone()),
-                    })) };
-                    if check_message_size(&message, MAXIMUM_MESSAGE_BYTES).is_err() {
-                        let _ = update.reply.send(Err(CredentialsError::Invalid));
+                    request_id += 1;
+                    let message = update.message(request_id);
+                    if check_message_size(&message).is_err() {
+                        update.answer(Err(CredentialsError::Invalid));
                         continue;
                     }
-                    tx.send(Ok(message)).await.ok()?;
+                    outgoing.send(Ok(message)).await.ok()?;
                     pending = Some(update);
                 }
-                message = input.next() => match message?.ok()?.message {
-                    Some(Host::CredentialsChanged(change)) => self.install(Secrets::decode(change.revision, change.secrets).ok()?),
-                    Some(Host::CredentialsAck(ack)) if ack.request_id == id => {
-                        let mut update = pending.take()?;
-                        if update.base.revision.checked_add(1) != Some(ack.revision) { return None; }
-                        update.base.apply(update.patches);
-                        update.base.revision = ack.revision;
-                        self.install(update.base);
-                        let _ = update.reply.send(Ok(ack.revision));
+                message = incoming.next() => {
+                    if let Some(message) = message?.ok()?.message {
+                        self.receive(message, request_id, &mut pending)?;
                     }
-                    Some(Host::CredentialsStale(stale)) if stale.request_id == id => {
-                        let update = pending.take()?;
-                        if stale.revision <= update.base.revision { return None; }
-                        self.install(Secrets::decode(stale.revision, stale.secrets).ok()?);
-                        let _ = update.reply.send(Err(CredentialsError::Stale { current: self.current() }));
-                    }
-                    None => (),
-                    _ => return None,
                 }
             }
         }
+    }
+
+    /// Returns `None` if the host broke the protocol, which ends the session.
+    fn receive(&self, message: Host, request_id: u64, pending: &mut Option<Update>) -> Option<()> {
+        match message {
+            Host::CredentialsChanged(changed) => {
+                self.install(Secrets::decode(changed.revision, changed.secrets).ok()?);
+            }
+            Host::CredentialsAck(ack) if ack.request_id == request_id => {
+                let mut update = pending.take()?;
+                if update.base.revision.checked_add(1) != Some(ack.revision) {
+                    return None;
+                }
+                update.base.apply(std::mem::take(&mut update.patches));
+                update.base.revision = ack.revision;
+                self.install(std::mem::take(&mut update.base));
+                update.answer(Ok(ack.revision));
+            }
+            Host::CredentialsStale(stale) if stale.request_id == request_id => {
+                let update = pending.take()?;
+                if stale.revision <= update.base.revision {
+                    return None;
+                }
+                self.install(Secrets::decode(stale.revision, stale.secrets).ok()?);
+                update.answer(Err(CredentialsError::Stale {
+                    current: self.current(),
+                }));
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+}
+
+impl Update {
+    fn message(&self, request_id: u64) -> wire::ProviderMessage {
+        wire::ProviderMessage {
+            message: Some(Provider::CredentialsUpdate(wire::CredentialsUpdate {
+                request_id,
+                base_revision: self.base.revision,
+                patches: encode_many(self.patches.clone()),
+            })),
+        }
+    }
+
+    fn answer(self, result: Result<Revision, CredentialsError>) {
+        let _ = self.reply.send(result);
     }
 }
 
@@ -300,7 +334,7 @@ impl Session {
 
     pub async fn next_update(&mut self) -> Result<Option<CredentialsUpdate>, Status> {
         while let Some(message) = self.incoming.message().await? {
-            check_message_size(&message, MAXIMUM_MESSAGE_BYTES).map_err(invalid)?;
+            check_message_size(&message).map_err(invalid)?;
             let Some(Provider::CredentialsUpdate(update)) = message.message else {
                 continue;
             };
@@ -349,7 +383,7 @@ impl Session {
         let message = wire::HostMessage {
             message: Some(message),
         };
-        check_message_size(&message, MAXIMUM_MESSAGE_BYTES).map_err(invalid)?;
+        check_message_size(&message).map_err(invalid)?;
         self.outgoing
             .send(message)
             .await
@@ -357,6 +391,6 @@ impl Session {
     }
 }
 
-fn invalid(error: validation::ValidationError) -> Status {
+fn invalid(error: ValidationError) -> Status {
     Status::invalid_argument(error.to_string())
 }

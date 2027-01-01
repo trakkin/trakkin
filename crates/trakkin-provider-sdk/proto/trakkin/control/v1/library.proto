@@ -1,0 +1,37 @@
+syntax = "proto3";
+
+package trakkin.control.v1;
+
+import "trakkin/common/v1/error.proto";
+import "trakkin/common/v1/identity.proto";
+import "trakkin/control/v1/term.proto";
+
+enum LibraryAvailability {
+  LIBRARY_AVAILABILITY_UNSPECIFIED = 0;
+  LIBRARY_AVAILABILITY_AVAILABLE = 1;
+  LIBRARY_AVAILABILITY_UNAVAILABLE = 2;
+  LIBRARY_AVAILABILITY_REMOVED = 3;
+}
+
+message Library {
+  trakkin.common.v1.Key key = 1;
+  trakkin.common.v1.Key account_key = 2;
+  string display_name = 3;
+  // Key of a small square picture that identifies the library.
+  optional string icon = 4;
+  Term kind = 5;
+  LibraryAvailability availability = 6;
+}
+
+message DiscoverLibrariesRequest {}
+
+message DiscoverLibrariesResult {
+  repeated Library libraries = 1;
+}
+
+message DiscoverLibrariesResponse {
+  oneof outcome {
+    DiscoverLibrariesResult result = 1;
+    trakkin.common.v1.Failure failure = 2;
+  }
+}

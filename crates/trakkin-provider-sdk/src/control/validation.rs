@@ -2,253 +2,235 @@ use std::collections::HashSet;
 
 use semver::Version;
 
-use super::{IMAGE_CONTENT_TYPES, common_wire, wire::*};
+use super::{
+    IMAGE_CONTENT_TYPES, Library, MAX_IMAGE_BYTES,
+    codec::decode_duration,
+    wire::{
+        self, Account, AuthenticationMethod, AuthenticationProgress, AuthenticationStatus,
+        ConfigurationField, ConfigurationValue, ConfigurationValueKind as Kind,
+        ContinueAuthenticationRequest, DiscoverLibrariesResult, Image, LibraryAvailability,
+        OpenConnectionResult, ReadImageRequest, SecretPatch, SecretValue,
+        StartAuthenticationRequest, Term,
+    },
+};
 use crate::{
     PROTOCOL_VERSION,
-    wire::trakkin::common::v1::{Key, Scalar, scalar},
+    common::{Key, ValidationError, key, require, text, unique},
+    wire::trakkin::common::v1::{Scalar, scalar::Value},
 };
-
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum ValidationError {
-    #[error("{0} is missing")]
-    Missing(&'static str),
-    #[error("{0} must not be empty")]
-    Empty(&'static str),
-    #[error("{0} is invalid")]
-    Invalid(&'static str),
-    #[error("provider error response contains successful payload data")]
-    ErrorWithPayload,
-    #[error("image has {actual} bytes, more than the maximum of {maximum}")]
-    ImageTooLarge { actual: usize, maximum: u64 },
-    #[error("image is not a JPEG, PNG, WebP or GIF")]
-    ImageContentType,
-    #[error("duplicate {0}")]
-    Duplicate(&'static str),
-    #[error("source refers to an account not returned by the open connection")]
-    UnknownAccount,
-}
 
 pub(super) fn protocol_version(value: &str) -> Result<Version, ValidationError> {
     Version::parse(value)
         .ok()
         .filter(|version| version.major == PROTOCOL_VERSION.major)
-        .ok_or(ValidationError::Invalid("provider protocol version"))
+        .ok_or(ValidationError::Invalid("protocol version"))
 }
 
-pub(super) fn key(key: &Key, field: &'static str) -> Result<(), ValidationError> {
-    key.validate().map_err(|_| ValidationError::Invalid(field))
-}
-
-pub(super) fn term(term: &Term, field: &'static str) -> Result<(), ValidationError> {
-    non_empty_text(&term.namespace, field)?;
-    non_empty_text(&term.name, field)
-}
-
-pub(super) fn authentication_progress(
-    progress: &AuthenticationProgress,
-) -> Result<(), ValidationError> {
-    non_empty_text(&progress.authentication_id, "authentication ID")?;
-    let status = AuthenticationStatus::try_from(progress.status)
-        .map_err(|_| ValidationError::Invalid("authentication status"))?;
-    match status {
-        AuthenticationStatus::Waiting | AuthenticationStatus::InputRequired => {
-            if !progress.accounts.is_empty() {
-                return Err(ValidationError::Invalid("pending authentication payload"));
-            }
-            if status == AuthenticationStatus::InputRequired && progress.prompt.is_none() {
-                return Err(ValidationError::Missing("authentication prompt"));
-            }
-            if let Some(prompt) = &progress.prompt {
-                configuration_fields(&prompt.fields)?;
-            }
-            if let Some(delay) = &progress.retry_after {
-                super::codec::decode_duration(delay, "authentication retry delay")?;
-            }
-            Ok(())
+pub(super) fn configuration_fields(fields: &[ConfigurationField]) -> Result<(), ValidationError> {
+    for field in fields {
+        text(&field.key, "key of a configuration field")?;
+        text(&field.display_name, "name of a configuration field")?;
+        let kind = Kind::try_from(field.value_kind)
+            .ok()
+            .filter(|kind| *kind != Kind::Unspecified)
+            .ok_or(ValidationError::Invalid("kind of a configuration field"))?;
+        require(
+            field
+                .default_value
+                .as_ref()
+                .is_none_or(|value| has_kind(value, kind)),
+            "default value of a configuration field",
+        )?;
+        for option in &field.options {
+            text(&option.display_name, "name of a configuration option")?;
+            let value = option
+                .value
+                .as_ref()
+                .ok_or(ValidationError::Missing("value of a configuration option"))?;
+            require(has_kind(value, kind), "value of a configuration option")?;
         }
-        AuthenticationStatus::Completed
-        | AuthenticationStatus::Cancelled
-        | AuthenticationStatus::Expired
-        | AuthenticationStatus::Unsupported => {
-            if progress.prompt.is_some() || progress.retry_after.is_some() {
-                return Err(ValidationError::Invalid("terminal authentication payload"));
-            }
-            if status == AuthenticationStatus::Completed {
-                account_snapshots(&progress.accounts)
-            } else if !progress.accounts.is_empty() {
-                Err(ValidationError::Invalid("terminal authentication payload"))
-            } else {
-                Ok(())
-            }
-        }
-        AuthenticationStatus::Unspecified => Err(ValidationError::Invalid("authentication status")),
     }
+    unique(
+        fields.iter().map(|field| &field.key),
+        "key of a configuration field",
+    )
 }
 
 pub(super) fn configuration_values(values: &[ConfigurationValue]) -> Result<(), ValidationError> {
-    let mut keys = HashSet::new();
     for value in values {
-        non_empty_text(&value.key, "configuration key")?;
-        if !keys.insert(&value.key) {
-            return Err(ValidationError::Duplicate("configuration key"));
-        }
+        text(&value.key, "configuration key")?;
         if value
             .value
             .as_ref()
-            .and_then(|value| value.value.as_ref())
-            .is_none()
+            .is_none_or(|value| value.value.is_none())
         {
             return Err(ValidationError::Missing("configuration value"));
         }
     }
-    Ok(())
+    unique(values.iter().map(|value| &value.key), "configuration key")
 }
 
 pub(super) fn secrets(revision: i64, secrets: &[SecretValue]) -> Result<(), ValidationError> {
-    if revision < 0 {
-        return Err(ValidationError::Invalid("secret revision"));
-    }
-    let mut keys = HashSet::new();
+    require(revision >= 0, "revision of the secrets")?;
     for secret in secrets {
-        non_empty_text(&secret.key, "secret key")?;
-        if !keys.insert(&secret.key) {
-            return Err(ValidationError::Duplicate("secret key"));
-        }
+        text(&secret.key, "key of a secret")?;
     }
-    Ok(())
+    unique(secrets.iter().map(|secret| &secret.key), "key of a secret")
 }
 
-pub(super) fn configuration_fields(fields: &[ConfigurationField]) -> Result<(), ValidationError> {
-    let mut keys = HashSet::new();
-    for field in fields {
-        non_empty_text(&field.key, "configuration field key")?;
-        if !keys.insert(&field.key) {
-            return Err(ValidationError::Duplicate("configuration field key"));
-        }
-        non_empty_text(&field.display_name, "configuration field display name")?;
-        use ConfigurationValueKind as Kind;
-        use scalar::Value;
-        let kind = Kind::try_from(field.value_kind)
-            .ok()
-            .filter(|kind| *kind != Kind::Unspecified)
-            .ok_or(ValidationError::Invalid("configuration field value kind"))?;
-        let matches_kind = |value: &Scalar| {
-            matches!(
-                (kind, &value.value),
-                (Kind::Text, Some(Value::Text(_)))
-                    | (Kind::Integer, Some(Value::Integer(_)))
-                    | (Kind::Decimal, Some(Value::Decimal(_)))
-                    | (Kind::Boolean, Some(Value::Boolean(_)))
-                    | (Kind::Timestamp, Some(Value::TimestampMilliseconds(_)))
-                    | (Kind::Bytes, Some(Value::Bytes(_)))
-            )
-        };
-        if field
-            .default_value
-            .as_ref()
-            .is_some_and(|value| !matches_kind(value))
-        {
-            return Err(ValidationError::Invalid(
-                "configuration field default value",
-            ));
-        }
-        for option in &field.options {
-            non_empty_text(&option.display_name, "configuration option display name")?;
-            if !option.value.as_ref().is_some_and(matches_kind) {
-                return Err(ValidationError::Invalid("configuration option value"));
-            }
+pub(super) fn secret_patches(patches: &[SecretPatch]) -> Result<(), ValidationError> {
+    for patch in patches {
+        text(&patch.key, "key of a secret")?;
+        if patch.patch.is_none() {
+            return Err(ValidationError::Missing("change to a secret"));
         }
     }
-    Ok(())
+    unique(patches.iter().map(|patch| &patch.key), "key of a secret")
 }
 
 pub(super) fn authentication_methods(
     methods: &[AuthenticationMethod],
 ) -> Result<(), ValidationError> {
-    let mut keys = HashSet::new();
     for method in methods {
-        non_empty_text(&method.key, "authentication method key")?;
-        if !keys.insert(&method.key) {
-            return Err(ValidationError::Duplicate("authentication method key"));
-        }
-        non_empty_text(&method.display_name, "authentication method display name")?;
+        text(&method.key, "key of a sign-in method")?;
+        text(&method.display_name, "name of a sign-in method")?;
         for interaction in &method.interactions {
-            term(interaction, "authentication method interaction")?;
+            term(interaction, "interaction of a sign-in method")?;
         }
         configuration_fields(&method.fields)?;
     }
-    Ok(())
+    unique(
+        methods.iter().map(|method| &method.key),
+        "key of a sign-in method",
+    )
 }
 
-pub(super) fn secret_patches(patches: &[SecretPatch]) -> Result<(), ValidationError> {
-    let mut keys = HashSet::new();
-    for patch in patches {
-        non_empty_text(&patch.key, "secret patch key")?;
-        if patch.patch.is_none() {
-            return Err(ValidationError::Missing("secret patch action"));
-        }
-        if !keys.insert(&patch.key) {
-            return Err(ValidationError::Duplicate("secret patch key"));
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn field_problems(
-    problems: &[common_wire::FieldProblem],
+pub(super) fn start_authentication_request(
+    request: &StartAuthenticationRequest,
 ) -> Result<(), ValidationError> {
-    for problem in problems {
-        crate::common::validate_field_problem(&problem.path, &problem.code, &problem.message)
-            .map_err(|_| ValidationError::Invalid("field problem"))?;
+    text(&request.method, "sign-in method")?;
+    configuration_values(&request.values)
+}
+
+pub(super) fn continue_authentication_request(
+    request: &ContinueAuthenticationRequest,
+) -> Result<(), ValidationError> {
+    authentication_id(&request.authentication_id)?;
+    configuration_values(&request.values)
+}
+
+pub(super) fn authentication_id(id: &str) -> Result<(), ValidationError> {
+    text(id, "sign-in ID")
+}
+
+pub(super) fn authentication_progress(
+    progress: &AuthenticationProgress,
+    expected_id: Option<&str>,
+) -> Result<(), ValidationError> {
+    authentication_id(&progress.authentication_id)?;
+    if expected_id.is_some_and(|id| id != progress.authentication_id) {
+        return Err(ValidationError::Unexpected("sign-in ID"));
     }
-    Ok(())
+    let status = AuthenticationStatus::try_from(progress.status)
+        .map_err(|_| ValidationError::Invalid("sign-in status"))?;
+    let active = match status {
+        AuthenticationStatus::Unspecified => {
+            return Err(ValidationError::Invalid("sign-in status"));
+        }
+        AuthenticationStatus::Waiting | AuthenticationStatus::InputRequired => true,
+        AuthenticationStatus::Completed
+        | AuthenticationStatus::Cancelled
+        | AuthenticationStatus::Expired
+        | AuthenticationStatus::Unsupported => false,
+    };
+    if !active && (progress.prompt.is_some() || progress.retry_after.is_some()) {
+        return Err(ValidationError::Unexpected(
+            "next step of a finished sign-in",
+        ));
+    }
+    if status != AuthenticationStatus::Completed && !progress.accounts.is_empty() {
+        return Err(ValidationError::Unexpected(
+            "account of an unfinished sign-in",
+        ));
+    }
+    if status == AuthenticationStatus::InputRequired && progress.prompt.is_none() {
+        return Err(ValidationError::Missing("sign-in prompt"));
+    }
+    if let Some(prompt) = &progress.prompt {
+        configuration_fields(&prompt.fields)?;
+    }
+    if let Some(delay) = &progress.retry_after {
+        decode_duration(delay, "retry delay of a sign-in")?;
+    }
+    accounts(&progress.accounts)
 }
 
 pub(super) fn open_connection_result(result: &OpenConnectionResult) -> Result<(), ValidationError> {
-    icon(result.icon.as_deref(), "connection icon")?;
-    account_snapshots(&result.accounts)
+    icon(result.icon.as_deref(), "icon of the connection")?;
+    accounts(&result.accounts)
 }
 
-fn account_snapshots(accounts: &[AccountSnapshot]) -> Result<(), ValidationError> {
-    let mut account_keys = HashSet::new();
-    for account in accounts {
-        account_snapshot(account)?;
-        if !account_keys.insert(account.key.as_ref().expect("validated key")) {
-            return Err(ValidationError::Duplicate("account key"));
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn discover_sources_result(
-    result: &DiscoverSourcesResult,
+pub(super) fn discover_libraries_result(
+    result: &DiscoverLibrariesResult,
 ) -> Result<(), ValidationError> {
-    let mut source_keys = HashSet::new();
-    for source in &result.sources {
-        source_snapshot(source)?;
-        if !source_keys.insert(source.key.as_ref().expect("validated source key")) {
-            return Err(ValidationError::Duplicate("source key"));
-        }
+    for library in &result.libraries {
+        key(library.key.as_ref(), "key of a library")?;
+        key(library.account_key.as_ref(), "account of a library")?;
+        text(&library.display_name, "name of a library")?;
+        icon(library.icon.as_deref(), "icon of a library")?;
+        let kind = library
+            .kind
+            .as_ref()
+            .ok_or(ValidationError::Missing("kind of a library"))?;
+        term(kind, "kind of a library")?;
+        require(
+            library.availability() != LibraryAvailability::Unspecified,
+            "availability of a library",
+        )?;
     }
-    Ok(())
+    unique(
+        result.libraries.iter().map(|library| &library.key),
+        "key of a library",
+    )
 }
 
-pub(super) fn source_accounts<'a>(
+pub(super) fn library_accounts(
+    libraries: &[Library],
     account_keys: &[Key],
-    source_accounts: impl IntoIterator<Item = &'a Key>,
 ) -> Result<(), ValidationError> {
-    let accounts = account_keys.iter().collect::<HashSet<_>>();
-    for account in source_accounts {
-        if !accounts.contains(account) {
-            return Err(ValidationError::UnknownAccount);
-        }
+    let known = account_keys.iter().collect::<HashSet<_>>();
+    if libraries
+        .iter()
+        .any(|library| !known.contains(&library.account_key))
+    {
+        return Err(ValidationError::UnknownAccount);
     }
     Ok(())
+}
+
+pub(super) fn image_request(request: &ReadImageRequest) -> Result<(), ValidationError> {
+    use wire::read_image_request::Image;
+
+    require(
+        (1..=MAX_IMAGE_BYTES).contains(&request.maximum_bytes),
+        "size limit of an image",
+    )?;
+    let (library, image_key) = match &request.image {
+        Some(Image::ConnectionIcon(key)) => return text(key, "image key"),
+        Some(Image::LibraryIcon(icon)) => (&icon.library, &icon.key),
+        Some(Image::ItemArtwork(artwork)) => {
+            text(&artwork.item, "item key")?;
+            (&artwork.library, &artwork.key)
+        }
+        None => return Err(ValidationError::Missing("image")),
+    };
+    key(library.as_ref(), "library key")?;
+    text(image_key, "image key")
 }
 
 pub(super) fn image(image: &Image, maximum_bytes: u64) -> Result<(), ValidationError> {
     if image.content.is_empty() {
-        return Err(ValidationError::Empty("image content"));
+        return Err(ValidationError::Empty("image"));
     }
     if image.content.len() as u64 > maximum_bytes {
         return Err(ValidationError::ImageTooLarge {
@@ -262,86 +244,36 @@ pub(super) fn image(image: &Image, maximum_bytes: u64) -> Result<(), ValidationE
     Ok(())
 }
 
-fn account_snapshot(account: &AccountSnapshot) -> Result<(), ValidationError> {
-    key(
-        account
-            .key
-            .as_ref()
-            .ok_or(ValidationError::Missing("account key"))?,
-        "account key",
-    )?;
-    non_empty_text(&account.display_name, "account display name")
-}
-
-fn source_snapshot(source: &SourceSnapshot) -> Result<(), ValidationError> {
-    icon(source.icon.as_deref(), "source icon")?;
-    key(
-        source
-            .key
-            .as_ref()
-            .ok_or(ValidationError::Missing("source key"))?,
-        "source key",
-    )?;
-    key(
-        source
-            .account_key
-            .as_ref()
-            .ok_or(ValidationError::Missing("source account key"))?,
-        "source account key",
-    )?;
-    non_empty_text(&source.display_name, "source display name")?;
-    match SourceAvailability::try_from(source.availability) {
-        Ok(
-            SourceAvailability::Available
-            | SourceAvailability::Unavailable
-            | SourceAvailability::Removed,
-        ) => (),
-        _ => return Err(ValidationError::Invalid("source availability")),
+fn accounts(accounts: &[Account]) -> Result<(), ValidationError> {
+    for account in accounts {
+        key(account.key.as_ref(), "key of an account")?;
+        text(&account.display_name, "name of an account")?;
     }
-    term(
-        source
-            .kind
-            .as_ref()
-            .ok_or(ValidationError::Missing("source kind"))?,
-        "source kind",
+    unique(
+        accounts.iter().map(|account| &account.key),
+        "key of an account",
     )
 }
 
-pub(super) fn image_request(request: &ReadImageRequest) -> Result<(), ValidationError> {
-    use read_image_request::Image;
-    if !(1..=super::MAXIMUM_IMAGE_BYTES).contains(&request.maximum_bytes) {
-        return Err(ValidationError::Invalid("image request bounds"));
-    }
-    let (source, image_key) = match &request.image {
-        Some(Image::ConnectionIcon(key)) => return non_empty_text(key, "image key"),
-        Some(Image::SourceIcon(icon)) => (&icon.source, &icon.key),
-        Some(Image::ItemArtwork(artwork)) => {
-            non_empty_text(&artwork.item, "item key")?;
-            (&artwork.source, &artwork.key)
-        }
-        None => return Err(ValidationError::Missing("image")),
-    };
-    key(
-        source
-            .as_ref()
-            .ok_or(ValidationError::Missing("source key"))?,
-        "source key",
-    )?;
-    non_empty_text(image_key, "image key")
+fn icon(key: Option<&str>, name: &'static str) -> Result<(), ValidationError> {
+    key.map_or(Ok(()), |key| text(key, name))
 }
 
-fn icon(icon: Option<&str>, field: &'static str) -> Result<(), ValidationError> {
-    icon.map_or(Ok(()), |key| non_empty_text(key, field))
+fn term(term: &Term, name: &'static str) -> Result<(), ValidationError> {
+    text(&term.namespace, name)?;
+    text(&term.name, name)
 }
 
-pub(super) fn non_empty_text(value: &str, field: &'static str) -> Result<(), ValidationError> {
-    if value.is_empty() {
-        Err(ValidationError::Empty(field))
-    } else if value.chars().any(char::is_control) {
-        Err(ValidationError::Invalid(field))
-    } else {
-        Ok(())
-    }
+fn has_kind(value: &Scalar, kind: Kind) -> bool {
+    matches!(
+        (kind, &value.value),
+        (Kind::Text, Some(Value::Text(_)))
+            | (Kind::Integer, Some(Value::Integer(_)))
+            | (Kind::Decimal, Some(Value::Decimal(_)))
+            | (Kind::Boolean, Some(Value::Boolean(_)))
+            | (Kind::Timestamp, Some(Value::TimestampMilliseconds(_)))
+            | (Kind::Bytes, Some(Value::Bytes(_)))
+    )
 }
 
 #[cfg(test)]
@@ -367,7 +299,7 @@ mod tests {
         result.icon = Some(String::new());
         assert_eq!(
             open_connection_result(&result),
-            Err(ValidationError::Empty("connection icon"))
+            Err(ValidationError::Empty("icon of the connection"))
         );
     }
 }

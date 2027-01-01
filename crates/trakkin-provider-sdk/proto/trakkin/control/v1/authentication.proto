@@ -63,7 +63,7 @@ message AuthenticationProgress {
   string authentication_id = 1;
   AuthenticationStatus status = 2;
   AuthenticationPrompt prompt = 3;
-  repeated AccountSnapshot accounts = 4;
+  repeated Account accounts = 4;
   google.protobuf.Duration retry_after = 5;
 }
 

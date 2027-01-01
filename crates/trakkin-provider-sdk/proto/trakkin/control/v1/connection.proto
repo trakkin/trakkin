@@ -28,9 +28,10 @@ message ConfigurationField {
   bool required = 4;
   bool secret = 5;
   repeated ConfigurationOption options = 6;
-  trakkin.common.v1.Scalar default_value = 7;
-  string placeholder = 8;
-  bool options_only = 9;
+  // Trakkin accepts only the values in `options`.
+  bool options_only = 7;
+  trakkin.common.v1.Scalar default_value = 8;
+  string placeholder = 9;
 }
 
 message ConfigurationValue {
@@ -89,8 +90,13 @@ message OpenConnectionRequest {
   int64 revision = 3;
 }
 
+message Account {
+  trakkin.common.v1.Key key = 1;
+  string display_name = 2;
+}
+
 message OpenConnectionResult {
-  repeated AccountSnapshot accounts = 1;
+  repeated Account accounts = 1;
   // Key of a small square picture that identifies the connection, such as a profile picture.
   // Without one, Trakkin shows the provider's icon.
   optional string icon = 2;
@@ -101,9 +107,4 @@ message OpenConnectionResponse {
     OpenConnectionResult result = 1;
     trakkin.common.v1.Failure failure = 2;
   }
-}
-
-message AccountSnapshot {
-  trakkin.common.v1.Key key = 1;
-  string display_name = 2;
 }

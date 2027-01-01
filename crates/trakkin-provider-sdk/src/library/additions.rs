@@ -2,23 +2,7 @@ use super::{
     Event, EventPage, Item, ItemPage, Items, Matches, Observation, Profile, Writes, item_result,
     write_result,
 };
-
-/// A provider built with a newer SDK can send fields this one doesn't know.
-/// Dropping them keeps the rest of its answer usable. Providers still validate their own output.
-pub(super) trait Additions {
-    fn drop_unknown(&mut self) {}
-}
-
-fn known(observation: &Observation) -> bool {
-    observation
-        .field
-        .as_ref()
-        .is_some_and(|field| field.kind.is_some())
-        && observation
-            .value
-            .as_ref()
-            .is_none_or(|value| value.kind.is_some())
-}
+use crate::client::Additions;
 
 impl Additions for Profile {
     fn drop_unknown(&mut self) {
@@ -68,6 +52,7 @@ impl Additions for Matches {
 impl Additions for Writes {
     fn drop_unknown(&mut self) {
         use write_result::Outcome;
+
         for result in &mut self.results {
             if let Some(
                 Outcome::Applied(item) | Outcome::Unchanged(item) | Outcome::Conflicted(item),
@@ -82,3 +67,14 @@ impl Additions for Writes {
 impl Additions for EventPage {}
 
 impl Additions for Event {}
+
+fn known(observation: &Observation) -> bool {
+    observation
+        .field
+        .as_ref()
+        .is_some_and(|field| field.kind.is_some())
+        && observation
+            .value
+            .as_ref()
+            .is_none_or(|value| value.kind.is_some())
+}

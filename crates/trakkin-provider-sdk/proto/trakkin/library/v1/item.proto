@@ -31,7 +31,7 @@ message Extent {
   bool complete = 3;
 }
 
-message CounterAddress {
+message ProgressCounter {
   string reference = 1;
   string axis = 2;
   string field = 3;
@@ -42,7 +42,7 @@ message ContentAddress {
   oneof location {
     string reference = 1;
     string selection = 2;
-    CounterAddress counter = 3;
+    ProgressCounter counter = 3;
   }
 }
 
@@ -68,7 +68,7 @@ message ItemPage {
 
 message ListItemsRequest {
   trakkin.common.v1.Context context = 1;
-  trakkin.common.v1.Key source = 2;
+  trakkin.common.v1.Key library = 2;
   optional string cursor = 3;
   uint32 limit = 4;
 }
@@ -82,7 +82,7 @@ message ListItemsResponse {
 
 message GetItemsRequest {
   trakkin.common.v1.Context context = 1;
-  trakkin.common.v1.Key source = 2;
+  trakkin.common.v1.Key library = 2;
   repeated string keys = 3;
 }
 
@@ -118,7 +118,7 @@ message Matches {
 
 message LookupRequest {
   trakkin.common.v1.Context context = 1;
-  trakkin.common.v1.Key source = 2;
+  trakkin.common.v1.Key library = 2;
   repeated string references = 3;
 }
 
