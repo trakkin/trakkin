@@ -1,0 +1,22 @@
+---
+title: "Server commands"
+description: "The container starts the trakkin executable. Without arguments it serves the app."
+---
+
+| Command                     | When to use it                                                                              |
+| --------------------------- | ------------------------------------------------------------------------------------------- |
+| `trakkin healthcheck`       | Check the running instance. A nonzero exit means the check failed.                          |
+| `trakkin dump`              | Write the included database to standard output. Redirect it to a file.                      |
+| `trakkin restore FILE`      | Replace the included database from a dump with the app stopped. Use `-` for standard input. |
+| `trakkin restore`           | Secure an already restored database. This clears sessions and turns off automatic runs.     |
+| `trakkin rotate-master-key` | Re-encrypt credentials with a new managed key while the app is stopped.                     |
+
+To run a command inside the running Compose service, include the executable name.
+
+```sh
+docker compose exec -T trakkin trakkin healthcheck
+```
+
+For an offline command, [Compose run](https://docs.docker.com/reference/cli/docker/compose/run/) starts a temporary container using the same service configuration. The image already has `trakkin` as its entrypoint. See [backup and restore](../maintenance/backup-and-restore.mdx) for complete commands, including when to stop the server.
+
+Run the binary directly with the same [environment and data directory](./environment-variables.mdx) as the server. The default data directory outside Docker is relative to the current working directory.

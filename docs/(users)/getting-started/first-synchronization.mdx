@@ -1,0 +1,59 @@
+---
+title: "Your first sync"
+description: "Update one list from a media server and check the result before you approve it."
+---
+
+In this example, we've watched eight episodes of _Harbor Lights_ on Jellyfin. AniList says five. We want to bring AniList up to date and leave our ratings alone. Pick a show you know well and follow along with your own accounts.
+
+<Steps>
+<Step>
+## Connect both services
+
+An administrator installs the [providers](/providers) for both services under **Integrations > Providers**. You only need to do this once per server.
+
+Under **Connections**, choose **New connection** and sign in. Open **Libraries**, select the library you want and choose **Save and scan**. Repeat for the second account.
+
+Find the show in **Catalog**. Check the season and the last episode you watched. If either looks wrong, [check the scan](../user-guide/catalog.mdx) before going any further.
+
+</Step>
+
+<Step>
+## Set the direction
+
+Open **Synchronization > New policy**. A policy is the set of instructions Trakkin will follow each time you run it.
+
+- Under **Read from**, pick the library you watch from. Ours is **TV Shows** on the **Living room** server.
+- Under **Write to**, pick the list to update. We're using **Anime** on AniList.
+
+<Screenshot
+  name="direction"
+  alt="TV Shows selected under Read from and Anime under Write to. Progress is on and Ratings is off."
+/>
+
+Select **Progress** and leave **Ratings** off. Keep **Stop at the first gap**. That way, skipping straight from episode 5 to episode 8 won't mark 6 and 7 as watched.
+
+Give the policy a name you'll recognize, like "Living room to my anime list". Leave **Enable automatic runs** off and **Review changes before applying** on. Choose **Create policy**.
+
+</Step>
+
+<Step>
+## Check the preview
+
+Choose **Preview** and open the row for your show. Check the account at the receiving end. For _Harbor Lights_, we should see episode progress going from 5 to 8 on AniList.
+
+<Screenshot
+  name="preview"
+  alt="The expanded Harbor Lights change shows episode progress increasing from 5 to 8, with a separate Approve button for this entry."
+/>
+
+<Callout type="warn">
+  The preview covers the libraries you selected. **Approve all changes** includes other titles, even ones you haven't
+  opened. Use **Approve** on the individual change to try just that one.
+</Callout>
+
+If the preview pairs the wrong season, leave it unapproved. [Correct the mapping](../user-guide/mappings.mdx) and preview again. If you see no changes, check **Findings** for clues.
+
+</Step>
+</Steps>
+
+Check the episode count on the destination service. When you're happy with the result, you can [turn on automatic runs](../user-guide/synchronization.mdx) and still review every batch.

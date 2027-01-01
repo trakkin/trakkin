@@ -60,13 +60,6 @@
       "env": {
         "node": true
       }
-    },
-    {
-      "files": ["docs/**/*.{ts,tsx}"],
-      "env": {
-        "browser": true,
-        "node": true
-      }
     }
   ]
 }

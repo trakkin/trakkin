@@ -5,6 +5,4 @@ set -euo pipefail
 for file in crates/Cargo.toml backend/Cargo.toml; do
     grep -Fxq "version = \"$VERSION\"" "$file"
 done
-for file in frontend/package.json docs/package.json; do
-    jq -e --arg version "$VERSION" '.version == $version' "$file" > /dev/null
-done
+jq -e --arg version "$VERSION" '.version == $version' frontend/package.json > /dev/null

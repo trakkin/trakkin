@@ -1,0 +1,24 @@
+---
+title: "Read and recover your catalog"
+description: "Find out what Trakkin last saw in a library and how it changed."
+---
+
+If you and a friend share a server, the same movie can have two different watched states. Start by choosing the connection and library in **Catalog**. Search for the title, then open it to see the state attached to that entry.
+
+## Check a number that looks wrong
+
+1. Look at the library's latest scan. If you just changed something on the service, scan again and wait for the result.
+2. Check the item's **Current state** and **Activity history**. A service can report an episode count without telling Trakkin when each episode was watched.
+3. For a series, open the season and episode in the hierarchy. Look at **Mapping identifiers** before assuming two entries with the same title represent the same thing.
+
+If the source already has the wrong value, fix it there and scan again. If the source is right but the destination is wrong, open the [run that proposed the change](./synchronization.mdx).
+
+## Recover an earlier value
+
+Suppose a list import replaced your ratings. Pause policies that could write them again. In the affected library, open the entry's **Version history**, choose a version from before the import and select just the fields you want back. Choose **Preview item restore**.
+
+For a missing entry, look in **Library recovery** for removed entries. For a wider repair, pick a checkpoint from a complete scan and choose **Preview library restore**. A partial scan can't tell you which entries were really missing, so it can't serve as a full checkpoint.
+
+Read the preview as carefully as a sync. Recovery can write back to the service. What you can restore depends on what that service accepts. Check the result there before resuming your policies.
+
+Administrators can change the retention period under **Configuration > Catalog recovery**. The default is at least 30 days. These records live in the database too, so [back up Trakkin](../maintenance/backup-and-restore.mdx) separately.

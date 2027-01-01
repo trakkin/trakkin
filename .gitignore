@@ -22,11 +22,4 @@ frontend/build/
 frontend/playwright-report/
 frontend/test-results/
 
-docs/.next/
-docs/.releases/
-docs/.sources/
-docs/next-env.d.ts
-docs/out/
-docs/public/openapi/
-
 .trakkin/

@@ -1,0 +1,37 @@
+---
+title: "Network and storage"
+description: "Get the browser, Trakkin and your media server talking to one another."
+---
+
+There's a good chance you'll type `localhost` in two places during setup. It means something different in each.
+
+| Where you enter the address | Who connects                        |
+| --------------------------- | ----------------------------------- |
+| Browser address bar         | Your computer                       |
+| A connection's server URL   | The provider running inside Trakkin |
+| A webhook in a media server | The media server                    |
+
+If Jellyfin and Trakkin share a Docker network, a connection URL like `http://jellyfin:8096` can work even when your browser has never heard of a host called `jellyfin`. In a separate container, `localhost` points back at Trakkin.
+
+## Put Trakkin behind a proxy
+
+Give the proxy a hostname and an HTTPS certificate. Forward requests to port `8725`. With the [example Compose file](./installation.mdx), a proxy on the host can reach `http://127.0.0.1:8725`. A proxy in a different container needs a shared network and the service address `http://trakkin:8725`.
+
+In **Administration > Configuration**, set the public URL to the address people use in their browser. Or add the following under the `trakkin` service and run `docker compose up -d`.
+
+```yaml
+environment:
+  TRAKKIN_APP_PUBLIC_URL: https://media.example.org/trakkin
+```
+
+If you include a prefix like `/trakkin`, forward that path intact. Preserve the public host and allow long-lived responses for live updates. Restart after changing the public URL or bind address. Test the public address in a fresh browser window before closing your existing session.
+
+The bind address controls where Trakkin listens inside the container. Leave it at `0.0.0.0:8725` and control host access with the port mapping.
+
+## Bring your own database
+
+For a new installation, create a dedicated PostgreSQL database and give the application's role permission to create and change its tables. Set `TRAKKIN_APP_DATABASE_URL` to its connection string before first start. Keep `/config` persistent. It still holds the master key unless you supply one.
+
+Changing the URL points Trakkin at a different database. It won't move your records. Read [backup and restore](../maintenance/backup-and-restore.mdx) before switching an existing installation.
+
+See [environment variables](../reference/environment-variables.mdx) for settings you can manage outside the app.

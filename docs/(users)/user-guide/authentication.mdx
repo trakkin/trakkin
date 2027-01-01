@@ -1,0 +1,24 @@
+---
+title: "Manage sign-in and users"
+description: "Signing in to Trakkin and connecting a streaming or tracking account are separate steps."
+---
+
+The first person to finish setup becomes the administrator. For another person in your household, go to **Administration > Users > New user**. Give them their own login so they can connect their accounts and set their own policies. Installed providers are shared.
+
+You can reset a member's password or disable the account from its actions menu. Disable an account first if you're unsure whether to delete it. The administrator account doesn't have the same member actions.
+
+## Use OpenID Connect
+
+Set the [public URL](../getting-started/configuration.mdx) first. Register a client with your identity provider and copy the exact callback shown by Trakkin. For a server at `https://media.example.org/trakkin`, the callback would look like this.
+
+```text
+https://media.example.org/trakkin/api/v1/auth/oidc/callback
+```
+
+Choose **Use OpenID Connect instead** during setup, or configure it in **Administration > Configuration**. Enter the issuer and client ID. Leave the secret empty for a public client. During setup, sign in as the person who should administer the instance.
+
+New identities can register by default. If your issuer serves a wider group than your household, restrict access at the issuer before opening sign-in. Check `TRAKKIN_APP_OIDC_ALLOW_REGISTRATION` in the [settings reference](../reference/environment-variables.mdx). Test a fresh sign-in before disabling passwords.
+
+## Running without sign-in
+
+Anyone who can reach the server gets administrator access. A shared network includes other people's devices. If you chose this during setup and want to require sign-in, set `TRAKKIN_APP_AUTH_ENABLED=true` and recreate the container. Watch the logs for a setup code if there's no administrator yet.

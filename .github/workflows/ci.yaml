@@ -47,7 +47,7 @@ jobs:
       - run: mise tasks validate
       - run: mise run setup:core
       - run: mise exec -- cargo package --manifest-path crates/Cargo.toml --locked --list --workspace > /dev/null
-      - run: mise run check:core
+      - run: mise run check
       - run: mise run test:core
 
   browser:

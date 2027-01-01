@@ -1,4 +1,0 @@
-{
-  "title": "Architecture",
-  "pages": ["data-model", "synchronization-engine", "provider-runtime", "mapping-engine"]
-}

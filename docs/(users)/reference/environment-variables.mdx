@@ -1,0 +1,46 @@
+---
+title: "Environment variables"
+description: "Use these settings to manage an installation from Compose or a service manager."
+---
+
+For settings also available in **Administration > Configuration**, an environment value takes precedence over the saved value. Remove the variable and recreate the container to return control to the app. An empty string isn't the same as an unset variable.
+
+## Network and storage
+
+| Variable                           | Default or effect                                                                                           |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `TRAKKIN_APP_BIND`                 | `127.0.0.1:8725` outside Docker. The image sets `0.0.0.0:8725`.                                             |
+| `TRAKKIN_APP_PUBLIC_URL`           | Browser-facing URL, including any path prefix. Required for an environment-managed OpenID Connect provider. |
+| `TRAKKIN_APP_DATA_DIR`             | `.trakkin` outside Docker, `/config` in the image.                                                          |
+| `TRAKKIN_APP_DATABASE_URL`         | PostgreSQL connection string. Omit to use the included server.                                              |
+| `TRAKKIN_APP_MASTER_KEY`           | 32 bytes as 64 hexadecimal characters. Otherwise Trakkin manages `master.key` in the data directory.        |
+| `TRAKKIN_APP_PROVIDER_RUNTIME_DIR` | Temporary directory by default. The image uses `/run/trakkin/providers`.                                    |
+| `TRAKKIN_APP_LOG_LEVEL`            | `error`, `warn`, `info` (default), `debug` or `trace`.                                                      |
+
+## Sign-in
+
+| Variable                              | Default or effect                                                                                        |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `TRAKKIN_APP_AUTH_ENABLED`            | Unset for guided setup. `true` requires sign-in. `false` grants administrator access without signing in. |
+| `TRAKKIN_APP_PASSWORD_ENABLED`        | `true`. Keep a working sign-in method before turning this off.                                           |
+| `TRAKKIN_APP_OIDC_ISSUER`             | Issuer URL. Set together with the client ID.                                                             |
+| `TRAKKIN_APP_OIDC_CLIENT_ID`          | Client registered with your identity provider.                                                           |
+| `TRAKKIN_APP_OIDC_CLIENT_SECRET`      | Omit for a public client.                                                                                |
+| `TRAKKIN_APP_OIDC_ALLOW_REGISTRATION` | `true`. Permit new users to register through OpenID Connect.                                             |
+| `TRAKKIN_APP_SESSION_LIFETIME`        | `24h`. Maximum session age.                                                                              |
+| `TRAKKIN_APP_IDLE_TIMEOUT`            | `never`. Expire an idle session after this duration.                                                     |
+
+To provision the **first administrator**, choose one method. These variables don't reset an existing account.
+
+- Set `TRAKKIN_APP_INITIAL_ADMIN_PASSWORD` and optionally `TRAKKIN_APP_INITIAL_ADMIN_USERNAME` (default `admin`).
+- Configure the issuer and client above, then set `TRAKKIN_APP_INITIAL_ADMIN_OIDC_SUBJECT` to the administrator's `sub` claim.
+
+## Updates and history
+
+| Variable                              | Default or effect                                             |
+| ------------------------------------- | ------------------------------------------------------------- |
+| `TRAKKIN_APP_UPDATE_CHECKS_ENABLED`   | `true`. Check for new server versions.                        |
+| `TRAKKIN_APP_UPDATE_CHECK_INTERVAL`   | `24h`, at least one minute.                                   |
+| `TRAKKIN_APP_RECOVERY_RETENTION_DAYS` | `30`. Positive whole number of days to keep recovery history. |
+
+Durations take a positive integer followed by one unit, such as `30m`, `24h` or `7d`. Both session timeouts also accept `never`.

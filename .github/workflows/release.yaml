@@ -144,4 +144,4 @@ jobs:
             if [[ "$TAG" == *-* ]]; then args+=(--prerelease); fi
             gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$NOTES" --latest="$LATEST" "${args[@]}"
           fi
-          gh workflow run docs.yaml --ref main
+          if [[ "$LATEST" == true ]]; then gh workflow run docs.yaml --ref main; fi

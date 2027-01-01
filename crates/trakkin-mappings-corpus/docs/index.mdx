@@ -1,0 +1,36 @@
+---
+title: "Host a mapping repository"
+description: "A shared source starts with a Git branch and a manifest at its root."
+---
+
+For a private correction on one server, [save a local rule](/user-guide/mappings). A repository is useful when several people need the same fixes.
+
+## Start a corpus
+
+Create a Git repository. Put `manifest.toml` at the root. This minimal example uses the fictional catalogs from the [language guide](/mappings-language/language).
+
+```toml
+version = 1
+instance = "example-video"
+licenses = ["CC0-1.0"]
+
+[namespaces]
+"example.anime-tracker" = {}
+"example.tv-tracker" = {}
+```
+
+Pick an instance name you can keep and a license appropriate for your data. Quote dotted namespace names so TOML reads each as a single key. The manifest's `version` describes the file format. The Git branch is a separate choice.
+
+Commit the manifest. From the checkout, check the branch you've committed to.
+
+```sh
+trakkin-mappings corpus check --corpus . --branch main
+```
+
+## Add records
+
+The default root for mapping files is `mappings/`. Files are grouped by the namespaces in a record and split into smaller files called shards. A valid standalone `.trk` file can fail the corpus check if you drop it in an arbitrary directory.
+
+Use `trakkin-mappings corpus plan` to preview a patch and inspect the paths and contents it proposes. The command leaves the checkout alone. After committing the changes, run `corpus check` again. It reads the Git revision, so uncommitted edits won't appear in the result.
+
+Publish the branch to a Git server your Trakkin instance can reach. Under **Mappings > Sources**, add the repository URL and select that branch. After the first refresh, look up a known record to check which source supplied it.

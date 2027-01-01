@@ -1,0 +1,28 @@
+---
+title: "Package a provider"
+description: "Give Trakkin enough information to choose the right executable before it starts your provider."
+---
+
+Suppose your provider runs on a laptop and a Raspberry Pi. You can publish a single release for both machines. Each gets its own binary and the same metadata.
+
+## Describe the release
+
+Start with `provider.toml` in the provider directory. Here's a minimal example for two Linux builds.
+
+```toml
+schema = "trakkin.provider/v1"
+id = "org.example.tracker"
+version = "0.2.0"
+platforms = ["linux/amd64", "linux/arm64"]
+protocol = "1.0"
+```
+
+Keep `id` stable across releases. Bump `version` when you ship a new build. The `protocol` field tells Trakkin which versions of the [provider protocol](/provider-sdk) the executable can speak. Fixing a sign-in bug usually changes only `version`.
+
+## Check the package
+
+The official publisher turns the TOML into `provider.json`. If you're writing your own publisher, check that file against the [metadata schema](/schemas/provider-v1.schema.json). In Rust, deserialize it as `trakkin_provider_release::ProviderMetadata` and call `validate()`. Deserialization alone won't catch a duplicate platform.
+
+Each platform's OCI manifest contains the executable and `provider.json`. Put those manifests in one OCI index. Tag the index with the provider ID, `_v` and the release version. For the example above, that's `org.example.tracker_v0.2.0`.
+
+Use `trakkin_provider_release::release_tag` to construct the tag. It returns `None` if the tag would exceed 128 characters or the version includes build metadata such as `+local`.

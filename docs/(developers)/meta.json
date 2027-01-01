@@ -1,0 +1,16 @@
+{
+  "title": "Developer Guide",
+  "icon": "CodeXml",
+  "root": true,
+  "pages": [
+    "developers",
+    "architecture",
+    "identifiers",
+    "provider-sdk",
+    "provider-release",
+    "mappings-language",
+    "mappings-corpus",
+    "api",
+    "..."
+  ]
+}

@@ -1,0 +1,43 @@
+---
+title: "Develop with Trakkin"
+description: "Where to start depends on what you want to connect."
+---
+
+If a show appears under the wrong season, try a [mapping rule](/mappings-language/language) first. If the service doesn't appear in Trakkin at all, you'll need a [provider](/provider-sdk).
+
+<Cards>
+  <Card title="Follow a sync" href="./architecture/synchronization-engine.mdx">
+    Trace a watched episode from a scan to a proposed change.
+  </Card>
+  <Card title="Read the HTTP API" href="/api">
+    Look up an operation or download the OpenAPI document.
+  </Card>
+</Cards>
+
+## Shared crates
+
+<Cards>
+  <Card title="Identifiers" href="/identifiers">
+    Keep track of which catalog issued an ID.
+  </Card>
+  <Card title="Provider SDK" href="/provider-sdk">
+    Get an adapter running and test it with a fixture.
+  </Card>
+  <Card title="Provider Releases" href="/provider-release">
+    Package the executable for each platform you support.
+  </Card>
+  <Card title="Mappings Language" href="/mappings-language">
+    Match one long season to two shorter ones.
+  </Card>
+  <Card title="Mappings Corpus" href="/mappings-corpus">
+    Share a collection of rules through a Git repository.
+  </Card>
+</Cards>
+
+## Work on the docs
+
+Edit the guide beside the code it describes. The app's pages live in `trakkin/docs`. Each public Rust crate has its own `docs` directory alongside `Cargo.toml`. For example, the mapping rule above lives in `trakkin/crates/trakkin-mappings-language/docs`.
+
+To preview the site, clone [trakkin-docs](https://github.com/trakkin/trakkin-docs) alongside [trakkin](https://github.com/trakkin/trakkin). Add [trakkin-providers](https://github.com/trakkin/trakkin-providers) and [trakkin-mappings](https://github.com/trakkin/trakkin-mappings) for their guides. In `trakkin-docs`, run `mise install`, `mise run setup` and `mise run dev`. The first run compiles the API exporter. Restart the task after editing a guide to pick up a fresh copy.
+
+For screenshots, run `mise run docs:capture` in the app or mappings checkout after setting up its frontend. Restart the docs task. The examples live under `frontend/tests/docs` in each repository. Edit those examples when the UI changes.

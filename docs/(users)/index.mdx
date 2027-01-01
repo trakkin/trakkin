@@ -1,0 +1,42 @@
+---
+title: "What can I do with Trakkin?"
+description: "Keep your watch and reading progress in sync across the services you already use."
+---
+
+You watched episode 8 on Jellyfin. Your anime list still says 5. You could fix the number yourself, and do it again tomorrow after episode 9.
+
+Or you could tell Trakkin where you watch the show and which list to update. It runs on your server. You choose what goes across, right down to keeping your carefully considered two-star rating to yourself.
+
+<Screenshot
+  name="catalog"
+  alt="The TV Shows library in Trakkin's Catalog, with ten series including Harbor Lights."
+  caption="Open Catalog to see what your server picked up on its last scan."
+/>
+
+## Try it with two accounts
+
+[Install Trakkin](./getting-started/installation.mdx) and create your administrator account. Pick two [supported services](/providers) with a title in common. For [your first sync](./getting-started/first-synchronization.mdx), you'll get to see exactly what Trakkin would change before anything goes out.
+
+<Diagram
+  chart={`graph LR
+  A[Jellyfin] -->|8 episodes| B[Preview]
+  B -->|You approve| C[AniList]`}
+  alt="Jellyfin reports eight watched episodes. You check the preview and approve the update to AniList."
+/>
+
+## Already running?
+
+<Cards>
+  <Card title="Where did episode 8 go?" href="./help/troubleshooting.mdx">
+    Trace a missing update from the last scan to the destination.
+  </Card>
+  <Card title="Two seasons or two series?" href="./user-guide/mappings.mdx">
+    Fix a match when the catalogs disagree.
+  </Card>
+  <Card title="Moving servers?" href="./maintenance/backup-and-restore.mdx">
+    Keep your connections working after the move.
+  </Card>
+  <Card title="Missing a service?" href="/provider-sdk">
+    See how to write a provider.
+  </Card>
+</Cards>

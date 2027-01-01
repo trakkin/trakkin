@@ -1,0 +1,27 @@
+---
+title: "Follow a sync"
+description: "A scan can succeed even when nothing reaches the other service."
+---
+
+Take the jump from episode 5 to episode 8 in [your first sync](<../../(users)/getting-started/first-synchronization.mdx>). A media server can report eight separate plays. A list service may have room for just one number.
+
+<Diagram
+  chart={`graph TD
+  A[Provider scan] --> B[Local catalog]
+  B --> C[Match entries and positions]
+  D[Mapping records] --> C
+  C --> E[Apply policy rules]
+  E --> F[Proposed changes]
+  F -->|Approved| G[Destination provider]`}
+  alt="Scans populate the catalog. Mappings identify corresponding positions. The policy selects changes and the destination provider writes approved values."
+/>
+
+## Locate the discrepancy
+
+**Wrong source data.** Start with the account and library returned by the provider. Check the identifiers on a single episode and its parent. An empty field and an explicit request to clear that field have different consequences. Preserve that distinction when translating an API response.
+
+**Right show, wrong episode.** Inspect the rule's positions and episode order. A mapping can pair the entire first season with one list entry. It can also split a season across two entries, each with its own episode 1.
+
+**Right episodes, wrong count.** Look at the policy. If episode 6 is missing, stopping at the first gap yields 5. Taking the highest episode yields 8. Neither result requires another scan.
+
+**Right preview, wrong destination.** Check the write result before replaying a request. Setting progress to 8 twice can look harmless. Appending the same watch event twice leaves a duplicate in the user's history.

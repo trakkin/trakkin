@@ -1,0 +1,38 @@
+---
+title: "Write a provider"
+description: "A provider is an executable that speaks Trakkin's protocol and knows how to talk to one service."
+---
+
+Start with the [AniList provider](https://github.com/trakkin/trakkin-providers/tree/main/providers/anilist) for a list service or [Jellyfin](https://github.com/trakkin/trakkin-providers/tree/main/providers/jellyfin) for a media server. Each provider has its own Cargo workspace. You can build one on its own.
+
+The SDK speaks protocol `1.0.0`. During the handshake, the app and provider check that their protocol major versions agree. Your provider has its own release number.
+
+## Get a process running
+
+The Rust crate `trakkin-provider-sdk` supplies the protocol types and a server. Enable its `process` feature for the executable. Here's the entry point for AniList.
+
+```rust
+use std::process::ExitCode;
+
+use trakkin_provider_anilist::AniListAdapter;
+use trakkin_provider_sdk::run_provider;
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    run_provider(|_| AniListAdapter::new()).await
+}
+```
+
+`run_provider` reads the launch request from standard input and sends a ready message on standard output. Send logs to standard error. A single `println!` before the ready message can break startup.
+
+## Give the app something to read
+
+Implement the SDK's `ControlProvider` for sign-in, opening a connection and discovering libraries. Use a stable key for each library. A user should be able to rename "Movies" to "Films" without losing the association.
+
+`LibraryProvider` handles the contents of a library. Start with one kind of item. For each entry, keep the service's own key separate from [references to other catalogs](/identifiers). A Plex server's local key won't identify that episode on someone else's server.
+
+Describe the fields the library actually supports. A service might let you read a date but never set it. Leave writing disabled for that field. Before enabling an operation, [test it against a fixture](./testing.mdx).
+
+## Identify the executable
+
+Use your own provider ID in `provider.toml`. The ID and version must match what the running adapter reports in its handshake. See the [official example](https://github.com/trakkin/trakkin-providers/blob/main/providers/anilist/provider.toml) for the platform names and protocol version. When the adapter is ready, [package a release](/provider-release).

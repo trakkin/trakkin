@@ -1,0 +1,26 @@
+---
+title: "Identify a catalog entry"
+description: "Two catalogs can both have a series numbered 42. Which one did your provider find?"
+---
+
+Keep the catalog's name with the key it gave you. A `NativeRef` from `trakkin-identifiers` has a namespace before `://` and the catalog's own key after it.
+
+```rust
+use trakkin_identifiers::NativeRef;
+
+let series: NativeRef = "example.tv-tracker://series/0042".parse()?;
+assert_eq!(series.namespace(), "example.tv-tracker");
+assert_eq!(series.opaque(), "series/0042");
+```
+
+The leading zeros matter. Unless the catalog says otherwise, `series/0042` and `series/42` are different keys. Treat the part after `://` as opaque. Running it through a URL parser can change it.
+
+## Choose a namespace
+
+If you're writing a [provider](/provider-sdk), check which namespaces the [mapping repository](/mappings-corpus) already uses. Two providers reporting the same catalog entry should produce exactly the same reference.
+
+For a new namespace, start with a lowercase ASCII letter. The rest can contain lowercase ASCII letters, digits, dots, underscores and hyphens. The key must contain at least one character and no control characters. The entire reference must fit in 4,096 bytes.
+
+## What if the season numbers disagree?
+
+Keep the reference for the series. Put the season and episode numbers in a [mapping rule](/mappings-language/language). That way one series can match several entries elsewhere without a new ID for every episode.

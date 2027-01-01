@@ -1,0 +1,19 @@
+---
+title: "When do you need a mapping?"
+description: "An identifier tells you which entry to open. A mapping tells you how much of it belongs to another entry."
+---
+
+Say you finish a twelve-episode show. The tracking service gives its sequel a new page. Your media server puts all twenty-four episodes in a single season. Linking the two titles alone would leave Trakkin guessing which page to update after episode 13.
+
+| Episode on the server | Entry on the tracker | Episode on the tracker |
+| --------------------- | -------------------- | ---------------------- |
+| 1                     | First part           | 1                      |
+| 12                    | First part           | 12                     |
+| 13                    | Sequel               | 1                      |
+| 24                    | Sequel               | 12                     |
+
+[Write the two ranges](./language.mdx) if you need a rule you can test and share. For a one-off edit, [use the app's mapping editor](/user-guide/mappings). You can also [send a correction to the official repositories](/mappings/contributing).
+
+## Where the rules live
+
+A document is a plain text `.trk` file. A corpus is a [Git repository of those documents](/mappings-corpus) with a manifest. Your server can follow a branch and refresh its local copy as new changes land.

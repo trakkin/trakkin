@@ -22,6 +22,10 @@
       "path": "../trakkin-design",
     },
     {
+      "name": "trakkin-docs",
+      "path": "../trakkin-docs",
+    },
+    {
       "name": "trakkin-mappings",
       "path": "../trakkin-mappings",
     },

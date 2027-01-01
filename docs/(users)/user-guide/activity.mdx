@@ -1,0 +1,16 @@
+---
+title: "Trace a change"
+description: "Start with Activity when you know something happened but don't know which policy did it."
+---
+
+Open the event closest to the time the value changed. Check the connection, the library and the related identifiers. If two accounts have a library called "TV", the account name is usually the quickest clue.
+
+- A **scan** tells you what arrived in the [catalog](./catalog.mdx). It can finish successfully without sending anything to another account.
+- A **run** belongs to a [policy](./synchronization.mdx). Open its changes to see which destination was involved and whether anything still needs approval.
+- A shared source update can change how titles match, even on a day when you didn't watch anything.
+
+## When you need more detail
+
+An administrator can open **Administration > Audit** to check changes to the server, or **Administration > Logs** to see runtime messages. Filter around the event time. Pause **Live updates** if the line you need keeps moving.
+
+For a problem you can reproduce, note the time, perform the action once and use **Download diagnostic logs**. Review the file before [sharing an excerpt](../help/community.mdx). Remove private URLs, account details and credentials.

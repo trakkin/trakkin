@@ -1,7 +1,7 @@
 monorepo_root = true
 
 [monorepo]
-config_roots = ["backend", "crates", "docs", "frontend"]
+config_roots = ["backend", "crates", "frontend"]
 lockfile = true
 
 [bootstrap.mise_shell_activate]
@@ -44,7 +44,7 @@ run = { task = "//backend:build" }
 
 [tasks.check]
 description = "Run all project checks"
-run = [{ task = ":check:core" }, { task = "//docs:check" }]
+depends = [":check:config", ":check:workflows", "//backend:check", "//crates:check", "//frontend:check"]
 
 [tasks."check:api"]
 description = "Verify the generated client and policy against Rust"
@@ -53,9 +53,6 @@ run = { task = "//frontend:check:api" }
 [tasks."check:config"]
 description = "Check configuration formatting"
 run = { task = ":format:config", args = ["--check"] }
-
-[tasks."check:core"]
-depends = [":check:config", ":check:workflows", "//backend:check", "//crates:check", "//frontend:check"]
 
 [tasks."check:format"]
 description = "Check formatting across all projects"
@@ -107,23 +104,27 @@ run = "bash backend/demo/run.sh restore"
 description = "Run the backend and frontend development servers"
 depends = ["//backend:dev", "//frontend:dev"]
 
+[tasks."docs:capture"]
+description = "Capture documentation media with Chromium"
+dir = "frontend"
+run = "pnpm exec playwright test --config docs.config.ts"
+
 [tasks.fix]
 description = "Apply lint fixes across the project"
-run = [{ task = "//backend:fix" }, { task = "//crates:fix" }, { task = "//docs:fix" }, { task = "//frontend:fix" }]
+run = [{ task = "//backend:fix" }, { task = "//crates:fix" }, { task = "//frontend:fix" }]
 
 [tasks.format]
 description = "Format the project"
 run = [
   { task = "//backend:format" },
   { task = "//crates:format" },
-  { task = "//docs:format" },
   { task = "//frontend:format" },
   { task = ":format:config" },
 ]
 
 [tasks."format:config"]
 description = "Format configuration files"
-run = 'oxfmt "**/*.{toml,yaml,yml,json,jsonc,code-workspace}"'
+run = 'oxfmt "**/*.{toml,yaml,yml,json,jsonc,code-workspace,mdx}"'
 
 [tasks.generate]
 description = "Regenerate the frontend API client and sync policy"
@@ -146,7 +147,7 @@ run = "lefthook install"
 
 [tasks.test]
 description = "Run the full test suite"
-run = [{ task = ":test:core" }, { task = "//docs:test" }, { task = "//frontend:test:browser" }]
+run = [{ task = ":test:core" }, { task = "//frontend:test:browser" }]
 
 [tasks."test:core"]
 run = [{ task = "//backend:test" }, { task = "//crates:test" }, { task = "//frontend:test:unit" }]
@@ -155,14 +156,7 @@ run = [{ task = "//backend:test" }, { task = "//crates:test" }, { task = "//fron
 description = "Update project tools and dependencies"
 run = [
   { task = ":update:tools" },
-  { tasks = [
-    ":update:devcontainer",
-    ":update:workflows",
-    "//backend:update",
-    "//crates:update",
-    "//docs:update",
-    "//frontend:update",
-  ] },
+  { tasks = [":update:devcontainer", ":update:workflows", "//backend:update", "//crates:update", "//frontend:update"] },
 ]
 
 [tasks."update:devcontainer"]

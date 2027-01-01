@@ -1,0 +1,28 @@
+---
+title: "Test a provider"
+description: "Check the executable and its manifest together before debugging a live account."
+---
+
+With the app and official providers checked out side by side, build a known provider first. Run these commands from `trakkin-providers`.
+
+```sh
+mise run //anilist:build
+mise run //anilist:test
+```
+
+Then run the SDK's conformance check from `trakkin`.
+
+```sh
+mise exec -- cargo run --locked --manifest-path crates/Cargo.toml \
+  -p trakkin-provider-sdk --features testing --bin trakkin-provider-conformance -- \
+  ../trakkin-providers/target/debug/trakkin-provider-anilist \
+  ../trakkin-providers/providers/anilist/provider.toml
+```
+
+Substitute your executable and manifest to check your provider. The checker starts the process, verifies its identity and exercises requests against an unopened library. It doesn't need a real account.
+
+## What to test with a fixture
+
+Use a local stand-in for the upstream API. Try returning two pages of entries with the same display title and different IDs. A scan should return both. Then change just one item's progress and inspect the outgoing request. Does it also overwrite the rating?
+
+The official [AniList tests](https://github.com/trakkin/trakkin-providers/tree/main/providers/anilist/tests) show how to exercise the adapter against recorded examples. Keep access tokens out of fixtures, including URLs and response headers.

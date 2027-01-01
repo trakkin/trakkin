@@ -7,5 +7,5 @@ for file in crates/Cargo.toml backend/Cargo.toml; do
     git add "$file" "${file%.toml}.lock"
 done
 
-sed -i -E "s/^(  \"version\": )\"[^\"]+\"/\\1\"$VERSION\"/" frontend/package.json docs/package.json
-git add frontend/package.json docs/package.json
+sed -i -E "s/^(  \"version\": )\"[^\"]+\"/\\1\"$VERSION\"/" frontend/package.json
+git add frontend/package.json

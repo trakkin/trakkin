@@ -1,0 +1,34 @@
+---
+title: "Protect your server"
+description: "Decide who can reach Trakkin and whose code can run with access to your accounts."
+---
+
+## Before sharing access
+
+Use [HTTPS](../getting-started/configuration.mdx) and give each person a [separate login](../user-guide/authentication.mdx). Keep the setup code out of screenshots. A server with sign-in disabled gives anyone who reaches it administrator access.
+
+If you publish Trakkin through a proxy, check that users can't bypass the proxy by connecting to the container's port directly. Review [Docker's port publishing behavior](https://docs.docker.com/engine/network/port-publishing/) before changing the example port mapping.
+
+## Before installing a provider
+
+A provider can make network requests and use credentials for its connections. Adding a source lets you inspect its offerings. Trusting it lets Trakkin run its programs.
+
+For a third-party source, get the signing key or the expected certificate identity and issuer from the publisher through a channel you trust. Compare them with the release details. A manual approval covers the displayed digest only. If a familiar version suddenly has a different digest, stop and check with the publisher.
+
+Mapping repositories contain data. They don't install a provider, but a bad match can still send progress to the wrong title. Check a preview after changing sources.
+
+## If a credential leaks
+
+Revoke it at the service that issued it, reconnect in Trakkin and check activity on both sides. Rotating Trakkin's master key changes how stored credentials are protected. It won't invalidate a token someone already copied.
+
+If you use the included database and Trakkin manages the key file, [make a backup](./backup-and-restore.mdx) before rotating the key.
+
+```sh
+docker compose stop trakkin
+docker compose run --rm -T trakkin rotate-master-key
+docker compose up -d trakkin
+```
+
+Save the new key separately. If rotation is interrupted and startup reports a pending rotation, run the rotation command again with the same volume. Don't delete the pending file.
+
+[Report a vulnerability privately](https://github.com/trakkin/trakkin/security/advisories/new).

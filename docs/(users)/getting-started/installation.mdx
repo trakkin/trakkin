@@ -1,0 +1,51 @@
+---
+title: "Install with Docker"
+description: "Run one container with a persistent volume. Trakkin includes its own PostgreSQL server."
+---
+
+You'll need Docker with Compose on a machine that can run Linux containers on AMD64 or ARM64. Your media stays where it is. Trakkin talks to your services over the network, so you don't need to mount your movies or books.
+
+## Start the server
+
+Save this as `compose.yaml` in an empty directory.
+
+```yaml
+services:
+  trakkin:
+    image: ghcr.io/trakkin/trakkin:main
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8725:8725"
+    volumes:
+      - data:/config
+
+volumes:
+  data:
+```
+
+This example follows successful builds of `main`. For a stable install, use a [published version](https://github.com/trakkin/trakkin/releases) once one is available. [Choosing an image tag](../maintenance/updating.mdx) explains what moves when you pull.
+
+```sh
+docker compose up -d
+docker compose logs trakkin
+```
+
+Look for **Trakkin setup code**. On the first start Trakkin unpacks PostgreSQL and sets up the database. Give it a moment. If you've restarted since copying the code, read the latest log entry.
+
+## Open Trakkin
+
+Go to [http://localhost:8725](http://localhost:8725) on the Docker host. Enter the code and create the first administrator account. A password is the quickest way to start. You can also [set up single sign-on](../user-guide/authentication.mdx) during setup or later.
+
+Running Docker on a server in the cupboard? The port above is only available on that machine. From your computer, open a tunnel, substituting your SSH login and server name.
+
+```sh
+ssh -N -L 8725:127.0.0.1:8725 you@your-server
+```
+
+Keep that terminal open and visit the same localhost address on your computer. For regular remote access, [configure HTTPS](./configuration.mdx). The setup screen requires localhost or HTTPS.
+
+## Keep the volume
+
+The `data` volume holds the database and the key that protects saved credentials. Recreating the container is fine. Removing the volume with `docker compose down -v` erases that data. Keep the Compose project name stable when moving the file, or Compose may create an empty volume.
+
+Open **Activity** and follow the setup guide, or [walk through a first sync](./first-synchronization.mdx).

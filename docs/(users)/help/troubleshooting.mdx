@@ -1,0 +1,30 @@
+---
+title: "Troubleshoot a sync"
+description: "Find the first place where the value is wrong. Start at the service and work toward the destination."
+---
+
+## I can't get through setup
+
+Read the newest setup code with `docker compose logs --tail=100 trakkin`. If you're opening a plain HTTP address on your LAN, use [the localhost tunnel](../getting-started/installation.mdx) or HTTPS. If a familiar server is asking for a new administrator, check the data volume first.
+
+## I signed in but my library is missing
+
+In **Integrations > Connections**, confirm the service account and run **Discover**. Select the library and choose **Save and scan**. If discovery fails, check the address from the server's point of view. [Provider guides](/providers) cover service-specific sign-in and library requirements.
+
+## I just watched an episode and nothing happened
+
+Open the source library in **Catalog**. If the episode isn't marked watched, scan the library. If that fixes it, check the connection's [timer and change settings](../user-guide/integrations.mdx). Following changes needs a supported service and an automatic policy reading that library.
+
+If the catalog is already right, preview the policy. Is the library under **Read from**? Is **Progress** selected? A run waiting for review won't send changes until you approve them.
+
+## The preview is empty
+
+Check whether the destination already has the value. Then check **Findings**. Look for a missing [mapping](../user-guide/mappings.mdx), a gap in completed episodes or a safeguard protecting the destination. If the title isn't on the destination list yet, see whether **Create missing entries** is available.
+
+## The right episode went to the wrong season
+
+Pause automatic runs and compare both services' episode order. Check for specials counted as regular episodes. Fix the mapping, then preview again. A corrected mapping won't necessarily undo a write that's already happened. Check the affected entry at the destination and look for a [saved version](../user-guide/catalog.mdx).
+
+## The service timed out during a write
+
+Look at the actual destination before retrying. If the change arrived, scan again. If you still can't tell, keep automatic runs off for that policy and [collect the run details](./community.mdx).

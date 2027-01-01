@@ -1,0 +1,27 @@
+---
+title: "Fix a mismatched title"
+description: "Tell Trakkin which entries refer to the same thing, even when services divide them differently."
+---
+
+One service calls it season 2. Another gives it a new title and starts counting episodes at 1 again. The question for Trakkin is which _part_ of the first entry matches the second.
+
+## Check the evidence first
+
+Open each entry in **Catalog** and compare its identifiers. Check the year and episode order. A remake, a special and a second season can all share the very same name.
+
+Under **Mappings > Records**, look up the identifiers and check the source of each result. A new installation follows the [official print and video repositories](/mappings). Under **Mappings > Sources**, check that the last refresh succeeded before writing a rule that's already available upstream.
+
+## Try a local correction
+
+1. Pause automatic runs that might act on the change. Open the existing mapping to edit it, or choose **New mapping**.
+2. Use **Choose an entry** to pick each side from your catalog. If only one season matches, select that season. A rule for the whole series could match more than you intend.
+3. Check the generated record. You can also paste a [mapping rule](/mappings-language/language) or upload a `.trk` file in the editor.
+4. Save, then preview the policy again. Check the first and last episode of the affected range.
+
+Editing a shared record saves a local mapping alongside it. The public repository stays untouched. If the correction belongs in the shared data, [submit it on the mapping site](/mappings/contributing).
+
+## Which source wins?
+
+Open **Mappings > Sources** to see priority, highest first. Clear any filters to reorder sources. A change here can affect many matches. Try a local correction first if only one series is wrong.
+
+A shared source follows a branch of a Git repository. Both official repositories use `v1` and start with a six-hour check interval. Removing a source removes its imported mappings and leaves local edits in place. You can export those edits as `local.trk`.

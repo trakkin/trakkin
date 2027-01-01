@@ -1,0 +1,38 @@
+---
+title: "Update Trakkin and its providers"
+description: "The server image and the providers installed inside Trakkin have separate versions."
+---
+
+## Choose an image tag
+
+| Tag      | What you'll get on the next pull          |
+| -------- | ----------------------------------------- |
+| `main`   | A development build from the main branch  |
+| `latest` | The newest stable release                 |
+| `v0.2`   | The newest stable patch in the 0.2 series |
+| `v0.2.1` | That exact release                        |
+
+The numbers are examples. Check [published releases](https://github.com/trakkin/trakkin/releases) for available versions and upgrade notes. Major tags start with `v1`. There's no `v0` tag. To try a prerelease, use its exact tag.
+
+## Replace the server container
+
+[Make a backup](./backup-and-restore.mdx) and note the current image version. Wait for active syncs to finish. Edit the image tag in `compose.yaml` if you pin a particular release.
+
+```sh
+docker compose pull trakkin
+docker compose up -d trakkin
+docker compose ps
+docker compose logs --tail=50 trakkin
+```
+
+Check that the container becomes healthy and that your existing libraries appear. If you see first-run setup, check which volume is mounted at `/config` before creating a new administrator.
+
+Checking for updates in Trakkin doesn't replace the container. If you need to roll back after a database change, restore the pre-upgrade dump with its matching key and image.
+
+## Update one provider
+
+Under **Integrations > Providers**, inspect the release and its publisher. For a connection you depend on, update manually first, scan a library and preview its policy.
+
+**Pin this version and digest** keeps the exact artifact you've inspected. Unpinning returns to manual updates. Automatic updates require a trusted source and a verified publisher.
+
+If a new version causes problems, check **Version history** for a previous release you can switch to. Switching affects everyone using that provider on this server. Removing the provider also affects everyone.

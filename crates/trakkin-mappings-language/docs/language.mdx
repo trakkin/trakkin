@@ -1,0 +1,32 @@
+---
+title: "Write a mapping rule"
+description: "Use two ranges to split a season without losing the episode numbers."
+---
+
+Save this example as `series.trk`. These are sample catalogs, so you can check the document without signing in to a service.
+
+```text
+example.anime-tracker://series/20000002 :: episode(episode=1..12) <=> example.tv-tracker://series/20000001 :: episode(episode=1..12, order=official, season=2)
+
+example.anime-tracker://series/20000003 :: episode(episode=1..12) <=> example.tv-tracker://series/20000001 :: episode(episode=13..24, order=official, season=2)
+```
+
+## Read the second rule
+
+The part before `://` names the catalog's namespace. The rest of the reference identifies a series there. A bare reference addresses the whole entry. The `::` narrows it to a selection.
+
+On the right we select episodes 13 through 24 in the official order of season 2. On the left we select episodes 1 through 12 of the sequel. Both ends of each range count. The `<=>` pairs the positions in order, so episode 14 matches episode 2.
+
+## Check the file
+
+Use the [mapping CLI](/mappings/maintenance/cli) from the directory containing `series.trk`.
+
+```sh
+trakkin-mappings language check series.trk
+trakkin-mappings language fmt series.trk > formatted.trk
+trakkin-mappings language evaluate formatted.trk
+```
+
+The first command should report two assertions and no findings. The formatter puts the selectors in a consistent order. The last command shows how the engine interpreted the rules, including the identity of each assertion.
+
+A clean check can't tell you whether the sequel really starts at episode 13. Check the episodes on both sides of that boundary before sharing a correction.
