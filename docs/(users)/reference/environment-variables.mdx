@@ -1,55 +1,39 @@
 ---
 title: "Environment variables"
-description: "Configure the Trakkin server from Docker Compose or a service manager."
+description: "Server settings, first-run options and build inputs for Trakkin."
+full: true
 ---
 
-Environment variables override values saved in **Administration > Configuration**. To edit a setting in Trakkin again, remove the variable and recreate the container. Leaving it empty still sets a value.
+Environment variables take precedence over **Administration > Configuration**. To return control to the app, remove the variable and restart the server. In Docker Compose, run `docker compose up -d` to apply the change.
 
-For example, add this block to the `trakkin` service in `compose.yaml` and run `docker compose up -d` to expire idle sessions after 30 minutes.
+Durations use a positive whole number and one unit (`s`, `m`, `h`, `d`, `w` or `y`). For example, `30m` means 30 minutes. A default of **Unset** means you can omit the variable.
 
-```yaml
-environment:
-  TRAKKIN_APP_IDLE_TIMEOUT: 30m
-```
+<div className="environment">
 
-Durations take a positive integer followed by one unit, such as `30m`, `24h` or `7d`. Both session timeouts also accept `never`.
+| Variable                                 | Type           | Default                                                  | Description                                                                                                                  |
+| ---------------------------------------- | -------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `TRAKKIN_APP_BIND`                       | Socket address | `127.0.0.1:8725` (`0.0.0.0:8725` in Docker)              | IP address and port where Trakkin listens.                                                                                   |
+| `TRAKKIN_APP_PUBLIC_URL`                 | URL            | Unset                                                    | Browser address, including any path prefix. Required for OpenID Connect.                                                     |
+| `TRAKKIN_APP_DATA_DIR`                   | Path           | `.trakkin` (`/config` in Docker)                         | Stores the embedded database, logs and managed master key. Relative paths start in the working directory.                    |
+| `TRAKKIN_APP_DATABASE_URL`               | URL            | Unset                                                    | Connect to [external PostgreSQL](../maintenance/postgresql.mdx). Leave unset for the embedded database.                      |
+| `TRAKKIN_APP_MASTER_KEY`                 | Hex string     | Unset                                                    | Supply a 32-byte key as 64 hex characters. Otherwise Trakkin manages `master.key` in the data directory.                     |
+| `TRAKKIN_APP_PROVIDER_RUNTIME_DIR`       | Path           | Temporary directory (`/run/trakkin/providers` in Docker) | Directory where Trakkin runs provider executables.                                                                           |
+| `TRAKKIN_APP_LOG_LEVEL`                  | String         | `info`                                                   | Server log verbosity. Accepts `error`, `warn`, `info`, `debug` or `trace`.                                                   |
+| `TRAKKIN_APP_AUTH_ENABLED`               | Boolean        | Unset                                                    | Leave unset for guided setup. `true` requires sign-in. `false` gives everyone who can reach the server administrator access. |
+| `TRAKKIN_APP_PASSWORD_ENABLED`           | Boolean        | `true`                                                   | Allow local password sign-in.                                                                                                |
+| `TRAKKIN_APP_OIDC_ISSUER`                | URL            | Unset                                                    | OpenID Connect issuer. Set together with the client ID.                                                                      |
+| `TRAKKIN_APP_OIDC_CLIENT_ID`             | String         | Unset                                                    | Client ID registered with the issuer.                                                                                        |
+| `TRAKKIN_APP_OIDC_CLIENT_SECRET`         | String         | Unset                                                    | Client secret for a confidential client. Omit for a public client.                                                           |
+| `TRAKKIN_APP_OIDC_ALLOW_REGISTRATION`    | Boolean        | `true`                                                   | Allow new users to register through OpenID Connect.                                                                          |
+| `TRAKKIN_APP_INITIAL_ADMIN_USERNAME`     | String         | `admin`                                                  | Username for the initial password administrator.                                                                             |
+| `TRAKKIN_APP_INITIAL_ADMIN_PASSWORD`     | String         | Unset                                                    | Create the first administrator with a password. Omit if using an OIDC subject.                                               |
+| `TRAKKIN_APP_INITIAL_ADMIN_OIDC_SUBJECT` | String         | Unset                                                    | Create the first administrator from the configured issuer's `sub` claim. Use instead of the initial password.                |
+| `TRAKKIN_APP_SESSION_LIFETIME`           | Duration       | `24h`                                                    | Maximum session age. Set to `never` to disable this limit.                                                                   |
+| `TRAKKIN_APP_IDLE_TIMEOUT`               | Duration       | `never`                                                  | Sign out inactive users after this interval.                                                                                 |
+| `TRAKKIN_APP_UPDATE_CHECKS_ENABLED`      | Boolean        | `true`                                                   | Check for new server releases. Updates are installed separately.                                                             |
+| `TRAKKIN_APP_UPDATE_CHECK_INTERVAL`      | Duration       | `24h`                                                    | Time between release checks. Minimum `1m`.                                                                                   |
+| `TRAKKIN_APP_RECOVERY_RETENTION_DAYS`    | Integer        | `30`                                                     | Days to keep catalog recovery history. Must be positive.                                                                     |
+| `TRAKKIN_APP_POSTGRESQL_ARCHIVE`         | Path           | Unset                                                    | Build only. Use a local PostgreSQL archive instead of downloading one. Requires the checksum below.                          |
+| `TRAKKIN_APP_POSTGRESQL_ARCHIVE_SHA256`  | Hex string     | Unset                                                    | Build only. SHA-256 checksum of the local PostgreSQL archive.                                                                |
 
-## Network and storage
-
-| Variable                           | Default or effect                                                                                           |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `TRAKKIN_APP_BIND`                 | `127.0.0.1:8725` outside Docker. The image sets `0.0.0.0:8725`.                                             |
-| `TRAKKIN_APP_PUBLIC_URL`           | Browser-facing URL, including any path prefix. Required for an environment-managed OpenID Connect provider. |
-| `TRAKKIN_APP_DATA_DIR`             | `.trakkin` outside Docker, `/config` in the image.                                                          |
-| `TRAKKIN_APP_DATABASE_URL`         | PostgreSQL connection string. Omit to use the included server.                                              |
-| `TRAKKIN_APP_MASTER_KEY`           | 32 bytes as 64 hexadecimal characters. Otherwise Trakkin manages `master.key` in the data directory.        |
-| `TRAKKIN_APP_PROVIDER_RUNTIME_DIR` | Temporary directory by default. The image uses `/run/trakkin/providers`.                                    |
-| `TRAKKIN_APP_LOG_LEVEL`            | `error`, `warn`, `info` (default), `debug` or `trace`.                                                      |
-
-## Sign-in
-
-| Variable                              | Default or effect                                                                                        |
-| ------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `TRAKKIN_APP_AUTH_ENABLED`            | Unset for guided setup. `true` requires sign-in. `false` grants administrator access without signing in. |
-| `TRAKKIN_APP_PASSWORD_ENABLED`        | `true`. Keep a working sign-in method before turning this off.                                           |
-| `TRAKKIN_APP_OIDC_ISSUER`             | Issuer URL. Set together with the client ID.                                                             |
-| `TRAKKIN_APP_OIDC_CLIENT_ID`          | Client registered with your identity provider.                                                           |
-| `TRAKKIN_APP_OIDC_CLIENT_SECRET`      | Omit for a public client.                                                                                |
-| `TRAKKIN_APP_OIDC_ALLOW_REGISTRATION` | `true`. Permit new users to register through OpenID Connect.                                             |
-| `TRAKKIN_APP_SESSION_LIFETIME`        | `24h`. Maximum session age.                                                                              |
-| `TRAKKIN_APP_IDLE_TIMEOUT`            | `never`. Expire an idle session after this duration.                                                     |
-
-## Initial administrator
-
-Choose one method before first startup. These variables have no effect on an existing account.
-
-- Set `TRAKKIN_APP_INITIAL_ADMIN_PASSWORD` and optionally `TRAKKIN_APP_INITIAL_ADMIN_USERNAME` (default `admin`).
-- Configure the issuer and client above, then set `TRAKKIN_APP_INITIAL_ADMIN_OIDC_SUBJECT` to the administrator's `sub` claim.
-
-## Updates and history
-
-| Variable                              | Default or effect                                             |
-| ------------------------------------- | ------------------------------------------------------------- |
-| `TRAKKIN_APP_UPDATE_CHECKS_ENABLED`   | `true`. Check for new server versions.                        |
-| `TRAKKIN_APP_UPDATE_CHECK_INTERVAL`   | `24h`, at least one minute.                                   |
-| `TRAKKIN_APP_RECOVERY_RETENTION_DAYS` | `30`. Positive whole number of days to keep recovery history. |
+</div>

@@ -1,6 +1,6 @@
 ---
 title: "Server and provider updates"
-description: "Update the server through Docker Compose. Update individual providers in Trakkin."
+description: "Update the server and choose when to install new versions of individual providers."
 ---
 
 ## Image tags
@@ -20,7 +20,11 @@ Check [published releases](https://github.com/trakkin/trakkin/releases) for avai
 
 ## Server update
 
-[Make a backup](./backup-and-restore.mdx) and note the current image version. Wait for active syncs to finish. Edit the image tag in `compose.yaml` if you pin a particular release.
+Trakkin checks for updates but leaves installation to you. [Make a backup](./backup-and-restore.mdx) and wait for active syncs to finish. If you need to roll back after a database change, restore the backup with its matching key and server version.
+
+### Docker Compose
+
+Edit the image tag in `compose.yaml` if you pin a particular release.
 
 ```sh
 docker compose pull trakkin
@@ -31,7 +35,13 @@ docker compose logs --tail=50 trakkin
 
 Check that the container becomes healthy and that your existing libraries appear. If you see first-run setup, check which volume is mounted at `/config` before creating a new administrator.
 
-The update check in Trakkin only reports available versions. To roll back after a database change, restore the pre-upgrade dump with its matching key and image.
+### Unraid
+
+Update the `trakkin` container in Unraid. If you pinned an exact version, edit the container's **Repository** field to select the new tag. Keep the existing appdata path mounted at `/config`.
+
+### Standalone server
+
+Download the new [Linux binary](https://github.com/trakkin/trakkin/releases) for your CPU or [build from source](../getting-started/installation.mdx). Stop the server, replace the executable and start it with the same working directory and environment. Otherwise Trakkin may create a new `.trakkin` directory.
 
 ## Provider updates
 

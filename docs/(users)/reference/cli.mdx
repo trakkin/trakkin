@@ -21,6 +21,6 @@ Use `exec` for a running service. The first `trakkin` names the Compose service 
 docker compose exec -T trakkin trakkin healthcheck
 ```
 
-For an offline command, [Compose run](https://docs.docker.com/reference/cli/docker/compose/run/) starts a temporary container using the same service configuration. The image already has `trakkin` as its entrypoint. See [backup and restore](../maintenance/backup-and-restore.mdx) for complete commands, including when to stop the server.
+The image uses `trakkin` as its entrypoint. For offline commands, see [Backup and restore](../maintenance/backup-and-restore.mdx).
 
 For a key change, follow [Master key rotation](../maintenance/security.mdx#master-key-rotation).

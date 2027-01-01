@@ -54,9 +54,9 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o provider .
   chart={`sequenceDiagram
   participant H as Trakkin
   participant P as Provider
-  H->>P: LaunchRequest on stdin
-  P->>H: ReadyMessage on stdout
-  H->>P: Session opens with HandshakeRequest
+  H->>P: LaunchRequest (stdin)
+  P->>H: ReadyMessage (stdout)
+  H->>P: Session: HandshakeRequest
   P->>H: HandshakeResponse
   H->>P: Health
   P->>H: Ready`}

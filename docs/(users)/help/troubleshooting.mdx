@@ -5,13 +5,13 @@ description: "Diagnose setup errors, missing libraries and unexpected sync resul
 
 ## Setup code rejected
 
-Use the newest code from `docker compose logs --tail=100 trakkin`. Open Trakkin over HTTPS or through a [localhost tunnel](../getting-started/installation.mdx#setup-from-another-computer). Plain HTTP on a LAN address won't work for setup.
+Use the latest code in the server logs. With Docker Compose, run `docker compose logs --tail=100 trakkin`. Open Trakkin over HTTPS or on localhost. Plain HTTP on a LAN address won't work for setup.
 
 If a previously configured server asks you to create an administrator, check the volume mounted at `/config` before continuing.
 
 ## Missing library
 
-Open **Integrations > Connections**, check the account and choose **Discover**. Select the library and choose **Save and scan**. If discovery fails, verify that the Trakkin host can reach the [server address](../getting-started/configuration.mdx#service-addresses) and that the account can access the library. Check the [provider guide](/providers) for sign-in requirements.
+Open **Integrations > Connections**, check the account and choose **Discover**. Select the library and choose **Save and scan**. If discovery fails, verify that the Trakkin host can reach the server address and that the account can access the library. Check the [provider guide](/providers) for sign-in requirements.
 
 ## Missing progress
 

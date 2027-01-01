@@ -4,11 +4,13 @@ import { mockApi } from "#tests/support/api.ts";
 import { expect, test, type Page } from "#tests/support/app.ts";
 import { catalogEntry, catalogPage, libraryPage, noArtwork } from "#tests/support/catalog.ts";
 import { connection, library, libraryId, profile, scan } from "#tests/support/connections.ts";
+import { administrator, session } from "#tests/support/session.ts";
 import { destinationId, policy, runDetail } from "#tests/support/synchronization.ts";
 import catalog from "../../../crates/trakkin-fixtures/src/catalog.json" with { type: "json" };
 
 const output = "../.cache/docs-media";
 const now = Date.parse("2026-04-09T18:25:00Z");
+const viewer = session({ user: { ...administrator, name: "Elias" } });
 const shows = [...catalog.anime, ...catalog.video.filter((entry) => entry.kind === "series")];
 const series = [
   "Delicious in Dungeon",
@@ -101,6 +103,7 @@ test.beforeEach(async ({ page }) => {
 test("browse the source library", async ({ page }) => {
   const entries = series.map(({ title }, index) => catalogEntry(title, String(index), true, artwork(index)));
   await mockApi(page, {
+    "GET /auth/session": viewer,
     "GET /connections": connections,
     "GET /libraries/*/items": catalogPage(entries),
     "GET /libraries/*/scans/latest": scan({ itemCount: entries.length }),
@@ -115,6 +118,7 @@ test("set the direction and preview episode progress", async ({ page }) => {
   const destination = profile([rating, { field: episodes(0).field, writable: true, clearable: false }]);
   destination.capabilityProfiles[0].creatable = true;
   await mockApi(page, {
+    "GET /auth/session": viewer,
     "GET /connections": connections,
     ["GET /libraries/" + libraryId + "/profile"]: profile([
       rating,

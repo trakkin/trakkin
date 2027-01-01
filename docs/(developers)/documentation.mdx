@@ -7,13 +7,13 @@ description: "Edit the guide in its source repository and preview the assembled 
 
 The [documentation site](https://github.com/trakkin/trakkin-docs) assembles MDX pages from sibling checkouts. Edit the source files in the repository that owns the feature.
 
-| Guide                           | Source                                        |
-| ------------------------------- | --------------------------------------------- |
-| User guide and app architecture | `trakkin/docs`                                |
-| Public Rust crate               | `trakkin/crates/<crate>/docs`                 |
-| Provider overview               | `trakkin-providers/docs`                      |
-| Individual provider             | `trakkin-providers/providers/<provider>/docs` |
-| Official mappings               | `trakkin-mappings/docs`                       |
+| Guide                     | Source                                        |
+| ------------------------- | --------------------------------------------- |
+| User and developer guides | `trakkin/docs`                                |
+| Public Rust crate         | `trakkin/crates/<crate>/docs`                 |
+| Provider overview         | `trakkin-providers/docs`                      |
+| Individual provider       | `trakkin-providers/providers/<provider>/docs` |
+| Official mappings         | `trakkin-mappings/docs`                       |
 
 The API reference comes from the app's OpenAPI exporter. Update the operation or schema in the backend to change the reference.
 

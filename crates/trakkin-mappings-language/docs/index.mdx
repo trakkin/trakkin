@@ -1,9 +1,13 @@
 ---
-title: "Mapping documents"
-description: "Use trakkin-mappings-language to parse, format and evaluate mapping rules in .trk files."
+title: "Reading and writing rules"
+description: "Use the mappings language to match titles, episodes and chapters across services in a .trk file."
 ---
 
-A document contains records separated by blank lines. Each record has a statement and may include comments or annotations. A statement relates two selections of catalog content.
+A mapping rule tells Trakkin how two entries relate. You can use the same rule in a [local correction](/user-guide/mappings#local-corrections) or a [shared mapping](/mappings/contributing). The guided editor writes these rules for you.
+
+## Read a rule
+
+This rule pairs a movie in one catalog with the same movie in another.
 
 ```text
 example.anime-tracker://movie/41 <=> example.tv-tracker://movie/51
@@ -29,20 +33,8 @@ A rejection needs a comment explaining the decision. Use it for a verified misma
 example.anime-tracker://movie/41 !<=> example.tv-tracker://movie/52
 ```
 
-## Parsing and evaluation
+## Write a document
 
-The Rust API separates syntax from meaning. `parse` returns a document with source spans. `evaluate` resolves a record into the positions and relationships it describes. Share one evaluation budget across the document to bound the total work.
+Separate records with a blank line in a `.trk` file. Each record contains one statement and may include comments or annotations.
 
-```rust
-use trakkin_mappings_language::{Diagnostic, EvaluationBudget, Meaning, evaluate, parse};
-
-fn meanings(source: &str) -> Result<Vec<Meaning>, Diagnostic> {
-    let document = parse(source)?;
-    let mut budget = EvaluationBudget::default();
-    document.records().iter().map(|record| evaluate(record, &mut budget)).collect()
-}
-```
-
-Use `Document::format` to write a formatted document. Use `Record::assertion_id` to identify the canonical statement and `Record::revision` to detect edits to the record, including its comments.
-
-For collections shared through Git, the [corpus crate](/mappings-corpus) handles the manifest and file layout.
+For a complete example, [map one season to two entries](./language.mdx). If you're building a tool, use the [Rust API](./rust.mdx) to read and check documents.

@@ -1,13 +1,13 @@
 ---
-title: "Docker installation"
-description: "Run Trakkin and its included PostgreSQL server in one container with Docker Compose."
+title: "Installation"
+description: "Run Trakkin with Docker, on Unraid or directly on Linux."
 ---
 
-Use a host that can run Linux containers on AMD64 or ARM64. Trakkin connects to your services over the network. It doesn't need access to your media files.
+**Docker is the recommended way to run Trakkin.** All four options include the web interface and an embedded PostgreSQL database. Trakkin connects to your services over the network, so you can leave your media folders where they are.
 
-## Start the server
-
-Save this as `compose.yaml` in an empty directory.
+<Tabs items={["Docker", "Unraid", "Binary", "Source"]}>
+<Tab value="Docker">
+Save this as `compose.yaml`. The `data` volume keeps the database and master key between updates.
 
 ```yaml
 services:
@@ -23,36 +23,71 @@ volumes:
   data:
 ```
 
-This example uses the development image. To install a specific release, replace `main` with a [published image tag](../maintenance/updating.mdx#image-tags).
-
 ```sh
 docker compose up -d
 docker compose logs trakkin
 ```
 
-On first startup, Trakkin initializes PostgreSQL. Wait for **Trakkin setup code** in the logs. Use the most recent code if the container has restarted.
+The image runs on AMD64 and ARM64. `main` tracks development builds. For a stable release, use a [published image tag](../maintenance/updating.mdx#image-tags).
 
-## Administrator setup
+</Tab>
+<Tab value="Unraid">
+In **Docker > Add Container**, name the container `trakkin`. Add these [container settings](https://docs.unraid.net/unraid-os/using-unraid-to/run-docker-containers/managing-and-customizing-containers/).
 
-Open [http://localhost:8725](http://localhost:8725) on the Docker host. Enter the setup code and create the first administrator account. You can use a password or [configure single sign-on](../user-guide/authentication.mdx).
+| Setting         | Value                                                   |
+| --------------- | ------------------------------------------------------- |
+| Repository      | `ghcr.io/trakkin/trakkin:main`                          |
+| Network type    | Bridge                                                  |
+| TCP port        | Host `8725` to container `8725`                         |
+| Read/write path | Host `/mnt/user/appdata/trakkin` to container `/config` |
 
-### Setup from another computer
+The container runs as UID and GID `65532`. Give that user write access to the Trakkin appdata directory. Choose **Apply**, then open the container logs for the setup code.
 
-The setup screen requires localhost or HTTPS. The Compose file above publishes the port only on the Docker host. To access it remotely, open an SSH tunnel from your computer. Substitute your SSH username and server address.
+Use your HTTPS address for setup. The plain HTTP address on your LAN won't accept the code.
+
+</Tab>
+<Tab value="Binary">
+Open [GitHub Releases](https://github.com/trakkin/trakkin/releases) and expand **Assets** for the version you want. Download the server for your CPU.
+
+| Linux architecture | Server executable     |
+| ------------------ | --------------------- |
+| x86-64             | `trakkin-linux-amd64` |
+| ARM64              | `trakkin-linux-arm64` |
+
+We build the server on Debian 13. Install Git, CA certificates and `util-linux`. To run providers, the host needs a kernel with Landlock enabled, `prlimit` and a version of `setpriv` that supports `--landlock-access`.
+
+Run the server as a regular user in a writable directory. These commands use the x86-64 download.
 
 ```sh
-ssh -N -L 8725:127.0.0.1:8725 you@your-server
+chmod +x trakkin-linux-amd64
+./trakkin-linux-amd64
 ```
 
-Keep that terminal open and visit the same localhost address on your computer. For regular remote access, [configure HTTPS](./configuration.mdx).
+The server saves its database and master key in `.trakkin` under the working directory. Set [`TRAKKIN_APP_DATA_DIR`](../reference/environment-variables.mdx) to use a fixed path.
 
-## Persistent storage
+</Tab>
+<Tab value="Source">
+Use a Linux host with Git, CA certificates, a C toolchain and [mise](https://mise.jdx.dev/). Running providers also requires `prlimit` and a version of `setpriv` with Landlock support, both from `util-linux`.
 
-The `data` volume stores the database and the master key for saved credentials. Recreating the container keeps this volume. If you move the Compose file, keep the same project name so Compose can find the existing volume.
+```sh
+git clone https://github.com/trakkin/trakkin.git
+cd trakkin
+mise trust
+mise install core:rust core:node aqua:pnpm/pnpm
+mise run //frontend:setup:deps
+mise run build
+./target/release/trakkin
+```
 
-<Callout type="warn">
-  `docker compose down -v` removes the volume and its contents. [Back up the database and
-  key](../maintenance/backup-and-restore.mdx) before removing a volume.
-</Callout>
+The build downloads PostgreSQL and embeds it alongside the web interface. Run the server as a regular user. By default, data goes into `.trakkin` in the directory where you start it.
 
-After signing in, open **Activity** for a setup checklist or follow [Your first sync](./first-synchronization.mdx).
+</Tab>
+</Tabs>
+
+## Create the first administrator
+
+1. Find **Trakkin setup code** in the server output or container logs. Use the newest code if the server has restarted.
+2. Open [localhost:8725](http://localhost:8725) on the host or use your HTTPS address.
+3. Enter the code and create the administrator account with a password or [OpenID Connect](../user-guide/authentication.mdx#openid-connect).
+
+Next, [connect two accounts and preview your first sync](./first-synchronization.mdx).

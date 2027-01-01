@@ -5,22 +5,21 @@ description: "Back up the database and its matching master key to recover a serv
 
 Restoring a database rolls back all workspaces on the server. Changes already sent to other services remain there. To repair a specific update, use [Undo changes](../user-guide/runs.mdx#undo-a-run) or [catalog recovery](../user-guide/catalog.mdx).
 
-These commands use the [Docker Compose installation](../getting-started/installation.mdx). If you manage your own database, follow the [external PostgreSQL instructions](#external-postgresql).
+These commands use the [Docker Compose installation](../getting-started/installation.mdx). For a standalone installation, run the [server commands](../reference/cli.mdx) directly and look for `master.key` in your data directory. If you manage your own database, follow the [external PostgreSQL instructions](#external-postgresql).
 
 ## Back up the included database
 
-Run the commands from your Compose directory. Choose new filenames for each backup. Redirecting the output overwrites any file with the same name.
+Run the commands from your Compose directory.
 
 ```sh
 umask 077
 docker compose exec -T trakkin trakkin dump > trakkin.dump
 ```
 
-Check that the command succeeded and the archive contains data. Keep `-T` so the terminal cannot alter the binary output.
+Keep `-T` so the terminal cannot alter the binary output.
 
 <Callout type="warn">
-  The dump is an unencrypted PostgreSQL archive. Keep it in private storage off the server. Store the corresponding
-  master key separately.
+  The dump is an unencrypted PostgreSQL archive. You need the matching master key to restore saved credentials.
 </Callout>
 
 ## Save the master key

@@ -1,0 +1,23 @@
+---
+title: "External PostgreSQL"
+description: "Use a PostgreSQL server you manage in place of Trakkin's embedded database."
+---
+
+Leave `TRAKKIN_APP_DATABASE_URL` unset to use the embedded database. Trakkin initializes and starts it automatically.
+
+## Connect a new installation
+
+Give Trakkin its own database and a role that can create and alter tables. The initial schema uses `pg_trgm`. If the role can't create that extension, have it installed in the database first.
+
+Set [`TRAKKIN_APP_DATABASE_URL`](../reference/environment-variables.mdx) before the first start. For Docker Compose, add this under the `trakkin` service and supply `DATABASE_URL` through Compose.
+
+```yaml
+environment:
+  TRAKKIN_APP_DATABASE_URL: ${DATABASE_URL}
+```
+
+Keep the data directory on persistent storage (`/config` in Docker). Trakkin still needs the master key there to read saved credentials unless you supply the key separately.
+
+## Move an existing installation
+
+Changing the URL selects another database. It doesn't move any data. Follow [Backup and restore](./backup-and-restore.mdx) to transfer the archive and matching key. When restoring to an external server, use [the external restore procedure](./backup-and-restore.mdx#external-postgresql).
