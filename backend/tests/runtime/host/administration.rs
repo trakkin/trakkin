@@ -115,7 +115,9 @@ async fn a_saved_public_url_applies_after_a_restart_unless_the_environment_sets_
         assert_eq!(status_code(put(invalid)).await, 400);
     }
     assert_eq!(json_response(get()).await, pending);
-    assert_eq!(status_code(client.put(&mounted)).await, 405);
+    // A bundled UI can serve its HTML shell at an unmounted path without a file extension.
+    let pending_api = client.get(format!("{public}/api/v1/openapi.json"));
+    assert_eq!(status_code(pending_api).await, 404);
     stop(child).await;
 
     let child = host.start(&mut host.command_on(&database)).await;
