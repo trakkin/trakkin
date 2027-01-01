@@ -137,6 +137,7 @@ const fields = $derived.by(() => {
             {...props}
             id={`source-actions-${source.id}`}
             size="sm"
+            variant="ghost"
             label={`Actions for ${source.displayName}`}
             icon={Ellipsis}
           />

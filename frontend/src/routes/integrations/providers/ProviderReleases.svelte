@@ -3,7 +3,7 @@ import Download from "@lucide/svelte/icons/download";
 import History from "@lucide/svelte/icons/history";
 import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
 import Tags from "@lucide/svelte/icons/tags";
-import { AlertDialog, Button, Chip, LoadingState, MetadataGrid, Notice, SectionHeading } from "@trakkin/svelte";
+import { AlertDialog, Button, Chip, LoadingState, MetadataGrid, Notice, Panel, SectionHeading } from "@trakkin/svelte";
 import { formatTimestamp } from "@trakkin/svelte/format";
 import { getAbortSignal, onDestroy, untrack } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
@@ -133,7 +133,7 @@ async function switchBack() {
     {/if}
   {:else}
     <div class="control-group flex-wrap text-label">
-      <h4 class="font-semibold">Current release</h4>
+      <h3 class="font-semibold">Current release</h3>
       <Chip size="inline">v{provider.version}</Chip>
     </div>
     {#if provider.description}<p class="text-label wrap-anywhere text-text-secondary">{provider.description}</p>{/if}
@@ -144,21 +144,21 @@ async function switchBack() {
         ["Publisher", provider.publisher ?? "Digest approved manually"],
       ]}
     />
-    <div class="rounded-panel border border-border-subtle">
+    <Panel>
       <ReleaseDigest
         label="Installed digest"
         value={provider.indexDigest}
       />
-    </div>
+    </Panel>
     {#if review.error}
-      <Notice tone="warning">
+      <Notice>
         {review.error}
         {#snippet actions()}
           <Button
             size="sm"
             onclick={() => review.inspect()}
           >
-            Retry inspection
+            Retry
           </Button>
         {/snippet}
       </Notice>
@@ -176,7 +176,7 @@ async function switchBack() {
 
 <section
   aria-label="Version history"
-  class="min-w-0 space-y-2 pt-1"
+  class="min-w-0 space-y-2"
 >
   <SectionHeading
     level={4}
@@ -220,7 +220,7 @@ async function switchBack() {
           size="sm"
           onclick={() => revision++}
         >
-          Retry history
+          Retry
         </Button>
       {/snippet}
     </Notice>
@@ -256,7 +256,7 @@ async function switchBack() {
         variant="ghost"
         onclick={() => (limit += 10)}
       >
-        Show older versions
+        Load older versions
       </Button>
     {/if}
   {/if}

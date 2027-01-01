@@ -213,7 +213,7 @@ async function cancelDiscovery() {
           <Tabs.Trigger value="libraries">
             Libraries <Chip
               size="xs"
-              class="ml-1"
+              class="ml-1.5"
             >
               {sources.length}
             </Chip>

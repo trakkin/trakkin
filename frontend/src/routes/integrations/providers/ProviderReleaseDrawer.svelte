@@ -61,7 +61,7 @@ function submit(event: SubmitEvent) {
         <ReleasePolicy
           {release}
           disabled={busy}
-          class="border-b border-border-subtle bg-surface-raised/35 px-4 py-3 sm:px-5"
+          class="border-b border-border-subtle bg-surface-raised/35 px-(--dialog-padding) py-(--toolbar-padding)"
         />
         {#if release.loading}
           <LoadingState label="Inspecting release&hellip;" />
@@ -72,7 +72,7 @@ function submit(event: SubmitEvent) {
             onretry={() => release.inspect()}
           />
         {:else if release.inspection}
-          <div class="space-y-3 p-4 sm:px-5">
+          <div class="space-y-3 p-(--dialog-padding)">
             {#if release.revoked}
               <Notice tone="warning">Trust this source before installing a provider from it.</Notice>
             {/if}

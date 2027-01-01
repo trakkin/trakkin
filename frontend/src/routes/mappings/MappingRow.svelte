@@ -4,8 +4,8 @@ import { MappingOperator } from "@trakkin/mapping-editor";
 import { Chip, MediaArtwork } from "@trakkin/svelte";
 import { joined } from "@trakkin/svelte/format";
 import type { MappingResult } from "#/lib/api/generated/client.ts";
+import MappingStatus from "#/lib/components/mappings/MappingStatus.svelte";
 import { mappingSides, type MappingSide } from "#/lib/presentation/mappings.ts";
-import MappingStatus from "#/routes/mappings/MappingStatus.svelte";
 
 type Props = { claim: MappingResult; source: string; selected: boolean; onselect: () => void };
 
@@ -50,7 +50,7 @@ const [left, right] = $derived(mappingSides(claim));
   </span>
 {/snippet}
 
-<li class={["interactive-row", selected && "bg-accent/8 shadow-[inset_2px_0_var(--accent)]"]}>
+<li class={["interactive-row", selected && "selected-row"]}>
   <button
     type="button"
     aria-pressed={selected}

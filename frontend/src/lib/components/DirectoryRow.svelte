@@ -1,5 +1,5 @@
 <script lang="ts">
-import ChevronDown from "@lucide/svelte/icons/chevron-down";
+import ChevronRight from "@lucide/svelte/icons/chevron-right";
 import {
   type ArtworkImage,
   Chip,
@@ -7,6 +7,7 @@ import {
   IconButton,
   type IconComponent,
   MediaArtwork,
+  Panel,
   Spinner,
 } from "@trakkin/svelte";
 import type { Snippet } from "svelte";
@@ -140,12 +141,9 @@ function toggle() {
               size="sm"
               disabled={detailsDisabled}
               onclick={toggle}
-            >
-              <ChevronDown
-                aria-hidden="true"
-                class={["transition-transform", expanded && "rotate-180"]}
-              />
-            </IconButton>
+              class={["[&>svg]:transition-transform", expanded && "[&>svg]:rotate-90"]}
+              icon={ChevronRight}
+            />
           {/if}
         </div>
       </div>
@@ -157,9 +155,7 @@ function toggle() {
         class="page-gutter @container pb-3"
       >
         {#if expanded}
-          <div class="space-y-3 rounded-panel border border-border-subtle bg-surface-panel p-3">
-            {@render details()}
-          </div>
+          <Panel class="space-y-3 p-3">{@render details()}</Panel>
         {/if}
       </div>
     {/if}

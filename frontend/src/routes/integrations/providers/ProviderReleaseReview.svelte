@@ -3,7 +3,7 @@ import ExternalLink from "@lucide/svelte/icons/external-link";
 import Plug from "@lucide/svelte/icons/plug";
 import ShieldAlert from "@lucide/svelte/icons/shield-alert";
 import ShieldCheck from "@lucide/svelte/icons/shield-check";
-import { Chip, Disclosure, MediaArtwork, MetadataGrid, Notice } from "@trakkin/svelte";
+import { Chip, Disclosure, MediaArtwork, MetadataGrid, Notice, Panel } from "@trakkin/svelte";
 import { formatTimestamp, joined } from "@trakkin/svelte/format";
 import type {
   ProviderReleaseInspectionResponse as ProviderReleaseInspection,
@@ -98,7 +98,7 @@ const incompatibility = $derived(
     <div class="min-w-0 space-y-1">
       <div class={["control-group flex-wrap", current ? "text-label" : "text-heading"]}>
         {#if current}
-          <h4 class="font-semibold">Current release</h4>
+          <h3 class="font-semibold">Current release</h3>
         {:else}
           <h2 class="min-w-0 font-semibold wrap-anywhere text-text-primary">
             {name}
@@ -130,7 +130,7 @@ const incompatibility = $derived(
     </div>
   </div>
 
-  <div class="flex items-start gap-2.5 rounded-panel border border-border-subtle bg-surface-raised/50 p-3 text-label">
+  <Panel class="flex items-start gap-2.5 p-3 text-label">
     {#if inspection.publisher && !inspection.verificationError}
       <ShieldCheck
         size={16}
@@ -166,7 +166,7 @@ const incompatibility = $derived(
         </p>
       {/if}
     </div>
-  </div>
+  </Panel>
 
   {#if incompatibility}
     <Notice tone="warning">{incompatibility}</Notice>
@@ -182,7 +182,7 @@ const incompatibility = $derived(
   {#if current && !matches}
     <Notice tone="warning">The source now publishes a different digest for this version.</Notice>
   {/if}
-  <div class="min-w-0 divide-y divide-border-subtle rounded-panel border border-border-subtle bg-surface-raised/30">
+  <Panel class="min-w-0 divide-y divide-border-subtle">
     {#if installed}
       <ReleaseDigest
         label="Installed digest"
@@ -196,16 +196,15 @@ const incompatibility = $derived(
         value={inspection.indexDigest}
       />
     {/if}
-  </div>
+  </Panel>
 
-  <Disclosure
-    label="Technical details"
-    class="rounded-panel border border-border-subtle p-3"
-  >
-    <div class="mt-3 border-t border-border-subtle pt-3">
-      <MetadataGrid items={details} />
-    </div>
-  </Disclosure>
+  <Panel class="p-3">
+    <Disclosure label="Technical details">
+      <div class="mt-3 border-t border-border-subtle pt-3">
+        <MetadataGrid items={details} />
+      </div>
+    </Disclosure>
+  </Panel>
 
   {#if links.length}
     <div class="flex min-w-0 flex-wrap gap-x-4 gap-y-2 pt-1 text-label">

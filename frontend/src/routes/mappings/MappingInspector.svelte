@@ -2,7 +2,7 @@
 import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
 import Ban from "@lucide/svelte/icons/ban";
 import FileCode from "@lucide/svelte/icons/file-code";
-import GitBranch from "@lucide/svelte/icons/git-branch";
+import GitFork from "@lucide/svelte/icons/git-fork";
 import Library from "@lucide/svelte/icons/library";
 import Pencil from "@lucide/svelte/icons/pencil";
 import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
@@ -15,10 +15,10 @@ import { getAbortSignal, type Snippet } from "svelte";
 import { getCatalogItem } from "#/lib/api/catalog.ts";
 import type { MappingResult } from "#/lib/api/generated/client.ts";
 import CatalogMetadata from "#/lib/components/catalog/CatalogMetadata.svelte";
+import MappingStatus from "#/lib/components/mappings/MappingStatus.svelte";
 import { catalogHref } from "#/lib/presentation/links.ts";
 import { mappingSides, type MappingSide } from "#/lib/presentation/mappings.ts";
 import { currentUser } from "#/lib/state/session.ts";
-import MappingStatus from "#/routes/mappings/MappingStatus.svelte";
 
 type Props = {
   claim: MappingResult;
@@ -137,10 +137,10 @@ const upstream = $derived(claim.sources.some((source) => source !== "local"));
         {/each}
       </div>
     </Panel>
-    <section class="space-y-1">
+    <section class="space-y-2">
       <SectionHeading
         level={3}
-        icon={GitBranch}
+        icon={GitFork}
       >
         Sources
       </SectionHeading>
@@ -154,19 +154,18 @@ const upstream = $derived(claim.sources.some((source) => source !== "local"));
       </ul>
     </section>
     <section class="space-y-2">
-      <div class="control-group">
-        <SectionHeading
-          class="grow"
-          level={3}
-          icon={FileCode}
-        >
-          Mapping record
-        </SectionHeading>
-        <CopyButton
-          value={claim.canonicalRecord}
-          label="Copy record"
-        />
-      </div>
+      <SectionHeading
+        level={3}
+        icon={FileCode}
+      >
+        Mapping record
+        {#snippet actions()}
+          <CopyButton
+            value={claim.canonicalRecord}
+            label="Copy record"
+          />
+        {/snippet}
+      </SectionHeading>
       <pre class="code-block text-meta">{claim.canonicalRecord.trim()}</pre>
     </section>
   {/key}

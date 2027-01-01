@@ -1,8 +1,8 @@
 <script lang="ts">
 import { goto } from "$app/navigation";
 import { page } from "$app/state";
-import Database from "@lucide/svelte/icons/database";
 import GitCompareArrows from "@lucide/svelte/icons/git-compare-arrows";
+import GitFork from "@lucide/svelte/icons/git-fork";
 import Hash from "@lucide/svelte/icons/hash";
 import { type FilterEditor, FilterSearch, FilterSwitch, PageToolbar } from "@trakkin/svelte";
 import type { Snippet } from "svelte";
@@ -26,7 +26,7 @@ type Field = {
 let { sources, filters, children }: Props = $props();
 
 const is = { label: "is", arity: "one" } as const;
-const icons = { source: Database, endpoint: Hash, operator: GitCompareArrows };
+const icons = { source: GitFork, endpoint: Hash, operator: GitCompareArrows };
 const editor: FilterEditor<Field> = {
   flat: true,
   suggestions(fields, step, input) {
