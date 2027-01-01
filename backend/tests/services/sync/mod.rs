@@ -29,8 +29,8 @@ use trakkin::{
     models::{
         auth::OWNER_ID,
         catalog::{
-            CapabilityProfile, ContentAddress, Field, FieldProfile, FieldValue, Item, ItemValue,
-            ListProfile, MutationContract, Profile, State, Status, WriteEffect,
+            CapabilityProfile, ContentAddress, Extent, Field, FieldProfile, FieldValue, Item,
+            ItemValue, ListProfile, MutationContract, Profile, State, Status, WriteEffect,
         },
         sync::{AttemptAction, Operation, ReviewDecision},
     },
@@ -394,6 +394,12 @@ fn item(key: &str, count: u32) -> Item {
             ContentAddress::reference(&reference),
             ContentAddress::counter(&reference, "episode", "episode"),
         ],
+        // A show that is still airing has no total. Services report the progress as what they know.
+        extents: vec![Extent {
+            axis: "episode".into(),
+            count,
+            complete: false,
+        }],
         state: Some(State {
             revision: Some(format!("rev-{count}")),
             ..tracked(vec![value(progress(), ItemValue::Count(count))])

@@ -262,10 +262,12 @@ impl Item {
     pub fn interpretation(&self) -> String {
         let addresses = self.identity_addresses();
         let alternates = &self.alternates;
+        // The count of an incomplete extent can be the person's own progress, which writes change.
         let mut extents = self
             .extents
             .iter()
-            .map(|e| (&e.axis, e.complete, e.count))
+            .filter(|extent| extent.complete)
+            .map(|extent| (&extent.axis, extent.count))
             .collect::<Vec<_>>();
         extents.sort_unstable();
         let identity = (
@@ -285,11 +287,6 @@ impl Item {
         self.capability_profile == other.capability_profile
             && self.same_content(other)
             && self.rating_scale == other.rating_scale
-            && self.extents.len() == other.extents.len()
-            && self
-                .extents
-                .iter()
-                .all(|extent| other.extents.contains(extent))
     }
 
     fn identity_addresses(&self) -> BTreeSet<&ContentAddress> {
