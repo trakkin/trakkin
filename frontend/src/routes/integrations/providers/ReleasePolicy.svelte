@@ -4,16 +4,16 @@ import type { providerReleaseWorkflow } from "#/routes/integrations/providers/pr
 
 type Props = {
   release: ReturnType<typeof providerReleaseWorkflow>;
-  class?: string;
   disabled?: boolean;
+  class?: string;
 };
 
-let { release, class: className, disabled = false }: Props = $props();
+let { release, disabled = false, class: className }: Props = $props();
 
+const hintId = $props.id();
 const versions = $derived(release.versions.map((version) => ({ value: version, label: version })));
 const pinned = $derived(release.policy === "pinned");
 const automatic = $derived(release.policy === "automatic");
-const hintId = $props.id();
 </script>
 
 <fieldset

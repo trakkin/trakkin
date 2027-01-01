@@ -21,7 +21,7 @@ let { connection, follow, signal, onsaved }: Props = $props();
 const id = $props.id();
 let form = $state<HTMLFormElement>();
 let draft = $state<ConnectionChecks>();
-let saving = $state(false);
+let busy = $state(false);
 let saved = $state(false);
 let error = $state("");
 let problem = $state("");
@@ -43,11 +43,11 @@ async function reject(message: string) {
 
 async function save(event: SubmitEvent) {
   event.preventDefault();
-  if (saving || !dirty) return;
+  if (busy || !dirty) return;
   error = "";
   const incomplete = cronFieldCountError(checks.timer ?? "");
   if (incomplete) return reject(incomplete);
-  saving = true;
+  busy = true;
   try {
     const updated = await changeConnectionChecks(connection.id, checks, { signal });
     if (signal.aborted) return;
@@ -60,7 +60,7 @@ async function save(event: SubmitEvent) {
     if (rejected) await reject(rejected.message);
     else error = getErrorMessage(cause, "Couldn't save when to check for changes.");
   } finally {
-    saving = false;
+    busy = false;
   }
 }
 </script>
@@ -84,7 +84,7 @@ async function save(event: SubmitEvent) {
         <Button
           size="sm"
           variant="ghost"
-          disabled={saving}
+          disabled={busy}
           onclick={() => edit()}
         >
           Cancel
@@ -94,7 +94,7 @@ async function save(event: SubmitEvent) {
           size="sm"
           variant="ghost"
           icon={Save}
-          loading={saving}
+          loading={busy}
         >
           Save checks
         </Button>
@@ -114,7 +114,7 @@ async function save(event: SubmitEvent) {
         <Checkbox
           class="mt-0.5"
           aria-label="Follow changes"
-          disabled={saving || follow === null}
+          disabled={busy || follow === null}
           bind:checked={() => follow !== null && checks.follow, (follow) => edit({ ...checks, follow })}
         />
         <span class="min-w-0 flex-1">

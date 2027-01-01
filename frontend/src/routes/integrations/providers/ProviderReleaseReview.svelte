@@ -4,7 +4,7 @@ import Plug from "@lucide/svelte/icons/plug";
 import ShieldAlert from "@lucide/svelte/icons/shield-alert";
 import ShieldCheck from "@lucide/svelte/icons/shield-check";
 import { Chip, Disclosure, MediaArtwork, MetadataGrid, Notice } from "@trakkin/svelte";
-import { formatTimestamp } from "@trakkin/svelte/format";
+import { formatTimestamp, joined } from "@trakkin/svelte/format";
 import type {
   ProviderReleaseInspectionResponse as ProviderReleaseInspection,
   ProviderResponse,
@@ -31,13 +31,11 @@ const installedNote = $derived.by(() => {
   if (!installed) return;
   const origin = installed.publisher ? `Signed by ${installed.publisher}` : "Digest approved manually";
   if (!matches) return `v${installed.version} \u00b7 ${origin}`;
-  return [
+  return joined(
     `Installed ${formatTimestamp(installed.installedAt)}`,
     installed.platform,
     (inspection.verificationError || installed.publisher !== inspection.publisher) && origin,
-  ]
-    .filter(Boolean)
-    .join(" \u00b7 ");
+  );
 });
 const links = $derived(
   [

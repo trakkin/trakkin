@@ -5,7 +5,7 @@ type Props = { metadata: ItemMetadata };
 
 let { metadata }: Props = $props();
 
-const fields = $derived(Object.entries(metadata).sort(([, a], [, b]) => a.label.localeCompare(b.label)));
+const fields = $derived(Object.entries(metadata).toSorted(([, a], [, b]) => a.label.localeCompare(b.label)));
 </script>
 
 {#if fields.length}

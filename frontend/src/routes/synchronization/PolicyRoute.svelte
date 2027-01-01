@@ -49,10 +49,11 @@ const keyboardHelp = `${zone}-reorder-help`;
 let dragging = $state(false);
 const priority: PriorityItem[] = $derived(sourceOrder.map((id) => ({ id, sourceId: id })));
 const reorderable = $derived(sourceOrder.length > 1);
-let available = $derived(new Map(directory.sources.map((entry) => [entry.source.id, entry])));
-let entries = $derived(
+const available = $derived(new Map(directory.sources.map((entry) => [entry.source.id, entry])));
+const entries = $derived(
   new Map([...directory.sources, ...directory.unavailable].map((entry) => [entry.source.id, entry])),
 );
+
 const title = (entry?: SourceDirectoryEntry) => (entry ? entry.source.displayName : "Unavailable library");
 const context = (entry?: SourceDirectoryEntry) =>
   entry

@@ -12,7 +12,6 @@ import {
   type WritesPage,
 } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
-import { sessionRequest } from "#/lib/state/session.ts";
 import RunArtwork from "#/routes/synchronization/RunArtwork.svelte";
 
 type Props = {
@@ -43,7 +42,7 @@ $effect(() => {
 });
 
 async function load(refresh = false) {
-  const signal = pages.start(sessionRequest().signal);
+  const signal = pages.start();
   let cursor = refresh ? (group ? undefined : detail.nextWriteCursor) : next;
   const loaded = refresh ? [] : [...(extra?.writes ?? [])];
   const target = refresh ? (extra?.writes.length ?? 0) : loaded.length + 1;

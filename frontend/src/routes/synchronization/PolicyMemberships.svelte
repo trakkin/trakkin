@@ -19,6 +19,8 @@ type Props = {
 
 let { directory, profiles, sources, destinations, review, routes, onroutes }: Props = $props();
 
+let from = $state("");
+let to = $state("");
 const names = $derived(
   new Map(
     [...directory.sources, ...directory.unavailable].map(({ source, connection }) => [
@@ -34,8 +36,6 @@ const available = $derived(
     (item) => !routes.some((route) => route.destination === item.id && route.destinationList === item.key),
   ),
 );
-let from = $state("");
-let to = $state("");
 const input = $derived(inputs.find((item) => item.value === from));
 const output = $derived(available.find((item) => item.value === to));
 

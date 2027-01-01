@@ -3,7 +3,7 @@ import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
 import ChevronDown from "@lucide/svelte/icons/chevron-down";
 import ListChecks from "@lucide/svelte/icons/list-checks";
 import { Button, EmptyState } from "@trakkin/svelte";
-import { countLabel } from "@trakkin/svelte/format";
+import { countLabel, joined } from "@trakkin/svelte/format";
 import { findings, type Finding, type Policy } from "#/lib/api/generated/client.ts";
 import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
 import type { SourceDirectory } from "#/lib/api/source-directory.ts";
@@ -23,12 +23,12 @@ type Props = {
 
 let { runId, revision = 0, directory, policies, onopen, onedit }: Props = $props();
 
+const id = $props.id();
 const results = new PagedResults<Finding, string>("Couldn't load findings.");
+let open = $state<string>();
 const names = $derived(
   new Map([...directory.sources, ...directory.unavailable].map(({ source }) => [source.id, source.displayName])),
 );
-let open = $state<string>();
-const id = $props.id();
 
 $effect(() => {
   void revision;
@@ -68,13 +68,11 @@ $effect(() => {
                 <span class="block wrap-anywhere text-label font-semibold">{findingLabels[finding.kind]}</span>
                 {#if finding.sourceId || !runId}
                   <span class="mt-0.5 block wrap-anywhere text-meta text-text-muted">
-                    {[
+                    {joined(
                       finding.sourceId ? (names.get(finding.sourceId) ?? "Unavailable library") : undefined,
                       !runId ? finding.runName : undefined,
                       !runId ? formatInstant(finding.createdAt) : undefined,
-                    ]
-                      .filter(Boolean)
-                      .join(" \u00b7 ")}
+                    )}
                   </span>
                 {/if}
               </span>

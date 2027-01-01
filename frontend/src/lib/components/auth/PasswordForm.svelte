@@ -10,9 +10,9 @@ type Props = {
   accountName?: string;
   verifyCurrent?: boolean;
   passwordLabel?: string;
+  busy?: boolean;
   onsave: (credentials: Credentials, currentPassword: string) => Promise<void>;
   onback: () => void;
-  busy?: boolean;
 };
 
 let {
@@ -21,20 +21,20 @@ let {
   accountName,
   verifyCurrent = false,
   passwordLabel = "Password",
+  busy = $bindable(false),
   onsave,
   onback,
-  busy = $bindable(false),
 }: Props = $props();
 
 const minimumLength = 8;
 const hint = $props.id();
-let confirmInput = $state<HTMLInputElement>();
-let input = $state<HTMLInputElement>();
-let passwordInput = $state<HTMLInputElement>();
 let username = $state("");
 let currentPassword = $state("");
 let password = $state("");
 let confirmation = $state("");
+let input = $state<HTMLInputElement>();
+let passwordInput = $state<HTMLInputElement>();
+let confirmInput = $state<HTMLInputElement>();
 let error = $state("");
 
 onMount(() => (input ?? passwordInput)?.focus());

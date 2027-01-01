@@ -15,13 +15,6 @@ type Props = {
   children: Snippet;
 };
 
-let { sources, filters, children }: Props = $props();
-
-const appliedText = $derived(page.url.searchParams.get("q") ?? "");
-let text = $derived(appliedText);
-
-const is = { label: "is", arity: "one" } as const;
-const icons = { source: Database, endpoint: Hash, operator: GitCompareArrows };
 type Field = {
   name: keyof typeof icons;
   group: keyof typeof icons;
@@ -29,6 +22,38 @@ type Field = {
   operators: (typeof is)[];
   options?: { value: string; label: string }[];
 };
+
+let { sources, filters, children }: Props = $props();
+
+const is = { label: "is", arity: "one" } as const;
+const icons = { source: Database, endpoint: Hash, operator: GitCompareArrows };
+const editor: FilterEditor<Field> = {
+  flat: true,
+  suggestions(fields, step, input) {
+    const needle = input.trim().toLowerCase();
+    const matches = (label: string) => label.toLowerCase().includes(needle);
+    if (!step || step.kind === "fields")
+      return fields
+        .filter((field) => matches(field.label))
+        .map((field) => ({
+          label: field.label,
+          group: field.group,
+          detail: field.name === "endpoint" ? "Exact match" : undefined,
+          choose: () => ({ kind: "value", field, operator: is }),
+        }));
+    const field = step.field;
+    return (field.options ?? (needle ? [{ label: input, value: input }] : []))
+      .filter((option) => matches(option.label) || matches(option.value))
+      .map(({ value, label }) => ({ label, choose: () => ({ field, operator: is, values: [value] }) }));
+  },
+  placeholder: (step) => (step.kind === "fields" ? "Find a filter" : step.field.label),
+  icon: (group) => icons[group],
+  editInput: ({ field, values }) => (field.options ? "" : values[0]),
+  filterLabel: ({ field, values }) =>
+    field.label + ": " + (field.options?.find((item) => item.value === values[0])?.label ?? values[0]),
+};
+const appliedText = $derived(page.url.searchParams.get("q") ?? "");
+let text = $derived(appliedText);
 const fields = $derived<Field[]>([
   {
     name: "source",
@@ -58,31 +83,11 @@ const applied = $derived(
     return value ? [{ field, operator: is, values: [value] }] : [];
   }),
 );
-const editor: FilterEditor<Field> = {
-  flat: true,
-  suggestions(fields, step, input) {
-    const needle = input.trim().toLowerCase();
-    const matches = (label: string) => label.toLowerCase().includes(needle);
-    if (!step || step.kind === "fields")
-      return fields
-        .filter((field) => matches(field.label))
-        .map((field) => ({
-          label: field.label,
-          group: field.group,
-          detail: field.name === "endpoint" ? "Exact match" : undefined,
-          choose: () => ({ kind: "value", field, operator: is }),
-        }));
-    const field = step.field;
-    return (field.options ?? (needle ? [{ label: input, value: input }] : []))
-      .filter((option) => matches(option.label) || matches(option.value))
-      .map(({ value, label }) => ({ label, choose: () => ({ field, operator: is, values: [value] }) }));
-  },
-  placeholder: (step) => (step.kind === "fields" ? "Find a filter" : step.field.label),
-  icon: (group) => icons[group],
-  editInput: ({ field, values }) => (field.options ? "" : values[0]),
-  filterLabel: ({ field, values }) =>
-    field.label + ": " + (field.options?.find((item) => item.value === values[0])?.label ?? values[0]),
-};
+$effect(() => {
+  if (text === appliedText) return;
+  const timer = setTimeout(() => update(applied, filters.catalogOnly, true), 250);
+  return () => clearTimeout(timer);
+});
 
 function update(conditions = applied, catalog = filters.catalogOnly, replace = false) {
   const url = new URL(page.url.href);
@@ -94,12 +99,6 @@ function update(conditions = applied, catalog = filters.catalogOnly, replace = f
   else url.searchParams.delete("q");
   if (url.search !== page.url.search) void goto(url, { reset: false, replace });
 }
-
-$effect(() => {
-  if (text === appliedText) return;
-  const timer = setTimeout(() => update(applied, filters.catalogOnly, true), 250);
-  return () => clearTimeout(timer);
-});
 </script>
 
 <PageToolbar label="Mapping filters">

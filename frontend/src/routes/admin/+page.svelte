@@ -6,36 +6,45 @@ import Database from "@lucide/svelte/icons/database";
 import HeartPulse from "@lucide/svelte/icons/heart-pulse";
 import { Button, Chip, LoadingState, Notice, UnavailableState } from "@trakkin/svelte";
 import { formatTimestamp } from "@trakkin/svelte/format";
-import { onMount } from "svelte";
+import { onDestroy, onMount } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { auditHistory, serverOverview, type AuditEvent, type Overview } from "#/lib/api/generated/client.ts";
+import { latestRequest } from "#/lib/api/latest-request.ts";
 import { formatBytes, formatUptime } from "#/lib/presentation/format.ts";
 import { session } from "#/lib/state/session.ts";
 import AdminFrame from "#/routes/admin/AdminFrame.svelte";
 import AdminSection from "#/routes/admin/AdminSection.svelte";
 import Maintenance from "#/routes/admin/Maintenance.svelte";
 
+const request = latestRequest();
 let overview = $state<Overview>();
 let recent = $state.raw<AuditEvent[]>();
-let busy = $state(false);
+let loading = $state(false);
 let error = $state("");
 
+onMount(() => void load());
+
+onDestroy(request.cancel);
+
 async function load() {
-  busy = true;
+  const signal = request.start();
+  loading = true;
   error = "";
   try {
-    [overview, recent] = await Promise.all([serverOverview(), auditHistory({ limit: 5 }).catch(() => undefined)]);
+    const loaded = await Promise.all([
+      serverOverview({ signal }),
+      auditHistory({ limit: 5 }, { signal }).catch(() => undefined),
+    ]);
+    if (!signal.aborted) [overview, recent] = loaded;
   } catch (cause) {
-    error = getErrorMessage(cause, "Couldn't load server status.");
+    if (!signal.aborted) error = getErrorMessage(cause, "Couldn't load the server's status.");
   } finally {
-    busy = false;
+    if (!signal.aborted) loading = false;
   }
 }
-
-onMount(() => void load());
 </script>
 
-<AdminFrame refresh={{ label: "Refresh overview", loading: busy, onclick: load }}>
+<AdminFrame refresh={{ label: "Refresh overview", loading: loading, onclick: load }}>
   {#if error}<UnavailableState
       title="Overview unavailable"
       description={error}
@@ -115,7 +124,7 @@ onMount(() => void load());
 
       <Maintenance
         {overview}
-        {busy}
+        {loading}
         onrefresh={load}
       />
 

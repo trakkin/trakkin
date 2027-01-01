@@ -31,7 +31,7 @@ let input = $state<HTMLInputElement>();
 let name = $state("");
 let busy = $state(false);
 let error = $state("");
-const changed = $derived(Boolean(name.trim()) && name.trim() !== initialName);
+const changed = $derived(!!name.trim() && name.trim() !== initialName);
 
 $effect(() => {
   if (!open) return;

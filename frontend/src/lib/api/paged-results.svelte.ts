@@ -1,7 +1,6 @@
 import { refreshWhileVisible } from "@trakkin/svelte/polling";
 import { getAbortSignal, untrack } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import { sessionRequest } from "#/lib/state/session.ts";
 
 type FetchPage<T, Cursor> = (
   cursor: Cursor | undefined,
@@ -25,7 +24,7 @@ export class PagedResults<T, Cursor> {
   start(fetch: FetchPage<T, Cursor>, refresh?: () => number | undefined) {
     this.#fetch = fetch;
     this.#pages = 0;
-    this.#signal = AbortSignal.any([getAbortSignal(), sessionRequest().signal]);
+    this.#signal = getAbortSignal();
     this.items = [];
     this.cursor = undefined;
     this.loading = false;

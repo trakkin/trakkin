@@ -5,7 +5,7 @@ import ScanLine from "@lucide/svelte/icons/scan-line";
 import { Button, Checkbox, Notice } from "@trakkin/svelte";
 import { sentenceLabel } from "@trakkin/svelte/format";
 import { onDestroy } from "svelte";
-import { catalogHref, waitForScan, requireCompletedScan } from "#/lib/api/catalog.ts";
+import { catalogHref, requireCompletedScan, waitForScan } from "#/lib/api/catalog.ts";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import type { ConnectionSource } from "#/lib/api/connections.ts";
 import { startScan } from "#/lib/api/generated/client.ts";
@@ -22,24 +22,25 @@ type Props = {
 
 let { source, connectionId, selected, disabled, onselect }: Props = $props();
 
+const lifetime = new AbortController();
 let scanning = $state(false);
 let ordering = $state(false);
 let error = $state("");
-const controller = new AbortController();
-onDestroy(() => controller.abort());
+
+onDestroy(() => lifetime.abort());
 
 async function scan() {
   if (scanning || !source.included || source.availability !== "available") return;
   scanning = true;
   error = "";
+  const { signal } = lifetime;
   try {
-    const signal = controller.signal;
     const result = await waitForScan(await startScan(source.id, { signal }), signal);
     requireCompletedScan(result);
   } catch (cause) {
-    if (!controller.signal.aborted) error = getErrorMessage(cause, "The scan failed.");
+    if (!signal.aborted) error = getErrorMessage(cause, "The scan failed.");
   } finally {
-    if (!controller.signal.aborted) scanning = false;
+    if (!signal.aborted) scanning = false;
   }
 }
 </script>

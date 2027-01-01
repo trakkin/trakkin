@@ -47,6 +47,19 @@ type Props = { data: SourceDirectory; onreload: () => Promise<void> };
 
 let { data, onreload }: Props = $props();
 
+const pageRequest = latestRequest();
+let query = $state("");
+let currentPage = $state.raw<CatalogWindow>();
+let inspected = $state.raw<CatalogEntry>();
+let space = $state.raw<DOMRectReadOnly>();
+let results = $state<HTMLDivElement>();
+let viewport = $state<HTMLElement>();
+let toolbar = $state<HTMLDivElement>();
+let view = $state<CatalogViewMode>("grid");
+let loading = $state(false);
+let paging = $state(false);
+let error = $state("");
+let invalidSearch = $state(false);
 const location = $derived(readCatalogLocation(page.url));
 const connectionId = $derived(location.connection);
 const sourceId = $derived(location.source);
@@ -54,7 +67,8 @@ const parent = $derived(location.path.at(-1)?.key);
 const descendants = $derived(location.descendants);
 const appliedSearch = $derived(location.search);
 const appliedFilter = $derived(location.filter);
-const options = $derived({
+// Built from single values, so that selecting an entry doesn't load the page again.
+const filters = $derived({
   parent,
   search: appliedSearch.trim() || undefined,
   filter: appliedFilter || undefined,
@@ -72,25 +86,7 @@ const crumbs = $derived([
   ...(source ? [{ label: source.displayName, onclick: () => setDepth(0) }] : []),
   ...location.path.map(({ title }, index) => ({ label: title, onclick: () => setDepth(index + 1) })),
 ]);
-
-let query = $state("");
-let pendingSearch: string | undefined;
-let currentPage = $state.raw<CatalogWindow>();
-const browse = $derived({ library: source, filters: options, pages: new CatalogPages() });
-let activeBrowse: typeof browse | undefined;
-let anchor = 0;
-let inspected = $state.raw<CatalogEntry>();
-let space = $state.raw<DOMRectReadOnly>();
-let results = $state<HTMLDivElement>();
-let loading = $state(false);
-let paging = $state(false);
-let errorMessage = $state("");
-let invalidSearch = $state(false);
-let view = $state<CatalogViewMode>("grid");
-let viewport = $state<HTMLElement>();
-let toolbar = $state<HTMLDivElement>();
-let inspectionTrigger: HTMLButtonElement | undefined;
-const pageRequest = latestRequest();
+const browse = $derived({ library: source, filters, pages: new CatalogPages() });
 const layout = $derived(
   space &&
     catalogLayout(
@@ -106,10 +102,14 @@ const entries = $derived(currentPage?.entries ?? []);
 const selectedIndex = $derived(location.entry ? entries.findIndex(({ item }) => item.key === location.entry) : -1);
 const focusedEntry = $derived(inspected?.item.key === location.entry ? inspected : entries[selectedIndex]);
 const rows = $derived(source ? entries.map(entryRow) : connection ? sources : connections);
+let pendingSearch: string | undefined;
+let activeBrowse: typeof browse | undefined;
+let inspectionTrigger: HTMLButtonElement | undefined;
+let anchor = 0;
 const scan = catalogScan({
   sourceId: () => source?.id,
   reload: () => onreload(),
-  report: (message) => (errorMessage = message),
+  report: (message) => (error = message),
 });
 
 onMount(() => {
@@ -134,16 +134,6 @@ $effect(() => {
   return () => clearTimeout(timer);
 });
 
-async function submitSearch(text: string) {
-  if (!sourceId || text === appliedSearch || text === pendingSearch) return;
-  pendingSearch = text;
-  try {
-    await navigate({ search: text, entry: "" }, true);
-  } finally {
-    if (pendingSearch === text) pendingSearch = undefined;
-  }
-}
-
 $effect(() => {
   const next = browse;
   const limit = pageSize;
@@ -157,7 +147,7 @@ $effect(() => {
         inspected = undefined;
         currentPage = undefined;
       }
-      errorMessage = "";
+      error = "";
     }
     if (!limit || next.library?.availability !== "available") return;
     if (changed || !currentPage) {
@@ -180,6 +170,27 @@ $effect(() => {
   });
 });
 
+$effect(() => {
+  void view;
+  if (!currentPage || selectedIndex < 0) return;
+  anchor = currentPage.start + selectedIndex;
+  const selected = viewport?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
+  if (selected) {
+    inspectionTrigger = selected;
+    selected.scrollIntoView({ block: "nearest" });
+  }
+});
+
+async function submitSearch(text: string) {
+  if (!sourceId || text === appliedSearch || text === pendingSearch) return;
+  pendingSearch = text;
+  try {
+    await navigate({ search: text, entry: "" }, true);
+  } finally {
+    if (pendingSearch === text) pendingSearch = undefined;
+  }
+}
+
 async function loadPage(start: number, turn = false) {
   const { library, filters, pages } = browse;
   const limit = pageSize;
@@ -188,7 +199,7 @@ async function loadPage(start: number, turn = false) {
   const signal = pageRequest.start();
   loading = !currentPage;
   paging = !!currentPage;
-  if (turn || !currentPage) errorMessage = "";
+  if (turn || !currentPage) error = "";
   invalidSearch = false;
   try {
     const result = await pages.read(
@@ -207,7 +218,7 @@ async function loadPage(start: number, turn = false) {
   } catch (cause) {
     if (!signal.aborted) {
       invalidSearch = !!(filters.search || filters.filter) && cause instanceof ApiRequestError && cause.status === 400;
-      errorMessage = getErrorMessage(cause, "Couldn't load the catalog.");
+      error = getErrorMessage(cause, "Couldn't load the catalog.");
     }
   } finally {
     if (!signal.aborted) {
@@ -260,17 +271,6 @@ async function openRow(row: CatalogRow, trigger: HTMLButtonElement) {
     toolbar?.querySelector<HTMLElement>('[aria-current="page"]')?.focus();
   }
 }
-
-$effect(() => {
-  void view;
-  if (!currentPage || selectedIndex < 0) return;
-  anchor = currentPage.start + selectedIndex;
-  const selected = viewport?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
-  if (selected) {
-    inspectionTrigger = selected;
-    selected.scrollIntoView({ block: "nearest" });
-  }
-});
 
 function updateItem(item: Item) {
   if (!currentPage || item.key !== location.entry) return;
@@ -416,12 +416,12 @@ function changeView(value: string) {
       {/if}
     </div>
   </PageToolbar>
-  {#if errorMessage && (currentPage || !source)}
+  {#if error && (currentPage || !source)}
     <Notice
       banner
-      dismiss={{ label: "Dismiss catalog error", onclick: () => (errorMessage = "") }}
+      dismiss={{ label: "Dismiss catalog error", onclick: () => (error = "") }}
     >
-      {errorMessage}
+      {error}
     </Notice>
   {/if}
   <section
@@ -482,13 +482,13 @@ function changeView(value: string) {
       >
         {#if loading || !layout}
           <LoadingState label="Loading catalog&hellip;" />
-        {:else if !currentPage && errorMessage}
+        {:else if !currentPage && error}
           <UnavailableState
             title={invalidSearch ? "Check your search and filters" : "Catalog unavailable"}
-            description={errorMessage}
+            description={error}
             onretry={invalidSearch ? clearSearch : () => void loadPage(0)}
           />
-        {:else if !rows.length && (options.search || options.filter)}
+        {:else if !rows.length && (filters.search || filters.filter)}
           <NoResults
             title="No matching entries"
             clearLabel="Clear search"

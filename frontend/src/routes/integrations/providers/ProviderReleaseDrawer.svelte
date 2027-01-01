@@ -15,18 +15,19 @@ type Props = {
 
 let { release, busy, oninstall }: Props = $props();
 
+let error = $state("");
 const installed = $derived(release.installed);
-let failure = $state("");
+
 $effect(() => {
   void release.inspection;
-  failure = "";
+  error = "";
 });
 
 function submit(event: SubmitEvent) {
   event.preventDefault();
   if (busy || release.disabled) return;
-  failure = "";
-  void oninstall((message) => (failure = message));
+  error = "";
+  void oninstall((message) => (error = message));
 }
 </script>
 
@@ -87,8 +88,8 @@ function submit(event: SubmitEvent) {
         {/if}
       </Dialog.Body>
       <Dialog.Footer>
-        {#snippet feedback()}{#if failure}<Notice class="mb-2 max-h-24 overflow-y-auto">
-              {failure}
+        {#snippet feedback()}{#if error}<Notice class="mb-2 max-h-24 overflow-y-auto">
+              {error}
             </Notice>{/if}{/snippet}
         <Button
           onclick={release.close}

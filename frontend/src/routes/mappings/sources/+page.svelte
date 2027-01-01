@@ -65,7 +65,7 @@ const priorities = $derived(new Map(sources.map(({ id }, index) => [id, index + 
 const reorderable = $derived(!filtered && sources.length > 1);
 let busy = $state(false);
 let dragging = $state(false);
-let errorMessage = $state("");
+let error = $state("");
 let loadError = $state("");
 let editorOpen = $state(false);
 let editing = $state<MappingSource>();
@@ -103,16 +103,16 @@ function clearFilters() {
   statusFilter = "all";
 }
 
-function message(cause: unknown): string {
+function message(cause: unknown) {
   return getErrorMessage(cause, "Couldn't load mapping sources.");
 }
-async function load(silent = false, poll?: AbortSignal): Promise<string | undefined> {
+async function load(silent = false, poll?: AbortSignal) {
   if (silent && loading) return;
   const current = loads.start(lifecycle.signal);
   const signal = poll ? AbortSignal.any([current, poll]) : current;
   loading = silent ? "poll" : "manual";
   if (!silent) {
-    errorMessage = "";
+    error = "";
   }
   try {
     const snapshot = await getMappingSources({ signal });
@@ -133,27 +133,27 @@ function cancelLoad() {
   loading = undefined;
 }
 
-function beginMutation(): void {
+function beginMutation() {
   cancelLoad();
   busy = true;
-  errorMessage = "";
+  error = "";
 }
 
-async function reportFailure(cause: unknown): Promise<void> {
+async function reportFailure(cause: unknown) {
   if (lifecycle.signal.aborted) return;
   if (cause instanceof ApiRequestError && cause.code === "mappings_changed") await load();
-  errorMessage = message(cause);
+  error = message(cause);
 }
 
-function rememberFocus(): void {
+function rememberFocus() {
   returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
 }
-function restoreFocus(event: Event): void {
+function restoreFocus(event: Event) {
   event.preventDefault();
   (returnFocus?.isConnected ? returnFocus : document.getElementById("add-mapping-source"))?.focus();
 }
 
-function edit(source?: MappingSource): void {
+function edit(source?: MappingSource) {
   if (!fingerprint || busy || dragging) return;
   rememberFocus();
   if (source) returnFocus = document.getElementById(`source-actions-${source.id}`) ?? returnFocus;
@@ -161,7 +161,7 @@ function edit(source?: MappingSource): void {
   editorOpen = true;
 }
 
-async function save(input: SaveMappingSourceInput, id?: string): Promise<void> {
+async function save(input: SaveMappingSourceInput, id?: string) {
   if (busy) throw new Error("Another mapping source operation is in progress");
   beginMutation();
   try {
@@ -174,7 +174,7 @@ async function save(input: SaveMappingSourceInput, id?: string): Promise<void> {
   }
 }
 
-async function toggle(source: MappingSource, checked: boolean): Promise<void> {
+async function toggle(source: MappingSource, checked: boolean) {
   if (!fingerprint || busy) return;
   beginMutation();
   sources = sources.map((candidate) => (candidate.id === source.id ? { ...source, enabled: checked } : candidate));
@@ -193,7 +193,7 @@ async function toggle(source: MappingSource, checked: boolean): Promise<void> {
   }
 }
 
-async function refresh(source: MappingSource): Promise<void> {
+async function refresh(source: MappingSource) {
   if (!fingerprint || busy) return;
   beginMutation();
   try {
@@ -206,10 +206,10 @@ async function refresh(source: MappingSource): Promise<void> {
   }
 }
 
-async function exportLocal(): Promise<void> {
+async function exportLocal() {
   if (busy) return;
   busy = true;
-  errorMessage = "";
+  error = "";
   try {
     const response = await exportLocalMappings({ signal: lifecycle.signal });
     const content = await response.blob();
@@ -220,7 +220,7 @@ async function exportLocal(): Promise<void> {
     anchor.download = "local.trk";
     anchor.click();
   } catch (cause) {
-    if (!lifecycle.signal.aborted) errorMessage = getErrorMessage(cause, "Couldn't export local mappings.");
+    if (!lifecycle.signal.aborted) error = getErrorMessage(cause, "Couldn't export local mappings.");
   } finally {
     busy = false;
   }
@@ -244,7 +244,7 @@ async function reorder(order: MappingSource[]) {
   }
 }
 
-function confirmRemove(source: MappingSource): void {
+function confirmRemove(source: MappingSource) {
   if (!fingerprint || busy || dragging) return;
   rememberFocus();
   returnFocus = document.getElementById(`source-actions-${source.id}`) ?? returnFocus;
@@ -254,7 +254,7 @@ function confirmRemove(source: MappingSource): void {
   removeOpen = true;
 }
 
-async function remove(): Promise<void> {
+async function remove() {
   if (!removeFingerprint || !removeTarget || busy) return;
   beginMutation();
   removeError = "";
@@ -290,7 +290,7 @@ async function remove(): Promise<void> {
   }}
 >
   <MappingNavigation />
-  {#if fingerprint && (errorMessage || loadError)}<Notice banner>{errorMessage || loadError}</Notice>{/if}
+  {#if fingerprint && (error || loadError)}<Notice banner>{error || loadError}</Notice>{/if}
   {#if loading && !fingerprint}
     <LoadingState label="Loading sources&hellip;" />
   {:else if fingerprint}
@@ -369,11 +369,11 @@ async function remove(): Promise<void> {
                 {handleId}
                 priority={sources.length > 1 ? (filtered ? priorities.get(source.id) : index + 1) : undefined}
                 sorting={dragging}
-                onToggle={(checked) => void toggle(source, checked)}
-                onRefresh={() => void refresh(source)}
-                onEdit={() => edit(source)}
-                onRemove={() => confirmRemove(source)}
-                onExport={() => void exportLocal()}
+                ontoggle={(checked) => void toggle(source, checked)}
+                onrefresh={() => void refresh(source)}
+                onedit={() => edit(source)}
+                onremove={() => confirmRemove(source)}
+                onexport={() => void exportLocal()}
               />
             {/snippet}
           </PriorityList>
@@ -405,7 +405,7 @@ async function remove(): Promise<void> {
   {:else}
     <UnavailableState
       title="Sources unavailable"
-      description={loadError || errorMessage}
+      description={loadError || error}
       onretry={() => load()}
     />
   {/if}

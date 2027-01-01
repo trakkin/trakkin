@@ -5,9 +5,10 @@ import History from "@lucide/svelte/icons/history";
 import { Button, Checkbox, Notice, Select } from "@trakkin/svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { recover, type Protection, type RecoveryTarget } from "#/lib/api/generated/client.ts";
-import { sessionRequest } from "#/lib/state/session.ts";
 
-let { target, disabled = false }: { target: RecoveryTarget; disabled?: boolean } = $props();
+type Props = { target: RecoveryTarget; disabled?: boolean };
+
+let { target, disabled = false }: Props = $props();
 
 let protection = $state<Protection>("until_sources_change");
 let includeRemovals = $state(false);
@@ -18,12 +19,11 @@ async function preview() {
   if (busy || disabled) return;
   busy = true;
   error = "";
-  const { signal } = sessionRequest();
   try {
-    const { run } = await recover({ target, protection, includeRemovals }, { signal });
-    if (!signal.aborted) await goto(resolve("synchronization") + "?run=" + run.id);
+    const { run } = await recover({ target, protection, includeRemovals });
+    await goto(resolve("synchronization") + "?run=" + run.id);
   } catch (cause) {
-    if (!signal.aborted) error = getErrorMessage(cause, "Couldn't start the comparison.");
+    error = getErrorMessage(cause, "Couldn't start the comparison.");
   } finally {
     busy = false;
   }

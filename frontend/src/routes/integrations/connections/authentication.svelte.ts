@@ -8,11 +8,11 @@ type SessionOptions = {
   connectionId: string;
   signal: AbortSignal;
   saving: () => boolean;
-  onMessage: (message: string) => void;
-  onComplete: () => Promise<void>;
+  onmessage: (message: string) => void;
+  oncomplete: () => Promise<void>;
 };
 
-export function authenticationSession({ connectionId, signal, saving, onMessage, onComplete }: SessionOptions) {
+export function authenticationSession({ connectionId, signal, saving, onmessage, oncomplete }: SessionOptions) {
   let step = $state<AuthenticationStep>();
   let drafts = $state<FieldDrafts>({});
   let missing = $state<string[]>([]);
@@ -52,7 +52,7 @@ export function authenticationSession({ connectionId, signal, saving, onMessage,
     if (submitted === revision) resetDrafts();
     step = next;
     polling.schedule(next);
-    if (next.status === "completed") await onComplete();
+    if (next.status === "completed") await oncomplete();
   }
 
   function failed(cause: unknown, current?: AuthenticationStep) {
@@ -65,10 +65,10 @@ export function authenticationSession({ connectionId, signal, saving, onMessage,
       )
     ) {
       reset();
-      onMessage("This sign-in session is no longer available. Select Connect to start again.");
+      onmessage("This sign-in session is no longer available. Select Connect to start again.");
       return;
     }
-    onMessage(getErrorMessage(cause, "Couldn't update the connection."));
+    onmessage(getErrorMessage(cause, "Couldn't update the connection."));
     if (current) polling.schedule(current);
   }
 
@@ -81,7 +81,7 @@ export function authenticationSession({ connectionId, signal, saving, onMessage,
 
   async function start(method: string, fields: AdapterField[], configure: () => Promise<boolean>) {
     if (busy || saving() || signal.aborted) return;
-    onMessage("");
+    onmessage("");
     busy = true;
     try {
       const values = inputs(fields);
@@ -103,7 +103,7 @@ export function authenticationSession({ connectionId, signal, saving, onMessage,
       if (automatic) polling.schedule(current);
       return;
     }
-    if (!automatic) onMessage("");
+    if (!automatic) onmessage("");
     busy = true;
     try {
       const values = automatic ? [] : inputs(current.prompt?.fields ?? []);
@@ -129,7 +129,7 @@ export function authenticationSession({ connectionId, signal, saving, onMessage,
     }
     cancelling = true;
     busy = true;
-    onMessage("");
+    onmessage("");
     try {
       const next = await cancelAuthentication(connectionId, current.id, { signal });
       if (!signal.aborted) step = next;
@@ -149,7 +149,7 @@ export function authenticationSession({ connectionId, signal, saving, onMessage,
       return busy;
     },
     get cancelling() {
-      return cancelling || Boolean(cancelAfterRequest);
+      return cancelling || !!cancelAfterRequest;
     },
     get drafts() {
       return drafts;

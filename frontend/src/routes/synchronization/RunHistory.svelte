@@ -16,11 +16,11 @@ type Props = { policies: Policy[]; loading: boolean; revision: number; onopen: (
 
 let { policies, loading, revision, onopen }: Props = $props();
 
+const history = new PagedResults<Run, string>("Couldn't load runs.");
 const policy = $derived(page.url.searchParams.get("policy"));
 const selectedPolicy = $derived(policies.find(({ id }) => id === policy)?.id);
 const status = $derived(Object.values(RunStatus).find((value) => value === page.url.searchParams.get("status")));
 const waiting = $derived(!!policy && !selectedPolicy && loading);
-const history = new PagedResults<Run, string>("Couldn't load runs.");
 const days = $derived.by(() => {
   const result = new Map<string, Run[]>();
   for (const run of history.items) {
@@ -31,15 +31,6 @@ const days = $derived.by(() => {
   }
   return [...result];
 });
-
-function filter(policyId?: string, state?: string) {
-  const url = new URL(page.url.href);
-  if (policyId) url.searchParams.set("policy", policyId);
-  else url.searchParams.delete("policy");
-  if (state) url.searchParams.set("status", state);
-  else url.searchParams.delete("status");
-  void goto(url, { reset: false, replace: true });
-}
 
 $effect(() => {
   if (waiting) return;
@@ -54,6 +45,15 @@ $effect(() => {
     () => (history.items.some((run) => ["queued", "planning", "applying"].includes(run.status)) ? 2_000 : 15_000),
   );
 });
+
+function filter(policyId?: string, state?: string) {
+  const url = new URL(page.url.href);
+  if (policyId) url.searchParams.set("policy", policyId);
+  else url.searchParams.delete("policy");
+  if (state) url.searchParams.set("status", state);
+  else url.searchParams.delete("status");
+  void goto(url, { reset: false, replace: true });
+}
 </script>
 
 <section

@@ -21,16 +21,16 @@ import MappingStatus from "#/routes/mappings/MappingStatus.svelte";
 
 type Props = {
   claim: MappingResult;
-  navigation: Snippet;
   sourceName: (id: string) => string;
   busy: boolean;
   onclose: () => void;
   onedit: () => void;
   ondecision: () => void;
   onremove: (action: "delete" | "revert") => void;
+  navigation: Snippet;
 };
 
-let { claim, navigation, sourceName, busy, onclose, onedit, ondecision, onremove }: Props = $props();
+let { claim, sourceName, busy, onclose, onedit, ondecision, onremove, navigation }: Props = $props();
 
 const upstream = $derived(claim.sources.some((source) => source !== "local"));
 </script>

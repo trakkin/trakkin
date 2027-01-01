@@ -8,22 +8,20 @@ import { getCatalog, mappingState, saveMapping, type FindingItem } from "#/lib/a
 import { mappingDraftFrom, mappingEditorSource, mappingLibraries } from "#/lib/api/mappings.ts";
 import type { SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
 import MappingEditor from "#/lib/components/mappings/MappingEditor.svelte";
-import { sessionRequest } from "#/lib/state/session.ts";
 
 type Props = {
   item?: FindingItem;
   sourceId?: string | null;
   destinations: SourceDirectoryEntry[];
-  onsave: (item: FindingItem) => void;
+  onsaved: (item: FindingItem) => void;
 };
 
-let { item = $bindable(), sourceId, destinations, onsave }: Props = $props();
+let { item = $bindable(), sourceId, destinations, onsaved }: Props = $props();
 
 let draft = $state.raw<MappingDraft>();
 let query = $state("");
 let open = $state(false);
-let failure = $state("");
-const scope = sessionRequest().signal;
+let error = $state("");
 const source = $derived({ ...mappingEditorSource, sources: mappingLibraries(destinations), query });
 
 $effect(() => {
@@ -31,7 +29,7 @@ $effect(() => {
 });
 
 async function prepare(next: FindingItem, signal: AbortSignal) {
-  failure = "";
+  error = "";
   try {
     const loaded = await Promise.all([mappingDraftFrom(next.reference ?? "", signal), searchTitle(next, signal)]);
     if (signal.aborted) return;
@@ -39,7 +37,7 @@ async function prepare(next: FindingItem, signal: AbortSignal) {
     open = true;
   } catch (cause) {
     if (signal.aborted) return;
-    failure = getErrorMessage(cause, "Couldn't start a mapping for this item.");
+    error = getErrorMessage(cause, "Couldn't start a mapping for this item.");
     item = undefined;
   }
 }
@@ -56,13 +54,13 @@ async function searchTitle({ itemKey, title }: FindingItem, signal: AbortSignal)
 }
 
 async function save(record: string) {
-  const { fingerprint } = await mappingState({ signal: scope });
-  await saveMapping({ expectedFingerprint: fingerprint, record }, { signal: scope });
-  if (item) onsave(item);
+  const { fingerprint } = await mappingState();
+  await saveMapping({ expectedFingerprint: fingerprint, record });
+  if (item) onsaved(item);
 }
 </script>
 
-{#if failure}<Notice>{failure}</Notice>{/if}
+{#if error}<Notice>{error}</Notice>{/if}
 {#if draft}
   <MappingEditor
     bind:open={

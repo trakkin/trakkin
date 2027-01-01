@@ -16,19 +16,19 @@ import {
   notificationState,
   updateNotification,
 } from "#/lib/state/notifications.ts";
-import { sessionRequest } from "#/lib/state/session.ts";
 
 const titleId = $props.id();
 let panel = $state<HTMLDivElement | null>(null);
 let open = $state(false);
-const notices = $derived($notificationState.notices);
 let actionError = $state("");
 let readError = $state("");
 let pending = $state(new Set<string>());
 let clearing = $state(false);
 const attempted = new Map<string, number>();
+const notices = $derived($notificationState.notices);
 const error = $derived(actionError || readError || $notificationState.error);
 const unread = $derived(notices.filter((notice) => !notice.readAt && !notice.resolvedAt).length);
+
 $effect(() => {
   if (!open) {
     attempted.clear();
@@ -37,18 +37,17 @@ $effect(() => {
   const unreadNotices = notices.filter((notice) => !notice.readAt && attempted.get(notice.id) !== notice.updatedAt);
   if (!unreadNotices.length) return;
   for (const notice of unreadNotices) attempted.set(notice.id, notice.updatedAt);
-  const { signal } = sessionRequest();
-  void markNotificationsRead(
-    unreadNotices.map((notice) => notice.id),
-    signal,
-  )
-    .then(() => {
-      if (!signal.aborted) readError = "";
-    })
-    .catch((cause) => {
-      if (!signal.aborted) readError = getErrorMessage(cause, "Couldn't mark notifications as read.");
-    });
+  void markRead(unreadNotices.map(({ id }) => id));
 });
+
+async function markRead(ids: string[]) {
+  try {
+    await markNotificationsRead(ids);
+    readError = "";
+  } catch (cause) {
+    readError = getErrorMessage(cause, "Couldn't mark notifications as read.");
+  }
+}
 
 async function restorePanelFocus() {
   await tick();
@@ -57,35 +56,31 @@ async function restorePanelFocus() {
 
 async function act(id: string, action: NoticeAction) {
   if (clearing || pending.has(id)) return;
-  const { signal } = sessionRequest();
   pending = new Set([...pending, id]);
   try {
-    await updateNotification(id, action, signal);
-    if (signal.aborted) return;
+    await updateNotification(id, action);
     actionError = "";
     if (action === "read" && !notices.some((notice) => !notice.readAt)) readError = "";
     await restorePanelFocus();
   } catch (cause) {
-    if (!signal.aborted) actionError = getErrorMessage(cause, "Couldn't update the notification.");
+    actionError = getErrorMessage(cause, "Couldn't update the notification.");
   } finally {
-    if (!signal.aborted) pending = new Set([...pending].filter((noticeId) => noticeId !== id));
+    pending = new Set([...pending].filter((noticeId) => noticeId !== id));
   }
 }
 
 async function clearAll() {
   if (clearing || pending.size || !notices.length) return;
-  const { signal } = sessionRequest();
   clearing = true;
   actionError = "";
   try {
-    await clearNotifications(signal);
-    if (signal.aborted) return;
+    await clearNotifications();
     readError = "";
     await restorePanelFocus();
   } catch (cause) {
-    if (!signal.aborted) actionError = getErrorMessage(cause, "Couldn't clear notifications.");
+    actionError = getErrorMessage(cause, "Couldn't clear notifications.");
   } finally {
-    if (!signal.aborted) clearing = false;
+    clearing = false;
   }
 }
 </script>

@@ -4,7 +4,7 @@ import Link2 from "@lucide/svelte/icons/link-2";
 import RefreshCw from "@lucide/svelte/icons/refresh-cw";
 import ScanLine from "@lucide/svelte/icons/scan-line";
 import { Chip, SectionHeading } from "@trakkin/svelte";
-import { sentenceLabel } from "@trakkin/svelte/format";
+import { countLabel, sentenceLabel } from "@trakkin/svelte/format";
 import type { Activity, ActivityEvidence } from "#/lib/api/generated/client.ts";
 import MappingReferences from "#/lib/components/mappings/MappingReferences.svelte";
 import ValueChanges from "#/lib/components/ValueChanges.svelte";
@@ -73,8 +73,7 @@ const changes = $derived.by(() => {
       Scan result
     </SectionHeading>
     <p class="text-label text-text-secondary">
-      {evidence.data.itemCount.toLocaleString()}
-      {evidence.data.itemCount === 1 ? "item" : "items"} scanned
+      {countLabel(evidence.data.itemCount, "item")} scanned
     </p>
     {#if event.status === "partial"}<p class="text-meta text-text-muted">
         Items missing from this scan were kept.

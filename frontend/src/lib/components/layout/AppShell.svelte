@@ -11,15 +11,15 @@ import NotificationCenter from "#/lib/components/layout/NotificationCenter.svelt
 import QuickJump from "#/lib/components/layout/QuickJump.svelte";
 import { noteActivity, session } from "#/lib/state/session.ts";
 
-type Props = {
-  children: Snippet;
-};
+type Props = { children: Snippet };
 
 let { children }: Props = $props();
 
 const year = new Date().getFullYear();
-let jumpOpen = $state(false);
 const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "\u2318 K" : "Ctrl K";
+let jumpOpen = $state(false);
+const navigation = $derived(pages.filter(({ href }) => !accessIssue(href, $session)));
+const denied = $derived(accessIssue(page.url.pathname, $session));
 
 function shortcutPressed(event: KeyboardEvent) {
   if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "k") return;
@@ -31,9 +31,6 @@ function shortcutPressed(event: KeyboardEvent) {
   event.preventDefault();
   if (!event.repeat) jumpOpen = !jumpOpen;
 }
-
-const navigation = $derived(pages.filter(({ href }) => !accessIssue(href, $session)));
-const denied = $derived(accessIssue(page.url.pathname, $session));
 </script>
 
 <svelte:window

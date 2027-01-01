@@ -63,7 +63,7 @@ let providers = $state<Provider[]>([]);
 let pending = $state<Record<string, boolean>>({});
 let loading = $state(true);
 let loaded = $state(false);
-let errorMessage = $state("");
+let error = $state("");
 const showSourceForm = $derived(view === "sources" && page.url.searchParams.get("add") === "1");
 let installedProvider = $state<Provider>();
 let search = $state("");
@@ -85,7 +85,7 @@ const statusItems = [
 let sourceConfirmation = $state<ProviderSource>();
 let removeOpen = $state(false);
 let pendingRemoval = $state<RemovalTarget>();
-let removalErrorMessage = $state("");
+let removeError = $state("");
 const loads = latestRequest();
 const lifecycleController = new AbortController();
 
@@ -108,7 +108,7 @@ let availableProviders = $derived(
           versions: available.versions,
         })),
     )
-    .sort((left, right) => left.name.localeCompare(right.name)),
+    .toSorted((left, right) => left.name.localeCompare(right.name)),
 );
 
 const needle = $derived(search.trim().toLowerCase());
@@ -118,8 +118,8 @@ const visibleSources = $derived(
     (source) =>
       (sourceStatusFilter === "all" ||
         (sourceStatusFilter === "trusted" && !source.revokedAt) ||
-        (sourceStatusFilter === "revoked" && Boolean(source.revokedAt)) ||
-        (sourceStatusFilter === "issues" && Boolean(source.lastError))) &&
+        (sourceStatusFilter === "revoked" && !!source.revokedAt) ||
+        (sourceStatusFilter === "issues" && !!source.lastError)) &&
       `${source.repositoryUrl} ${source.availableProviders.map((provider) => provider.providerId).join(" ")}`
         .toLowerCase()
         .includes(sourceNeedle),
@@ -156,7 +156,7 @@ onDestroy(() => lifecycleController.abort());
 async function loadProviders() {
   const signal = loads.start(lifecycleController.signal);
   loading = true;
-  errorMessage = "";
+  error = "";
   try {
     const [nextSources, nextProviders] = await Promise.all([
       listProviderSources({ signal }),
@@ -169,7 +169,7 @@ async function loadProviders() {
     release.synchronize();
   } catch (cause) {
     if (!signal.aborted && !(cause instanceof Error && cause.name === "AbortError"))
-      errorMessage = getErrorMessage(cause, "Couldn't load providers.");
+      error = getErrorMessage(cause, "Couldn't load providers.");
   } finally {
     if (!signal.aborted) loading = false;
   }
@@ -214,7 +214,7 @@ async function installSelectedProvider(report: (message: string) => void) {
     },
     (message) => {
       if (reviewed === release.inspection) report(message);
-      else errorMessage = message;
+      else error = message;
     },
   );
 }
@@ -231,7 +231,7 @@ function requestProviderUpdate(provider: Provider) {
   const update = provider.availableUpdate;
   if (!update || provider.updatePolicy === "pinned") return;
   release.review(provider.sourceId, provider.providerId, update.version);
-  if (!release.open) errorMessage = "The update is no longer listed. Refresh the provider source and try again.";
+  if (!release.open) error = "The update is no longer listed. Refresh the provider source and try again.";
 }
 
 function chooseProviderVersion(provider: Provider) {
@@ -239,7 +239,7 @@ function chooseProviderVersion(provider: Provider) {
     .get(provider.sourceId)
     ?.availableProviders.find((available) => available.providerId === provider.providerId)?.versions;
   release.review(provider.sourceId, provider.providerId, versions?.includes(provider.version) ? provider.version : "");
-  if (!release.open) errorMessage = "The source doesn't list any versions. Refresh it and try again.";
+  if (!release.open) error = "The source doesn't list any versions. Refresh it and try again.";
 }
 
 async function changePolicy(provider: Provider, updatePolicy: Provider["updatePolicy"]) {
@@ -250,13 +250,13 @@ async function changePolicy(provider: Provider, updatePolicy: Provider["updatePo
 }
 
 function requestProviderRemoval(provider: Provider) {
-  removalErrorMessage = "";
+  removeError = "";
   pendingRemoval = { kind: "provider", provider };
   removeOpen = true;
 }
 
 function requestSourceRemoval(source: ProviderSource) {
-  removalErrorMessage = "";
+  removeError = "";
   pendingRemoval = { kind: "source", source };
   removeOpen = true;
 }
@@ -271,7 +271,7 @@ async function confirmRemoval() {
       target.kind === "provider"
         ? removeProvider(target.provider.providerId, { signal })
         : removeProviderSource(target.source.id, { signal }),
-    (message) => (removalErrorMessage = message),
+    (message) => (removeError = message),
   );
   if (succeeded) {
     removeOpen = false;
@@ -283,16 +283,16 @@ function changeRemoveOpen(open: boolean) {
   removeOpen = open;
   if (!open && !removalPending()) {
     pendingRemoval = undefined;
-    removalErrorMessage = "";
+    removeError = "";
   }
 }
 
-function removalKey(target: RemovalTarget): string {
+function removalKey(target: RemovalTarget) {
   return target.kind === "provider" ? `provider:${target.provider.providerId}` : `source:${target.source.id}:remove`;
 }
 
-function removalPending(): boolean {
-  return Boolean(pendingRemoval && pending[removalKey(pendingRemoval)]);
+function removalPending() {
+  return !!(pendingRemoval && pending[removalKey(pendingRemoval)]);
 }
 
 async function runMutation(
@@ -303,7 +303,7 @@ async function runMutation(
   const signal = lifecycleController.signal;
   if (signal.aborted || pending[key]) return false;
   pending = { ...pending, [key]: true };
-  errorMessage = "";
+  error = "";
   try {
     await mutation(signal);
     if (signal.aborted) return false;
@@ -315,7 +315,7 @@ async function runMutation(
     await loadProviders();
     if (signal.aborted) return false;
     if (onError) onError(message);
-    else errorMessage = message;
+    else error = message;
     return false;
   } finally {
     if (!signal.aborted) pending = { ...pending, [key]: false };
@@ -328,11 +328,11 @@ function sourceSchedule(source: ProviderSource) {
   return `Checks every ${formatInterval(source.checks.intervalMinutes)}`;
 }
 
-function removalTitle(): string {
+function removalTitle() {
   return pendingRemoval?.kind === "source" ? "Remove provider source?" : "Remove provider?";
 }
 
-function removalDescription(): string {
+function removalDescription() {
   if (!pendingRemoval) return "";
   if (pendingRemoval.kind === "source") {
     const { id, repositoryUrl } = pendingRemoval.source;
@@ -382,18 +382,18 @@ function removalDescription(): string {
   </SearchToolbar>
   <div class="min-h-0 flex-1 overflow-y-auto">
     <div class="flex w-full flex-col">
-      {#if !loaded && errorMessage}
+      {#if !loaded && error}
         <UnavailableState
           title="Providers unavailable"
-          description={errorMessage}
+          description={error}
           onretry={loadProviders}
         />
-      {:else if errorMessage}
+      {:else if error}
         <Notice
           banner
-          dismiss={{ label: "Dismiss error", onclick: () => (errorMessage = "") }}
+          dismiss={{ label: "Dismiss error", onclick: () => (error = "") }}
         >
-          {errorMessage}
+          {error}
         </Notice>
       {/if}
 
@@ -429,7 +429,7 @@ function removalDescription(): string {
           {/snippet}
         </Notice>
       {/if}
-      <div hidden={view !== "sources" || (!loaded && !!errorMessage)}>
+      <div hidden={view !== "sources" || (!loaded && !!error)}>
         <section
           aria-labelledby="trusted-sources-heading"
           class="min-w-0"
@@ -442,9 +442,9 @@ function removalDescription(): string {
           </h2>
           <ProviderSourceForm
             open={showSourceForm}
-            pending={Boolean(pending["source:add"])}
+            busy={!!pending["source:add"]}
             oncancel={toggleSourceForm}
-            onerror={(message) => (errorMessage = message)}
+            onerror={(message) => (error = message)}
             onsave={addSource}
           />
           {#if loading && !sources.length}
@@ -504,11 +504,8 @@ function removalDescription(): string {
                   {#snippet actions()}
                     <Switch
                       aria-label={`Allow providers from ${source.repositoryUrl} to run`}
-                      bind:checked={
-                        () => !source.revokedAt, (checked) => void changeSourceTrust(source, Boolean(checked))
-                      }
-                      disabled={Boolean(pending[`source:${source.id}`]) ||
-                        Boolean(pending[`source:${source.id}:remove`])}
+                      bind:checked={() => !source.revokedAt, (checked) => void changeSourceTrust(source, !!checked)}
+                      disabled={!!pending[`source:${source.id}`] || !!pending[`source:${source.id}:remove`]}
                     />
                     <RefreshButton
                       size="sm"
@@ -518,8 +515,7 @@ function removalDescription(): string {
                       onclick={() => refreshSource(source)}
                     />
                     <IconButton
-                      disabled={Boolean(pending[`source:${source.id}:remove`]) ||
-                        Boolean(pending[`source:${source.id}`])}
+                      disabled={!!pending[`source:${source.id}:remove`] || !!pending[`source:${source.id}`]}
                       size="sm"
                       label={`Remove source ${source.repositoryUrl}`}
                       onclick={() => requestSourceRemoval(source)}
@@ -532,7 +528,7 @@ function removalDescription(): string {
                   {#snippet details()}
                     <ProviderSourceDetails
                       {source}
-                      pending={!!pending[`source:${source.id}`] || !!pending[`source:${source.id}:remove`]}
+                      busy={!!pending[`source:${source.id}`] || !!pending[`source:${source.id}:remove`]}
                       onsave={(checks, onerror) =>
                         runMutation(
                           `source:${source.id}`,
@@ -559,7 +555,7 @@ function removalDescription(): string {
         </section>
       </div>
 
-      <div hidden={view !== "providers" || (!loaded && !!errorMessage)}>
+      <div hidden={view !== "providers" || (!loaded && !!error)}>
         <section
           aria-labelledby="provider-directory-heading"
           class="min-w-0"
@@ -741,7 +737,7 @@ function removalDescription(): string {
       title={removalTitle()}
       confirmLabel="Remove"
       busy={removalPending()}
-      error={removalErrorMessage}
+      error={removeError}
       onconfirm={confirmRemoval}
     >
       {removalDescription()}

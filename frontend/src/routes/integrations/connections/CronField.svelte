@@ -13,9 +13,10 @@ type Props = {
 let { field, value, disabled, onapply }: Props = $props();
 
 const id = $props.id();
-const title = $derived(field.title ?? field.label);
 let open = $state(false);
 let exact = $state<number>();
+const title = $derived(field.title ?? field.label);
+
 const inRange = (number: number | undefined): number is number =>
   number !== undefined && Number.isInteger(number) && number >= field.min && number <= field.max;
 

@@ -7,9 +7,9 @@ import { onDestroy, onMount } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { identifierSettings, setIdentifierSettings } from "#/lib/api/generated/client.ts";
 
-type Props = { sourceId: string; sourceName: string; onclose: () => void; onsave?: () => void };
+type Props = { sourceId: string; sourceName: string; onsaved?: () => void; onclose: () => void };
 
-let { sourceId, sourceName, onclose, onsave }: Props = $props();
+let { sourceId, sourceName, onsaved, onclose }: Props = $props();
 
 const controller = new AbortController();
 let counts = $state<Map<string, number>>();
@@ -50,7 +50,7 @@ async function save() {
   error = "";
   try {
     await setIdentifierSettings(sourceId, { preferred, ignored }, { signal: controller.signal });
-    onsave?.();
+    onsaved?.();
     onclose();
   } catch (cause) {
     if (!controller.signal.aborted) error = getErrorMessage(cause, "Couldn't save identifier settings.");

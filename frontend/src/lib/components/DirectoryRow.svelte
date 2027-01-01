@@ -18,14 +18,14 @@ type Props = {
   icon: IconComponent;
   images?: ArtworkImage[];
   inline?: boolean;
-  leading?: Snippet;
-  metadata: Snippet;
   status: { label: string; tone: ChipTone; pending?: boolean };
-  actions: Snippet;
-  details?: Snippet;
   detailsLabel?: string;
   detailsDisabled?: boolean;
   disclosure?: { expanded: boolean; controls: string; toggle: () => void };
+  leading?: Snippet;
+  metadata: Snippet;
+  actions: Snippet;
+  details?: Snippet;
   children?: Snippet;
 };
 
@@ -36,14 +36,14 @@ let {
   icon: Icon,
   images,
   inline = false,
-  leading,
-  metadata,
   status,
-  actions,
-  details,
   detailsLabel,
   detailsDisabled = false,
   disclosure,
+  leading,
+  metadata,
+  actions,
+  details,
   children,
 }: Props = $props();
 

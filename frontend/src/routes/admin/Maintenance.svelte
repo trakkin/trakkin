@@ -9,11 +9,11 @@ import AdminSection from "#/routes/admin/AdminSection.svelte";
 
 type Props = {
   overview: Overview;
-  busy: boolean;
+  loading: boolean;
   onrefresh: () => Promise<void>;
 };
 
-let { overview, busy, onrefresh }: Props = $props();
+let { overview, loading, onrefresh }: Props = $props();
 
 let checking = $state(false);
 let failed = $derived(overview.releaseCheckFailed);
@@ -59,7 +59,7 @@ async function check() {
       title={failed ? "Couldn't check GitHub for updates. Try again." : undefined}
       aria-live="polite"
       loading={checking}
-      disabled={busy}
+      disabled={loading}
       onclick={check}
     >
       {failed ? "Check failed \u00b7 Retry" : "Check for updates"}

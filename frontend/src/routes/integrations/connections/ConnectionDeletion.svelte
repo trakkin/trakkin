@@ -1,8 +1,8 @@
 <script lang="ts">
 import { AlertDialog, LoadingState } from "@trakkin/svelte";
-import { onDestroy } from "svelte";
+import { getAbortSignal, onDestroy } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import { type Connection, type ConnectionDeletionImpact } from "#/lib/api/connections.ts";
+import type { Connection, ConnectionDeletionImpact } from "#/lib/api/connections.ts";
 import { deleteConnection, getConnectionDeletionImpact } from "#/lib/api/generated/client.ts";
 
 type Props = {
@@ -14,63 +14,63 @@ type Props = {
 
 let { connection, onclose, ondeleted, onrestorefocus }: Props = $props();
 
+const lifetime = new AbortController();
 let open = $state(false);
 let impact = $state<ConnectionDeletionImpact>();
-let loading = $state(false);
-let deleting = $state(false);
 let forget = $state(false);
+let loading = $state(false);
+let busy = $state(false);
 let error = $state("");
-let session = 0;
-const controller = new AbortController();
-onDestroy(() => controller.abort());
+/** Aborted when the dialog closes. Disconnecting goes on without it. */
+let visit: AbortSignal;
+const blocked = $derived(!impact || impact.activeDiscoveryCount !== "0");
 
 $effect(() => {
-  const target = connection;
-  const current = ++session;
-  open = Boolean(target);
+  open = !!connection;
   impact = undefined;
   forget = false;
-  deleting = false;
+  busy = false;
   error = "";
-  loading = Boolean(target);
-  if (!target) return;
-  const inspectionController = new AbortController();
-  void getConnectionDeletionImpact(target.id, { signal: inspectionController.signal })
-    .then((result) => {
-      if (current === session && !controller.signal.aborted) impact = result;
-    })
-    .catch((cause: unknown) => {
-      if (current === session && !inspectionController.signal.aborted && !controller.signal.aborted) {
-        error = getErrorMessage(cause, "Couldn't check whether discovery is running.");
-      }
-    })
-    .finally(() => {
-      if (current === session && !controller.signal.aborted) loading = false;
-    });
-  return () => inspectionController.abort();
+  loading = !!connection;
+  if (!connection) return;
+  visit = getAbortSignal();
+  void loadImpact(connection.id, visit);
 });
 
+onDestroy(() => lifetime.abort());
+
+async function loadImpact(id: string, signal: AbortSignal) {
+  try {
+    const result = await getConnectionDeletionImpact(id, { signal });
+    if (!signal.aborted) impact = result;
+  } catch (cause) {
+    if (!signal.aborted) error = getErrorMessage(cause, "Couldn't check whether discovery is running.");
+  } finally {
+    if (!signal.aborted) loading = false;
+  }
+}
+
 async function confirm() {
-  const target = connection;
-  if (!target || !impact || impact.activeDiscoveryCount !== "0" || deleting) return;
-  const current = session;
+  if (!connection || blocked || busy) return;
+  const { id } = connection;
+  const { signal } = lifetime;
+  const current = visit;
   const permanent = forget;
-  deleting = true;
+  busy = true;
   error = "";
   try {
-    await deleteConnection(target.id, { confirmed: true, forget }, { signal: controller.signal });
-    if (controller.signal.aborted) return;
-    ondeleted(target.id, permanent);
-    if (current === session) onclose();
+    await deleteConnection(id, { confirmed: true, forget }, { signal });
+    if (signal.aborted) return;
+    ondeleted(id, permanent);
+    if (!current.aborted) onclose();
   } catch (cause) {
-    if (current === session && !controller.signal.aborted) {
+    if (!current.aborted)
       error = getErrorMessage(
         cause,
         permanent ? "Couldn't forget this connection." : "Couldn't disconnect this account.",
       );
-    }
   } finally {
-    if (current === session && !controller.signal.aborted) deleting = false;
+    if (!current.aborted) busy = false;
   }
 }
 </script>
@@ -84,9 +84,9 @@ async function confirm() {
   <AlertDialog.Confirm
     title={`Disconnect ${connection?.displayName ?? "connection"}?`}
     confirmLabel={forget ? "Forget permanently" : "Disconnect"}
-    busy={deleting}
+    {busy}
     allowCloseWhileBusy
-    disabled={!impact || impact.activeDiscoveryCount !== "0"}
+    disabled={blocked}
     {error}
     onconfirm={confirm}
     onCloseAutoFocus={(event) => {
@@ -102,14 +102,14 @@ async function confirm() {
           inline
           label="Checking for active discovery&hellip;"
         />
-      {:else if impact && impact.activeDiscoveryCount !== "0"}
+      {:else if impact && blocked}
         <p class="mt-4 text-label text-danger">Wait for library discovery to finish before disconnecting.</p>
       {:else if impact}
         <label class="mt-4 flex gap-2 text-label">
           <input
             type="checkbox"
             bind:checked={forget}
-            disabled={deleting}
+            disabled={busy}
           />Forget this connection and permanently delete its local libraries and policies
         </label>
       {/if}

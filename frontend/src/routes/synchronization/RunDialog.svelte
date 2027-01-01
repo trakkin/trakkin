@@ -15,10 +15,10 @@ type Props = {
   policies: Policy[];
   onclose: () => void;
   onedit: (policy: Policy) => void;
-  onupdate: (detail: RunDetail) => void;
+  onupdated: (detail: RunDetail) => void;
 };
 
-let { detail, loading, directory, policies, onclose, onedit, onupdate }: Props = $props();
+let { detail, loading, directory, policies, onclose, onedit, onupdated }: Props = $props();
 
 const run = $derived(detail?.run);
 </script>
@@ -65,7 +65,7 @@ const run = $derived(detail?.run);
           {directory}
           {policies}
           {onedit}
-          {onupdate}
+          {onupdated}
         />
       {/key}
     {:else if loading}

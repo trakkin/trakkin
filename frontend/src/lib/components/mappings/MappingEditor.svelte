@@ -34,15 +34,18 @@ $effect(() => {
 });
 
 $effect(() => {
-  if (!open || source) return;
-  const signal = getAbortSignal();
-  void loadSourceDirectory(signal)
-    .then(({ sources }) => {
-      if (signal.aborted) return;
-      allLibraries = { ...mappingEditorSource, sources: { ...mappingLibraries(sources), all: "All libraries" } };
-    })
-    .catch(() => {});
+  if (open && !source) void loadLibraries(getAbortSignal());
 });
+
+async function loadLibraries(signal: AbortSignal) {
+  try {
+    const { sources } = await loadSourceDirectory(signal);
+    if (signal.aborted) return;
+    allLibraries = { ...mappingEditorSource, sources: { ...mappingLibraries(sources), all: "All libraries" } };
+  } catch {
+    // The editor can search without a list of libraries.
+  }
+}
 
 async function upload() {
   if (!fileInput) return;

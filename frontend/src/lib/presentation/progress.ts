@@ -1,4 +1,4 @@
-const maximumTicks = 4_294_967_295n;
+const maxTicks = 4_294_967_295n;
 
 export function formatProgress(ticks: number, scale: number): string {
   let a = ticks;
@@ -28,6 +28,6 @@ export function parseProgress(text: string, scale: number): number {
     throw new Error(`Enter an exact multiple of ${formatProgress(1, scale)}.`);
   }
   const ticks = numerator / denominator;
-  if (ticks > maximumTicks) throw new Error("Progress exceeds the provider's supported range.");
+  if (ticks > maxTicks) throw new Error("Progress exceeds the provider's supported range.");
   return Number(ticks);
 }

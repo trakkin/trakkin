@@ -13,11 +13,20 @@ type Props = { children: Snippet };
 
 let { children }: Props = $props();
 
+const request = latestRequest();
 let error = $state("");
-const checks = latestRequest();
+
+onMount(() => {
+  const stop = watchSignOut(resolve("/"), recheck);
+  void refresh();
+  return () => {
+    request.cancel();
+    stop?.();
+  };
+});
 
 async function refresh() {
-  const signal = checks.start();
+  const signal = request.start();
   error = "";
   try {
     const value = await getSession({ signal });
@@ -31,15 +40,6 @@ function recheck() {
   setSession(undefined);
   void refresh();
 }
-
-onMount(() => {
-  const stop = watchSignOut(resolve("/"), recheck);
-  void refresh();
-  return () => {
-    checks.cancel();
-    stop?.();
-  };
-});
 </script>
 
 <svelte:window

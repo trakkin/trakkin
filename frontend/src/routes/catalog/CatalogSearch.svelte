@@ -23,36 +23,36 @@ type Props = {
 
 let { source, text, filter, oninput, onsubmit, onfilter }: Props = $props();
 
-let requested = $state(false);
-let attempt = $state(0);
-let fields = $state.raw<CatalogFilter[]>();
-let loadError = $state("");
-const needed = $derived(requested || !!filter);
-const applied = $derived(decodeFilters(filter, fields ?? [], limits));
-const match = $derived(applied?.match ?? "all");
-
-$effect(() => {
-  if (!needed) return;
-  void attempt;
-  const signal = getAbortSignal();
-  fields = undefined;
-  loadError = "";
-  void catalogFilters(source.id, { signal }).then(
-    (result) => {
-      if (!signal.aborted) fields = result;
-    },
-    (error) => {
-      if (!signal.aborted) loadError = getErrorMessage(error, "Couldn't load filter hints.");
-    },
-  );
-});
-
 const icons = { catalog: BookOpen, identifiers: Hash, tracking: CircleCheck, metadata: Tags };
 const editor = filterEditor<CatalogFilter>({
   parseValue,
   icon: (group) => icons[group],
   groupLabel: sentenceLabel,
 });
+let requested = $state(false);
+let revision = $state(0);
+let fields = $state.raw<CatalogFilter[]>();
+let error = $state("");
+const needed = $derived(requested || !!filter);
+const applied = $derived(decodeFilters(filter, fields ?? [], limits));
+const match = $derived(applied?.match ?? "all");
+
+$effect(() => {
+  if (!needed) return;
+  void revision;
+  void loadFields(source.id, getAbortSignal());
+});
+
+async function loadFields(sourceId: string, signal: AbortSignal) {
+  fields = undefined;
+  error = "";
+  try {
+    const result = await catalogFilters(sourceId, { signal });
+    if (!signal.aborted) fields = result;
+  } catch (cause) {
+    if (!signal.aborted) error = getErrorMessage(cause, "Couldn't load filter hints.");
+  }
+}
 </script>
 
 <FilterSearch
@@ -65,12 +65,12 @@ const editor = filterEditor<CatalogFilter>({
   {fields}
   {match}
   filters={applied?.filters ?? null}
-  error={loadError}
+  {error}
   {oninput}
   {onsubmit}
   onrequest={() => {
     requested = true;
-    if (loadError) attempt++;
+    if (error) revision++;
   }}
   onfilter={(filters, mode) => onfilter(encodeFilters(filters, mode, limits))}
 />

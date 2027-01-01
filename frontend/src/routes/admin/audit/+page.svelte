@@ -36,13 +36,13 @@ const outcomes = [
   { value: "success", label: "Successful" },
   { value: "failed", label: "Failed" },
 ];
-const requests = latestRequest();
+const request = latestRequest();
 let search = $state("");
 let resource = $state("all");
 let outcome = $state("all");
 let entries = $state.raw<AuditEvent[]>([]);
 let selected = $state<AuditEvent>();
-let busy = $state(true);
+let loading = $state(true);
 let more = $state(false);
 let error = $state("");
 const filters = $derived({
@@ -52,9 +52,18 @@ const filters = $derived({
 });
 const filtered = $derived(!!filters.search || !!filters.resource || filters.failed !== undefined);
 
+$effect(() => {
+  const delay = filters.search ? 180 : 0;
+  const timer = setTimeout(() => void load(), delay);
+  return () => {
+    clearTimeout(timer);
+    request.cancel();
+  };
+});
+
 async function load(before?: number) {
-  const signal = requests.start();
-  busy = true;
+  const signal = request.start();
+  loading = true;
   error = "";
   try {
     const events = await auditHistory({ ...filters, before }, { signal });
@@ -64,21 +73,12 @@ async function load(before?: number) {
   } catch (cause) {
     if (!signal.aborted) error = getErrorMessage(cause, "Couldn't load audit history.");
   } finally {
-    if (!signal.aborted) busy = false;
+    if (!signal.aborted) loading = false;
   }
 }
-
-$effect(() => {
-  const delay = filters.search ? 180 : 0;
-  const timer = setTimeout(() => void load(), delay);
-  return () => {
-    clearTimeout(timer);
-    requests.cancel();
-  };
-});
 </script>
 
-<AdminFrame refresh={{ label: "Refresh audit history", loading: busy, onclick: () => void load() }}>
+<AdminFrame refresh={{ label: "Refresh audit history", loading: loading, onclick: () => void load() }}>
   <SearchToolbar
     label="Audit filters"
     searchLabel="Search audit history"
@@ -105,7 +105,7 @@ $effect(() => {
       description={error}
       onretry={() => load()}
     />
-  {:else if !entries.length && busy}<LoadingState label="Loading audit history&hellip;" />
+  {:else if !entries.length && loading}<LoadingState label="Loading audit history&hellip;" />
   {:else if !entries.length && filtered}<NoResults
       title="No matching actions"
       onclear={() => {
@@ -171,7 +171,7 @@ $effect(() => {
       </Table>
       {#if error}<Notice>{error}</Notice>{/if}
       {#if more}<Button
-          loading={busy}
+          {loading}
           onclick={() => load(entries.at(-1)?.id)}
         >
           Load older actions

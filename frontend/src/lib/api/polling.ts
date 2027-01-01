@@ -7,14 +7,14 @@ export async function pollTask<Task extends { id: string }>(
     interval: number;
     finished: (task: Task) => boolean;
     signal: AbortSignal;
-    onProgress?: (task: Task) => void;
+    onprogress?: (task: Task) => void;
   },
 ): Promise<Task> {
-  const { interval, finished, signal, onProgress } = options;
+  const { interval, finished, signal, onprogress } = options;
   let current = initial;
   for (;;) {
     signal.throwIfAborted();
-    onProgress?.(current);
+    onprogress?.(current);
     if (finished(current)) return current;
     await abortableDelay(interval, signal);
     for (let failures = 0; ; failures++) {

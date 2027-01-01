@@ -4,6 +4,7 @@ import BookOpen from "@lucide/svelte/icons/book-open";
 import GitMerge from "@lucide/svelte/icons/git-merge";
 import { Button, Chip, Dialog, LoadingState, MediaArtwork, Notice } from "@trakkin/svelte";
 import { sentenceLabel } from "@trakkin/svelte/format";
+import { getAbortSignal } from "svelte";
 import { catalogHref } from "#/lib/api/catalog.ts";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { getActivity, type Activity, type ActivityDetail } from "#/lib/api/generated/client.ts";
@@ -12,7 +13,6 @@ import { activityIconStyle, activityKindLabel, activityStyle } from "#/lib/prese
 import { artworkImages } from "#/lib/presentation/artwork.ts";
 import { formatInstant } from "#/lib/presentation/format.ts";
 import { triggerLabel } from "#/lib/presentation/synchronization.ts";
-import { sessionRequest } from "#/lib/state/session.ts";
 import ActivityConnection from "#/routes/activity/ActivityConnection.svelte";
 import ActivityEvidence from "#/routes/activity/ActivityEvidence.svelte";
 import ActivityMetadata from "#/routes/activity/ActivityMetadata.svelte";
@@ -27,42 +27,38 @@ type Props = {
 
 let { event, position, total, onselect, onclose }: Props = $props();
 
-let returnId: string | undefined;
 let detail = $state<ActivityDetail>();
 let loading = $state(false);
 let error = $state("");
 let revision = $state(0);
-
+let returnId: string | undefined;
 const id = $derived(event?.id);
 const shown = $derived(detail?.event.id === id ? detail?.event : event);
 const evidence = $derived(detail?.event.id === id ? detail?.evidence : undefined);
+
+$effect(() => {
+  void revision;
+  detail = undefined;
+  error = "";
+  loading = !!id;
+  if (id) void load(id, getAbortSignal());
+});
+
+async function load(id: string, signal: AbortSignal) {
+  try {
+    const result = await getActivity(id, { signal });
+    if (!signal.aborted) detail = result;
+  } catch (cause) {
+    if (!signal.aborted) error = getErrorMessage(cause, "Couldn't load the details.");
+  } finally {
+    if (!signal.aborted) loading = false;
+  }
+}
 
 function close() {
   returnId = event?.id;
   onclose();
 }
-
-$effect(() => {
-  const selected = id;
-  void revision;
-  detail = undefined;
-  error = "";
-  loading = !!selected;
-  if (!selected) return;
-  const request = new AbortController();
-  const signal = AbortSignal.any([request.signal, sessionRequest().signal]);
-  void getActivity(selected, { signal })
-    .then((value) => {
-      if (!signal.aborted) detail = value;
-    })
-    .catch((cause) => {
-      if (!signal.aborted) error = getErrorMessage(cause, "Couldn't load the details.");
-    })
-    .finally(() => {
-      if (!signal.aborted) loading = false;
-    });
-  return () => request.abort();
-});
 </script>
 
 <Dialog.Root

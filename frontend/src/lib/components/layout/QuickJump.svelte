@@ -31,7 +31,7 @@ import {
 } from "@trakkin/svelte";
 import { joined } from "@trakkin/svelte/format";
 import { Command } from "bits-ui";
-import { tick } from "svelte";
+import { getAbortSignal, tick } from "svelte";
 import { catalogHref } from "#/lib/api/catalog.ts";
 import { getCatalog } from "#/lib/api/generated/client.ts";
 import { mappingHref } from "#/lib/api/mappings.ts";
@@ -144,21 +144,7 @@ $effect(() => {
 $effect(() => {
   if (!open) return;
   void revision;
-  loading = true;
-  sources = [];
-  directoryFailed = false;
-  const controller = new AbortController();
-  void loadSourceDirectory(controller.signal)
-    .then((directory) => {
-      if (!controller.signal.aborted) sources = directory.sources;
-    })
-    .catch(() => {
-      if (!controller.signal.aborted) directoryFailed = true;
-    })
-    .finally(() => {
-      if (!controller.signal.aborted) loading = false;
-    });
-  return () => controller.abort();
+  void loadLibraries(getAbortSignal());
 });
 
 $effect(() => {
@@ -169,8 +155,7 @@ $effect(() => {
   const text = search;
   const queue = sources.filter(({ source }) => source.availability === "available");
   if (!queue.length) return;
-  const controller = new AbortController();
-  const { signal } = controller;
+  const signal = getAbortSignal();
   searching = true;
   const timer = setTimeout(async () => {
     const hits = new Map<string, Destination>();
@@ -202,11 +187,22 @@ $effect(() => {
     await Promise.all(Array.from({ length: 3 }, searchLibraries));
     if (!signal.aborted) searching = false;
   }, 300);
-  return () => {
-    clearTimeout(timer);
-    controller.abort();
-  };
+  return () => clearTimeout(timer);
 });
+
+async function loadLibraries(signal: AbortSignal) {
+  loading = true;
+  sources = [];
+  directoryFailed = false;
+  try {
+    const directory = await loadSourceDirectory(signal);
+    if (!signal.aborted) sources = directory.sources;
+  } catch {
+    if (!signal.aborted) directoryFailed = true;
+  } finally {
+    if (!signal.aborted) loading = false;
+  }
+}
 
 async function select(href: string) {
   opener = undefined;

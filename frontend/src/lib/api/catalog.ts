@@ -27,7 +27,7 @@ export function activeScan(scan?: Api.Scan | null): boolean {
   return scan?.status === "queued" || scan?.status === "running";
 }
 
-export async function waitForScan(scan: Api.Scan, signal: AbortSignal, onProgress?: (value: Api.Scan) => void) {
+export async function waitForScan(scan: Api.Scan, signal: AbortSignal, onprogress?: (value: Api.Scan) => void) {
   return pollTask(
     scan,
     async () => {
@@ -35,7 +35,7 @@ export async function waitForScan(scan: Api.Scan, signal: AbortSignal, onProgres
       if (!latest || latest.id !== scan.id) throw new Error("This scan is no longer current.");
       return latest;
     },
-    { interval: 700, finished: (value) => !activeScan(value), signal, onProgress },
+    { interval: 700, finished: (value) => !activeScan(value), signal, onprogress },
   );
 }
 

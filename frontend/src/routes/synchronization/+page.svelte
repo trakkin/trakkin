@@ -4,12 +4,11 @@ import { page } from "$app/state";
 import ArrowLeft from "@lucide/svelte/icons/arrow-left";
 import { AlertDialog, Button, Notice, PageFrame, Tabs, UnavailableState } from "@trakkin/svelte";
 import { refreshWhileVisible } from "@trakkin/svelte/polling";
-import { onDestroy, untrack } from "svelte";
+import { getAbortSignal, onDestroy, untrack } from "svelte";
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
 import * as Api from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import { loadSourceDirectory, type SourceDirectory } from "#/lib/api/source-directory.ts";
-import { sessionRequest } from "#/lib/state/session.ts";
 import { onCreateAction } from "#/lib/utils/create-action.svelte.ts";
 import FindingsPanel from "#/routes/synchronization/FindingsPanel.svelte";
 import PolicyOverview from "#/routes/synchronization/PolicyOverview.svelte";
@@ -43,6 +42,47 @@ onCreateAction(
   () => (editor = {}),
 );
 
+$effect(() => {
+  void revision;
+  const signal = getAbortSignal();
+  void load(signal);
+  refreshWhileVisible(
+    signal,
+    () => 30_000,
+    async (signal) => {
+      if (loading || editor || removal || starting) return;
+      const [sources, available] = await Promise.all([loadSourceDirectory(signal), Api.policies({ signal })]);
+      if (!signal.aborted && !editor) {
+        directory = sources;
+        policies = available;
+        setupError = "";
+      }
+    },
+  );
+});
+
+$effect(() => {
+  const run = runParam;
+  if (run) untrack(() => void open(run));
+});
+
+onDestroy(detailsRequest.cancel);
+
+async function load(signal: AbortSignal) {
+  loading = true;
+  setupError = "";
+  try {
+    const [sources, available] = await Promise.all([loadSourceDirectory(signal), Api.policies({ signal })]);
+    if (signal.aborted) return;
+    directory = sources;
+    policies = available;
+  } catch (cause) {
+    if (!signal.aborted) setupError = getErrorMessage(cause, "Couldn't load synchronization.");
+  } finally {
+    if (!signal.aborted) loading = false;
+  }
+}
+
 function refresh() {
   error = "";
   revision++;
@@ -65,54 +105,11 @@ function duplicate(policy: Api.Policy) {
   editor = { draft: { ...policy.draft, name, enabled: false } };
 }
 
-$effect(() => {
-  void revision;
-  const request = new AbortController();
-  const signal = AbortSignal.any([request.signal, sessionRequest().signal]);
-  loading = true;
-  setupError = "";
-  void Promise.all([loadSourceDirectory(signal), Api.policies({ signal })])
-    .then(([sources, available]) => {
-      if (!signal.aborted) {
-        directory = sources;
-        policies = available;
-      }
-    })
-    .catch((cause) => {
-      if (!signal.aborted) setupError = getErrorMessage(cause, "Couldn't load synchronization.");
-    })
-    .finally(() => {
-      if (!signal.aborted) loading = false;
-    });
-  refreshWhileVisible(
-    signal,
-    () => 30_000,
-    async (signal) => {
-      if (loading || editor || removal || starting) return;
-      const [sources, available] = await Promise.all([loadSourceDirectory(signal), Api.policies({ signal })]);
-      if (!signal.aborted && !editor) {
-        directory = sources;
-        policies = available;
-        setupError = "";
-      }
-    },
-  );
-  return () => request.abort();
-});
-
-$effect(() => {
-  const run = runParam;
-  if (run) untrack(() => void open(run));
-});
-onDestroy(detailsRequest.cancel);
-
 async function save(draft: Api.PolicyDraft) {
   const current = editor;
-  const { signal } = sessionRequest();
-  if (current?.policy)
-    await Api.updatePolicy(current.policy.id, { policy: draft, revision: current.policy.revision }, { signal });
-  else await Api.createPolicy(draft, { signal });
-  if (!signal.aborted && editor === current) {
+  if (current?.policy) await Api.updatePolicy(current.policy.id, { policy: draft, revision: current.policy.revision });
+  else await Api.createPolicy(draft);
+  if (editor === current) {
     editor = undefined;
     revision++;
   }
@@ -127,48 +124,44 @@ function confirmRemove(policy: Api.Policy, trigger: HTMLElement) {
 async function remove() {
   if (!removal || deleting) return;
   const { id } = removal;
-  const { signal } = sessionRequest();
   deleting = true;
   deleteError = "";
   try {
-    await Api.removePolicy(id, { signal });
-    if (signal.aborted) return;
+    await Api.removePolicy(id);
     policies = policies.filter((policy) => policy.id !== id);
     removal = undefined;
     refresh();
   } catch (cause) {
-    if (!signal.aborted) deleteError = getErrorMessage(cause, "Couldn't delete the policy.");
+    deleteError = getErrorMessage(cause, "Couldn't delete the policy.");
   } finally {
-    if (!signal.aborted) deleting = false;
+    deleting = false;
   }
 }
 
 async function start(policy: Api.Policy, preview: boolean) {
-  const { signal } = sessionRequest();
   starting = { id: policy.id, preview };
   error = "";
   try {
-    const result = await Api.start(policy.id, { preview }, { signal }).catch(async (cause: unknown) => {
+    const result = await Api.start(policy.id, { preview }).catch(async (cause: unknown) => {
       if (!(cause instanceof ApiRequestError) || cause.code !== "synchronization_changed") throw cause;
-      const available = await Api.policies({ signal });
+      const available = await Api.policies();
       const active = available.find(({ id }) => id === policy.id)?.activeRun;
       if (!active) throw cause;
-      return Api.run(active.id, { signal });
+      return Api.run(active.id);
     });
-    if (signal.aborted) return;
     detailsRequest.cancel();
     loadingRun = false;
     detail = result;
     revision++;
   } catch (cause) {
-    if (!signal.aborted) error = getErrorMessage(cause, "Couldn't start the run.");
+    error = getErrorMessage(cause, "Couldn't start the run.");
   } finally {
-    if (!signal.aborted) starting = undefined;
+    starting = undefined;
   }
 }
 
 async function open(id: string) {
-  const signal = detailsRequest.start(sessionRequest().signal);
+  const signal = detailsRequest.start();
   error = "";
   loadingRun = true;
   detail = undefined;
@@ -309,7 +302,7 @@ async function closeRun() {
   {policies}
   onclose={closeRun}
   onedit={edit}
-  onupdate={(value) => {
+  onupdated={(value) => {
     if (detail?.run.id !== value.run.id) return;
     if (detail.run.status !== value.run.status) revision++;
     detail = value;

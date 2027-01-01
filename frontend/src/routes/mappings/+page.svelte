@@ -53,7 +53,7 @@ const pageLimit = 50;
 let mappingState = $state<MappingState>();
 let mappingSources = $state<MappingSource[]>([]);
 let loading = $state(true);
-let errorMessage = $state("");
+let error = $state("");
 const filters = $derived(mappingFilters(routePage.url.searchParams));
 let pages = $state<MappingPage[]>([]);
 let pageIndex = $state(0);
@@ -114,23 +114,23 @@ $effect(() => {
   void loadPage({ ...params, expectedFingerprint: fingerprint });
 });
 
-async function loadState(): Promise<void> {
+async function loadState() {
   const signal = stateRequest.start(lifecycle.signal);
   loading = true;
-  errorMessage = "";
+  error = "";
   try {
     const [next, sources] = await Promise.all([getMappingState({ signal }), getMappingSources({ signal })]);
     if (signal.aborted) return;
     mappingState = next;
     mappingSources = sources.sources;
   } catch (cause) {
-    if (!signal.aborted) errorMessage = message(cause);
+    if (!signal.aborted) error = message(cause);
   } finally {
     if (!signal.aborted) loading = false;
   }
 }
 
-async function loadPage(params: QueryMappingsParams): Promise<void> {
+async function loadPage(params: QueryMappingsParams) {
   const signal = pageRequest.start(lifecycle.signal);
   queryLoading = true;
   queryError = "";
@@ -153,13 +153,13 @@ async function loadPage(params: QueryMappingsParams): Promise<void> {
   }
 }
 
-function showPage(index: number): void {
+function showPage(index: number) {
   pageIndex = index;
   if (viewport) viewport.scrollTop = 0;
   selected = undefined;
 }
 
-async function nextPage(): Promise<void> {
+async function nextPage() {
   const page = currentPage;
   if (!page?.nextCursor || queryLoading) return;
   if (pages[pageIndex + 1]) {
@@ -169,7 +169,7 @@ async function nextPage(): Promise<void> {
   await loadPage({ ...query, expectedFingerprint: page.fingerprint, cursor: page.nextCursor });
 }
 
-function handleQueryError(cause: unknown): void {
+function handleQueryError(cause: unknown) {
   if (cause instanceof ApiRequestError && cause.code === "mappings_changed") {
     void loadState();
   } else {
@@ -177,7 +177,7 @@ function handleQueryError(cause: unknown): void {
   }
 }
 
-function sourceName(id: string): string {
+function sourceName(id: string) {
   if (id === "local") return "Local changes";
   return mappingSources.find((source) => source.id === id)?.displayName ?? id;
 }
@@ -195,15 +195,15 @@ async function closeDetails() {
   trigger?.focus();
 }
 
-function message(cause: unknown): string {
+function message(cause: unknown) {
   return getErrorMessage(cause, "Couldn't load mappings.");
 }
 
-function rememberFocus(): void {
+function rememberFocus() {
   returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
 }
 
-function restoreFocus(event: Event): void {
+function restoreFocus(event: Event) {
   event.preventDefault();
   (returnFocus?.isConnected && returnFocus !== document.body
     ? returnFocus
@@ -211,7 +211,7 @@ function restoreFocus(event: Event): void {
   )?.focus();
 }
 
-async function prepareEditor(query: MappingEditorQuery, signal: AbortSignal): Promise<void> {
+async function prepareEditor(query: MappingEditorQuery, signal: AbortSignal) {
   editorFingerprint = mappingState?.fingerprint ?? "";
   try {
     const claim = query.edit ? await findClaim(query.edit, signal) : undefined;
@@ -225,13 +225,13 @@ async function prepareEditor(query: MappingEditorQuery, signal: AbortSignal): Pr
   }
 }
 
-async function openingDraft(claim: MappingResult | undefined, signal: AbortSignal): Promise<MappingDraft> {
+async function openingDraft(claim: MappingResult | undefined, signal: AbortSignal) {
   if (claim) return mappingDraft(claim.canonicalRecord, signal);
   if (filters.endpoint) return mappingDraftFrom(filters.endpoint, signal);
   return { text: "", form: null, entries: {} };
 }
 
-async function findClaim(claimId: string, signal: AbortSignal): Promise<MappingResult> {
+async function findClaim(claimId: string, signal: AbortSignal) {
   const claim =
     currentPage?.items.find((item) => item.claimId === claimId) ??
     (await queryMappings({ claimId, limit: 1 }, { signal })).items[0];
@@ -239,7 +239,7 @@ async function findClaim(claimId: string, signal: AbortSignal): Promise<MappingR
   return claim;
 }
 
-async function submitEditor(record: string): Promise<void> {
+async function submitEditor(record: string) {
   busy = true;
   stateRequest.cancel();
   loading = false;
@@ -263,7 +263,7 @@ async function submitEditor(record: string): Promise<void> {
   }
 }
 
-async function changeDecision(claim: MappingResult): Promise<void> {
+async function changeDecision(claim: MappingResult) {
   if (!mappingState || busy) return;
   busy = true;
   queryError = "";
@@ -280,7 +280,7 @@ async function changeDecision(claim: MappingResult): Promise<void> {
   }
 }
 
-function confirmRemove(claim: MappingResult, action: "delete" | "revert" = "delete"): void {
+function confirmRemove(claim: MappingResult, action: "delete" | "revert" = "delete") {
   if (!mappingState || busy) return;
   rememberFocus();
   removeTarget = claim;
@@ -290,7 +290,7 @@ function confirmRemove(claim: MappingResult, action: "delete" | "revert" = "dele
   removeOpen = true;
 }
 
-async function removeMapping(): Promise<void> {
+async function removeMapping() {
   if (!removeFingerprint || !removeTarget || busy) return;
   busy = true;
   removeError = "";
@@ -315,13 +315,13 @@ async function removeMapping(): Promise<void> {
   refresh={{ label: "Refresh mappings", loading, disabled: busy, onclick: loadState }}
 >
   {#if $currentUser?.admin}<MappingNavigation />{/if}
-  {#if errorMessage && mappingState}<Notice banner>{errorMessage}</Notice>{/if}
+  {#if error && mappingState}<Notice banner>{error}</Notice>{/if}
   {#if loading && !mappingState}
     <LoadingState label="Loading mappings&hellip;" />
   {:else if !mappingState}
     <UnavailableState
       title="Mappings unavailable"
-      description={errorMessage}
+      description={error}
       onretry={loadState}
     />
   {:else}

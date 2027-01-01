@@ -19,9 +19,9 @@ type Props = {
 
 let { provider, busy, trusted, onpolicy, onconnect, onupdate, onremove }: Props = $props();
 
+let requested = $state<boolean>();
 const name = $derived(providerName(provider));
 const pinned = $derived(provider.updatePolicy === "pinned");
-let requested = $state<boolean>();
 const automatic = $derived(requested ?? provider.updatePolicy === "automatic");
 const updateHint = $derived(
   pinned

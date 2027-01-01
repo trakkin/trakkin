@@ -4,17 +4,14 @@ import { activeScan, requireCompletedScan, waitForScan } from "#/lib/api/catalog
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { latestScan, startScan, type Scan } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
-import { sessionRequest } from "#/lib/state/session.ts";
 
-export function catalogScan({
-  sourceId,
-  reload,
-  report,
-}: {
+type Options = {
   sourceId: () => string | undefined;
   reload: () => Promise<void>;
   report: (message: string) => void;
-}) {
+};
+
+export function catalogScan({ sourceId, reload, report }: Options) {
   const request = latestRequest();
   let scan = $state<Scan>();
   let busy = $state(false);
@@ -26,7 +23,7 @@ export function catalogScan({
     busy = false;
     scan = undefined;
     if (!source) return;
-    const signal = AbortSignal.any([getAbortSignal(), sessionRequest().signal]);
+    const signal = getAbortSignal();
     let initialized = false;
     async function check(signal: AbortSignal) {
       if (busy || !source) return;
@@ -45,22 +42,22 @@ export function catalogScan({
       }
       initialized = true;
     }
-    untrack(() => {
-      void check(signal)
-        .catch((cause: unknown) => {
-          if (!signal.aborted) report(getErrorMessage(cause, "Couldn't check the scan."));
-        })
-        .finally(() => {
-          if (!signal.aborted) refreshWhileVisible(signal, () => (activeScan(scan) ? 1_500 : 15_000), check);
-        });
-    });
+    async function watch() {
+      try {
+        await check(signal);
+      } catch (cause) {
+        if (!signal.aborted) report(getErrorMessage(cause, "Couldn't check the scan."));
+      }
+      if (!signal.aborted) refreshWhileVisible(signal, () => (activeScan(scan) ? 1_500 : 15_000), check);
+    }
+    untrack(() => void watch());
     return request.cancel;
   });
 
   async function start() {
     const source = sourceId();
     if (!source || busy || activeScan(active)) return;
-    const signal = request.start(sessionRequest().signal);
+    const signal = request.start();
     busy = true;
     report("");
     try {

@@ -8,6 +8,7 @@ import ListOrdered from "@lucide/svelte/icons/list-ordered";
 import Plus from "@lucide/svelte/icons/plus";
 import { MappingOperator, relationLabel } from "@trakkin/mapping-editor";
 import { Button, LoadingState, Notice, SectionHeading } from "@trakkin/svelte";
+import { getAbortSignal } from "svelte";
 import { getItemIdentifiers } from "#/lib/api/catalog.ts";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { queryMappings, type Item, type ItemIdentifiers, type MappingResult } from "#/lib/api/generated/client.ts";
@@ -18,36 +19,28 @@ import CatalogMatches from "#/lib/components/mappings/CatalogMatches.svelte";
 import MappingReferences from "#/lib/components/mappings/MappingReferences.svelte";
 import { currentUser } from "#/lib/state/session.ts";
 
-type Request = { endpoint: string; cursor?: string };
-type Cursor = { fingerprint: string; pending: Request[] };
-const batchSize = 10;
-
 type Props = { item: Item; sourceId: string; sourceName: string };
+
+type Request = { endpoint: string; cursor?: string };
+
+type Cursor = { fingerprint: string; pending: Request[] };
 
 let { item, sourceId, sourceName }: Props = $props();
 
+const batchSize = 10;
+const results = new PagedResults<MappingResult, Cursor>("Couldn't load mappings.");
 let identifiers = $state<ItemIdentifiers>();
-let failure = $state("");
+let error = $state("");
+let revision = $state(0);
 let ordering = $state(false);
 const endpoints = $derived([
   ...new Set([...(identifiers?.own ?? []), ...(identifiers?.alternates ?? [])].map(({ root }) => root)),
 ]);
-const results = new PagedResults<MappingResult, Cursor>("Couldn't load mappings.");
 const mappings = $derived([...new Map(results.items.map((mapping) => [mapping.claimId, mapping])).values()]);
-let revision = $state(0);
 
 $effect(() => {
   void revision;
-  const controller = new AbortController();
-  identifiers = undefined;
-  failure = "";
-  getItemIdentifiers(sourceId, item.key, controller.signal).then(
-    (value) => (identifiers = value),
-    (cause) => {
-      if (!controller.signal.aborted) failure = getErrorMessage(cause, "Couldn't load identifiers.");
-    },
-  );
-  return () => controller.abort();
+  void loadIdentifiers(getAbortSignal());
 });
 
 $effect(() => {
@@ -55,6 +48,17 @@ $effect(() => {
   const initial = endpoints.map((endpoint) => ({ endpoint }));
   results.start((cursor, signal) => fetchBatch(cursor?.pending ?? initial, cursor?.fingerprint, signal));
 });
+
+async function loadIdentifiers(signal: AbortSignal) {
+  identifiers = undefined;
+  error = "";
+  try {
+    const result = await getItemIdentifiers(sourceId, item.key, signal);
+    if (!signal.aborted) identifiers = result;
+  } catch (cause) {
+    if (!signal.aborted) error = getErrorMessage(cause, "Couldn't load identifiers.");
+  }
+}
 
 async function fetchBatch(pending: Request[], expectedFingerprint: string | undefined, signal: AbortSignal) {
   const batch = pending.slice(0, batchSize);
@@ -94,9 +98,9 @@ async function fetchBatch(pending: Request[], expectedFingerprint: string | unde
       Match order
     </Button>
   </div>
-  {#if failure}
+  {#if error}
     <Notice tone="warning">
-      {failure}
+      {error}
       {#snippet actions()}<Button
           size="sm"
           variant="ghost"
@@ -131,8 +135,8 @@ async function fetchBatch(pending: Request[], expectedFingerprint: string | unde
   <IdentifierPrecedence
     {sourceId}
     {sourceName}
+    onsaved={() => revision++}
     onclose={() => (ordering = false)}
-    onsave={() => revision++}
   />
 {/if}
 <section
@@ -215,7 +219,7 @@ async function fetchBatch(pending: Request[], expectedFingerprint: string | unde
         </li>
       {/each}
     </ul>
-  {:else if results.loading || (!identifiers && !failure)}
+  {:else if results.loading || (!identifiers && !error)}
     <LoadingState
       inline
       label="Loading mappings&hellip;"

@@ -7,13 +7,13 @@ import SourcePublisher from "#/routes/integrations/providers/SourcePublisher.sve
 
 type Props = {
   open: boolean;
-  pending: boolean;
+  busy: boolean;
   oncancel: () => void;
   onerror: (message: string) => void;
   onsave: (input: TrustProviderSourceRequest) => Promise<boolean>;
 };
 
-let { open, pending, oncancel, onerror, onsave }: Props = $props();
+let { open, busy, oncancel, onerror, onsave }: Props = $props();
 
 const defaultChecks = { enabled: true, intervalMinutes: 360 };
 let checks = $state(defaultChecks);
@@ -31,7 +31,7 @@ function resetTrust() {
 }
 
 async function addSource(browseOnly = false) {
-  if (pending) return;
+  if (busy) return;
   let signer: ProviderPublisher | undefined;
   if (publisher?.method === "keyless") {
     const issuer = publisher.issuer.trim();
@@ -81,7 +81,7 @@ async function addSource(browseOnly = false) {
     >
       <TextInput
         id="provider-source-url"
-        disabled={pending}
+        disabled={busy}
         placeholder="http://127.0.0.1:5000/trakkin/trakkin-providers"
         required
         spellcheck={false}
@@ -94,11 +94,11 @@ async function addSource(browseOnly = false) {
     <SourcePublisher
       bind:publisher
       onedit={resetTrust}
-      disabled={pending}
+      disabled={busy}
     />
     <SourceChecks
       bind:checks
-      disabled={pending}
+      disabled={busy}
     />
     <p class="text-meta text-text-secondary">
       Providers can run code on this server, access the network and use credentials for their connections.
@@ -108,7 +108,7 @@ async function addSource(browseOnly = false) {
         id="provider-source-confirmation"
         title="Allow Trakkin to run code from this source"
         bind:checked={trustConfirmed}
-        disabled={pending}
+        disabled={busy}
       />
       <label
         class="text-label leading-5 text-text-secondary"
@@ -122,20 +122,20 @@ async function addSource(browseOnly = false) {
         onclick={oncancel}
         size="sm"
         variant="ghost"
-        disabled={pending}
+        disabled={busy}
       >
         Cancel
       </Button>
       <Button
         size="sm"
-        disabled={pending || !repositoryUrl.trim()}
+        disabled={busy || !repositoryUrl.trim()}
         onclick={() => addSource(true)}
       >
         Browse only
       </Button>
       <Button
         disabled={!repositoryUrl.trim() || !trustConfirmed}
-        loading={pending}
+        loading={busy}
         icon={ShieldCheck}
         type="submit"
         variant="primary"

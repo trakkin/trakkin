@@ -5,7 +5,7 @@ import PackageOpen from "@lucide/svelte/icons/package-open";
 import Plus from "@lucide/svelte/icons/plus";
 import X from "@lucide/svelte/icons/x";
 import { Button, EmptyState, Field, IconButton, LoadingState, Notice, Select, TextInput } from "@trakkin/svelte";
-import { onDestroy, tick, untrack } from "svelte";
+import { getAbortSignal, onDestroy, tick, untrack } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import type { ConnectionDirectoryEntry } from "#/lib/api/connections.ts";
 import {
@@ -16,85 +16,64 @@ import {
   listProviderSources,
 } from "#/lib/api/generated/client.ts";
 import { type ProviderChoice, providerChoices } from "#/lib/presentation/providers.ts";
-import { currentUser, sessionRequest } from "#/lib/state/session.ts";
+import { currentUser } from "#/lib/state/session.ts";
 import { providerReleaseWorkflow } from "#/routes/integrations/providers/provider-release-workflow.svelte.ts";
 import ProviderReleaseReview from "#/routes/integrations/providers/ProviderReleaseReview.svelte";
 import ReleasePolicy from "#/routes/integrations/providers/ReleasePolicy.svelte";
+
 type Props = {
   open: boolean;
+  selectedProvider?: string;
   oncreated: (connection: ConnectionDirectoryEntry, reveal: boolean) => void;
   onclose: () => void;
-  selectedProvider?: string;
 };
 
-let { open, oncreated, onclose, selectedProvider = "" }: Props = $props();
+let { open, selectedProvider = "", oncreated, onclose }: Props = $props();
 
+const lifetime = new AbortController();
 let providers = $state<ProviderChoice[]>([]);
-let loadingProviders = $state(true);
-let providerError = $state("");
-let retry = $state(0);
+let installed = $state<ProviderResponse[]>([]);
+let repositories = $state<ProviderSourceResponse[]>([]);
 let providerId = $state("");
-let appliedSelection = "";
 let name = $state("");
+let loading = $state(true);
+let loadError = $state("");
+let revision = $state(0);
 let busy = $state(false);
 let error = $state("");
-const controller = new AbortController();
-const requestScope = sessionRequest();
-const signal = AbortSignal.any([controller.signal, requestScope.signal]);
-let repositories = $state<ProviderSourceResponse[]>([]);
-let installed = $state<ProviderResponse[]>([]);
+let appliedSelection = "";
+/** Aborted when the form closes. A connection that is still being created then appears in the list instead. */
+let visit: AbortSignal;
 const release = providerReleaseWorkflow(
   () => repositories,
   () => installed,
-  signal,
+  lifetime.signal,
 );
 const choice = $derived(providers.find((item) => item.value === providerId));
 const installation = $derived(choice?.installation);
+
 $effect(() => {
-  const selected = open && !loadingProviders && !providerError && installation;
+  const selected = open && !loading && !loadError && installation;
   const id = providerId;
   untrack(() => {
     if (selected) release.review(selected.sourceId, id, selected.version);
     else release.close();
   });
 });
-let session = 0;
+
 $effect(() => {
-  const visible = open;
-  const current = ++session;
   busy = false;
-  if (visible)
-    void tick().then(() => {
-      if (open && session === current && !signal.aborted) document.getElementById("connection-name")?.focus();
-    });
-});
-onDestroy(() => controller.abort());
-$effect(() => {
   if (!open) return;
-  void retry;
-  const request = new AbortController();
-  void loadProviders(AbortSignal.any([signal, request.signal]));
-  return () => request.abort();
+  visit = getAbortSignal();
+  void focusName(visit);
 });
 
-async function loadProviders(signal: AbortSignal) {
-  loadingProviders = true;
-  providerError = "";
-  try {
-    const result = await Promise.all([
-      listProviders({ signal }),
-      $currentUser?.admin ? listProviderSources({ signal }) : [],
-    ]);
-    if (!signal.aborted) {
-      [installed, repositories] = result;
-      providers = providerChoices(installed, repositories);
-    }
-  } catch (cause) {
-    if (!signal.aborted) providerError = getErrorMessage(cause, "Couldn't load providers.");
-  } finally {
-    if (!signal.aborted) loadingProviders = false;
-  }
-}
+$effect(() => {
+  if (!open) return;
+  void revision;
+  void load(getAbortSignal());
+});
+
 $effect(() => {
   if (selectedProvider !== appliedSelection) {
     appliedSelection = selectedProvider;
@@ -103,58 +82,85 @@ $effect(() => {
   if (!providers.some((provider) => provider.value === providerId))
     providerId = providers.find((provider) => provider.value === selectedProvider)?.value ?? providers[0]?.value ?? "";
 });
+
+onDestroy(() => lifetime.abort());
+
+async function focusName(signal: AbortSignal) {
+  await tick();
+  if (!signal.aborted) document.getElementById("connection-name")?.focus();
+}
+
+async function load(signal: AbortSignal) {
+  loading = true;
+  loadError = "";
+  try {
+    const loaded = await Promise.all([
+      listProviders({ signal }),
+      $currentUser?.admin ? listProviderSources({ signal }) : [],
+    ]);
+    if (signal.aborted) return;
+    [installed, repositories] = loaded;
+    providers = providerChoices(installed, repositories);
+  } catch (cause) {
+    if (!signal.aborted) loadError = getErrorMessage(cause, "Couldn't load providers.");
+  } finally {
+    if (!signal.aborted) loading = false;
+  }
+}
+
 async function submit(event: SubmitEvent) {
   event.preventDefault();
-  if (busy || loadingProviders || providerError || !choice) return;
+  if (busy || loading || loadError || !choice) return;
   busy = true;
   error = "";
-  const submittedSession = session;
-  const submittedName = name.trim() || choice.name;
-  const submittedProvider = providerId;
+  const { signal } = lifetime;
+  const current = visit;
+  const displayName = name.trim() || choice.name;
+  const submitted = providerId;
   try {
     if (installation) {
-      const reviewed = release.inspection;
-      const mutate = release.reviewedMutation();
-      if (!reviewed || !mutate || release.providerId !== submittedProvider)
-        throw new Error("Review a compatible release before continuing.");
-      const current = (await listProviders({ signal })).find((provider) => provider.providerId === submittedProvider);
-      if (!open || session !== submittedSession || signal.aborted || reviewed !== release.inspection) return;
-      if (current && current.indexDigest !== reviewed.indexDigest)
-        throw new Error("A different release has been installed. Reopen the connection form.");
-      const added = current ?? (await mutate(signal));
-      if (!added || !open || signal.aborted || session !== submittedSession) return;
+      const added = await install(submitted, current);
+      if (!added) return;
       installed = [...installed, added];
       providers = providerChoices(installed, repositories);
     }
     const connection = await createConnection(
-      { providerId: submittedProvider, displayName: submittedName, settings: [], secrets: [] },
+      { providerId: submitted, displayName, settings: [], secrets: [] },
       { signal },
     );
-    if (!signal.aborted) {
-      const owns =
-        open &&
-        session === submittedSession &&
-        (name.trim() || choice?.name) === submittedName &&
-        providerId === submittedProvider;
-      const provider = installed.find((item) => item.providerId === submittedProvider);
-      oncreated(
-        {
-          ...connection,
-          icon: null,
-          providerIcon: provider?.icon ?? null,
-          providerName: provider?.name,
-          sources: [],
-        },
-        owns,
-      );
-      if (owns) name = "";
-    }
+    if (signal.aborted) return;
+    const unchanged = !current.aborted && (name.trim() || choice?.name) === displayName && providerId === submitted;
+    const provider = installed.find((item) => item.providerId === submitted);
+    oncreated(
+      {
+        ...connection,
+        icon: null,
+        providerIcon: provider?.icon ?? null,
+        providerName: provider?.name,
+        sources: [],
+      },
+      unchanged,
+    );
+    if (unchanged) name = "";
   } catch (cause) {
-    if (!signal.aborted && session === submittedSession)
-      error = getErrorMessage(cause, "Couldn't create the connection.");
+    if (!current.aborted) error = getErrorMessage(cause, "Couldn't create the connection.");
   } finally {
-    if (session === submittedSession) busy = false;
+    if (!current.aborted) busy = false;
   }
+}
+
+async function install(id: string, current: AbortSignal) {
+  const { signal } = lifetime;
+  const reviewed = release.inspection;
+  const mutate = release.reviewedMutation();
+  if (!reviewed || !mutate || release.providerId !== id)
+    throw new Error("Review a compatible release before continuing.");
+  const existing = (await listProviders({ signal })).find((provider) => provider.providerId === id);
+  if (current.aborted || reviewed !== release.inspection) return;
+  if (existing && existing.indexDigest !== reviewed.indexDigest)
+    throw new Error("A different release has been installed. Reopen the connection form.");
+  const added = existing ?? (await mutate(signal));
+  return current.aborted ? undefined : added;
 }
 </script>
 
@@ -183,7 +189,7 @@ async function submit(event: SubmitEvent) {
             bind:value={providerId}
             items={providers.map((provider) => ({ value: provider.value, label: provider.label }))}
             required
-            disabled={busy || loadingProviders || Boolean(providerError)}
+            disabled={busy || loading || !!loadError}
           />
         </Field>
         <Field
@@ -198,17 +204,17 @@ async function submit(event: SubmitEvent) {
           />
         </Field>
       </div>
-      {#if loadingProviders}
+      {#if loading}
         <LoadingState
           inline
           label="Loading providers&hellip;"
         />
-      {:else if providerError}
+      {:else if loadError}
         <Notice>
-          {providerError}
+          {loadError}
           {#snippet actions()}<Button
               size="sm"
-              onclick={() => (retry += 1)}
+              onclick={() => revision++}
             >
               Retry
             </Button>{/snippet}
@@ -265,10 +271,7 @@ async function submit(event: SubmitEvent) {
           type="submit"
           variant="primary"
           loading={busy}
-          disabled={loadingProviders ||
-            Boolean(providerError) ||
-            !providerId ||
-            Boolean(installation && release.disabled)}
+          disabled={loading || !!loadError || !providerId || !!(installation && release.disabled)}
         >
           {#if busy}Preparing connection&hellip;{:else}Continue<ArrowRight
               aria-hidden="true"

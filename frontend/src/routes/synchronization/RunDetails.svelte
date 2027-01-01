@@ -3,16 +3,15 @@ import ArrowRight from "@lucide/svelte/icons/arrow-right";
 import CheckCheck from "@lucide/svelte/icons/check-check";
 import GitCompare from "@lucide/svelte/icons/git-compare";
 import { Button, Dialog, Disclosure, EmptyState, LoadingState, Notice, Tabs } from "@trakkin/svelte";
-import { countLabel, sentenceLabel } from "@trakkin/svelte/format";
+import { countLabel, joined, sentenceLabel } from "@trakkin/svelte/format";
 import { refreshWhileVisible } from "@trakkin/svelte/polling";
-import { onDestroy } from "svelte";
+import { getAbortSignal, onDestroy } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import * as Api from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import type { SourceDirectory } from "#/lib/api/source-directory.ts";
 import RecoveryAction from "#/lib/components/RecoveryAction.svelte";
 import { strategies } from "#/lib/presentation/policy.ts";
-import { sessionRequest } from "#/lib/state/session.ts";
 import FindingsPanel from "#/routes/synchronization/FindingsPanel.svelte";
 import RunChange from "#/routes/synchronization/RunChange.svelte";
 import RunChanges from "#/routes/synchronization/RunChanges.svelte";
@@ -22,22 +21,23 @@ type Props = {
   directory: SourceDirectory;
   policies: Api.Policy[];
   onedit: (policy: Api.Policy) => void;
-  onupdate: (detail: Api.RunDetail) => void;
+  onupdated: (detail: Api.RunDetail) => void;
 };
 
-let { detail, directory, policies, onedit, onupdate }: Props = $props();
+let { detail, directory, policies, onedit, onupdated }: Props = $props();
 
 let busy = $state(false);
 let revision = $state(0);
 let error = $state("");
 let refreshError = $state("");
+let section = $state<string>();
+let viewport = $state<HTMLDivElement>();
+const commands = latestRequest();
 const preparing = $derived(detail.run.status === "queued" || detail.run.status === "planning");
 const active = $derived(preparing || detail.run.status === "applying");
 const reviewable = $derived(
   detail.run.writeCount > 0 && (detail.run.status === "awaiting_review" || detail.run.status === "previewed"),
 );
-let section = $state<string>();
-let viewport = $state<HTMLDivElement>();
 const activeSection = $derived(section ?? (!detail.run.writeCount && detail.run.findingCount ? "findings" : "changes"));
 const libraries = $derived(
   new Map([...directory.sources, ...directory.unavailable].map((entry) => [entry.source.id, entry])),
@@ -47,26 +47,39 @@ const route = $derived(
     ? [libraries.get(detail.request.sources[0]), libraries.get(detail.request.destinations[0])]
     : undefined,
 );
-const commands = latestRequest();
 const impact = $derived(detail.impact);
 const summary = $derived(
-  impact
-    ? [
-        impact.entryRemovals && countLabel(impact.entryRemovals, "library entry removal"),
-        impact.listRemovals && countLabel(impact.listRemovals, "list removal"),
-        impact.noteChanges && countLabel(impact.noteChanges, "note change"),
-        impact.entries && countLabel(impact.entries, "new entry", "new entries"),
-        impact.clearances && countLabel(impact.clearances, "change that clears a field", "changes that clear a field"),
-        impact.ratingChanges && countLabel(impact.ratingChanges, "rating change"),
-        impact.statusChanges && countLabel(impact.statusChanges, "possible status change"),
-        impact.completionChanges && countLabel(impact.completionChanges, "possible completion change"),
-        impact.history && countLabel(impact.history, "history entry", "history entries"),
-        impact.undated && `${impact.undated.toLocaleString()} without a date`,
-      ]
-        .filter(Boolean)
-        .join(" \u00b7 ")
-    : "",
+  impact &&
+    joined(
+      impact.entryRemovals && countLabel(impact.entryRemovals, "library entry removal"),
+      impact.listRemovals && countLabel(impact.listRemovals, "list removal"),
+      impact.noteChanges && countLabel(impact.noteChanges, "note change"),
+      impact.entries && countLabel(impact.entries, "new entry", "new entries"),
+      impact.clearances && countLabel(impact.clearances, "change that clears a field", "changes that clear a field"),
+      impact.ratingChanges && countLabel(impact.ratingChanges, "rating change"),
+      impact.statusChanges && countLabel(impact.statusChanges, "possible status change"),
+      impact.completionChanges && countLabel(impact.completionChanges, "possible completion change"),
+      impact.history && countLabel(impact.history, "history entry", "history entries"),
+      impact.undated && `${impact.undated.toLocaleString()} without a date`,
+    ),
 );
+
+$effect(() => {
+  if (!active || busy) return;
+  const { id } = detail.run;
+  refreshWhileVisible(
+    getAbortSignal(),
+    () => 700,
+    async (signal) => {
+      const current = await Api.run(id, { signal });
+      if (signal.aborted) return;
+      refreshError = "";
+      if (current.run.status !== detail.run.status) revision++;
+      onupdated(current);
+    },
+    () => (refreshError = "Couldn't refresh this run. Trakkin will try again."),
+  );
+});
 
 onDestroy(commands.cancel);
 
@@ -75,31 +88,9 @@ function changeSection(value: string) {
   if (viewport) viewport.scrollTop = 0;
 }
 
-$effect(() => {
-  if (!active || busy) return;
-  const { id } = detail.run;
-  const request = new AbortController();
-  const signal = AbortSignal.any([request.signal, sessionRequest().signal]);
-  refreshWhileVisible(
-    signal,
-    () => 700,
-    async (signal) => {
-      const current = await Api.run(id, { signal });
-      if (signal.aborted) return;
-      refreshError = "";
-      if (current.run.status !== detail.run.status) revision++;
-      onupdate(current);
-    },
-    () => {
-      refreshError = "Couldn't refresh this run. Trakkin will try again.";
-    },
-  );
-  return () => request.abort();
-});
-
 async function perform(action: (signal: AbortSignal) => Promise<Api.RunDetail>) {
   if (busy) return;
-  const signal = commands.start(sessionRequest().signal);
+  const signal = commands.start();
   busy = true;
   error = "";
   refreshError = "";
@@ -107,7 +98,7 @@ async function perform(action: (signal: AbortSignal) => Promise<Api.RunDetail>) 
     const updated = await action(signal);
     if (!signal.aborted) {
       revision++;
-      onupdate(updated);
+      onupdated(updated);
     }
   } catch (cause) {
     if (!signal.aborted) error = getErrorMessage(cause, "Couldn't update the run.");

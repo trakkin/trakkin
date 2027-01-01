@@ -23,11 +23,11 @@ export function providerReleaseWorkflow(
   let inspection = $state<ProviderReleaseInspectionResponse>();
   let loading = $state(false);
   let error = $state("");
-  const open = $derived(Boolean(sourceId && providerId));
+  const open = $derived(!!sourceId && !!providerId);
   const source = $derived(getSources().find((entry) => entry.id === sourceId));
   const available = $derived(source?.availableProviders.find((provider) => provider.providerId === providerId));
-  const revoked = $derived(Boolean(source?.revokedAt));
-  const verified = $derived(Boolean(inspection?.publisher && !inspection.verificationError));
+  const revoked = $derived(!!source?.revokedAt);
+  const verified = $derived(!!(inspection?.publisher && !inspection.verificationError));
   const versions = $derived(available?.versions ?? []);
   const installed = $derived(getProviders().find((provider) => provider.providerId === providerId));
 
@@ -64,7 +64,7 @@ export function providerReleaseWorkflow(
     inspection = undefined;
     policy = "manual";
     error = "";
-    loading = open && Boolean(version);
+    loading = open && !!version;
     if (!loading) return;
     try {
       const release = await inspectProviderRelease(sourceId, providerId, version, { signal });
@@ -81,12 +81,10 @@ export function providerReleaseWorkflow(
   }
 
   const alreadyInstalled = $derived(
-    Boolean(
-      installed && inspection && installed.version === version && installed.indexDigest === inspection.indexDigest,
-    ),
+    !!(installed && inspection && installed.version === version && installed.indexDigest === inspection.indexDigest),
   );
   const newer = $derived(
-    Boolean(installed && versions.includes(version)) &&
+    !!(installed && versions.includes(version)) &&
       versions.indexOf(version) < versions.indexOf(installed?.version ?? ""),
   );
   const action = $derived.by(() => {
@@ -99,7 +97,7 @@ export function providerReleaseWorkflow(
 
   const disabled = $derived(
     inspection?.compatibility !== "compatible" ||
-      Boolean(inspection?.verificationError) ||
+      !!inspection?.verificationError ||
       alreadyInstalled ||
       installed?.updatePolicy === "pinned" ||
       revoked,
@@ -110,7 +108,7 @@ export function providerReleaseWorkflow(
     const reviewed = inspection;
     const digest = reviewed.indexDigest;
     const selected = { sourceId, providerId, version, indexDigest: digest, updatePolicy: policy };
-    const replacing = Boolean(installed);
+    const replacing = !!installed;
     return async (signal: AbortSignal) => {
       let added: ProviderResponse | undefined;
       if (replacing)

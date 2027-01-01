@@ -1,5 +1,5 @@
 import type { ChipTone } from "@trakkin/svelte";
-import { sentenceLabel } from "@trakkin/svelte/format";
+import { joined, sentenceLabel } from "@trakkin/svelte/format";
 import type { Connection, ConnectionSource } from "#/lib/api/connections.ts";
 
 export const connectionStatuses = {
@@ -12,15 +12,13 @@ export const connectionStatuses = {
 export function connectionSummary(connection: Connection, providerName: string | undefined, ...details: string[]) {
   const provider = providerName || connection.providerId.split(/[./]/).at(-1);
   const name = connection.displayName.trim().toLowerCase();
-  return [provider, ...details].filter((part) => part && part.trim().toLowerCase() !== name).join(" \u00b7 ");
+  return joined(...[provider, ...details].filter((part) => part?.trim().toLowerCase() !== name));
 }
 
 export function sourceSummary(source: ConnectionSource) {
-  return [
+  return joined(
     source.accountDisplayName,
     !source.included && "Not included",
     (source.included || source.availability !== "available") && sentenceLabel(source.availability),
-  ]
-    .filter(Boolean)
-    .join(" \u00b7 ");
+  );
 }

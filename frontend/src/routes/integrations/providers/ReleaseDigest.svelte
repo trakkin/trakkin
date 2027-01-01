@@ -1,5 +1,6 @@
 <script lang="ts">
 import { CopyButton } from "@trakkin/svelte";
+
 type Props = { label: string; value: string; note?: string };
 
 let { label, value, note }: Props = $props();

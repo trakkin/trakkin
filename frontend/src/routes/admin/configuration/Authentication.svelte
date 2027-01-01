@@ -3,9 +3,10 @@ import Clock from "@lucide/svelte/icons/clock";
 import LockKeyhole from "@lucide/svelte/icons/lock-keyhole";
 import ShieldCheck from "@lucide/svelte/icons/shield-check";
 import { LoadingState, Notice, Switch, UnavailableState } from "@trakkin/svelte";
-import { onMount } from "svelte";
+import { onDestroy, onMount } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { signInSettings, type SignInSettings } from "#/lib/api/generated/client.ts";
+import { latestRequest } from "#/lib/api/latest-request.ts";
 import { session } from "#/lib/state/session.ts";
 import AdminSection from "#/routes/admin/AdminSection.svelte";
 import OpenIdConnect from "#/routes/admin/configuration/OpenIdConnect.svelte";
@@ -16,22 +17,27 @@ import SettingRow from "#/routes/admin/configuration/SettingRow.svelte";
 
 let { settings, busy, onsave }: SectionProps = $props();
 
+const request = latestRequest();
 let methods = $state<SignInSettings>();
 let error = $state("");
 const passwords = $derived(setting(settings.options, "PASSWORD_ENABLED").value === "true");
 
-async function load() {
-  error = "";
-  try {
-    methods = await signInSettings();
-  } catch (cause) {
-    error = getErrorMessage(cause, "Couldn't load sign-in methods.");
-  }
-}
-
 onMount(() => {
   if (!$session?.authenticationDisabled) void load();
 });
+
+onDestroy(request.cancel);
+
+async function load() {
+  const signal = request.start();
+  error = "";
+  try {
+    const loaded = await signInSettings({ signal });
+    if (!signal.aborted) methods = loaded;
+  } catch (cause) {
+    if (!signal.aborted) error = getErrorMessage(cause, "Couldn't load sign-in methods.");
+  }
+}
 </script>
 
 {#snippet access()}

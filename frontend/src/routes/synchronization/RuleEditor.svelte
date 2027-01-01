@@ -5,7 +5,7 @@ import Layers from "@lucide/svelte/icons/layers";
 import Save from "@lucide/svelte/icons/save";
 import Workflow from "@lucide/svelte/icons/workflow";
 import { AlertDialog, Button, Notice, SectionHeading, TextInput } from "@trakkin/svelte";
-import { tick, untrack } from "svelte";
+import { getAbortSignal, tick, untrack } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { profile, type PolicyDraft, type Resolver, type Selected, type Selection } from "#/lib/api/generated/client.ts";
 import { policy } from "#/lib/api/generated/policy.ts";
@@ -19,7 +19,6 @@ import {
   resolvers,
   selections,
 } from "#/lib/presentation/policy.ts";
-import { sessionRequest } from "#/lib/state/session.ts";
 import PolicyData from "#/routes/synchronization/PolicyData.svelte";
 import PolicyMemberships from "#/routes/synchronization/PolicyMemberships.svelte";
 import PolicyRoute from "#/routes/synchronization/PolicyRoute.svelte";
@@ -34,6 +33,7 @@ type Props = {
 
 let { directory, initial, onsave, oncancel }: Props = $props();
 
+const id = $props.id();
 let draft = $state<PolicyDraft>(
   untrack(() =>
     structuredClone(
@@ -56,6 +56,15 @@ const initialRoute = untrack(() => ({
   destinations: [...draft.request.destinations],
 }));
 let reorderedSources = $state<string[]>();
+let rules = $state(untrack(() => ({ ...policy.rules, ...draft.request.rules })));
+let chosen = $state<Selected[]>(untrack(() => $state.snapshot(draft.request.selections) ?? [...policy.selections]));
+let profiles = $state<ProfileResults>({});
+let revision = $state(0);
+let error = $state("");
+let busy = $state(false);
+let discard = $state<() => void>();
+let attempted = $state(false);
+let form = $state<HTMLFormElement>();
 const libraryIds = $derived(directory.sources.map(({ source }) => source.id));
 const sourceOrder = $derived.by(() => {
   const ids = [...new Set([...libraryIds, ...initialRoute.sources, ...draft.request.sources])];
@@ -67,18 +76,6 @@ const sourceOrder = $derived.by(() => {
 const destinationOrder = $derived([
   ...new Set([...libraryIds, ...initialRoute.destinations, ...draft.request.destinations]),
 ]);
-
-let rules = $state(untrack(() => ({ ...policy.rules, ...draft.request.rules })));
-let chosen = $state<Selected[]>(untrack(() => $state.snapshot(draft.request.selections) ?? [...policy.selections]));
-let profiles = $state<ProfileResults>({});
-let revision = $state(0);
-let error = $state("");
-let busy = $state(false);
-let discard = $state<() => void>();
-let attempted = $state(false);
-let form = $state<HTMLFormElement>();
-const id = $props.id();
-
 const routeReady = $derived(draft.request.sources.length > 0 && draft.request.destinations.length > 0);
 const support = $derived(
   Object.fromEntries(
@@ -157,31 +154,10 @@ const dirty = $derived(snapshot() !== baseline);
 $effect(() => {
   const ids = selectedIds;
   void revision;
-  const cached = untrack(() => new Set(ids.filter((id) => profiles[id] !== undefined)));
-  const request = new AbortController();
-  const signal = AbortSignal.any([request.signal, sessionRequest().signal]);
-  for (const id of ids.filter((id) => !cached.has(id))) {
-    void profile(id, { signal })
-      .then((result) => {
-        if (!signal.aborted) profiles[id] = result;
-      })
-      .catch(() => {
-        if (!signal.aborted) profiles[id] = "unavailable";
-      });
-  }
-  return () => request.abort();
+  const signal = getAbortSignal();
+  const missing = untrack(() => ids.filter((id) => profiles[id] === undefined));
+  for (const id of missing) void loadProfile(id, signal);
 });
-
-function snapshot() {
-  const sources = sourceOrder.filter((id) => draft.request.sources.includes(id));
-  return JSON.stringify({ ...draft, request: { ...draft.request, sources, memberships, rules, selections: chosen } });
-}
-
-export function cancel() {
-  if (busy) return;
-  if (dirty) discard = oncancel;
-  else oncancel();
-}
 
 beforeNavigate((navigation) => {
   if (navigation.willUnload) {
@@ -201,6 +177,26 @@ beforeNavigate((navigation) => {
     else if (navigation.to) await goto(navigation.to.url);
   };
 });
+
+async function loadProfile(id: string, signal: AbortSignal) {
+  try {
+    const result = await profile(id, { signal });
+    if (!signal.aborted) profiles[id] = result;
+  } catch {
+    if (!signal.aborted) profiles[id] = "unavailable";
+  }
+}
+
+function snapshot() {
+  const sources = sourceOrder.filter((id) => draft.request.sources.includes(id));
+  return JSON.stringify({ ...draft, request: { ...draft.request, sources, memberships, rules, selections: chosen } });
+}
+
+export function cancel() {
+  if (busy) return;
+  if (dirty) discard = oncancel;
+  else oncancel();
+}
 
 function retry() {
   for (const id of selectedIds) if (profiles[id] === "unavailable") delete profiles[id];
@@ -336,9 +332,9 @@ async function save() {
           {safeguards}
           bind:rules
           counting={draft.request.progressCounting ?? policy.progressCounting}
-          onselection={select}
-          onresolver={resolve}
-          oncounting={(mode) => (draft.request.progressCounting = mode)}
+          onselect={select}
+          onresolve={resolve}
+          oncount={(mode) => (draft.request.progressCounting = mode)}
         />
         {#if warnings.length}
           <Notice

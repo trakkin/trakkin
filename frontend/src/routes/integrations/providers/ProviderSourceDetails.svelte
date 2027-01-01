@@ -9,11 +9,11 @@ import SourceChecks from "#/routes/integrations/providers/SourceChecks.svelte";
 type Props = {
   source: ProviderSourceResponse;
   installed: number;
-  pending: boolean;
+  busy: boolean;
   onsave: (checks: ProviderSourceChecks, onerror: (message: string) => void) => Promise<boolean>;
 };
 
-let { source, installed, pending, onsave }: Props = $props();
+let { source, installed, busy, onsave }: Props = $props();
 
 let draft = $state<ProviderSourceChecks>();
 let error = $state("");
@@ -31,7 +31,7 @@ function edit(value?: ProviderSourceChecks) {
 
 async function save(event: SubmitEvent) {
   event.preventDefault();
-  if (pending || !dirty) return;
+  if (busy || !dirty) return;
   error = "";
   saved = await onsave(checks, (message) => (error = message));
   if (saved) draft = undefined;
@@ -66,7 +66,7 @@ async function save(event: SubmitEvent) {
 >
   <SourceChecks
     bind:checks={() => checks, edit}
-    disabled={pending}
+    disabled={busy}
   />
   {#if source.revokedAt && checks.enabled}
     <p class="text-meta text-text-muted">Automatic checks will start when you trust this source.</p>
@@ -77,7 +77,7 @@ async function save(event: SubmitEvent) {
     <div class="flex justify-end gap-2">
       <Button
         size="sm"
-        disabled={pending}
+        disabled={busy}
         onclick={() => edit()}
       >
         Cancel
@@ -86,7 +86,7 @@ async function save(event: SubmitEvent) {
         type="submit"
         variant="primary"
         size="sm"
-        loading={pending}
+        loading={busy}
       >
         Save checks
       </Button>

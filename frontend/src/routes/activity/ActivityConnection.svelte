@@ -6,9 +6,9 @@ type Props = { event: Activity; detailed?: boolean };
 
 let { event, detailed = false }: Props = $props();
 
+let failed = $state<string>();
 const icon = $derived(event.providerIcon);
 const names = $derived([...new Set([event.connectionName, event.sourceName].filter(Boolean))]);
-let failed = $state<string>();
 </script>
 
 {#if names.length}

@@ -118,17 +118,17 @@ const auth = authenticationSession({
   connectionId: untrack(() => connection.id),
   signal: connectionSignal,
   saving: () => saving,
-  onMessage: (message) => (error = message),
-  onComplete: () => discover(),
+  onmessage: (message) => (error = message),
+  oncomplete: () => discover(),
 });
 const authentication = $derived(auth.step);
 let method = $derived(inspection?.authenticationMethods.find((candidate) => candidate.key === methodKey));
 let accountName = $derived(authentication?.accounts[0]?.displayName ?? sources[0]?.accountDisplayName ?? "");
 let setupPending = $derived(
-  Boolean(
+  !!(
     inspection?.authenticationMethods.length &&
     !inspection.configuredSecretKeys.length &&
-    authentication?.status !== "completed",
+    authentication?.status !== "completed"
   ),
 );
 const summary = $derived(

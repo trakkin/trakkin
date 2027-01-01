@@ -15,7 +15,7 @@ import CatalogBrowser from "#/routes/catalog/CatalogBrowser.svelte";
 
 let data = $state<SourceDirectory | null>(null);
 let loading = $state(true);
-let errorMessage = $state("");
+let error = $state("");
 const request = latestRequest();
 onMount(() => {
   void refresh();
@@ -25,12 +25,12 @@ onMount(() => {
 async function refresh() {
   const signal = request.start();
   loading = true;
-  errorMessage = "";
+  error = "";
   try {
     const snapshot = await loadSourceDirectory(signal);
     if (!signal.aborted) data = snapshot;
   } catch (cause) {
-    if (!signal.aborted) errorMessage = getErrorMessage(cause, "Couldn't load the catalog.");
+    if (!signal.aborted) error = getErrorMessage(cause, "Couldn't load the catalog.");
   } finally {
     if (!signal.aborted) loading = false;
   }
@@ -108,15 +108,15 @@ async function refresh() {
   {:else if !data}
     <UnavailableState
       title="Catalog unavailable"
-      description={errorMessage}
+      description={error}
       onretry={refresh}
     />
   {:else}
-    {#if errorMessage}<Notice
+    {#if error}<Notice
         banner
-        dismiss={{ label: "Dismiss refresh error", onclick: () => (errorMessage = "") }}
+        dismiss={{ label: "Dismiss refresh error", onclick: () => (error = "") }}
       >
-        {errorMessage}
+        {error}
       </Notice>{/if}
     <CatalogBrowser
       {data}

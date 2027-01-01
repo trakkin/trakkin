@@ -29,7 +29,7 @@ export function readCatalogLocation(url: ReadonlyURL): CatalogLocation {
     path,
     search: source ? (url.searchParams.get("q") ?? "") : "",
     filter: source ? (url.searchParams.get("filter") ?? "") : "",
-    descendants: Boolean(source) && url.searchParams.get("scope") === "descendants",
+    descendants: !!source && url.searchParams.get("scope") === "descendants",
     entry: source ? (url.searchParams.get("entry") ?? "") : "",
   };
 }

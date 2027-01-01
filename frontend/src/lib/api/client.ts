@@ -60,7 +60,7 @@ async function request(path: string, options: RequestInit = {}) {
   const response = await fetch(serverHref(path), { ...options, headers, signal });
   signal.throwIfAborted();
   const mediaType = response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
-  const isJson = mediaType === "application/json" || Boolean(mediaType?.endsWith("+json"));
+  const isJson = mediaType === "application/json" || !!mediaType?.endsWith("+json");
   if (response.status === 401 && session.user) {
     clearSession();
     signal.throwIfAborted();

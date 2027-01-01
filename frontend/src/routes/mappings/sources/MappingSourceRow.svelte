@@ -11,7 +11,7 @@ import Pencil from "@lucide/svelte/icons/pencil";
 import RefreshCw from "@lucide/svelte/icons/refresh-cw";
 import Trash from "@lucide/svelte/icons/trash";
 import { DropdownMenu, IconButton, MetadataGrid, Notice, Switch } from "@trakkin/svelte";
-import { formatTimestamp } from "@trakkin/svelte/format";
+import { countLabel, formatTimestamp } from "@trakkin/svelte/format";
 import { dragHandle } from "svelte-dnd-action";
 import { fromAction } from "svelte/attachments";
 import type { MappingSourceResponse as MappingSource } from "#/lib/api/generated/client.ts";
@@ -27,20 +27,19 @@ type Props = {
   handleId: string;
   priority?: number;
   reorderable: boolean;
-  onToggle: (checked: boolean) => void;
-  onRefresh: () => void;
-  onEdit: () => void;
-  onRemove: () => void;
-  onExport: () => void;
+  ontoggle: (checked: boolean) => void;
+  onrefresh: () => void;
+  onedit: () => void;
+  onremove: () => void;
+  onexport: () => void;
 };
 
-let { source, busy, sorting, handleId, priority, reorderable, onToggle, onRefresh, onEdit, onRemove, onExport }: Props =
+let { source, busy, sorting, handleId, priority, reorderable, ontoggle, onrefresh, onedit, onremove, onexport }: Props =
   $props();
 
 const health = $derived(sourceStatus(source));
 const disabled = $derived(busy || sorting);
 const local = $derived(source.kind === "local");
-const records = $derived(BigInt(source.cachedRecords));
 const href = $derived(mappingHref({ source: source.id }));
 
 const fields = $derived.by(() => {
@@ -99,7 +98,7 @@ const fields = $derived.by(() => {
     {/if}
   {/snippet}
   {#snippet metadata()}
-    <span class="shrink-0 tabular-nums">{records.toLocaleString()} {records === 1n ? "mapping" : "mappings"}</span>
+    <span class="shrink-0 tabular-nums">{countLabel(Number(source.cachedRecords), "mapping")}</span>
     <span aria-hidden="true">&middot;</span>
     {#if local}
       <span class="truncate">Shared across accounts</span>
@@ -129,7 +128,7 @@ const fields = $derived.by(() => {
       aria-label={`Use mappings from ${source.displayName}`}
       checked={source.enabled}
       {disabled}
-      onCheckedChange={onToggle}
+      onCheckedChange={ontoggle}
     />
     <DropdownMenu.Root>
       <DropdownMenu.Trigger {disabled}>
@@ -153,7 +152,7 @@ const fields = $derived.by(() => {
           </DropdownMenu.Item>
           <DropdownMenu.Item
             {disabled}
-            onSelect={onExport}
+            onSelect={onexport}
           >
             <Download
               aria-hidden="true"
@@ -163,14 +162,14 @@ const fields = $derived.by(() => {
         {:else}
           <DropdownMenu.Item
             disabled={disabled || !source.enabled || health.pending}
-            onSelect={onRefresh}
+            onSelect={onrefresh}
           >
             <RefreshCw
               aria-hidden="true"
               size={14}
             />Check for updates
           </DropdownMenu.Item>
-          <DropdownMenu.Item onSelect={onEdit}>
+          <DropdownMenu.Item onSelect={onedit}>
             <Pencil
               aria-hidden="true"
               size={14}
@@ -178,7 +177,7 @@ const fields = $derived.by(() => {
           </DropdownMenu.Item>
           <DropdownMenu.Item
             tone="danger"
-            onSelect={onRemove}
+            onSelect={onremove}
           >
             <Trash
               aria-hidden="true"
@@ -193,7 +192,7 @@ const fields = $derived.by(() => {
     <MetadataGrid items={fields} />
     {#if source.lastError}
       <Notice tone="warning">
-        <p>{source.consecutiveFailures} failed {source.consecutiveFailures === 1 ? "check" : "checks"}</p>
+        <p>{countLabel(source.consecutiveFailures, "failed check")}</p>
         <p class="mt-1 text-text-secondary">{source.lastError}</p>
         <p class="mt-1 text-meta text-text-muted">
           {source.revision ? "Cached mappings remain available." : "No mappings are available from this source yet."}

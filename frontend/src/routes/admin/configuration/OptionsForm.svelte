@@ -18,14 +18,14 @@ type Field = {
 };
 
 type Props = {
-  children?: Snippet;
   options: Setting[];
   fields: Field[];
   busy: boolean;
   onsave: (changes: SettingChange[]) => Promise<void>;
+  children?: Snippet;
 };
 
-let { children, options, fields, busy, onsave }: Props = $props();
+let { options, fields, busy, onsave, children }: Props = $props();
 
 let drafts = $state<Record<string, string>>({});
 let saved = $state(false);

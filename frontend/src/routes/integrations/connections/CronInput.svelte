@@ -17,8 +17,8 @@ const presets = [
   { label: "Daily", expression: "0 0 * * *", pattern: /^\d+ \d+ \* \* \*$/ },
 ];
 const id = $props.id();
-const parts = $derived(cronParts(expression));
 let now = $state(new Date());
+const parts = $derived(cronParts(expression));
 const preview = $derived(cronPreview(expression, now));
 const nextScan = $derived(preview?.next?.toISOString());
 

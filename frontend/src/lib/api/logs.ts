@@ -4,10 +4,10 @@ import { serverHref } from "#/lib/api/paths.ts";
 export type LogEntry = Api.LogEntryResponse;
 
 type LogStreamHandlers = {
-  onEntry: (entry: LogEntry) => void;
-  onError?: () => void;
-  onOpen?: () => void;
-  onReset?: () => void;
+  onentry: (entry: LogEntry) => void;
+  onerror?: () => void;
+  onopen?: () => void;
+  onreset?: () => void;
 };
 
 export function streamLogs(after: string | undefined, handlers: LogStreamHandlers): () => void {
@@ -15,14 +15,14 @@ export function streamLogs(after: string | undefined, handlers: LogStreamHandler
 
   source.addEventListener("log", (event) => {
     try {
-      handlers.onEntry(JSON.parse(event.data) as LogEntry);
+      handlers.onentry(JSON.parse(event.data) as LogEntry);
     } catch {
-      handlers.onReset?.();
+      handlers.onreset?.();
     }
   });
-  source.addEventListener("reset", () => handlers.onReset?.());
-  source.addEventListener("open", () => handlers.onOpen?.());
-  source.addEventListener("error", () => handlers.onError?.());
+  source.addEventListener("reset", () => handlers.onreset?.());
+  source.addEventListener("open", () => handlers.onopen?.());
+  source.addEventListener("error", () => handlers.onerror?.());
 
   return () => source.close();
 }

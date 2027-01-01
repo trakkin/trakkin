@@ -11,6 +11,7 @@ import { Button, Tabs } from "@trakkin/svelte";
 import { preference } from "@trakkin/svelte/preferences";
 import { onMount, type Snippet } from "svelte";
 import { listConnections, listProviders, listProviderSources, policies } from "#/lib/api/generated/client.ts";
+import { latestRequest } from "#/lib/api/latest-request.ts";
 import { currentUser } from "#/lib/state/session.ts";
 
 type Props = { empty?: Snippet };
@@ -32,10 +33,10 @@ const dismissal = preference({
 let hidden = $state(dismissal.read() ?? false);
 let progress = $state<Progress>();
 let selected = $state("");
+const request = latestRequest();
 const existingSources = $derived(progress?.step === "Source" && progress.configured);
 const secondService = $derived(progress?.step === "Sync" && !progress.connected);
 const unfinishedAccount = $derived(progress?.step === "Account" && progress.started);
-
 const steps = $derived(
   [
     {
@@ -88,6 +89,23 @@ const steps = $derived(
 );
 const completed = $derived(steps.findIndex(({ label }) => label === progress?.step));
 
+onMount(() => {
+  void load();
+  return request.cancel;
+});
+
+async function load() {
+  const signal = request.start();
+  try {
+    const result = await nextStep(signal);
+    if (signal.aborted) return;
+    progress = result;
+    selected = result.step;
+  } catch {
+    if (!signal.aborted) progress = { step: "complete" };
+  }
+}
+
 function hide(value: boolean) {
   hidden = value;
   dismissal.write(value);
@@ -111,20 +129,6 @@ async function nextStep(signal: AbortSignal): Promise<Progress> {
   if (sources.some((source) => !source.revokedAt && source.availableProviders.length)) return { step: "Provider" };
   return { step: "Source", configured: sources.length > 0 };
 }
-
-onMount(() => {
-  const controller = new AbortController();
-  void nextStep(controller.signal)
-    .then((result) => {
-      if (controller.signal.aborted) return;
-      progress = result;
-      selected = result.step;
-    })
-    .catch(() => {
-      if (!controller.signal.aborted) progress = { step: "complete" };
-    });
-  return () => controller.abort();
-});
 </script>
 
 {#if progress?.step === "complete"}

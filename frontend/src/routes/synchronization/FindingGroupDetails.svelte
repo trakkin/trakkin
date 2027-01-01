@@ -23,16 +23,6 @@ type Props = {
 
 let { id, finding, directory, policy, onedit }: Props = $props();
 
-const results = new PagedResults<FindingItem, number>("Couldn't load affected items.");
-let mapping = $state.raw<FindingItem>();
-const mapped = new SvelteSet<number>();
-const library = $derived(directory.sources.find(({ source }) => source.id === finding.sourceId));
-const destinations = $derived(
-  directory.sources.filter(
-    ({ source }) =>
-      source.id !== finding.sourceId && (!policy || policy.draft.request.destinations.includes(source.id)),
-  ),
-);
 const editPolicy = new Set<Finding["kind"]>([
   "progress_gap",
   "safeguard",
@@ -40,6 +30,16 @@ const editPolicy = new Set<Finding["kind"]>([
   "unsupported_field",
   "history_unsupported",
 ]);
+const results = new PagedResults<FindingItem, number>("Couldn't load affected items.");
+const mapped = new SvelteSet<number>();
+let mapping = $state.raw<FindingItem>();
+const library = $derived(directory.sources.find(({ source }) => source.id === finding.sourceId));
+const destinations = $derived(
+  directory.sources.filter(
+    ({ source }) =>
+      source.id !== finding.sourceId && (!policy || policy.draft.request.destinations.includes(source.id)),
+  ),
+);
 
 $effect(() => {
   const findingId = finding.id;
@@ -99,7 +99,7 @@ $effect(() => {
     bind:item={mapping}
     sourceId={finding.sourceId}
     {destinations}
-    onsave={({ position }) => mapped.add(position)}
+    onsaved={({ position }) => mapped.add(position)}
   />
 
   {#if results.items.length}

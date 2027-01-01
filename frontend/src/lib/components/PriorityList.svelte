@@ -8,10 +8,10 @@ import { fromAction } from "svelte/attachments";
 
 type Props = {
   label: string;
-  class?: string;
   items: T[];
   disabled: boolean;
   dragging: boolean;
+  class?: string;
   onstart?: () => void;
   onreorder: (order: T[]) => void | Promise<void>;
   children: Snippet<[T, number, string]>;
@@ -19,10 +19,10 @@ type Props = {
 
 let {
   label,
-  class: className,
   items,
   disabled,
   dragging = $bindable(),
+  class: className,
   onstart,
   onreorder,
   children,

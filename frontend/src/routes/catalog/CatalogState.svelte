@@ -12,7 +12,6 @@ import * as Api from "#/lib/api/generated/client.ts";
 import { pollTask } from "#/lib/api/polling.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
 import { fieldKey, fieldLabel, valueLabel } from "#/lib/presentation/synchronization.ts";
-import { sessionRequest } from "#/lib/state/session.ts";
 import { editText, editValue, stateRows, type StateRow } from "#/routes/catalog/catalog-state.ts";
 
 type Props = { sourceId: string; inspection: Api.Item; onchanged: () => Promise<void> };
@@ -26,7 +25,7 @@ let input = $state("");
 let lock = $state<Api.LockMode | "none">("until_sources_change");
 let accessError = $state("");
 let error = $state("");
-let saving = $state(false);
+let busy = $state(false);
 let submitted = $state<string>();
 let scope = $state.raw<AbortSignal>();
 let revision = $state(0);
@@ -37,26 +36,22 @@ const statuses = Object.values(Api.Status).map((value) => ({ value, label: sente
 
 $effect(() => {
   void revision;
-  const signal = AbortSignal.any([getAbortSignal(), sessionRequest().signal]);
+  void loadAccess(getAbortSignal());
+});
+
+async function loadAccess(signal: AbortSignal) {
   scope = signal;
   profile = undefined;
   locks = [];
   accessError = "";
-  void Promise.all([
-    Api.profile(sourceId, { signal }),
-    Api.itemLocks(sourceId, utf8Hex(inspection.key), { signal }),
-  ]).then(
-    ([currentProfile, currentLocks]) => {
-      if (signal.aborted) return;
-      profile = currentProfile;
-      locks = currentLocks;
-    },
-    (cause) => {
-      if (!signal.aborted)
-        accessError = getErrorMessage(cause, "Couldn't check which fields you can edit or which are locked.");
-    },
-  );
-});
+  try {
+    const loaded = await Promise.all([Api.profile(sourceId, { signal }), Api.itemLocks(sourceId, key, { signal })]);
+    if (!signal.aborted) [profile, locks] = loaded;
+  } catch (cause) {
+    if (!signal.aborted)
+      accessError = getErrorMessage(cause, "Couldn't check which fields you can edit or which are locked.");
+  }
+}
 
 function edit(row: StateRow) {
   editing = row;
@@ -66,9 +61,9 @@ function edit(row: StateRow) {
 }
 
 async function save() {
-  if (!editing || saving || !scope || !writable) return;
+  if (!editing || busy || !scope || !writable) return;
   const signal = scope;
-  saving = true;
+  busy = true;
   error = "";
   try {
     const fields = [{ field: editing.field, value: editValue(editing, input) }];
@@ -92,7 +87,7 @@ async function save() {
     }
     if (result.run.status !== "completed" || result.writes.some((write) => write.status !== "applied")) {
       throw new Error(
-        result.writes.find((write) => write.error)?.error ?? "Trakkin could not confirm that the edit was applied.",
+        result.writes.find((write) => write.error)?.error ?? "Trakkin couldn't confirm that the edit was applied.",
       );
     }
     editing = undefined;
@@ -100,14 +95,14 @@ async function save() {
   } catch (cause) {
     if (!signal.aborted) error = getErrorMessage(cause, "Couldn't save the edit.");
   } finally {
-    saving = false;
+    busy = false;
   }
 }
 
 async function release(row: StateRow) {
-  if (!scope || saving) return;
+  if (!scope || busy) return;
   const signal = scope;
-  saving = true;
+  busy = true;
   error = "";
   try {
     await Api.removeLock(sourceId, key, row.field, { signal });
@@ -115,7 +110,7 @@ async function release(row: StateRow) {
   } catch (cause) {
     if (!signal.aborted) error = getErrorMessage(cause, "Couldn't release the lock.");
   } finally {
-    saving = false;
+    busy = false;
   }
 }
 </script>
@@ -176,7 +171,7 @@ async function release(row: StateRow) {
                 label={`Release ${label} lock`}
                 icon={Unlock}
                 size="sm"
-                disabled={saving}
+                disabled={busy}
                 onclick={() => release(row)}
               />
             {/if}
@@ -185,7 +180,7 @@ async function release(row: StateRow) {
                 label={`Edit ${label}`}
                 icon={Pencil}
                 size="sm"
-                disabled={saving}
+                disabled={busy}
                 onclick={() => edit(row)}
               />
             {/if}
@@ -208,7 +203,7 @@ async function release(row: StateRow) {
               <Textarea
                 aria-label={label}
                 bind:value={input}
-                disabled={saving}
+                disabled={busy}
                 rows={4}
               />
               {#if row.capability?.clearable}
@@ -218,7 +213,7 @@ async function release(row: StateRow) {
               <Select
                 ariaLabel={label}
                 bind:value={input}
-                disabled={saving}
+                disabled={busy}
                 items={[
                   ...(row.capability?.writable ? [{ value: "true", label: "On list" }] : []),
                   ...(row.capability?.list?.removable ? [{ value: "false", label: "Remove from list" }] : []),
@@ -229,7 +224,7 @@ async function release(row: StateRow) {
                 ariaLabel={label}
                 allowDeselect={row.capability?.clearable}
                 bind:value={input}
-                disabled={saving}
+                disabled={busy}
                 items={row.field.kind === "completed"
                   ? [
                       { value: "true", label: "Yes" },
@@ -241,7 +236,7 @@ async function release(row: StateRow) {
               <TextInput
                 aria-label={label}
                 bind:value={input}
-                disabled={saving}
+                disabled={busy}
               />
             {/if}
             {#if row.counter}
@@ -252,7 +247,7 @@ async function release(row: StateRow) {
             <Select
               ariaLabel="Lock edit"
               value={lock}
-              disabled={saving}
+              disabled={busy}
               items={[
                 { value: "none", label: "Don't lock" },
                 { value: "permanent", label: "Lock permanently" },
@@ -266,14 +261,14 @@ async function release(row: StateRow) {
               <Button
                 type="submit"
                 size="sm"
-                loading={saving}
+                loading={busy}
               >
                 Save edit
               </Button>
               <Button
                 size="sm"
                 variant="ghost"
-                disabled={saving}
+                disabled={busy}
                 onclick={() => (editing = undefined)}
               >
                 Cancel

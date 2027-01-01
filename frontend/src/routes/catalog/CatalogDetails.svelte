@@ -8,7 +8,6 @@ import type { Item } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import CatalogMetadata from "#/lib/components/catalog/CatalogMetadata.svelte";
 import { artworkImages } from "#/lib/presentation/artwork.ts";
-import { sessionRequest } from "#/lib/state/session.ts";
 import { trackingSummary } from "#/routes/catalog/catalog-state.ts";
 import CatalogHistory from "#/routes/catalog/CatalogHistory.svelte";
 import CatalogMappings from "#/routes/catalog/CatalogMappings.svelte";
@@ -28,12 +27,12 @@ let { entry, sourceId, sourceName, onchanged, onbrowse }: Props = $props();
 
 const visited = new SvelteSet<string>();
 const request = latestRequest();
-const title = $derived(entryName(entry));
-let item = $derived(entry.item);
-const tracking = $derived(trackingSummary(item));
-const images = $derived(artworkImages(item.artwork, "portrait"));
 let loading = $state(false);
 let error = $state("");
+let item = $derived(entry.item);
+const title = $derived(entryName(entry));
+const tracking = $derived(trackingSummary(item));
+const images = $derived(artworkImages(item.artwork, "portrait"));
 
 $effect(() => {
   loading = true;
@@ -42,7 +41,7 @@ $effect(() => {
 });
 
 async function refresh(changed = false) {
-  const signal = request.start(sessionRequest().signal);
+  const signal = request.start();
   error = "";
   try {
     const current = await getCatalogItem(sourceId, entry.item.key, signal);

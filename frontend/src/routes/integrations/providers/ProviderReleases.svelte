@@ -32,24 +32,23 @@ type Props = {
 let { provider, source, busy, onchoose, onmutate }: Props = $props();
 
 const lifetime = new AbortController();
-onDestroy(() => lifetime.abort());
 const review = providerReleaseWorkflow(
   () => (source ? [source] : []),
   () => [provider],
   lifetime.signal,
 );
-const pinned = $derived(provider.updatePolicy === "pinned");
-const locked = $derived(busy || pinned || !source || Boolean(source.revokedAt));
-const previous = $derived(provider.previousRelease);
-const changed = $derived(review.inspection && review.inspection.indexDigest !== provider.indexDigest);
 let history = $state.raw<ProviderInstallationResponse[]>();
 let historyError = $state("");
-let retry = $state(0);
-let replaceError = $state("");
-let replacing = $state(false);
+let revision = $state(0);
 let limit = $state(5);
+let replacing = $state(false);
+let replaceError = $state("");
 let switching = $state(false);
 let switchError = $state("");
+const pinned = $derived(provider.updatePolicy === "pinned");
+const locked = $derived(busy || pinned || !source || !!source.revokedAt);
+const previous = $derived(provider.previousRelease);
+const changed = $derived(review.inspection && review.inspection.indexDigest !== provider.indexDigest);
 
 $effect(() => {
   const target = provider;
@@ -62,19 +61,22 @@ $effect(() => {
 });
 
 $effect(() => {
-  void retry;
-  const signal = getAbortSignal();
+  void revision;
+  void loadHistory(provider.providerId, getAbortSignal());
+});
+
+onDestroy(() => lifetime.abort());
+
+async function loadHistory(id: string, signal: AbortSignal) {
   history = undefined;
   historyError = "";
-  void providerHistory(provider.providerId, { signal }).then(
-    (result) => {
-      if (!signal.aborted) history = result;
-    },
-    (error) => {
-      if (!signal.aborted) historyError = getErrorMessage(error, "Couldn't load the provider's history.");
-    },
-  );
-});
+  try {
+    const loaded = await providerHistory(id, { signal });
+    if (!signal.aborted) history = loaded;
+  } catch (cause) {
+    if (!signal.aborted) historyError = getErrorMessage(cause, "Couldn't load the provider's history.");
+  }
+}
 
 async function replace() {
   const mutation = review.reviewedMutation();
@@ -212,7 +214,7 @@ async function switchBack() {
     <Notice>
       {historyError}{#snippet actions()}<Button
           size="sm"
-          onclick={() => retry++}
+          onclick={() => revision++}
         >
           Retry history
         </Button>{/snippet}

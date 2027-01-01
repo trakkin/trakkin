@@ -17,9 +17,9 @@ type Props = {
   countable: boolean;
   safeguards: DataSafeguards;
   rules: Required<Rules>;
-  onselection: (data: Selection) => void;
-  onresolver: (data: Selection, resolver: Resolver) => void;
-  oncounting: (mode: ProgressCounting) => void;
+  onselect: (data: Selection) => void;
+  onresolve: (data: Selection, resolver: Resolver) => void;
+  oncount: (mode: ProgressCounting) => void;
 };
 
 let {
@@ -29,9 +29,9 @@ let {
   countable,
   safeguards,
   rules = $bindable(),
-  onselection,
-  onresolver,
-  oncounting,
+  onselect,
+  onresolve,
+  oncount,
 }: Props = $props();
 
 const id = $props.id();
@@ -116,7 +116,7 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
               aria-describedby={description ? descriptionId : undefined}
               {checked}
               disabled={!enabled}
-              onCheckedChange={() => onselection(data.kind)}
+              onCheckedChange={() => onselect(data.kind)}
             />
           </label>
           {#if selected && capability.availability === "unsupported"}
@@ -137,7 +137,7 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
                   ariaLabel={`${data.title} resolver`}
                   value={selected.resolver}
                   items={options.map((value) => ({ value, label: strategies[value].label }))}
-                  onValueChange={(value) => onresolver(data.kind, value as Resolver)}
+                  onValueChange={(value) => onresolve(data.kind, value as Resolver)}
                 />
                 {#if strategy?.description}<p class="text-meta leading-5 text-text-muted">
                     {strategy.description}
@@ -165,7 +165,7 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
                           class="mt-1 accent-accent"
                           value={option.value}
                           checked={counting === option.value}
-                          onchange={() => oncounting(option.value)}
+                          onchange={() => oncount(option.value)}
                         />
                         <span class="flex min-w-0 flex-wrap items-baseline gap-x-2 md:flex-col">
                           <span class="text-label font-medium">{option.label}</span>

@@ -40,31 +40,35 @@ const levelItems = [
   { label: "Trace", value: "TRACE" },
 ];
 const pageSize = 200;
-const maximumLoadedEntries = 5_000;
-
+const maxLoadedEntries = 5_000;
+const streamLabels = {
+  live: "Live",
+  paused: "Paused",
+  connecting: "Connecting\u2026",
+  reconnecting: "Reconnecting\u2026",
+};
+const streamTones = { live: "success", paused: "neutral", connecting: "info", reconnecting: "warning" } as const;
+const refreshRequest = latestRequest();
+const historyRequest = latestRequest();
+const downloadRequest = latestRequest();
 let entries = $state<LogEntry[]>([]);
 let loading = $state(true);
 let reloading = $state(false);
 let loadingOlder = $state(false);
-let errorMessage = $state("");
+let error = $state("");
 let downloading = $state(false);
-let downloadController: AbortController | undefined;
-let downloadUrl: string | undefined;
 let searchQuery = $state(page.url.searchParams.get("request") ?? "");
 let levelFilter = $state("ALL");
 let live = $state(true);
-let liveStatus = $state<"connecting" | "live" | "paused" | "reconnecting">("connecting");
+let liveStatus = $state<keyof typeof streamLabels>("connecting");
 let hasMoreBefore = $state(false);
 let lastUpdatedAt = $state<Date | null>(null);
 let logViewport = $state<HTMLDivElement>();
 let showLatest = $state(false);
-const refreshRequest = latestRequest();
-const historyRequest = latestRequest();
 let stopStream: (() => void) | undefined;
-let mounted = false;
-
-let normalizedSearch = $derived(searchQuery.trim().toLowerCase());
-let filteredEntries = $derived(
+let downloadUrl: string | undefined;
+const normalizedSearch = $derived(searchQuery.trim().toLowerCase());
+const filteredEntries = $derived(
   entries.filter((entry) => {
     if (levelFilter !== "ALL" && entry.level.toUpperCase() !== levelFilter) return false;
     if (!normalizedSearch) return true;
@@ -72,16 +76,12 @@ let filteredEntries = $derived(
   }),
 );
 
-onMount(() => {
-  mounted = true;
-  void refreshLogs();
-});
+onMount(() => void refreshLogs());
 
 onDestroy(() => {
-  mounted = false;
   refreshRequest.cancel();
   historyRequest.cancel();
-  downloadController?.abort();
+  downloadRequest.cancel();
   if (downloadUrl) URL.revokeObjectURL(downloadUrl);
   stopStreaming();
 });
@@ -89,13 +89,12 @@ onDestroy(() => {
 async function downloadDiagnostics() {
   if (downloading) return;
   downloading = true;
-  errorMessage = "";
-  const controller = new AbortController();
-  downloadController = controller;
+  error = "";
+  const signal = downloadRequest.start();
   try {
-    const response = await downloadLogs({ signal: controller.signal });
+    const response = await downloadLogs({ signal });
     const content = await response.blob();
-    if (controller.signal.aborted) return;
+    if (signal.aborted) return;
     if (downloadUrl) URL.revokeObjectURL(downloadUrl);
     downloadUrl = URL.createObjectURL(content);
     const anchor = document.createElement("a");
@@ -103,10 +102,9 @@ async function downloadDiagnostics() {
     anchor.download = "trakkin.logs.jsonl";
     anchor.click();
   } catch (cause) {
-    if (!controller.signal.aborted) errorMessage = getErrorMessage(cause, "Couldn't download logs.");
+    if (!signal.aborted) error = getErrorMessage(cause, "Couldn't download logs.");
   } finally {
     downloading = false;
-    if (downloadController === controller) downloadController = undefined;
   }
 }
 
@@ -118,7 +116,7 @@ async function refreshLogs() {
   loadingOlder = false;
   if (entries.length === 0) loading = true;
   else reloading = true;
-  errorMessage = "";
+  error = "";
   try {
     const result = await listLogs({ limit: pageSize }, { signal });
     if (signal.aborted) return;
@@ -130,12 +128,12 @@ async function refreshLogs() {
     await tick();
     if (!signal.aborted && followLatest) scrollToLatest();
   } catch (cause) {
-    if (!signal.aborted) errorMessage = getErrorMessage(cause, "Couldn't load logs.");
+    if (!signal.aborted) error = getErrorMessage(cause, "Couldn't load logs.");
   } finally {
     if (!signal.aborted) {
       loading = false;
       reloading = false;
-      if (mounted && live) startStreaming();
+      if (live) startStreaming();
     }
   }
 }
@@ -145,7 +143,7 @@ async function loadOlderLogs() {
   if (!before || reloading || loadingOlder || !hasMoreBefore) return;
   const previousScrollHeight = logViewport?.scrollHeight ?? 0;
   loadingOlder = true;
-  errorMessage = "";
+  error = "";
   const signal = historyRequest.start();
   try {
     const result = await listLogs({ before, limit: pageSize }, { signal });
@@ -156,7 +154,7 @@ async function loadOlderLogs() {
     await tick();
     if (!signal.aborted && logViewport) logViewport.scrollTop += logViewport.scrollHeight - previousScrollHeight;
   } catch (cause) {
-    if (!signal.aborted) errorMessage = getErrorMessage(cause, "Couldn't load older logs.");
+    if (!signal.aborted) error = getErrorMessage(cause, "Couldn't load older logs.");
   } finally {
     if (!signal.aborted) loadingOlder = false;
   }
@@ -164,13 +162,12 @@ async function loadOlderLogs() {
 
 function startStreaming() {
   stopStreaming();
-  if (!mounted || !live) return;
   liveStatus = "connecting";
   stopStream = streamLogs(entries.at(-1)?.cursor, {
-    onEntry: (entry) => void appendStreamEntry(entry),
-    onError: () => (liveStatus = "reconnecting"),
-    onOpen: () => (liveStatus = "live"),
-    onReset: () => void refreshLogs(),
+    onentry: (entry) => void appendStreamEntry(entry),
+    onerror: () => (liveStatus = "reconnecting"),
+    onopen: () => (liveStatus = "live"),
+    onreset: () => void refreshLogs(),
   });
 }
 
@@ -183,8 +180,8 @@ async function appendStreamEntry(entry: LogEntry) {
   if (entries.some((existing) => existing.cursor === entry.cursor)) return;
   const followLatest = isNearLatest();
   const nextEntries = [...entries, entry];
-  if (nextEntries.length > maximumLoadedEntries) {
-    entries = nextEntries.slice(-maximumLoadedEntries);
+  if (nextEntries.length > maxLoadedEntries) {
+    entries = nextEntries.slice(-maxLoadedEntries);
     hasMoreBefore = true;
   } else {
     entries = nextEntries;
@@ -203,7 +200,7 @@ function setLive(enabled: boolean) {
   }
 }
 
-function isNearLatest(): boolean {
+function isNearLatest() {
   if (!logViewport) return true;
   return logViewport.scrollHeight - logViewport.scrollTop - logViewport.clientHeight < 48;
 }
@@ -250,17 +247,9 @@ function copyLogs(event: ClipboardEvent) {
   event.preventDefault();
 }
 
-function entryKey(entry: LogEntry, index: number): string {
+function entryKey(entry: LogEntry, index: number) {
   return entry.cursor || `${entry.timestamp}:${entry.target}:${index}`;
 }
-
-const streamLabels = {
-  live: "Live",
-  paused: "Paused",
-  connecting: "Connecting\u2026",
-  reconnecting: "Reconnecting\u2026",
-};
-const streamTones = { live: "success", paused: "neutral", connecting: "info", reconnecting: "warning" } as const;
 </script>
 
 <svelte:window oncopy={copyLogs} />
@@ -294,10 +283,10 @@ const streamTones = { live: "success", paused: "neutral", connecting: "info", re
   <div class="page-gutter flex min-h-0 flex-1 flex-col py-4 sm:py-5">
     {#if loading}
       <LoadingState label="Loading logs&hellip;" />
-    {:else if errorMessage && entries.length === 0}
+    {:else if error && entries.length === 0}
       <UnavailableState
         title="Logs unavailable"
-        description={errorMessage}
+        description={error}
         onretry={refreshLogs}
       />
     {:else}
@@ -305,7 +294,7 @@ const streamTones = { live: "success", paused: "neutral", connecting: "info", re
         aria-label="Runtime logs"
         class="@container flex min-h-0 flex-1 flex-col overflow-hidden rounded-panel border border-border-strong bg-surface-panel"
       >
-        {#if errorMessage}<Notice banner>{errorMessage}</Notice>{/if}
+        {#if error}<Notice banner>{error}</Notice>{/if}
         {#if hasMoreBefore}
           <div class="flex h-10 shrink-0 items-center justify-center border-b border-border-subtle">
             <Button

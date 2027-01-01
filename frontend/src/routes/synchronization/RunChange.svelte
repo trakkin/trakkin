@@ -26,7 +26,7 @@ type Props = {
   onreview: (decision: ReviewDecision) => void;
 };
 
-let { write, libraries, busy, showRoute, nested, onreview, onresolve }: Props = $props();
+let { write, libraries, busy, showRoute, nested, onresolve, onreview }: Props = $props();
 
 const tones: Partial<Record<WriteStatus, ChipTone>> = {
   queued: "info",
@@ -37,15 +37,15 @@ const tones: Partial<Record<WriteStatus, ChipTone>> = {
   uncertain: "warning",
   blocked: "warning",
 };
+const detailsId = $props.id();
+let expanded = $state(untrack(() => write.document.operation === "remove" && write.status === "review"));
+let confirming = $state(false);
 const document = $derived(write.document);
 const destination = $derived(libraries.get(document.destination));
 const sources = $derived([
   ...new Set(document.contributors.map(({ source }) => libraries.get(source)?.source.displayName).filter(Boolean)),
 ]);
 const title = $derived(document.title || document.itemKey);
-let expanded = $state(untrack(() => document.operation === "remove" && write.status === "review"));
-let confirming = $state(false);
-const detailsId = $props.id();
 const removing = $derived(document.operation === "remove");
 const changes = $derived(writeChanges(document));
 const memberships = $derived(document.fields.filter(({ field }) => field.kind === "membership"));

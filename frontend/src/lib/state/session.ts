@@ -41,12 +41,12 @@ export function clearSession() {
   if (active?.user) setSession({ ...active, user: null });
 }
 
-export function watchSignOut(base: string, onSignOut: () => void) {
+export function watchSignOut(base: string, onsignout: () => void) {
   if (typeof BroadcastChannel === "undefined") return;
   const listener = new BroadcastChannel(`trakkin-session:${base}`);
   channel = listener;
   listener.onmessage = ({ data }) => {
-    if (data === "logout" && !get(state)?.authenticationDisabled) onSignOut();
+    if (data === "logout" && !get(state)?.authenticationDisabled) onsignout();
   };
   return () => {
     listener.close();

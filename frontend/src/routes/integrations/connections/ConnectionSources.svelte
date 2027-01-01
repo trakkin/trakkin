@@ -23,23 +23,23 @@ type Props = {
 
 let { connectionId, sources, discovering, ondiscover, oncancel, onsaved }: Props = $props();
 
-let edits = $state<Map<string, boolean>>(new Map());
-const selectedIds = $derived(
-  new Set(sources.filter((source) => edits.get(source.id) ?? source.included).map((source) => source.id)),
-);
+const lifetime = new AbortController();
+const scans = latestRequest();
+let edits = $state.raw<Map<string, boolean>>(new Map());
 let busy = $state(false);
 let error = $state("");
 let notice = $state("");
-let confirmationOpen = $state(false);
+let confirming = $state(false);
 let pending = $state<{ ids: string[]; scan: boolean; impact: string }>();
 let selectionTrigger: HTMLButtonElement | undefined;
-const controller = new AbortController();
-const scans = latestRequest();
-let dirty = $derived(sources.some((source) => source.included !== selectedIds.has(source.id)));
-let allSelected = $derived(sources.length > 0 && selectedIds.size === sources.length);
-let locked = $derived(busy || discovering);
+const selectedIds = $derived(
+  new Set(sources.filter((source) => edits.get(source.id) ?? source.included).map((source) => source.id)),
+);
+const dirty = $derived(sources.some((source) => source.included !== selectedIds.has(source.id)));
+const allSelected = $derived(sources.length > 0 && selectedIds.size === sources.length);
+const locked = $derived(busy || discovering);
 
-onDestroy(() => controller.abort());
+onDestroy(() => lifetime.abort());
 
 function select(group: ConnectionSource[], included: boolean) {
   const next = new Map(edits);
@@ -63,15 +63,15 @@ async function save(scan: boolean, trigger: HTMLButtonElement) {
   try {
     await persist(ids, scan, false);
   } catch (cause) {
-    if (controller.signal.aborted) return;
+    if (lifetime.signal.aborted) return;
     if (cause instanceof ApiRequestError && cause.code === "source_selection_confirmation_required") {
       pending = { ids, scan, impact: cause.message };
-      confirmationOpen = true;
+      confirming = true;
     } else {
       error = getErrorMessage(cause, "Couldn't save the library selection.");
     }
   } finally {
-    if (!controller.signal.aborted) busy = false;
+    if (!lifetime.signal.aborted) busy = false;
   }
 }
 
@@ -80,10 +80,10 @@ async function persist(ids: string[], scan: boolean, confirmed: boolean) {
   const saved = await selectConnectionSources(
     connectionId,
     { sourceIds: ids, confirmSynchronizationImpact: confirmed, scan },
-    { signal: controller.signal },
+    { signal: lifetime.signal },
   );
-  if (controller.signal.aborted) return;
-  confirmationOpen = false;
+  if (lifetime.signal.aborted) return;
+  confirming = false;
   edits = new Map();
   onsaved(saved);
   if (!scan) {
@@ -91,7 +91,7 @@ async function persist(ids: string[], scan: boolean, confirmed: boolean) {
     return;
   }
   const selected = saved.filter((source) => source.included && source.availability === "available");
-  void followScans(selected, scans.start(controller.signal));
+  void followScans(selected, scans.start(lifetime.signal));
 }
 
 async function followScans(selected: ConnectionSource[], signal: AbortSignal) {
@@ -125,9 +125,9 @@ async function confirm() {
   try {
     await persist(pending.ids, pending.scan, true);
   } catch (cause) {
-    if (!controller.signal.aborted) error = getErrorMessage(cause, "Couldn't save the library selection.");
+    if (!lifetime.signal.aborted) error = getErrorMessage(cause, "Couldn't save the library selection.");
   } finally {
-    if (!controller.signal.aborted) busy = false;
+    if (!lifetime.signal.aborted) busy = false;
   }
 }
 </script>
@@ -230,10 +230,10 @@ async function confirm() {
     >
       {notice}
     </p>{/if}
-  {#if error && !confirmationOpen}<Notice banner>{error}</Notice>{/if}
+  {#if error && !confirming}<Notice banner>{error}</Notice>{/if}
 </section>
 
-<AlertDialog.Root bind:open={confirmationOpen}>
+<AlertDialog.Root bind:open={confirming}>
   <AlertDialog.Confirm
     title="Exclude sources from synchronization?"
     confirmLabel="Save selection"

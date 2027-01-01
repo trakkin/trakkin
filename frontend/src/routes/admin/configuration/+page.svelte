@@ -4,7 +4,7 @@ import Database from "@lucide/svelte/icons/database";
 import Download from "@lucide/svelte/icons/download";
 import Network from "@lucide/svelte/icons/network";
 import { LoadingState, TextInput, UnavailableState } from "@trakkin/svelte";
-import { onMount, tick } from "svelte";
+import { onDestroy, onMount, tick } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import {
   instanceSettings,
@@ -13,6 +13,7 @@ import {
   type SettingChange,
   type UpdateInstanceSettings,
 } from "#/lib/api/generated/client.ts";
+import { latestRequest } from "#/lib/api/latest-request.ts";
 import AdminFrame from "#/routes/admin/AdminFrame.svelte";
 import AdminSection from "#/routes/admin/AdminSection.svelte";
 import Authentication from "#/routes/admin/configuration/Authentication.svelte";
@@ -21,23 +22,31 @@ import OptionsForm from "#/routes/admin/configuration/OptionsForm.svelte";
 import SettingGrid from "#/routes/admin/configuration/SettingGrid.svelte";
 import SettingRow from "#/routes/admin/configuration/SettingRow.svelte";
 
+const request = latestRequest();
 let settings = $state<InstanceSettings>();
 let busy = $state(false);
 let revision = $state(0);
 let error = $state("");
 
+onMount(() => void load());
+
+onDestroy(request.cancel);
+
 async function load() {
+  const signal = request.start();
   busy = true;
   error = "";
   try {
-    settings = await instanceSettings();
+    const loaded = await instanceSettings({ signal });
+    if (signal.aborted) return;
+    settings = loaded;
     revision++;
     await tick();
     if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
   } catch (cause) {
-    error = getErrorMessage(cause, "Couldn't load configuration.");
+    if (!signal.aborted) error = getErrorMessage(cause, "Couldn't load configuration.");
   } finally {
-    busy = false;
+    if (!signal.aborted) busy = false;
   }
 }
 
@@ -54,8 +63,6 @@ async function save(input: UpdateInstanceSettings) {
 async function saveOptions(options: SettingChange[]) {
   await save({ options });
 }
-
-onMount(() => void load());
 </script>
 
 <AdminFrame refresh={{ label: "Refresh configuration", loading: busy, onclick: load }}>

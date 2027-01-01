@@ -13,8 +13,8 @@ let { methods }: Props = $props();
 let username = $state("");
 let password = $state("");
 let pending = $state<"password" | "oidc">();
-const busy = $derived(!!pending);
 let error = $state(page.url.searchParams.get("signin") === "failed" ? "OpenID Connect sign-in failed. Try again." : "");
+const busy = $derived(!!pending);
 
 async function signIn(method: "password" | "oidc") {
   if (busy) return;

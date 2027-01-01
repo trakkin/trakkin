@@ -10,9 +10,10 @@ import { utf8Hex } from "#/lib/api/scalars.ts";
 import RecoveryAction from "#/lib/components/RecoveryAction.svelte";
 import { formatInstant } from "#/lib/presentation/format.ts";
 import { fieldKey, fieldLabel, valueLabel } from "#/lib/presentation/synchronization.ts";
-import { sessionRequest } from "#/lib/state/session.ts";
 
-let { sourceId, itemKey, available = true }: { sourceId: string; itemKey?: string; available?: boolean } = $props();
+type Props = { sourceId: string; itemKey?: string; available?: boolean };
+
+let { sourceId, itemKey, available = true }: Props = $props();
 
 const checkpoints = new PagedResults<Api.Checkpoint, string>("Couldn't load library checkpoints.");
 const versions = new PagedResults<Api.ItemVersion, string>("Couldn't load item history.");
@@ -62,19 +63,19 @@ $effect(() => {
 $effect(() => {
   locked = false;
   lockError = "";
-  if (!open || !removedKey || !available) return;
-  locked = undefined;
-  const signal = AbortSignal.any([getAbortSignal(), sessionRequest().signal]);
-  lockScope = signal;
-  void Api.itemLocks(sourceId, utf8Hex(removedKey), { signal }).then(
-    (locks) => {
-      if (!signal.aborted) locked = locks.some((lock) => lock.value.field.kind === "tracking");
-    },
-    (cause) => {
-      if (!signal.aborted) lockError = getErrorMessage(cause, "Couldn't check the entry lock.");
-    },
-  );
+  if (open && removedKey && available) void loadLock(removedKey, getAbortSignal());
 });
+
+async function loadLock(key: string, signal: AbortSignal) {
+  lockScope = signal;
+  locked = undefined;
+  try {
+    const locks = await Api.itemLocks(sourceId, utf8Hex(key), { signal });
+    if (!signal.aborted) locked = locks.some((lock) => lock.value.field.kind === "tracking");
+  } catch (cause) {
+    if (!signal.aborted) lockError = getErrorMessage(cause, "Couldn't check the entry lock.");
+  }
+}
 
 async function release() {
   if (!removedKey || !lockScope || unlocking) return;

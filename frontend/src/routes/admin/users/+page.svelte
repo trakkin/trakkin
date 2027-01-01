@@ -19,9 +19,10 @@ import {
   UnavailableState,
 } from "@trakkin/svelte";
 import { formatTimestamp } from "@trakkin/svelte/format";
-import { onMount } from "svelte";
+import { onDestroy, onMount } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { deleteUser, listUsers, revokeSessions, setUserAccess, type Account } from "#/lib/api/generated/client.ts";
+import { latestRequest } from "#/lib/api/latest-request.ts";
 import AdminFrame from "#/routes/admin/AdminFrame.svelte";
 import AccountEditor from "#/routes/admin/users/AccountEditor.svelte";
 
@@ -33,26 +34,26 @@ type Confirmation = {
   run: () => Promise<unknown>;
 };
 
-let users = $state.raw<Account[]>();
-let loading = $state(false);
-let error = $state("");
-let message = $state("");
-let editing = $state(false);
-let editingAccount = $state<Account>();
-let opener = $state<HTMLElement>();
-let confirming = $state(false);
-let confirmation = $state<Confirmation>();
-let busy = $state(false);
-let actionError = $state("");
-
-let search = $state("");
-let status = $state("all");
-let selected = $state<Account>();
 const statuses = [
   { value: "all", label: "All accounts" },
   { value: "active", label: "Active" },
   { value: "disabled", label: "Disabled" },
 ];
+const request = latestRequest();
+let users = $state.raw<Account[]>();
+let loading = $state(false);
+let loadError = $state("");
+let search = $state("");
+let status = $state("all");
+let selected = $state<Account>();
+let editing = $state(false);
+let editingAccount = $state<Account>();
+let opener = $state<HTMLElement>();
+let message = $state("");
+let confirming = $state(false);
+let confirmation = $state<Confirmation>();
+let busy = $state(false);
+let error = $state("");
 const query = $derived(search.trim().toLowerCase());
 const visible = $derived(
   users?.filter(
@@ -60,6 +61,10 @@ const visible = $derived(
       (status === "all" || user.disabled === (status === "disabled")) && user.name.toLowerCase().includes(query),
   ) ?? [],
 );
+
+onMount(() => void load());
+
+onDestroy(request.cancel);
 
 function passwordAction(user: Account) {
   if (!user.admin) return "Reset password";
@@ -71,14 +76,16 @@ function methods(user: Account) {
 }
 
 async function load() {
+  const signal = request.start();
   loading = true;
-  error = "";
+  loadError = "";
   try {
-    users = await listUsers();
+    const loaded = await listUsers({ signal });
+    if (!signal.aborted) users = loaded;
   } catch (cause) {
-    error = getErrorMessage(cause, "Couldn't load accounts.");
+    if (!signal.aborted) loadError = getErrorMessage(cause, "Couldn't load users.");
   } finally {
-    loading = false;
+    if (!signal.aborted) loading = false;
   }
 }
 
@@ -92,7 +99,7 @@ function edit(account?: Account) {
 
 function ask(account: Account, action: "access" | "revoke" | "delete") {
   message = "";
-  actionError = "";
+  error = "";
   const choices = {
     access: {
       title: account.disabled ? `Enable ${account.name}'s account?` : `Disable ${account.name}'s account?`,
@@ -125,26 +132,24 @@ function ask(account: Account, action: "access" | "revoke" | "delete") {
 async function confirm() {
   if (!confirmation || busy) return;
   busy = true;
-  actionError = "";
+  error = "";
   try {
     await confirmation.run();
     confirming = false;
     await load();
   } catch (cause) {
-    actionError = getErrorMessage(cause, "Couldn't update the account.");
+    error = getErrorMessage(cause, "Couldn't update the account.");
   } finally {
     busy = false;
   }
 }
-
-onMount(() => void load());
 </script>
 
 <AdminFrame refresh={{ label: "Refresh users", loading, onclick: load }}>
-  {#if error}
+  {#if loadError}
     <UnavailableState
       title="Accounts unavailable"
-      description={error}
+      description={loadError}
       onretry={load}
     />
   {:else if !users}
@@ -330,7 +335,7 @@ onMount(() => void load());
       variant={confirmation.variant}
       confirmLabel={confirmation.label}
       {busy}
-      error={actionError}
+      {error}
       onconfirm={confirm}
     >
       {confirmation.description}

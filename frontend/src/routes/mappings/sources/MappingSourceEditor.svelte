@@ -27,7 +27,7 @@ let automatic = $state(true);
 let intervalMinutes = $state<number>();
 let enabled = $state(true);
 let advanced = $state(false);
-let saving = $state(false);
+let busy = $state(false);
 let error = $state("");
 let expectedFingerprint = "";
 let sourceId: string | undefined;
@@ -45,13 +45,13 @@ $effect(() => {
     intervalMinutes = source?.intervalMinutes ?? 360;
     enabled = source?.enabled ?? true;
     advanced = !!source;
-    saving = false;
+    busy = false;
     error = "";
     suggestedName = "";
   });
 });
 
-function suggestName(): void {
+function suggestName() {
   if (sourceId || (name.trim() && name !== suggestedName)) return;
   try {
     const repository = new URL(url).pathname.split("/").filter(Boolean).at(-1);
@@ -66,9 +66,9 @@ function suggestName(): void {
   }
 }
 
-async function save(event: SubmitEvent): Promise<void> {
+async function save(event: SubmitEvent) {
   event.preventDefault();
-  if (saving || !expectedFingerprint) return;
+  if (busy || !expectedFingerprint) return;
   const form = event.currentTarget as HTMLFormElement;
   if (!form.checkValidity() || !branch.trim()) {
     advanced = true;
@@ -81,7 +81,7 @@ async function save(event: SubmitEvent): Promise<void> {
   }
   const interval = automatic ? intervalMinutes : null;
   if (!name.trim() || interval === undefined) return;
-  saving = true;
+  busy = true;
   error = "";
   try {
     await onsave(
@@ -103,15 +103,15 @@ async function save(event: SubmitEvent): Promise<void> {
       if (refreshed) expectedFingerprint = refreshed;
     }
   } finally {
-    saving = false;
+    busy = false;
   }
 }
 </script>
 
 <Dialog.Root bind:open>
   <Dialog.Drawer
-    escapeKeydownBehavior={saving ? "ignore" : "close"}
-    interactOutsideBehavior={saving ? "ignore" : "close"}
+    escapeKeydownBehavior={busy ? "ignore" : "close"}
+    interactOutsideBehavior={busy ? "ignore" : "close"}
     onOpenAutoFocus={(event) => {
       event.preventDefault();
       document.getElementById("source-url")?.focus();
@@ -126,7 +126,7 @@ async function save(event: SubmitEvent): Promise<void> {
       <Dialog.Header
         title={source ? "Edit mapping source" : "Add mapping source"}
         closeLabel="Close source editor"
-        disabled={saving}
+        disabled={busy}
         onclose={() => (open = false)}
       />
       <Dialog.Description class="sr-only">Mapping repository configuration</Dialog.Description>
@@ -143,7 +143,7 @@ async function save(event: SubmitEvent): Promise<void> {
             type="url"
             autocomplete="url"
             placeholder="https://github.com/owner/mappings.git"
-            disabled={saving}
+            disabled={busy}
             onchange={suggestName}
             bind:value={url}
           />
@@ -156,7 +156,7 @@ async function save(event: SubmitEvent): Promise<void> {
             class="w-full"
             id="source-name"
             maxlength={128}
-            disabled={saving}
+            disabled={busy}
             required
             bind:value={name}
           />
@@ -171,7 +171,7 @@ async function save(event: SubmitEvent): Promise<void> {
           <Switch
             id="source-enabled"
             title="Use mappings from this source"
-            disabled={saving}
+            disabled={busy}
             bind:checked={enabled}
           />
         </div>
@@ -188,7 +188,7 @@ async function save(event: SubmitEvent): Promise<void> {
                 class="w-full font-mono"
                 id="source-branch"
                 maxlength={128}
-                disabled={saving}
+                disabled={busy}
                 required
                 spellcheck={false}
                 bind:value={branch}
@@ -197,7 +197,7 @@ async function save(event: SubmitEvent): Promise<void> {
             <div class="flex items-center gap-2 text-label">
               <Switch
                 id="source-checks"
-                disabled={saving}
+                disabled={busy}
                 bind:checked={automatic}
               />
               <label for="source-checks">Automatic update checks</label>
@@ -212,7 +212,7 @@ async function save(event: SubmitEvent): Promise<void> {
                 max={10080}
                 min={1}
                 required
-                disabled={saving || !automatic}
+                disabled={busy || !automatic}
                 step={1}
                 type="number"
                 bind:value={intervalMinutes}
@@ -224,14 +224,14 @@ async function save(event: SubmitEvent): Promise<void> {
       </Dialog.Body>
       <Dialog.Footer>
         <Button
-          disabled={saving}
+          disabled={busy}
           onclick={() => (open = false)}
           variant="ghost"
         >
           Cancel
         </Button>
         <Button
-          loading={saving}
+          loading={busy}
           disabled={!name.trim() || !url.trim()}
           type="submit"
           variant="primary"
