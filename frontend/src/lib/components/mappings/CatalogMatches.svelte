@@ -1,7 +1,7 @@
 <script lang="ts">
 import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
 import Library from "@lucide/svelte/icons/library";
-import { MediaArtwork } from "@trakkin/svelte";
+import { MediaArtwork, SectionHeading } from "@trakkin/svelte";
 import { joined } from "@trakkin/svelte/format";
 import type { MappingCatalogItem } from "#/lib/api/generated/client.ts";
 import { artworkImages } from "#/lib/presentation/artwork.ts";
@@ -34,13 +34,13 @@ let { items }: Props = $props();
     aria-label="In catalog"
     class="@container grid gap-2"
   >
-    <h4 class="text-meta font-medium text-text-muted">In catalog</h4>
+    <SectionHeading level={4}>In catalog</SectionHeading>
     <div class="grid gap-2 @2xl:grid-cols-2">
       {#each items as item (item.reference)}
         {const source = $derived(joined(...new Set([item.connectionName, item.sourceName])))}
         <div class="min-w-0 rounded-control border border-border-subtle bg-white/2">
           <a
-            class="group flex items-center gap-2 rounded-control px-2 py-1.5 hover:bg-white/5"
+            class="interactive-row group flex items-center gap-2 rounded-control px-2 py-1.5"
             href={catalogHref(item.connectionId, item.sourceId, item.itemKey)}
           >
             {@render artwork(item)}

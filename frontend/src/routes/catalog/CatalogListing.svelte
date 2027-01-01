@@ -1,10 +1,10 @@
 <script lang="ts">
+import Cable from "@lucide/svelte/icons/cable";
 import ChevronRight from "@lucide/svelte/icons/chevron-right";
 import CircleCheck from "@lucide/svelte/icons/circle-check";
 import File from "@lucide/svelte/icons/file";
 import Folder from "@lucide/svelte/icons/folder";
 import FolderOpen from "@lucide/svelte/icons/folder-open";
-import Server from "@lucide/svelte/icons/server";
 import Star from "@lucide/svelte/icons/star";
 import { Chip, IconButton, MediaArtwork } from "@trakkin/svelte";
 import { joined } from "@trakkin/svelte/format";
@@ -29,7 +29,7 @@ const grid = $derived(view === "grid");
 const media = $derived(rows[0]?.type === "entry");
 const hasLocations = $derived(rows.some((row) => row.type === "entry" && row.location));
 const listName = $derived(
-  media ? "Catalog entries" : rows[0]?.type === "source" ? "Catalog sources" : "Catalog connections",
+  media ? "Catalog entries" : rows[0]?.type === "library" ? "Catalog libraries" : "Catalog connections",
 );
 </script>
 
@@ -52,7 +52,7 @@ const listName = $derived(
   >
     {#snippet placeholder()}
       {const Icon = $derived(
-        row.type === "entry" ? (row.entry.hasChildren ? Folder : File) : row.type === "connection" ? Server : Folder,
+        row.type === "entry" ? (row.entry.hasChildren ? Folder : File) : row.type === "connection" ? Cable : Folder,
       )}
       <Icon
         size={grid ? (row.type === "entry" ? 28 : 20) : 16}
@@ -145,7 +145,7 @@ const listName = $derived(
             "group/card relative min-w-0",
             grid && "@container",
             !grid && "catalog-list-row interactive-row grid items-center",
-            !grid && active && "bg-accent/8 shadow-[inset_2px_0_var(--accent)]",
+            !grid && active && "selected-row",
           ]}
         >
           <button
@@ -154,7 +154,7 @@ const listName = $derived(
             title={row.type === "entry" ? joined(row.name, row.tracking.description, row.details) : row.label}
             aria-pressed={row.type === "entry" ? active : undefined}
             data-connection-id={row.type === "connection" ? row.id : undefined}
-            data-source-id={row.type === "source" ? row.id : undefined}
+            data-library-id={row.type === "library" ? row.id : undefined}
             class={[
               "min-w-0 cursor-pointer text-left outline-none focus-visible:ring-2 focus-visible:ring-accent",
               grid

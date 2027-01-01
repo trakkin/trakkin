@@ -1,7 +1,7 @@
 <script lang="ts">
 import History from "@lucide/svelte/icons/history";
 import { Button, CheckboxField, Chip, Dialog, Notice, Tabs, TextInput } from "@trakkin/svelte";
-import { joined } from "@trakkin/svelte/format";
+import { formatTimestamp, joined } from "@trakkin/svelte/format";
 import { getAbortSignal } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import { getErrorMessage } from "#/lib/api/client.ts";
@@ -9,7 +9,6 @@ import * as Api from "#/lib/api/generated/client.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
 import RecoveryAction from "#/lib/components/RecoveryAction.svelte";
 import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
-import { formatInstant } from "#/lib/presentation/format.ts";
 import { fieldKey, fieldLabel, valueLabel } from "#/lib/presentation/synchronization.ts";
 import { PagedResults } from "#/lib/state/paged-results.svelte.ts";
 
@@ -159,7 +158,7 @@ function close() {
             Unlock entry
           </Button>
         {/if}
-        {#if lockError}<Notice tone="warning">{lockError}</Notice>{/if}
+        {#if lockError}<Notice>{lockError}</Notice>{/if}
       {/if}
       {#if !available}
         <Notice tone="warning">
@@ -178,7 +177,7 @@ function close() {
               onclick={() => (checkpoint = point)}
             >
               <span class="block text-label font-medium">
-                {formatInstant(point.capturedAt)} &middot;
+                {formatTimestamp(point.capturedAt)} &middot;
                 {point.runId ? "Before changes" : point.scanId ? "Scan complete" : "Before provider change"}
               </span>
               <span class="block text-meta text-text-secondary">
@@ -217,7 +216,7 @@ function close() {
                 {item.title || item.key}
               </Button>
               <p class="text-meta text-text-secondary">
-                Last tracked version &middot; {formatInstant(version.observedAt)}
+                Last tracked version &middot; {formatTimestamp(version.observedAt)}
               </p>
             {:else}
               <button
@@ -225,7 +224,7 @@ function close() {
                 onclick={() => choose(version)}
               >
                 <span class="block text-label font-medium">
-                  {item.title || item.key} &middot; {formatInstant(version.observedAt)}
+                  {item.title || item.key} &middot; {formatTimestamp(version.observedAt)}
                 </span>
                 <span class="block text-meta text-text-secondary">
                   {joined(
@@ -282,7 +281,7 @@ function close() {
       <ResultsFooter
         results={page}
         loadingLabel="Loading history&hellip;"
-        moreLabel={key || showingCheckpoints ? "Load older versions" : "Load more entries"}
+        moreLabel={key ? "Load older versions" : showingCheckpoints ? "Load older checkpoints" : "Load more entries"}
       />
       {#if !page.loading && !page.error && !page.cursor}
         {const oldest = $derived(checkpoints.items.at(-1))}
@@ -290,7 +289,7 @@ function close() {
           <p class="text-label text-text-muted">No saved history found.</p>
         {:else if showingCheckpoints && oldest}
           <p class="text-meta text-text-muted">
-            Oldest retained checkpoint &middot; {formatInstant(oldest.capturedAt)}
+            Oldest retained checkpoint &middot; {formatTimestamp(oldest.capturedAt)}
           </p>
         {/if}
       {/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+import ExternalLink from "@lucide/svelte/icons/external-link";
 import type { ItemMetadata } from "#/lib/api/generated/client.ts";
 
 type Props = { metadata: ItemMetadata };
@@ -24,7 +25,11 @@ const fields = $derived(Object.entries(metadata).toSorted(([, a], [, b]) => a.la
                 rel="noopener noreferrer"
                 target="_blank"
               >
-                {url.href}
+                {url.href}<ExternalLink
+                  size={12}
+                  aria-hidden="true"
+                  class="ml-1 inline align-middle"
+                />
               </a>
             {:else}
               {value}

@@ -93,24 +93,20 @@ async function refresh(changed = false) {
       class="w-full justify-between"
     >
       <Tabs.Trigger value="overview">Overview</Tabs.Trigger>
-      <Tabs.Trigger value="state">State & history</Tabs.Trigger>
+      <Tabs.Trigger value="state">State and history</Tabs.Trigger>
       <Tabs.Trigger value="mappings">Mappings</Tabs.Trigger>
     </Tabs.List>
   </div>
   <div class="px-(--dialog-padding) pb-6">
     {#if error}
-      <Notice
-        tone="warning"
-        class="mt-3"
-      >
+      <Notice class="mt-3">
         {error}
         {#snippet actions()}
           <Button
             size="sm"
-            variant="ghost"
             onclick={() => refresh()}
           >
-            Retry details
+            Retry
           </Button>
         {/snippet}
       </Notice>
@@ -133,7 +129,10 @@ async function refresh(changed = false) {
         </dd>
       </dl>
     </Tabs.Content>
-    <Tabs.Content value="state">
+    <Tabs.Content
+      value="state"
+      class="space-y-(--section-gap)"
+    >
       {#if visited.has("state")}
         {#if loading}
           <LoadingState
@@ -147,19 +146,20 @@ async function refresh(changed = false) {
             onchanged={() => refresh(true)}
           />
         {/if}
-        <div class="mt-4">
-          <CatalogRecovery
-            {sourceId}
-            itemKey={entry.item.key}
-          />
-        </div>
+        <CatalogRecovery
+          {sourceId}
+          itemKey={entry.item.key}
+        />
         <CatalogHistory
           {sourceId}
           item={entry.item}
         />
       {/if}
     </Tabs.Content>
-    <Tabs.Content value="mappings">
+    <Tabs.Content
+      value="mappings"
+      class="space-y-(--section-gap)"
+    >
       {#if visited.has("mappings")}
         <CatalogMappings
           {sourceId}

@@ -1,7 +1,7 @@
 <script lang="ts">
 import ArrowDown from "@lucide/svelte/icons/arrow-down";
 import ArrowUp from "@lucide/svelte/icons/arrow-up";
-import { Button, Dialog, IconButton, LoadingState, Notice, Switch } from "@trakkin/svelte";
+import { Button, Dialog, IconButton, LoadingState, Notice, SectionHeading, Switch } from "@trakkin/svelte";
 import { countLabel } from "@trakkin/svelte/format";
 import { onDestroy, onMount } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
@@ -131,7 +131,7 @@ async function save() {
       {onclose}
     />
     <Dialog.Description class="sr-only">Choose which identifiers {sourceName} matches through.</Dialog.Description>
-    <Dialog.Body class="space-y-4">
+    <Dialog.Body class="space-y-(--dialog-padding)">
       <p class="text-label leading-5 text-text-muted">
         Items in {sourceName} match through their own identifiers first. For each library those don't reach, Trakkin uses
         the first other identifier, in this order, that does. Turned-off namespaces never decide a match.
@@ -141,22 +141,22 @@ async function save() {
         {#if !error}
           <LoadingState
             inline
-            label="Loading identifiers"
+            label="Loading identifiers&hellip;"
           />
         {/if}
       {:else}
         {#if preferred.length}
           <section aria-label="Preferred namespaces">
-            <h4 class="text-meta font-medium text-text-secondary">Preferred, in order</h4>
+            <SectionHeading level={3}>Preferred, in order</SectionHeading>
             <ol class="divide-y divide-border-subtle">
               {#each preferred as namespace, index (namespace)}{@render row(namespace, index)}{/each}
             </ol>
           </section>
         {/if}
         <section aria-label="Other namespaces">
-          <h4 class="text-meta font-medium text-text-secondary">
+          <SectionHeading level={3}>
             {preferred.length ? "After those, in provider order" : "Provider order"}
-          </h4>
+          </SectionHeading>
           {#if others.length}
             <ul class="divide-y divide-border-subtle">
               {#each others as namespace (namespace)}{@render row(namespace)}{/each}
@@ -191,7 +191,7 @@ async function save() {
         disabled={!counts}
         onclick={save}
       >
-        Save
+        Save changes
       </Button>
     </Dialog.Footer>
   </Dialog.Drawer>

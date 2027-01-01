@@ -2,16 +2,16 @@
 import { goto } from "$app/navigation";
 import { resolve } from "$app/paths";
 import { page } from "$app/state";
-import ArrowRight from "@lucide/svelte/icons/arrow-right";
-import Database from "@lucide/svelte/icons/database";
 import Layers from "@lucide/svelte/icons/layers";
 import LayoutGrid from "@lucide/svelte/icons/layout-grid";
+import Library from "@lucide/svelte/icons/library";
 import List from "@lucide/svelte/icons/list";
 import ScanLine from "@lucide/svelte/icons/scan-line";
 import {
   Button,
   Chip,
   DetailNavigation,
+  Disclosure,
   EmptyState,
   FilterSwitch,
   IconButton,
@@ -84,7 +84,7 @@ const library = $derived(libraries.find((entry) => entry.source.id === sourceId)
 const source = $derived(library?.source);
 const crumbs = $derived([
   { label: "Connections", onclick: showConnections },
-  ...(connection ? [{ label: connection.name, onclick: showSources }] : []),
+  ...(connection ? [{ label: connection.name, onclick: showLibraries }] : []),
   ...(source ? [{ label: source.displayName, onclick: () => setDepth(0) }] : []),
   ...location.path.map(({ title }, index) => ({ label: title, onclick: () => setDepth(index + 1) })),
 ]);
@@ -243,7 +243,7 @@ function openSource(connection: string, source = "", replace = false) {
   return navigate({ connection, source, path: [], descendants: false, search: "", filter: "", entry: "" }, replace);
 }
 
-function focusChoice(kind: "connection" | "source", id?: string) {
+function focusChoice(kind: "connection" | "library", id?: string) {
   const buttons = [...(viewport?.querySelectorAll<HTMLButtonElement>(`button[data-${kind}-id]`) ?? [])];
   (buttons.find((button) => button.getAttribute(`data-${kind}-id`) === id) ?? buttons[0])?.focus();
 }
@@ -254,10 +254,10 @@ async function showConnections() {
   focusChoice("connection", previousId);
 }
 
-async function showSources() {
+async function showLibraries() {
   const previousId = sourceId;
   await openSource(connectionId);
-  focusChoice("source", previousId);
+  focusChoice("library", previousId);
 }
 
 async function openRow(row: CatalogRow, trigger: HTMLButtonElement) {
@@ -267,7 +267,7 @@ async function openRow(row: CatalogRow, trigger: HTMLButtonElement) {
     await navigate({ entry: row.id });
   } else if (row.type === "connection") {
     await openSource(row.id);
-    focusChoice("source");
+    focusChoice("library");
   } else {
     await openSource(connectionId, row.id);
     toolbar?.querySelector<HTMLElement>('[aria-current="page"]')?.focus();
@@ -347,8 +347,10 @@ function changeView(value: string) {
 {/snippet}
 
 {#if !connection && data.unavailable.length}
-  <details class="page-gutter max-h-48 shrink-0 overflow-y-auto py-2 text-label text-text-secondary">
-    <summary class="cursor-pointer">History for unavailable or unselected libraries</summary>
+  <Disclosure
+    label="History for unavailable or unselected libraries"
+    class="page-gutter max-h-48 shrink-0 overflow-y-auto py-2 text-label text-text-secondary"
+  >
     {#each data.unavailable as entry (entry.source.id)}
       <div class="flex items-center justify-between gap-2 py-1">
         <span>
@@ -360,14 +362,14 @@ function changeView(value: string) {
         />
       </div>
     {/each}
-  </details>
+  </Disclosure>
 {/if}
 
 {#if !data.sources.length}
   <EmptyState
     fill
-    icon={Database}
-    title="No sources selected"
+    icon={Library}
+    title="No libraries selected"
     description="In Connections, select a library and choose Save and scan."
   >
     {#snippet actions()}
@@ -375,10 +377,7 @@ function changeView(value: string) {
         href={resolve("integrations/connections")}
         size="sm"
       >
-        Manage connections<ArrowRight
-          aria-hidden="true"
-          size={14}
-        />
+        Manage connections
       </Button>
     {/snippet}
   </EmptyState>
@@ -400,7 +399,7 @@ function changeView(value: string) {
             size={15}
             class="text-text-muted"
             aria-hidden="true"
-          />Connections <Chip size="inline">{connections.length}</Chip>
+          />Connections <Chip size="xs">{connections.length}</Chip>
         </h2>
       {/if}
       {#if source}
@@ -430,7 +429,7 @@ function changeView(value: string) {
   {/if}
   <section
     bind:this={viewport}
-    class="page-gutter @container flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto py-4 sm:py-5"
+    class="page-gutter @container flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto py-(--section-gap)"
   >
     {#if source}
       <div
@@ -466,7 +465,7 @@ function changeView(value: string) {
       />
     {:else if source.availability !== "available"}
       <EmptyState
-        icon={Layers}
+        icon={Library}
         role="alert"
         title="Library unavailable"
         description="Check whether this library is still listed in Connections."
@@ -488,11 +487,18 @@ function changeView(value: string) {
       >
         {#if loading || !layout}
           <LoadingState label="Loading catalog&hellip;" />
+        {:else if !currentPage && invalidSearch}
+          <NoResults
+            title="Check your search and filters"
+            description={error}
+            clearLabel="Clear search"
+            onclear={clearSearch}
+          />
         {:else if !currentPage && error}
           <UnavailableState
-            title={invalidSearch ? "Check your search and filters" : "Catalog unavailable"}
+            title="Catalog unavailable"
             description={error}
-            onretry={invalidSearch ? clearSearch : () => void loadPage(0)}
+            onretry={() => void loadPage(0)}
           />
         {:else if !rows.length && (filters.search || filters.filter)}
           <NoResults
@@ -501,11 +507,11 @@ function changeView(value: string) {
             onclear={clearSearch}
           />
         {:else if !rows.length && scan.busy}
-          <LoadingState label={scan.active?.status === "queued" ? "Scan queued" : "Scanning library&hellip;"} />
+          <LoadingState label={scan.active?.status === "queued" ? "Waiting to scan\u2026" : "Scanning library\u2026"} />
         {:else if !rows.length}
           <EmptyState
             description="Scan this library to load entries."
-            icon={Layers}
+            icon={Library}
             title="No catalog entries"
           >
             {#snippet actions()}
@@ -560,8 +566,7 @@ function changeView(value: string) {
           onnext={selectedIndex + 1 < entries.length ? () => selectEntry(selectedIndex + 1) : undefined}
         />
         <IconButton
-          label="Scan source"
-          title="Scan catalog and state"
+          label="Scan library"
           loading={scan.busy}
           icon={ScanLine}
           onclick={scan.start}

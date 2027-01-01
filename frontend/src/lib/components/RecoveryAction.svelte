@@ -1,7 +1,7 @@
 <script lang="ts">
 import { goto } from "$app/navigation";
 import History from "@lucide/svelte/icons/history";
-import { Button, CheckboxField, Notice, Select } from "@trakkin/svelte";
+import { Button, CheckboxField, Notice, Panel, Select } from "@trakkin/svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { recover, type Protection, type RecoveryTarget } from "#/lib/api/generated/client.ts";
 import { runHref } from "#/lib/presentation/links.ts";
@@ -31,7 +31,7 @@ async function preview() {
 }
 </script>
 
-<div class="space-y-3 rounded-control border border-border-subtle p-3">
+<Panel class="space-y-3 p-3">
   <p class="text-meta text-text-secondary">
     {#if target.kind === "run"}
       Undo keeps later edits and skips changes Trakkin can't verify.
@@ -52,7 +52,7 @@ async function preview() {
       bind:checked={includeRemovals}
     />
   {/if}
-  {#if error}<Notice tone="warning">{error}</Notice>{/if}
+  {#if error}<Notice>{error}</Notice>{/if}
   <Button
     size="sm"
     icon={History}
@@ -66,4 +66,4 @@ async function preview() {
         ? "Preview library restore"
         : "Preview item restore"}
   </Button>
-</div>
+</Panel>

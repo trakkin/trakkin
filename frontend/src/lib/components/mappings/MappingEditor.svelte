@@ -121,7 +121,7 @@ async function save(record: string) {
       loading={pending === "save"}
       onclick={() => record && void save(record)}
     >
-      Save mapping
+      {editing ? "Save changes" : "Create mapping"}
     </Button>
   {/snippet}
 </MappingEditor>

@@ -29,12 +29,12 @@ export async function waitForDiscovery(
     started,
     async (id, signal) => {
       const current = await Api.getSourceDiscovery(connectionId, { signal });
-      if (!current || current.id !== id) throw new Error("Source discovery was replaced. Discover sources again.");
+      if (!current || current.id !== id) throw new Error("Another check for libraries has started. Try again.");
       return current;
     },
     { signal, interval: 250, finished: (task) => task.terminal },
   );
-  if (discovery.status === "cancelled") throw new Error("Source discovery was cancelled.");
+  if (discovery.status === "cancelled") throw new Error("You cancelled the check for libraries.");
   if (discovery.status !== "succeeded") throw new DiscoveryFailure(discovery);
   return Api.listConnectionSources(connectionId, { signal });
 }

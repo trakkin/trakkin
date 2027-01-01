@@ -39,7 +39,7 @@ async function refresh() {
 
 <PageFrame
   title="Catalog"
-  refresh={{ label: "Refresh Catalog", loading, disabled: !data, onclick: refresh }}
+  refresh={{ label: "Refresh catalog", loading, disabled: !data, onclick: refresh }}
 >
   {#snippet actions()}
     {#if data && data.sources.length > 1}

@@ -1,11 +1,10 @@
 <script lang="ts">
 import { resolve } from "$app/paths";
 import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
-import Check from "@lucide/svelte/icons/check";
-import GitMerge from "@lucide/svelte/icons/git-merge";
 import Link2 from "@lucide/svelte/icons/link-2";
 import ListOrdered from "@lucide/svelte/icons/list-ordered";
 import Plus from "@lucide/svelte/icons/plus";
+import Waypoints from "@lucide/svelte/icons/waypoints";
 import { MappingOperator, relationLabel } from "@trakkin/mapping-editor";
 import { Button, LoadingState, Notice, SectionHeading } from "@trakkin/svelte";
 import { getAbortSignal } from "svelte";
@@ -15,6 +14,7 @@ import { queryMappings, type Item, type ItemIdentifiers, type MappingResult } fr
 import IdentifierPrecedence from "#/lib/components/catalog/IdentifierPrecedence.svelte";
 import CatalogMatches from "#/lib/components/mappings/CatalogMatches.svelte";
 import MappingReferences from "#/lib/components/mappings/MappingReferences.svelte";
+import MappingStatus from "#/lib/components/mappings/MappingStatus.svelte";
 import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
 import { mappingHref } from "#/lib/presentation/links.ts";
 import { PagedResults } from "#/lib/state/paged-results.svelte.ts";
@@ -81,34 +81,35 @@ async function fetchBatch(pending: Request[], expectedFingerprint: string | unde
 }
 </script>
 
-<section aria-label="Mapping identifiers">
-  <div class="mb-3 flex items-center gap-3">
-    <SectionHeading
-      icon={Link2}
-      level={3}
-      class="flex-1"
-    >
-      Identifiers
-    </SectionHeading>
-    <Button
-      size="xs"
-      variant="ghost"
-      icon={ListOrdered}
-      onclick={() => (ordering = true)}
-    >
-      Match order
-    </Button>
-  </div>
+<section
+  aria-label="Mapping identifiers"
+  class="space-y-2"
+>
+  <SectionHeading
+    icon={Link2}
+    level={3}
+  >
+    Identifiers
+    {#snippet actions()}
+      <Button
+        size="xs"
+        variant="ghost"
+        icon={ListOrdered}
+        onclick={() => (ordering = true)}
+      >
+        Match order
+      </Button>
+    {/snippet}
+  </SectionHeading>
   {#if error}
-    <Notice tone="warning">
+    <Notice>
       {error}
       {#snippet actions()}
         <Button
           size="sm"
-          variant="ghost"
           onclick={() => revision++}
         >
-          Retry identifiers
+          Retry
         </Button>
       {/snippet}
     </Notice>
@@ -124,7 +125,7 @@ async function fetchBatch(pending: Request[], expectedFingerprint: string | unde
       <p class="text-label text-text-muted">No provider identifiers are available.</p>
     {/if}
     {#if identifiers.alternates.length}
-      <p class="mt-3 text-label leading-5 text-text-muted">
+      <p class="text-label leading-5 text-text-muted">
         For each library its own identifiers don't reach, this item matches through the first of these that does.
       </p>
       <MappingReferences
@@ -144,35 +145,37 @@ async function fetchBatch(pending: Request[], expectedFingerprint: string | unde
 {/if}
 <section
   aria-label="Mapping rules"
-  class="mt-5"
+  class="space-y-2"
 >
-  <div class="flex items-center gap-3">
-    <SectionHeading
-      icon={GitMerge}
-      level={3}
-      class="flex-1"
-    >
-      Mapping rules
-    </SectionHeading>
-    {#if $currentUser?.admin && endpoints.length}
-      <Button
-        size="xs"
-        variant="ghost"
-        icon={Plus}
-        href={mappingHref({ endpoint: endpoints[0] }, true)}
+  <SectionHeading
+    icon={Waypoints}
+    level={3}
+  >
+    Mapping rules
+    {#snippet actions()}
+      {#if $currentUser?.admin && endpoints.length}
+        <Button
+          size="xs"
+          variant="ghost"
+          icon={Plus}
+          href={mappingHref({ endpoint: endpoints[0] }, true)}
+        >
+          New mapping
+        </Button>
+      {/if}
+      <a
+        href={endpoints.length ? mappingHref({ endpoint: endpoints[0] }) : resolve("mappings")}
+        class="inline-flex items-center gap-1 text-meta text-text-muted hover:text-text-primary"
       >
-        New mapping
-      </Button>
-    {/if}
-    <a
-      href={endpoints.length ? mappingHref({ endpoint: endpoints[0] }) : resolve("mappings")}
-      class="inline-flex items-center gap-1 text-meta text-text-muted hover:text-text-primary"
-    >
-      Manage<ArrowUpRight size={12} />
-    </a>
-  </div>
+        Manage<ArrowUpRight
+          size={12}
+          aria-hidden="true"
+        />
+      </a>
+    {/snippet}
+  </SectionHeading>
   {#if mappings.length}
-    <ul class="mt-2 divide-y divide-border-subtle">
+    <ul class="divide-y divide-border-subtle">
       {#each mappings as mapping (mapping.claimId)}
         <li class="py-3.5">
           <div class="flex items-center justify-between gap-2">
@@ -182,15 +185,7 @@ async function fetchBatch(pending: Request[], expectedFingerprint: string | unde
                 inline
               />{relationLabel(mapping.form.operator)}
             </span>
-            {#if mapping.rejected}
-              <span class="text-meta text-warning">Excluded</span>
-            {:else}
-              <Check
-                size={13}
-                class="text-success"
-                aria-label="Valid"
-              />
-            {/if}
+            <MappingStatus rejected={mapping.rejected} />
           </div>
           <p class="mt-2 whitespace-pre-wrap break-all font-mono text-meta leading-5 text-text-secondary">
             {mapping.canonicalStatement}
@@ -208,7 +203,7 @@ async function fetchBatch(pending: Request[], expectedFingerprint: string | unde
       {/each}
     </ul>
   {:else if identifiers && !results.loading && !results.error && !results.cursor}
-    <p class="mt-3 text-label leading-5 text-text-muted">No mapping rules match this item.</p>
+    <p class="text-label text-text-muted">No mapping rules match this item.</p>
   {/if}
   <ResultsFooter
     {results}

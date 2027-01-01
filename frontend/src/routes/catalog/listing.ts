@@ -13,7 +13,7 @@ export type CatalogRow = {
   typeLabel: string;
   details: string;
 } & (
-  | { type: "connection" | "source"; images: ArtworkImage[]; status: string; ready: boolean }
+  | { type: "connection" | "library"; images: ArtworkImage[]; status: string; ready: boolean }
   | { type: "entry"; entry: CatalogEntry; location: string; tracking: ReturnType<typeof trackingSummary> }
 );
 
@@ -58,7 +58,7 @@ export function sourceRows(entries: SourceDirectoryEntry[]): CatalogRow[] {
     const { id, displayName: name, accountDisplayName: account, icon } = source;
     const duplicate = accounts.get(JSON.stringify([name, account])) !== 1;
     return {
-      type: "source",
+      type: "library",
       id,
       name,
       label:

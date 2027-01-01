@@ -10,6 +10,7 @@ import { getErrorMessage } from "#/lib/api/client.ts";
 import * as Api from "#/lib/api/generated/client.ts";
 import { pollTask } from "#/lib/api/polling.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
+import SaveActions from "#/lib/components/SaveActions.svelte";
 import { runHref } from "#/lib/presentation/links.ts";
 import { fieldKey, fieldLabel, valueLabel, lockOptions, isActive } from "#/lib/presentation/synchronization.ts";
 import { editText, editValue, stateRows, type StateRow } from "#/routes/catalog/state.ts";
@@ -26,7 +27,9 @@ let lock = $state<Api.Protection>("until_sources_change");
 let accessError = $state("");
 let error = $state("");
 let busy = $state(false);
+/** The run that applies an edit. */
 let submitted = $state<string>();
+let outcome = $state<"review" | "saved">();
 let scope = $state.raw<AbortSignal>();
 let revision = $state(0);
 const key = $derived(utf8Hex(inspection.key));
@@ -58,6 +61,7 @@ function edit(row: StateRow) {
   input = editText(row);
   error = "";
   submitted = undefined;
+  outcome = undefined;
 }
 
 async function save() {
@@ -82,7 +86,7 @@ async function save() {
     signal.throwIfAborted();
     if (result.run.status === "awaiting_review") {
       editing = undefined;
-      error = "The destination changed. Review your edit in Synchronization.";
+      outcome = "review";
       return;
     }
     if (result.run.status !== "completed" || result.writes.some((write) => write.status !== "applied")) {
@@ -91,6 +95,7 @@ async function save() {
       );
     }
     editing = undefined;
+    outcome = "saved";
     await onchanged();
   } catch (cause) {
     if (!signal.aborted) error = getErrorMessage(cause, "Couldn't save the edit.");
@@ -115,24 +120,33 @@ async function release(row: StateRow) {
 }
 </script>
 
-<section aria-label="Current state">
+{#snippet viewRun()}
+  {#if submitted}
+    <Button
+      size="sm"
+      href={runHref(submitted)}
+    >
+      View run
+    </Button>
+  {/if}
+{/snippet}
+
+<section
+  aria-label="Current state"
+  class="space-y-2"
+>
   <SectionHeading
-    class="mb-3"
     level={3}
     icon={ListChecks}
   >
     Current state
   </SectionHeading>
   {#if accessError}
-    <Notice
-      tone="warning"
-      class="mb-3"
-    >
+    <Notice>
       Editing is unavailable. {accessError}
       {#snippet actions()}
         <Button
           size="sm"
-          variant="ghost"
           onclick={() => revision++}
         >
           Retry
@@ -140,22 +154,21 @@ async function release(row: StateRow) {
       {/snippet}
     </Notice>
   {/if}
-  {#if error}
+  {#if error}<Notice actions={viewRun}>{error}</Notice>
+  {:else if outcome === "review"}
     <Notice
       tone="warning"
-      class="mb-3"
+      actions={viewRun}
     >
-      {error}
+      The destination changed. Review your edit in Synchronization.
     </Notice>
-  {/if}
-  {#if submitted}
-    <Button
-      size="sm"
-      class="mb-3"
-      href={runHref(submitted)}
+  {:else if outcome === "saved"}
+    <Notice
+      tone="success"
+      actions={viewRun}
     >
-      View submitted run
-    </Button>
+      Changes saved.
+    </Notice>
   {/if}
   <div class="space-y-2">
     {#each rows as row (row.id)}
@@ -190,7 +203,10 @@ async function release(row: StateRow) {
         </div>
         {#if row.lock}
           <p class="mt-2 flex items-center gap-2 text-meta text-text-muted">
-            <Lock size={12} />{sentenceLabel(row.lock.mode)}
+            <Lock
+              size={12}
+              aria-hidden="true"
+            />{sentenceLabel(row.lock.mode)}
           </p>
         {/if}
         {#if editing?.id === row.id}
@@ -255,23 +271,10 @@ async function release(row: StateRow) {
                 lock = value as Api.Protection;
               }}
             />
-            <div class="flex gap-2">
-              <Button
-                type="submit"
-                size="sm"
-                loading={busy}
-              >
-                Save edit
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={busy}
-                onclick={() => (editing = undefined)}
-              >
-                Cancel
-              </Button>
-            </div>
+            <SaveActions
+              {busy}
+              oncancel={() => (editing = undefined)}
+            />
           </form>
         {/if}
       </Panel>

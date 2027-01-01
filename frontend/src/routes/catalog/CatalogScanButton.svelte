@@ -2,9 +2,8 @@
 import ChevronDown from "@lucide/svelte/icons/chevron-down";
 import ScanLine from "@lucide/svelte/icons/scan-line";
 import { Button, Popover } from "@trakkin/svelte";
-import { countLabel } from "@trakkin/svelte/format";
+import { countLabel, formatTimestamp } from "@trakkin/svelte/format";
 import type { Scan } from "#/lib/api/generated/client.ts";
-import { formatInstant } from "#/lib/presentation/format.ts";
 
 type Props = {
   name: string;
@@ -15,7 +14,7 @@ type Props = {
 };
 
 const scanStates = {
-  queued: { label: "Queued", color: "text-text-muted" },
+  queued: { label: "Queued", color: "text-info" },
   running: { label: "Scanning", color: "text-info" },
   complete: { label: "Scanned", color: "text-success" },
   partial: { label: "Partial", color: "text-warning" },
@@ -31,10 +30,10 @@ const messages = $derived(
   [
     scan?.error,
     scan?.itemCount ? `${countLabel(scan.itemCount, "item")} scanned.` : undefined,
-    scan?.retryAt ? `Trakkin will scan again at ${formatInstant(scan.retryAt)}.` : undefined,
+    scan?.retryAt ? `Trakkin will scan again at ${formatTimestamp(scan.retryAt)}.` : undefined,
     scan?.status === "partial" ? "Partial scan. Trakkin kept items the provider didn't confirm as removed." : undefined,
-    scan?.lastCompleteAt ? `Last complete scan: ${formatInstant(scan.lastCompleteAt)}` : undefined,
-    scan?.historyThrough ? `Most recent history event: ${formatInstant(scan.historyThrough)}` : undefined,
+    scan?.lastCompleteAt ? `Last complete scan: ${formatTimestamp(scan.lastCompleteAt)}` : undefined,
+    scan?.historyThrough ? `Most recent history event: ${formatTimestamp(scan.historyThrough)}` : undefined,
     scan?.confirmationsPending ? "Trakkin is checking whether missing items are still in your library." : undefined,
     scan?.historyError,
     scan?.historyPending ? "There's more history to load." : undefined,
@@ -52,12 +51,12 @@ const messages = $derived(
 
 <div
   role="group"
-  aria-label="Source scanning"
+  aria-label="Library scan"
   class="control-group shrink-0"
 >
   {#if scan}
     <section
-      aria-label="Source scan status"
+      aria-label="Library scan status"
       aria-live="polite"
     >
       {#if messages.length}
