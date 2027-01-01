@@ -113,6 +113,16 @@ Accept page limits from 1 through 500. Return `FAILURE_KIND_INVALID_INPUT` for a
 
 For a real service, implement `GetItems` so Trakkin can recheck a specific item. Add `Lookup` for the external identifiers you support. Only advertise capabilities such as writes or event history once the corresponding calls work.
 
+## Keep a library up to date
+
+Trakkin scans each selected library when it first appears. With automatic scanning on, it schedules another full scan after the interval in `Profile.scan_interval_seconds`. Leave it at zero for the daily default. For a service that needs a scan every twelve hours, return `43200`. The host keeps the timer even when the provider process stops.
+
+For faster updates, set `Profile.follow` to a short description such as `checks for new plays every 45 seconds` and implement `Follow`. Poll the service or subscribe to its events. Set `rescan` on the first signal to cover any gap since the last stream. After that, send affected item keys or events when you can identify them.
+
+Set `Profile.callbacks` when you implement `Callback`. Validate the webhook against the connected account before returning signals. The host forwards the POST body and content type. It applies signals only for a successful response and selected libraries on that connection.
+
+Users can schedule additional full scans independently of automatic scanning. Webhooks work even when both are off.
+
 ## Sign in and refresh credentials
 
 If the service needs interactive sign-in, advertise the methods in `ListAuthenticationMethods` and handle `StartAuthentication`, `ContinueAuthentication` and `CancelAuthentication`.

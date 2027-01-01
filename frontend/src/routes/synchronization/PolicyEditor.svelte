@@ -144,11 +144,10 @@ const channelsMissing = $derived(attempted && routeReady && !checking && !effect
 const unchecked = $derived([
   ...new Set(
     directory.libraries
-      .filter(({ connection: { checks }, library }) => {
-        if (checks.timer || !draft.route.sources.includes(library.id)) return false;
-        const profile = profiles[library.id];
-        return !checks.follow || !profile || profile === "unavailable" || !profile.follow;
-      })
+      .filter(
+        ({ connection: { checks }, library }) =>
+          draft.route.sources.includes(library.id) && !checks.timer && !checks.automatic,
+      )
       .map(({ connection }) => connection.displayName),
   ),
 ]);

@@ -56,8 +56,8 @@ impl ConnectionStore {
         let connections: Vec<DirectoryRow> = sqlx::query_as(
             r#"
 SELECT
-    c.id, c.user_id, c.provider_id, c.display_name, c.status, c.follow, c.timer,
-    c.created_at, c.updated_at,
+    c.id, c.user_id, c.provider_id, c.display_name, c.status,
+    c.automatic, c.timer, c.created_at, c.updated_at,
     c.icon IS NOT NULL AND c.status = 'ready' AS has_icon,
     d.error AS discovery_error, d.retry_at, i.metadata
 FROM connections c

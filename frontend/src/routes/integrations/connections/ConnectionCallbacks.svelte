@@ -19,8 +19,8 @@ let { url }: Props = $props();
     Provider callbacks
   </SectionHeading>
   <p class="text-label text-text-muted">
-    Add this private URL to your provider's webhooks to receive library changes, whatever you choose above. Check the
-    URL again if you change accounts or select different libraries.
+    Add this private URL to the service's webhook settings. Check it again if you change accounts or select different
+    libraries.
   </p>
   <div class="control-group">
     <TextInput

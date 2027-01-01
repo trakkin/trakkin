@@ -32,7 +32,7 @@ export function connection(overrides: Partial<ConnectionDirectoryEntry> = {}): C
     providerId,
     displayName: "Fixture account",
     status: "ready",
-    checks: { follow: true, timer: "0 0 * * *" },
+    checks: { automatic: true, timer: null },
     createdAt: timestamp,
     updatedAt: timestamp,
     icon: null,

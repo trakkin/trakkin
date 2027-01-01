@@ -223,7 +223,7 @@ CREATE TABLE connections (
     execution_revision BIGINT NOT NULL DEFAULT 1 CHECK (execution_revision > 0),
     secret_revision BIGINT NOT NULL DEFAULT 0 CHECK (secret_revision >= 0),
     callback_key UUID NOT NULL DEFAULT gen_random_uuid() UNIQUE,
-    follow BOOLEAN NOT NULL DEFAULT TRUE,
+    automatic BOOLEAN NOT NULL DEFAULT TRUE,
     timer TEXT CHECK (timer <> ''),
     next_scan_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL,
@@ -642,7 +642,7 @@ CREATE TABLE catalog_scans (
     error TEXT
 );
 
--- Without a timer, retries stop after about an hour.
+-- Manual-only connections stop retrying after about an hour.
 CREATE FUNCTION scan_retry_at(
     library UUID, attempt INTEGER, minimum_seconds BIGINT
 )
@@ -650,7 +650,7 @@ RETURNS TIMESTAMPTZ LANGUAGE sql STABLE AS $$
     SELECT background_retry_at(attempt, coalesce(minimum_seconds, 0))
     FROM libraries s
     JOIN connections c ON c.id = s.connection_id
-    WHERE s.id = library AND (attempt < 6 OR c.timer IS NOT NULL)
+    WHERE s.id = library AND (attempt < 6 OR c.automatic OR c.timer IS NOT NULL)
 $$;
 
 CREATE UNIQUE INDEX catalog_one_active_scan ON catalog_scans (library_id)

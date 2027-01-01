@@ -238,10 +238,12 @@ pub struct Profile {
     pub write_events: bool,
     #[serde(default)]
     pub first_watch_only: bool,
-    /// What Trakkin does to follow the library between scans, if the provider can.
     #[serde(default)]
     /// What Trakkin does to follow the library between scans, such as `asks for new plays every 45 seconds`. Null if the provider can't.
     pub follow: Option<String>,
+    /// Delay after a full scan before scanning again in automatic mode. Null means one day.
+    #[serde(default)]
+    pub scan_interval_seconds: Option<u32>,
     /// The provider can receive change notifications through a callback URL.
     pub callbacks: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -647,6 +649,7 @@ impl Profile {
             effect.description.clear();
         }
         profile.follow = None;
+        profile.scan_interval_seconds = None;
         profile.callbacks = false;
         serde_json::to_string(&profile).expect("profile serializes")
     }

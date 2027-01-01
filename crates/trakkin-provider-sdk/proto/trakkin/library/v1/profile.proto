@@ -77,6 +77,9 @@ message Profile {
   optional string follow = 9;
   bool callbacks = 10;
   repeated WriteEffect write_effects = 11;
+  // Time between full scans in automatic mode, even when Follow is active.
+  // Zero lets the host use its daily default.
+  uint32 scan_interval_seconds = 12;
 }
 
 message DescribeRequest {

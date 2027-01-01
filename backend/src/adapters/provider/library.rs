@@ -320,6 +320,8 @@ impl Gateway for ProcessGateway {
             write_events: profile.write_events && !unsupported.contains(&Channel::History),
             first_watch_only: profile.first_watch_only,
             follow: profile.follow,
+            scan_interval_seconds: (profile.scan_interval_seconds > 0)
+                .then_some(profile.scan_interval_seconds),
             callbacks: profile.callbacks,
             write_effects,
         })

@@ -1,6 +1,6 @@
 <script lang="ts">
 import RefreshCw from "@lucide/svelte/icons/refresh-cw";
-import { Checkbox, Chip, Notice, Panel, SectionHeading } from "@trakkin/svelte";
+import { Checkbox, Notice, Panel, SectionHeading } from "@trakkin/svelte";
 import { tick } from "svelte";
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
 import {
@@ -14,13 +14,12 @@ import CronInput from "#/routes/integrations/connections/CronInput.svelte";
 
 type Props = {
   connection: ConnectionDirectoryEntry;
-  /** What following does. Null if the service can't be followed, undefined if that's unknown. */
-  follow?: string | null;
+  scans: Record<string, string[]>;
   signal: AbortSignal;
   onsaved: (checks: ConnectionChecks) => void;
 };
 
-let { connection, follow, signal, onsaved }: Props = $props();
+let { connection, scans, signal, onsaved }: Props = $props();
 
 const id = $props.id();
 let form = $state<HTMLFormElement>();
@@ -95,34 +94,29 @@ async function save(event: SubmitEvent) {
   </SectionHeading>
   <Panel class="mt-2 grid divide-y divide-border-subtle lg:grid-cols-2 lg:divide-x lg:divide-y-0">
     <div class="flex flex-col justify-between gap-4 px-3 py-4 sm:px-4">
-      <label class={["flex items-start gap-2.5", follow === null && "cursor-not-allowed"]}>
+      <label class="flex cursor-pointer items-start gap-2.5">
         <Checkbox
           class="mt-0.5"
-          aria-label="Follow changes"
-          disabled={busy || follow === null}
-          bind:checked={() => follow !== null && checks.follow, (follow) => edit({ ...checks, follow })}
+          aria-label="Automatic scanning"
+          disabled={busy}
+          bind:checked={() => checks.automatic, (automatic) => edit({ ...checks, automatic })}
         />
         <span class="min-w-0 flex-1">
-          <span class="flex items-center justify-between gap-2 text-label font-medium">
-            <span class={[follow === null && "text-text-disabled"]}>Follow changes</span>
-            {#if follow === null}<Chip size="xs">Not supported</Chip>{/if}
-          </span>
-          <span class={["mt-2 block text-meta", follow === null ? "text-text-muted" : "text-text-secondary"]}>
-            {follow
-              ? `Trakkin ${follow}.`
-              : follow === null
-                ? "This service can't report changes between scans."
-                : "Trakkin looks for changes between scans, if the service supports it."}
-          </span>
-          {#if follow}
-            <span class="mt-1 block text-meta text-text-muted">
-              Only while an automatic policy reads from the library. Starts with a full scan to catch up.
+          <span class="text-label font-medium">Automatic scanning</span>
+          {#each Object.entries(scans) as [description, names] (description)}
+            <span class="mt-1.5 block text-meta text-text-secondary">
+              {#if Object.keys(scans).length > 1}<strong>{names.join(", ")}.</strong>
+              {/if}{description}
             </span>
-          {/if}
+          {:else}
+            <span class="mt-1.5 block text-meta text-text-secondary">
+              Use each library's refresh interval and check for changes when supported.
+            </span>
+          {/each}
         </span>
       </label>
       <p class="text-meta text-text-muted">
-        With {follow === null ? "the timer" : "both"} off, Trakkin only checks when you scan a library or run a policy.
+        The timer schedules full scans independently. Webhooks work even with both options off.
       </p>
     </div>
     <div class="px-3 py-4 sm:px-4">

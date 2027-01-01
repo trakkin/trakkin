@@ -805,7 +805,7 @@ export interface ConfigurationValue {
 }
 
 export interface ConnectionChecks {
-  follow: boolean;
+  automatic: boolean;
   timer: string | null;
 }
 
@@ -1441,6 +1441,7 @@ export interface Profile {
   lookupNamespaces: string[];
   maximumWrites: number;
   mutation?: MutationContract | null;
+  scanIntervalSeconds?: number | null;
   writeEffects?: Partial<
     Record<"progress" | "rating" | "status" | "dates" | "completions" | "history" | "membership" | "notes", WriteEffect>
   >;

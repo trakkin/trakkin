@@ -45,8 +45,8 @@ pub enum ConnectionStatus {
     description = "How Trakkin notices changes on its own. With neither, it only checks on request or when a webhook reports a change."
 )]
 pub struct ConnectionChecks {
-    /// Follow libraries between scans while an automatic policy reads from them, if the provider can.
-    pub follow: bool,
+    /// Use the provider's change stream and full scan interval. The default interval is one day.
+    pub automatic: bool,
     #[serde(deserialize_with = "Option::deserialize")]
     /// Scan every library at these times. Use five cron fields in UTC: minute, hour, day of month, month and day of week.
     #[schema(required = true, example = "0 6 * * 1-5")]

@@ -12,17 +12,14 @@ pub(crate) use secrets::{
 };
 
 use sqlx::{FromRow, PgConnection, PgPool, types::Json};
-use time::{Duration, OffsetDateTime};
+use time::OffsetDateTime;
 use tokio::sync::broadcast;
 use trakkin_provider_sdk::{common::ScalarValue, control::ConfigurationValue};
 use uuid::Uuid;
 
-use crate::models::{
-    connections::{
-        Connection, ConnectionChecks, ConnectionStatus, CreateConnection, ReconfigureConnection,
-        StoredConnection,
-    },
-    cron,
+use crate::models::connections::{
+    Connection, ConnectionChecks, ConnectionStatus, CreateConnection, ReconfigureConnection,
+    StoredConnection,
 };
 use secrets::{patch_secrets, save_secret};
 
@@ -132,15 +129,14 @@ ORDER BY setting_key
     }
 
     pub async fn create(&self, command: CreateConnection) -> Result<Connection, ConnectionError> {
-        let now = OffsetDateTime::now_utc();
         let mut tx = self.pool.begin().await?;
         let connection = sqlx::query_as(
             r#"
 INSERT INTO connections (
-    id, user_id, provider_id, display_name, status, timer, next_scan_at,
+    id, user_id, provider_id, display_name, status,
     created_at, updated_at
 ) VALUES (
-    $1, $2, $3, $4, 'pending', $5, $6, current_timestamp, current_timestamp
+    $1, $2, $3, $4, 'pending', current_timestamp, current_timestamp
 )
 ON CONFLICT (id) DO UPDATE
     SET
@@ -157,8 +153,6 @@ RETURNING *
         .bind(command.user_id)
         .bind(&command.provider_id)
         .bind(&command.display_name)
-        .bind(cron::daily(now))
-        .bind(now + Duration::DAY)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(ConnectionError::NotFound)?;
@@ -201,13 +195,14 @@ RETURNING *
             r#"
 UPDATE connections
 SET
-    follow = $2, timer = $3, next_scan_at = $4, updated_at = current_timestamp
+    automatic = $2, timer = $3, next_scan_at = $4,
+    updated_at = current_timestamp
 WHERE id = $1
 RETURNING *
 "#,
         )
         .bind(connection_id)
-        .bind(checks.follow)
+        .bind(checks.automatic)
         .bind(checks.timer)
         .bind(next_scan_at)
         .fetch_optional(&self.pool)

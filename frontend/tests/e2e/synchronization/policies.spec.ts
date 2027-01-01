@@ -213,12 +213,12 @@ test("the Save button stays in view while a long policy scrolls", { tag: "@mobil
   await expect(page.getByRole("heading", { name: "Edit policy", exact: true })).toBeInViewport();
 });
 
-test("an automatic policy says which connection is only checked on request", async ({ page }) => {
-  const checks = { follow: true, timer: null };
+test("an automatic policy identifies sources without background scans", async ({ page }) => {
+  const checks = { automatic: false, timer: null };
   await mockApi(page, {
     "GET /connections": [
       connection({ displayName: "Home server", checks }),
-      connection({ id: "followed", displayName: "Followed server", checks, libraries: [backup] }),
+      connection({ id: "followed", displayName: "Followed server", libraries: [backup] }),
       connection({ id: "tracker", displayName: "Tracker", checks, libraries: [tracking] }),
     ],
     "GET /libraries/backup/profile": { ...completed, follow: "asks for new plays every 45 seconds" },
@@ -227,7 +227,7 @@ test("an automatic policy says which connection is only checked on request", asy
   });
   await page.goto("/synchronization");
   await page.getByRole("button", { name: "Edit policy" }).click();
-  const hint = page.getByText("Trakkin only looks for changes in Home server when you ask.");
+  const hint = page.getByText("Automatic scanning and the timer are off for Home server.");
   await expect(hint).toBeVisible();
   await page.getByRole("checkbox", { name: "Enable automatic runs" }).uncheck();
   await expect(hint).toHaveCount(0);

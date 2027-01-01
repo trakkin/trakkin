@@ -23,7 +23,8 @@ let { enabled = $bindable(), review = $bindable(), unchecked }: Props = $props()
   >
     {#if enabled && unchecked.length}
       <span class="mt-1 block text-meta text-text-secondary">
-        Trakkin only looks for changes in {unchecked.join(", ")} when you ask. You can change that in the connection's settings.
+        Automatic scanning and the timer are off for {unchecked.join(", ")}. Use a webhook or scan manually to pick up
+        changes.
       </span>
     {/if}
   </CheckboxField>

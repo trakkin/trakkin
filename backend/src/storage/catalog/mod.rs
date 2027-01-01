@@ -266,7 +266,6 @@ LIMIT 1
         .await?)
     }
 
-    /// Only libraries that an automatic policy reads from. Nothing else reacts to a change.
     pub async fn followed_libraries(&self) -> Result<Vec<FollowKey>, CatalogError> {
         Ok(sqlx::query_as(
             r#"
@@ -276,15 +275,12 @@ SELECT
 FROM libraries s
 JOIN connections c ON c.id = s.connection_id
 JOIN providers p ON p.provider_id = c.provider_id
+JOIN catalog_library_updates u ON u.library_id = s.id
 WHERE
     s.included AND s.removed_at IS NULL
     AND s.availability = 'available'
-    AND c.status = 'ready' AND c.follow
-    AND EXISTS (
-        SELECT 1 FROM sync_policy_libraries m
-        JOIN sync_policies y ON y.id = m.policy_id
-        WHERE m.library_id = s.id AND m.role = 'source' AND y.enabled
-    )
+    AND c.status = 'ready' AND c.automatic
+    AND (u.profile ->> 'follow') IS NOT NULL
 ORDER BY s.id
 "#,
         )
@@ -321,7 +317,7 @@ FOR UPDATE SKIP LOCKED
         Ok(!due.is_empty())
     }
 
-    /// Queues the first scan of new libraries, timed scans and retries.
+    /// Automatic scans count from the last full scan. Timers follow the wall clock.
     pub async fn schedule_scans(&self) -> Result<bool, CatalogError> {
         let timed = self.start_timed_scans().await?;
         let queued = sqlx::query(
@@ -338,6 +334,7 @@ SELECT
     END AS retries
 FROM libraries s
 JOIN connections c ON c.id = s.connection_id
+JOIN catalog_library_updates u ON u.library_id = s.id
 LEFT JOIN connection_discoveries d ON d.connection_id = c.id
 LEFT JOIN LATERAL (
     SELECT status, finished_at, retry_at, retries, history_error
@@ -351,8 +348,13 @@ WHERE
     AND (d.terminal OR d.id IS NULL)
     AND (
         last_scan.status IS NULL
-        OR last_scan.finished_at IS NOT NULL
-        AND last_scan.retry_at <= current_timestamp
+        OR last_scan.retry_at <= current_timestamp
+        OR (
+            c.automatic AND last_scan.retry_at IS NULL
+            AND last_scan.finished_at + coalesce(
+                (u.profile ->> 'scanIntervalSeconds')::BIGINT, 86400
+            ) * INTERVAL '1 second' <= current_timestamp
+        )
     )
 ORDER BY last_scan.finished_at NULLS FIRST, s.id
 LIMIT 32 ON CONFLICT DO NOTHING

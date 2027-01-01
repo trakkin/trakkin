@@ -227,11 +227,13 @@ async fn notifications_during_a_scan_request_one_more_scan() {
 }
 
 #[tokio::test]
-async fn a_timer_starts_scans_and_nothing_else_does() {
+async fn a_timer_runs_independently_of_automatic_scans() {
     let harness = Harness::scanned().await;
     let pool = &harness.database.pool;
     let store = &harness.service.catalog.store;
-    harness.save(policy(true)).await;
+    harness
+        .execute("UPDATE connections SET automatic = FALSE")
+        .await;
     harness
         .execute("UPDATE catalog_scans SET finished_at = current_timestamp - INTERVAL '1 month'")
         .await;
@@ -264,7 +266,7 @@ WHERE id = $1
 }
 
 #[tokio::test]
-async fn a_library_is_followed_while_an_automatic_policy_reads_from_it() {
+async fn automatic_scans_use_the_provider_interval_and_stream_without_a_policy() {
     let harness = Harness::scanned().await;
     let store = &harness.service.catalog.store;
     let followed = async || {
@@ -275,16 +277,47 @@ async fn a_library_is_followed_while_an_automatic_policy_reads_from_it() {
             .collect::<Vec<_>>()
     };
     assert!(followed().await.is_empty());
-    harness.save(policy(true)).await;
+    sqlx::query(
+        r#"
+UPDATE catalog_library_updates
+SET profile = profile || $2
+WHERE library_id = $1
+"#,
+    )
+    .bind(SOURCE)
+    .bind(serde_json::json!({"follow": "checks for plays", "scanIntervalSeconds": 43200}))
+    .execute(&harness.database.pool)
+    .await
+    .unwrap();
     assert_eq!(followed().await, [SOURCE]);
     harness
-        .execute("UPDATE connections SET follow = FALSE")
+        .execute("UPDATE catalog_scans SET finished_at = current_timestamp - INTERVAL '13 hours'")
+        .await;
+    assert!(store.schedule_scans().await.unwrap());
+    assert_eq!(store.claim().await.unwrap().unwrap().library_id, SOURCE);
+    assert!(store.claim().await.unwrap().is_none());
+    harness
+        .execute("UPDATE connections SET automatic = FALSE")
         .await;
     assert!(followed().await.is_empty());
+    harness
+        .execute(
+            r#"
+UPDATE catalog_scans
+SET finished_at = current_timestamp - INTERVAL '25 hours'
+WHERE status = 'complete'
+"#,
+        )
+        .await;
+    assert!(!store.schedule_scans().await.unwrap());
+    harness
+        .execute("UPDATE connections SET automatic = TRUE")
+        .await;
+    assert!(store.schedule_scans().await.unwrap());
 }
 
 #[tokio::test]
-async fn a_broken_library_is_retried_for_good_only_with_a_timer() {
+async fn only_manual_connections_stop_retrying_after_six_failures() {
     let harness = Harness::scanned().await;
     let pool = &harness.database.pool;
     let catalog = &harness.service.catalog;
@@ -292,7 +325,7 @@ async fn a_broken_library_is_retried_for_good_only_with_a_timer() {
         sqlx::query(
             r#"
 UPDATE connections SET
-    timer = $1,
+    automatic = FALSE, timer = $1,
     next_scan_at
     = CASE WHEN $1 IS NOT NULL THEN current_timestamp + INTERVAL '1 day' END
 "#,

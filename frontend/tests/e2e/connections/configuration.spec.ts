@@ -106,7 +106,7 @@ test("saving keeps newer edits, protects stored secrets and lets the library sca
   expect(scans).toBe(1);
 });
 
-test("a connection is scanned on a timer and followed in between", async ({ page }) => {
+test("a timer can run alongside automatic scanning", async ({ page }) => {
   let saved: unknown;
   await mockApi(page, {
     "GET /connections": [connection()],
@@ -123,10 +123,10 @@ test("a connection is scanned on a timer and followed in between", async ({ page
   await openConnection(page, "Settings and account");
   const form = page.getByRole("form", { name: "Check for changes" });
   const save = form.getByRole("button", { name: "Save checks" });
-  const follow = form.getByRole("checkbox", { name: "Follow changes" });
+  const automatic = form.getByRole("checkbox", { name: "Automatic scanning" });
   const expression = form.getByRole("textbox", { name: "Cron expression (UTC)" });
-  await expect(follow).toBeChecked();
-  await expect(form.getByText("Trakkin asks for new plays every 45 seconds.")).toBeVisible();
+  await expect(automatic).toBeChecked();
+  await expect(form.getByText("Between scans, Trakkin asks for new plays every 45 seconds.")).toBeVisible();
   await expect(save).toHaveCount(0);
 
   await form.getByRole("button", { name: "Hourly" }).click();
@@ -148,29 +148,29 @@ test("a connection is scanned on a timer and followed in between", async ({ page
   await expect(expression).toHaveValue("20 7 * * 3,5");
   await save.click();
   await expect(save).toHaveCount(0);
-  expect(saved).toEqual({ follow: true, timer: "20 7 * * 3,5" });
+  expect(saved).toEqual({ automatic: true, timer: "20 7 * * 3,5" });
 
   await form.getByRole("button", { name: "Off" }).click();
   await form.getByRole("button", { name: "Cancel" }).click();
   await expect(expression).toHaveValue("20 7 * * 3,5");
   await expression.clear();
-  await follow.uncheck();
+  await automatic.uncheck();
   await save.click();
   await expect(save).toHaveCount(0);
-  expect(saved).toEqual({ follow: false, timer: null });
+  expect(saved).toEqual({ automatic: false, timer: null });
 });
 
-test("a service that can't be followed only offers the timer", async ({ page }) => {
+test("a provider can set an automatic interval without a stream", async ({ page }) => {
   await mockApi(page, {
     "GET /connections": [connection({ libraries: [library(), library({ id: "other" })] })],
-    "GET /libraries/other/profile": { follow: null, callbacks: false },
+    "GET /libraries/other/profile": { scanIntervalSeconds: 43200, follow: null, callbacks: false },
     "GET /libraries/*/profile": apiError(503, "provider_unavailable", "Offline"),
   });
   await openConnection(page, "Settings and account");
   const form = page.getByRole("form", { name: "Check for changes" });
-  await expect(form.getByText("This service can't report changes between scans.")).toBeVisible();
-  await expect(form.getByRole("checkbox", { name: "Follow changes" })).toBeDisabled();
-  await expect(form.getByRole("checkbox", { name: "Follow changes" })).not.toBeChecked();
+  await expect(form.getByText("Full scan every 12 hours.")).toBeVisible();
+  await expect(form.getByRole("checkbox", { name: "Automatic scanning" })).toBeChecked();
+  await expect(form.getByRole("textbox", { name: "Cron expression (UTC)" })).toHaveValue("");
   await expect(form.getByRole("button", { name: "Save checks" })).toHaveCount(0);
 });
 

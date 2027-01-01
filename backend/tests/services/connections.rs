@@ -82,7 +82,7 @@ async fn a_rejected_timer_keeps_the_previous_checks() {
     let database = catalog::seeded_database().await;
     let service = service(&database);
     let checks = |timer: &str| ConnectionChecks {
-        follow: false,
+        automatic: false,
         timer: Some(timer.into()),
     };
     let change = |user, timer| service.update_checks(user, CONNECTION, checks(timer));
@@ -262,8 +262,8 @@ async fn discovery_keeps_the_choice_of_libraries_and_leaves_new_ones_out() {
     repository.create(create).await.unwrap();
     let created = repository.connection(CONNECTION).await;
     let checks = created.unwrap().unwrap().checks;
-    assert!(checks.follow);
-    assert!(checks.timer.is_some());
+    assert!(checks.automatic);
+    assert!(checks.timer.is_none());
 
     let publish = |snapshot| repository.publish(snapshot);
     let select = async |libraries: &[Uuid], scan| {

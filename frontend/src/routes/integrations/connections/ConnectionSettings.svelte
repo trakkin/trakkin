@@ -1,5 +1,6 @@
 <script lang="ts">
 import { Button, LoadingState, Notice } from "@trakkin/svelte";
+import { countLabel } from "@trakkin/svelte/format";
 import { getAbortSignal, untrack } from "svelte";
 import {
   getCallbackEndpoint,
@@ -7,6 +8,7 @@ import {
   type ConnectionChecks as Checks,
   type ConnectionDirectoryEntry,
   type ConnectionLibrary,
+  type Profile,
 } from "#/lib/api/generated/client.ts";
 import type { ConnectionSettingsState } from "#/routes/integrations/connections/connection-settings.svelte.ts";
 import ConnectionAuthentication from "#/routes/integrations/connections/ConnectionAuthentication.svelte";
@@ -28,12 +30,12 @@ type Props = {
 let { connection, settings, libraries, accountName, providerName, discovering, signal, onchecks }: Props = $props();
 
 let callbackUrl = $state("");
-let follow = $state<string | null>();
+let scans = $state<Record<string, string[]>>({});
 
 $effect(() => {
   const available = libraries?.filter((library) => library.included && library.availability === "available") ?? [];
   callbackUrl = "";
-  follow = undefined;
+  scans = {};
   void loadSupport(
     untrack(() => connection.id),
     available,
@@ -41,19 +43,30 @@ $effect(() => {
   );
 });
 
-// Each library can support a different way to follow changes on the same connection.
+function scanDescription({ scanIntervalSeconds, follow }: Profile) {
+  const seconds = scanIntervalSeconds ?? 86400;
+  const interval =
+    seconds % 3600 === 0
+      ? countLabel(seconds / 3600, "hour")
+      : seconds % 60 === 0
+        ? countLabel(seconds / 60, "minute")
+        : countLabel(seconds, "second");
+  const full = seconds === 86400 ? "Full scan once a day." : `Full scan every ${interval}.`;
+  return follow ? `${full} Between scans, Trakkin ${follow}.` : full;
+}
+
 async function loadSupport(id: string, available: ConnectionLibrary[], signal: AbortSignal) {
   for (const library of available) {
     try {
       const profile = await getProfile(library.id, { signal });
       if (signal.aborted) return;
-      follow ||= profile.follow ?? null;
+      const description = scanDescription(profile);
+      (scans[description] ??= []).push(library.displayName);
       if (profile.callbacks && !callbackUrl) {
         const { path } = await getCallbackEndpoint(id, { signal });
         if (signal.aborted) return;
         callbackUrl = new URL(path, window.location.href).href;
       }
-      if (callbackUrl && follow) return;
     } catch {
       if (signal.aborted) return;
     }
@@ -85,7 +98,7 @@ async function loadSupport(id: string, available: ConnectionLibrary[], signal: A
   {#if connection.status !== "pending"}
     <ConnectionChecks
       {connection}
-      {follow}
+      {scans}
       {signal}
       onsaved={onchecks}
     />

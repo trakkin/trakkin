@@ -1,5 +1,5 @@
 use croner::parser::{CronParser, Seconds, Year};
-use time::{OffsetDateTime, UtcOffset};
+use time::OffsetDateTime;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CronError {
@@ -29,12 +29,6 @@ pub fn next(expression: &str, now: OffsetDateTime) -> Result<OffsetDateTime, Cro
     OffsetDateTime::from_unix_timestamp(next.timestamp()).map_err(|_| CronError::Calendar)
 }
 
-/// Once a day at the time of `now`, so that installations don't all scan at the same moment.
-pub fn daily(now: OffsetDateTime) -> String {
-    let now = now.to_offset(UtcOffset::UTC);
-    format!("{} {} * * *", now.minute(), now.hour())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -54,15 +48,5 @@ mod tests {
                 None => assert!(next.is_err(), "{expression}"),
             }
         }
-    }
-
-    #[test]
-    fn a_daily_timer_starts_a_day_later() {
-        let now = date("2026-11-06T08:29:59+05:30");
-        assert_eq!(daily(now), "59 2 * * *");
-        assert_eq!(
-            next(&daily(now), now).unwrap(),
-            date("2026-11-07T02:59:00Z")
-        );
     }
 }
