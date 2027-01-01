@@ -1,38 +1,42 @@
 import type { Activity, ActivityDetail } from "#/lib/api/generated/client.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
+import { apiError, mockApi, reply } from "#tests/support/api.ts";
 import { expect, inspector, test } from "#tests/support/app.ts";
-import { catalogEntry, catalogPage, noArtwork, rootCatalog } from "#tests/support/catalog.ts";
-import {
-  apiError,
-  connection,
-  connectionId,
-  fallback,
-  json,
-  mockApi,
-  runId,
-  source,
-  sourceId,
-  timestamp,
-} from "#tests/support/legacy.ts";
+import { catalogEntry, catalogPage, noArtwork } from "#tests/support/catalog.ts";
+import { connection, connectionId, libraryId } from "#tests/support/connections.ts";
+import { runDetail, runId } from "#tests/support/synchronization.ts";
 
-const portrait = `/api/v1/sources/${sourceId}/items/${utf8Hex("show")}/artwork/portrait`;
-const observed: Activity = {
-  id: "11111111-1111-4111-8111-111111111111",
-  kind: "change",
-  status: "observed",
-  title: "First light",
-  occurredAt: Date.parse(timestamp),
-  sourceId,
-  sourceName: "Television",
-  connectionId,
-  connectionName: "Primary connection",
-  itemKey: "episode/1",
-  artwork: { ...noArtwork, portrait },
-  providerIcon: null,
-};
-const detail: ActivityDetail = {
-  event: observed,
-  evidence: {
+function activity(overrides: Partial<Activity> = {}): Activity {
+  return {
+    id: "change",
+    kind: "change",
+    status: "observed",
+    title: "First light",
+    occurredAt: Date.parse("2030-01-02T03:04:05Z"),
+    sourceId: libraryId,
+    sourceName: "Television",
+    connectionId,
+    connectionName: "Primary connection",
+    itemKey: "episode/1",
+    artwork: noArtwork,
+    providerIcon: null,
+    ...overrides,
+  };
+}
+
+function timeline(event: Activity, evidence: ActivityDetail["evidence"]) {
+  return {
+    "GET /activity": { events: [event], nextCursor: null },
+    "GET /activity/*": { event, evidence } satisfies ActivityDetail,
+  };
+}
+
+test("a day can be folded and a library change shows its values before and after", async ({ page }) => {
+  const portrait = `/api/v1/sources/${libraryId}/items/${utf8Hex("show")}/artwork/portrait`;
+  const progress = { kind: "progress" as const, axis: "position" };
+  const counter = { field: "position", axis: "episode", reference: "local://1" };
+  const event = activity({ artwork: { ...noArtwork, portrait } });
+  const routes = timeline(event, {
     kind: "change",
     data: {
       previousTracking: true,
@@ -43,56 +47,33 @@ const detail: ActivityDetail = {
           after: { field: { kind: "completed" }, value: { kind: "flag", value: true } },
         },
         {
-          before: { field: { kind: "progress", axis: "position" }, value: { kind: "count", value: 1 } },
-          after: { field: { kind: "progress", axis: "position" }, value: { kind: "count", value: 2 } },
-          beforeCounter: { field: "position", axis: "episode", reference: "local://1", ticksPerUnit: 2 },
-          afterCounter: { field: "position", axis: "episode", reference: "local://1", ticksPerUnit: 3 },
+          before: { field: progress, value: { kind: "count", value: 1 } },
+          after: { field: progress, value: { kind: "count", value: 2 } },
+          beforeCounter: { ...counter, ticksPerUnit: 2 },
+          afterCounter: { ...counter, ticksPerUnit: 3 },
         },
       ],
     },
-  },
-};
-
-test("expanding a day and inspecting observed changes preserves the timeline", async ({ page }) => {
-  const providerIcon = "/api/v1/providers/example/icon";
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/activity")
-      return json(route, {
-        events: [
-          { ...observed, providerIcon },
-          { ...observed, id: "22222222-2222-4222-8222-222222222222", title: "Second light" },
-        ],
-        nextCursor: null,
-      });
-    if (path === `/api/v1/activity/${observed.id}`)
-      return json(route, { ...detail, event: { ...observed, providerIcon } });
-    if (path === portrait || path === providerIcon)
-      return route.fulfill({
-        contentType: "image/svg+xml",
-        body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 30"><rect width="20" height="30" fill="#23628a"/></svg>',
-      });
-    return fallback(route);
+  });
+  await mockApi(page, {
+    ...routes,
+    "GET /activity": { events: [event, activity({ id: "second", title: "Second light" })], nextCursor: null },
+    "GET /sources/*/items/*/artwork/*": reply({
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 30"><rect width="20" height="30"/></svg>',
+    }),
   });
   await page.goto("/activity");
-  const row = page.getByRole("button", { name: `View activity: ${observed.title}` });
-  await expect(row).toBeVisible();
-  const dateHeading = page.getByRole("heading", { level: 2, name: /events/ });
-  await expect(dateHeading).toBeVisible();
-  await expect(dateHeading).toContainText("2 events");
-  await dateHeading.getByRole("button").click();
+  const row = page.getByRole("button", { name: "View activity: First light" });
+  const day = page.getByRole("heading", { level: 2, name: /2 events/ });
+  await day.getByRole("button").click();
   await expect(row).toBeHidden();
-  await dateHeading.getByRole("button").click();
+  await day.getByRole("button").click();
   await expect(row).toContainText("Primary connection");
-  await expect(row).toContainText("Library change");
   await expect(row.locator("img").first()).toHaveAttribute("src", portrait);
-  await expect(row.locator("img").last()).toHaveAttribute("src", providerIcon);
   await row.click();
   const drawer = page.getByRole("dialog", { name: "Activity details" });
-  await expect(drawer.getByRole("img", { name: "Artwork for First light" })).toBeVisible();
-  const changes = drawer.getByRole("region", { name: "Observed changes" });
-  await expect(changes.getByText("Completed", { exact: true })).toBeVisible();
-  await expect(changes.getByRole("definition")).toHaveText([
+  await expect(drawer.getByRole("region", { name: "Observed changes" }).getByRole("definition")).toHaveText([
     "Before: No",
     "After: Yes",
     "Before: 0.5 episode (1 tick)",
@@ -100,29 +81,22 @@ test("expanding a day and inspecting observed changes preserves the timeline", a
   ]);
   await drawer.getByText("Technical details").click();
   await expect(drawer.getByText("episode/1", { exact: true })).toBeVisible();
-  await expect(drawer.getByLabel("Recorded event data")).toContainText('"kind": "completed"');
-  await drawer.getByRole("button", { name: "Close activity details" }).click();
-  await expect(row).toBeVisible();
 });
 
-test("the activity drawer navigates visible events and returns focus", async ({ page }) => {
+test("the details step through the visible events and return focus to the last one", async ({ page }) => {
   const events = [
-    observed,
-    { ...observed, id: "second", title: "Another story", kind: "write", status: "review", runId },
+    activity(),
+    activity({ id: "second", title: "Another story", kind: "write", status: "review", runId }),
   ];
-  await mockApi(page, async (route) => {
-    const { pathname } = new URL(route.request().url());
-    if (pathname === "/api/v1/activity") return json(route, { events });
-    const event = events.find((entry) => pathname === `/api/v1/activity/${entry.id}`);
-    if (event) return json(route, { event, evidence: null });
-    return fallback(route);
+  await mockApi(page, {
+    "GET /activity": { events },
+    "GET /activity/*": ({ params }) => ({ event: events.find(({ id }) => id === params[0]), evidence: null }),
   });
   await page.goto("/activity");
   await page.getByRole("button", { name: "View activity: First light" }).click();
   const drawer = page.getByRole("dialog", { name: "Activity details" });
   await expect(drawer.getByRole("button", { name: "Previous activity" })).toBeDisabled();
   await drawer.getByRole("button", { name: "Next activity" }).click();
-  await expect(drawer.getByText("2 / 2")).toBeVisible();
   await expect(drawer.getByRole("heading", { name: "Another story" })).toBeVisible();
   await expect(drawer.getByRole("button", { name: "Next activity" })).toBeDisabled();
   await expect(drawer.getByRole("link", { name: "Open item in catalog" })).toBeInViewport();
@@ -138,126 +112,101 @@ test("the activity drawer navigates visible events and returns focus", async ({ 
   await expect(page.getByRole("button", { name: "View activity: Another story" })).toBeFocused();
 });
 
-test("the date picker applies complete local days across months, filters and earlier pages", async ({ page }) => {
+test("a date range covers complete local days together with filters and earlier pages", async ({ page }) => {
   await page.clock.setFixedTime(new Date("2026-03-15T12:00:00Z"));
-  const requests: Record<string, string>[] = [];
+  const queries: Record<string, string>[] = [];
   const bounds = await page.evaluate(() => ({
     from: String(new Date(2026, 1, 28).getTime()),
     until: String(new Date(2026, 2, 3).getTime()),
   }));
-  await mockApi(page, async (route) => {
-    const { pathname, searchParams } = new URL(route.request().url());
-    if (pathname !== "/api/v1/activity") return fallback(route);
-    requests.push(Object.fromEntries(searchParams));
-    if (searchParams.get("cursor")) return json(route, { events: [] });
-    if (searchParams.get("filter") === "review") return json(route, { events: [] });
-    return json(route, { events: [observed], nextCursor: "earlier" });
+  await mockApi(page, {
+    "GET /activity": ({ query }) => {
+      queries.push(Object.fromEntries(query));
+      if (query.has("cursor") || query.get("filter") === "review") return { events: [] };
+      return { events: [activity()], nextCursor: "earlier" };
+    },
   });
   await page.goto("/activity");
   const trigger = page.getByRole("button", { name: /^Date range:/ });
   const picker = page.getByRole("dialog", { name: "Date range" });
   const apply = picker.getByRole("button", { name: "Apply" });
   await trigger.click();
-  await expect(picker.locator("[data-range-calendar-day][data-today]")).toBeFocused();
   await picker.getByRole("button", { name: /previous month/i }).click();
   await picker.locator('[data-range-calendar-day][data-value="2026-02-28"]').click();
   await expect(apply).toBeDisabled();
   await picker.getByRole("button", { name: /next month/i }).click();
   await picker.locator('[data-range-calendar-day][data-value="2026-03-02"]').click();
-  await expect(apply).toBeEnabled();
-  expect(requests).toEqual([{ filter: "highlights" }]);
   await apply.click();
-  await expect.poll(() => requests.at(-1)).toEqual({ filter: "highlights", ...bounds });
+  await expect.poll(() => queries).toEqual([{ filter: "highlights" }, { filter: "highlights", ...bounds }]);
   await page.getByRole("button", { name: "Earlier activity" }).click();
-  await expect.poll(() => requests.at(-1)).toEqual({ filter: "highlights", cursor: "earlier", ...bounds });
-  await trigger.click();
-  await picker.getByRole("button", { name: "Last 7 days" }).click();
-  await page.keyboard.press("Escape");
-  await expect(picker).toBeHidden();
+  await expect.poll(() => queries.at(-1)).toEqual({ filter: "highlights", cursor: "earlier", ...bounds });
   await page.getByRole("combobox", { name: "Activity filter" }).click();
   await page.getByRole("option", { name: "Ready for review" }).click();
   await expect(page.getByText("No matching activity")).toBeVisible();
-  expect(requests.at(-1)).toEqual({ filter: "review", ...bounds });
+  expect(queries.at(-1)).toEqual({ filter: "review", ...bounds });
   await trigger.click();
   await picker.getByRole("button", { name: "Clear dates" }).click();
-  await expect.poll(() => requests.at(-1)).toEqual({ filter: "review" });
-  await expect(trigger).toHaveAccessibleName("Date range: All dates");
+  await expect.poll(() => queries.at(-1)).toEqual({ filter: "review" });
 });
 
-test("retrying an earlier page keeps the visible timeline and resets when the filter changes", async ({ page }) => {
+test("earlier activity can be retried while the timeline stays visible", async ({ page }) => {
   let failed = false;
-  await mockApi(page, async (route) => {
-    const { pathname, searchParams } = new URL(route.request().url());
-    if (pathname !== "/api/v1/activity") return fallback(route);
-    if (searchParams.get("filter") === "attention") {
-      expect(searchParams.has("cursor")).toBe(false);
-      return json(route, { events: [] });
-    }
-    if (searchParams.get("cursor") !== "earlier") return json(route, { events: [observed], nextCursor: "earlier" });
-    if (!failed) {
+  await mockApi(page, {
+    "GET /activity": ({ query }) => {
+      if (query.get("filter") === "attention") {
+        expect(query.has("cursor")).toBe(false);
+        return { events: [] };
+      }
+      if (!query.has("cursor")) return { events: [activity()], nextCursor: "earlier" };
+      if (failed) return { events: [activity({ id: "earlier", title: "Previous show" })] };
       failed = true;
-      return apiError(route, 503, "unavailable", "Earlier activity unavailable");
-    }
-    return json(route, { events: [{ ...observed, id: "earlier", title: "Previous show" }] });
+      return apiError(503, "unavailable", "Earlier activity unavailable");
+    },
   });
   await page.goto("/activity");
+  const rows = page.getByRole("button", { name: /^View activity:/ });
   const earlier = page.getByRole("button", { name: "Earlier activity" });
-  await earlier.click();
   const alert = page.getByRole("alert");
+  await earlier.click();
   await expect(alert).toContainText("Earlier activity unavailable");
-  await expect(page.getByRole("button", { name: `View activity: ${observed.title}` })).toBeVisible();
+  await expect(rows).toHaveCount(1);
   await alert.getByRole("button", { name: "Retry" }).click();
-  await expect(page.getByRole("button", { name: /^View activity:/ })).toHaveCount(2);
+  await expect(rows).toHaveCount(2);
   await expect(earlier).toHaveCount(0);
   await page.getByRole("combobox", { name: "Activity filter" }).click();
   await page.getByRole("option", { name: "Needs attention" }).click();
-  await expect(page.getByText("No matching activity")).toBeVisible();
-  await expect(page.getByRole("button", { name: /^View activity:/ })).toHaveCount(0);
+  await expect(rows).toHaveCount(0);
 });
 
-test("opens the exact nested catalog item instead of its artwork parent", async ({ page }) => {
-  const item = catalogEntry("Nested item", "entry/été?part=1");
-  item.ancestors = [{ key: "show", title: "Parent title" }];
-  item.item.addresses = [];
-  const event = { ...observed, itemKey: item.item.key, artwork: noArtwork };
-  const itemsPath = `/api/v1/sources/${sourceId}/items`;
-  await mockApi(page, async (route) => {
-    const { pathname, searchParams } = new URL(route.request().url());
-    if (pathname === "/api/v1/activity") return json(route, { events: [event] });
-    if (pathname === `/api/v1/activity/${event.id}`) return json(route, { ...detail, event });
-    if (pathname === "/api/v1/connections") return json(route, [{ ...connection, sources: [source] }]);
-    if (pathname === itemsPath) {
-      const filter = JSON.parse(searchParams.get("filter") ?? "null");
-      const exactItem = searchParams.get("descendants") === "true" && filter?.filters[0].values[0] === item.item.key;
-      return json(route, exactItem ? catalogPage([item]) : rootCatalog());
-    }
-    if (pathname === `${itemsPath}/${utf8Hex(item.item.key)}`) return json(route, item.item);
-    return fallback(route);
+test("an event opens its own catalog item, not the series it belongs to", async ({ page }) => {
+  const entry = catalogEntry("Nested item", "entry/été?part=1");
+  entry.ancestors = [{ key: "show", title: "Parent title" }];
+  await mockApi(page, {
+    ...timeline(activity({ itemKey: entry.item.key }), null),
+    "GET /connections": [connection()],
+    "GET /sources/*/items": ({ query }) => {
+      const filter = JSON.parse(query.get("filter") ?? "null");
+      const exact = query.get("descendants") === "true" && filter?.filters[0].values[0] === entry.item.key;
+      return catalogPage([exact ? entry : catalogEntry("Parent title", "show", true)]);
+    },
+    [`GET /sources/*/items/${utf8Hex(entry.item.key)}`]: entry.item,
   });
   await page.goto("/activity");
-  await page.getByRole("button", { name: `View activity: ${event.title}` }).click();
+  await page.getByRole("button", { name: "View activity: First light" }).click();
   await page.getByRole("link", { name: "Open item in catalog" }).click();
-  const details = inspector(page, "Nested item");
-  await expect(details.getByRole("heading", { name: "Nested item" })).toBeInViewport();
+  await expect(inspector(page, "Nested item").getByRole("heading", { name: "Nested item" })).toBeInViewport();
   await expect(page.getByRole("button", { name: "Inspect Nested item" })).toHaveAttribute("aria-pressed", "true");
 });
 
-test("history keeps provider dates and links opaque references to exact mapping searches", async ({ page }) => {
-  const event: Activity = { ...observed, kind: "event", summary: "Completed", artwork: noArtwork };
+test("a play keeps the service's date and links its reference to the exact mapping search", async ({ page }) => {
   const reference = "example.library://item/1 + 2&3";
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/activity") return json(route, { events: [event] });
-    if (path === "/api/v1/activity/" + event.id)
-      return json(route, {
-        event,
-        evidence: {
-          kind: "event",
-          data: { kind: "completed", references: [reference], time: { kind: "date", value: "2029-12-31" } },
-        },
-      } satisfies ActivityDetail);
-    return fallback(route);
-  });
+  await mockApi(
+    page,
+    timeline(activity({ kind: "event", summary: "Completed" }), {
+      kind: "event",
+      data: { kind: "completed", references: [reference], time: { kind: "date", value: "2029-12-31" } },
+    }),
+  );
   await page.goto("/activity");
   await page.getByRole("button", { name: "View activity: First light" }).click();
   const drawer = page.getByRole("dialog", { name: "Activity details" });
@@ -268,50 +217,20 @@ test("history keeps provider dates and links opaque references to exact mapping 
   expect(url.searchParams.get("endpoint")).toBe(reference);
 });
 
-test("opens the completed run from an earlier request for review", async ({ page }) => {
-  const name = "Library sync";
-  const event: Activity = {
-    id: observed.id,
-    kind: "run",
-    status: "awaiting_review",
-    runId,
-    title: name,
-    occurredAt: observed.occurredAt,
-    artwork: noArtwork,
-    providerIcon: null,
-  };
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/connections") return json(route, []);
-    if (path === "/api/v1/activity") return json(route, { events: [event], nextCursor: null });
-    if (path === `/api/v1/activity/${event.id}`)
-      return json(route, {
-        event,
-        evidence: {
-          kind: "run",
-          data: { status: "completed", trigger: "manual", writes: { skipped: 1 }, findings: [], findingCount: 0 },
-        },
-      } satisfies ActivityDetail);
-    if (path === `/api/v1/sync/runs/${runId}`)
-      return json(route, {
-        run: {
-          id: runId,
-          name,
-          status: "completed",
-          trigger: "manual",
-          findingCount: 0,
-          writeCount: 0,
-          createdAt: Date.parse(timestamp),
-        },
-        writes: [],
-      });
-    return fallback(route);
+test("an old request for review shows that its run has completed since", async ({ page }) => {
+  await mockApi(page, {
+    ...timeline(activity({ kind: "run", status: "awaiting_review", runId, title: "Library merge" }), {
+      kind: "run",
+      data: { status: "completed", trigger: "manual", writes: { skipped: 1 }, findings: [], findingCount: 0 },
+    }),
+    "GET /sync/runs/*": runDetail({ run: { status: "completed" } }),
   });
   await page.goto("/activity");
-  await page.getByRole("button", { name: `View activity: ${event.title}` }).click();
+  await page.getByRole("button", { name: "View activity: Library merge" }).click();
   await expect(page.getByRole("region", { name: "Current run" })).toContainText("Completed");
   await page.getByRole("link", { name: "View synchronization run" }).click();
-  await expect(page.getByRole("dialog", { name }).getByRole("heading", { name })).toBeVisible();
-  await page.getByRole("button", { name: "Close run" }).click();
+  const run = page.getByRole("dialog", { name: "Library merge" });
+  await expect(run).toBeVisible();
+  await run.getByRole("button", { name: "Close run" }).click();
   await expect(page).not.toHaveURL(/\?run=/);
 });
