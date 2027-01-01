@@ -2,7 +2,7 @@
 import { goto } from "$app/navigation";
 import { resolve } from "$app/paths";
 import { page } from "$app/state";
-import Layers from "@lucide/svelte/icons/layers";
+import Cable from "@lucide/svelte/icons/cable";
 import LayoutGrid from "@lucide/svelte/icons/layout-grid";
 import Library from "@lucide/svelte/icons/library";
 import List from "@lucide/svelte/icons/list";
@@ -21,6 +21,7 @@ import {
   Notice,
   PageToolbar,
   Pagination,
+  SectionHeading,
   Tabs,
   Trail,
   UnavailableState,
@@ -394,13 +395,12 @@ function changeView(value: string) {
           {crumbs}
         />
       {:else}
-        <h2 class="control-group flex-1 text-label font-semibold">
-          <Layers
-            size={15}
-            class="text-text-muted"
-            aria-hidden="true"
-          />Connections <Chip size="xs">{connections.length}</Chip>
-        </h2>
+        <SectionHeading
+          icon={Cable}
+          class="flex-1"
+        >
+          Connections <Chip size="xs">{connections.length}</Chip>
+        </SectionHeading>
       {/if}
       {#if source}
         <CatalogRecovery

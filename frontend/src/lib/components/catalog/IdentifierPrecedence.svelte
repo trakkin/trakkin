@@ -11,7 +11,7 @@ type Props = { sourceId: string; sourceName: string; onsaved?: () => void; onclo
 
 let { sourceId, sourceName, onsaved, onclose }: Props = $props();
 
-const controller = new AbortController();
+const lifetime = new AbortController();
 let counts = $state<Map<string, number>>();
 let preferred = $state<string[]>([]);
 let ignored = $state<string[]>([]);
@@ -23,15 +23,15 @@ const others = $derived(
 
 onMount(async () => {
   try {
-    const settings = await identifierSettings(sourceId, { signal: controller.signal });
+    const settings = await identifierSettings(sourceId, { signal: lifetime.signal });
     counts = new Map(settings.namespaces.map(({ namespace, items }) => [namespace, items]));
     preferred = settings.preferred;
     ignored = settings.ignored;
   } catch (cause) {
-    if (!controller.signal.aborted) error = getErrorMessage(cause, "Couldn't load identifier settings.");
+    if (!lifetime.signal.aborted) error = getErrorMessage(cause, "Couldn't load identifier settings.");
   }
 });
-onDestroy(() => controller.abort());
+onDestroy(() => lifetime.abort());
 
 function move(index: number, offset: number) {
   const next = [...preferred];
@@ -49,11 +49,11 @@ async function save() {
   busy = true;
   error = "";
   try {
-    await setIdentifierSettings(sourceId, { preferred, ignored }, { signal: controller.signal });
+    await setIdentifierSettings(sourceId, { preferred, ignored }, { signal: lifetime.signal });
     onsaved?.();
     onclose();
   } catch (cause) {
-    if (!controller.signal.aborted) error = getErrorMessage(cause, "Couldn't save identifier settings.");
+    if (!lifetime.signal.aborted) error = getErrorMessage(cause, "Couldn't save identifier settings.");
   } finally {
     busy = false;
   }
