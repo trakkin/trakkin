@@ -1,3 +1,4 @@
+import type { Edit } from "#/lib/api/generated/client.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
 import { apiError, mockApi } from "#tests/support/api.ts";
 import { expect, inspector, test } from "#tests/support/app.ts";
@@ -135,4 +136,68 @@ test("an edit waits for its locks and links to the run that has to be reviewed",
   await expect(panel.getByRole("alert")).toContainText("Review your edit in Synchronization.");
   await expect(panel.getByRole("link", { name: "View run" })).toHaveAttribute("href", `/synchronization?run=${runId}`);
   await expect(state).toBeVisible();
+});
+
+test("list changes follow provider permissions and keep the selected lock", async ({ page }) => {
+  const entry = catalogEntry("Northstar", "movie/1");
+  const field = { kind: "membership", list: "custom:later" } as const;
+  const tracked = { kind: "membership", list: "tracked" } as const;
+  const membership = { field, value: { kind: "flag" as const, value: false } };
+  entry.item.state = {
+    tracked: true,
+    fields: [
+      membership,
+      { field: tracked, value: { kind: "flag", value: true } },
+      { field: { kind: "completed" }, value: { kind: "flag", value: true } },
+    ],
+  };
+  const edits: Edit[] = [];
+  await mockApi(page, {
+    "GET /connections": [connection()],
+    "GET /libraries/*/items": catalogPage([entry]),
+    "GET /libraries/*/items/*": () => entry.item,
+    "GET /libraries/*/profile": profile([
+      { field, writable: true, clearable: false, list: { label: "Watch later", removable: true, autoConsumed: false } },
+      {
+        field: tracked,
+        writable: true,
+        clearable: false,
+        list: { label: "Tracked", removable: false, autoConsumed: false },
+      },
+    ]),
+    "GET /libraries/*/items/*/locks": () => (membership.value.value ? [{ mode: "permanent", value: membership }] : []),
+    "POST /libraries/*/items/*/edits": ({ body }) => {
+      edits.push(body);
+      membership.value.value = body.fields[0].value.value;
+      return runDetail({ run: { trigger: "edit", status: "completed" } });
+    },
+  });
+  await page.goto(libraryPage);
+  await page.getByRole("button", { name: "Inspect Northstar" }).click();
+  const panel = inspector(page, "Northstar");
+  await panel.getByRole("tab", { name: "State and history" }).click();
+  const lists = panel.getByRole("region", { name: "Lists" });
+  const add = lists.getByRole("button", { name: "Add to list Watch later" });
+  const remove = lists.getByRole("button", { name: "Remove from list Watch later" });
+  await expect(add).toBeVisible();
+  await expect(lists.getByText("Tracked", { exact: true })).toBeVisible();
+  await expect(lists.getByRole("button", { name: /Tracked/ })).toHaveCount(0);
+  await expect(panel.getByRole("region", { name: "Current state" })).not.toContainText("Watch later");
+  await add.press("Enter");
+  const lock = lists.getByRole("combobox", { name: "Lock edit" });
+  await expect(lock).toBeFocused();
+  await expect(add).toBeHidden();
+  await lock.click();
+  await page.getByRole("option", { name: "Lock permanently" }).click();
+  await lists.getByRole("button", { name: "Add to list", exact: true }).click();
+  await expect(remove).toBeVisible();
+  await expect(lists.getByRole("button", { name: "Release Watch later lock" })).toBeVisible();
+  await remove.click();
+  await lists.getByRole("button", { name: "Cancel" }).click();
+  await expect(remove).toBeFocused();
+  expect(edits).toEqual([{ fields: [{ field, value: { kind: "flag", value: true } }], lock: "permanent" }]);
+  await remove.click();
+  await lists.getByRole("button", { name: "Remove from list", exact: true }).click();
+  await expect(add).toBeVisible();
+  expect(edits[1]).toMatchObject({ fields: [{ field, value: { kind: "flag", value: false } }] });
 });
