@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { ConnectionDirectoryEntry, ConnectionDiscovery, ConnectionSource } from "#/lib/api/connections.ts";
-import type { Scan } from "#/lib/api/generated/client.ts";
+import type { FieldProfile, Profile, Scan } from "#/lib/api/generated/client.ts";
 import { timestamp } from "#tests/support/app.ts";
 import { providerId } from "#tests/support/providers.ts";
 
@@ -33,6 +33,19 @@ export function connection(overrides: Partial<ConnectionDirectoryEntry> = {}): C
     icon: null,
     providerIcon: null,
     sources: [library()],
+    ...overrides,
+  };
+}
+
+export function profile(fields: FieldProfile[] = [], overrides: Partial<Profile> = {}): Profile {
+  return {
+    capabilityProfiles: [{ id: "playable", fields, appendHistory: false, creatable: false, removable: false }],
+    callbacks: false,
+    firstWatchOnly: false,
+    listEvents: false,
+    lookupNamespaces: [],
+    maximumWrites: 5,
+    writeEvents: false,
     ...overrides,
   };
 }

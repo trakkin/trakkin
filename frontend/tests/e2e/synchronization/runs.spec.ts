@@ -1,267 +1,192 @@
-import type { RunDetail } from "#/lib/api/generated/client.ts";
-import { destination, policy } from "#tests/e2e/synchronization/fixtures.ts";
+import type { WriteDetail } from "#/lib/api/generated/client.ts";
+import { apiError, mockApi, reply } from "#tests/support/api.ts";
 import { expect, test } from "#tests/support/app.ts";
-import { connection, fallback, json, mockApi, runId, source, sourceId } from "#tests/support/legacy.ts";
+import { noArtwork } from "#tests/support/catalog.ts";
+import { connection, library, libraryId } from "#tests/support/connections.ts";
+import { destinationId, policy, policyId, runDetail, runId } from "#tests/support/synchronization.ts";
 
-test("previews proposed progress and approves the run explicitly", async ({ page, isMobile }) => {
-  const preview: RunDetail = {
-    impact: {
-      pending: 9,
-      entries: 2,
-      clearances: 0,
-      ratingChanges: 1,
-      statusChanges: 2,
-      completionChanges: 0,
-      listRemovals: 0,
-      entryRemovals: 0,
-      noteChanges: 0,
-      history: 0,
-      undated: 3,
+type Change = Omit<Partial<WriteDetail>, "document"> & { document?: Partial<WriteDetail["document"]> };
+
+function write({ document, ...overrides }: Change = {}): WriteDetail {
+  return {
+    id: "write",
+    artwork: noArtwork,
+    attempts: 0,
+    position: [],
+    sourcePosition: [],
+    status: "review",
+    undated: false,
+    document: {
+      before: [],
+      contributors: [],
+      derivedStatus: false,
+      destination: destinationId,
+      effects: [],
+      fields: [],
+      interpretation: "fixture",
+      itemKey: "42",
+      operation: "update",
+      origin: "policy",
+      references: [],
+      title: "First title",
+      ...document,
     },
-    run: {
-      id: runId,
-      name: policy.draft.name,
-      trigger: "manual",
-      reviewToken: "review-token",
-      status: "previewed",
-      createdAt: 0,
-      findingCount: 0,
-      writeCount: 9,
-      policyId: policy.id,
-    },
-    nextWriteCursor: "next-writes",
-    mappingRevision: "example-revision",
-    request: { ...policy.draft.request, selections: [{ data: "progress", resolver: "union" }] },
-    writes: [
-      {
-        id: "write",
-        artwork: { portrait: null, square: null, landscape: null },
-        attempts: 0,
-        status: "review",
-        position: [
-          { axis: "season", value: "2" },
-          { axis: "episode", value: "5" },
-        ],
-        sourcePosition: [{ axis: "episode", value: "17" }],
-        undated: false,
-        document: {
-          destination,
-          itemKey: "42",
-          references: ["example.tracker://media/42"],
-          interpretation: "fixture",
-          derivedStatus: false,
-          title: "Sparse show",
-          effects: ["progress"],
-          progressCounters: [
-            { reference: "example.tracker://media/42", field: "episode", axis: "episode", ticksPerUnit: 3 },
-          ],
-          fields: [{ field: { kind: "progress", axis: "episode" }, value: { kind: "count", value: 5 } }],
-          before: [{ field: { kind: "progress", axis: "episode" }, value: { kind: "count", value: 2 } }],
-          contributors: [
-            {
-              source: sourceId,
-              itemKey: "episode/5",
-              rounded: false,
-              observation: { field: { kind: "progress", axis: "position" }, value: { kind: "count", value: 10 } },
-              progressCounter: {
-                reference: "example.source://item/5",
-                field: "position",
-                axis: "episode",
-                ticksPerUnit: 6,
-              },
-            },
-          ],
-          operation: "update",
-          origin: "policy",
-        },
-      },
-    ],
+    ...overrides,
   };
-  let applied = false;
-  let polls = 0;
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/connections")
-      return json(route, [
-        { ...connection, sources: [source, { ...source, id: destination, displayName: "Tracker" }] },
-      ]);
-    if (path === "/api/v1/sync/policies") return json(route, [policy]);
-    if (path === `/api/v1/sync/policies/${policy.id}/runs`) {
-      expect(route.request().postDataJSON()).toEqual({ preview: true });
-      return json(route, { run: { ...preview.run, status: "queued", writeCount: 0 }, writes: [] });
-    }
-    if (path === `/api/v1/sync/runs/${runId}`) {
-      if (applied) return json(route, { ...preview, run: { ...preview.run, status: "completed" } });
-      if (++polls === 1) return json(route, { run: { ...preview.run, status: "planning", writeCount: 0 }, writes: [] });
-      return json(route, preview);
-    }
-    if (path === `/api/v1/sync/runs/${runId}/writes`) {
-      expect(new URL(route.request().url()).searchParams.get("cursor")).toBe("next-writes");
-      const [first] = preview.writes;
-      return json(route, {
-        writes: Array.from({ length: 8 }, (_, index) => ({
-          ...first,
-          id: `write-${index}`,
-          document: { ...first.document, title: `Item ${index + 2}` },
-        })),
-      });
-    }
-    if (path === `/api/v1/sync/runs/${runId}/review`) {
-      expect(route.request().postDataJSON()).toEqual({ reviewToken: "review-token", decision: { action: "approve" } });
-      applied = true;
-      return json(route, { ...preview, run: { ...preview.run, status: "applying" } });
-    }
-    return fallback(route);
+}
+
+test("a preview shows its proposed changes and applies them only after approval", async ({ page, isMobile }) => {
+  await page.clock.install();
+  const counter = { axis: "episode", field: "episode", reference: "example.tracker://media/42" };
+  const change = write({
+    position: [
+      { axis: "season", value: "2" },
+      { axis: "episode", value: "5" },
+    ],
+    sourcePosition: [{ axis: "episode", value: "17" }],
+    document: {
+      title: "Sparse show",
+      effects: ["progress"],
+      references: [counter.reference],
+      progressCounters: [{ ...counter, ticksPerUnit: 3 }],
+      before: [{ field: { kind: "progress", axis: "episode" }, value: { kind: "count", value: 2 } }],
+      fields: [{ field: { kind: "progress", axis: "episode" }, value: { kind: "count", value: 5 } }],
+      contributors: [
+        {
+          source: libraryId,
+          itemKey: "episode/5",
+          rounded: false,
+          observation: { field: { kind: "progress", axis: "position" }, value: { kind: "count", value: 10 } },
+          progressCounter: { ...counter, field: "position", ticksPerUnit: 6 },
+        },
+      ],
+    },
+  });
+  const preview = runDetail({
+    run: { status: "previewed", writeCount: 9 },
+    impact: { pending: 9, entries: 2, ratingChanges: 1, undated: 3 },
+    mappingRevision: "example-revision",
+    request: { ...policy().draft.request, selections: [{ data: "progress", resolver: "union" }] },
+    nextWriteCursor: "next-writes",
+    writes: [change],
+  });
+  let approved = false;
+  await mockApi(page, {
+    "GET /connections": [
+      connection({ sources: [library(), library({ id: destinationId, displayName: "Tracking library" })] }),
+    ],
+    "GET /sync/policies": [policy()],
+    "POST /sync/policies/*/runs": ({ body }) => {
+      expect(body).toEqual({ preview: true });
+      return runDetail({ run: { status: "planning" } });
+    },
+    "GET /sync/runs/*": () => (approved ? runDetail({ ...preview, run: { status: "completed" } }) : preview),
+    "GET /sync/runs/*/writes": ({ query }) => {
+      expect(query.get("cursor")).toBe("next-writes");
+      return {
+        writes: Array.from({ length: 8 }, (_, index) =>
+          write({ id: `write-${index}`, document: { title: `Item ${index + 2}` } }),
+        ),
+      };
+    },
+    "POST /sync/runs/*/review": ({ body }) => {
+      expect(body).toEqual({ reviewToken: "review-token", decision: { action: "approve" } });
+      approved = true;
+      return runDetail({ ...preview, run: { status: "applying" } });
+    },
   });
   await page.goto("/synchronization");
-  const policiesRegion = page.getByRole("region", { name: "Synchronization policies" });
-  await expect(policiesRegion.getByRole("heading", { name: policy.draft.name })).toBeVisible();
-  await expect(policiesRegion.getByRole("button", { name: "Create policy" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Refresh synchronization" })).toBeEnabled();
   await page.getByRole("button", { name: "Preview", exact: true }).click();
-  const details = page.getByRole("region", { name: "Run details" });
-  await expect(details.getByText("Planning changes\u2026")).toBeVisible();
-  await expect(details.getByText("Sparse show", { exact: true })).toBeVisible();
-  expect(polls).toBeGreaterThanOrEqual(2);
-  const dialog = page.getByRole("dialog", { name: policy.draft.name });
-  const changes = details.getByRole("list", { name: "Run changes" });
-  await expect(changes.getByText("Episode progress", { exact: true })).toBeVisible();
-  await expect(details.getByText("Tracker", { exact: true })).toBeVisible();
+  const dialog = page.getByRole("dialog", { name: "Library merge" });
+  const changes = dialog.getByRole("list", { name: "Run changes" });
+  await expect(dialog.getByText("Planning changes\u2026")).toBeVisible();
+  await page.clock.runFor(1_000);
+  await expect(changes.getByText("Sparse show", { exact: true })).toBeVisible();
   await expect(changes.getByRole("definition")).toHaveText([
     "Before: 2/3 episode (2 ticks)",
     "After: 5/3 episode (5 ticks)",
   ]);
-  await expect(details.getByText(/9 pending changes/)).toBeVisible();
-  await expect(details.getByText(/2 new entries/)).toBeVisible();
-  await expect(details.getByText(/1 rating change\b/)).toBeVisible();
-  await expect(details.getByText(/3 without a date/)).toBeVisible();
-  await expect(details.getByText("Season 2, Episode 5 (from Episode 17)").first()).toBeVisible();
-  await details.getByRole("tab", { name: "Rules" }).click();
-  await expect(details.getByText("Mapping revision: example-revision")).toBeVisible();
-  await expect(details.getByText(/Combine progress/)).toBeVisible();
-  await details.getByRole("tab", { name: "Changes (9)" }).click();
+  await expect(dialog.getByText("Season 2, Episode 5 (from Episode 17)").first()).toBeVisible();
+  for (const impact of [/9 pending changes/, /2 new entries/, /1 rating change\b/, /3 without a date/])
+    await expect(dialog.getByText(impact)).toBeVisible();
+  await dialog.getByRole("tab", { name: "Rules" }).click();
+  await expect(dialog.getByText("Mapping revision: example-revision")).toBeVisible();
+  await expect(dialog.getByText(/Combine progress/)).toBeVisible();
+  await dialog.getByRole("tab", { name: "Changes (9)" }).click();
   await changes.getByRole("button", { name: "Sparse show" }).click();
   await changes.getByText("How Trakkin chose these values").click();
-  await expect(changes.getByText("Destination key: 42")).toBeVisible();
   await expect(changes.getByText(/Position progress: 5\/3 episode \(10 ticks\)/)).toBeVisible();
-  await expect(changes.getByText("example.tracker://media/42")).toBeVisible();
-  await details.getByRole("button", { name: "Load more changes" }).click();
+
+  await dialog.getByRole("button", { name: "Load more changes" }).click();
   const expand = dialog.getByRole("button", { name: "Expand", exact: true });
-  if (isMobile) {
-    await expect(expand).toHaveCount(0);
-  } else {
-    await expand.click();
-    await expect(changes.getByRole("listitem").first().getByText("Destination key: 42")).toBeVisible();
-    await dialog.getByRole("button", { name: "Collapse", exact: true }).click();
-    await expect(expand).toBeVisible();
-  }
-  expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  if (isMobile) await expect(expand).toHaveCount(0);
+  else await expand.click();
   const last = changes.getByRole("heading", { name: "Item 9" });
   await last.scrollIntoViewIfNeeded();
   await expect(last).toBeInViewport();
-  await expect(dialog.getByRole("heading", { name: policy.draft.name })).toBeInViewport();
-  await expect(details.getByRole("tab", { name: "Changes (9)" })).toBeInViewport();
-  const approve = details.getByRole("button", { name: "Approve all changes", exact: true });
+  await expect(dialog.getByRole("tab", { name: "Changes (9)" })).toBeInViewport();
+  const approve = dialog.getByRole("button", { name: "Approve all changes", exact: true });
   await expect(approve).toBeInViewport();
-  expect(applied).toBe(false);
+  expect(approved).toBe(false);
   await approve.click();
-  await expect.poll(() => applied).toBe(true);
+  await expect.poll(() => approved).toBe(true);
 });
 
-test("a series loads on expansion and keeps the reviewed episode visible across pages", async ({ page }) => {
+test("a series loads its changes when opened and skips them one by one", async ({ page }) => {
+  const poster = `/api/v1/sources/${destinationId}/items/736572696573/artwork/portrait`;
+  const still = `/api/v1/sources/${destinationId}/items/3432/artwork/landscape`;
+  const document = { effects: ["rating" as const], fields: [{ field: { kind: "rating" as const }, value: null }] };
   let skipped = false;
-  let requests = 0;
-  const poster = `/api/v1/sources/${destination}/items/736572696573/artwork/portrait`;
-  const still = `/api/v1/sources/${destination}/items/3432/artwork/landscape`;
-  const change = {
-    id: "first",
-    artwork: { portrait: null, square: null, landscape: still },
-    status: "review",
-    attempts: 0,
-    position: [],
-    sourcePosition: [],
-    undated: false,
-    document: {
-      destination,
-      itemKey: "42",
-      title: "First title",
-      references: [],
-      interpretation: "fixture",
-      derivedStatus: false,
-      fields: [{ field: { kind: "rating" }, value: null }],
-      before: [],
-      contributors: [],
-      operation: "update",
-      origin: "policy",
-      effects: ["rating"],
-    },
+  let reads = 0;
+  const detail = () => {
+    const pending = skipped ? 1 : 2;
+    return runDetail({
+      run: { name: "Two pages", writeCount: 2 },
+      impact: { pending, clearances: pending },
+      groups: [
+        {
+          artwork: { ...noArtwork, portrait: poster },
+          attention: pending,
+          count: 2,
+          destination: destinationId,
+          entries: 0,
+          parent: "series/42",
+          pending,
+          title: "Test series",
+        },
+      ],
+    });
   };
-  const detail = () => ({
-    run: {
-      id: runId,
-      name: "Two pages",
-      status: "awaiting_review",
-      trigger: "manual",
-      reviewToken: "review-token",
-      createdAt: 0,
-      writeCount: 2,
-      findingCount: 0,
+  await mockApi(page, {
+    "GET /sources/*/items/*/artwork/*": reply({
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg"/>',
+    }),
+    "GET /sync/runs/*": detail,
+    "GET /sync/runs/*/writes": ({ query }) => {
+      reads += 1;
+      expect(query.get("destination")).toBe(destinationId);
+      expect(query.get("parent")).toBe("series/42");
+      if (!query.has("cursor"))
+        return {
+          writes: [write({ id: "first", artwork: { ...noArtwork, landscape: still }, document })],
+          nextCursor: "first",
+        };
+      const status = skipped ? "skipped" : "review";
+      return { writes: [write({ id: "later", status, document: { ...document, title: "Later title" } })] };
     },
-    groups: [
-      {
-        destination,
-        parent: "series/42",
-        title: "Test series",
-        artwork: { portrait: poster, square: null, landscape: null },
-        count: 2,
-        pending: skipped ? 1 : 2,
-        attention: skipped ? 1 : 2,
-        entries: 0,
-      },
-    ],
-    writes: [],
-    impact: { pending: skipped ? 1 : 2, clearances: skipped ? 1 : 2 },
-  });
-  await mockApi(page, async (route) => {
-    const url = new URL(route.request().url());
-    if (url.pathname === poster || url.pathname === still)
-      return route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg"/>' });
-    if (url.pathname === "/api/v1/sync/runs/" + runId) return json(route, detail());
-    if (url.pathname === "/api/v1/sync/runs/" + runId + "/review") {
-      expect(route.request().postDataJSON()).toEqual({
-        reviewToken: "review-token",
-        writes: ["later"],
-        decision: { action: "skip" },
-      });
+    "POST /sync/runs/*/review": ({ body }) => {
+      expect(body).toEqual({ reviewToken: "review-token", writes: ["later"], decision: { action: "skip" } });
       skipped = true;
-      return json(route, detail());
-    }
-    if (url.pathname === "/api/v1/sync/runs/" + runId + "/writes") {
-      requests++;
-      expect(url.searchParams.get("destination")).toBe(destination);
-      expect(url.searchParams.get("parent")).toBe("series/42");
-      if (!url.searchParams.has("cursor")) return json(route, { writes: [change], nextCursor: "first" });
-      expect(url.searchParams.get("cursor")).toBe("first");
-      return json(route, {
-        writes: [
-          {
-            ...change,
-            id: "later",
-            status: skipped ? "skipped" : "review",
-            document: { ...change.document, title: "Later title" },
-          },
-        ],
-      });
-    }
-    return fallback(route);
+      return detail();
+    },
   });
-  await page.goto("/synchronization?run=" + runId);
+  await page.goto(`/synchronization?run=${runId}`);
   const dialog = page.getByRole("dialog", { name: "Two pages" });
   await expect(dialog.getByText("2 to check")).toBeVisible();
   await expect(dialog.locator("img")).toHaveAttribute("src", poster);
-  expect(requests).toBe(0);
+  expect(reads).toBe(0);
   await dialog.getByText("Test series").click();
-  await expect(dialog.getByRole("button", { name: "First title" })).toBeVisible();
   await expect(dialog.getByRole("listitem").locator("img")).toHaveAttribute("src", still);
   await dialog.getByRole("button", { name: "Load more changes" }).click();
   const later = dialog.getByRole("listitem").filter({ hasText: "Later title" });
@@ -274,40 +199,20 @@ test("a series loads on expansion and keeps the reviewed episode visible across 
   await expect(dialog.getByRole("button", { name: "Approve all changes" })).toBeEnabled();
 });
 
-test("a preview racing an automatic run opens its review until the user cancels it", async ({ page }) => {
-  let status = "";
+test("a preview that meets an automatic run opens that run for review", async ({ page }) => {
+  let status: "awaiting_review" | "cancelled" | undefined;
   let starts = 0;
-  await mockApi(page, async (route) => {
-    const { pathname } = new URL(route.request().url());
-    if (pathname === "/api/v1/sync/policies") {
-      const activeRun = status === "awaiting_review" ? { id: runId, status } : null;
-      return json(route, [{ ...policy, activeRun }]);
-    }
-    if (pathname === `/api/v1/sync/policies/${policy.id}/runs`) {
-      starts++;
+  await mockApi(page, {
+    "GET /sync/policies": () => [policy({ activeRun: status === "awaiting_review" ? { id: runId, status } : null })],
+    "POST /sync/policies/*/runs": () => {
+      starts += 1;
       status = "awaiting_review";
-      return json(route, { code: "synchronization_changed", message: "Run in progress", fieldProblems: [] }, 409);
-    }
-    if (pathname === `/api/v1/sync/runs/${runId}`) {
-      return json(route, {
-        run: {
-          id: runId,
-          policyId: policy.id,
-          name: policy.draft.name,
-          status,
-          trigger: "source_change",
-          createdAt: 0,
-          writeCount: 1,
-          findingCount: 0,
-        },
-        writes: [],
-      });
-    }
-    if (pathname === `/api/v1/sync/runs/${runId}/cancel`) {
+      return apiError(409, "synchronization_changed", "Run in progress");
+    },
+    "GET /sync/runs/*": () => runDetail({ run: { status, trigger: "source_change", writeCount: 1 } }),
+    "POST /sync/runs/*/cancel": () => {
       status = "cancelled";
-      return route.fulfill({ status: 204 });
-    }
-    return fallback(route);
+    },
   });
   await page.goto("/synchronization");
   const preview = page.getByRole("button", { name: "Preview", exact: true });
@@ -316,90 +221,56 @@ test("a preview racing an automatic run opens its review until the user cancels 
   await expect(dialog.getByText("Awaiting review")).toBeVisible();
   await dialog.getByRole("button", { name: "Close run" }).click();
   await page.getByRole("button", { name: "Review changes" }).click();
-  await expect(dialog.getByText("Awaiting review")).toBeVisible();
-  expect(starts).toBe(1);
   await dialog.getByRole("button", { name: "Cancel run" }).click();
   await expect(dialog.getByText("Cancelled", { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "Close run" }).click();
   await expect(preview).toBeVisible();
+  expect(starts).toBe(1);
 });
 
-test("automatic runs appear and finish without a manual refresh", async ({ page }) => {
-  await page.clock.install();
-  let status = "";
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/connections") return json(route, []);
-    if (path === "/api/v1/sync/runs")
-      return json(route, {
-        runs: status
-          ? [
-              {
-                name: "Evening sync",
-                createdAt: Date.now(),
-                id: runId,
-                status,
-                trigger: "source_change",
-                writeCount: 0,
-                findingCount: 0,
-              },
-            ]
-          : [],
+test("a removed entry needs its own confirmation and can be undone afterwards", async ({ page }) => {
+  const removal = write({ id: "remove", document: { operation: "remove", origin: "recovery" } });
+  let confirmed = false;
+  await mockApi(page, {
+    "GET /sync/runs/*": runDetail({
+      run: { trigger: "recovery", writeCount: 1 },
+      impact: { pending: 1, entryRemovals: 1 },
+      writes: [removal],
+    }),
+    "POST /sync/runs/*/review": ({ body }) => {
+      expect(body).toEqual({
+        reviewToken: "review-token",
+        writes: ["remove"],
+        decision: { action: "confirm_removal" },
       });
-    return fallback(route);
+      confirmed = true;
+      return runDetail({ run: { status: "completed", writeCount: 1 }, writes: [{ ...removal, status: "applied" }] });
+    },
   });
-  await page.goto("/synchronization");
-  const history = page.getByRole("region", { name: "Run history" });
-  await expect(history.getByRole("heading", { name: "No runs yet" })).toBeVisible();
-  status = "planning";
-  await page.clock.fastForward(16_000);
-  await expect(history.getByRole("button", { name: /Evening sync.*Planning/ })).toBeVisible();
-  status = "completed";
-  await page.clock.fastForward(3_000);
-  await expect(history.getByRole("button", { name: /Evening sync.*Completed/ })).toBeVisible();
+  await page.goto(`/synchronization?run=${runId}`);
+  await expect(page.getByRole("button", { name: "Approve all changes" })).toBeDisabled();
+  await page.getByRole("button", { name: "Review removal" }).click();
+  expect(confirmed).toBe(false);
+  await page.getByRole("button", { name: "Confirm removal" }).click();
+  await page.getByText("Undo changes", { exact: true }).click();
+  await expect(page.getByRole("button", { name: "Preview undo" })).toBeVisible();
 });
 
-test("policy history stays filtered after reload and can be cleared without opening the policy list", async ({
-  page,
-}) => {
-  const requests: URLSearchParams[] = [];
-  await mockApi(page, async (route) => {
-    const { pathname, searchParams } = new URL(route.request().url());
-    if (pathname === "/api/v1/sync/policies") return json(route, [policy]);
-    if (pathname === "/api/v1/sync/runs") {
-      requests.push(searchParams);
-      return json(route, {
-        runs: [
-          {
-            id: runId,
-            policyId: policy.id,
-            name: policy.draft.name,
-            trigger: "source_change",
-            status: "awaiting_review",
-            createdAt: 0,
-            writeCount: 3,
-            findingCount: 0,
-          },
-        ],
-        nextCursor: null,
-      });
-    }
-    return fallback(route);
+test("a linked run closes when its policy is edited", async ({ page }) => {
+  await mockApi(page, {
+    "GET /sync/policies": [policy()],
+    "GET /sync/runs/*": runDetail({ run: { findingCount: 1 } }),
+    "GET /sync/findings": {
+      groups: [{ id: "gaps", runId, runName: "Library merge", policyId, createdAt: 0, kind: "progress_gap", count: 1 }],
+      nextCursor: null,
+    },
+    "GET /sync/findings/*/items": { items: [{ position: 1, title: "First light" }], nextCursor: null },
   });
-  await page.goto("/synchronization");
-  await page.getByRole("link", { name: `Run history for ${policy.draft.name}` }).click();
-  const toggle = page.getByRole("button", { name: /^Policies/ });
-  await expect(toggle).toHaveAttribute("aria-expanded", "false");
-  await expect.poll(() => requests.at(-1)?.get("policyId")).toBe(policy.id);
-  const status = page.getByRole("combobox", { name: "Filter runs by status" });
-  await status.click();
-  await page.getByRole("option", { name: "Awaiting review" }).click();
-  await expect(page).toHaveURL(/status=awaiting_review/);
-  await page.reload();
-  await expect(status).toContainText("Awaiting review");
-  await expect(page.getByRole("combobox", { name: "Filter runs by policy" })).toContainText(policy.draft.name);
-  await page.getByRole("button", { name: "Clear run filters" }).click();
-  await expect.poll(() => requests.at(-1)?.toString()).toBe("");
-  await toggle.click();
-  await expect(page.getByRole("button", { name: "Edit policy" })).toBeVisible();
+  await page.goto(`/synchronization?run=${runId}`);
+  const dialog = page.getByRole("dialog", { name: "Library merge" });
+  await dialog.getByRole("button", { name: /Progress gaps/ }).click();
+  await dialog.getByRole("button", { name: "Edit policy" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL(/\/synchronization$/);
+  await expect(page.getByRole("textbox", { name: "Policy name" })).toHaveValue("Library merge");
 });

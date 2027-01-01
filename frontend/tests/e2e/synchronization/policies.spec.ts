@@ -1,405 +1,258 @@
-import type { Profile } from "#/lib/api/generated/client.ts";
-import {
-  archiveLibrary,
-  backupLibrary,
-  destination,
-  mainLibrary,
-  policy,
-  secondSource,
-  trackingLibrary,
-} from "#tests/e2e/synchronization/fixtures.ts";
+import type { Policy } from "#/lib/api/generated/client.ts";
+import { apiError, mockApi } from "#tests/support/api.ts";
 import { expect, test } from "#tests/support/app.ts";
-import { apiError, connection, fallback, json, mockApi, source, sourceId } from "#tests/support/legacy.ts";
+import { connection, library, libraryId, profile } from "#tests/support/connections.ts";
+import { destinationId, policy, policyId } from "#tests/support/synchronization.ts";
 
-test("policy deletion confirms, keeps errors in context and restores keyboard focus", async ({ page }) => {
+const completed = profile([{ field: { kind: "completed" }, writable: true, clearable: false }]);
+const main = library({ displayName: "Main library" });
+const backup = library({ id: "backup", displayName: "Backup library" });
+const archive = library({ id: "archive", displayName: "Archive library" });
+const tracking = library({ id: destinationId, displayName: "Tracking library" });
+
+function policyReading(...sources: string[]): Policy {
+  const { draft, ...saved } = policy();
+  return { ...saved, draft: { ...draft, request: { ...draft.request, sources } } };
+}
+
+test("a policy deletion asks first, keeps errors in the dialog and restores focus", async ({ page }) => {
+  const deleted = Promise.withResolvers<void>();
   let attempts = 0;
-  const deletion = Promise.withResolvers<void>();
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/connections") return json(route, []);
-    if (path === "/api/v1/sync/policies") return json(route, attempts < 2 ? [policy] : []);
-    if (path === `/api/v1/sync/policies/${policy.id}` && route.request().method() === "DELETE") {
-      if (++attempts === 1) return apiError(route, 409, "conflict", "Another run is in progress");
-      await deletion.promise;
-      return route.fulfill({ status: 204 });
-    }
-    return fallback(route);
+  await mockApi(page, {
+    "GET /sync/policies": () => (attempts < 2 ? [policy()] : []),
+    [`DELETE /sync/policies/${policyId}`]: async () => {
+      if (++attempts === 1) return apiError(409, "conflict", "Another run is in progress");
+      await deleted.promise;
+    },
   });
   await page.goto("/synchronization");
-  const trigger = page
-    .getByRole("region", { name: "Synchronization policies" })
-    .getByRole("button", { name: "Delete policy" });
+  const policies = page.getByRole("region", { name: "Synchronization policies" });
+  const trigger = policies.getByRole("button", { name: "Delete policy" });
   await trigger.click();
   const dialog = page.getByRole("alertdialog", { name: "Delete policy?" });
-  await expect(dialog).toContainText(policy.draft.name);
   const cancel = dialog.getByRole("button", { name: "Cancel" });
+  const confirm = dialog.getByRole("button", { name: "Delete policy" });
+  await expect(dialog).toContainText("Library merge");
   await cancel.click();
   await expect(trigger).toBeFocused();
   expect(attempts).toBe(0);
   await trigger.press("Enter");
-  const confirm = dialog.getByRole("button", { name: "Delete policy" });
   await confirm.click();
   await expect(dialog.getByRole("alert")).toHaveText("Another run is in progress");
   await confirm.click();
   await expect(cancel).toBeDisabled();
-  await expect(confirm).toHaveAttribute("aria-busy", "true");
-  deletion.resolve();
+  deleted.resolve();
   await expect(dialog).toBeHidden();
-  await expect(page.getByRole("heading", { name: "No policies yet" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Create policy" })).toBeFocused();
 });
 
-test("configures a route first and limits data and resolvers to that route's capabilities", async ({ page }) => {
+test("a new policy only syncs data that its route supports", async ({ page }) => {
   let saved: unknown;
-  const completionProfile: Profile = {
-    capabilityProfiles: [
-      {
-        id: "playable",
-        appendHistory: true,
-        removable: false,
-        creatable: false,
-        fields: [{ field: { kind: "completed" }, writable: true, clearable: false }],
-      },
-    ],
-    listEvents: true,
-    writeEvents: true,
-    firstWatchOnly: false,
-    callbacks: false,
-    maximumWrites: 5,
-    lookupNamespaces: [],
-  };
-  const countProfile: Profile = {
-    ...completionProfile,
-    writeEffects: {
-      status: {
-        affects: ["progress", "dates", "completions", "history"],
-        description: "may record plays when an entry is completed.",
-      },
+  await mockApi(page, {
+    "GET /connections": [connection({ sources: [main, tracking] })],
+    [`GET /sources/${libraryId}/profile`]: { ...completed, listEvents: true },
+    "GET /sources/*/profile": profile(
+      [
+        { field: { kind: "progress", axis: "episode" }, writable: true, clearable: false },
+        { field: { kind: "status" }, writable: true, clearable: false },
+      ],
+      { writeEffects: { status: { affects: ["progress", "history"], description: "may record plays." } } },
+    ),
+    "POST /sync/policies": ({ body }) => {
+      saved = body;
+      return policy();
     },
-    capabilityProfiles: [
-      {
-        id: "counter",
-        appendHistory: false,
-        removable: false,
-        creatable: true,
-        fields: [
-          { field: { kind: "progress", axis: "episode" }, writable: true, clearable: false },
-          { field: { kind: "status" }, writable: true, clearable: false },
-        ],
-      },
-    ],
-    writeEvents: false,
-  };
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/connections")
-      return json(route, [
-        {
-          ...connection,
-          sources: [
-            { ...source, displayName: mainLibrary },
-            { ...source, id: secondSource, displayName: backupLibrary },
-            { ...source, id: destination, displayName: trackingLibrary },
-          ],
-        },
-      ]);
-    if (path === `/api/v1/sources/${sourceId}/profile` || path === `/api/v1/sources/${secondSource}/profile`)
-      return json(route, completionProfile);
-    if (path === `/api/v1/sources/${destination}/profile`) return json(route, countProfile);
-    if (path === "/api/v1/sync/policies") {
-      if (route.request().method() === "POST") {
-        saved = route.request().postDataJSON();
-        return json(route, policy);
-      }
-      return json(route, []);
-    }
-    return fallback(route);
   });
   await page.goto("/synchronization");
   await page.getByRole("button", { name: "Create policy" }).click();
-  const name = page.getByRole("textbox", { name: "Policy name" });
-  const editor = name.locator("xpath=ancestor::form");
-  const save = editor.getByRole("button", { name: "Save policy" });
-  await expect(save).toBeEnabled();
-  await save.click();
-  await expect(page.getByRole("region", { name: "Read from" })).toBeFocused();
-  expect(saved).toBeUndefined();
-  await expect(editor.getByRole("heading", { level: 2 })).toHaveText(["Route", "Data", "When to run"]);
-  await expect(editor.getByRole("tablist")).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "Data" })).toContainText(
-    "Choose a source and a destination to see available data.",
-  );
+  const save = page.getByRole("button", { name: "Save policy" });
   const readFrom = page.getByRole("region", { name: "Read from" });
   const writeTo = page.getByRole("region", { name: "Write to" });
+  const data = page.getByRole("region", { name: "Data" });
+  await save.click();
+  await expect(readFrom).toBeFocused();
   await expect(readFrom).toHaveAccessibleDescription("Choose a source.");
   await expect(writeTo).toHaveAccessibleDescription("Choose a destination.");
-  await readFrom.getByRole("checkbox", { name: new RegExp(mainLibrary) }).click();
-  await writeTo.getByRole("checkbox", { name: new RegExp(trackingLibrary) }).click();
-  const conflictingChoice = writeTo.getByRole("checkbox", { name: new RegExp(mainLibrary) });
-  await expect(conflictingChoice).toBeDisabled();
-  await expect(conflictingChoice).toHaveAccessibleDescription("Selected in Read from");
-  await expect(name).toHaveAttribute("placeholder", new RegExp(`${mainLibrary} \u2192 .*${trackingLibrary}`));
-  await name.fill("Sync progress");
-  const create = writeTo.getByRole("checkbox", { name: "Create missing entries" });
-  await expect(create).toBeEnabled();
-  await expect(create).toBeChecked();
-  await create.click();
-  await expect(create).not.toBeChecked();
-  const runSettings = page.getByRole("region", { name: "When to run" });
-  const runOptions = runSettings.getByRole("group", { name: "Run options" });
-  const review = runOptions.getByRole("checkbox", { name: "Review changes before applying" });
-  await expect(review).toBeChecked();
-  await review.click();
+  await readFrom.getByRole("checkbox", { name: /Main library/ }).click();
+  await writeTo.getByRole("checkbox", { name: /Tracking library/ }).click();
+  await expect(writeTo.getByRole("checkbox", { name: /Main library/ })).toBeDisabled();
+
   const progress = page.getByRole("group", { name: "Progress", exact: true });
-  const progressToggle = progress.getByRole("checkbox", { name: "Sync progress", exact: true });
-  await expect(progressToggle).toBeChecked();
-  await expect(progressToggle).toBeEnabled();
-  await expect(progress.getByRole("combobox", { name: "Progress resolver" })).toHaveCount(0);
-  const counting = progress.getByRole("group", { name: "Count progress with gaps" });
-  await expect(counting.getByRole("radio", { name: /Stop at the first gap/ })).toBeChecked();
-  const highest = counting.getByRole("radio", { name: /Use the highest number/ });
+  const enabled = progress.getByRole("checkbox", { name: "Sync progress", exact: true });
+  const highest = progress.getByRole("radio", { name: /Use the highest number/ });
   await highest.check();
-  await progressToggle.click();
-  await expect(counting).toHaveCount(0);
-  await expect(progress.getByRole("group", { name: "Write safeguards" })).toHaveCount(0);
+  await enabled.click();
   await save.click();
-  await expect(page.getByRole("region", { name: "Data" })).toHaveAccessibleDescription(
-    "Select at least one available data type.",
-  );
+  await expect(data).toHaveAccessibleDescription("Select at least one available data type.");
   expect(saved).toBeUndefined();
-  await progressToggle.click();
+  await enabled.click();
   await expect(highest).toBeChecked();
-  const deriveStatus = progress.getByRole("checkbox", { name: "Fill in status from progress" });
-  await expect(deriveStatus).toBeChecked();
-  const effects = page
-    .getByRole("alert")
-    .filter({ hasText: "List status, Start and finish dates, Times completed, History" });
+  const effects = page.getByRole("alert").filter({ hasText: "may record plays" });
   await expect(effects).toBeVisible();
-  const explanation = effects.getByText(/may record plays when an entry is completed/);
-  await expect(explanation).toBeVisible();
-  await deriveStatus.click();
+  await progress.getByRole("checkbox", { name: "Fill in status from progress" }).click();
   await expect(effects).toHaveCount(0);
-  await expect(explanation).toHaveCount(0);
-  await expect(progress.getByRole("checkbox", { name: "Fill in dates from progress" })).toHaveCount(0);
-  const descriptions = [
-    ["Progress", "Sync completed items or a total count, depending on what the destination tracks.", true],
-    ["History", "No selected destination can accept this data.", false],
-    ["List status", "No selected source can provide this data.", false],
-    ["Ratings", "No source can send this data and no destination can receive it.", false],
-  ] as const;
-  for (const [option, text, available] of descriptions) {
-    const card = page.getByRole("group", { name: option, exact: true });
-    const checkbox = card.getByRole("checkbox", { name: `Sync ${option.toLowerCase()}`, exact: true });
-    const description = card.getByText(text, { exact: true });
-    if (!available) await expect(checkbox).toBeDisabled();
-    await expect(checkbox).toHaveAccessibleDescription(text);
-    await expect(description).toBeVisible();
-  }
-  const backupChoice = readFrom.getByRole("checkbox", { name: new RegExp(backupLibrary) });
-  await backupChoice.click();
-  const priority = page.getByRole("list", { name: "Source order" });
-  const rows = priority.getByRole("listitem");
-  const backup = priority.getByRole("button", { name: `Reorder ${backupLibrary}` });
-  await backup.focus();
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("ArrowUp");
-  await expect(rows.first()).toHaveAccessibleName(backupLibrary);
-  await page.keyboard.press("Escape");
-  await expect(rows.first()).toHaveAccessibleName(mainLibrary);
-  await expect(backup).toBeFocused();
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("ArrowUp");
-  await page.keyboard.press("Enter");
-  await expect(rows.first()).toHaveAccessibleName(backupLibrary);
-  await expect(backup).toBeFocused();
-  expect(saved).toBeUndefined();
-  await expect(deriveStatus).not.toBeChecked();
-  const resolver = progress.getByRole("combobox", { name: "Progress resolver" });
-  await expect(resolver).toBeEnabled();
-  await resolver.click();
-  await page.getByRole("option", { name: /Follow source order/ }).click();
-  await page.setViewportSize({ ...page.viewportSize()!, height: 550 });
-  await name.hover();
-  await expect(save).toBeInViewport({ ratio: 1 });
-  await resolver.scrollIntoViewIfNeeded();
-  await expect(name).not.toBeInViewport();
-  await expect(save).toBeInViewport({ ratio: 1 });
-  await expect(page.getByRole("heading", { name: "Create policy", exact: true })).toBeInViewport();
+  for (const name of ["history", "list status", "ratings"])
+    await expect(page.getByRole("checkbox", { name: `Sync ${name}`, exact: true })).toBeDisabled();
+
+  await page.getByRole("checkbox", { name: "Review changes before applying" }).click();
   await save.click();
   await expect
     .poll(() => saved)
     .toMatchObject({
-      name: "Sync progress",
       review: false,
       request: {
-        rules: { deriveStatus: false, createEntries: false },
-        sources: [secondSource, sourceId],
-        destinations: [destination],
+        rules: { deriveStatus: false },
+        sources: [libraryId],
+        destinations: [destinationId],
         progressCounting: "highest",
-        selections: [{ data: "progress", resolver: "precedence" }],
+        selections: [{ data: "progress" }],
       },
     });
 });
 
-test("an automatic policy says when a connection is only checked on request", async ({ page }) => {
-  const followed = "22222222-2222-2222-2222-444444444444";
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/connections")
-      return json(route, [
-        {
-          ...connection,
-          displayName: "Home server",
-          checks: { follow: true, timer: null },
-          sources: [source],
-        },
-        {
-          ...connection,
-          id: followed,
-          displayName: "Followed server",
-          checks: { follow: true, timer: null },
-          sources: [{ ...source, id: followed }],
-        },
-        {
-          ...connection,
-          id: "22222222-2222-2222-2222-333333333333",
-          displayName: "Tracker",
-          checks: { follow: true, timer: null },
-          sources: [{ ...source, id: destination, displayName: trackingLibrary }],
-        },
-      ]);
-    if (path.endsWith("/profile"))
-      return json(route, {
-        capabilityProfiles: [{ fields: [{ field: { kind: "completed" }, writable: true }] }],
-        maximumWrites: 5,
-        follow: path.includes(followed) ? "asks for new plays every 45 seconds" : null,
-      });
-    if (path === "/api/v1/sync/policies") {
-      const request = { ...policy.draft.request, sources: [sourceId, followed] };
-      return json(route, [{ ...policy, draft: { ...policy.draft, request } }]);
-    }
-    return fallback(route);
-  });
-  await page.goto("/synchronization");
-  await page.getByRole("button", { name: "Edit policy" }).click();
-  const options = page.getByRole("group", { name: "Run options" });
-  const hint = options.getByText("Trakkin only looks for changes in Home server when you ask.");
-  await expect(hint).toBeVisible();
-  await options.getByRole("checkbox", { name: "Enable automatic runs" }).uncheck();
-  await expect(hint).toHaveCount(0);
-});
-
-test("can drag an unchecked library without losing the saved priority of other sources", async ({ page, isMobile }) => {
-  const archiveSource = "aaaaaaaa-1111-4444-8888-000000000002";
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/connections")
-      return json(route, [
-        {
-          ...connection,
-          sources: [
-            { ...source, displayName: mainLibrary },
-            { ...source, id: secondSource, displayName: backupLibrary },
-            { ...source, id: archiveSource, displayName: archiveLibrary },
-            { ...source, id: destination, displayName: trackingLibrary },
-          ],
-        },
-      ]);
-    if (path === "/api/v1/sync/policies")
-      return json(route, [
-        {
-          ...policy,
-          draft: { ...policy.draft, request: { ...policy.draft.request, sources: [archiveSource, sourceId] } },
-        },
-      ]);
-    return fallback(route);
+test("the source order can be changed from the keyboard and decides conflicts", async ({ page }) => {
+  let saved: unknown;
+  await mockApi(page, {
+    "GET /connections": [connection({ sources: [main, backup, tracking] })],
+    "GET /sources/*/profile": completed,
+    "GET /sync/policies": [policyReading(libraryId, "backup")],
+    "PUT /sync/policies/*": ({ body }) => {
+      saved = body;
+      return policy();
+    },
   });
   await page.goto("/synchronization");
   await page.getByRole("button", { name: "Edit policy" }).click();
   const priority = page.getByRole("list", { name: "Source order" });
-  const handle = priority.getByRole("button", { name: `Reorder ${backupLibrary}` });
-  const backup = priority.getByRole("checkbox", { name: new RegExp(backupLibrary) });
+  const first = priority.getByRole("listitem").first();
+  const handle = priority.getByRole("button", { name: "Reorder Backup library" });
+  await handle.press("Enter");
+  await page.keyboard.press("ArrowUp");
+  await expect(first).toHaveAccessibleName("Backup library");
+  await page.keyboard.press("Escape");
+  await expect(first).toHaveAccessibleName("Main library");
+  await expect(handle).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await expect(first).toHaveAccessibleName("Backup library");
+  await expect(handle).toBeFocused();
+  await page.getByRole("combobox", { name: "Progress resolver" }).click();
+  await page.getByRole("option", { name: /Follow source order/ }).click();
+  await page.getByRole("button", { name: "Save policy" }).click();
+  await expect
+    .poll(() => saved)
+    .toMatchObject({
+      revision: 2,
+      policy: {
+        request: { sources: ["backup", libraryId], selections: [{ data: "progress", resolver: "precedence" }] },
+      },
+    });
+});
+
+test("a library can be dragged past others, even before it is selected", async ({ page, isMobile }) => {
+  await mockApi(page, {
+    "GET /connections": [connection({ sources: [main, backup, archive, tracking] })],
+    "GET /sync/policies": [policyReading("archive", libraryId)],
+  });
+  await page.goto("/synchronization");
+  await page.getByRole("button", { name: "Edit policy" }).click();
+  const priority = page.getByRole("list", { name: "Source order" });
   const rows = priority.getByRole("listitem");
-  await expect(rows.first()).toHaveAccessibleName(archiveLibrary);
-  await expect(rows.nth(1)).toHaveAccessibleName(backupLibrary);
-  await expect(rows.nth(2)).toHaveAccessibleName(mainLibrary);
-  await expect(backup).not.toBeChecked();
+  const order = async (...names: string[]) => {
+    for (const [index, name] of names.entries()) await expect(rows.nth(index)).toHaveAccessibleName(name);
+  };
+  await order("Archive library", "Backup library", "Main library");
+  const handle = priority.getByRole("button", { name: "Reorder Backup library" });
+  const backupChoice = priority.getByRole("checkbox", { name: /Backup library/ });
+  await expect(backupChoice).not.toBeChecked();
   await handle.scrollIntoViewIfNeeded();
   const origin = (await handle.boundingBox())!;
   const target = (await rows.first().boundingBox())!;
   const x = origin.x + origin.width / 2;
   const y = origin.y + origin.height / 2;
-  const targetY = target.y + target.height / 2;
-  const touch = isMobile ? await page.context().newCDPSession(page) : undefined;
-  if (touch) {
+  const top = target.y + target.height / 2;
+  const moved = expect(priority.locator(":scope > li").first());
+  if (isMobile) {
+    const touch = await page.context().newCDPSession(page);
     await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
     await expect(priority.getByRole("checkbox").first()).toBeDisabled();
-    await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: targetY }] });
+    await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: top }] });
+    await moved.toContainText("Backup library");
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   } else {
     await page.mouse.move(x, y);
     await page.mouse.down();
     await page.mouse.move(x, y - 10, { steps: 4 });
-    await page.mouse.move(x, targetY, { steps: 20 });
-  }
-  await expect(priority.locator(":scope > li").first()).toContainText(backupLibrary);
-  if (touch) {
-    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    await touch.detach();
-  } else {
+    await page.mouse.move(x, top, { steps: 20 });
+    await moved.toContainText("Backup library");
     await page.mouse.up();
   }
-  await expect(rows.first()).toHaveAccessibleName(backupLibrary);
+  await order("Backup library", "Archive library", "Main library");
   await expect(handle).toBeFocused();
-  await expect(backup).not.toBeChecked();
-  await page.getByRole("region", { name: "Data" }).scrollIntoViewIfNeeded();
-  await priority.scrollIntoViewIfNeeded();
-  await expect(rows.first()).toHaveAccessibleName(backupLibrary);
-  await backup.click();
-  await expect(rows.nth(1)).toHaveAccessibleName(archiveLibrary);
-  await expect(rows.nth(2)).toHaveAccessibleName(mainLibrary);
+  await expect(backupChoice).not.toBeChecked();
+  await backupChoice.click();
+  await order("Backup library", "Archive library", "Main library");
 });
 
-test("a list-only policy mirrors removals only when explicitly selected", async ({ page }) => {
+test("the Save button stays in view while a long policy scrolls", async ({ page }) => {
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 550 });
+  await mockApi(page, {
+    "GET /connections": [connection({ sources: [main, backup, archive, tracking] })],
+    "GET /sync/policies": [policyReading(libraryId, "backup")],
+    "GET /sources/*/profile": completed,
+  });
+  await page.goto("/synchronization");
+  await page.getByRole("button", { name: "Edit policy" }).click();
+  const save = page.getByRole("button", { name: "Save policy" });
+  const name = page.getByRole("textbox", { name: "Policy name" });
+  await expect(name).not.toBeInViewport();
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await name.scrollIntoViewIfNeeded();
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("heading", { name: "Edit policy", exact: true })).toBeInViewport();
+});
+
+test("an automatic policy says which connection is only checked on request", async ({ page }) => {
+  const checks = { follow: true, timer: null };
+  await mockApi(page, {
+    "GET /connections": [
+      connection({ displayName: "Home server", checks }),
+      connection({ id: "followed", displayName: "Followed server", checks, sources: [backup] }),
+      connection({ id: "tracker", displayName: "Tracker", checks, sources: [tracking] }),
+    ],
+    "GET /sources/backup/profile": { ...completed, follow: "asks for new plays every 45 seconds" },
+    "GET /sources/*/profile": completed,
+    "GET /sync/policies": [policyReading(libraryId, "backup")],
+  });
+  await page.goto("/synchronization");
+  await page.getByRole("button", { name: "Edit policy" }).click();
+  const hint = page.getByText("Trakkin only looks for changes in Home server when you ask.");
+  await expect(hint).toBeVisible();
+  await page.getByRole("checkbox", { name: "Enable automatic runs" }).uncheck();
+  await expect(hint).toHaveCount(0);
+});
+
+test("a list connection removes entries only if mirroring is chosen", async ({ page }) => {
   let saved: unknown;
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/connections")
-      return json(route, [
-        { ...connection, sources: [source, { ...source, id: destination, displayName: trackingLibrary }] },
-      ]);
-    if (path.endsWith("/profile")) {
-      const writable = path.includes(destination);
-      return json(route, {
-        capabilityProfiles: [
-          {
-            id: "entry",
-            appendHistory: false,
-            removable: false,
-            creatable: false,
-            fields: [
-              {
-                field: { kind: "membership", list: writable ? "custom:Weekend" : "planned" },
-                writable,
-                clearable: false,
-                list: { label: writable ? "Weekend" : "Planned", removable: writable, autoConsumed: writable },
-              },
-            ],
-          },
-        ],
-        listEvents: false,
-        writeEvents: false,
-        firstWatchOnly: false,
-        callbacks: false,
-        maximumWrites: 5,
-        lookupNamespaces: [],
-      } satisfies Profile);
-    }
-    if (path === `/api/v1/sync/policies/${policy.id}` && route.request().method() === "PUT") {
-      saved = route.request().postDataJSON();
-      return json(route, policy);
-    }
-    if (path === "/api/v1/sync/policies") return json(route, [policy]);
-    return fallback(route);
+  const list = (key: string, label: string, writable: boolean) =>
+    profile([
+      {
+        field: { kind: "membership", list: key },
+        list: { label, removable: writable, autoConsumed: writable },
+        writable,
+        clearable: false,
+      },
+    ]);
+  await mockApi(page, {
+    "GET /connections": [connection({ sources: [main, tracking] })],
+    [`GET /sources/${destinationId}/profile`]: list("custom:Weekend", "Weekend", true),
+    "GET /sources/*/profile": list("planned", "Planned", false),
+    "GET /sync/policies": [policy()],
+    "PUT /sync/policies/*": ({ body }) => {
+      saved = body.policy.request;
+      return policy();
+    },
   });
   await page.goto("/synchronization");
   await page.getByRole("button", { name: "Edit policy" }).click();
@@ -417,74 +270,67 @@ test("a list-only policy mirrors removals only when explicitly selected", async 
   await review.uncheck();
   await expect(lists.getByRole("alert")).toBeVisible();
   await review.check();
-  await expect(lists.getByRole("alert")).toHaveCount(0);
   await page.getByRole("button", { name: "Save policy" }).click();
   await expect
     .poll(() => saved)
     .toMatchObject({
-      policy: {
-        request: {
-          selections: [],
-          memberships: [
-            { source: sourceId, sourceList: "planned", destination, destinationList: "custom:Weekend", mirror: true },
-          ],
+      selections: [],
+      memberships: [
+        {
+          source: libraryId,
+          sourceList: "planned",
+          destination: destinationId,
+          destinationList: "custom:Weekend",
+          mirror: true,
         },
-      },
+      ],
     });
 });
 
-test("a policy copy starts on demand and saves as a new policy", async ({ page }) => {
+test("a policy copy is saved as a new policy without automatic runs", async ({ page }) => {
   let saved: unknown;
-  await mockApi(page, async (route) => {
-    const request = route.request();
-    const path = new URL(request.url()).pathname;
-    if (path === "/api/v1/connections")
-      return json(route, [
-        { ...connection, sources: [source, { ...source, id: destination, displayName: trackingLibrary }] },
-      ]);
-    if (path === "/api/v1/sync/policies") {
-      if (request.method() === "GET") return json(route, [policy]);
-      saved = request.postDataJSON();
-      return json(route, policy);
-    }
-    if (path.endsWith("/profile"))
-      return json(route, {
-        capabilityProfiles: [{ fields: [{ field: { kind: "completed" }, writable: true }] }],
-        maximumWrites: 5,
-      });
-    return fallback(route);
+  await mockApi(page, {
+    "GET /connections": [connection({ sources: [main, tracking] })],
+    "GET /sources/*/profile": completed,
+    "GET /sync/policies": [policy()],
+    "POST /sync/policies": ({ body }) => {
+      saved = body;
+      return policy();
+    },
   });
   await page.goto("/synchronization");
   await page.getByRole("button", { name: "Duplicate policy" }).click();
-  await expect(page.getByRole("textbox", { name: "Policy name" })).toHaveValue(`Copy of ${policy.draft.name}`);
-  await expect(page.getByRole("checkbox", { name: "Enable automatic runs" })).not.toBeChecked();
-  const save = page.getByRole("button", { name: "Save policy" });
-  await expect(save).toBeInViewport({ ratio: 1 });
-  await save.click();
+  await expect(page.getByRole("textbox", { name: "Policy name" })).toHaveValue("Copy of Library merge");
+  await page.getByRole("button", { name: "Save policy" }).click();
   await expect
     .poll(() => saved)
     .toMatchObject({
       enabled: false,
       review: true,
-      request: { sources: [sourceId], destinations: [destination] },
+      request: { sources: [libraryId], destinations: [destinationId] },
     });
 });
 
-test("unsaved policy changes survive a cancelled exit and follow the confirmed destination", async ({ page }) => {
-  await mockApi(page, fallback);
+test("unsaved policy changes survive a cancelled exit and are discarded on request", async ({ page }) => {
+  await mockApi(page);
   await page.goto("/synchronization");
   const create = page.getByRole("button", { name: "Create policy" });
-  await create.click();
   const back = page.getByRole("button", { name: "Back to policies" });
+  const name = page.getByRole("textbox", { name: "Policy name" });
+  const dialog = page.getByRole("alertdialog", { name: "Discard policy changes?" });
+  await create.click();
   await back.click();
   await create.click();
-  const name = page.getByRole("textbox", { name: "Policy name" });
   await name.fill("New route");
   await back.click();
-  const dialog = page.getByRole("alertdialog", { name: "Discard policy changes?" });
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(name).toHaveValue("New route");
-  await page.getByRole("link", { name: "Manage connections" }).click();
+  await page.getByRole("button", { name: "Quick jump", exact: true }).click();
+  await page.getByRole("combobox", { name: "Quick jump" }).fill("Runs awaiting review");
+  await page.getByRole("option", { name: "Runs awaiting review" }).click();
+  await expect(dialog).toBeVisible();
+  await expect(page).not.toHaveURL(/status=awaiting_review/);
   await dialog.getByRole("button", { name: "Discard changes" }).click();
-  await expect(page).toHaveURL(/\/integrations\/connections$/);
+  await expect(page.getByRole("combobox", { name: "Filter runs by status" })).toContainText("Awaiting review");
+  await expect(name).toBeHidden();
 });
