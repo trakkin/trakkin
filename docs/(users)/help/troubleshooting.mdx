@@ -5,7 +5,7 @@ description: "Diagnose setup errors, missing libraries and unexpected sync resul
 
 ## Setup code rejected
 
-Use the latest code in the server logs. With Docker Compose, run `docker compose logs --tail=100 trakkin`. Open Trakkin over HTTPS or on localhost. Plain HTTP on a LAN address won't work for setup.
+Use the latest code in the server logs. With Docker Compose, run `docker compose logs --tail=100 trakkin`. Restarting Trakkin invalidates the previous code. On a LAN address, HTTP allows password setup but sends your credentials without encryption. Use HTTPS for OpenID Connect.
 
 If a previously configured server asks you to create an administrator, check the volume mounted at `/config` before continuing.
 

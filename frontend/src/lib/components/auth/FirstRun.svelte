@@ -24,6 +24,7 @@ type Props = {
 
 let { managed, canDisableAuthentication, oncomplete }: Props = $props();
 
+let dismissed = $state(false);
 let confirming = $state(false);
 let disableError = $state("");
 let step = $state<"code" | "password" | "oidc">("code");
@@ -81,45 +82,49 @@ async function create(credentials: Credentials) {
       ? "Create your administrator account"
       : "Set up OpenID Connect"}
 >
+  {#if !window.isSecureContext && !dismissed}
+    <Notice
+      tone="warning"
+      dismiss={{ label: "Dismiss HTTP warning", onclick: () => (dismissed = true) }}
+    >
+      HTTP sends your setup code and password without encryption. Use HTTPS or localhost unless you trust this network.
+    </Notice>
+  {/if}
   {#if step === "code"}
     <p class="text-label leading-relaxed text-text-muted">Enter the setup code from your terminal or Docker logs.</p>
-    {#if !window.isSecureContext}
-      <Notice>Open Trakkin over HTTPS or on localhost before entering the setup code.</Notice>
-    {:else}
-      <form
-        class="space-y-4"
-        onsubmit={verify}
+    <form
+      class="space-y-4"
+      onsubmit={verify}
+    >
+      <Field label="Setup code">
+        <TextInput
+          bind:value={code}
+          autocomplete="one-time-code"
+          spellcheck={false}
+          autocapitalize="none"
+          required
+          disabled={busy}
+        />
+      </Field>
+      {#if error}
+        <Notice>{error}</Notice>
+      {:else if failed}
+        <Notice>Sign-in failed. Enter your setup code to try again.</Notice>
+      {/if}
+      <Button
+        type="submit"
+        class="w-full"
+        variant="primary"
+        loading={busy}
+        disabled={!code.trim()}
       >
-        <Field label="Setup code">
-          <TextInput
-            bind:value={code}
-            autocomplete="one-time-code"
-            spellcheck={false}
-            autocapitalize="none"
-            required
-            disabled={busy}
-          />
-        </Field>
-        {#if error}
-          <Notice>{error}</Notice>
-        {:else if failed}
-          <Notice>Sign-in failed. Enter your setup code to try again.</Notice>
-        {/if}
-        <Button
-          type="submit"
-          class="w-full"
-          variant="primary"
-          loading={busy}
-          disabled={!code.trim()}
-        >
-          Continue
-          <ArrowRight
-            size={15}
-            aria-hidden="true"
-          />
-        </Button>
-      </form>
-    {/if}
+        Continue
+        <ArrowRight
+          size={15}
+          aria-hidden="true"
+        />
+      </Button>
+    </form>
   {:else if step === "password"}
     <PasswordForm
       label="Create account"
@@ -128,15 +133,19 @@ async function create(credentials: Credentials) {
       bind:busy
     />
     <div class="border-t border-border-subtle pt-4">
-      <Button
-        variant="ghost"
-        class="w-full"
-        icon={KeyRound}
-        disabled={busy}
-        onclick={() => (step = "oidc")}
-      >
-        Use OpenID Connect instead
-      </Button>
+      {#if window.isSecureContext}
+        <Button
+          variant="ghost"
+          class="w-full"
+          icon={KeyRound}
+          disabled={busy}
+          onclick={() => (step = "oidc")}
+        >
+          Use OpenID Connect instead
+        </Button>
+      {:else}
+        <p class="text-label text-text-muted">Open Trakkin over HTTPS or on localhost to set up OpenID Connect.</p>
+      {/if}
       {#if canDisableAuthentication}
         <Button
           variant="ghost"

@@ -28,7 +28,8 @@ test("the first run creates the account and leads to the guide", { tag: "@mobile
   await next.click();
   await expect(page.getByLabel("Username")).toBeFocused();
   await expect(page.getByRole("button", { name: "Continue without sign-in" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Use OpenID Connect instead" }).click();
+  const oidc = page.getByRole("button", { name: "Use OpenID Connect instead" });
+  await oidc.click();
   await expect(page.getByText(`${new URL(page.url()).origin}/api/v1/auth/oidc/callback`)).toBeVisible();
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.getByLabel("Username").fill("Alex");
@@ -48,6 +49,7 @@ test("the first run creates the account and leads to the guide", { tag: "@mobile
 });
 
 test("a workspace without sign-in needs confirmation and has no account controls", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(window, "isSecureContext", { value: false }));
   let shared = false;
   await mockApi(page, {
     "GET /auth/session": () =>
@@ -65,8 +67,12 @@ test("a workspace without sign-in needs confirmation and has no account controls
     },
   });
   await page.goto("/activity");
+  await expect(page.getByRole("alert")).toContainText("without encryption");
+  await page.getByRole("button", { name: "Dismiss HTTP warning" }).click();
   await page.getByLabel("Setup code").fill(code);
   await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page.getByLabel("Username")).toBeFocused();
+  await expect(page.getByRole("button", { name: "Use OpenID Connect instead" })).toHaveCount(0);
   const skip = page.getByRole("button", { name: "Continue without sign-in" });
   const dialog = page.getByRole("alertdialog");
   await skip.click();
