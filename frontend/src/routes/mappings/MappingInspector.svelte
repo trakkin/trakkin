@@ -27,7 +27,7 @@ type Props = {
   onclose: () => void;
   onedit: () => void;
   ondecision: () => void;
-  onremove: (action: "delete" | "revert") => void;
+  onremove: (revert: boolean) => void;
   navigation: Snippet;
 };
 
@@ -90,7 +90,7 @@ const upstream = $derived(claim.sources.some((source) => source !== "local"));
       icon={claim.rejected ? Undo2 : Ban}
       onclick={ondecision}
     >
-      {claim.rejected ? "Restore" : "Exclude"}
+      {claim.rejected ? "Restore mapping" : "Exclude mapping"}
     </Button>
   {/if}
   {#if !upstream || claim.sources.includes("local")}
@@ -98,9 +98,9 @@ const upstream = $derived(claim.sources.some((source) => source !== "local"));
       variant="ghost"
       disabled={busy}
       icon={upstream ? RotateCcw : Trash}
-      onclick={() => onremove(upstream ? "revert" : "delete")}
+      onclick={() => onremove(upstream)}
     >
-      {upstream ? "Revert to upstream" : "Delete"}
+      {upstream ? "Revert mapping" : "Delete mapping"}
     </Button>
   {/if}
   <Button

@@ -1,6 +1,4 @@
 <script lang="ts">
-import Plus from "@lucide/svelte/icons/plus";
-import Save from "@lucide/svelte/icons/save";
 import { Button, Dialog, Disclosure, Field, Notice, Switch, TextInput } from "@trakkin/svelte";
 import { tick, untrack } from "svelte";
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
@@ -130,7 +128,7 @@ async function save(event: SubmitEvent) {
         onclose={() => (open = false)}
       />
       <Dialog.Description class="sr-only">Mapping repository configuration</Dialog.Description>
-      <Dialog.Body class="space-y-5">
+      <Dialog.Body class="space-y-(--dialog-padding)">
         <Field
           label="Git repository URL"
           for="source-url"
@@ -235,7 +233,6 @@ async function save(event: SubmitEvent) {
           disabled={!name.trim() || !url.trim()}
           type="submit"
           variant="primary"
-          icon={source ? Save : Plus}
         >
           {source ? "Save changes" : "Add source"}
         </Button>

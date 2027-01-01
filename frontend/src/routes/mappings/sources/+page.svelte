@@ -9,12 +9,11 @@ import {
   LoadingState,
   NoResults,
   Notice,
-  PageFrame,
   SearchToolbar,
   Select,
   UnavailableState,
 } from "@trakkin/svelte";
-import { refreshWhileVisible } from "@trakkin/svelte/polling";
+import { poll } from "@trakkin/svelte/polling";
 import { onDestroy, onMount } from "svelte";
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
 import {
@@ -30,23 +29,39 @@ import {
   updateMappingSource,
 } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
+import { mappings } from "#/lib/components/layout/navigation.ts";
+import SectionFrame from "#/lib/components/layout/SectionFrame.svelte";
 import PriorityList from "#/lib/components/PriorityList.svelte";
+import { saveFile } from "#/lib/presentation/download.ts";
 import { onCreateAction } from "#/lib/state/create-action.svelte.ts";
-import MappingNavigation from "#/routes/mappings/MappingNavigation.svelte";
+import { focusReturn } from "#/lib/state/focus.ts";
 import MappingSourceEditor from "#/routes/mappings/sources/MappingSourceEditor.svelte";
 import MappingSourceRow from "#/routes/mappings/sources/MappingSourceRow.svelte";
 
-let sources = $state<MappingSource[]>([]);
-let fingerprint = $state("");
-let loading = $state<"manual" | "poll" | undefined>("manual");
-let search = $state("");
-let statusFilter = $state("all");
 const statuses = [
   { value: "all", label: "All sources" },
   { value: "enabled", label: "In use" },
   { value: "disabled", label: "Not in use" },
   { value: "issues", label: "Needs attention" },
 ];
+const lifetime = new AbortController();
+const loads = latestRequest();
+const focus = focusReturn("add-mapping-source");
+let sources = $state<MappingSource[]>([]);
+let fingerprint = $state("");
+let loading = $state<"manual" | "poll" | undefined>("manual");
+let busy = $state(false);
+let dragging = $state(false);
+let error = $state("");
+let loadError = $state("");
+let search = $state("");
+let statusFilter = $state("all");
+let editorOpen = $state(false);
+let editing = $state<MappingSource>();
+let removeTarget = $state<MappingSource>();
+let removeFingerprint = $state("");
+let removeOpen = $state(false);
+let removeError = $state("");
 const needle = $derived(search.trim().toLowerCase());
 const filtered = $derived(!!needle || statusFilter !== "all");
 const visibleSources = $derived(
@@ -63,40 +78,23 @@ const visibleSources = $derived(
 );
 const priorities = $derived(new Map(sources.map(({ id }, index) => [id, index + 1])));
 const reorderable = $derived(!filtered && sources.length > 1);
-let busy = $state(false);
-let dragging = $state(false);
-let error = $state("");
-let loadError = $state("");
-let editorOpen = $state(false);
-let editing = $state<MappingSource>();
-let removeTarget = $state<MappingSource>();
-let removeFingerprint = $state("");
-let removeOpen = $state(false);
-let removeError = $state("");
-let exportUrl: string | undefined;
-let returnFocus: HTMLElement | undefined;
-const loads = latestRequest();
-const lifecycle = new AbortController();
 
 onCreateAction(
   () => !!fingerprint && !busy && !dragging,
   () => edit(),
 );
 
-onMount(() => {
-  void load();
-  refreshWhileVisible(
-    lifecycle.signal,
-    () => 2_000,
-    async (signal) => {
-      if (!busy && !dragging && !editorOpen && !removeOpen) await load(true, signal);
-    },
-  );
-});
-onDestroy(() => {
-  lifecycle.abort();
-  if (exportUrl) URL.revokeObjectURL(exportUrl);
-});
+onMount(() => void load());
+
+poll(
+  async (signal) => {
+    if (!busy && !dragging && !editorOpen && !removeOpen) await load(true, signal);
+  },
+  () => 2_000,
+  { immediate: false },
+);
+
+onDestroy(() => lifetime.abort());
 
 function clearFilters() {
   search = "";
@@ -106,14 +104,13 @@ function clearFilters() {
 function message(cause: unknown) {
   return getErrorMessage(cause, "Couldn't load mapping sources.");
 }
+
 async function load(silent = false, poll?: AbortSignal) {
   if (silent && loading) return;
-  const current = loads.start(lifecycle.signal);
+  const current = loads.start(lifetime.signal);
   const signal = poll ? AbortSignal.any([current, poll]) : current;
   loading = silent ? "poll" : "manual";
-  if (!silent) {
-    error = "";
-  }
+  if (!silent) error = "";
   try {
     const snapshot = await getMappingSources({ signal });
     if (signal.aborted) return;
@@ -140,32 +137,28 @@ function beginMutation() {
 }
 
 async function reportFailure(cause: unknown) {
-  if (lifecycle.signal.aborted) return;
+  if (lifetime.signal.aborted) return;
   if (cause instanceof ApiRequestError && cause.code === "mappings_changed") await load();
   error = message(cause);
 }
 
-function rememberFocus() {
-  returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-}
-function restoreFocus(event: Event) {
-  event.preventDefault();
-  (returnFocus?.isConnected ? returnFocus : document.getElementById("add-mapping-source"))?.focus();
+/** A menu closes before its action runs, so the row's menu button gets the focus back. */
+function rememberFocus(source?: MappingSource) {
+  focus.remember((source && document.getElementById(`source-actions-${source.id}`)) ?? undefined);
 }
 
 function edit(source?: MappingSource) {
   if (!fingerprint || busy || dragging) return;
-  rememberFocus();
-  if (source) returnFocus = document.getElementById(`source-actions-${source.id}`) ?? returnFocus;
+  rememberFocus(source);
   editing = source;
   editorOpen = true;
 }
 
 async function save(input: SaveMappingSourceInput, id?: string) {
-  if (busy) throw new Error("Another mapping source operation is in progress");
+  if (busy) throw new Error("Another change is still being saved.");
   beginMutation();
   try {
-    const options = { signal: lifecycle.signal };
+    const options = { signal: lifetime.signal };
     if (id) await updateMappingSource(id, input, options);
     else await createMappingSource(input, options);
     await load();
@@ -182,7 +175,7 @@ async function toggle(source: MappingSource, checked: boolean) {
     await setMappingSourceEnabled(
       source.id,
       { enabled: checked, expectedFingerprint: fingerprint },
-      { signal: lifecycle.signal },
+      { signal: lifetime.signal },
     );
     await load();
   } catch (cause) {
@@ -197,7 +190,7 @@ async function refresh(source: MappingSource) {
   if (!fingerprint || busy) return;
   beginMutation();
   try {
-    await refreshMappingSource(source.id, { expectedFingerprint: fingerprint }, { signal: lifecycle.signal });
+    await refreshMappingSource(source.id, { expectedFingerprint: fingerprint }, { signal: lifetime.signal });
     await load();
   } catch (cause) {
     await reportFailure(cause);
@@ -211,16 +204,9 @@ async function exportLocal() {
   busy = true;
   error = "";
   try {
-    const response = await exportLocalMappings({ signal: lifecycle.signal });
-    const content = await response.blob();
-    if (exportUrl) URL.revokeObjectURL(exportUrl);
-    exportUrl = URL.createObjectURL(content);
-    const anchor = document.createElement("a");
-    anchor.href = exportUrl;
-    anchor.download = "local.trk";
-    anchor.click();
+    await saveFile(await exportLocalMappings({ signal: lifetime.signal }), "local.trk");
   } catch (cause) {
-    if (!lifecycle.signal.aborted) error = getErrorMessage(cause, "Couldn't export local mappings.");
+    if (!lifetime.signal.aborted) error = getErrorMessage(cause, "Couldn't export local mappings.");
   } finally {
     busy = false;
   }
@@ -233,7 +219,7 @@ async function reorder(order: MappingSource[]) {
   try {
     await orderMappingSources(
       { sourceIds: order.map(({ id }) => id), expectedFingerprint: fingerprint },
-      { signal: lifecycle.signal },
+      { signal: lifetime.signal },
     );
     await load();
   } catch (cause) {
@@ -246,8 +232,7 @@ async function reorder(order: MappingSource[]) {
 
 function confirmRemove(source: MappingSource) {
   if (!fingerprint || busy || dragging) return;
-  rememberFocus();
-  returnFocus = document.getElementById(`source-actions-${source.id}`) ?? returnFocus;
+  rememberFocus(source);
   removeTarget = source;
   removeFingerprint = fingerprint;
   removeError = "";
@@ -259,11 +244,7 @@ async function remove() {
   beginMutation();
   removeError = "";
   try {
-    await deleteMappingSource(
-      removeTarget.id,
-      { expectedFingerprint: removeFingerprint },
-      { signal: lifecycle.signal },
-    );
+    await deleteMappingSource(removeTarget.id, { expectedFingerprint: removeFingerprint }, { signal: lifetime.signal });
     await load();
     busy = false;
     removeOpen = false;
@@ -279,17 +260,15 @@ async function remove() {
 }
 </script>
 
-<PageFrame
-  title="Mappings"
-  documentTitle="Mapping sources"
+<SectionFrame
+  section={mappings}
   refresh={{
-    label: "Reload sources",
+    label: "Refresh sources",
     loading: loading === "manual",
     disabled: busy || dragging,
     onclick: () => void load(),
   }}
 >
-  <MappingNavigation />
   {#if fingerprint && (error || loadError)}<Notice banner>{error || loadError}</Notice>{/if}
   {#if loading && !fingerprint}
     <LoadingState label="Loading sources&hellip;" />
@@ -313,6 +292,7 @@ async function remove() {
         <Button
           disabled={busy || dragging}
           id="add-mapping-source"
+          variant="primary"
           onclick={() => edit()}
           icon={Plus}
         >
@@ -397,7 +377,7 @@ async function remove() {
                 onclick={() => edit()}
                 icon={Plus}
               >
-                Add Git source
+                Add source
               </Button>
             {/snippet}
           </EmptyState>
@@ -411,7 +391,7 @@ async function remove() {
       onretry={() => load()}
     />
   {/if}
-</PageFrame>
+</SectionFrame>
 
 <MappingSourceEditor
   bind:open={editorOpen}
@@ -419,17 +399,17 @@ async function remove() {
   {fingerprint}
   onsave={save}
   onreload={() => load(true)}
-  onrestorefocus={restoreFocus}
+  onrestorefocus={focus.restore}
 />
 
 <AlertDialog.Root bind:open={removeOpen}>
   <AlertDialog.Confirm
     title={`Remove ${removeTarget?.displayName}?`}
-    confirmLabel="Remove"
+    confirmLabel="Remove source"
     {busy}
     error={removeError}
     onconfirm={remove}
-    onCloseAutoFocus={restoreFocus}
+    onCloseAutoFocus={focus.restore}
   >
     Trakkin will remove mappings it imported from this source and keep your local edits.
   </AlertDialog.Confirm>

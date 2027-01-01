@@ -2,27 +2,22 @@
 import { goto } from "$app/navigation";
 import { resolve } from "$app/paths";
 import { page as routePage } from "$app/state";
-import ArrowRight from "@lucide/svelte/icons/arrow-right";
 import Plus from "@lucide/svelte/icons/plus";
 import Waypoints from "@lucide/svelte/icons/waypoints";
-import type { MappingDraft } from "@trakkin/mapping-editor";
 import {
-  AlertDialog,
   Button,
   DetailNavigation,
   EmptyState,
   LoadingState,
   NoResults,
   Notice,
-  PageFrame,
   Pagination,
   UnavailableState,
 } from "@trakkin/svelte";
-import { onDestroy, onMount, tick, untrack } from "svelte";
+import { onDestroy, onMount, tick } from "svelte";
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
 import {
   decideMapping,
-  deleteMapping,
   mappingSources as getMappingSources,
   mappingState as getMappingState,
   type MappingPage,
@@ -31,112 +26,91 @@ import {
   type MappingStateResponse as MappingState,
   queryMappings,
   type QueryMappingsParams,
-  revertMapping,
-  saveMapping,
 } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
-import { mappingDraft, mappingDraftFrom } from "#/lib/api/mappings.ts";
-import MappingEditor from "#/lib/components/mappings/MappingEditor.svelte";
+import { mappings } from "#/lib/components/layout/navigation.ts";
+import SectionFrame from "#/lib/components/layout/SectionFrame.svelte";
 import { mappingHref } from "#/lib/presentation/links.ts";
-import {
-  closeMappingEditor,
-  mappingEditorQuery,
-  openMappingEditor,
-  type MappingEditorQuery,
-} from "#/lib/state/mapping-editor.ts";
+import { focusReturn } from "#/lib/state/focus.ts";
+import { openMappingEditor } from "#/lib/state/mapping-editor.ts";
 import { currentUser } from "#/lib/state/session.ts";
 import { mappingFilters } from "#/routes/mappings/filters.ts";
+import MappingEditorLoader from "#/routes/mappings/MappingEditorLoader.svelte";
 import MappingInspector from "#/routes/mappings/MappingInspector.svelte";
-import MappingNavigation from "#/routes/mappings/MappingNavigation.svelte";
+import MappingRemoval from "#/routes/mappings/MappingRemoval.svelte";
 import MappingRow from "#/routes/mappings/MappingRow.svelte";
 import MappingSearch from "#/routes/mappings/MappingSearch.svelte";
 
 const pageLimit = 50;
-let mappingState = $state<MappingState>();
-let mappingSources = $state<MappingSource[]>([]);
-let loading = $state(true);
-let error = $state("");
-const filters = $derived(mappingFilters(routePage.url.searchParams));
-let pages = $state<MappingPage[]>([]);
-let pageIndex = $state(0);
-let selected = $state.raw<MappingResult>();
-let list = $state<HTMLElement>();
-let viewport = $state<HTMLDivElement>();
-let queryLoading = $state(false);
-let queryError = $state("");
-let busy = $state(false);
-let editorOpen = $state(false);
-let editing = $state<MappingResult>();
-let editorDraft = $state<MappingDraft>();
-let editorUnavailable = $state("");
-let editorFingerprint = "";
-const editorQuery = $derived(mappingEditorQuery());
-const editorKey = $derived(JSON.stringify(editorQuery));
-const editorReady = $derived(!!$currentUser?.admin && !!mappingState);
-let removeOpen = $state(false);
-let removeError = $state("");
-let removeTarget = $state<MappingResult>();
-let removeFingerprint = $state("");
-let removeAction = $state<"delete" | "revert">("delete");
-let returnFocus: HTMLElement | undefined;
+const lifetime = new AbortController();
 const stateRequest = latestRequest();
 const pageRequest = latestRequest();
-const lifecycle = new AbortController();
-const currentPage = $derived(pages[pageIndex]);
+const focus = focusReturn("new-mapping");
+let list = $state<HTMLElement>();
+let viewport = $state<HTMLDivElement>();
+let mappingState = $state.raw<MappingState>();
+let sources = $state.raw<MappingSource[]>([]);
+let loading = $state(true);
+let error = $state("");
+let pages = $state.raw<MappingPage[]>([]);
+let pageIndex = $state(0);
+let paging = $state(false);
+let pageError = $state("");
+let selected = $state.raw<MappingResult>();
+let busy = $state(false);
+let removal = $state.raw<{ claim: MappingResult; revert: boolean; fingerprint: string }>();
+let removeOpen = $state(false);
+const filters = $derived(mappingFilters(routePage.url.searchParams));
 const query = $derived({ ...filters, limit: pageLimit });
-const selectedIndex = $derived(currentPage?.items.findIndex(({ claimId }) => claimId === selected?.claimId) ?? -1);
-
-onMount(() => {
-  void loadState();
-});
-onDestroy(() => lifecycle.abort());
-
-$effect(() => {
-  void editorKey;
-  editorOpen = false;
-  editorUnavailable = "";
-  if (!editorReady) return;
-  const query = untrack(() => editorQuery);
-  if (!query) return;
-  const controller = new AbortController();
-  untrack(() => void prepareEditor(query, controller.signal));
-  return () => controller.abort();
-});
+const currentPage = $derived(pages[pageIndex]);
+const claims = $derived(currentPage?.items ?? []);
+const selectedIndex = $derived(claims.findIndex(({ claimId }) => claimId === selected?.claimId));
 
 $effect(() => {
   const fingerprint = mappingState?.fingerprint;
   const params = query;
   pages = [];
   pageIndex = 0;
-  queryError = "";
+  pageError = "";
   if (!fingerprint) {
     pageRequest.cancel();
-    queryLoading = false;
+    paging = false;
     return;
   }
   void loadPage({ ...params, expectedFingerprint: fingerprint });
 });
 
+onMount(() => void loadState());
+
+onDestroy(() => lifetime.abort());
+
 async function loadState() {
-  const signal = stateRequest.start(lifecycle.signal);
+  const signal = stateRequest.start(lifetime.signal);
   loading = true;
   error = "";
   try {
-    const [next, sources] = await Promise.all([getMappingState({ signal }), getMappingSources({ signal })]);
+    const [next, directory] = await Promise.all([getMappingState({ signal }), getMappingSources({ signal })]);
     if (signal.aborted) return;
     mappingState = next;
-    mappingSources = sources.sources;
+    sources = directory.sources;
+    return next.fingerprint;
   } catch (cause) {
-    if (!signal.aborted) error = message(cause);
+    if (!signal.aborted) error = getErrorMessage(cause, "Couldn't load mappings.");
   } finally {
     if (!signal.aborted) loading = false;
   }
 }
 
+function changed(next: MappingState) {
+  stateRequest.cancel();
+  loading = false;
+  mappingState = next;
+}
+
 async function loadPage(params: QueryMappingsParams) {
-  const signal = pageRequest.start(lifecycle.signal);
-  queryLoading = true;
-  queryError = "";
+  const signal = pageRequest.start(lifetime.signal);
+  paging = true;
+  pageError = "";
   try {
     const page = await queryMappings(params, { signal });
     if (signal.aborted) return;
@@ -150,10 +124,15 @@ async function loadPage(params: QueryMappingsParams) {
   } catch (cause) {
     if (signal.aborted) return;
     if (!params.cursor) selected = undefined;
-    handleQueryError(cause);
+    reportPage(cause);
   } finally {
-    if (!signal.aborted) queryLoading = false;
+    if (!signal.aborted) paging = false;
   }
+}
+
+function reportPage(cause: unknown) {
+  if (cause instanceof ApiRequestError && cause.code === "mappings_changed") void loadState();
+  else pageError = getErrorMessage(cause, "Couldn't load mappings.");
 }
 
 function showPage(index: number) {
@@ -163,30 +142,18 @@ function showPage(index: number) {
 }
 
 async function nextPage() {
-  const page = currentPage;
-  if (!page?.nextCursor || queryLoading) return;
-  if (pages[pageIndex + 1]) {
-    showPage(pageIndex + 1);
-    return;
-  }
-  await loadPage({ ...query, expectedFingerprint: page.fingerprint, cursor: page.nextCursor });
-}
-
-function handleQueryError(cause: unknown) {
-  if (cause instanceof ApiRequestError && cause.code === "mappings_changed") {
-    void loadState();
-  } else {
-    queryError = message(cause);
-  }
+  if (!currentPage?.nextCursor || paging) return;
+  if (pages[pageIndex + 1]) return showPage(pageIndex + 1);
+  await loadPage({ ...query, expectedFingerprint: currentPage.fingerprint, cursor: currentPage.nextCursor });
 }
 
 function sourceName(id: string) {
   if (id === "local") return "Local changes";
-  return mappingSources.find((source) => source.id === id)?.displayName ?? id;
+  return sources.find((source) => source.id === id)?.displayName ?? id;
 }
 
-async function selectMapping(index: number) {
-  selected = currentPage?.items[index];
+async function select(index: number) {
+  selected = claims[index];
   await tick();
   list?.querySelector<HTMLElement>("[aria-pressed=true]")?.scrollIntoView({ block: "nearest" });
 }
@@ -198,126 +165,35 @@ async function closeDetails() {
   trigger?.focus();
 }
 
-function message(cause: unknown) {
-  return getErrorMessage(cause, "Couldn't load mappings.");
-}
-
-function rememberFocus() {
-  returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-}
-
-function restoreFocus(event: Event) {
-  event.preventDefault();
-  (returnFocus?.isConnected && returnFocus !== document.body
-    ? returnFocus
-    : document.getElementById("new-mapping")
-  )?.focus();
-}
-
-async function prepareEditor(query: MappingEditorQuery, signal: AbortSignal) {
-  editorFingerprint = mappingState?.fingerprint ?? "";
-  try {
-    const claim = query.edit ? await findClaim(query.edit, signal) : undefined;
-    const draft = await openingDraft(claim, signal);
-    if (signal.aborted) return;
-    editing = claim;
-    editorDraft = draft;
-    editorOpen = true;
-  } catch (cause) {
-    if (!signal.aborted) editorUnavailable = getErrorMessage(cause, "Couldn't load this mapping.");
-  }
-}
-
-async function openingDraft(claim: MappingResult | undefined, signal: AbortSignal) {
-  if (claim) return mappingDraft(claim.canonicalRecord, signal);
-  if (filters.endpoint) return mappingDraftFrom(filters.endpoint, signal);
-  return { text: "", form: null, entries: {} };
-}
-
-async function findClaim(claimId: string, signal: AbortSignal) {
-  const claim =
-    currentPage?.items.find((item) => item.claimId === claimId) ??
-    (await queryMappings({ claimId, limit: 1 }, { signal })).items[0];
-  if (!claim) throw new Error("This mapping no longer exists.");
-  return claim;
-}
-
-async function submitEditor(record: string) {
-  busy = true;
-  stateRequest.cancel();
-  loading = false;
-  try {
-    mappingState = await saveMapping(
-      {
-        expectedFingerprint: editorFingerprint,
-        record,
-        replaces: editing?.claimId,
-      },
-      { signal: lifecycle.signal },
-    );
-  } catch (cause) {
-    if (cause instanceof ApiRequestError && cause.code === "mappings_changed") {
-      await loadState();
-      editorFingerprint = mappingState?.fingerprint ?? editorFingerprint;
-    }
-    throw cause;
-  } finally {
-    busy = false;
-  }
-}
-
 async function changeDecision(claim: MappingResult) {
   if (!mappingState || busy) return;
   busy = true;
-  queryError = "";
+  pageError = "";
   try {
     mappingState = await decideMapping(
       claim.claimId,
       { expectedFingerprint: mappingState.fingerprint, rejected: !claim.rejected },
-      { signal: lifecycle.signal },
+      { signal: lifetime.signal },
     );
   } catch (cause) {
-    handleQueryError(cause);
+    reportPage(cause);
   } finally {
     busy = false;
   }
 }
 
-function confirmRemove(claim: MappingResult, action: "delete" | "revert" = "delete") {
+function confirmRemoval(claim: MappingResult, revert: boolean) {
   if (!mappingState || busy) return;
-  rememberFocus();
-  removeTarget = claim;
-  removeFingerprint = mappingState.fingerprint;
-  removeAction = action;
-  removeError = "";
+  focus.remember();
+  removal = { claim, revert, fingerprint: mappingState.fingerprint };
   removeOpen = true;
-}
-
-async function removeMapping() {
-  if (!removeFingerprint || !removeTarget || busy) return;
-  busy = true;
-  removeError = "";
-  try {
-    mappingState = await (removeAction === "revert" ? revertMapping : deleteMapping)(
-      removeTarget.claimId,
-      { expectedFingerprint: removeFingerprint },
-      { signal: lifecycle.signal },
-    );
-    removeOpen = false;
-  } catch (cause) {
-    removeError = message(cause);
-    if (cause instanceof ApiRequestError && cause.code === "mappings_changed") void loadState();
-  } finally {
-    busy = false;
-  }
 }
 </script>
 
-<PageFrame
-  title="Mappings"
+<SectionFrame
+  section={mappings}
   refresh={{ label: "Refresh mappings", loading, disabled: busy, onclick: loadState }}
 >
-  {#if $currentUser?.admin}<MappingNavigation />{/if}
   {#if error && mappingState}<Notice banner>{error}</Notice>{/if}
   {#if loading && !mappingState}
     <LoadingState label="Loading mappings&hellip;" />
@@ -329,12 +205,13 @@ async function removeMapping() {
     />
   {:else}
     <MappingSearch
-      sources={mappingSources}
+      {sources}
       {filters}
     >
       {#if $currentUser?.admin}
         <Button
           id="new-mapping"
+          variant="primary"
           disabled={busy}
           onclick={() => openMappingEditor({ edit: null })}
           icon={Plus}
@@ -343,29 +220,28 @@ async function removeMapping() {
         </Button>
       {/if}
     </MappingSearch>
-    {#if queryError && currentPage?.items.length}<Notice banner>{queryError}</Notice>{/if}
-    {#if queryLoading && !currentPage}
+    {#if pageError && claims.length}<Notice banner>{pageError}</Notice>{/if}
+    {#if paging && !currentPage}
       <LoadingState label="Loading mappings&hellip;" />
-    {:else if queryError && !currentPage?.items.length}
+    {:else if pageError && !claims.length}
       <UnavailableState
         title="Mappings unavailable"
-        description={queryError}
+        description={pageError}
         onretry={loadState}
       />
-    {:else if !currentPage?.items.length && mappingState.records !== "0"}
+    {:else if !claims.length && mappingState.records !== "0"}
       <NoResults
         fill
-        title={filters.catalogOnly ? "No mappings in your catalog" : "No mappings found"}
+        title={filters.catalogOnly ? "No mappings in your catalog" : "No matching mappings"}
         clearLabel={filters.catalogOnly ? "Show all mappings" : undefined}
         onclear={() =>
           void goto(mappingHref(filters.catalogOnly ? Object.fromEntries(routePage.url.searchParams) : {}))}
       />
-    {:else if !currentPage?.items.length}
+    {:else if !claims.length}
       <EmptyState
         fill
-        role="status"
         icon={Waypoints}
-        title="No mappings found"
+        title="No mappings"
         description={$currentUser?.admin
           ? "Link two titles yourself or import mappings from a Git repository."
           : "An administrator can add shared mappings."}
@@ -374,9 +250,10 @@ async function removeMapping() {
           {#if $currentUser?.admin}
             <Button
               size="sm"
+              icon={Plus}
               href={resolve("mappings/sources?create=1")}
             >
-              Add mapping source<ArrowRight size={14} />
+              Add mapping source
             </Button>
           {/if}
         {/snippet}
@@ -399,7 +276,7 @@ async function removeMapping() {
           aria-label="Mapping claims"
           class="divide-y divide-border-subtle"
         >
-          {#each currentPage.items as claim (claim.claimId)}
+          {#each claims as claim (claim.claimId)}
             <MappingRow
               {claim}
               source={sourceName(claim.selectedSource)}
@@ -416,7 +293,7 @@ async function removeMapping() {
       <dl
         aria-label="Mapping records"
         aria-live="polite"
-        aria-busy={queryLoading}
+        aria-busy={paging}
         class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1"
       >
         {#if currentPage}
@@ -438,14 +315,14 @@ async function removeMapping() {
         label="Mapping pagination"
         class="ml-auto"
         {pageIndex}
-        loading={queryLoading}
+        loading={paging}
         hasNext={!!currentPage?.nextCursor}
         onprevious={() => showPage(pageIndex - 1)}
         onnext={nextPage}
       />
     </footer>
   {/if}
-</PageFrame>
+</SectionFrame>
 
 {#if selected}
   {const claim = $derived(selected)}
@@ -456,65 +333,37 @@ async function removeMapping() {
     onclose={closeDetails}
     onedit={() => openMappingEditor({ edit: claim.claimId })}
     ondecision={() => changeDecision(claim)}
-    onremove={(action) => confirmRemove(claim, action)}
+    onremove={(revert) => confirmRemoval(claim, revert)}
   >
     {#snippet navigation()}
       <DetailNavigation
         label="mapping"
         position={selectedIndex}
-        total={currentPage?.items.length ?? 0}
-        disabled={busy || queryLoading || removeOpen || editorOpen}
-        onprevious={selectedIndex > 0 ? () => selectMapping(selectedIndex - 1) : undefined}
-        onnext={selectedIndex + 1 < (currentPage?.items.length ?? 0)
-          ? () => selectMapping(selectedIndex + 1)
-          : undefined}
+        total={claims.length}
+        disabled={busy || paging}
+        onprevious={selectedIndex > 0 ? () => select(selectedIndex - 1) : undefined}
+        onnext={selectedIndex + 1 < claims.length ? () => select(selectedIndex + 1) : undefined}
       />
     {/snippet}
   </MappingInspector>
 {/if}
 
-{#if editorDraft}
-  <MappingEditor
-    bind:open={
-      () => editorOpen,
-      (next) => {
-        if (next) return;
-        editorOpen = false;
-        closeMappingEditor();
-      }
-    }
-    draft={editorDraft}
-    editing={!!editing}
-    onsave={submitEditor}
+{#if $currentUser?.admin && mappingState}
+  <MappingEditorLoader
+    fingerprint={mappingState.fingerprint}
+    {claims}
+    endpoint={filters.endpoint}
+    onsaved={changed}
+    onreload={loadState}
   />
 {/if}
 
-<AlertDialog.Root
-  bind:open={
-    () => !!editorUnavailable,
-    (next) => {
-      if (!next) closeMappingEditor();
-    }
-  }
->
-  <AlertDialog.Message title="Mapping unavailable">{editorUnavailable}</AlertDialog.Message>
-</AlertDialog.Root>
-
-<AlertDialog.Root bind:open={removeOpen}>
-  <AlertDialog.Confirm
-    onCloseAutoFocus={restoreFocus}
-    title={removeAction === "revert" ? "Revert local decision?" : "Delete mapping?"}
-    variant={removeAction === "revert" ? "primary" : "danger"}
-    confirmLabel={removeAction === "revert" ? "Revert" : "Delete"}
-    {busy}
-    error={removeError}
-    onconfirm={removeMapping}
-  >
-    {#if removeAction === "revert"}
-      <span class="block">Undo your local change to this mapping.</span>
-    {/if}
-    <span class="block wrap-anywhere border-l-2 border-border-strong pl-3 font-mono text-text-secondary">
-      {removeTarget?.canonicalStatement}
-    </span>
-  </AlertDialog.Confirm>
-</AlertDialog.Root>
+<MappingRemoval
+  bind:open={removeOpen}
+  claim={removal?.claim}
+  revert={!!removal?.revert}
+  fingerprint={removal?.fingerprint ?? ""}
+  onremoved={changed}
+  onreload={loadState}
+  onrestorefocus={focus.restore}
+/>
