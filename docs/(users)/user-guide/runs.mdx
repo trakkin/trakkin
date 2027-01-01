@@ -12,11 +12,11 @@ Choose **Preview** on a policy to see what it would change. To inspect an earlie
 
 ## Review a change
 
-Expand a title and check the destination account. Compare the current value with the proposed value. **How Trakkin chose these values** shows which sources contributed to the decision.
+Check the destination account above the list, then expand a title to compare the current and proposed values. Open **How Trakkin chose these values** to see which sources contributed.
 
 | Action            | Effect                                                                                   |
 | ----------------- | ---------------------------------------------------------------------------------------- |
-| **Approve**       | Sends the selected change to the destination.                                            |
+| **Approve**       | Sends this change. For a single change, use **Approve change** at the bottom.            |
 | **Skip**          | Leaves the destination unchanged for this run. A later run can propose the change again. |
 | **Skip and lock** | Keeps the current values for the affected fields until the sources change.               |
 
@@ -36,23 +36,24 @@ Review each pending library removal. Choose **Review removal** followed by **Con
 
 ## Findings
 
-Open **Synchronization > Findings** to investigate entries that couldn't be matched or updated. A run can finish with findings even if other titles synced successfully. Approving changes leaves the findings in place.
+Open **Findings** in a run to see which entries it skipped and why. **Synchronization > Findings** collects findings from recent runs. Approving changes leaves the findings in place.
 
 <Screenshot
   name="findings"
   alt="The unmatched title Vinland Saga has a Map item action. Skipped changes and locked fields appear separately."
 />
 
-Start with **Needs attention**. If a title has no match, an administrator can choose **Map item** and preview again. **Skipped** explains what the policy left out. **For information** includes decisions such as keeping a locked rating.
+- **Needs attention** points to problems you can investigate. For an unmatched title, an administrator can choose **Map item** and preview again.
+- **Skipped** explains which changes the policy or the destination service ruled out.
+- **For information** explains decisions such as keeping a locked rating.
 
-- [A change is missing](../help/troubleshooting.mdx#missing-progress)
-- [A change affects the wrong item](./mappings.mdx#check-a-match)
+If the run didn't report a problem, check for [missing progress](../help/troubleshooting.mdx#missing-progress) or [a match to the wrong title](./mappings.mdx#check-a-match).
 
 ## Unconfirmed changes
 
-If a service times out after receiving an update, Trakkin may be unable to confirm the result. Check the destination before retrying, particularly for history. Sending the same event twice can create a duplicate.
+A service can apply an update even if its reply never reaches Trakkin. Choose **Check again** to read the destination without resending the change. This matters for history, where sending the same event twice can create a duplicate.
 
-If the destination already shows the change, scan that library again. If you can't verify the result, pause automatic runs for the policy and [collect the run details](../help/community.mdx).
+If Trakkin still can't confirm the result, check the service directly. **Acknowledge unknown outcome** records that you've reviewed the attempt. It leaves the outcome unknown and doesn't retry the write.
 
 ## Undo a run
 

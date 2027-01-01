@@ -37,7 +37,7 @@ A scan updates your [catalog](./catalog.mdx). To send changes to another service
 
 ## Check for changes
 
-Open **Settings & account** on the connection. You can use all three options together. A scan updates your catalog even if you haven't created a sync policy.
+Open **Settings & account** on the connection. Automatic scanning and the timer can run together. Providers that support webhooks can receive them even with both options off.
 
 <Screenshot
   name="scans"
@@ -51,7 +51,7 @@ Open **Settings & account** on the connection. You can use all three options tog
 
 ### Automatic scanning
 
-New connections have automatic scanning on. Trakkin runs a full scan once a day unless the provider specifies a different interval. Some providers also report changes between scans. For example, [Plex](/providers/plex) checks for new plays every 45 seconds.
+Automatic scanning is on by default and works without a sync policy. The next full scan runs a day after the last one finishes, unless the provider specifies a different interval. Some providers also report changes between scans. For example, [Plex](/providers/plex) checks for new plays every 45 seconds.
 
 ### Scheduled scans
 

@@ -17,12 +17,12 @@ Open **Integrations > Connections**, check the account and choose **Discover**. 
 
 Follow one title from the source to the destination. Stop at the first place the expected value is missing.
 
-| Check                                                        | Next step                                                                                                          |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| The source service shows the wrong value.                    | Verify the user or profile and correct the value on the service.                                                   |
-| The service is correct but **Catalog** shows an older value. | Scan the source library. If that works, check the [scan schedule](../user-guide/integrations.mdx#scheduled-scans). |
-| **Catalog** is current but there's no run.                   | Check **Read from**, **Progress** and **Enable automatic runs** on the policy. Try **Preview**.                    |
-| The run is waiting for review.                               | [Inspect the change](../user-guide/runs.mdx) and approve it if it's correct.                                       |
+| Check                                                        | Next step                                                                                                                             |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| The source service shows the wrong value.                    | Verify the user or profile and correct the value on the service.                                                                      |
+| The service is correct but **Catalog** shows an older value. | Scan the source library. If that works, check [how the connection detects changes](../user-guide/integrations.mdx#check-for-changes). |
+| **Catalog** is current but there's no run.                   | Check **Read from**, **Progress** and **Enable automatic runs** on the policy. Try **Preview**.                                       |
+| The run is waiting for review.                               | [Inspect the change](../user-guide/runs.mdx) and approve it if it's correct.                                                          |
 
 ## Empty preview
 
@@ -34,4 +34,4 @@ Pause automatic runs. Compare the numbering on both services and find the first 
 
 ## Timeout during an update
 
-Check the destination before retrying. If the change arrived, scan the destination library again. If the result is still unclear, pause automatic runs for the policy and [report the problem](./community.mdx).
+Open the run and choose [Check again](../user-guide/runs.mdx#unconfirmed-changes) to read the destination without resending the update. If the result is still unclear, pause automatic runs for the policy and [report the problem](./community.mdx).
