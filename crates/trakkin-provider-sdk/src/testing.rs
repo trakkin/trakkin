@@ -1,5 +1,6 @@
-use std::{process::Stdio, time::Duration};
+use std::{ffi::OsStr, process::Stdio, time::Duration};
 
+use serde::Deserialize;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{Child, Command},
@@ -28,6 +29,12 @@ pub struct Provider {
     pub control: control::Client,
     pub library: library::Client,
     pub session: control::Session,
+}
+
+#[derive(Deserialize)]
+struct Manifest {
+    id: String,
+    version: String,
 }
 
 impl Provider {
@@ -129,10 +136,12 @@ async fn check_page_bounds(channel: Channel, token: &LaunchToken) -> Result<()> 
     Ok(())
 }
 
-/// Check the pre-authentication contract without opening a real account.
-pub async fn check(command: &mut Command, expected_id: &str, expected_version: &str) -> Result<()> {
-    let mut provider = Provider::launch(command, expected_id).await?;
-    if provider.handshake.provider_version != expected_version {
+/// Checks that a provider is the one its `provider.toml` describes, and how it behaves before an
+/// account is connected.
+pub async fn check(executable: impl AsRef<OsStr>, manifest: &str) -> Result<()> {
+    let manifest: Manifest = toml::from_str(manifest)?;
+    let mut provider = Provider::launch(&mut Command::new(executable), &manifest.id).await?;
+    if provider.handshake.provider_version != manifest.version {
         return Err("unexpected provider version".into());
     }
     provider

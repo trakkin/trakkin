@@ -34,6 +34,7 @@ thiserror = "2.0.21"
 time = { version = "0.3.55", default-features = false, features = ["std"] }
 tokio = { version = "1.54.2", features = ["macros", "rt", "sync"] }
 tokio-util = "0.7.20"
+toml = "1.2.3"
 tonic = "0.14.11"
 tracing = "0.1.45"
 trakkin-identifiers = { version = "0.0.0", path = "trakkin-identifiers" }

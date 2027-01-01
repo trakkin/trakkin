@@ -260,6 +260,15 @@ pub struct Handshake {
     pub protocol_version: Version,
 }
 
+impl ConfigurationValue {
+    pub fn text(key: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            value: ScalarValue::Text(text.into()),
+        }
+    }
+}
+
 impl ConfigurationField {
     pub fn new(
         key: impl Into<String>,

@@ -106,8 +106,15 @@ impl Credentials {
     }
 
     #[cfg(feature = "testing")]
-    pub fn for_testing(values: Vec<SecretValue>) -> Self {
+    pub fn for_testing<'a>(secrets: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
         let (credentials, mut requests) = Self::channel();
+        let values = secrets
+            .into_iter()
+            .map(|(key, text)| SecretValue {
+                key: key.into(),
+                value: text.into(),
+            })
+            .collect();
         credentials.install(Secrets {
             revision: 0,
             values,

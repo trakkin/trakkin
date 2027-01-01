@@ -692,10 +692,7 @@ async fn control_rejects_bad_requests_results_and_images() {
         client.session().await,
         Err(ClientError::Transport(status)) if status.code() == Code::AlreadyExists
     ));
-    let setting = ConfigurationValue {
-        key: "server".into(),
-        value: ScalarValue::Text("example".into()),
-    };
+    let setting = ConfigurationValue::text("server", "example");
     assert!(matches!(
         client
             .open_connection(ConnectionConfiguration {

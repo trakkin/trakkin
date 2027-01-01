@@ -39,6 +39,7 @@ time.workspace = true
 tokio = { workspace = true, features = ["net", "time"] }
 tokio-stream = { version = "0.1.19", features = ["net"] }
 tokio-util = { workspace = true, features = ["rt"] }
+toml = { workspace = true, optional = true }
 tonic.workspace = true
 tonic-prost = "0.14.11"
 tracing.workspace = true
@@ -60,4 +61,4 @@ default = []
 http = ["dep:httpdate", "dep:reqwest"]
 process = ["dep:tracing-subscriber"]
 schema = ["dep:utoipa"]
-testing = ["dep:getrandom", "tokio/io-util", "tokio/process"]
+testing = ["dep:getrandom", "dep:toml", "tokio/io-util", "tokio/process"]
