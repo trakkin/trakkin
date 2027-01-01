@@ -78,14 +78,14 @@ async fn rotate_store_with_publication(
         bytes
     };
     let fingerprint = Sha256::digest(next).to_vec();
-    let mut transaction = pool.begin().await?;
+    let mut tx = pool.begin().await?;
     sqlx::query("LOCK TABLE encrypted_secrets, connection_secret_bindings IN EXCLUSIVE MODE\n")
-        .execute(&mut *transaction)
+        .execute(&mut *tx)
         .await?;
     let selected: Option<Vec<u8>> = sqlx::query_scalar(
         "SELECT fingerprint FROM credential_key_state WHERE singleton FOR UPDATE\n",
     )
-    .fetch_optional(&mut *transaction)
+    .fetch_optional(&mut *tx)
     .await?;
     if selected.as_ref() != Some(&fingerprint) {
         if selected.is_some_and(|selected| selected != Sha256::digest(old).to_vec()) {
@@ -94,7 +94,8 @@ async fn rotate_store_with_publication(
             ));
         }
         let rows = sqlx::query_as::<_, (uuid::Uuid, uuid::Uuid, String, Vec<u8>, Vec<u8>, i32)>(
-            "SELECT
+            r#"
+SELECT
     secret.id,
     binding.connection_id,
     binding.setting_key,
@@ -103,12 +104,12 @@ async fn rotate_store_with_publication(
     secret.encryption_version
 FROM encrypted_secrets secret
 JOIN connection_secret_bindings binding ON binding.secret_id = secret.id
-",
+"#,
         )
-        .fetch_all(&mut *transaction)
+        .fetch_all(&mut *tx)
         .await?;
         let count: i64 = sqlx::query_scalar("SELECT count(*) FROM encrypted_secrets\n")
-            .fetch_one(&mut *transaction)
+            .fetch_one(&mut *tx)
             .await?;
         if usize::try_from(count).ok() != Some(rows.len()) {
             return Err(KeyRotationError::Invalid(
@@ -117,7 +118,7 @@ JOIN connection_secret_bindings binding ON binding.secret_id = secret.id
         }
         let old_key = ConnectionMasterKey::new(old);
         let new_key = ConnectionMasterKey::new(next);
-        crate::storage::auth::rotate_oidc(&mut transaction, &old_key, &new_key).await?;
+        crate::storage::auth::rotate_oidc(&mut tx, &old_key, &new_key).await?;
         for (identity, connection, name, nonce, ciphertext, version) in rows {
             if version != 1 {
                 return Err(KeyRotationError::Invalid(
@@ -130,19 +131,20 @@ JOIN connection_secret_bindings binding ON binding.secret_id = secret.id
                 .bind(identity)
                 .bind(nonce)
                 .bind(ciphertext)
-                .execute(&mut *transaction)
+                .execute(&mut *tx)
                 .await?;
         }
         sqlx::query(
-            "INSERT INTO credential_key_state (singleton, fingerprint) VALUES (TRUE, $1)
+            r#"
+INSERT INTO credential_key_state (singleton, fingerprint) VALUES (TRUE, $1)
 ON CONFLICT (singleton) DO UPDATE SET fingerprint = excluded.fingerprint
-",
+"#,
         )
         .bind(&fingerprint)
-        .execute(&mut *transaction)
+        .execute(&mut *tx)
         .await?;
     }
-    transaction.commit().await?;
+    tx.commit().await?;
     before_publish()?;
     fs::rename(&pending, directory.join("master.key"))?;
     fs::File::open(directory)?.sync_all()?;

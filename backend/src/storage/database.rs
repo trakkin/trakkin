@@ -348,31 +348,26 @@ async fn provision_role(pool: &PgPool, password: &str) -> Result<(), DatabaseErr
     )
     .execute(&mut *transaction)
     .await?;
+    sqlx::query("ALTER ROLE trakkin NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION")
+        .execute(&mut *transaction)
+        .await?;
     sqlx::query(
-        "ALTER ROLE trakkin NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION
-",
-    )
-    .execute(&mut *transaction)
-    .await?;
-    sqlx::query(
-        "CREATE FUNCTION pg_temp.set_trakkin_password(new_password TEXT) RETURNS VOID
+        r#"
+CREATE FUNCTION pg_temp.set_trakkin_password(new_password TEXT) RETURNS VOID
 LANGUAGE plpgsql
 AS $$
          BEGIN
              EXECUTE format('ALTER ROLE trakkin PASSWORD %L', new_password);
          END
          $$
-",
+"#,
     )
     .execute(&mut *transaction)
     .await?;
-    sqlx::query(
-        "SELECT pg_temp.set_trakkin_password($1)
-",
-    )
-    .bind(password)
-    .execute(&mut *transaction)
-    .await?;
+    sqlx::query("SELECT pg_temp.set_trakkin_password($1)")
+        .bind(password)
+        .execute(&mut *transaction)
+        .await?;
     transaction.commit().await?;
     Ok(())
 }
@@ -384,8 +379,10 @@ async fn grant_application_access(pool: &PgPool) -> Result<(), DatabaseError> {
         "GRANT USAGE ON SCHEMA public TO trakkin",
         "GRANT SELECT, INSERT, UPDATE, DELETE, MAINTAIN
          ON ALL TABLES IN SCHEMA public TO trakkin",
-        "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
-         GRANT SELECT, INSERT, UPDATE, DELETE, MAINTAIN ON TABLES TO trakkin",
+        r#"
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+GRANT SELECT, INSERT, UPDATE, DELETE, MAINTAIN ON TABLES TO trakkin
+"#,
     ] {
         sqlx::raw_sql(statement).execute(pool).await?;
     }
