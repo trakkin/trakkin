@@ -198,6 +198,7 @@ impl ConnectionService {
     ) -> Result<ConnectionDeletionImpact, ApplicationError> {
         let transition = self.sessions.transition(connection_id).await?;
         self.store.require_ownership(user_id, connection_id).await?;
+        // Disable the connection first so no new work starts while the provider shuts down.
         let impact = self.store.begin_deletion(connection_id, forget).await?;
         transition.retire_all().await?;
         self.store.finish_deletion(connection_id, forget).await?;
@@ -211,7 +212,6 @@ impl ConnectionService {
         Ok(impact)
     }
 
-    /// Stops the providers of connections that were deleted with their user.
     pub(crate) async fn retire_deleted(&self, connection_ids: Vec<Uuid>) {
         for connection_id in connection_ids {
             if let Ok(transition) = self.sessions.transition(connection_id).await

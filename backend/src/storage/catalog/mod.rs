@@ -284,7 +284,6 @@ ORDER BY s.id
         .await?)
     }
 
-    /// Queues scans for the connections whose timer is due.
     async fn start_timed_scans(&self) -> Result<bool, CatalogError> {
         let mut tx = self.0.begin().await?;
         let now = OffsetDateTime::now_utc();

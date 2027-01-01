@@ -243,7 +243,6 @@ WHERE discovery.connection_id = recent.connection_id
         Ok(true)
     }
 
-    /// Queues the discoveries again that a restart interrupted.
     pub async fn requeue_interrupted(&self) -> Result<(), ConnectionError> {
         sqlx::query(
             r#"

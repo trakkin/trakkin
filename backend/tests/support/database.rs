@@ -20,7 +20,7 @@ use uuid::Uuid;
 const REMOVE_DEFAULT_SOURCES: &str =
     "DELETE FROM provider_sources; DELETE FROM mapping_sources WHERE kind = 'git'";
 
-/// Runs PostgreSQL until the test program closes the pipe, which also happens when it is killed.
+// The pipe closes even if the test process is killed, so PostgreSQL can still shut down.
 const SUPERVISOR: &str = r#"
 trap '' INT
 directory=$1
@@ -32,9 +32,9 @@ wait
 rm -rf "$directory"
 "#;
 
-/// The PostgreSQL server that all tests of this program share.
 static SERVER: OnceCell<Server> = OnceCell::const_new();
-/// Databases of finished tests. The next test drops them, as together they take over a gigabyte.
+
+// Drop cannot await a query. Reclaim the disk space when the next test connects.
 static FINISHED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 struct Server {

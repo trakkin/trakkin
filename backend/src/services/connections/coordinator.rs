@@ -28,7 +28,6 @@ use crate::{
     storage::connections::{ConnectionError, ConnectionStore},
 };
 
-/// Runs the providers of connections: inspects, signs in and opens them.
 #[derive(Clone)]
 pub struct ConnectionCoordinator<R = ProviderStore> {
     store: ConnectionStore,
@@ -344,7 +343,6 @@ impl<R: ProviderLaunchResolver> ConnectionCoordinator<R> {
         Ok(())
     }
 
-    /// Makes room for a new sign-in, unless another one is still going on.
     async fn retire_replaceable_authentication(
         &self,
         transition: &Transition<'_>,
@@ -678,7 +676,6 @@ fn refused(
     error.into()
 }
 
-/// Keeps the sign-in open if the provider only refused a step, and ends it if the call failed.
 async fn keep_answered<T>(
     transition: &Transition<'_>,
     authentication: Authentication,
@@ -687,6 +684,7 @@ async fn keep_answered<T>(
     match answer {
         Ok(Ok(value)) => Ok((authentication, value)),
         Ok(Err(failure)) => {
+            // The provider answered, so the user can correct this step in the same session.
             let _ = keep(transition, authentication).await;
             Err(failure.into())
         }

@@ -19,7 +19,6 @@ struct Binding {
 }
 
 impl ConnectionStore {
-    /// Keeps the secrets of a running provider and the stored ones the same.
     pub(crate) fn bind_credentials(
         &self,
         session: Session,
@@ -33,7 +32,7 @@ impl ConnectionStore {
             candidate_revision,
         };
         let store = self.clone();
-        // Subscribe before catching up: a refresh may have committed during process launch.
+        // Subscribe before reading the revision so a concurrent refresh cannot go unnoticed.
         let changes = self.credential_changes.subscribe();
         let revision = stored.secret_revision;
         tokio::spawn(async move {
@@ -154,8 +153,6 @@ FOR UPDATE
     }
 }
 
-/// Waits until the connection's secrets may have changed, and returns false once nothing can
-/// change them any more.
 async fn changed(
     changes: &mut broadcast::Receiver<(Uuid, i64)>,
     connection_id: Uuid,
@@ -165,6 +162,7 @@ async fn changed(
         match changes.recv().await {
             Ok((id, next)) if id == connection_id && next > revision => return true,
             Ok(_) => {}
+            // A missed update could belong to this connection. Recheck its revision.
             Err(RecvError::Lagged(_)) => return true,
             Err(RecvError::Closed) => return false,
         }

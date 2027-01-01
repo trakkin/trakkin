@@ -19,7 +19,6 @@ impl ConnectionStore {
         deletion_impact(&self.pool, connection_id).await
     }
 
-    /// Stops everything that uses the connection, so that its provider can be stopped as well.
     pub async fn begin_deletion(
         &self,
         connection_id: Uuid,
@@ -65,7 +64,6 @@ WHERE id = $1
         Ok(impact)
     }
 
-    /// Deletes the credentials, and with `forget` also the libraries and their history.
     pub async fn finish_deletion(
         &self,
         connection_id: Uuid,
@@ -119,7 +117,6 @@ WHERE id = $1
     }
 }
 
-/// Ends the policies, runs, writes and scans of libraries that leave Trakkin.
 pub(super) async fn suspend(
     tx: &mut PgConnection,
     libraries: &[Uuid],

@@ -126,7 +126,6 @@ JOIN encrypted_secrets s ON s.id = b.secret_id
     .await?)
 }
 
-/// Applies the patches and returns the new revision of the connection's secrets.
 pub(super) async fn patch_secrets(
     tx: &mut PgConnection,
     master_key: &ConnectionMasterKey,

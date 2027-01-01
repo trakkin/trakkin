@@ -27,7 +27,6 @@ struct KnownLibrary {
 }
 
 impl ConnectionStore {
-    /// Saves what the provider reported and makes the connection ready.
     pub async fn publish(&self, command: PublishConnection) -> Result<(), ConnectionError> {
         validate(&command)?;
         let connection_id = command.connection_id;

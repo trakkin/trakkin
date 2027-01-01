@@ -36,7 +36,6 @@ pub(super) struct ImageClient {
     permits: Arc<Semaphore>,
 }
 
-/// A running provider program.
 pub(super) struct ProviderChild {
     artifact_id: Uuid,
     session: Option<Session>,
@@ -458,7 +457,6 @@ fn validate_handshake(
     Ok(())
 }
 
-/// Logs at which stage a launch failed.
 fn launch_failed(stage: &'static str) -> impl FnOnce(&ProviderProcessError) {
     move |error| tracing::warn!(launch.stage = stage, %error, "provider launch failed")
 }

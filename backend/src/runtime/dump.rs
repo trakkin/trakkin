@@ -309,7 +309,6 @@ mod tests {
         credential
     }
 
-    /// Runs a statement in Trakkin's database.
     async fn execute(engine: &Engine, statement: &'static str) {
         let pool = engine.connect(DATABASE_NAME).await.unwrap();
         sqlx::raw_sql(statement).execute(&pool).await.unwrap();
