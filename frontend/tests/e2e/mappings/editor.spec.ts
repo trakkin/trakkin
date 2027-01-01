@@ -52,7 +52,7 @@ test("an uploaded document is checked and survives a failed save", { tag: "@fire
   const file = { name: "mapping.trk", mimeType: "text/plain", buffer: Buffer.from(invalid) };
   await (await chooser).setFiles(file);
   const record = editor.getByRole("textbox", { name: "Mapping DSL" });
-  const save = editor.getByRole("button", { name: "Save mapping", exact: true });
+  const save = editor.getByRole("button", { name: "Create mapping" });
   await expect(record).toHaveValue(invalid);
   await expect(editor.getByText("Line 5: expected a mapping")).toBeVisible();
   await expect(save).toBeDisabled();
@@ -104,7 +104,7 @@ test("a mapping can be narrowed to an entry's positions", { tag: "@mobile" }, as
   await choose.click();
   const picker = page.getByRole("dialog", { name: "Choose an entry" });
   await picker.getByRole("combobox", { name: "Library" }).click();
-  await page.getByRole("option", { name: "Fixture Catalog \u00b7 Fixture account" }).click();
+  await page.getByRole("option", { name: "Fixture account \u00b7 Fixture Catalog" }).click();
   await picker.getByRole("combobox", { name: "Search catalog" }).fill("expanse");
   await picker.getByRole("option", { name: "The Expanse" }).click();
   expect(searches).toEqual([{ search: "expanse", sourceId: libraryId }]);
@@ -119,7 +119,7 @@ test("a mapping can be narrowed to an entry's positions", { tag: "@mobile" }, as
   await expect(editor.getByRole("textbox", { name: "Mapping DSL" })).toHaveValue(
     "example.tracker://show/1 :: episode(season=1, episode=1..2) <=> example.registry://show/9\n",
   );
-  await expect(editor.getByRole("button", { name: "Save mapping", exact: true })).toBeEnabled();
+  await expect(editor.getByRole("button", { name: "Create mapping" })).toBeEnabled();
 });
 
 test("a new mapping starts with the entry that the list is filtered to", async ({ page }) => {
@@ -130,7 +130,7 @@ test("a new mapping starts with the entry that the list is filtered to", async (
   await page.goto(`/mappings?${new URLSearchParams({ endpoint: movie.reference, create: "1" })}`);
   const editor = page.getByRole("dialog", { name: "New mapping" });
   await expect(editor.getByRole("region", { name: "Left side" })).toContainText("The Matrix");
-  await expect(editor.getByRole("button", { name: "Save mapping", exact: true })).toBeDisabled();
+  await expect(editor.getByRole("button", { name: "Create mapping" })).toBeDisabled();
 });
 
 test("the editor opens from a link and closes with Back, even if storage is blocked", async ({ page }) => {
@@ -184,18 +184,18 @@ test("a local mapping can be created, edited and deleted", async ({ page }) => {
   const choose = creating.getByRole("button", { name: "Choose an entry" }).first();
   await pickEntry(choose, "example.identities://title/tt0133093");
   await pickEntry(choose, "example.registry://movie/603");
-  await creating.getByRole("button", { name: "Save mapping", exact: true }).click();
+  await creating.getByRole("button", { name: "Create mapping" }).click();
   await expect(creating).toHaveCount(0);
   const mapping = await inspectMapping(page, "movie/603");
   await mapping.getByRole("button", { name: "Edit mapping" }).click();
   const editing = page.getByRole("dialog", { name: "Edit mapping", exact: true });
   await pickEntry(editing.getByRole("button", { name: "Change entry" }).last(), "example.registry://movie/604");
-  await editing.getByRole("button", { name: "Save mapping", exact: true }).click();
+  await editing.getByRole("button", { name: "Save changes" }).click();
   await expect(editing).toHaveCount(0);
   await expect(mapping).toContainText("example.registry://movie/604");
-  await mapping.getByRole("button", { name: "Delete", exact: true }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Delete", exact: true }).click();
-  await expect(page.getByText("No mappings found", { exact: true })).toBeVisible();
+  await mapping.getByRole("button", { name: "Delete mapping", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete mapping", exact: true }).click();
+  await expect(page.getByText("No mappings", { exact: true })).toBeVisible();
   expect(writes).toEqual([
     { expectedFingerprint: fingerprint, record: `${original}\n` },
     { expectedFingerprint: "saved-1", record: `${corrected}\n`, replaces: "local" },
@@ -216,14 +216,14 @@ test("an edited shared mapping is saved as a local one beside it", async ({ page
   });
   await page.goto("/mappings");
   const shared = await inspectMapping(page, "movie/603");
-  await expect(shared.getByRole("button", { name: "Delete", exact: true })).toHaveCount(0);
+  await expect(shared.getByRole("button", { name: "Delete mapping", exact: true })).toHaveCount(0);
   await shared.getByRole("button", { name: "Replace mapping" }).click();
   const editor = page.getByRole("dialog", { name: "Edit mapping", exact: true });
   await editor.getByRole("tab", { name: "DSL" }).click();
   const record = editor.getByRole("textbox", { name: "Mapping DSL", exact: true });
   await expect(record).toHaveValue(`${original}\n`);
   await record.fill(corrected);
-  await editor.getByRole("button", { name: "Save mapping", exact: true }).click();
+  await editor.getByRole("button", { name: "Save changes" }).click();
   await expect(editor).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("list", { name: "Mapping claims" }).getByRole("listitem")).toHaveCount(2);
@@ -247,7 +247,7 @@ test("a save after someone else's change keeps the record and succeeds on the ne
   const editor = page.getByRole("dialog", { name: "New mapping", exact: true });
   await editor.getByRole("tab", { name: "DSL" }).click();
   const record = editor.getByRole("textbox", { name: "Mapping DSL", exact: true });
-  const save = editor.getByRole("button", { name: "Save mapping", exact: true });
+  const save = editor.getByRole("button", { name: "Create mapping" });
   await record.fill(original);
   await save.click();
   await expect(editor.getByRole("alert")).toHaveText("Mappings changed");

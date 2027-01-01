@@ -112,10 +112,10 @@ test("a preview is applied only after its approval", { tag: ["@firefox", "@mobil
   await dialog.getByRole("tab", { name: "Rules" }).click();
   await expect(dialog.getByText("Mapping revision: example-revision")).toBeVisible();
   await expect(dialog.getByText(/Combine progress/)).toBeVisible();
-  await dialog.getByRole("tab", { name: "Changes (9)" }).click();
+  await dialog.getByRole("tab", { name: "Changes 9" }).click();
   await changes.getByRole("button", { name: "Sparse show" }).click();
   await changes.getByText("How Trakkin chose these values").click();
-  await expect(changes.getByText(/Position progress: 5\/3 episode \(10 ticks\)/)).toBeVisible();
+  await expect(changes.getByText(/Position progress:\s+5\/3 episode \(10 ticks\)/)).toBeVisible();
 
   await dialog.getByRole("button", { name: "Load more changes" }).click();
   const expand = dialog.getByRole("button", { name: "Expand", exact: true });
@@ -124,7 +124,7 @@ test("a preview is applied only after its approval", { tag: ["@firefox", "@mobil
   const last = changes.getByRole("heading", { name: "Item 9" });
   await last.scrollIntoViewIfNeeded();
   await expect(last).toBeInViewport();
-  await expect(dialog.getByRole("tab", { name: "Changes (9)" })).toBeInViewport();
+  await expect(dialog.getByRole("tab", { name: "Changes 9" })).toBeInViewport();
   const approve = dialog.getByRole("button", { name: "Approve all changes", exact: true });
   await expect(approve).toBeInViewport();
   expect(approved).toBe(false);

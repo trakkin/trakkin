@@ -64,7 +64,7 @@ test("the workspace opens after a sign-in and closes on expiry", { tag: "@firefo
   await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText(["Sign out"]);
   await page.keyboard.press("Escape");
   expired = true;
-  await page.getByRole("button", { name: "Refresh integrations" }).click();
+  await page.getByRole("button", { name: "Refresh connections" }).click();
   await expect(signIn).toBeVisible();
   await expect(account).toHaveCount(0);
 });

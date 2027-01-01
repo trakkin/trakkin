@@ -102,8 +102,9 @@ test("every page fits a phone, even with long names", { tag: "@mobile" }, async 
     ["/synchronization?create=1", names],
     [`/synchronization?run=${runId}`, page.getByRole("dialog").getByText(word)],
     ["/integrations/connections", names],
+    ["/integrations/connections?create=1", names],
     ["/integrations/providers", names],
-    ["/integrations/sources?add=1", names],
+    ["/integrations/sources?create=1", names],
     ["/mappings?catalog=false", names],
     ["/mappings?create=1", page.getByRole("dialog").getByText("Choose an entry")],
     ["/mappings/sources", names],
@@ -117,7 +118,7 @@ test("every page fits a phone, even with long names", { tag: "@mobile" }, async 
     await expect(content.filter({ visible: true }).first(), path).toBeVisible();
     await expectToFit(page, path);
   }
-  for (const tab of ["Libraries", "Settings & account"]) {
+  for (const tab of ["Libraries", "Settings and account"]) {
     await openConnection(page, tab);
     await expectToFit(page, tab);
   }

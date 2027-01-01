@@ -4,16 +4,14 @@ import { expect, test } from "#tests/support/app.ts";
 import { provider, providerId, providerRelease, providerSource, releaseDigest } from "#tests/support/providers.ts";
 
 test("a trusted source's provider can be installed and connected", async ({ page }) => {
-  const trusting = Promise.withResolvers<void>();
   const repositoryUrl = "https://registry.example/community/providers";
   const calendarId = "community/dev.example.calendar";
   const sources = [providerSource()];
   const providers = [provider()];
   await mockApi(page, {
     "GET /provider-sources": () => sources,
-    "POST /provider-sources": async ({ body }) => {
+    "POST /provider-sources": ({ body }) => {
       expect(body).toEqual({ repositoryUrl, trustExecution: true, checks: providerSource().checks });
-      await trusting.promise;
       const availableProviders = [{ providerId: calendarId, versions: ["2.2.0", "2.1.0"] }];
       sources.push(providerSource({ id: "community", repositoryUrl, availableProviders }));
       return sources[1];
@@ -39,25 +37,23 @@ test("a trusted source's provider can be installed and connected", async ({ page
     },
   });
   await page.goto("/integrations/providers");
-  await page.getByRole("button", { name: "Add source", exact: true }).click();
+  await page.getByRole("link", { name: "Add source", exact: true }).click();
   await page.getByLabel("OCI repository URL").fill(repositoryUrl);
-  await page.getByLabel("I trust this source and allow Trakkin to run its providers.").check();
-  await page.getByRole("button", { name: "Trust source", exact: true }).last().click();
-  await page.getByRole("tab", { name: "Providers", exact: true }).click();
-  trusting.resolve();
+  await page.getByLabel("I trust this source and allow Trakkin to run its providers").check();
+  await page.getByRole("button", { name: "Trust source", exact: true }).click();
   await expect(page.getByText("Repository trusted", { exact: true })).toBeVisible();
-  await expect(page).toHaveURL(/\/integrations\/providers$/);
+  await page.getByRole("link", { name: "Providers", exact: true }).click();
 
   await page.getByRole("button", { name: "Install dev.example.calendar" }).click();
   const review = page.getByRole("dialog", { name: "Preview provider release" });
   await review.getByLabel("Version", { exact: true }).click();
   await page.getByRole("option", { name: "2.1.0" }).click();
   await expect(review.getByRole("heading", { name: "Calendar", exact: true })).toBeVisible();
-  await expect(review.getByRole("switch", { name: "Automatic verified updates" })).toBeChecked();
+  await expect(review.getByRole("switch", { name: "Automatic updates" })).toBeChecked();
   await review.getByRole("button", { name: "Install provider", exact: true }).click();
   await expect(page.getByRole("button", { name: "Releases for Calendar", exact: true })).toBeVisible();
 
-  await page.getByRole("button", { name: "Create connection", exact: true }).click();
+  await page.getByRole("link", { name: "New connection", exact: true }).click();
   await expect(page.getByLabel("Provider", { exact: true })).toHaveText("Calendar 2.1.0");
   await expect(page.getByLabel("Connection name")).toBeFocused();
   await page.getByRole("button", { name: "Close new connection", exact: true }).click();
@@ -83,7 +79,7 @@ test("a failed installation keeps the reviewed release and update settings", asy
   await page.goto("/integrations/providers");
   await page.getByRole("button", { name: "Install dev.trakkin.fixture", exact: true }).click();
   const review = page.getByRole("dialog", { name: "Preview provider release" });
-  const automatic = review.getByRole("switch", { name: "Automatic verified updates" });
+  const automatic = review.getByRole("switch", { name: "Automatic updates" });
   const pin = review.getByRole("checkbox", { name: "Pin this version and digest" });
   const install = review.getByRole("button", { name: "Install provider", exact: true });
   await expect(automatic).toBeChecked();

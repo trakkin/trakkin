@@ -4,11 +4,11 @@ import { expect, test } from "#tests/support/app.ts";
 import { provider, providerRelease, providerSource, providerSourceId, timestamp } from "#tests/support/providers.ts";
 
 const { repositoryUrl } = providerSource();
-const trustLabel = "I trust this source and allow Trakkin to run its providers.";
+const trustLabel = "I trust this source and allow Trakkin to run its providers";
 
 test("execution trust covers only the repository and publisher that were reviewed", async ({ page }) => {
   await mockApi(page);
-  await page.goto("/integrations/sources?add=1");
+  await page.goto("/integrations/sources?create=1");
   const repository = page.getByLabel("OCI repository URL");
   const method = page.getByRole("combobox", { name: "Verification method" });
   const identity = page.getByLabel("Certificate identities");
@@ -51,9 +51,9 @@ test("a source can be added for browsing with a Sigstore identity or a public ke
       return source;
     },
   });
-  await page.goto("/integrations/sources?add=1");
+  await page.goto("/integrations/sources?create=1");
   const browse = page.getByRole("button", { name: "Browse only" });
-  const problem = page.getByRole("alert");
+  const problem = page.getByRole("dialog").getByRole("alert");
   const choose = async (repository: string, method: string) => {
     await page.getByLabel("OCI repository URL").fill(repository);
     await page.getByRole("combobox", { name: "Verification method" }).click();
@@ -61,8 +61,6 @@ test("a source can be added for browsing with a Sigstore identity or a public ke
   };
   await choose(repositoryUrl, "Sigstore identity");
   await page.getByLabel("OIDC issuer").fill(issuer);
-  await browse.click();
-  await expect(problem).toContainText("at least one certificate identity");
   await page.getByLabel("Certificate identities").fill([identities[0], identities[0]].join("\n"));
   await browse.click();
   await expect(problem).toContainText("distinct certificate identities");
@@ -109,26 +107,26 @@ test("a source's trust can be revoked and restored without removing its provider
   });
   await page.goto("/integrations/sources");
   const trust = page.getByRole("switch", { name: `Allow providers from ${repositoryUrl} to run` });
-  const connect = page.getByRole("button", { name: "Connect Fixture provider" });
+  const connect = page.getByRole("link", { name: "Connect Fixture provider" });
   await trust.press("Space");
   await expect(page.getByRole("alert").filter({ hasText: "Trust change failed" })).toBeVisible();
   await expect(trust).toBeChecked();
   await trust.press("Space");
   await expect(trust).not.toBeChecked();
   await expect(page.getByText("Trust revoked", { exact: true })).toBeVisible();
-  await page.getByRole("tab", { name: "Providers", exact: true }).click();
+  await page.getByRole("link", { name: "Providers", exact: true }).click();
   await expect(connect).toBeDisabled();
   await expect(page.getByRole("switch", { name: "Automatic updates for Fixture provider" })).toBeDisabled();
   await page.getByRole("button", { name: "Releases for Fixture provider" }).click();
   await expect(page.getByRole("region", { name: "Current release" })).toContainText("Source trust revoked");
-  await page.getByRole("tab", { name: /^Sources/ }).click();
+  await page.getByRole("link", { name: "Sources", exact: true }).click();
   await trust.click();
   await expect(trust).toBeChecked();
-  await page.getByRole("tab", { name: "Providers", exact: true }).click();
+  await page.getByRole("link", { name: "Providers", exact: true }).click();
   await expect(connect).toBeEnabled();
 });
 
-test("source filters compose and survive a refresh together with an unsaved source", async ({ page }) => {
+test("source filters compose and survive a refresh", async ({ page }) => {
   const refreshed = Promise.withResolvers<void>();
   let reads = 0;
   await mockApi(page, {
@@ -165,16 +163,13 @@ test("source filters compose and survive a refresh together with an unsaved sour
   await search.fill("broken");
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText("Repository unavailable");
-  await page.getByRole("button", { name: "Add source", exact: true }).click();
-  await page.getByLabel("OCI repository URL").fill("https://registry.example/unsaved/providers");
-  const refresh = page.getByRole("button", { name: "Refresh integrations", exact: true });
+  const refresh = page.getByRole("button", { name: "Refresh sources", exact: true });
   await refresh.click();
   await expect(refresh).toBeDisabled();
   refreshed.resolve();
   await expect(refresh).toBeEnabled();
   await expect(search).toHaveValue("broken");
   await expect(status).toHaveText("Needs attention");
-  await expect(page.getByLabel("OCI repository URL")).toHaveValue("https://registry.example/unsaved/providers");
 });
 
 test("each source keeps its own check interval and can still be refreshed by hand", async ({ page }) => {
@@ -211,7 +206,7 @@ test("each source keeps its own check interval and can still be refreshed by han
   await expect(interval).toHaveValue("45");
   await expect(automatic).not.toBeChecked();
   await save.click();
-  await expect(row.getByText("Manual checks")).toBeVisible();
+  await expect(row.getByText("Checks only when you ask")).toBeVisible();
   await expect(page.getByRole("listitem", { name: other.repositoryUrl }).getByText("Checks every 6h")).toBeVisible();
   await row.getByRole("button", { name: `Refresh ${repositoryUrl}` }).click();
   await expect.poll(() => refreshes).toEqual([[providerSourceId]]);

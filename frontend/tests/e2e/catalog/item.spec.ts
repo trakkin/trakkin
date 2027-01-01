@@ -19,7 +19,7 @@ test("items can be stepped through without breaking the tabs", { tag: "@mobile" 
   const second = inspector(page, "Sunset");
   const next = page.getByRole("button", { name: "Next catalog item" });
   await first.getByRole("tab", { name: "Overview" }).press("ArrowRight");
-  await expect(first.getByRole("tab", { name: "State & history" })).toBeFocused();
+  await expect(first.getByRole("tab", { name: "State and history" })).toBeFocused();
   await next.click();
   await expect(second).toBeVisible();
   await expect(next).toHaveAttribute("aria-disabled", "true");
@@ -63,7 +63,7 @@ test("an item's mappings load when they are opened and never mix two revisions",
   expect(queries).toHaveLength(3);
   expect(queries[2].get("expectedFingerprint")).toBe(fingerprint);
   await expect(panel.getByText("a://new")).toHaveCount(0);
-  await panel.getByRole("button", { name: "Retry mappings" }).click();
+  await panel.getByRole("button", { name: "Retry" }).click();
   await expect(more).toBeVisible();
   await expect(panel.getByRole("link", { name: "New mapping" })).toHaveAttribute(
     "href",
@@ -98,7 +98,7 @@ test("the match order saves preferred and ignored namespaces", async ({ page }) 
   await expect(dialog.getByRole("region", { name: "Preferred namespaces" })).toContainText("org.themoviedb");
   await dialog.getByRole("switch", { name: "Match through com.imdb" }).click();
   await expect(dialog.getByRole("button", { name: "Prefer com.imdb" })).toBeDisabled();
-  await dialog.getByRole("button", { name: "Save" }).click();
+  await dialog.getByRole("button", { name: "Save changes" }).click();
   await expect(dialog).toBeHidden();
 });
 
@@ -123,7 +123,7 @@ test("an edit waits for its locks and links to the run that has to be reviewed",
   const panel = inspector(page, "Northstar");
   const state = panel.getByRole("region", { name: "Current state" }).getByText("7.5", { exact: true });
   const edit = panel.getByRole("button", { name: "Edit Rating" });
-  await panel.getByRole("tab", { name: "State & history" }).click();
+  await panel.getByRole("tab", { name: "State and history" }).click();
   await expect(panel.getByRole("alert")).toContainText("Locks unavailable");
   await expect(state).toBeVisible();
   await expect(edit).toHaveCount(0);
@@ -131,11 +131,8 @@ test("an edit waits for its locks and links to the run that has to be reviewed",
   await panel.getByRole("button", { name: "Retry" }).click();
   await edit.click();
   await panel.getByRole("textbox", { name: "Rating" }).fill("8.50");
-  await panel.getByRole("button", { name: "Save edit" }).click();
+  await panel.getByRole("button", { name: "Save changes" }).click();
   await expect(panel.getByRole("alert")).toContainText("Review your edit in Synchronization.");
-  await expect(panel.getByRole("link", { name: "View submitted run" })).toHaveAttribute(
-    "href",
-    `/synchronization?run=${runId}`,
-  );
+  await expect(panel.getByRole("link", { name: "View run" })).toHaveAttribute("href", `/synchronization?run=${runId}`);
   await expect(state).toBeVisible();
 });

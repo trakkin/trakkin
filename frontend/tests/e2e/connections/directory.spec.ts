@@ -28,7 +28,7 @@ test("a new connection opens its settings and can be forgotten again", async ({ 
   const dialog = page.getByRole("alertdialog", { name: "Disconnect Fixture account?" });
   await expect(dialog).toContainText("Saved credentials will be deleted.");
   await dialog.getByRole("checkbox", { name: /Forget this connection/ }).check();
-  await dialog.getByRole("button", { name: "Forget permanently" }).click();
+  await dialog.getByRole("button", { name: "Forget connection" }).click();
   await expect(actions).toHaveCount(0);
   await expect(page.getByRole("button", { name: "New connection" }).first()).toBeFocused();
 });
@@ -79,13 +79,13 @@ test("a rename survives a refresh that started before it", async ({ page }) => {
     "PATCH /connections/*": ({ body }) => connection(body),
   });
   await page.goto("/integrations/connections");
-  const refresh = page.getByRole("button", { name: "Refresh integrations", exact: true });
+  const refresh = page.getByRole("button", { name: "Refresh connections", exact: true });
   await refresh.click();
   await refreshing.promise;
   await page.getByRole("button", { name: "Actions for Fixture account" }).click();
   await page.getByRole("menuitem", { name: "Rename" }).click();
   await page.getByRole("dialog").getByLabel("Name").fill("Renamed account");
-  await page.getByRole("button", { name: "Save connection name" }).click();
+  await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByText("Renamed account", { exact: true })).toBeVisible();
   refreshed.resolve();
   await expect(refresh).toBeEnabled();
@@ -116,7 +116,7 @@ test("filters and a new connection's draft survive a refresh", async ({ page }) 
   await expect(page.getByRole("button", { name: "Ready connection", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "New connection", exact: true }).click();
   await name.fill("Unsaved draft");
-  const refresh = page.getByRole("button", { name: "Refresh integrations", exact: true });
+  const refresh = page.getByRole("button", { name: "Refresh connections", exact: true });
   await refresh.click();
   await expect(refresh).toBeDisabled();
   refreshed.resolve();
@@ -150,12 +150,12 @@ test("an unavailable connection shows its next attempt and recovers in place", a
   const row = page.getByRole("listitem", { name: "Fixture account" });
   await expect(row).toContainText("Retry scheduled");
   await expect(row).toContainText("Server is offline.");
-  await expect(row.getByRole("button", { name: "Retry now" })).toBeVisible();
+  await expect(row.getByRole("button", { name: "Retry" })).toBeVisible();
   online = true;
   await page.clock.fastForward(31_000);
   await expect(row).toContainText("Connected");
-  await expect(row.getByRole("button", { name: "Retry now" })).toHaveCount(0);
-  await expect(row.getByRole("tab", { name: "Settings & account" })).toBeVisible();
+  await expect(row.getByRole("button", { name: "Retry" })).toHaveCount(0);
+  await expect(row.getByRole("tab", { name: "Settings and account" })).toBeVisible();
 });
 
 test("a library name finds its connection and links to the catalog", async ({ page }) => {

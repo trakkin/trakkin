@@ -43,7 +43,7 @@ test("a policy deletion asks first, keeps errors in the dialog and restores focu
   await expect(cancel).toBeDisabled();
   deleted.resolve();
   await expect(dialog).toBeHidden();
-  await expect(page.getByRole("button", { name: "Create policy" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "New policy" })).toBeFocused();
 });
 
 test("a new policy only syncs data that its route supports", async ({ page }) => {
@@ -64,8 +64,8 @@ test("a new policy only syncs data that its route supports", async ({ page }) =>
     },
   });
   await page.goto("/synchronization");
-  await page.getByRole("button", { name: "Create policy" }).click();
-  const save = page.getByRole("button", { name: "Save policy" });
+  await page.getByRole("button", { name: "New policy" }).click();
+  const save = page.getByRole("button", { name: "Create policy" });
   const readFrom = page.getByRole("region", { name: "Read from" });
   const writeTo = page.getByRole("region", { name: "Write to" });
   const data = page.getByRole("region", { name: "Data" });
@@ -139,7 +139,7 @@ test("the source order can be changed from the keyboard and decides conflicts", 
   await expect(handle).toBeFocused();
   await page.getByRole("combobox", { name: "Progress resolver" }).click();
   await page.getByRole("option", { name: /Follow source order/ }).click();
-  await page.getByRole("button", { name: "Save policy" }).click();
+  await page.getByRole("button", { name: "Save changes" }).click();
   await expect
     .poll(() => saved)
     .toMatchObject({
@@ -204,7 +204,7 @@ test("the Save button stays in view while a long policy scrolls", { tag: "@mobil
   });
   await page.goto("/synchronization");
   await page.getByRole("button", { name: "Edit policy" }).click();
-  const save = page.getByRole("button", { name: "Save policy" });
+  const save = page.getByRole("button", { name: "Save changes" });
   const name = page.getByRole("textbox", { name: "Policy name" });
   await expect(name).not.toBeInViewport();
   await expect(save).toBeInViewport({ ratio: 1 });
@@ -270,7 +270,7 @@ test("a list connection removes entries only if mirroring is chosen", async ({ p
   await review.uncheck();
   await expect(lists.getByRole("alert")).toBeVisible();
   await review.check();
-  await page.getByRole("button", { name: "Save policy" }).click();
+  await page.getByRole("button", { name: "Save changes" }).click();
   await expect
     .poll(() => saved)
     .toMatchObject({
@@ -301,7 +301,7 @@ test("a policy copy is saved as a new policy without automatic runs", async ({ p
   await page.goto("/synchronization");
   await page.getByRole("button", { name: "Duplicate policy" }).click();
   await expect(page.getByRole("textbox", { name: "Policy name" })).toHaveValue("Copy of Library merge");
-  await page.getByRole("button", { name: "Save policy" }).click();
+  await page.getByRole("button", { name: "Create policy" }).click();
   await expect
     .poll(() => saved)
     .toMatchObject({
@@ -314,7 +314,7 @@ test("a policy copy is saved as a new policy without automatic runs", async ({ p
 test("unsaved policy changes survive a cancelled exit and are discarded on request", async ({ page }) => {
   await mockApi(page);
   await page.goto("/synchronization");
-  const create = page.getByRole("button", { name: "Create policy" });
+  const create = page.getByRole("button", { name: "New policy" });
   const back = page.getByRole("button", { name: "Back to policies" });
   const name = page.getByRole("textbox", { name: "Policy name" });
   const dialog = page.getByRole("alertdialog", { name: "Discard policy changes?" });

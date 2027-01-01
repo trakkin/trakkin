@@ -89,7 +89,7 @@ test("findings load when they are opened and an item can be mapped from there", 
   await expect(picker.getByRole("combobox", { name: "Search catalog" })).toHaveValue("Lighthouse");
   await picker.getByRole("option", { name: "Lighthouse" }).click();
   expect(searches).toEqual([{ search: "Lighthouse", sourceId: destinationId }]);
-  await editor.getByRole("button", { name: "Save mapping" }).click();
+  await editor.getByRole("button", { name: "Create mapping" }).click();
   await expect(details.getByRole("status")).toContainText("Mapping saved.");
   await expect(map).toBeFocused();
   expect(saves).toBe(1);

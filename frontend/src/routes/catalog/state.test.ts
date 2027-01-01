@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Lock, Profile } from "#/lib/api/generated/client.ts";
 import { valueLabel } from "#/lib/presentation/synchronization.ts";
-import { editText, editValue, stateRows, trackingSummary, type StateRow } from "#/routes/catalog/catalog-state.ts";
+import { editText, editValue, stateRows, trackingSummary, type StateRow } from "#/routes/catalog/state.ts";
 import { catalogEntry } from "#tests/support/catalog.ts";
 
 test("state rows join observed values, capabilities and locks by field and axis", () => {

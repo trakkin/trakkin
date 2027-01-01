@@ -138,7 +138,7 @@ test("a date range covers complete local days together with filters and earlier 
   await picker.locator('[data-range-calendar-day][data-value="2026-03-02"]').click();
   await apply.click();
   await expect.poll(() => queries).toEqual([{ filter: "highlights" }, { filter: "highlights", ...bounds }]);
-  await page.getByRole("button", { name: "Earlier activity" }).click();
+  await page.getByRole("button", { name: "Load older activity" }).click();
   await expect.poll(() => queries.at(-1)).toEqual({ filter: "highlights", cursor: "earlier", ...bounds });
   await page.getByRole("combobox", { name: "Activity filter" }).click();
   await page.getByRole("option", { name: "Ready for review" }).click();
@@ -165,7 +165,7 @@ test("earlier activity can be retried while the timeline stays visible", async (
   });
   await page.goto("/activity");
   const rows = page.getByRole("button", { name: /^View activity:/ });
-  const earlier = page.getByRole("button", { name: "Earlier activity" });
+  const earlier = page.getByRole("button", { name: "Load older activity" });
   const alert = page.getByRole("alert");
   await earlier.click();
   await expect(alert).toContainText("Earlier activity unavailable");

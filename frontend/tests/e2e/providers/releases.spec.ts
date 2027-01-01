@@ -54,7 +54,7 @@ test("an installed provider loads its release and version history only when open
   await expect(current.getByText("Verified publisher: Trusted signer")).toBeVisible();
   await expect(current.getByRole("button", { name: "Replace provider" })).toHaveCount(0);
   await expect(versions.getByRole("listitem").first()).toContainText("Automatic");
-  await versions.getByRole("button", { name: "Show older versions" }).click();
+  await versions.getByRole("button", { name: "Load older versions" }).click();
   await expect(versions.getByRole("listitem").last()).toContainText("v0.5.0");
   await expect(versions.getByRole("button", { name: /Switch back/ })).toHaveCount(0);
   expect(reads).toBe(2);
@@ -202,7 +202,7 @@ test("a provider that is still in use stays installed and the dialog says why", 
   await expect(page.getByRole("alert")).toContainText("The last update could not start.");
   await page.getByRole("button", { name: "Remove provider Fixture provider" }).click();
   const dialog = page.getByRole("alertdialog");
-  await dialog.getByRole("button", { name: "Remove", exact: true }).click();
+  await dialog.getByRole("button", { name: "Remove provider" }).click();
   await expect(dialog.getByRole("alert")).toHaveText("This provider still has saved connections.");
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByRole("heading", { name: "Fixture provider", exact: true })).toBeVisible();

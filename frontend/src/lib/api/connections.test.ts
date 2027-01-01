@@ -32,7 +32,7 @@ test("discovery preserves failed and cancelled messages without listing sources"
     await assert.rejects(
       waitForDiscovery("connection", { ...discoveryTask, terminal: true, status }, new AbortController().signal),
       {
-        message: status === "cancelled" ? "Source discovery was cancelled." : "Sources could not be discovered.",
+        message: status === "cancelled" ? "You cancelled the check for libraries." : "Couldn't find the libraries.",
       },
     );
   }
@@ -45,7 +45,7 @@ test("a replaced discovery cannot satisfy a wait for the original task", async (
     return Response.json({ ...discoveryTask, id: "replacement", terminal: true, status: "succeeded" });
   });
   const pending = waitForDiscovery("connection", discoveryTask, new AbortController().signal);
-  const rejected = assert.rejects(pending, { message: "Source discovery was replaced. Discover sources again." });
+  const rejected = assert.rejects(pending, { message: "Another check for libraries has started. Try again." });
   context.mock.timers.tick(250);
   await rejected;
 });

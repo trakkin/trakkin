@@ -128,8 +128,8 @@ test("records show their state and origin, and a deletion asks first", async ({ 
   await page.keyboard.press("Escape");
   await inspectMapping(page, "example.registry://movie/604");
   await expect(mapping).toContainText("Different editions");
-  await expect(mapping.getByRole("button", { name: "Restore", exact: true })).toBeVisible();
-  const remove = mapping.getByRole("button", { name: "Delete", exact: true });
+  await expect(mapping.getByRole("button", { name: "Restore mapping", exact: true })).toBeVisible();
+  const remove = mapping.getByRole("button", { name: "Delete mapping", exact: true });
   await remove.click();
   const confirmation = page.getByRole("alertdialog", { name: "Delete mapping?" });
   await expect(confirmation).toHaveAccessibleDescription(corrected);
@@ -295,10 +295,10 @@ test("a deletion applies to the revision that was confirmed, not to a later one"
   await expect(page.getByRole("list", { name: "Mapping claims" })).toBeVisible();
   await refresh.click();
   const mapping = await inspectMapping(page, "movie/603");
-  await mapping.getByRole("button", { name: "Delete", exact: true }).click();
+  await mapping.getByRole("button", { name: "Delete mapping", exact: true }).click();
   refreshed.resolve();
   await expect(refresh).toBeEnabled();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Delete", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete mapping", exact: true }).click();
   await expect.poll(() => writes).toEqual([{ expectedFingerprint: fingerprint }]);
 });
 
@@ -315,10 +315,10 @@ test("a local decision can be reverted to the shared record", async ({ page }) =
   });
   await page.goto("/mappings");
   const mapping = await inspectMapping(page, "movie/603");
-  const revert = mapping.getByRole("button", { name: "Revert to upstream", exact: true });
+  const revert = mapping.getByRole("button", { name: "Revert mapping", exact: true });
   await revert.click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Revert", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Revert mapping", exact: true }).click();
   await expect(revert).toHaveCount(0);
-  await expect(mapping.getByRole("button", { name: "Exclude", exact: true })).toBeVisible();
-  await expect(mapping.getByRole("button", { name: "Delete", exact: true })).toHaveCount(0);
+  await expect(mapping.getByRole("button", { name: "Exclude mapping", exact: true })).toBeVisible();
+  await expect(mapping.getByRole("button", { name: "Delete mapping", exact: true })).toHaveCount(0);
 });

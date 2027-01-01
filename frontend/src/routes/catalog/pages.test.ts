@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CatalogPages } from "#/routes/catalog/catalog-pages.ts";
+import { CatalogPages } from "#/routes/catalog/pages.ts";
 import { catalogEntry } from "#tests/support/catalog.ts";
 
 function catalog(size: number) {

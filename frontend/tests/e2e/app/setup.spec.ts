@@ -88,7 +88,7 @@ test("the guide leads from connected libraries to a first sync", async ({ page }
   await expect(guide.getByRole("heading", { name: "Connect a service to sync with" })).toBeVisible();
   connections.push(connection({ id: "second" }));
   await page.reload();
-  await guide.getByRole("link", { name: "Create policy" }).click();
+  await guide.getByRole("link", { name: "New policy" }).click();
   await expect(page.getByRole("region", { name: "Read from" })).toBeVisible();
 });
 

@@ -48,7 +48,7 @@ test("a provider that isn't installed is reviewed and installed while connecting
   await page.getByRole("option", { name: publishedId, exact: true }).click();
   await expect(page.getByText(/Publisher not verified/)).toBeVisible();
   await expect(page.getByText(releaseDigest, { exact: true })).toBeVisible();
-  await expect(page.getByRole("switch", { name: "Automatic verified updates" })).toBeDisabled();
+  await expect(page.getByRole("switch", { name: "Automatic updates" })).toBeDisabled();
   await page.getByLabel("Connection name").fill("My library");
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(page.getByText("My library", { exact: true })).toBeVisible();
@@ -71,7 +71,7 @@ test("a concurrent installation can't replace the release reviewed for a connect
   });
   await page.goto("/integrations/connections?create=1");
   await expect(page.getByText(releaseDigest, { exact: true })).toBeVisible();
-  await expect(page.getByRole("switch", { name: "Automatic verified updates" })).toBeChecked();
+  await expect(page.getByRole("switch", { name: "Automatic updates" })).toBeChecked();
   await page.getByLabel("Connection name").fill("Test");
   installed = true;
   await page.getByRole("button", { name: "Continue", exact: true }).click();

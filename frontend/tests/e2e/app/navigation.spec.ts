@@ -13,7 +13,7 @@ test("pages and open forms follow browser history", { tag: ["@firefox", "@mobile
   }
   await expect(page).toHaveURL(/\/integrations\/connections$/);
   const composer = page.getByRole("region", { name: "New connection", exact: true });
-  const providers = page.getByRole("tab", { name: "Providers", exact: true });
+  const providers = page.getByRole("link", { name: "Providers", exact: true });
   await page.getByRole("button", { name: "New connection", exact: true }).first().click();
   await expect(composer).toBeVisible();
   await page.goBack();
@@ -24,9 +24,9 @@ test("pages and open forms follow browser history", { tag: ["@firefox", "@mobile
   await providers.click();
   await expect(page).toHaveURL(/\/integrations\/providers$/);
   await page.reload();
-  await expect(providers).toHaveAttribute("aria-selected", "true");
-  await page.getByRole("tab", { name: "Sources", exact: true }).click();
+  await expect(providers).toHaveAttribute("aria-current", "page");
+  await page.getByRole("link", { name: "Sources", exact: true }).click();
   await expect(page).toHaveURL(/\/integrations\/sources$/);
   await page.goBack();
-  await expect(providers).toHaveAttribute("aria-selected", "true");
+  await expect(providers).toHaveAttribute("aria-current", "page");
 });

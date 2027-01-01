@@ -9,7 +9,7 @@ test("automatic runs appear and finish without a refresh", async ({ page }) => {
   await mockApi(page, { "GET /sync/runs": () => ({ runs }) });
   await page.goto("/synchronization");
   const history = page.getByRole("region", { name: "Run history" });
-  await expect(history.getByRole("heading", { name: "No runs yet" })).toBeVisible();
+  await expect(history.getByRole("heading", { name: "No runs" })).toBeVisible();
   runs = [run({ name: "Evening sync", status: "planning" })];
   await page.clock.fastForward(16_000);
   await expect(history.getByRole("button", { name: /Evening sync.*Planning/ })).toBeVisible();
@@ -39,7 +39,7 @@ test("a policy's run history stays filtered after a reload until the filters are
   await page.reload();
   await expect(status).toContainText("Awaiting review");
   await expect(page.getByRole("combobox", { name: "Filter runs by policy" })).toContainText("Library merge");
-  await page.getByRole("button", { name: "Clear run filters" }).click();
+  await page.getByRole("button", { name: "Clear filters" }).click();
   await expect.poll(() => queries.at(-1)?.toString()).toBe("");
 });
 

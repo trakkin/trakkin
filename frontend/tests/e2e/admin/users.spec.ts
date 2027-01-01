@@ -11,9 +11,9 @@ test("a new account needs the same password twice and returns focus to its butto
     },
   });
   await page.goto("/admin/users");
-  const trigger = page.getByRole("button", { name: "Create account", exact: true });
+  const trigger = page.getByRole("button", { name: "New account", exact: true });
   await trigger.click();
-  const dialog = page.getByRole("dialog", { name: "Create account" });
+  const dialog = page.getByRole("dialog", { name: "New account" });
   const confirm = dialog.getByLabel("Confirm password");
   const save = dialog.getByRole("button", { name: "Create account", exact: true });
   await expect(dialog.getByLabel("Username")).toBeFocused();

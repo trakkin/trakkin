@@ -5,6 +5,10 @@ import { clearSession, setSession } from "#/lib/state/session.ts";
 import { session } from "#tests/support/session.ts";
 
 test("notification controls share their requests and ignore answers for the previous user", async (context) => {
+  Object.assign(globalThis, {
+    document: Object.assign(new EventTarget(), { hidden: false }),
+    window: new EventTarget(),
+  });
   const signIn = (id: string) => setSession(session({ user: { id, name: "Reader", admin: false } }));
   const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
   const answers = new Map(["first", "second", "third"].map((id) => [id, Promise.withResolvers<void>()]));

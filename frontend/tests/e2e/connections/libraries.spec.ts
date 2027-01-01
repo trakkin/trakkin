@@ -24,7 +24,7 @@ test("scanning a library leaves the others available and reports a failure", asy
   await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
   await expect(scans.first()).toBeDisabled();
   finished.resolve();
-  await expect(page.getByRole("alert")).toContainText("The source scan failed");
+  await expect(page.getByRole("alert")).toContainText("The scan failed.");
   await expect(scans.first()).toBeEnabled();
   expect(requests).toEqual([libraryId]);
 });
@@ -52,9 +52,9 @@ test("only chosen libraries are scanned and the choice survives discovery", asyn
     "GET /sources/*/scans/latest": scan(),
   });
   await openConnection(page);
-  const section = page.getByRole("region", { name: "Connection sources" });
+  const section = page.getByRole("region", { name: "Connection libraries" });
   const choice = (name: string) => section.getByRole("checkbox", { name: `Include ${name} (Alex)`, exact: true });
-  const save = section.getByRole("button", { name: "Save", exact: true });
+  const save = section.getByRole("button", { name: "Save selection", exact: true });
   await expect(section.getByRole("button", { name: "Scan", exact: true }).first()).toBeDisabled();
   await choice("Anime").press("Space");
   await section.getByRole("button", { name: "Save and scan" }).click();
@@ -69,7 +69,7 @@ test("only chosen libraries are scanned and the choice survives discovery", asyn
   await expect(section.getByRole("alert")).toHaveText("Source selection could not be saved");
   failing = false;
   await save.click();
-  await expect(save).toBeDisabled();
+  await expect(section.getByText("Selection saved", { exact: true })).toBeVisible();
   expect(saves).toEqual([
     { sourceIds: [libraryId], scan: true },
     { sourceIds: [libraryId, "movies", "shows"], scan: false },
@@ -89,9 +89,9 @@ test("excluding a library asks first if it stops policies", async ({ page }) => 
     },
   });
   await openConnection(page);
-  const section = page.getByRole("region", { name: "Connection sources" });
+  const section = page.getByRole("region", { name: "Connection libraries" });
   const choice = section.getByRole("checkbox", { name: "Include Fixture Catalog (Alex)", exact: true });
-  const save = section.getByRole("button", { name: "Save", exact: true });
+  const save = section.getByRole("button", { name: "Save selection", exact: true });
   const dialog = page.getByRole("alertdialog");
   await choice.click();
   await save.click();
@@ -106,15 +106,15 @@ test("excluding a library asks first if it stops policies", async ({ page }) => 
   expect(included).toBe(false);
 });
 
-test("saving and scanning names the library that couldn't be scanned", async ({ page }) => {
+test("scanning all libraries names the one that couldn't be scanned", async ({ page }) => {
   await mockApi(page, {
     "GET /connections": [connection()],
     "PUT /connections/*/sources": [library()],
     "GET /sources/*/scans/latest": scan({ status: "failed", error: "Wait 60 seconds before the next request" }),
   });
   await openConnection(page);
-  const section = page.getByRole("region", { name: "Connection sources" });
-  await section.getByRole("button", { name: "Save and scan", exact: true }).click();
+  const section = page.getByRole("region", { name: "Connection libraries" });
+  await section.getByRole("button", { name: "Scan all", exact: true }).click();
   await expect(section.getByRole("alert")).toContainText("Fixture Catalog: Wait 60 seconds before the next request");
 });
 
@@ -134,10 +134,10 @@ test("a running discovery can be cancelled after the page is opened again", asyn
     },
   });
   await openConnection(page, /^Libraries/);
-  const section = page.getByRole("region", { name: "Connection sources" });
-  await expect(section.getByRole("status")).toHaveText("Discovering sources");
+  const section = page.getByRole("region", { name: "Connection libraries" });
+  await expect(section.getByRole("status")).toHaveText("Discovering libraries…");
   polling = true;
   await section.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("Source discovery was cancelled.");
+  await expect(page.getByRole("alert")).toContainText("You cancelled the check for libraries.");
   await expect(section.getByRole("button", { name: "Discover", exact: true })).toBeEnabled();
 });

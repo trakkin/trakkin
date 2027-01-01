@@ -31,9 +31,9 @@ test("updates are checked only on request and a failed check can be retried", as
   await expect(page.getByText("4 of 4 running")).toBeVisible();
   expect(checks).toBe(0);
   await page.getByRole("button", { name: "Check for updates" }).click();
-  const retry = page.getByRole("button", { name: /^Check failed/ });
-  await expect(retry).toHaveAttribute("title", /Could not check GitHub for updates/);
-  await retry.click();
+  const failure = page.getByRole("region", { name: "Maintenance" }).getByRole("alert");
+  await expect(failure).toContainText("Couldn't check GitHub for updates.");
+  await failure.getByRole("button", { name: "Retry" }).click();
   await expect(page.getByText("Version 1.1.0 is available.")).toBeVisible();
   expect(checks).toBe(2);
 });

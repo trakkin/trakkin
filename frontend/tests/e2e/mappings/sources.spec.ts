@@ -68,7 +68,7 @@ test("a Git source can be added, edited and removed, and local mappings exported
   await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page.getByRole("button", { name: "Actions for Updated mirror", exact: true })).toBeFocused();
   await choose(page, "Updated mirror", "Remove source");
-  await confirmation.getByRole("button", { name: "Remove", exact: true }).click();
+  await confirmation.getByRole("button", { name: "Remove source" }).click();
   await expect(rows(page)).toHaveCount(1);
   await expect(add).toBeFocused();
   const source = {
@@ -304,14 +304,16 @@ for (const action of ["edit", "remove"] as const) {
     });
     await page.goto("/mappings/sources");
     await expect(rows(page)).toHaveCount(2);
-    await page.getByRole("button", { name: "Reload sources", exact: true }).click();
+    await page.getByRole("button", { name: "Refresh sources", exact: true }).click();
     await choose(page, "My mirror", action === "edit" ? "Edit source" : "Remove source");
     const dialog = page.getByRole(action === "edit" ? "dialog" : "alertdialog");
     if (action === "edit") await dialog.getByLabel("Name", { exact: true }).fill("Retained draft");
     reloaded.resolve();
     await expect(page.getByRole("heading", { name: "Changed elsewhere", includeHidden: true })).toBeAttached();
     if (action === "edit") await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue("Retained draft");
-    await dialog.getByRole("button", { name: action === "edit" ? "Save changes" : "Remove", exact: true }).click();
+    await dialog
+      .getByRole("button", { name: action === "edit" ? "Save changes" : "Remove source", exact: true })
+      .click();
     await expect(dialog.getByRole("alert")).toHaveText("Mapping sources changed");
     expect(writes).toEqual([fingerprint]);
   });
@@ -345,7 +347,7 @@ test("a source switch returns after a failure and an older refresh can't undo it
   await expect(page.getByRole("main").getByRole("alert")).toHaveText("Source change failed");
   await expect(enabled).toBeChecked();
 
-  await page.getByRole("button", { name: "Reload sources", exact: true }).click();
+  await page.getByRole("button", { name: "Refresh sources", exact: true }).click();
   await expect.poll(() => reads).toBe(2);
   await enabled.click();
   reloaded.resolve();

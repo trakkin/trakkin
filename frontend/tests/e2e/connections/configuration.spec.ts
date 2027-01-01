@@ -39,7 +39,7 @@ test("a field with fixed options is locked unless there is a choice", async ({ p
   await expect(user("Only user")).toContainText("Owner");
   await user("Any user").click();
   await page.getByRole("option", { name: "Shared member", exact: true }).click();
-  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("button", { name: "Save configuration", exact: true }).click();
   await expect.poll(() => saved).toContainEqual({ key: "any", value: { kind: "integer", value: "9" } });
 });
 
@@ -69,10 +69,10 @@ test("saving keeps newer edits, protects stored secrets and lets the library sca
     },
     "GET /sources/*/scans/latest": scan(),
   });
-  await openConnection(page, "Settings & account");
+  await openConnection(page, "Settings and account");
   const revision = page.getByLabel("Catalog revision");
   const token = page.getByLabel("API token");
-  const save = page.getByRole("button", { name: "Save", exact: true });
+  const save = page.getByRole("button", { name: "Save configuration", exact: true });
   await expect(token).toHaveValue("");
   await expect(page.getByText("Secret saved", { exact: true })).toBeVisible();
   await revision.click();
@@ -99,8 +99,8 @@ test("saving keeps newer edits, protects stored secrets and lets the library sca
     })),
   );
   await page.getByRole("tab", { name: /Libraries/ }).click();
-  await page.getByRole("button", { name: "Save and scan", exact: true }).click();
-  await expect(page.getByText("Selection saved. Scanned 1 library.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Scan all", exact: true }).click();
+  await expect(page.getByText("Scanned 1 library.", { exact: true })).toBeVisible();
   expect(scans).toBe(1);
 });
 
@@ -118,7 +118,7 @@ test("a connection is scanned on a timer and followed in between", async ({ page
       return connection({ checks: body });
     },
   });
-  await openConnection(page, "Settings & account");
+  await openConnection(page, "Settings and account");
   const form = page.getByRole("form", { name: "Check for changes" });
   const save = form.getByRole("button", { name: "Save checks" });
   const follow = form.getByRole("checkbox", { name: "Follow changes" });
@@ -164,7 +164,7 @@ test("a service that can't be followed only offers the timer", async ({ page }) 
     "GET /sources/other/profile": { follow: null, callbacks: false },
     "GET /sources/*/profile": apiError(503, "provider_unavailable", "Offline"),
   });
-  await openConnection(page, "Settings & account");
+  await openConnection(page, "Settings and account");
   const form = page.getByRole("form", { name: "Check for changes" });
   await expect(form.getByText("This service can't report changes between scans.")).toBeVisible();
   await expect(form.getByRole("checkbox", { name: "Follow changes" })).toBeDisabled();
@@ -179,7 +179,7 @@ test("connection settings show the callback URL of a library that supports callb
     "GET /connections/*/callback-endpoint": { path },
     "GET /sources/*/profile": { callbacks: true },
   });
-  await openConnection(page, "Settings & account");
+  await openConnection(page, "Settings and account");
   await expect(page.getByRole("textbox", { name: "Provider callback URL" })).toHaveValue(
     new URL(path, page.url()).href,
   );
